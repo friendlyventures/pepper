@@ -1,5 +1,5 @@
 {
-  "version": "0.76.3",
+  "version": "0.76.4",
   "minimum": "0.66.0",
-  "notes": "Photos and videos can queue while a recipient is offline. Small PNGs keep transparency when all recipients support them. Otherwise Pepper sends a JPEG. For document previews, use the updated Compose template with matching node and preview images."
+  "notes": "Security: The optional registration password now uses salted Argon2id instead of a fast hash. Existing accounts, invitations and archives need no migration."
 }

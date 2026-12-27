@@ -50,6 +50,7 @@ concurrency:
 
 jobs:
   analyze:
+    # CodeQL traced Swift extraction requires macOS and Xcode 26 or earlier.
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -62,6 +63,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify supported Xcode toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -Eq '^Xcode 26([.]|$)'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -79,7 +84,12 @@ jobs:
           queries: security-extended
       - name: Build macOS Swift targets for analysis
         run: |
-          npm run build -- -quiet CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+          # The Pepper scheme exposes x86_64 on the hosted macOS 26 image.
+          # This unsigned analysis build does not affect arm64 publisher builds.
+          xcodebuild -workspace macos/Pepper.xcworkspace -scheme Pepper \
+            -configuration Release -derivedDataPath build \
+            -destination 'platform=macOS,arch=x86_64' \
+            build -quiet CODE_SIGNING_ALLOWED=NO ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: github.event.repository.private == false
         with:
