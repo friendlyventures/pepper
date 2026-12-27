@@ -1,0 +1,228 @@
+/* Keep thumbnail focus inside the rounded crop. The remove button is a
+   separate target and keeps its own hit area above the preview. */
+.draft-thumb-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.draft-thumb-preview > svg {
+  position: absolute;
+  inset: auto auto 4px 4px;
+  padding: 6px;
+  border-radius: 50%;
+  color: white;
+  background: #0009;
+}
+.draft-thumb-preview:hover:enabled img { opacity: .86; }
+.chat-strip button:disabled { opacity: 1; }
+.draft-thumb-number {
+  position: absolute;
+  inset: 4px auto auto 4px;
+  display: grid;
+  place-items: center;
+  width: var(--quality-ordinal);
+  height: var(--quality-ordinal);
+  color: var(--onPrimary);
+  background: var(--primary);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.draft-media-cancel { color: var(--primary); margin-left: 8px; font-weight: 600; }
+/* Don't shift the thumbnails just before launch. Cancel is immediate, but
+   only longer exports need the progress ring around it. */
+.draft-cancel > svg { grid-area: 1 / 1; }
+.draft-cancel .chat-spinner {
+  animation-delay: .4s;
+  transition: opacity .1s .4s;
+}
+@starting-style {
+  .draft-cancel .chat-spinner { opacity: 0; }
+}
+dialog.draft-quality {
+  padding: 0;
+  --available-height: calc(100dvh - var(--titlebar-height) - 24px);
+  max-width: calc(100vw - 24px);
+  max-height: var(--available-height);
+  top: var(--titlebar-height);
+  font-size: 14px;
+  line-height: 1.35;
+  width: max-content;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+dialog.draft-quality[open] {
+  display: flex;
+  align-items: center;
+  gap: var(--quality-gap);
+}
+.draft-quality[data-preview]::backdrop { background: #000b; }
+.draft-quality-preview {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  width: min(100vw - var(--quality-width) - var(--quality-gap) - 32px,
+    var(--available-height) * var(--preview-aspect));
+  aspect-ratio: var(--preview-aspect);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.draft-quality-preview button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+}
+.draft-quality-preview svg {
+  position: absolute;
+  padding: 12px;
+  color: white;
+  border-radius: 50%;
+  background: #0009;
+}
+.draft-quality-preview button:not(:hover, :focus-visible) .lucide-pause { opacity: 0; }
+.draft-quality-preview :is(img, video) {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: var(--preview-aspect);
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 14px;
+}
+.draft-quality-options {
+  flex: none;
+  display: grid;
+  max-height: var(--available-height);
+  width: min(var(--quality-width), 100vw - 24px);
+  background: var(--panel);
+  border-radius: var(--quality-radius);
+  padding: var(--quality-padding);
+}
+.draft-quality-options header {
+  grid-area: 1 / 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+  gap: 5px;
+  padding-right: var(--quality-button);
+  margin-bottom: 12px;
+}
+.draft-quality-options header strong {
+  flex: 1;
+  text-align: center;
+  margin-right: 5px;
+}
+.draft-quality-options header button, .draft-quality-apply {
+  width: var(--quality-button);
+  height: var(--quality-button);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--surface);
+}
+.draft-quality-apply {
+  grid-area: 1 / 1;
+  justify-self: end;
+  background: var(--primary);
+  color: var(--onPrimary);
+  outline-color: var(--onPrimary);
+  outline-offset: -4px;
+}
+.draft-quality-options header button:hover, .draft-quality-apply:hover:enabled { filter: brightness(.94); }
+.draft-quality-choices {
+  border-radius: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--surface);
+}
+.draft-quality-options label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  min-height: var(--quality-row);
+  font-size: 13px;
+  cursor: pointer;
+}
+.draft-quality-options .draft-quality-scope {
+  min-height: var(--quality-scope);
+  font-weight: 500;
+  border-radius: 12px;
+}
+.draft-quality-options label:has(:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--primary);
+  border-radius: 12px;
+}
+.draft-quality-choices label:has(:checked) { background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.draft-quality-options label:hover { background: var(--selection); }
+.draft-quality-options strong { font-weight: 600; }
+.draft-quality-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.draft-quality-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--quality-check);
+  height: var(--quality-check);
+  color: transparent;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+.draft-quality-scope .draft-quality-mark { border-radius: 5px; }
+.draft-quality-options input:checked + .draft-quality-mark {
+  color: var(--onPrimary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.draft-quality-choices input:checked ~ span strong, .draft-quality-choices input:checked ~ .draft-quality-size {
+  color: var(--primary);
+}
+.draft-quality-choices small, .draft-quality-size {
+  font-size: 12px;
+  color: var(--muted);
+  display: block;
+}
+.draft-quality-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.draft-quality-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 11px;
+  color: var(--primary);
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.draft-quality-file svg:last-child { margin-left: auto; }
+.draft-quality-file:hover { background: var(--surface); }
+dialog.draft-quality-confirm { width: min(94vw, 340px); font-size: 14px; }
+.draft-quality-confirm strong { font-size: 16px; }
+.draft-quality-confirm p { margin: 8px 0 16px; }
+.draft-quality[data-preview=stacked] { flex-direction: column; }
+.draft-quality[data-preview=stacked] .draft-quality-preview {
+  width: calc(100vw - 24px);
+  min-height: 80px;
+}
+.draft-quality[data-preview=stacked] .draft-quality-options {
+  max-height: calc(var(--available-height) - var(--quality-gap) - 80px);
+}
+@media (forced-colors: active) {
+  .draft-quality-options label:has(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .draft-quality-options input:not(:checked) + .draft-quality-mark svg { visibility: hidden; }
+}

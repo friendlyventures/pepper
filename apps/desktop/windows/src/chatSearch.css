@@ -1,0 +1,68 @@
+.win-inbox { position: relative; }
+.win-chat-search.inline {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+}
+.win-chat-search.inline:not(.expanded) { pointer-events: none; }
+.win-chat-search.inline.expanded { background: var(--panel); }
+.win-chat-search.inline > * { pointer-events: auto; }
+.win-chat-bar, .win-chat-nav, .win-chat-nav button {
+  display: flex;
+  align-items: center;
+}
+.win-chat-bar { margin-block: 5px; gap: 10px; }
+.win-chat-nav {
+  padding-block: 1px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.win-chat-nav.chat-glass { padding-inline: 10px; }
+.win-chat-nav span { flex: 1; }
+.win-chat-nav button { justify-content: center; border-radius: 15px; color: var(--primary); }
+.win-chat-nav button[aria-expanded] { padding-inline: 5px; font-size: 13px; font-weight: 600; }
+.win-chat-nav button:enabled:hover { background: var(--selection); }
+.win-inbox:has(.win-chat-search.inline) .chat-scroll { scroll-padding-top: 88px; }
+.win-inbox:has(.win-chat-search.inline) .chat-history { padding-top: 88px; }
+.chat-row[data-search-hit] { background: color-mix(in srgb, var(--primary) 9%, transparent); border-radius: 10px; }
+/* Scoped matches already have a persistent highlight. Keep the landing
+   animation lifecycle for navigation without layering a second tint. */
+.chat-row[data-search-hit][data-landed]::before,
+.chat-row[data-search-hit][data-landed] .chat-bubble::after { background: none; }
+.chat-text mark { background-color: #ffd86a; color: #271d0b; }
+
+dialog.win-preview[open] {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+dialog.win-preview::backdrop { background: #0005; }
+.win-preview-photo { display: flex; overflow: hidden; }
+.win-preview-photo > .win-avatar { border-radius: 0; }
+.win-preview > * { box-shadow: 0 5px 18px #10101929; }
+.win-preview .win-preview-actions { padding: 4px; border-radius: 15px; }
+.win-preview-actions button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 10px;
+  font-size: 14px;
+  border-radius: 11px;
+}
+.win-preview-actions button:hover { background: var(--selection); }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.win-preview[open] { transform-origin: top; animation: chat-pop .16s ease-out; }
+}

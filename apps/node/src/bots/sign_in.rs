@@ -1,0 +1,278 @@
+//! A private, short-lived system message for the node owner's devices.
+//! The PIN and its browser binding live only in this process. The CLI can
+//! still reset access from another process while a browser is signing in.
+use super::{Hub, State, digest, now, secrets};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+pub(crate) const LIFETIME: u64 = 300;
+pub(crate) const COOLDOWN: u64 = 60;
+const MAX_REQUESTS: usize = 6;
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, thiserror::Error)]
+#[error("try later")]
+pub(crate) struct RetryAfter(pub u64);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AdminSignIn {
+    pub id: Uuid,
+    code: String,
+    origin: String,
+    issued_at: i64,
+    expires_at: i64,
+}
+
+struct Pending {
+    message: AdminSignIn,
+    browser: [u8; 32],
+    console: Option<[u8; 32]>,
+    deadline: Instant,
+    attempts: u8,
+}
+
+impl Pending {
+    fn matches(&self, browser: &str, origin: &str) -> bool {
+        self.message.origin == origin && self.browser.ct_eq(&digest(browser.as_bytes())).into()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SignIns {
+    pending: Option<Pending>,
+    issued: Vec<Instant>,
+    lockout: Option<Instant>,
+}
+
+fn console(db: &Connection) -> Result<Option<[u8; 32]>> {
+    Ok(db
+        .query_row(
+            "SELECT proof FROM admin_access WHERE kind='code'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn pin() -> Result<String> {
+    // Rejection sampling avoids modulo bias and preserves leading zeroes.
+    let mut digits = String::with_capacity(8);
+    while digits.len() < 8 {
+        let mut bytes = [0; 8];
+        getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("random source unavailable"))?;
+        for b in bytes {
+            if b < 250 && digits.len() < 8 {
+                digits.push(char::from(b'0' + b % 10));
+            }
+        }
+    }
+    Ok(digits)
+}
+
+impl SignIns {
+    fn refresh(&mut self, db: &Connection) -> Result<()> {
+        if let Some(p) = &self.pending
+            && (Instant::now() >= p.deadline
+                || now() >= p.message.expires_at
+                || console(db)? != p.console)
+        {
+            self.pending = None;
+        }
+        Ok(())
+    }
+
+    fn allowed(&mut self, browser: &str, origin: &str) -> Result<()> {
+        let time = Instant::now();
+        self.issued.retain(|t| time.duration_since(*t) < HOUR);
+        let mut next = self.lockout.unwrap_or(time);
+        if let Some(last) = self.issued.last() {
+            next = next.max(*last + Duration::from_secs(COOLDOWN));
+        }
+        if self.issued.len() >= MAX_REQUESTS {
+            next = next.max(self.issued[0] + HOUR);
+        }
+        if let Some(p) = &self.pending
+            && !p.matches(browser, origin)
+        {
+            next = next.max(p.deadline);
+        }
+        if next > time {
+            return Err(RetryAfter((next - time).as_millis().div_ceil(1000) as u64).into());
+        }
+        Ok(())
+    }
+
+    fn verify(&mut self, browser: &str, origin: &str, code: &str) -> Result<()> {
+        let Some(p) = &mut self.pending else {
+            anyhow::bail!("missing code")
+        };
+        ensure!(p.matches(browser, origin), "invalid browser");
+        if !bool::from(code.as_bytes().ct_eq(p.message.code.as_bytes())) {
+            p.attempts -= 1;
+            if p.attempts == 0 {
+                self.pending = None;
+                self.lockout = Some(Instant::now() + Duration::from_secs(COOLDOWN));
+                return Err(RetryAfter(COOLDOWN).into());
+            }
+            anyhow::bail!("invalid code");
+        }
+        Ok(())
+    }
+}
+
+impl Hub {
+    pub(crate) fn request_code(&self, origin: &str, browser: &str) -> Result<(String, Uuid)> {
+        let mut state = self.state()?;
+        ensure!(!state.retired, "retired owner");
+        let State { db, sign_ins, .. } = &mut *state;
+        sign_ins.refresh(db)?;
+        sign_ins.allowed(browser, origin)?;
+        let key = secrets::secret()?;
+        let id = Uuid::new_v4();
+        let issued_at = now();
+        let time = Instant::now();
+        sign_ins.pending = Some(Pending {
+            message: AdminSignIn {
+                id,
+                code: pin()?,
+                origin: origin.to_owned(),
+                issued_at,
+                expires_at: issued_at + LIFETIME as i64 * 1000,
+            },
+            browser: digest(key.as_bytes()),
+            console: console(db)?,
+            deadline: time + Duration::from_secs(LIFETIME),
+            attempts: 5,
+        });
+        sign_ins.issued.push(time);
+        Ok((key, id))
+    }
+
+    pub(crate) fn pending_code(&self) -> Result<Option<AdminSignIn>> {
+        let mut state = self.state()?;
+        if state.retired {
+            return Ok(None);
+        }
+        let State { db, sign_ins, .. } = &mut *state;
+        sign_ins.refresh(db)?;
+        Ok(sign_ins.pending.as_ref().map(|p| p.message.clone()))
+    }
+
+    pub(crate) fn expire_code(&self, id: Uuid) -> Result<bool> {
+        let mut state = self.state()?;
+        let pending = &mut state.sign_ins.pending;
+        if pending.as_ref().is_some_and(|p| p.message.id == id) {
+            *pending = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn login(&self, code: &str, origin: &str, browser: &str) -> Result<String> {
+        let session = secrets::secret()?;
+        let mut state = self.state()?;
+        ensure!(!state.retired, "retired owner");
+        let State { db, sign_ins, .. } = &mut *state;
+        // Serialize console recovery with checking the PIN and minting a session.
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if code.len() == 8 && code.bytes().all(|b| b.is_ascii_digit()) {
+            sign_ins.refresh(&tx)?;
+            sign_ins.verify(browser, origin, code)?;
+        } else {
+            ensure!(
+                tx.execute(
+                    "DELETE FROM admin_access WHERE kind='code' AND proof=? AND expires>?",
+                    params![digest(code.as_bytes()), now()]
+                )? == 1,
+                "invalid code"
+            );
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO admin_access VALUES ('session',?,?,?)",
+            params![digest(session.as_bytes()), now() + 28_800_000, origin],
+        )?;
+        tx.commit()?;
+        sign_ins.pending = None;
+        Ok(session)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{bots, store::Store};
+
+    #[test]
+    fn challenges_are_origin_bound_limited_and_expire_on_the_node() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let owner = iroh::SecretKey::generate().public();
+        let hub = Hub::open(dir.path(), owner, "Owner", vec![])?;
+        let origin = "https://node.example";
+        let (browser, _) = hub.request_code(origin, "")?;
+        let code = hub.pending_code()?.unwrap().code;
+        let wrong = if code == "00000000" {
+            "11111111"
+        } else {
+            "00000000"
+        };
+        for _ in 0..5 {
+            assert!(
+                hub.login(&code, "https://another.example", &browser)
+                    .is_err()
+            );
+            assert!(hub.login(&code, origin, "other").is_err());
+        }
+        for attempt in 1..=5 {
+            let err = hub.login(wrong, origin, &browser).err().unwrap();
+            assert_eq!(err.is::<RetryAfter>(), attempt == 5);
+        }
+        assert!(hub.login(&code, origin, &browser).is_err());
+        assert!(hub.pending_code()?.is_none());
+        assert!(hub.request_code(origin, &browser).is_err());
+        hub.state()?.sign_ins.lockout = None;
+        for _ in 1..MAX_REQUESTS {
+            *hub.state()?.sign_ins.issued.last_mut().unwrap() -= Duration::from_secs(COOLDOWN);
+            let (key, _) = hub.request_code(origin, "")?;
+            let code = hub.pending_code()?.unwrap().code;
+            hub.state()?.sign_ins.pending.as_mut().unwrap().deadline = Instant::now();
+            assert!(hub.login(&code, origin, &key).is_err());
+            assert!(hub.pending_code()?.is_none());
+        }
+        *hub.state()?.sign_ins.issued.last_mut().unwrap() -= Duration::from_secs(COOLDOWN);
+        assert!(hub.request_code(origin, "").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn console_recovery_and_restart_invalidate_app_codes() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("node");
+        let store = Store::open(&dir, Some("Owner"))?;
+        Connection::open(dir.join("node.sqlite"))?
+            .execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+        let open = || Hub::open(&dir, store.account.id, "Owner", vec![]);
+        let origin = "https://node.example";
+        let hub = open()?;
+        let (browser, _) = hub.request_code(origin, "")?;
+        let code = hub.pending_code()?.unwrap().code;
+        let recovery = bots::issue_code(&dir)?;
+        assert!(hub.login(&code, origin, &browser).is_err());
+        assert!(hub.pending_code()?.is_none());
+        drop(hub);
+        let hub = open()?;
+        let (browser, _) = hub.request_code(origin, "")?;
+        let code = hub.pending_code()?.unwrap().code;
+        drop(hub);
+        let restarted = open()?;
+        assert!(restarted.login(&code, origin, &browser).is_err());
+        restarted.request_code(origin, "")?;
+        restarted.login(&recovery, origin, "")?;
+        assert!(restarted.pending_code()?.is_none());
+        Ok(())
+    }
+}

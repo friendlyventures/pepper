@@ -1,0 +1,493 @@
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactEventHandler, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Ellipsis, Pause, Play, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { avatarUri } from '../../../mobile/avatarUri';
+import { useChat } from '../../../mobile/chatContext';
+import { galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
+import type { ChatImage, Message } from '../../../mobile/model';
+import { livePhotoVideoURI } from '../../shared/livePhoto';
+import { useMediaSource } from '../../../mobile/useMediaSource';
+import { deferredVideo } from '../../../mobile/receivedVideo';
+import { mediaBytesLabel } from '../../../mobile/mediaQuality';
+import { saveVideo, videoBlob } from './receivedVideo';
+import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
+import { copyClip, copyPhoto, photoMenu, saveFile, savePhoto } from './shell';
+import { GifPosterContext, posterKey } from './gifPosters';
+import { Glass } from './Glass';
+import { PhotoDownload } from './TransferProgress';
+import './album.css';
+
+export { prepareAttachment, previewVideoUrl } from './prepareMedia';
+
+function useMedia(message: Message, enabled: boolean, initial?: string) {
+  const { source: uri, failed, retry } = useMediaSource(message, enabled, initial);
+  const posters = useContext(GifPosterContext)?.messages;
+  const gifKey = message.image?.kind === 'gif' ? posterKey(message) : undefined;
+  const [decoded, setDecoded] = useState(false);
+  const frame = gifKey && !decoded && uri !== null && posters?.get(gifKey);
+  const onLoadStart: ReactEventHandler<HTMLVideoElement> | undefined = gifKey ? e => {
+    const player = e.currentTarget;
+    // Chromium can still give canvas a black frame during loadeddata.
+    // Capture only once the first frame has reached the compositor.
+    player.requestVideoFrameCallback(() => {
+      if (!player.isConnected) return;
+      posters?.capture(gifKey, player);
+      setDecoded(true);
+    });
+  } : undefined;
+  useEffect(() => { if (!enabled) setDecoded(false); }, [enabled]);
+  return {
+    uri,
+    onLoadStart,
+    poster: frame ? <img className="chat-gif-poster" src={frame} alt="" draggable={false}/> : null,
+    failed: () => { failed(); setDecoded(false); },
+    retry,
+  };
+}
+
+export type PhotoSelection = { message: Message; uri: string };
+
+// Only muted GIF loops are managed here. Explicit video and audio playback
+// stays under user control. A GIF opened in the gallery can play on demand
+// even when Reduce Motion disables its automatic preview.
+function watchGif(player: HTMLVideoElement, preview: boolean) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let visible = false;
+  function sync() {
+    if (!visible || document.hidden || document.documentElement.hasAttribute('data-window-hidden') ||
+        (preview && reduced.matches)) player.pause();
+    else if (player.paused) void player.play().catch(() => {});
+  }
+  const observer = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    sync();
+  });
+  observer.observe(player);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  player.addEventListener('loadedmetadata', sync, { signal });
+  document.addEventListener('visibilitychange', sync, { signal });
+  document.addEventListener('pepper-window-visibility', sync, { signal });
+  reduced.addEventListener('change', sync, { signal });
+  return () => {
+    observer.disconnect();
+    listeners.abort();
+    player.pause();
+  };
+}
+
+export function gifPreview(player: HTMLVideoElement | null) {
+  if (player) return watchGif(player, true);
+}
+
+function MotionSymbol() {
+  return <svg className="chat-motion-symbol" width="20" height="20" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" aria-hidden="true">
+    <circle cx="12" cy="12" r="3.5" strokeWidth="1.8"/>
+    <circle cx="12" cy="12" r="7" strokeWidth="1.6"/>
+    <circle cx="12" cy="12" r="10.5" strokeWidth="1.65" strokeDasharray=".1 3.2" strokeLinecap="round"/>
+  </svg>;
+}
+
+export function BubblePhoto({ message, open, children, showDownload = true }: {
+  message: Message; open: (selection: PhotoSelection) => void; children?: ReactNode; showDownload?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const deferred = deferredVideo(message);
+  const { uri, retry, failed, poster, onLoadStart } = useMedia(message, near && !deferred);
+  const [decoded, setDecoded] = useState(false);
+  if (!uri && decoded) setDecoded(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '320px' });
+    observer.observe(ref.current!);
+    return () => observer.disconnect();
+  }, []);
+  const { width, height, kind, motionSize } = message.image!;
+  const loading = !deferred && (uri === undefined || (!!uri && !kind && !decoded));
+  return <div ref={ref} className="chat-photo" data-still={!kind || undefined} aria-busy={loading || undefined}
+    data-png={uri?.startsWith('data:image/png;') || undefined} style={{ aspectRatio: width / height }}>
+    {deferred ? <button className="chat-video-download" aria-label={'Play video, ' + mediaBytesLabel(message.image!.size!)}
+      onClick={() => open({ message, uri: '' })}>
+      <Play size={40} fill="currentColor"/><span>{mediaBytesLabel(message.image!.size!)}</span>
+    </button> : !uri ? <button aria-label={uri === null ? 'Retry loading attachment' : 'Loading attachment'}
+      disabled={uri === undefined} onClick={retry}>{uri === null ? 'Retry' : null}</button>
+      : <button aria-label={kind === 'gif' ? 'Open GIF' : kind === 'video' ? 'Open video' : motionSize ? 'Open Live Photo' : 'Open photo'}
+        onClick={() => open({ message, uri })}>
+        {kind ? <video ref={kind === 'gif' ? gifPreview : undefined} src={uri} muted loop={kind === 'gif'}
+          playsInline disablePictureInPicture onError={failed} onLoadStart={onLoadStart}/>
+          : <img src={uri} alt="" onLoad={() => setDecoded(true)} onError={failed} draggable={false} />}
+        {kind === 'video' && <Play size={40} fill="currentColor"/>}
+      </button>}
+    {uri && !kind && !!motionSize && <MotionSymbol/>}
+    {poster}
+    {near && loading && showDownload && message.status !== 'queued' && <PhotoDownload message={message}/>}
+    {children}
+  </div>;
+}
+
+// Stop audio synchronously when the keyed page leaves the DOM.
+function stopOnDetach(player: HTMLVideoElement | null) {
+  if (player) return player.loop ? watchGif(player, false) : () => player.pause();
+}
+
+// Mount only on explicit playback. The still stays underneath through decode
+// and becomes visible again at the end, on cancellation or if playback fails.
+function MotionClip({ src, muted, finish }: {
+  src: string; muted: boolean; finish: (failed: boolean) => void;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [ready, setReady] = useState(false);
+  const stop = useEffectEvent(finish);
+  useLayoutEffect(() => {
+    const player = ref.current!;
+    const hidden = () => document.hidden || document.documentElement.hasAttribute('data-window-hidden');
+    if (hidden()) return stop(false);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const checkVisibility = () => { if (hidden()) stop(false); };
+    document.addEventListener('visibilitychange', checkVisibility, { signal });
+    document.addEventListener('pepper-window-visibility', checkVisibility, { signal });
+    void player.play().catch(() => { if (!signal.aborted) stop(true); });
+    return () => {
+      listeners.abort();
+      player.pause();
+    };
+  }, [src]);
+  return <video ref={ref} aria-label="Live Photo motion" src={src} muted={muted} playsInline
+    disablePictureInPicture disableRemotePlayback style={{ opacity: ready ? 1 : 0 }}
+    onPlaying={() => setReady(true)} onEnded={() => finish(false)} onError={() => finish(true)}/>;
+}
+
+type PageProps = {
+  message: Message; initial?: string; dismiss: () => void;
+  navigate: (step: number) => void; position: number; total: number; onWheel: (dx: number) => void;
+};
+
+function MediaPage(props: PageProps) {
+  const deferred = deferredVideo(props.message);
+  const media = useMedia(props.message, !deferred, props.initial);
+  if (!deferred && props.message.image?.hdrSize !== undefined && media.uri) {
+    return <VideoPage {...props} inline={media.uri}/>;
+  }
+  return deferred ? <VideoPage {...props}/> : <MediaViewer {...props} {...media} />;
+}
+
+function VideoPage(props: PageProps & { inline?: string }) {
+  const { loadVideo } = useChat();
+  const [attempt, setAttempt] = useState(0);
+  const [clip, setClip] = useState<{ uri: string; blob: Blob; fallback?: string } | null>();
+  const read = useEffectEvent(async (active: () => boolean) => {
+    const file = props.inline ? inlineVideo(props.inline) : await videoBlob(props.message, loadVideo, active);
+    const { sdr, hdr } = await videoRenditions(file, props.message.image!);
+    return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined };
+  });
+  useEffect(() => {
+    let active = true;
+    const urls: string[] = [];
+    setClip(undefined);
+    void read(() => active).then(({ sdr, hdr }) => {
+      if (!active) return;
+      const base = URL.createObjectURL(sdr);
+      urls.push(base);
+      if (hdr) {
+        const uri = URL.createObjectURL(hdr);
+        urls.push(uri);
+        setClip({ uri, blob: sdr, fallback: base });
+      } else setClip({ uri: base, blob: sdr });
+    }).catch(() => { if (active) setClip(null); });
+    return () => {
+      active = false;
+      urls.forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [loadVideo, attempt, props.inline]);
+  // A positive capability probe doesn't guarantee successful playback. Keep
+  // the already downloaded base and fall back exactly once, without a retry.
+  const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
+  return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
+    retry={() => setAttempt(n => n + 1)} failed={failed} poster={null} onLoadStart={undefined} />;
+}
+
+type Portrait = { uri: string; caption: string; dismiss: () => void; failed: () => void };
+type GalleryPage = PageProps & ReturnType<typeof useMedia> & { blob?: Blob };
+
+function MediaViewer(props: GalleryPage | Portrait) {
+  const { uri, dismiss, failed } = props;
+  const page = 'message' in props ? props : undefined;
+  const { message, initial, navigate, position = 0, total = 1, onWheel, retry, poster, onLoadStart } = page ?? {};
+  const caption = 'caption' in props ? props.caption : props.message.body;
+  const gif = message?.image?.kind === 'gif';
+  const video = message?.image?.kind === 'video';
+  const motionSize = !video && !gif ? message?.image?.motionSize : undefined;
+  const [motion, setMotion] = useState<string>();
+  const [muted, setMuted] = useState(true);
+  const [visible, setVisible] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [playing, setPlaying] = useState(false);
+  const anchor = useRef<{ x: number; y: number; u: number; v: number } | undefined>(undefined);
+  const dimensions = message?.image;
+  const aspect = dimensions ? dimensions.width / dimensions.height : 1;
+  const [error, setError] = useState('');
+  const timer = useRef<number | undefined>(undefined);
+  const surface = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const menuOpen = useRef(false);
+  const touch = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const dragged = useRef(false);
+  const hide = () => {
+    window.clearTimeout(timer.current);
+    setVisible(false);
+  };
+  const show = () => {
+    window.clearTimeout(timer.current);
+    setVisible(true);
+    if (!menuOpen.current) timer.current = window.setTimeout(() => {
+      if (!controls.current?.matches(':hover, :has(:focus-visible)')) hide();
+    }, 2500);
+  };
+  const finishMotion = (failed: boolean) => {
+    setMotion(undefined);
+    if (failed) setError('Couldn’t play this Live Photo.');
+  };
+  const togglePlayback = () => {
+    if (motionSize && uri) {
+      show();
+      if (motion) return finishMotion(false);
+      setError('');
+      try {
+        const clip = livePhotoVideoURI(uri, motionSize);
+        if (!clip) return finishMotion(true);
+        setMotion(clip);
+      } catch { finishMotion(true); }
+      return;
+    }
+    const player = surface.current?.querySelector('video');
+    if (!player) return;
+    if (player.paused) void player.play().catch(() => {});
+    else player.pause();
+  };
+  const act = async (action: 'copy' | 'save' | null) => {
+    if (!uri || !action) return;
+    try {
+      setError('');
+      const kind = message?.image?.kind;
+      if (page?.blob) {
+        if (action === 'copy') await copyClip(await page.blob.arrayBuffer(), 'video');
+        else await saveVideo(page.blob);
+      } else if (action === 'copy') {
+        if (kind) await copyClip(uri, kind);
+        else await copyPhoto(uri, motionSize);
+      } else if (kind) {
+        const prefix = 'data:video/mp4;base64,';
+        if (!uri.startsWith(prefix)) throw Error();
+        await saveFile(kind === 'gif' ? 'GIF.mp4' : 'Video.mp4', uri.slice(prefix.length));
+      } else await savePhoto(uri, motionSize);
+    } catch { setError(action === 'copy' ? 'Couldn’t copy media.' : 'Couldn’t save media.'); }
+  };
+  const menu = async (x: number, y: number) => {
+    if (!uri || menuOpen.current) return;
+    menuOpen.current = true;
+    show();
+    try {
+      const action = await photoMenu(Math.round(x), Math.round(y));
+      if (surface.current) await act(action);
+    } catch { setError('Couldn’t open the menu.'); }
+    finally {
+      menuOpen.current = false;
+      if (surface.current) show();
+    }
+  };
+
+  // Preserve the media point under the pointer when magnifying. The other
+  // axis can remain letterboxed while the first already needs scrolling.
+  const magnify = (scale: number, x = innerWidth / 2, y = innerHeight / 2) => {
+    const rect = surface.current?.querySelector('img, video')?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
+    anchor.current = { x, y, u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height };
+    setZoom(Math.min(8, Math.max(1, scale)));
+  };
+  const pinch = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    magnify(zoom * Math.exp(-event.deltaY / 100), event.clientX, event.clientY);
+  });
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    const command = event.ctrlKey || event.metaKey;
+    if (event.key === 'ArrowLeft') navigate?.(-1);
+    else if (event.key === 'ArrowRight') navigate?.(1);
+    else if (command && event.key.toLowerCase() === 's') void act('save');
+    else if (command && event.key.toLowerCase() === 'c') void act('copy');
+    else if (command && event.key.toLowerCase() === 'w') dismiss();
+    else if (event.key === 'Enter' && uri === null) retry?.();
+    else if (event.key === ' ' && (video || motionSize) && !(event.target instanceof HTMLButtonElement)) {
+      if (!event.repeat) togglePlayback();
+    }
+    else if (event.key === 'Escape') dismiss();
+    else if (event.key === 'Tab') show();
+    else if (event.key === '+' || event.key === '-') magnify(zoom * (event.key === '+' ? 2 : .5));
+    else return;
+    if (event.key !== 'Tab') event.preventDefault();
+    event.stopPropagation();
+  });
+  useEffect(() => {
+    show();
+    const stage = surface.current!;
+    const wheel = (event: WheelEvent) => pinch(event);
+    stage.addEventListener('wheel', wheel, { passive: false });
+    const listener = (event: KeyboardEvent) => shortcut(event);
+    window.addEventListener('keydown', listener, true);
+    return () => {
+      window.clearTimeout(timer.current);
+      stage.removeEventListener('wheel', wheel);
+      window.removeEventListener('keydown', listener, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const stage = surface.current!;
+    const point = anchor.current;
+    const rect = stage.querySelector('img, video')?.getBoundingClientRect();
+    if (!point || !rect) return;
+    stage.scrollBy(rect.left + point.u * rect.width - point.x, rect.top + point.v * rect.height - point.y);
+    anchor.current = undefined;
+  }, [zoom]);
+  return <div className="chat-viewer" onMouseMove={show} onFocus={show} data-hud={visible || !!error} data-video={video}>
+    <div className="chat-viewer-stage" ref={surface} data-zoom={zoom > 1}
+      style={{ '--aspect': aspect, '--zoom': zoom } as CSSProperties}
+      onClick={e => {
+        if (dragged.current || e.target instanceof HTMLButtonElement) return;
+        if (e.target === e.currentTarget && uri && zoom === 1) return dismiss();
+        if (video || !visible) show();
+        else hide();
+      }}
+      onDoubleClick={e => {
+        e.preventDefault();
+        if (uri && !dragged.current) magnify(zoom > 1 ? 1 : 2, e.clientX, e.clientY);
+      }}
+      onContextMenu={e => {
+        e.preventDefault();
+        e.stopPropagation();
+        touch.current = null;
+        void menu(e.clientX, e.clientY);
+      }}
+      onPointerDown={e => {
+        dragged.current = false;
+        const stage = e.currentTarget;
+        // Leave native video seek and volume controls at fit-to-screen scale.
+        if (!e.isPrimary || e.button !== 0 || (video && zoom === 1 && e.target instanceof HTMLVideoElement &&
+            e.clientY > e.target.getBoundingClientRect().bottom - 64)) return;
+        touch.current = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+        if (zoom > 1) stage.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e => {
+        const start = touch.current;
+        if (!start || !e.isPrimary) return;
+        if (!(e.buttons & 1)) {
+          touch.current = null;
+          return;
+        }
+        const dx = start.x - e.clientX, dy = start.y - e.clientY;
+        if (Math.hypot(dx, dy) > 5) dragged.current = true;
+        if (zoom > 1) e.currentTarget.scrollTo(start.left + dx, start.top + dy);
+      }}
+      onPointerCancel={() => { touch.current = null; }}
+      onPointerUp={e => {
+        const start = touch.current;
+        touch.current = null;
+        if (!start || zoom > 1) return;
+        const delta = start.x - e.clientX;
+        if (Math.abs(delta) > Math.max(65, Math.abs(start.y - e.clientY))) navigate?.(Math.sign(delta));
+      }}
+      onWheel={e => {
+        if (zoom === 1 && !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) onWheel?.(e.deltaX);
+      }}>
+      {uri === null ? <button onClick={retry}>Retry</button> : !uri ? null
+        : gif || video ? <video ref={stopOnDetach} aria-label={caption || (gif ? 'GIF' : 'Video')} src={uri}
+          autoPlay={video && initial !== undefined} controls={video && zoom === 1} muted={gif} loop={gif} playsInline disablePictureInPicture
+          controlsList="nofullscreen nodownload noremoteplayback" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={failed} onLoadStart={onLoadStart}/>
+        : <img alt={caption || 'Photo'} src={uri} onError={failed} draggable={false}/>}
+      {uri && !!motionSize && motion && <MotionClip src={motion} muted={muted} finish={finishMotion}/>}
+      {poster}
+      {message && uri === undefined && <PhotoDownload message={message}/>}
+    </div>
+    <div className="chat-hud" ref={controls}>
+      {uri && !!motionSize && <div className="chat-motion-controls" data-glass="toolbar" role="group" aria-label="Live Photo">
+        <Glass/>
+        <button aria-label={motion ? 'Stop Live Photo' : 'Play Live Photo'} title={motion ? 'Stop Live Photo' : 'Play Live Photo'}
+          onClick={togglePlayback}>
+          {motion ? <Square fill="currentColor"/> : <MotionSymbol/>}
+        </button>
+        <button aria-label={muted ? 'Unmute Live Photo' : 'Mute Live Photo'} title={muted ? 'Unmute Live Photo' : 'Mute Live Photo'}
+          onClick={() => setMuted(!muted)}>
+          {muted ? <VolumeX/> : <Volume2/>}
+        </button>
+      </div>}
+      <div data-glass="toolbar" role="group" aria-label={total > 1 ? 'Media ' + (position + 1) + ' of ' + total : 'Media'}>
+        <Glass/>
+        {video && <button aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlayback}>
+          {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}
+        </button>}
+        <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!uri}
+          onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            void menu(rect.left + rect.width / 2, rect.bottom + 6);
+          }}><Ellipsis/></button>
+        <button aria-label="Close" onClick={dismiss}><X/></button>
+      </div>
+      {position > 0 && <button aria-label="Previous media" onClick={() => navigate?.(-1)}><ChevronLeft/></button>}
+      {position < total - 1 && <button aria-label="Next media" onClick={() => navigate?.(1)}><ChevronRight/></button>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </div>;
+}
+
+function MediaDialog({ label, dismiss, children }: { label: string; dismiss: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.focus({ preventScroll: true });
+    return () => el.close();
+  }, []);
+  return <dialog ref={dialog} className="chat-dialog" aria-label={label}
+    onCancel={event => { event.stopPropagation(); dismiss(); }}>{children}</dialog>;
+}
+
+export function ProfilePhoto({ photo, name, dismiss }: { photo: string; name: string; dismiss: () => void }) {
+  return <MediaDialog label="Profile photo" dismiss={dismiss}>
+    <MediaViewer uri={avatarUri(photo)} caption={name} dismiss={dismiss} failed={dismiss} />
+  </MediaDialog>;
+}
+
+export function Gallery({ items, start, dismiss }: {
+  items: Message[]; start: PhotoSelection; dismiss: () => void;
+}) {
+  const initialKey = galleryKey(start.message);
+  const [key, setKey] = useState(initialKey);
+  const { index, current, previous, next } = galleryWindow(items, key);
+  const { prioritizeMedia } = useChat();
+  useLayoutEffect(() => prioritizeMedia?.(key), [prioritizeMedia, key]);
+  const navigate = (step: number) => {
+    const neighbor = step < 0 ? previous : next;
+    if (neighbor) setKey(galleryKey(neighbor));
+  };
+  // Keep momentum across page remounts so one trackpad swipe advances once.
+  const wheel = useRef({ at: 0, delta: 0, moved: false });
+  function onWheel(dx: number) {
+    const now = performance.now();
+    const gesture = wheel.current;
+    if (now - gesture.at > 180) {
+      gesture.delta = 0;
+      gesture.moved = false;
+    }
+    gesture.at = now;
+    gesture.delta += dx;
+    if (!gesture.moved && Math.abs(gesture.delta) >= 36) {
+      gesture.moved = true;
+      navigate(Math.sign(gesture.delta));
+    }
+  }
+  useLayoutEffect(() => { if (!current) dismiss(); }, [current, dismiss]);
+  return <MediaDialog label="Media" dismiss={dismiss}>
+    {current && <MediaPage key={key} message={current} initial={key === initialKey ? start.uri : undefined}
+      dismiss={dismiss} position={index} total={items.length} navigate={navigate} onWheel={onWheel}/>}
+  </MediaDialog>;
+}

@@ -1,0 +1,893 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00D569F46968471B8E7259DF /* MotionAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 637B625F1EF54401A6BE347D /* MotionAttachment.swift */; };
+		37E799D2A200E008B177AB41 /* DraftPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8250FA4A44539C340C823A81 /* DraftPhoto.swift */; };
+		37E799D2A200E008B177AB42 /* DraftVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8250FA4A44539C340C823A82 /* DraftVideo.swift */; };
+		01876FD819AB772EB37ED60D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3F090C2F86D3084657C7B324 /* PrivacyInfo.xcprivacy */; };
+		02BF2943933EA0F70B95F836 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FBB354FF8BD6F634CD8895D9 /* Cocoa.framework */; };
+		07A7BC60BA89A114FB75CA24 /* ReactionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B975663214610101AD115 /* ReactionCatalog.swift */; };
+		0C2C9C31156CED28A95B6B28 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */; };
+		10D569F46968471B8E7259DF /* VoiceWave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737B625F1EF54401A6BE347D /* VoiceWave.swift */; };
+		14B2F6D1E4B0A7700469A3D6 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2980616868F6F5AC940DB83 /* ShareInbox.swift */; };
+		1D46614B36D841449393D7ED /* PhotoJPEG.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */; };
+		1F490747D718882481450435 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B4BE0A8663E69B1CCE6DB6 /* AppDelegate.swift */; };
+		2712B8F8AAF81B093CBD49F2 /* reactions.json in Resources */ = {isa = PBXBuildFile; fileRef = 59FCBA82151F3DB7740AC913 /* reactions.json */; };
+		394C4548A0DD49B49AA20BA6 /* NotificationInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1ECF1CC6CB74CD986B18900 /* NotificationInbox.swift */; };
+		3EE5D97FA6D1389474F8395B /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2171305D8FB48DAB485F8FD5 /* NotificationService.swift */; };
+		4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */; };
+		4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */; };
+		4E6B78268D86DDC055E0A234 /* libPods-Pepper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B22F3B08E1D0010D259F761C /* libPods-Pepper.a */; };
+		549C9592C1BF8F8C4C3B248F /* Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 586C8EC56DFD6F8275BA473F /* Preview.swift */; };
+		59C0C36A100AF98EBF8CD606 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2980616868F6F5AC940DB83 /* ShareInbox.swift */; };
+		5EB893CBA38B414A975BA7EB /* Intents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A24BF13E6E3642CA91613A2B /* Intents.framework */; };
+		9DEC670F96B344D5808E2701 /* NotificationInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1ECF1CC6CB74CD986B18900 /* NotificationInbox.swift */; };
+		B901EE53CAAD42DB96CB8A11 /* Communication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A467F1BAA90B47FD91AEB88B /* Communication.swift */; };
+		D349398BE9454A9B85DB20BF /* LICENSE-UNICODE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */; };
+		E472A986728CBB0D11C122CE /* Share.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = FD383329F1FFDE24D9047CB3 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E90EC41271C4DD0735FBC00A /* Preview.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 524A342FD57A274910BC738B /* Preview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EAED9A03B0FFAF5C102EA97A /* PushPreviewKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAB877E63EABF35C61B8BF17 /* PushPreviewKey.swift */; };
+		F18C0CDC12BF975BD77891BF /* MacWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 30073947E5FF0874D875DCDD /* MacWindow.m */; };
+		F43DCA1CA7994317B93D4E49 /* NotificationReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F22641F7FB64977B1D8B2B9 /* NotificationReply.swift */; };
+		FABC85F0B2B4D380B5B221AF /* Conversation.icon in Resources */ = {isa = PBXBuildFile; fileRef = 0A5DEBC61E57FDE60AF9A0C4 /* Conversation.icon */; };
+		FDF4CB392EF8C6382AEC52BD /* pepper.json in Resources */ = {isa = PBXBuildFile; fileRef = 0A77631E94643155477A4DF4 /* pepper.json */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0CE2801DC87D84555639103E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D5BB468351502C03F61CB318 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A515B1E5CDC61ABC8F4A8765;
+			remoteInfo = Preview;
+		};
+		7C96A2B167FFDEFB05E450FD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D5BB468351502C03F61CB318 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B11E219E79A0D40960DBE82B;
+			remoteInfo = Share;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		13935B85250E4EC92BEE0679 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E90EC41271C4DD0735FBC00A /* Preview.appex in Embed App Extensions */,
+				E472A986728CBB0D11C122CE /* Share.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0A5DEBC61E57FDE60AF9A0C4 /* Conversation.icon */ = {isa = PBXFileReference; includeInIndex = 1; name = Conversation.icon; path = ../../../mobile/assets/Conversation.icon; sourceTree = "<group>"; };
+		0A77631E94643155477A4DF4 /* pepper.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = pepper.json; path = ../../../../packages/brand/pepper.json; sourceTree = "<group>"; };
+		171A661076F0A42BC131E274 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; name = "LICENSE-UNICODE.txt"; path = "../../../mobile/modules/pepper-actions/ios/resources/LICENSE-UNICODE.txt"; sourceTree = "<group>"; };
+		2171305D8FB48DAB485F8FD5 /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotificationService.swift; path = "../../../mobile/modules/pepper-preview/extension/NotificationService.swift"; sourceTree = "<group>"; };
+		225C02AAF2A51129E5A2EF03 /* Pepper-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "Pepper-Bridging-Header.h"; sourceTree = "<group>"; };
+		30073947E5FF0874D875DCDD /* MacWindow.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MacWindow.m; sourceTree = "<group>"; };
+		3F090C2F86D3084657C7B324 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = ../PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasskeyHandle.swift; path = "../../../mobile/modules/pepper-passkeys/ios/PasskeyHandle.swift"; sourceTree = "<group>"; };
+		50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LinkPreview.swift; path = "../../../mobile/modules/pepper-iroh/ios/LinkPreview.swift"; sourceTree = "<group>"; };
+		524A342FD57A274910BC738B /* Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		586C8EC56DFD6F8275BA473F /* Preview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Preview.swift; path = "../../../mobile/modules/pepper-preview/extension/Preview.swift"; sourceTree = "<group>"; };
+		59FCBA82151F3DB7740AC913 /* reactions.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = reactions.json; path = "../../../mobile/modules/pepper-actions/ios/resources/reactions.json"; sourceTree = "<group>"; };
+		637B625F1EF54401A6BE347D /* MotionAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MotionAttachment.swift; path = "../../../mobile/modules/pepper-actions/ios/MotionAttachment.swift"; sourceTree = "<group>"; };
+		8250FA4A44539C340C823A81 /* DraftPhoto.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftPhoto.swift; path = "../../../mobile/modules/pepper-actions/ios/DraftPhoto.swift"; sourceTree = "<group>"; };
+		8250FA4A44539C340C823A82 /* DraftVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftVideo.swift; path = "../../../mobile/modules/pepper-actions/ios/DraftVideo.swift"; sourceTree = "<group>"; };
+		69B4BE0A8663E69B1CCE6DB6 /* AppDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		737B625F1EF54401A6BE347D /* VoiceWave.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoiceWave.swift; path = "../../../mobile/modules/pepper-actions/ios/VoiceWave.swift"; sourceTree = "<group>"; };
+		8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhotoJPEG.swift; path = "../../../mobile/modules/pepper-actions/ios/PhotoJPEG.swift"; sourceTree = "<group>"; };
+		83036784A303A341DBE74AE1 /* Pods-Pepper.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Pepper.release.xcconfig"; path = "Target Support Files/Pods-Pepper/Pods-Pepper.release.xcconfig"; sourceTree = "<group>"; };
+		8D728D4B90CE70207C5D5E2B /* Share.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>"; };
+		9F22641F7FB64977B1D8B2B9 /* NotificationReply.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotificationReply.swift; path = "../../../mobile/modules/pepper-preview/ios/NotificationReply.swift"; sourceTree = "<group>"; };
+		A24BF13E6E3642CA91613A2B /* Intents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Intents.framework; path = System/Library/Frameworks/Intents.framework; sourceTree = SDKROOT; };
+		A467F1BAA90B47FD91AEB88B /* Communication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Communication.swift; path = "../../../mobile/modules/pepper-preview/extension/Communication.swift"; sourceTree = "<group>"; };
+		B22F3B08E1D0010D259F761C /* libPods-Pepper.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Pepper.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF7486861357DAF3152CC2DD /* Pods-Pepper.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Pepper.debug.xcconfig"; path = "Target Support Files/Pods-Pepper/Pods-Pepper.debug.xcconfig"; sourceTree = "<group>"; };
+		D66B975663214610101AD115 /* ReactionCatalog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReactionCatalog.swift; path = "../../../mobile/modules/pepper-actions/ios/ReactionCatalog.swift"; sourceTree = "<group>"; };
+		E2980616868F6F5AC940DB83 /* ShareInbox.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareInbox.swift; sourceTree = "<group>"; };
+		E456E73AE58C960F3A2B2E52 /* MacWindow.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MacWindow.h; sourceTree = "<group>"; };
+		ED51386613BEE0CE84F8CCED /* Pepper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pepper.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1ECF1CC6CB74CD986B18900 /* NotificationInbox.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotificationInbox.swift; path = "../../../mobile/modules/pepper-preview/ios/NotificationInbox.swift"; sourceTree = "<group>"; };
+		FA21D7DC2FBD56961D0FF1B0 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		FAB877E63EABF35C61B8BF17 /* PushPreviewKey.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PushPreviewKey.swift; path = Pepper/Bridge/PushPreviewKey.swift; sourceTree = "<group>"; };
+		FBB354FF8BD6F634CD8895D9 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
+		FD383329F1FFDE24D9047CB3 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		132D727E0CB1B2E99D14BE83 /* Release */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+			);
+			path = Release;
+			sourceTree = "<group>";
+		};
+		B8C0F9E04238948115C32343 /* Bridge */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8494A1F7CF062C6029232FC7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5DC2581E1AE7195191DA8AC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				02BF2943933EA0F70B95F836 /* Cocoa.framework in Frameworks */,
+				5EB893CBA38B414A975BA7EB /* Intents.framework in Frameworks */,
+				4E6B78268D86DDC055E0A234 /* libPods-Pepper.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C4BB3D81113941128C0A3512 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		07742D96AED1B6A232F14BDE /* OS X */ = {
+			isa = PBXGroup;
+			children = (
+				FBB354FF8BD6F634CD8895D9 /* Cocoa.framework */,
+			);
+			name = "OS X";
+			sourceTree = "<group>";
+		};
+		654B190836BE45DEC3488ED6 /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				83036784A303A341DBE74AE1 /* Pods-Pepper.release.xcconfig */,
+				BF7486861357DAF3152CC2DD /* Pods-Pepper.debug.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
+		6F99BFCB7A8CC4BFC63D425C /* Notifications */ = {
+			isa = PBXGroup;
+			children = (
+				586C8EC56DFD6F8275BA473F /* Preview.swift */,
+				F1ECF1CC6CB74CD986B18900 /* NotificationInbox.swift */,
+				9F22641F7FB64977B1D8B2B9 /* NotificationReply.swift */,
+				A467F1BAA90B47FD91AEB88B /* Communication.swift */,
+				2171305D8FB48DAB485F8FD5 /* NotificationService.swift */,
+				FAB877E63EABF35C61B8BF17 /* PushPreviewKey.swift */,
+			);
+			name = Notifications;
+			sourceTree = "<group>";
+		};
+		801BEB5EEAFD2E58750C0655 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				07742D96AED1B6A232F14BDE /* OS X */,
+				A24BF13E6E3642CA91613A2B /* Intents.framework */,
+				B22F3B08E1D0010D259F761C /* libPods-Pepper.a */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		8322442CE8A4B8618CAABFDD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				ED51386613BEE0CE84F8CCED /* Pepper.app */,
+				524A342FD57A274910BC738B /* Preview.appex */,
+				FD383329F1FFDE24D9047CB3 /* Share.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BD5E5F5FB8C98CA7D73FAEC4 /* Share */ = {
+			isa = PBXGroup;
+			children = (
+				FA21D7DC2FBD56961D0FF1B0 /* Info.plist */,
+				8D728D4B90CE70207C5D5E2B /* Share.entitlements */,
+				E2980616868F6F5AC940DB83 /* ShareInbox.swift */,
+				4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */,
+			);
+			name = Share;
+			path = Share;
+			sourceTree = "<group>";
+		};
+		D4CC4CDDF99D80892B6816D1 /* Pepper */ = {
+			isa = PBXGroup;
+			children = (
+				B8C0F9E04238948115C32343 /* Bridge */,
+				132D727E0CB1B2E99D14BE83 /* Release */,
+				171A661076F0A42BC131E274 /* Info.plist */,
+				225C02AAF2A51129E5A2EF03 /* Pepper-Bridging-Header.h */,
+				69B4BE0A8663E69B1CCE6DB6 /* AppDelegate.swift */,
+				3F090C2F86D3084657C7B324 /* PrivacyInfo.xcprivacy */,
+				30073947E5FF0874D875DCDD /* MacWindow.m */,
+				E456E73AE58C960F3A2B2E52 /* MacWindow.h */,
+			);
+			name = Pepper;
+			path = Pepper;
+			sourceTree = "<group>";
+		};
+		EF7BA49C02B5EE5932F481DA = {
+			isa = PBXGroup;
+			children = (
+				8322442CE8A4B8618CAABFDD /* Products */,
+				801BEB5EEAFD2E58750C0655 /* Frameworks */,
+				D4CC4CDDF99D80892B6816D1 /* Pepper */,
+				506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */,
+				50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */,
+				D66B975663214610101AD115 /* ReactionCatalog.swift */,
+				8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */,
+				637B625F1EF54401A6BE347D /* MotionAttachment.swift */,
+				8250FA4A44539C340C823A81 /* DraftPhoto.swift */,
+				8250FA4A44539C340C823A82 /* DraftVideo.swift */,
+				737B625F1EF54401A6BE347D /* VoiceWave.swift */,
+				0A5DEBC61E57FDE60AF9A0C4 /* Conversation.icon */,
+				0A77631E94643155477A4DF4 /* pepper.json */,
+				59FCBA82151F3DB7740AC913 /* reactions.json */,
+				175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */,
+				654B190836BE45DEC3488ED6 /* Pods */,
+				6F99BFCB7A8CC4BFC63D425C /* Notifications */,
+				BD5E5F5FB8C98CA7D73FAEC4 /* Share */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A515B1E5CDC61ABC8F4A8765 /* Preview */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6CFF22FEF9304FC0B6D55455 /* Build configuration list for PBXNativeTarget "Preview" */;
+			buildPhases = (
+				B44B7EAC5B4A4C30CCE787BB /* Sources */,
+				8494A1F7CF062C6029232FC7 /* Frameworks */,
+				D3B26CF04E9E010529291FCB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Preview;
+			productName = Preview;
+			productReference = 524A342FD57A274910BC738B /* Preview.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B11E219E79A0D40960DBE82B /* Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7FA9E63639BEAD4781A3AA54 /* Build configuration list for PBXNativeTarget "Share" */;
+			buildPhases = (
+				CE4C312EA8DD7BEDA40195D0 /* Sources */,
+				C4BB3D81113941128C0A3512 /* Frameworks */,
+				0A30505FD77C397E2669EDB9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Share;
+			productName = Share;
+			productReference = FD383329F1FFDE24D9047CB3 /* Share.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C4F08330FEA7329563E27D08 /* Pepper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4CDEAEA42A709CCC1D56AC7B /* Build configuration list for PBXNativeTarget "Pepper" */;
+			buildPhases = (
+				15218ED934DBCE2188D525B6 /* [CP] Check Pods Manifest.lock */,
+				D456D5124FF9F0602699EAEB /* Build Iroh */,
+				8921200482112CC538A69837 /* Sources */,
+				A5DC2581E1AE7195191DA8AC /* Frameworks */,
+				7E2FAD0B8481957F9161F380 /* Resources */,
+				B7274957C663053223F717B6 /* Bundle React Native */,
+				02AA8A9DDD432AC432763C74 /* [CP] Embed Pods Frameworks */,
+				486E2073155B30CBDAC60455 /* [CP] Copy Pods Resources */,
+				13935B85250E4EC92BEE0679 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				84AC798A25B2B819337538E4 /* PBXTargetDependency */,
+				3F52F317F45693A308B035FC /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B8C0F9E04238948115C32343 /* Bridge */,
+				132D727E0CB1B2E99D14BE83 /* Release */,
+			);
+			name = Pepper;
+			productName = Pepper;
+			productReference = ED51386613BEE0CE84F8CCED /* Pepper.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D5BB468351502C03F61CB318 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 8A2E51322D374C7D1774A400 /* Build configuration list for PBXProject "Pepper" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = EF7BA49C02B5EE5932F481DA;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
+			productRefGroup = 8322442CE8A4B8618CAABFDD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C4F08330FEA7329563E27D08 /* Pepper */,
+				A515B1E5CDC61ABC8F4A8765 /* Preview */,
+				B11E219E79A0D40960DBE82B /* Share */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0A30505FD77C397E2669EDB9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E2FAD0B8481957F9161F380 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FABC85F0B2B4D380B5B221AF /* Conversation.icon in Resources */,
+				FDF4CB392EF8C6382AEC52BD /* pepper.json in Resources */,
+				2712B8F8AAF81B093CBD49F2 /* reactions.json in Resources */,
+				D349398BE9454A9B85DB20BF /* LICENSE-UNICODE.txt in Resources */,
+				01876FD819AB772EB37ED60D /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3B26CF04E9E010529291FCB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		02AA8A9DDD432AC432763C74 /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		15218ED934DBCE2188D525B6 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-Pepper-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		486E2073155B30CBDAC60455 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Pepper/Pods-Pepper-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		B7274957C663053223F717B6 /* Bundle React Native */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle React Native";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nexport RCT_METRO_PORT=8082\nscripts=../node_modules/react-native-macos/scripts\n\"$scripts/xcode/with-environment.sh\" \"$scripts/react-native-xcode.sh\"\n";
+		};
+		D456D5124FF9F0602699EAEB /* Build Iroh */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Iroh";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../scripts/build-iroh.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8921200482112CC538A69837 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1F490747D718882481450435 /* AppDelegate.swift in Sources */,
+				394C4548A0DD49B49AA20BA6 /* NotificationInbox.swift in Sources */,
+				F43DCA1CA7994317B93D4E49 /* NotificationReply.swift in Sources */,
+				4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */,
+				4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */,
+				07A7BC60BA89A114FB75CA24 /* ReactionCatalog.swift in Sources */,
+				1D46614B36D841449393D7ED /* PhotoJPEG.swift in Sources */,
+				00D569F46968471B8E7259DF /* MotionAttachment.swift in Sources */,
+				37E799D2A200E008B177AB41 /* DraftPhoto.swift in Sources */,
+				37E799D2A200E008B177AB42 /* DraftVideo.swift in Sources */,
+				10D569F46968471B8E7259DF /* VoiceWave.swift in Sources */,
+				F18C0CDC12BF975BD77891BF /* MacWindow.m in Sources */,
+				59C0C36A100AF98EBF8CD606 /* ShareInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B44B7EAC5B4A4C30CCE787BB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				549C9592C1BF8F8C4C3B248F /* Preview.swift in Sources */,
+				9DEC670F96B344D5808E2701 /* NotificationInbox.swift in Sources */,
+				B901EE53CAAD42DB96CB8A11 /* Communication.swift in Sources */,
+				3EE5D97FA6D1389474F8395B /* NotificationService.swift in Sources */,
+				EAED9A03B0FFAF5C102EA97A /* PushPreviewKey.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CE4C312EA8DD7BEDA40195D0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				14B2F6D1E4B0A7700469A3D6 /* ShareInbox.swift in Sources */,
+				0C2C9C31156CED28A95B6B28 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		3F52F317F45693A308B035FC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Share;
+			target = B11E219E79A0D40960DBE82B /* Share */;
+			targetProxy = 7C96A2B167FFDEFB05E450FD /* PBXContainerItemProxy */;
+		};
+		84AC798A25B2B819337538E4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Preview;
+			target = A515B1E5CDC61ABC8F4A8765 /* Preview */;
+			targetProxy = 0CE2801DC87D84555639103E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0625FF69D2B004620B9E2725 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Share/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		18F09AAEDEC3C8E3B51C9DDF /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 83036784A303A341DBE74AE1 /* Pods-Pepper.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Conversation;
+				CODE_SIGN_ENTITLEMENTS = Pepper/Audio.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Pepper/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(SDKROOT)/usr/lib/swift",
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lpepper_iroh_native",
+					"-lsqlite3",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Network,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper;
+				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "";
+				SWIFT_OBJC_BRIDGING_HEADER = "Pepper/Pepper-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		319B02AAC436121AE2D7BBCF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Preview/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
+				SDKROOT = macosx;
+				SDK_VARIANT = iosmac;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		4A724B33E95D5B4A6406F518 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Share/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AE2B0B7E3B8E9D0F16B8E1EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Preview/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
+				SDKROOT = macosx;
+				SDK_VARIANT = iosmac;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		D07DB1A99F6EB23F41CA90A7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = "$(inherited)";
+				OTHER_CPLUSPLUSFLAGS = "$(inherited)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native-macos";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				USE_HERMES = true;
+			};
+			name = Debug;
+		};
+		E8505F76CFA144D02214D03F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_CFLAGS = "$(inherited)";
+				OTHER_CPLUSPLUSFLAGS = "$(inherited)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native-macos";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				USE_HERMES = true;
+			};
+			name = Release;
+		};
+		EC471D8DFB83CDE3D7FD2EB0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BF7486861357DAF3152CC2DD /* Pods-Pepper.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Conversation;
+				CODE_SIGN_ENTITLEMENTS = Pepper/Audio.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Pepper/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(SDKROOT)/usr/lib/swift",
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lpepper_iroh_native",
+					"-lsqlite3",
+					"-liconv",
+					"-lresolv",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Network,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper;
+				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "";
+				SWIFT_OBJC_BRIDGING_HEADER = "Pepper/Pepper-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4CDEAEA42A709CCC1D56AC7B /* Build configuration list for PBXNativeTarget "Pepper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				18F09AAEDEC3C8E3B51C9DDF /* Release */,
+				EC471D8DFB83CDE3D7FD2EB0 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6CFF22FEF9304FC0B6D55455 /* Build configuration list for PBXNativeTarget "Preview" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				319B02AAC436121AE2D7BBCF /* Release */,
+				AE2B0B7E3B8E9D0F16B8E1EF /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7FA9E63639BEAD4781A3AA54 /* Build configuration list for PBXNativeTarget "Share" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0625FF69D2B004620B9E2725 /* Release */,
+				4A724B33E95D5B4A6406F518 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8A2E51322D374C7D1774A400 /* Build configuration list for PBXProject "Pepper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D07DB1A99F6EB23F41CA90A7 /* Debug */,
+				E8505F76CFA144D02214D03F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D5BB468351502C03F61CB318 /* Project object */;
+}

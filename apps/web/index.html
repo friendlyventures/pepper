@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Pepper · Local demo</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="exit" viewBox="0 0 24 24">
+      <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M10 12h11m-5-5 5 5-5 5"/>
+    </symbol>
+    <symbol id="info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/>
+    </symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+  </svg>
+  <template id="sending-clock">
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>
+    </svg>
+  </template>
+  <main id="demo" hidden>
+    <section class="card">
+      <div class="wordmark"><img src="/mark.svg" alt=""><img src="/wordmark.svg" alt="Pepper"></div>
+      <h1>Local demo</h1>
+      <p id="notice" class="error" role="alert" hidden></p>
+      <p>Run <code>npm run demo</code> on this computer and open each link in a separate tab. Both test accounts and their messages disappear when you stop the demo.</p>
+    </section>
+  </main>
+  <main id="messenger" hidden>
+    <aside>
+      <header>
+        <div class="wordmark"><img src="/mark.svg" alt=""><img src="/wordmark.svg" alt="Pepper"></div>
+        <span class="badge">Local demo</span>
+      </header>
+      <div class="tools">
+        <h1>Chats</h1>
+        <div class="search">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="search" aria-label="Search contacts" placeholder="Search contacts">
+        </div>
+      </div>
+      <nav id="contacts" aria-label="Chats"></nav>
+      <footer>
+        <span id="self-avatar" class="avatar"></span>
+        <div class="grow">
+          <strong id="self"></strong>
+          <small id="status" role="status">Connecting…</small>
+        </div>
+        <button id="sign-out" class="round" aria-label="Sign out" title="Sign out">
+          <svg class="icon" aria-hidden="true"><use href="#exit"/></svg>
+        </button>
+      </footer>
+    </aside>
+    <section id="no-chat" class="empty"><img src="/mark.svg" alt=""><h2>Choose a chat</h2></section>
+    <section id="chat" aria-label="Conversation" hidden>
+      <header>
+        <button id="back-button" class="round" aria-label="All chats">
+          <svg class="icon" aria-hidden="true"><use href="#back"/></svg>
+        </button>
+        <span id="peer-avatar" class="avatar"></span>
+        <div class="grow">
+          <h2 id="peer"></h2>
+          <small id="subtitle"></small>
+        </div>
+        <button id="info-button" class="round" aria-label="Chat details" title="Chat details">
+          <svg class="icon" aria-hidden="true"><use href="#info"/></svg>
+        </button>
+      </header>
+      <div id="timeline" tabindex="0">
+        <div id="messages" role="log" aria-label="Messages" aria-live="polite" aria-relevant="additions"></div>
+        <div id="typing" class="text" role="status" aria-label="Typing…" hidden>
+          <span></span><span></span><span></span>
+        </div>
+      </div>
+      <div id="start" class="empty" hidden>
+        <span id="start-avatar" class="avatar"></span>
+        <h2 id="start-name"></h2>
+        <p>Send the first message.</p>
+      </div>
+      <div class="dock">
+        <p id="send-error" class="error" role="alert" hidden></p>
+        <button id="latest" hidden>New messages ↓</button>
+        <form id="compose">
+          <textarea id="body" rows="1" required placeholder="Message" aria-label="Message"></textarea>
+          <button id="send" aria-label="Send message" title="Send message" disabled>
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+    <dialog closedby="any" id="details" aria-labelledby="details-title">
+      <h2 id="details-title">Chat details</h2>
+      <p class="caption">Contact</p>
+      <strong id="contact-name"></strong>
+      <code id="peer-id"></code>
+      <p class="caption">Your node</p>
+      <strong id="node-host"></strong>
+      <code id="account-id"></code>
+      <p>Each account stores a copy of the conversation. Node operators can read the messages.</p>
+      <p>The clock means your message is waiting to send. Sent means your account accepted it. Delivered means it reached one of their devices. Read means it appeared in their active chat.</p>
+      <form method="dialog"><button class="primary">Done</button></form>
+    </dialog>
+    <dialog closedby="any" id="forget" aria-labelledby="forget-title">
+      <h2 id="forget-title">Sign out here?</h2>
+      <p>This clears this tab’s drafts and unsent messages. You can reopen the demo link until you stop the local server.</p>
+      <form method="dialog" class="actions">
+        <button class="secondary" value="cancel">Cancel</button>
+        <button class="primary" value="forget">Sign out</button>
+      </form>
+    </dialog>
+  </main>
+  <noscript>The Pepper demo requires JavaScript.</noscript>
+</body>
+</html>

@@ -1,0 +1,67 @@
+name: Windows C++ CodeQL
+
+# Build both native helpers on a GitHub-hosted Windows runner. CodeQL scans
+# their compilation in the public pepper-source snapshot.
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/windows/outgoing/**'
+      - 'apps/desktop/windows/passkeys/**'
+      - 'apps/desktop/windows/package*.json'
+      - '.github/workflows/codeql-windows-cpp.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/windows/outgoing/**'
+      - 'apps/desktop/windows/passkeys/**'
+      - 'apps/desktop/windows/package*.json'
+      - '.github/workflows/codeql-windows-cpp.yml'
+  schedule:
+    - cron: '07 11 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-windows-cpp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/windows/package-lock.json
+      - run: npm ci
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+      - name: Build outgoing native addon
+        run: npm run build
+      - name: Build and self-test Windows Hello helper
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
+          call passkeys\build.cmd
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          category: /language:c-cpp-windows

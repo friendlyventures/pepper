@@ -1,0 +1,124 @@
+import { useEffect, useState, type ComponentType } from 'react';
+import { albumIds } from '../../../../mobile/albums';
+import { ChatContext } from '../../../../mobile/chatContext';
+import type { Message } from '../../../../mobile/model';
+import { setShowTimestamps } from '../../../../mobile/showTimestamps';
+import { contacts, history } from '../../src/Demo';
+import { Gallery } from '../../src/chatPhotos';
+import { ForwardDialog } from '../../src/ForwardDialog';
+import { Inbox } from '../../src/Sidebar';
+import { makeChat } from './fixtures';
+import river from './river.jpg?inline';
+import bars from './bars.mp4?inline';
+
+const image = { width: 480, height: 320 };
+function album(): Message[] {
+  const now = Date.now();
+  const ids = albumIds([image, image], () => 'd9035266-543c-4270-8448-c9664d186c72')!;
+  return ids.map((id, i) => ({
+    id, image, sender: 'river', recipient: 'me', status: 'received', createdAt: now - i,
+    body: i ? 'Sunset at the river' : '', reactions: { mine: i ? '🔥' : '👍' },
+    captionReactions: i ? { theirs: '😍' } : undefined,
+  }));
+}
+
+function Screen({ id, action }: { id: number; action?: 'forward' | 'zoom' | 'video' | 'gif' | 'draft' }) {
+  const step = id >= 13 && id <= 19 ? id - 7 : id;
+  const [photos] = useState(() => {
+    const photos = album();
+    if (action === 'video' || action === 'gif') photos[0].image = { kind: action, width: 32, height: 24 };
+    return photos;
+  });
+  const [chat] = useState(() => makeChat({
+    connection: 'demo', contacts, sendPhotos: () => [],
+    messages: [...history(), ...(step >= 32 ? [] : [...photos].reverse())],
+    loadImage: async message => message.image?.kind ? bars : river, async forward() {}, async deleteMessage() {},
+  }));
+  const [gallery, show] = useState(step === 10);
+  useEffect(() => {
+    setShowTimestamps(step < 20);
+    if (!document.querySelector('.chat-person')) document.querySelector<HTMLButtonElement>('[data-peer=river]')!.click();
+    const timer = setTimeout(() => {
+      if (step === 11) {
+        const scroll = document.querySelector<HTMLElement>('.chat-scroll')!;
+        const offset = scroll.scrollTop;
+        const composer = document.querySelector<HTMLTextAreaElement>('.chat-compose textarea')!;
+        if (action === 'draft') {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Unsent draft');
+          composer.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        document.querySelector<HTMLButtonElement>('.chat-slide:not([inert]) [aria-label="Open photo"]')!.click();
+        setTimeout(() => {
+          if (!document.querySelector('.chat-dialog[open]')) throw Error('Album did not open gallery');
+          if (action === 'draft') document.querySelector<HTMLElement>('.chat-viewer-stage')!.click();
+          else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          setTimeout(() => {
+            if (document.querySelector('.chat-dialog[open]') || !composer.isConnected || Math.abs(scroll.scrollTop - offset) > 1 ||
+                (action === 'draft' && composer.value !== 'Unsent draft')) {
+              throw Error('Gallery did not restore the conversation in place');
+            }
+          }, 120);
+        }, 120);
+        return;
+      }
+      if (action === 'zoom') {
+        const stage = document.querySelector<HTMLElement>('.chat-viewer-stage')!;
+        const photo = stage.querySelector('img')!;
+        const before = photo.getBoundingClientRect();
+        const x = 650, y = 250;
+        const u = (x - before.left) / before.width, v = (y - before.top) / before.height;
+        stage.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -70, clientX: x, clientY: y }));
+        setTimeout(() => {
+          const after = photo.getBoundingClientRect();
+          if (after.width <= before.width || Math.abs(after.left + after.width * u - x) > 1 ||
+              Math.abs(after.top + after.height * v - y) > 1) throw Error('Gallery zoom did not anchor at the pointer');
+        }, 200);
+      }
+      if (action === 'forward') {
+        const search = document.querySelector<HTMLInputElement>('.win-forward input[type=search]')!;
+        if (document.activeElement !== search) throw Error('Forward search missing initial focus');
+        for (const key of ['ArrowDown', 'ArrowRight', 'Enter']) {
+          search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        }
+        requestAnimationFrame(() => {
+          if (!document.querySelector('.win-forward-grid button:nth-child(2)[aria-pressed=true]')) {
+            throw Error('Keyboard navigation selected the wrong recipient');
+          }
+          document.querySelector<HTMLButtonElement>('.win-forward-preview')!.click();
+        });
+      }
+      if (step === 7) return document.querySelector('.chat-stack')!.dispatchEvent(
+        new WheelEvent('wheel', { deltaX: 60, cancelable: true }));
+      if (![8, 9, 12].includes(step)) return;
+      const caption = document.querySelector<HTMLElement>('.chat-group[data-stack] .chat-text')!;
+      const { x, y, width } = caption.getBoundingClientRect();
+      caption.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: x + width / 2, clientY: y + 10 }));
+      requestAnimationFrame(() => {
+        if (step === 12) document.querySelector<HTMLButtonElement>('.chat-select-album')!.click();
+        if (step !== 9) return;
+        document.querySelector<HTMLButtonElement>('[aria-label="More emoji"]')!.click();
+        requestAnimationFrame(() => {
+          const input = document.querySelector<HTMLInputElement>('.chat-picker input')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'pizza');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      });
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [step, action]);
+
+  return <ChatContext.Provider value={chat}>
+    <Inbox focused invitation={null} dismiss={() => {}} />
+    {gallery && <Gallery items={photos} start={{ message: photos[0], uri: photos[0].image?.kind ? bars : river }} dismiss={() => show(false)} />}
+    {step >= 20 && <ForwardDialog messages={step >= 32 ? chat.messages.slice(-2) : photos} dismiss={() => {}} />}
+  </ChatContext.Provider>;
+}
+
+export const cases: Record<string, ComponentType> = {
+  ...Object.fromEntries([...Array.from({ length: 16 }, (_, i) => i + 6), 32, 33].map(id => [id, () => <Screen id={id} />])),
+  'album-forward-options-375': () => <Screen id={20} action="forward" />,
+  'album-draft-375': () => <Screen id={11} action="draft" />,
+  'album-zoom-930': () => <Screen id={17} action="zoom" />,
+  'album-video-375': () => <Screen id={10} action="video" />,
+  'album-gif-930': () => <Screen id={17} action="gif" />,
+};

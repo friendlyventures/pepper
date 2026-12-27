@@ -1,0 +1,17 @@
+# Bot API changelog
+
+This page tracks changes to the bot protocol. For any connection, use [`ready.capabilities`](https://docs.peppermessenger.com/bots/v1/protocol.md#capabilities) to decide which operations your worker can call.
+
+## December 26, 2026
+
+Workers can send a [transparent PNG](https://docs.peppermessenger.com/bots/v1/protocol.md#owner-photos) in private replies and alerts to the node owner when the node advertises `photoPng`. The upload and receipt format is the same as for JPEG.
+
+## December 25, 2026
+
+[Bot API v1](https://docs.peppermessenger.com/bots/v1/protocol.md) shipped with [Pepper Node 0.66.0](https://github.com/friendlyventures/pepper-node/releases/tag/v0.66.0). Workers connect over Iroh using `pepper/bot/1`.
+
+- Receive direct messages, group mentions and replies. [Reply or acknowledge](https://docs.peppermessenger.com/bots/v1/protocol.md#one-exchange) each event.
+- [Confirm delivery and show typing](https://docs.peppermessenger.com/bots/v1/protocol.md#delivery-and-typing) in direct chats.
+- [Send private alerts](https://docs.peppermessenger.com/bots/v1/protocol.md#proactive-owner-alerts) and [exchange photos](https://docs.peppermessenger.com/bots/v1/protocol.md#owner-photos) with the node owner.
+- [Post to authorized groups](https://docs.peppermessenger.com/bots/v1/protocol.md#group-updates), edit or delete those posts and alert members to important edits.
+- [Subscribe to reactions](https://docs.peppermessenger.com/bots/v1/protocol.md#reaction-feedback) on bot messages.

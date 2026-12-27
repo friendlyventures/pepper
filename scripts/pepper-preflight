@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+// Read-only checks. Never submit an invitation, request a passkey, or trigger a deployment.
+import { execFileSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { readFileSync } from 'node:fs';
+import { readReleases } from '../apps/mobile/releases.ts';
+import { checkMobileRelease } from '../ci/mobile-release.mjs';
+import { releaseKey, installerName } from '../apps/desktop/windows/electron/update-manifest.cjs';
+import { discoverNode } from '../apps/backend/scripts/discover-node.mjs';
+import { androidFingerprints, downloads, composeRevision } from '../apps/backend/src/publicConfig.js';
+
+const args = process.argv.slice(2);
+if (args.some(a => a !== '--published')) {
+  console.log('Usage: scripts/pepper-preflight [--published]\nSee docs/launch.md for prerequisites and manual gates.');
+  process.exit(args.length === 1 && args[0] === '--help' ? 0 : 2);
+}
+
+const published = args.includes('--published');
+const domain = 'peppermessenger.com';
+const app = 'com.friendlyventures.pepper';
+const apple = 'W2M45J7495.' + app;
+const routes = ['/contact', '/invite', '/connect', '/pair'];
+const source = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const expo = JSON.parse(source('apps/mobile/app.json')).expo;
+const env = process.env;
+const equalSet = (a, b) => Array.isArray(a) && a.length === b.length &&
+  new Set(a).size === a.length && b.every(x => a.includes(x));
+const fingerprint = /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
+const credentialApple = env.PEPPER_CREDENTIAL_APPLE_ID;
+const credentialPackage = env.PEPPER_CREDENTIAL_ANDROID_PACKAGE;
+const credentialCerts = (env.PEPPER_CREDENTIAL_ANDROID_CERTS || '').split(',').map(s => s.trim().toUpperCase());
+
+const linkScope = env.PEPPER_CREDENTIAL_ANDROID_LINK_SCOPE;
+const allowCredentialLinks = !!credentialPackage && linkScope === credentialPackage + '@' + [...credentialCerts].sort().join(',');
+
+let failures = 0;
+let testFlightURL;
+function requireThat(condition, message) {
+  if (!condition) throw new Error(message);
+}
+async function check(label, fn) {
+  try {
+    await fn();
+    console.log('PASS   ' + label);
+  } catch (error) {
+    failures++;
+    // Never log bodies, headers, CLI output or tokens.
+    const issue = error instanceof SyntaxError ? 'malformed JSON' : error.cause?.code || error.code || error.message;
+    console.log('BLOCK  ' + label + ' — ' + issue);
+  }
+}
+
+console.log('Pepper • ' + (published ? 'published distribution' : 'before publication'));
+
+await check('Optional credential associations', () => {
+  if (credentialApple) {
+    requireThat(/^W2M45J7495\.com\.friendlyventures\.[a-z0-9-]+$/.test(credentialApple) && credentialApple !== apple,
+      'check PEPPER_CREDENTIAL_APPLE_ID');
+  }
+  if (credentialPackage || env.PEPPER_CREDENTIAL_ANDROID_CERTS || linkScope) {
+    requireThat(/^com\.friendlyventures\.[a-z0-9_]+$/.test(credentialPackage) && credentialPackage !== app &&
+      new Set(credentialCerts).size === credentialCerts.length &&
+      credentialCerts.every(v => fingerprint.test(v) && !androidFingerprints.includes(v)),
+      'check PEPPER_CREDENTIAL_ANDROID_PACKAGE and PEPPER_CREDENTIAL_ANDROID_CERTS');
+    requireThat(!linkScope || allowCredentialLinks, 'check PEPPER_CREDENTIAL_ANDROID_LINK_SCOPE against the reviewed package and certificates');
+  }
+});
+
+await check('Pepper mobile identities', () => {
+  requireThat(expo.ios.appleTeamId + '.' + expo.ios.bundleIdentifier === apple &&
+    expo.android.package === app && expo.scheme === 'pepper', 'check app.json');
+  requireThat(equalSet(expo.ios.associatedDomains, ['applinks:' + domain, 'webcredentials:' + domain]),
+    'check Apple entitlements');
+  const links = expo.android.intentFilters.filter(f => f.autoVerify).flatMap(f => f.data);
+  requireThat(links.every(l => l.scheme === 'https' && l.host === domain) &&
+    equalSet(links.map(l => l.path), routes), 'check Android verified routes');
+});
+await check('Mobile OTA isolation', () => checkMobileRelease(expo));
+await check('Android signing and node origins', () => {
+  requireThat(androidFingerprints.length && androidFingerprints.every(v => fingerprint.test(v)),
+    'set production fingerprints in apps/backend/src/publicConfig.js');
+  const origins = androidFingerprints.map(cert => 'android:apk-key-hash:' +
+    Buffer.from(cert.replaceAll(':', ''), 'hex').toString('base64url'));
+  const official = source('apps/node/src/accounts.rs').match(/const OFFICIAL_ANDROID_ORIGINS:[^=]+=\s*Some\(\s*"([^"]+)"/)?.[1];
+  const matches = value => equalSet(value?.split(',').map(x => x.trim()), origins);
+  requireThat(matches(official), 'pin the same certs in OFFICIAL_ANDROID_ORIGINS for self-hosted nodes');
+  if (env.PEPPER_ANDROID_ORIGINS !== undefined) requireThat(matches(env.PEPPER_ANDROID_ORIGINS),
+    'node deployment override differs from approved origins');
+});
+
+// Reject inherited public keys even if the PEM is rewrapped.
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+await check('Node update trust', () => {
+  const key = source('apps/node/src/bin/launcher/public.key').trim();
+  requireThat(/^[A-Za-z0-9_-]{43}$/.test(key) && Buffer.from(key, 'base64url').toString('base64url') === key &&
+    sha(key) !== '596e0b68ecfd539cbf7f82c9cac95b581ca5e55d4060a855330f1393b259475f',
+    'provision a dedicated node signing key');
+});
+await check('Windows update trust', async () => {
+  const key = await releaseKey();
+  requireThat(sha(key.export({ format: 'der', type: 'spki' })) !== 'cbab4e96545ee07438146f8aba73eca7822c4138a71e49acb3ebb71eebdda414',
+    'provision a dedicated Windows signing key');
+});
+
+function github(path, jq) {
+  try {
+    return JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', '--method', 'GET',
+      'repos/friendlyventures/' + path, '--jq', jq], {
+      encoding: 'utf8', timeout: 12000, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
+    }));
+  } catch (error) {
+    throw new Error(error.code === 'ENOENT' ? 'install GitHub CLI' :
+      error.stderr?.includes('HTTP 404') ? 'GitHub 404 (missing or inaccessible)' :
+      'GitHub metadata unavailable. Check repository, visibility and CLI permissions.');
+  }
+}
+
+for (const [name, visibility] of Object.entries({
+  pepper: 'private', 'pepper-node': 'public', 'pepper-windows': 'public',
+  'pepper-hermes': 'private', 'dot-pepper-bridge': 'private',
+})) {
+  await check('friendlyventures/' + name + ' (' + visibility + ')', () => {
+    const repo = github(name, '{id, full_name, archived, visibility, default_branch}');
+    requireThat(repo.full_name === 'friendlyventures/' + name && !repo.archived && repo.visibility === visibility,
+      'check direct repository name, archive state and visibility');
+    if (name !== 'pepper') return;
+    requireThat(repo.default_branch === 'main', 'check release workflow branch');
+    const vars = github('pepper/actions/variables?per_page=100',
+      '[.variables[] | select(.name | test("^PEPPER_(REPOSITORY_ID|RELEASES_ENABLED|APP_STORE_ID|TESTFLIGHT_LINK_ID|ANDROID_SIGNING_SHA256)$")) | {key: .name, value}] | from_entries');
+    requireThat(vars.PEPPER_REPOSITORY_ID === String(repo.id), 'PEPPER_REPOSITORY_ID mismatch');
+    requireThat(/^[1-9]\d+$/.test(vars.PEPPER_APP_STORE_ID), 'check PEPPER_APP_STORE_ID');
+    requireThat(/^[a-f0-9]{64}$/.test(vars.PEPPER_ANDROID_SIGNING_SHA256), 'check PEPPER_ANDROID_SIGNING_SHA256');
+    if (published) {
+      requireThat(vars.PEPPER_RELEASES_ENABLED === 'true', 'publishing disabled');
+      requireThat(/^[A-Za-z0-9]{8}$/.test(vars.PEPPER_TESTFLIGHT_LINK_ID ?? ''), 'check PEPPER_TESTFLIGHT_LINK_ID');
+      testFlightURL = 'https://testflight.apple.com/join/' + vars.PEPPER_TESTFLIGHT_LINK_ID;
+    } else if (vars.PEPPER_RELEASES_ENABLED === 'true') {
+      console.log('NOTE   Publishing is already enabled. Confirm rollout approval.');
+    }
+  });
+}
+
+// GET only. Validate TLS, reject redirects and bound every response, including chunked bodies.
+async function get(url, status = 200, type = '') {
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(12000) });
+  requireThat(response.status === status, 'expected HTTP ' + status + ', received ' + response.status);
+  if (type) requireThat(response.headers.get('content-type')?.split(';')[0] === type, 'expected ' + type);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    requireThat(size <= 1024 * 1024, 'response over 1 MiB');
+    chunks.push(chunk);
+  }
+  return { body: Buffer.concat(chunks).toString(), headers: response.headers };
+}
+
+async function host(prefix, probe) {
+  const name = prefix + domain;
+  await check('DNS and HTTPS ' + name, async () => {
+    const resolver = new Resolver({ timeout: 3000, tries: 2 });
+    await Promise.any([resolver.resolve4(name), resolver.resolve6(name)])
+      .catch(() => { throw new Error('no A or AAAA result from this resolver'); });
+    await probe('https://' + name);
+  });
+}
+
+await Promise.all([
+  host('', async url => {
+    const home = await get(url + '/', 200, 'text/html');
+    requireThat(home.body.includes('Pepper'), 'expected Pepper homepage');
+    await check('Apple credential and link associations', async () => {
+      const file = await get(url + '/.well-known/apple-app-site-association', 200, 'application/json');
+      const data = JSON.parse(file.body);
+      requireThat(equalSet(data.webcredentials?.apps, credentialApple ? [apple, credentialApple] : [apple]),
+        'wrong Apple credential scope');
+      const details = data.applinks?.details;
+      requireThat(details?.length === 1 && equalSet(details[0].appIDs, [apple]) &&
+        isDeepStrictEqual(details[0].components, routes.map(path => ({ '/': path }))),
+        'expected only Pepper to handle exact public routes');
+    });
+    await check('Android credential and link associations', async () => {
+      const file = await get(url + '/.well-known/assetlinks.json', 200, 'application/json');
+      const data = JSON.parse(file.body);
+      const login = 'delegate_permission/common.get_login_creds';
+      const links = 'delegate_permission/common.handle_all_urls';
+      requireThat(Array.isArray(data) && data.length === (credentialPackage ? 2 : 1), 'unexpected Android app count');
+      const verify = (id, certs, relations) => {
+        const item = data.find(e => e.target?.package_name === id);
+        requireThat(item?.target.namespace === 'android_app' && certs.length &&
+          equalSet(item.target.sha256_cert_fingerprints, certs) && equalSet(item.relation, relations),
+          'check package, signing certificates and allowed relations');
+      };
+      verify(app, androidFingerprints, [login, links]);
+      if (credentialPackage) verify(credentialPackage, credentialCerts, allowCredentialLinks ? [login, links] : [login]);
+    });
+    let downloadPage;
+    for (const path of ['/setup', '/download', '/bot', ...routes]) await check('Site ' + path, async () => {
+      const page = await get(url + path, 200, 'text/html');
+      requireThat(page.body.includes('Pepper'), 'expected Pepper HTML');
+      if (path === '/download') downloadPage = page.body;
+      if (published && path === '/setup') {
+        requireThat(/^[a-f0-9]{40}$/.test(composeRevision), 'missing Compose revision');
+        const raw = 'https://raw.githubusercontent.com/friendlyventures/pepper-node/' + composeRevision + '/compose.quickstart.yaml';
+        const yaml = await get(raw);
+        for (const { body } of [home, page]) {
+          requireThat(body.includes('href="' + raw + '"') && body.includes('>' + yaml.body + '</code>'),
+            'inline Compose differs from the approved download');
+        }
+      }
+    });
+    if (published) for (const channel of ['iphone', 'android', 'mac', 'windows']) {
+      await check('Public download ' + channel, async () => {
+        const target = channel === 'iphone' ? testFlightURL : downloads[channel]?.url;
+        requireThat(target?.startsWith('https://'), 'unverified release metadata');
+        const page = await get(url + '/get/' + channel, 200, 'text/html');
+        const link = 'href="' + target + '"';
+        requireThat(downloadPage?.includes(link) && page.body.includes(link), 'missing approved download link');
+      });
+    }
+  }),
+  host('push.', url => get(url + '/v1/health', 204)),
+  host('maps.', async url => {
+    const map = await get(url + '/', 200, 'text/html');
+    requireThat(map.headers.get('content-security-policy')?.split(';').some(s =>
+      s.trim() === 'frame-ancestors pepper-app://local'), 'check viewer frame restrictions');
+  }),
+  host('docs.', async url => {
+    const landing = await get(url + '/', 302);
+    requireThat(landing.headers.get('location') === url + '/bots/', 'unexpected docs route');
+    if (!published) return;
+    const index = await get(url + '/llms.txt');
+    requireThat(index.body.includes('https://docs.' + domain + '/bots/v1/start.md'), 'unexpected bot docs index');
+    const schema = await get(url + '/bots/v1/schema.json');
+    requireThat(JSON.parse(schema.body).$schema, 'missing bot schema');
+  }),
+  host('media.', async url => {
+    const gifs = await get(url + '/gifs', 200, 'application/json');
+    requireThat(Array.isArray(JSON.parse(gifs.body).results), 'expected a GIF catalog');
+  }),
+  host('updates.', async url => {
+    const ota = await get(url + '/updates', 204);
+    requireThat(ota.headers.get('expo-protocol-version') === '1', 'unexpected OTA endpoint');
+    const index = await get(url + '/releases', 200, 'application/json');
+    const releases = readReleases(JSON.parse(index.body));
+    requireThat(releases, 'malformed release index');
+    if (published) {
+      for (const platform of ['ios', 'android']) await check('Public build ' + platform, () => {
+        requireThat(releases[platform], 'missing published build');
+      });
+      await check('Mac public release', async () => {
+        const mac = await get(url + '/macos/appcast.xml');
+        requireThat(mac.body.includes('sparkle:edSignature') && downloads.mac?.url && mac.body.includes(downloads.mac.url),
+          'check Sparkle enclosure and signature');
+      });
+      await check('Node public release', async () => {
+        requireThat(releases.node, 'missing published node');
+        const image = await discoverNode(releases.node);
+        requireThat(image.node === releases.node, 'node tag and latest differ or are unavailable');
+        checkAssets('pepper-node', releases.node, ['node-update.json', 'node-amd64.bin', 'node-arm64.bin']);
+      });
+    }
+  }),
+]);
+
+function checkAssets(repo, version, required) {
+  const latest = github(repo + '/releases/latest', '{tag_name, assets: [.assets[] | select(.size > 0) | .name]}');
+  requireThat(version && latest.tag_name === 'v' + version && required.every(a => latest.assets.includes(a)),
+    'check ' + repo + ' release version and artifacts');
+}
+if (published) await check('Windows public release', () => {
+  const version = downloads.windows?.version;
+  requireThat(version, 'missing Windows release record');
+  const installer = installerName(version);
+  checkAssets('pepper-windows', version, ['windows.json', installer, installer + '.blockmap']);
+});
+if (published) await check('Self-hosting revision', () => {
+  requireThat(/^[a-f0-9]{40}$/.test(composeRevision), 'pin the approved node commit in publicConfig.js');
+  requireThat(github('pepper-node/commits/' + composeRevision, '{sha}').sha === composeRevision, 'revision mismatch');
+});
+
+console.log('\n' + failures + ' automated blockers. Manual launch gates in docs/launch.md still apply.');
+process.exitCode = failures ? 1 : 0;

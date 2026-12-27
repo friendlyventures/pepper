@@ -1,0 +1,5 @@
+<resources>
+  <string name="pepper_passkey_domains" translatable="false">[
+    { \"include\": \"https://peppermessenger.com/.well-known/assetlinks.json\" }
+  ]</string>
+</resources>

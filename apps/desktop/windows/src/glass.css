@@ -1,0 +1,68 @@
+/* Low-priority positioning preserves absolute jump buttons and fixed panels. */
+@layer glass {
+  :is(.chat-glass, [data-glass]):has(> .win-glass-layer) { position: relative; }
+}
+
+:is(.chat-glass, [data-glass]):has(> .win-glass-layer) {
+  isolation: isolate;
+}
+.win-glass-layer {
+  position: absolute;
+  inset: 0;
+  width: 0;
+  height: 0;
+  /* Fractional display scaling can round the engine's box up by half a
+     pixel. Keep the canvas inside its host, including scrolling dialogs. */
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+}
+/* The lens paints an opaque face. With a 20% lens, leave 45% of the
+   actual backdrop visible in light mode and 32% in dark mode, whether
+   or not WebGL is available. Dark controls need cover over bright media. */
+.win-glass-layer[data-ready] { opacity: .20; }
+.chat-glass:has(> .win-glass-layer), [data-glass]:where(:not([data-glass="primary"])), .chat-date-chip {
+  --glass-light: 55%;
+  --glass-dark: 68%;
+  --glass-tone: color-mix(in srgb, var(--background), var(--text) 2%);
+  background-color: light-dark(
+    color-mix(in srgb, var(--glass-tone) var(--glass-light), transparent),
+    color-mix(in srgb, var(--panel) var(--glass-dark), transparent)
+  );
+  backdrop-filter: blur(9px) saturate(215%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent), 0 2px 7px #080a1809;
+}
+:is(.chat-glass, [data-glass]):has(> .win-glass-layer[data-ready]) {
+  --glass-light: 44%;
+  --glass-dark: 60%;
+}
+.chat-field.chat-glass textarea::placeholder { color: var(--muted); }
+/* Date chips and the compositor-only fallback get a faint directional sheen. */
+.chat-date-chip, :is(.chat-glass, [data-glass]):has(> .win-glass-layer:where(:not([data-ready]))) {
+  background-image: linear-gradient(180deg, #ffffff0c, transparent 45%, #ffffff07);
+}
+/* The send button owns its solid brand fill, including hover and disabled. */
+[data-glass="primary"] > .win-glass-layer[data-ready] { opacity: .28; }
+/* Keep a denser surface behind dialog content. */
+dialog[data-glass="panel"] {
+  background-color: color-mix(in srgb, var(--panel) 74%, transparent);
+  backdrop-filter: blur(13px) saturate(135%);
+  box-shadow: inset 0 0 0 1px var(--line), 0 14px 52px #080a1836;
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :is(.chat-glass, [data-glass]):not([data-glass="primary"]), .chat-date-chip {
+    background: var(--panel);
+    backdrop-filter: none;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  :is(.chat-glass, [data-glass]):has(> .win-glass-layer) { background-image: none; }
+}
+@media (forced-colors: active) {
+  :is(.chat-glass, [data-glass]):not(:focus-visible, :focus-within) {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+}

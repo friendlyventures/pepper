@@ -1,0 +1,18 @@
+{
+  "source": "friendlyventures/pepper",
+  "commit": "c5b635f28cd0c8a4b33539c8069325ea776f7d4e",
+  "excluded": [
+    "apps/node/YEET.md"
+  ],
+  "transformed": [
+    "apps/mobile/modules/pepper-actions/ios/PepperActions.podspec",
+    "apps/mobile/modules/pepper-iroh/ios/PepperIroh.podspec",
+    "apps/mobile/modules/pepper-layout/ios/PepperLayout.podspec",
+    "apps/mobile/modules/pepper-location/ios/PepperLocation.podspec",
+    "apps/mobile/modules/pepper-passkeys/ios/PepperPasskeys.podspec",
+    "apps/mobile/modules/pepper-preview/ios/PepperPreview.podspec",
+    "apps/mobile/modules/pepper-updates/ios/PepperUpdates.podspec"
+  ],
+  "files": 1202,
+  "treeSha256": "14e0f5679fb0dbd50883beaa4e543ae67f9e4ce58d97e53c173513d603948d7e"
+}

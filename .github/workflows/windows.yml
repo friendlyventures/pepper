@@ -1,0 +1,173 @@
+name: Windows
+on:
+  workflow_dispatch:
+    inputs:
+      live_map:
+        description: Check the deployed Apple Maps viewer with a synthetic location
+        type: boolean
+        default: false
+      transport_only:
+        description: Build and test the shared transport only
+        type: boolean
+        default: false
+      upgrade_from:
+        description: Expected latest published version to upgrade from (blank for a clean install)
+        type: string
+        default: ''
+      release_ready:
+        description: Produce a trusted-publisher artifact after Authenticode verification (ordinary build is unsigned beta)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  gallery:
+    if: ${{ !inputs.transport_only }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/windows/package-lock.json
+      - run: npm ci
+      - name: Capture desktop parity screens
+        run: |
+          node src/adapters/statements.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/parity-smoke.cjs
+      - name: Verify live Apple Maps
+        if: ${{ inputs.live_map }}
+        run: node scripts/parity-smoke.cjs location --live-map
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-screenshots
+          if-no-files-found: error
+          path: ${{ runner.temp }}/pepper-smoke-*/screenshots/**/*.png
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/windows/transport/target
+          key: pepper-windows-transport-v1-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
+          restore-keys: pepper-windows-transport-v1-
+      - name: Build transport
+        run: |
+          cargo build --locked --release --manifest-path transport/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --release --manifest-path transport/Cargo.toml
+      - name: Build and test Windows Hello
+        if: ${{ !inputs.transport_only }}
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
+          call passkeys\build.cmd
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !inputs.transport_only }}
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/windows/package-lock.json
+      - if: ${{ !inputs.transport_only }}
+        run: npm ci
+      - if: ${{ !inputs.transport_only }}
+        run: npm run build
+      - name: Exercise the keyboard switcher and capture screenshots
+        if: ${{ !inputs.transport_only }}
+        timeout-minutes: 5
+        run: node scripts/switcher-smoke.cjs
+      - name: Exercise private media exports in Electron
+        if: ${{ !inputs.transport_only }}
+        timeout-minutes: 2
+        run: node scripts/media-export-smoke.cjs
+      - if: ${{ !inputs.transport_only }}
+        run: npm run typecheck
+      - name: Check shared desktop behavior
+        if: ${{ !inputs.transport_only }}
+        run: node --test ../shared/*.test.mjs
+      - if: ${{ !inputs.transport_only }}
+        run: npm test
+      - name: Package Windows installer
+        if: ${{ !inputs.transport_only }}
+        run: npm run package
+      - name: Install and smoke test
+        if: ${{ !inputs.transport_only }}
+        timeout-minutes: 10
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          $setup = Get-Item out/Pepper-Setup-*-x64.exe
+          $cache = "$env:LOCALAPPDATA\pepper-windows-updater\installer.exe"
+          $installArgs = @('/S')
+          if ($env:UPGRADE_FROM) {
+            $base = node scripts/upgrade-base.cjs
+            if ($LASTEXITCODE -or !$base) { throw 'Failed to verify published installer' }
+            $previous = Start-Process -FilePath $base -ArgumentList '/S' -Wait -PassThru
+            if ($previous.ExitCode) { throw "Base installer failed $($previous.ExitCode)" }
+            if ((Get-FileHash $cache).Hash -ne (Get-FileHash $base).Hash) { throw 'Missing published update base' }
+            Write-Host "Upgrading $env:UPGRADE_FROM to $($setup.Name) on quit"
+            $installArgs = @('--updated', '/S')
+          }
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList $installArgs -Wait -PassThru
+          if ($install.ExitCode) { throw "Installer failed $($install.ExitCode)" }
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Pepper.exe | Select-Object -First 1
+          if (!$app) { throw 'No installed app' }
+          if ((Get-FileHash $cache).Hash -ne (Get-FileHash $setup.FullName).Hash) { throw 'Missing delta update base' }
+          if ((Get-FileHash "$($app.DirectoryName)\resources\app.asar").Hash -ne (Get-FileHash out/win-unpacked/resources/app.asar).Hash) { throw 'Installed app does not match candidate' }
+          .\scripts\verify-install.ps1 -Executable $app.FullName
+          if ($LASTEXITCODE) { throw 'Installed Pepper registration check failed' }
+          & "$($app.DirectoryName)\resources\bin\pepper-passkeys.exe" --self-test
+          if ($LASTEXITCODE) { throw 'Installed WebAuthn test failed' }
+          $test = Start-Process -FilePath $app.FullName -ArgumentList '--smoke-test' -NoNewWindow -Wait -PassThru
+          if ($test.ExitCode) { throw "App failed $($test.ExitCode)" }
+          # Hosted runners lack a physical GPU. Limit SwiftShader to this isolated process.
+          $gl = Start-Process -FilePath $app.FullName -ArgumentList @('--smoke-test', '--webgl-smoke', '--use-angle=swiftshader') -NoNewWindow -Wait -PassThru
+          if ($gl.ExitCode) { throw "Installed WebGL2 test failed $($gl.ExitCode)" }
+      - name: Verify release publisher and timestamp
+        if: ${{ !inputs.transport_only && inputs.release_ready }}
+        run: |
+          $setup = Get-Item out/Pepper-Setup-*-x64.exe
+          .\scripts\verify-authenticode.ps1 -Executable $setup.FullName
+          if ($LASTEXITCODE) { throw 'Release installer is not signed by Friendly Ventures LLC' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.transport_only }}
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            apps/desktop/windows/out/Pepper-Setup-*-x64.exe
+            apps/desktop/windows/out/Pepper-Setup-*-x64.exe.blockmap
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.transport_only && inputs.release_ready }}
+        with:
+          name: windows-release-ready
+          if-no-files-found: error
+          path: |
+            apps/desktop/windows/out/Pepper-Setup-*-x64.exe
+            apps/desktop/windows/out/Pepper-Setup-*-x64.exe.blockmap
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.transport_only && !cancelled() }}
+        with:
+          name: windows-installed-screenshots
+          if-no-files-found: error
+          path: ${{ runner.temp }}/pepper-smoke-*/screenshots/**/*.png

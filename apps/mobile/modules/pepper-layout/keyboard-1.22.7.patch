@@ -1,0 +1,133 @@
+--- KeyboardMovementObserver.swift
++++ KeyboardMovementObserver.swift
+@@ -21,6 +21,9 @@
+   @objc public var keyboardTrackingView = KeyboardTrackingView()
+   var animation: KeyboardAnimation?
+
++  // Without a UIKit animation transaction the provider must receive
++  // presentation frames instead of the final height at willShow.
++  var followKeyboardGuide = false
+   var prevKeyboardPosition = 0.0
+   var displayLink: CADisplayLink!
+   var interactiveKeyboardObserver: NSKeyValueObservation?
+--- KeyboardMovementObserver+Listeners.swift
++++ KeyboardMovementObserver+Listeners.swift
+@@ -24,9 +24,18 @@
+       self.duration = duration
+
+       onRequestAnimation()
+-      onEvent("onKeyboardMoveStart", Float(self.keyboardHeight) as NSNumber, 1, duration as NSNumber, tag)
++      followKeyboardGuide = KeyboardControllerConfiguration.usesKeyboardLayoutGuideTracking
++        && duration > 0 && UIView.inheritedAnimationDuration == 0
++        && keyboardTrackingView.view.frameTransitionInWindow.0 < keyboardHeight
++      if !followKeyboardGuide {
++        onEvent("onKeyboardMoveStart", Float(self.keyboardHeight) as NSNumber, 1, duration as NSNumber, tag)
++      }
+       onNotify("KeyboardController::keyboardWillShow", buildEventParams(self.keyboardHeight, duration, tag))
+
++      // A finger can take over before the spring's delayed didShow.
++      if KeyboardControllerConfiguration.usesKeyboardLayoutGuideTracking {
++        setupKVObserver()
++      }
+       setupKeyboardWatcher()
+       initializeAnimation(fromValue: prevKeyboardPosition, toValue: self.keyboardHeight)
+       scheduleDidEvent(height: self.keyboardHeight, duration: animation?.duration ?? CGFloat(duration) / 1000)
+@@ -45,6 +54,7 @@
+     self.duration = duration
+
+     onRequestAnimation()
++    followKeyboardGuide = false
+     onEvent("onKeyboardMoveStart", 0, 0, duration as NSNumber, tag)
+     onNotify("KeyboardController::keyboardWillHide", buildEventParams(0, duration, tag))
+
+@@ -68,6 +78,10 @@
+       let progress = min(height / self.keyboardHeight, 1.0)
+
+       onCancelAnimation()
++      if followKeyboardGuide {
++        followKeyboardGuide = false
++        onEvent("onKeyboardMoveStart", height as NSNumber, 1, 0, tag)
++      }
+       onEvent("onKeyboardMoveEnd", height as NSNumber, progress as NSNumber, duration as NSNumber, tag)
+       onNotify("KeyboardController::keyboardDidShow", buildEventParams(height, duration, tag))
+
+--- KeyboardMovementObserver+Interactive.swift
++++ KeyboardMovementObserver+Interactive.swift
+@@ -25,11 +25,6 @@
+     if UIResponder.isKeyboardPreloading {
+       return
+     }
+-    // if we are currently animating keyboard -> we need to ignore values from KVO
+-    if !displayLink.isPaused {
+-      return
+-    }
+-
+     if KeyboardEventsIgnorer.shared.shouldIgnore {
+       return
+     }
+@@ -47,6 +42,20 @@
+       return
+     }
+
++    if !displayLink.isPaused {
++      // A show or resize sets the model layer directly to its destination.
++      // A retreat into the interior is UIKit handing control to a drag.
++      guard KeyboardControllerConfiguration.usesKeyboardLayoutGuideTracking,
++            UIView.inheritedAnimationDuration == 0,
++            position > 0, position < keyboardHeight,
++            position < prevKeyboardPosition else { return }
++      removeKeyboardWatcher()
++      followKeyboardGuide = false
++      animation = nil
++      onCancelAnimation()
++      onNotify("KeyboardController::keyboardDidShow", buildEventParams(keyboardHeight, duration, tag))
++    }
++
+     prevKeyboardPosition = position
+
+     keyboardDidTask?.cancel()
+--- KeyboardMovementObserver+Watcher.swift
++++ KeyboardMovementObserver+Watcher.swift
+@@ -7,6 +7,8 @@
+
+ extension KeyboardMovementObserver {
+   @objc func setupKeyboardWatcher() {
++    // An interrupted transition must not reuse the previous spring.
++    animation = nil
+     // sometimes `will` events can be called multiple times.
+     // To avoid double re-creation of listener we are adding this condition
+     // (if active link is present, then no need to re-setup a listener)
+@@ -34,7 +36,10 @@
+     }
+
+     if animation == nil {
+-      initializeAnimation(fromValue: prevKeyboardPosition, toValue: keyboardHeight)
++      // A hide has zero target even though keyboardHeight keeps the
++      // last open size as the denominator for progress.
++      let hiding = notification?.keyboardMetaData().1?.cgRectValue.height == 0
++      initializeAnimation(fromValue: prevKeyboardPosition, toValue: hiding ? 0 : keyboardHeight)
+     }
+
+     prevKeyboardPosition = keyboardPosition
+@@ -51,7 +56,7 @@
+         // so for now we use approximation - we add a difference as
+         // beginTime - keyboardEventTime (but only in 0..0.016 range)
+         // and it gives satisfactory results (better than static delays)
+-        let duration = baseDuration + animation.diff
++        let duration = baseDuration + (followKeyboardGuide ? link.targetTimestamp - link.timestamp : animation.diff)
+       #else
+         // 2 frames because we read previous frame, but need to calculate the next frame
+         let duration = baseDuration + link.duration * 2
+@@ -65,6 +70,12 @@
+       animation.lastValue = keyboardPosition
+     }
+
++    if followKeyboardGuide {
++      // The iOS provider consumes moveStart and drag events only. Update
++      // its target without treating a timed transition as a finger drag.
++      onEvent("onKeyboardMoveStart", keyboardPosition as NSNumber,
++              keyboardPosition / keyboardHeight as NSNumber, 0, tag)
++    }
+     onEvent(
+       "onKeyboardMove",
+       keyboardPosition as NSNumber,

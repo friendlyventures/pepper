@@ -1,0 +1,22 @@
+.win-news { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.win-news > header { display: flex; align-items: center; gap: 8px; padding: 8px; }
+.win-news h1 { margin: 0; min-width: 0; flex: 1; }
+.win-news-title { min-width: 0; flex: 1; display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 600; color: var(--text); }
+.win-news-title bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.win-news-title svg { flex: none; }
+.win-news > header button, .win-news-posts > button { min-height: 30px; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: var(--primary); }
+.win-news > header button:hover, .win-news-posts > button:hover { background: var(--surface); }
+.win-news > header button { display: grid; place-items: center; color: var(--muted); }
+.win-news .win-list { padding: 0 14px; outline: none; }
+.win-news-posts { margin: 0 auto; display: flex; flex-direction: column; min-height: 100%; justify-content: flex-end; padding-top: 8px; }
+.win-news article { flex: none; overflow: hidden; background: var(--surface); border-radius: 16px 16px 16px 5px; margin-bottom: 14px; }
+.win-news article > div { padding: 11px 13px 9px; overflow-wrap: anywhere; user-select: text; }
+.win-news article h2 { margin: 0; font-size: 15px; font-weight: 650; line-height: 20px; }
+.win-news article p { color: var(--text); font-size: 14px; margin: 4px 0; text-align: left; line-height: 20px; white-space: pre-wrap; }
+.win-news time { display: block; text-align: right; font-size: 11px; color: var(--muted); }
+.win-news article button { padding: 0; position: relative; display: block; width: 100%; border-radius: 0; }
+.win-news article img { width: 100%; height: auto; display: block; }
+.win-news article video { position: absolute; inset: 0; width: 100%; height: 100%; }
+.win-news article button span { position: absolute; inset: 0; margin: auto; display: grid; place-items: center;
+  border-radius: 50%; width: 40px; height: 40px; color: white; background: #0008; }
+.win-news article button:focus-visible::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--primary); }

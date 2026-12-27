@@ -1,0 +1,58 @@
+require_relative '../node_modules/react-native-macos/scripts/react_native_pods'
+
+platform :macos, '14.0'
+project 'Pepper.xcodeproj'
+prepare_react_native_project!
+
+target 'Pepper' do
+  pod 'Sparkle', '2.9.6'
+  rn = '../node_modules/react-native-macos'
+  use_react_native!(
+    :path => rn,
+    :app_path => "#{Pod::Config.instance.installation_root}/.."
+  )
+  post_install do |installer|
+    react_native_post_install(installer, rn)
+
+    # react-native-macos 0.83.2 removes the selectable NSTextView on recycle
+    # but retains the last props. Reconcile against the actual view on reuse.
+    # Recheck this workaround when updating react-native-macos.
+    paragraph = File.join(__dir__, rn, 'React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm')
+    source = File.read(paragraph)
+    old = 'newParagraphProps.isSelectable != oldParagraphProps.isSelectable'
+    fixed = 'newParagraphProps.isSelectable != (_selectableTextView != nil)'
+    unless source.include?(fixed)
+      raise 'Recheck the macOS text selection fix against RCTParagraphComponentView' unless source.include?(old)
+      source.sub!(/^  const auto &oldParagraphProps = .*;\n/, '')
+      File.write(paragraph, source.sub(old, fixed))
+    end
+
+    Dir.chdir(File.join(__dir__, rn)) do
+      apply_fix = lambda do |file, marker, name|
+        next if File.read(file).include?(marker)
+        patch = File.expand_path("../scripts/#{name}.patch", __dir__)
+        system('/usr/bin/patch', '-s', '-f', '-p0', '-i', patch) ||
+          raise("Recheck #{name} against #{file}")
+      end
+
+      # RN macOS 0.83.2 starts visible apps on the unpaced background timer.
+      apply_fix.call('React/CoreModules/RCTTiming.mm', '_lastDisplayTick', 'display-timing')
+      # Match the empty AppKit caret to the current single-line field, even on reuse.
+      apply_fix.call('Libraries/Text/TextInput/Singleline/RCTUITextField.mm', 'self.alignment = alignment;', 'field-alignment')
+      # Fabric creates RCTUITextField directly and skips RCTSinglelineTextInputView's
+      # AppKit configuration. Long node IDs and URLs should scroll on one line.
+      apply_fix.call('Libraries/Text/TextInput/Singleline/RCTUITextField.mm', 'self.cell.usesSingleLineMode = YES;', 'field-single-line')
+      views = 'React/Fabric/Mounting/ComponentViews'
+      # Keep TextKit's live container attached while Fabric changes paragraph geometry.
+      apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", '_sizingParagraph', 'selectable-text')
+      # Use the live TextKit run for cursors on read-only message text.
+      apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", 'pepperMessageParagraph', 'message-cursor')
+      # Fabric can recycle a button as a plain view and then as a same-size
+      # button. Never reuse an NSTrackingArea that AppKit no longer owns.
+      apply_fix.call("#{views}/View/RCTViewComponentView.mm", '_trackingArea = nil;', 'hover-tracking')
+      # A scroll can enable maintainVisibleContentPosition during a mount. Only
+      # use an anchor measured in that mount and still attached to this list.
+      apply_fix.call("#{views}/ScrollView/RCTScrollViewComponentView.mm", '_firstVisibleView.superview != _contentView', 'scroll-anchor')
+    end
+  end
+end

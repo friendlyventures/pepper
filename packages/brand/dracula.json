@@ -1,0 +1,23 @@
+{
+  "background": "#282A36",
+  "panel": "#21222C",
+  "surface": "#363948",
+  "line": "#6272A4",
+  "text": "#F8F8F2",
+  "muted": "#BCC4E1",
+  "primary": "#FF79C6",
+  "onPrimary": "#21222C",
+  "primaryHover": "#8BE9FD",
+  "selection": "#393C4F",
+  "outgoing": "#4E3B67",
+  "onOutgoing": "#F8F8F2",
+  "outgoingNote": "#D8BDFF",
+  "online": "#50FA7B",
+  "onlineRing": "#21222C",
+  "warning": "#F1FA8C",
+  "error": "#FF998C",
+  "avatarBlue": "#364462",
+  "avatarPeach": "#633E4D",
+  "avatarViolet": "#523E6A",
+  "avatarSky": "#2B505C"
+}

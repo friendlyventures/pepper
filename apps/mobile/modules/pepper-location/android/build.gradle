@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.friendlyventures.pepper'
+version = '1.0.0'
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'com.google.android.gms:play-services-maps:20.1.0'
+}
+
+// Like the push client configuration, this is packaged in the app. Restrict
+// the key to Maps SDK for Android and the app's package/signing certificates.
+def directory = providers.environmentVariable('PEPPER_ANDROID_KEYS').orNull
+def mapsKey = directory ? providers.fileContents(layout.projectDirectory.file("$directory/maps-api-key")).asText.get().trim() : ''
+
+android {
+  namespace 'com.friendlyventures.pepper.location'
+  defaultConfig {
+    manifestPlaceholders.pepperMapsKey = mapsKey
+  }
+}

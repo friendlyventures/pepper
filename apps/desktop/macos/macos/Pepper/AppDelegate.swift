@@ -1,0 +1,318 @@
+import AppKit
+import React
+import React_RCTAppDelegate
+import ReactAppDependencyProvider
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMenuItemValidation {
+    private let reactDelegate = ReactDelegate()
+    private var factory: RCTReactNativeFactory?
+    let foregroundAlerts = ForegroundAlerts()
+    let photoDrop = PhotoDrop()
+    private var settingsAvailable = false
+    private var switchKeys: [NSEvent]?
+    private var switchDeadline: Timer?
+    let chats = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 930, height: 630),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered, defer: false
+    )
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Task.detached(priority: .utility) { MacDraftMedia.cleanAbandonedDrafts() }
+        installPushNotifications()
+        installMenus()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MacDraftMedia.close()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        reactDelegate.dependencyProvider = RCTAppDependencyProvider()
+        let factory = RCTReactNativeFactory(delegate: reactDelegate)
+        self.factory = factory
+        chats.title = "Pepper"
+        chats.delegate = self
+        // Links and ordinary text share one selectable paragraph. Receive movement
+        // within it as well as AppKit’s cursor updates on entry and focus changes.
+        chats.acceptsMouseMovedEvents = true
+        chats.contentMinSize = NSSize(width: 320, height: 360)
+        chats.titleVisibility = .hidden
+        chats.titlebarAppearsTransparent = true
+        chats.titlebarSeparatorStyle = .none
+        chats.backgroundColor = Self.canvasColor
+        chats.tabbingMode = .disallowed
+        // React mounts controls after launch, including the expandable theme picker.
+        chats.autorecalculatesKeyViewLoop = true
+        chats.center()
+        chats.setFrameAutosaveName("Chats")
+        MacWindow.trackWindow(chats)
+        MessageMenu.attach(to: chats)
+        chats.contentView = factory.rootViewFactory.view(withModuleName: "Pepper")
+        PepperUpdater.shared.start(in: chats)
+        chats.registerForDraggedTypes(PhotoPaste.dragTypes + [.string])
+        // For notification launches, let the response delegate open Chats
+        // only on a normal click. Inline replies can run in the background.
+        if notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] == nil {
+            Self.showConversationWindow()
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // The menu fires synchronously, but React mounts its search field
+            // on a later turn. Don't deliver fast typing or Return to a draft.
+            if let self, event.window === self.chats, self.switchKeys != nil,
+               event.modifierFlags.isDisjoint(with: [.command, .control]) {
+                if (self.switchKeys?.count ?? 0) < 64 { self.switchKeys?.append(event) }
+                return nil
+            }
+            // A field editor's default Tab walks the window's key view loop,
+            // including the covered composer. Cycle results here instead.
+            if let self, event.window === self.chats, event.keyCode == 48,
+               event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
+               self.inSwitcher, !self.isComposing {
+                MacWindow.command(event.modifierFlags.contains(.shift) ? "switchPrevious" : "switchNext")
+                return nil
+            }
+            // Holding Return to accept a suggestion must never send the draft
+            // on repeat. React Native's key event omits AppKit's repeat bit.
+            if let self, event.window === self.chats, event.isARepeat,
+               event.keyCode == 36 || event.keyCode == 76,
+               event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+               let editor = self.chats.firstResponder as? NSTextView, !editor.hasMarkedText() {
+                var parent: NSView? = editor
+                while let view = parent {
+                    if view.accessibilityIdentifier() == "composer" { return nil }
+                    parent = view.superview
+                }
+            }
+            // AppKit owns Escape during composition. Otherwise consume it here so
+            // the React text field doesn't also resign focus via cancelOperation:.
+            guard let self, event.window === self.chats, self.chats.isKeyWindow,
+                  event.charactersIgnoringModifiers == "\u{1b}",
+                  event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+                  !self.isComposing
+            else { return event }
+            if !event.isARepeat && !MessageMenu.dismiss() { MacWindow.command("escape") }
+            return nil
+        }
+    }
+
+    // Match React during startup and live resize, before it has painted every pixel.
+    private static let canvasColor: NSColor = {
+        guard let url = Bundle.main.url(forResource: "pepper", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let palette = try? JSONDecoder().decode([String: [String: String]].self, from: data) else { return .windowBackgroundColor }
+        return NSColor(name: nil) { appearance in
+            let mode = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "ember" : "cayenne"
+            guard let hex = palette[mode]?["background"], let rgb = UInt32(hex.dropFirst(), radix: 16)
+            else { return .windowBackgroundColor }
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+    }()
+
+    private var isComposing: Bool {
+        (chats.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(pasteInEditor(_:)):
+            return NSApp.target(forAction: #selector(NSText.paste(_:))) != nil
+        case #selector(showSettings):
+            return settingsAvailable && !isComposing && chats.attachedSheet == nil
+        case #selector(switchChat):
+            return settingsAvailable && chats.isKeyWindow && !isComposing && chats.attachedSheet == nil && switchKeys == nil
+        case #selector(toggleSidebar), #selector(previousChat), #selector(nextChat):
+            return chats.isKeyWindow && !isComposing
+        default:
+            return true
+        }
+    }
+
+    // Closing the last window keeps the mailbox and its in-progress draft alive.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        dismissPhoto()
+        sender.orderOut(nil)
+        return false
+    }
+
+    @objc static func showConversationWindow() {
+        guard let delegate = NSApp.delegate as? AppDelegate else { return }
+        delegate.dismissPhoto()
+        NSApp.activate()
+        delegate.chats.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        Self.showConversationWindow()
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        Self.showConversationWindow()
+        for url in urls.prefix(8) { MacWindow.openLink(url) }
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL else { return false }
+        self.application(application, open: [url])
+        return true
+    }
+
+    private func installMenus() {
+        let bar = NSMenu()
+        func menu(_ title: String) -> NSMenu {
+            let menu = NSMenu(title: title)
+            let item = NSMenuItem()
+            item.submenu = menu
+            bar.addItem(item)
+            return menu
+        }
+        let app = menu("Pepper")
+        app.addItem(withTitle: "About Pepper", action: #selector(NSApp.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        PepperUpdater.shared.addMenuItem(to: app)
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Pepper", action: #selector(NSApp.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Pepper", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+        let file = menu("File")
+        file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n")
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = menu("Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(pasteInEditor(_:)), keyEquivalent: "v").target = self
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Find", action: #selector(findChat), keyEquivalent: "f")
+        edit.addItem(withTitle: "Search All Chats", action: #selector(findAllChats), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.shift, .command]
+        let view = menu("View")
+        view.addItem(withTitle: "Switch Chat…", action: #selector(switchChat), keyEquivalent: "k").target = self
+        view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+            .keyEquivalentModifierMask = [.control, .command]
+        view.addItem(.separator())
+        view.addItem(withTitle: "Previous Chat", action: #selector(previousChat),
+                     keyEquivalent: String(NSEvent.SpecialKey.upArrow.unicodeScalar))
+            .keyEquivalentModifierMask = [.option, .command]
+        view.addItem(withTitle: "Next Chat", action: #selector(nextChat),
+                     keyEquivalent: String(NSEvent.SpecialKey.downArrow.unicodeScalar))
+            .keyEquivalentModifierMask = [.option, .command]
+        let window = menu("Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
+        NSApp.mainMenu = bar
+    }
+
+    @objc private func pasteInEditor(_ sender: NSMenuItem) {
+        if chats.isKeyWindow, let editor = chats.firstResponder as? NSTextView,
+           editor.isEditable, !editor.hasMarkedText() {
+            // Multiline TextInput replaces its backing editor. Tag its stable
+            // container so only the current composer accepts image data.
+            var parent = editor.superview
+            while let view = parent {
+                let id = view.accessibilityIdentifier()
+                if id.hasPrefix("photo-composer:") {
+                    if PhotoPaste.handle(.general, composer: id, emit: MacWindow.photoPaste) { return }
+                    break
+                }
+                parent = view.superview
+            }
+        }
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
+    }
+
+    @objc private func findChat() { Self.showConversationWindow(); MacWindow.command("find") }
+    @objc private func findAllChats() { Self.showConversationWindow(); MacWindow.command("findAll") }
+    @objc private func newChat() { Self.showConversationWindow(); MacWindow.command("newChat") }
+    @objc private func showSettings() { Self.showConversationWindow(); MacWindow.command("settings") }
+    func setSettingsAvailable(_ available: Bool) {
+        settingsAvailable = available
+        if !available { cancelSwitchKeys() }
+    }
+
+    @objc private func switchChat() {
+        // A stalled JS bridge or unsuccessful focus must never trap input.
+        switchKeys = []
+        switchDeadline = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(cancelSwitchKeys),
+                                             userInfo: nil, repeats: false)
+        MacWindow.command("switchChat")
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        cancelSwitchKeys()
+    }
+
+    @objc private func cancelSwitchKeys() {
+        switchDeadline?.invalidate()
+        switchDeadline = nil
+        switchKeys = nil
+    }
+
+    private var inSwitcher: Bool {
+        guard chats.isKeyWindow, chats.attachedSheet == nil,
+              let editor = chats.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
+        var view = editor.delegate as? NSView
+        while let current = view {
+            if current.accessibilityIdentifier() == "quick-switcher" { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    func finishQuickSwitch(_ ready: Bool) {
+        let queued = switchKeys
+        cancelSwitchKeys()
+        guard ready, let queued else { return }
+        for event in queued {
+            guard inSwitcher else { break }
+            NSApp.sendEvent(event)
+            if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 { break }
+        }
+    }
+    @objc private func toggleSidebar() { MacWindow.command("toggleSidebar") }
+    @objc private func previousChat() { MacWindow.command("previousChat") }
+    @objc private func nextChat() { MacWindow.command("nextChat") }
+
+    func setNodeUpdate(_ title: String, ordering: Bool, error: String) {
+        PepperUpdater.shared.setNodeUpdate(title, ordering: ordering, error: error)
+    }
+
+    func finishNodeUpdate(_ token: String) {
+        PepperUpdater.shared.finishNodeUpdate(token)
+    }
+
+    func setUpdateBlocked(_ blocked: Bool) {
+        PepperUpdater.shared.blocked = blocked
+    }
+}
+
+private final class ReactDelegate: RCTDefaultReactNativeFactoryDelegate {
+    override func sourceURL(for bridge: RCTBridge) -> URL? { bundleURL() }
+
+    override func bundleURL() -> URL? {
+        #if DEBUG
+        let settings = RCTBundleURLProvider.sharedSettings()
+        settings.jsLocation = "localhost:8082"
+        return settings.jsBundleURL(forBundleRoot: "index")
+        #else
+        return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
+        #endif
+    }
+}

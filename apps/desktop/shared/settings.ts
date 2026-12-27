@@ -1,0 +1,57 @@
+import { useEffect, useState } from 'react';
+import { useAppearance } from '../../mobile/appearance';
+import { usePepperNews } from '../../mobile/usePepperNews';
+import { useChat } from '../../mobile/chatContext';
+import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
+import { relayDetail } from '../../mobile/useConnectionTitle';
+import { useDebugMode } from '../../mobile/debugMode';
+import type { NotificationControl, NotificationMode } from '../../mobile/model';
+
+export type SettingsProps = {
+  visible: boolean;
+  onProfile: () => void;
+  onInvitations: () => void;
+  onSaved: (id: string) => void;
+};
+
+export function useDesktopSettings(visible: boolean) {
+  const chat = useChat();
+  const channel = usePepperNews();
+  const debug = useDebugMode();
+  const [confirm, setConfirm] = useState(false);
+  const [mediaExpanded, setMediaExpanded] = useState(false);
+  const { endPreview } = useAppearance();
+  // A covered Settings pane stays mounted to preserve its scroll position.
+  useEffect(() => visible ? endPreview : undefined, [visible, endPreview]);
+  const demo = chat.connection === 'demo';
+  return {
+    ...chat, channel, debug, demo, confirm, setConfirm,
+    displayedNodeVersion: demo ? undefined : chat.nodeVersion || chat.nodeUpdates?.current,
+    pinLayout: chat.setPinsAsRows && {
+      title: 'Show pins as chat rows',
+      detail: chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined,
+      value: !!chat.pinsAsRows, onValueChange: chat.setPinsAsRows,
+    },
+    media: mediaQualitySettings(chat), mediaExpanded, toggleMedia: () => setMediaExpanded(open => !open),
+    saved: chat.contacts.find(person => person.saved),
+    accountTitle: demo ? 'Local demo' : 'Account & node',
+    relayNote: chat.relayed ? relayDetail : undefined,
+    logoutLabel: demo ? 'Exit demo' : 'Log out…',
+  };
+}
+
+export const notificationLabels = { preview: 'Previews', generic: 'No previews', off: 'Off' };
+
+export function notificationOptions(settings: NotificationControl) {
+  const mode: NotificationMode = !settings.enabled ? 'off' : settings.previews ? 'preview' : 'generic';
+  const unavailable = settings.issue === 'node' || settings.issue === 'build';
+  const options: NotificationMode[] = unavailable ? ['off'] : settings.supported
+    ? ['preview', 'generic', 'off'] : ['generic', 'off'];
+  const note = settings.issue === 'node' ? 'Notifications are unavailable on this node.'
+    : settings.issue === 'build' ? 'Notifications are unavailable in this build.'
+    : settings.issue === 'repair' ? 'Couldn’t reconnect notifications. We’ll retry when you return to the app.'
+    : settings.issue === 'blocked' ? 'Allow Pepper in System Settings → Notifications.'
+    : !settings.supported ? 'Message previews are currently unavailable.'
+    : 'Previews can show the sender and message on your lock screen.';
+  return { mode, options, note };
+}

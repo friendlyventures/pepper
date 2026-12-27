@@ -1,0 +1,107 @@
+--- React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
+@@ -69,5 +69,7 @@
+ // Handles both text rendering and native text selection.
+ #if TARGET_OS_OSX // [macOS
+-@interface RCTParagraphSelectableTextView : NSTextView
++@interface RCTParagraphSelectableTextView : NSTextView {
++  BOOL _sizingParagraph;
++}
+
+ - (void)setNeedsDisplay;
+@@ -158,4 +160,5 @@
+   const auto &newParagraphProps = static_cast<const ParagraphProps &>(*props);
+
++  const bool paragraphChanged = _paragraphAttributes != newParagraphProps.paragraphAttributes;
+   _paragraphAttributes = newParagraphProps.paragraphAttributes;
+   _textView.paragraphAttributes = _paragraphAttributes;
+@@ -170,4 +173,6 @@
+     }
+     // macOS]
++  } else if (_selectableTextView && paragraphChanged) {
++    [self updateSelectableTextStorage];
+   }
+
+@@ -191,6 +196,20 @@
+   // Using stored `_layoutMetrics` as `oldLayoutMetrics` here to avoid
+   // re-applying individual sub-values which weren't changed.
++  const auto oldSize = _layoutMetrics.getContentFrame().size;
+   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:_layoutMetrics];
+   _textView.layoutMetrics = _layoutMetrics;
++#if TARGET_OS_OSX
++  if (_selectableTextView) {
++    // The superclass already resized the content view. Its TextKit container
++    // tracks that width without tearing down text storage during live resize.
++    if (oldSize != _layoutMetrics.getContentFrame().size) {
++      if (_paragraphAttributes.adjustsFontSizeToFit) {
++        [self updateSelectableTextStorage];
++      }
++      [_selectableTextView setNeedsDisplay:YES];
++    }
++    return;
++  }
++#endif
+   [_textView setNeedsDisplay];
+   [self setNeedsLayout];
+@@ -240,5 +259,12 @@
+   _selectableTextView.selectable = YES;
+   _selectableTextView.verticallyResizable = NO;
++  _selectableTextView.horizontallyResizable = NO;
++  _selectableTextView.minSize = NSZeroSize;
++  _selectableTextView.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+   _selectableTextView.layoutManager.usesFontLeading = NO;
++  _selectableTextView.textContainer.lineFragmentPadding = 0;
++  _selectableTextView.textContainer.widthTracksTextView = YES;
++  _selectableTextView.textContainer.heightTracksTextView = NO;
++  _selectableTextView.textContainer.containerSize = NSMakeSize(self.bounds.size.width, CGFLOAT_MAX);
+ #else // macOS]
+   _selectableTextView.editable = NO;
+@@ -303,19 +329,12 @@
+
+ #if TARGET_OS_OSX // [macOS
+-  // Sync the layout infrastructure into the NSTextView.
+-  NSLayoutManager *layoutManager = textStorage.layoutManagers.firstObject;
+-  NSTextContainer *textContainer = layoutManager.textContainers.firstObject;
+-  [_selectableTextView replaceTextContainer:textContainer];
+-
+-  // Detach layout managers from the source text storage before syncing content.
+-  NSArray<NSLayoutManager *> *managers = [[textStorage layoutManagers] copy];
+-  for (NSLayoutManager *manager in managers) {
+-    [textStorage removeLayoutManager:manager];
+-  }
+-
+-  _selectableTextView.minSize = frame.size;
+-  _selectableTextView.maxSize = frame.size;
+-  _selectableTextView.frame = frame;
+-  [[_selectableTextView textStorage] setAttributedString:textStorage];
++  // Keep AppKit's layout manager, container and selection for the view's
++  // lifetime. Only the attributed content and wrapping rules come from RN.
++  NSTextContainer *source = textStorage.layoutManagers.firstObject.textContainers.firstObject;
++  _selectableTextView.textContainer.lineBreakMode = source.lineBreakMode;
++  _selectableTextView.textContainer.maximumNumberOfLines = source.maximumNumberOfLines;
++  if (![_selectableTextView.textStorage isEqualToAttributedString:textStorage]) {
++    [_selectableTextView.textStorage setAttributedString:textStorage];
++  }
+ #else // macOS]
+   // On iOS, set the attributed text directly. UITextView manages its own layout.
+@@ -711,4 +730,20 @@
+ #if TARGET_OS_OSX
+
++// NSTextView tries to reveal its insertion point from setFrameSize: even
++// for a read-only paragraph. That scrolls the entire enclosing transcript
++// after its footer has pinned. Only suppress reveals during that call.
++- (void)setFrameSize:(NSSize)size
++{
++  BOOL wasSizing = _sizingParagraph;
++  _sizingParagraph = YES;
++  [super setFrameSize:size];
++  _sizingParagraph = wasSizing;
++}
++
++- (BOOL)scrollRectToVisible:(NSRect)rect
++{
++  return !_sizingParagraph && [super scrollRectToVisible:rect];
++}
++
+ - (void)setNeedsDisplay
+ {

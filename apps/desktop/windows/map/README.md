@@ -1,0 +1,9 @@
+# Windows Apple Maps viewer
+
+The Electron app embeds `https://maps.peppermessenger.com/` for visible shared location cards and the interactive viewer. A preview uses an inert, popup-free frame that follows the shared coordinates. The frame is released when it scrolls away or the window hides. Keep this origin dedicated to maps. It has no preload bridge or device location permission. Treat the frame as untrusted. Exchange only validated scene data and viewer controls using the explicit app and frame origins. Never put coordinates in the viewer URL.
+
+Deploy this Worker separately from the installer. Preserve the frame protocol for installed clients. From this directory run `npm ci`, `npm test` and `npm run build`, then `npm run deploy` with Cloudflare access to the Friendly Ventures account. Use the dedicated Pepper Worker and custom domain. Keep workers.dev and preview URLs disabled.
+
+For an initial deployment or rotation, create a [Maps token](https://developer.apple.com/documentation/mapkitjs/creating-a-maps-token) of type MapKit JS with Domain restricted to maps.peppermessenger.com. Use `npm run deploy -- --secrets-file /path/to/temporary.json` with the single field `PEPPER_MAPKIT_TOKEN`. Remove the temporary file after use. The browser receives this domain-restricted token by design. Never supply a signing key or unrestricted token. The Worker rejects requests on other origins and returns 503 for a missing token. Confirm the actual restriction in the Apple developer portal during provisioning.
+
+From the Windows directory, run `npm test` for isolated frame tests and `node scripts/parity-smoke.cjs location --live-map` for real Apple Maps with synthetic locations. The Windows workflow offers the same opt-in check. Review the narrow and wide captures for the pin and Apple attribution. The offline parity gallery blocks network traffic intentionally.

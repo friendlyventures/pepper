@@ -1,0 +1,30 @@
+.win-code-rail {
+  align-self: center;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 19px;
+  margin-block: 4px;
+}
+.win-code-rail:hover { background-color: var(--selection); }
+dialog.win-code-card { width: min(94vw, 360px); text-align: center; border-radius: 24px; }
+.win-code-card h2 { margin: 10px 0 0; font-size: 20px; }
+.win-code-card small { color: var(--muted); font-size: 14px; }
+.win-code-card strong { display: block; margin-top: 18px; overflow-wrap: anywhere; font-size: 15px; }
+.win-code-copy {
+  display: block;
+  margin: 6px auto 0;
+  min-height: 44px;
+  border-radius: 8px;
+  color: var(--primary);
+  font-size: min(9vw, 34px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+}
+.win-code-copy:hover { color: var(--primaryHover); }
+.win-code-copy:active { opacity: .7; }
+.win-code-card p { margin: 16px 0 20px; font-size: 15px; line-height: 21px; }
+dialog.win-code-card .win-action { width: 100%; min-height: 44px; border-radius: 14px; font-size: 16px; }

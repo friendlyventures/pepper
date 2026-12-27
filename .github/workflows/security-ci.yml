@@ -1,0 +1,226 @@
+name: Security CI
+
+# Pull requests use GitHub-hosted machines with no publisher secrets.
+# Persistent signing runners are reachable only from manually dispatched release workflows.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '31 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_native: ${{ steps.plan.outputs.run_native }}
+      run_advisories: ${{ steps.plan.outputs.run_advisories }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - id: plan
+        run: node ci/plan-security-ci.mjs
+
+  javascript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: node ci/check-workflow-security.mjs
+      - run: node --test ci/check-workflow-security.test.mjs
+      - run: node --test ci/plan-security-ci.test.mjs
+      - run: node --test scripts/open-source/*.test.mjs
+      - name: Verify the public source snapshot from this private commit
+        if: github.repository == 'friendlyventures/pepper'
+        run: |
+          snapshot=$(mktemp -d)
+          trap 'rm -rf "$snapshot"' EXIT
+          node scripts/open-source/export.mjs "$snapshot"
+          node scripts/open-source/check-snapshot.mjs --verify-manifest "$snapshot"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: node --test apps/backend/test/*.test.js apps/mobile/test/*.test.mjs
+      - run: npm test -w pepper-push
+
+  node:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Documentation-only pull request
+        if: needs.changes.outputs.run_native == 'false'
+        run: echo 'Native node checks are unchanged by this documentation-only pull request.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.run_native != 'false'
+        with:
+          persist-credentials: false
+      - name: Identify hosted Rust toolchain
+        if: needs.changes.outputs.run_native != 'false'
+        id: rust-toolchain
+        run: |
+          printf 'key=%s-%s\n' "$(rustc --version | cut -d ' ' -f 2)" "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.run_native != 'false'
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/node/target
+          key: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/node/Cargo.lock') }}
+          restore-keys: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
+      - name: Install build dependencies
+        if: needs.changes.outputs.run_native != 'false'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
+      - name: Test node authentication and federation
+        if: needs.changes.outputs.run_native != 'false'
+        run: cargo test --locked --manifest-path apps/node/Cargo.toml
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          needs.changes.outputs.run_native != 'false' &&
+          steps.rust-cache.outputs.cache-hit != 'true' &&
+          (github.repository == 'friendlyventures/pepper' || github.repository == 'friendlyventures/pepper-source') &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule')
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/node/target
+          key: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/node/Cargo.lock') }}
+
+  windows:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - name: Documentation-only pull request
+        if: needs.changes.outputs.run_native == 'false'
+        working-directory: .
+        run: echo 'Native Windows checks are unchanged by this documentation-only pull request.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.run_native != 'false'
+        with:
+          persist-credentials: false
+      - name: Identify hosted Rust toolchain
+        if: needs.changes.outputs.run_native != 'false'
+        id: rust-toolchain
+        run: |
+          $version = (rustc --version).Split(' ')[1]
+          "key=$version-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.run_native != 'false'
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/windows/transport/target
+          key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
+          restore-keys: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.run_native != 'false'
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/windows/package-lock.json
+      - if: needs.changes.outputs.run_native != 'false'
+        run: npm ci
+      - if: needs.changes.outputs.run_native != 'false'
+        run: npm run build
+      - if: needs.changes.outputs.run_native != 'false'
+        run: npm run typecheck
+      - if: needs.changes.outputs.run_native != 'false'
+        run: npm test
+      - if: needs.changes.outputs.run_native != 'false'
+        run: cargo test --locked --manifest-path transport/Cargo.toml
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          needs.changes.outputs.run_native != 'false' &&
+          steps.rust-cache.outputs.cache-hit != 'true' &&
+          (github.repository == 'friendlyventures/pepper' || github.repository == 'friendlyventures/pepper-source') &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule')
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/windows/transport/target
+          key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
+
+  cargo-advisories:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: No Rust dependency or audit-policy changes
+        if: needs.changes.outputs.run_advisories == 'false'
+        run: echo 'Weekly scans cover new advisories; this change does not affect Rust dependencies.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.run_advisories != 'false'
+        with:
+          persist-credentials: false
+      - name: Install pinned auditor
+        if: needs.changes.outputs.run_advisories != 'false'
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 install cargo-audit --version 0.22.2 --locked
+      - name: Check all Rust lockfiles against current advisories
+        if: needs.changes.outputs.run_advisories != 'false'
+        run: |
+          set -euo pipefail
+          cargo audit --file apps/node/Cargo.lock
+          cargo audit --no-fetch --file apps/desktop/windows/transport/Cargo.lock
+          cargo audit --no-fetch --file apps/mobile/modules/pepper-iroh/rust/Cargo.lock
+          cargo audit --no-fetch --file examples/bots/rust/Cargo.lock
+
+  codeql:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

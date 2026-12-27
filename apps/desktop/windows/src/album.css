@@ -1,0 +1,63 @@
+.win-group-dialog.win-forward[open] {
+  height: min(474px, 100dvh - 20px - var(--titlebar-height, 32px));
+  max-height: calc(100dvh - 20px - var(--titlebar-height, 32px));
+}
+.win-group-dialog.win-forward::backdrop { background: #0005; }
+.win-forward .win-field {
+  min-height: 30px;
+  background: var(--background);
+}
+.win-forward .win-field:focus { border-color: var(--line); box-shadow: none; }
+.win-forward .win-field:focus-visible { border-color: var(--primary); }
+.win-forward-grid button[data-active] { background: var(--selection); }
+.win-forward .win-forward-grid { scrollbar-gutter: auto; }
+.win-forward [aria-pressed=true] .win-forward-avatar > :first-child { transform: scale(.87); }
+.win-forward-options button:not(.win-forward-preview) { color: var(--text); }
+.win-forward-options button:not(.win-forward-preview) svg { color: var(--primary); }
+
+dialog.chat-dialog::backdrop { background: black; }
+.chat-dialog .chat-viewer-stage {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  /* Oversize tracks must start at the origin so both edges remain reachable. */
+  grid-template: max-content / max-content;
+  place-content: safe center;
+}
+.chat-viewer .chat-viewer-stage[data-zoom] :is(img, video) {
+  width: calc(min(100vw, 100vh * var(--aspect)) * var(--zoom));
+  height: calc(min(100vh, 100vw / var(--aspect)) * var(--zoom));
+}
+.chat-viewer .chat-viewer-stage[data-zoom=true] { touch-action: none; cursor: grab; }
+.chat-viewer .chat-viewer-stage[data-zoom=true]:active { cursor: grabbing; }
+.chat-dialog .chat-hud > div {
+  top: 16px;
+  right: 16px;
+  padding: 2px 4px;
+  color-scheme: dark;
+  --background: #000;
+  --panel: #303032;
+  --line: #ffffff21;
+  background-color: color-mix(in srgb, var(--panel) 68%, transparent);
+}
+.chat-dialog .chat-hud > div svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.chat-dialog .chat-hud > .chat-motion-controls { left: 16px; right: auto; }
+.chat-dialog .chat-hud svg.chat-motion-symbol { width: 20px; height: 20px; }
+.chat-photo > .chat-motion-symbol {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  color: white;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 50%));
+  pointer-events: none;
+}
+.chat-photo:has(> .chat-transfer) > .chat-motion-symbol,
+.chat-stack:has(> .chat-transfer) .chat-motion-symbol { display: none; }
+/* Keep mouse navigation discoverable near each edge without obscuring the photo. */
+.chat-dialog .chat-hud > button { opacity: 0; transition: opacity .15s; }
+.chat-dialog .chat-hud > button:is(:hover, :focus-visible) { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .win-group-dialog.win-forward[open] { animation: win-dim .14s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-dialog .chat-hud, .chat-dialog .chat-hud > button { transition: none; }
+}

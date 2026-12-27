@@ -1,0 +1,282 @@
+import '../../mobileLargeFiles';
+import { requireNativeModule } from 'expo';
+import { Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { ActivityIndicator, Button, Linking, Platform, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ChatContext } from '../../chatContext';
+import { LocationProvider } from '../../liveLocation';
+import { type Invitation, noInvitation, receiveInvitation } from '../../mobileInvitation';
+import { restorePendingInvitation, savePendingInvitation } from '../../pendingInvitation';
+import { remember, restore } from '../../mailbox';
+import { showAlert } from '../../showAlert';
+import type { ChatsProps, Device, SessionAction } from '../../model';
+import { PairScreen } from '../../screens';
+import { ChatSearchProvider } from '../../screens/ChatSearch';
+import { useSidebarWidth } from '../../screens/ChatList';
+import { DesktopSignIn } from '../../screens/DesktopSignIn';
+import { PhotoLightboxProvider } from '../../screens/PhotoLightbox';
+import { ScreenProvider, useScreen } from '../../screens/Screen';
+import { ShareSheet, useUnpairedSharing } from '../../screens/ShareSheet';
+import { AddContact } from '../../screens/contacts';
+import { useTheme } from '../../screens/theme';
+import { NodeUpdateSheet } from '../../screens/NodeUpdateSheet';
+import { UpdateProvider } from '../../screens/UpdateButton';
+import { useDemo } from '../../useDemo';
+import { useMailbox } from '../../useMailbox';
+
+function showDesktop(current: Invitation | null, endpoint: string): Invitation {
+  // A camera link can complete the open scanner, never replace a code under review.
+  if (current && (current.type !== 'desktop' || current.value)) return current;
+  return { type: 'desktop', value: endpoint };
+}
+
+type Invitations = {
+  notice: string;
+  invitation: Invitation | null;
+  setInvitation: Dispatch<SetStateAction<Invitation | null>>;
+  setSharing: (busy: boolean) => void;
+};
+
+function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
+  const { base, color, navigation } = useTheme();
+  const sidebar = useSidebarWidth();
+  const { vertical } = useScreen();
+  return (
+    <GestureHandlerRootView style={base.screen}>
+      <KeyboardProvider>
+        <ChatContext.Provider value={value}>
+          <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
+            <ThemeProvider value={navigation}>
+              <ChatSearchProvider key={value.account.id}>
+              <Stack screenOptions={{
+                // On a vertical bar UIKit keeps the items stationary during a
+                // push or interactive pop. The chat still lays out edge to edge.
+                headerShown: vertical,
+                headerTransparent: vertical,
+                headerTitle: '',
+                // The Duo rail has no titles for UIKit's history menu. Keep
+                // the native chevron, but don't expand it into an empty menu.
+                // Native-stack's "minimal" mode bypasses the menu override.
+                headerBackButtonMenuEnabled: vertical ? false : undefined,
+                headerBackButtonDisplayMode: vertical ? 'default' : 'minimal',
+                headerTintColor: color.primary,
+                statusBarStyle: viewingPhoto || navigation.dark ? 'light' : 'dark',
+                statusBarHidden: hideStatus,
+                contentStyle: { backgroundColor: color.background },
+              }}>
+                <Stack.Screen name="index" />
+                <Stack.Screen name="conversation" options={{ animation: sidebar ? 'none' : 'default' }} />
+                <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
+              </Stack>
+              </ChatSearchProvider>
+            </ThemeProvider>
+          )}</PhotoLightboxProvider>
+          {value.requests && invitations?.invitation?.type === 'contact' && (
+            <AddContact link={invitations.invitation.value} requests={value.requests} notice={invitations.notice}
+              change={value => invitations.setInvitation({ type: 'contact', value })}
+              close={() => invitations.setInvitation(null)} />
+          )}
+          {value.nodeUpdates?.visible && <NodeUpdateSheet />}
+        </ChatContext.Provider>
+      </KeyboardProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWork, newGuest }: {
+  newGuest: boolean;
+  device: Device; disconnect: (action: SessionAction) => void; setBusy: ChatsProps['setBusy'];
+  invitations: Invitations; deferAutomatic: boolean; hasWork: boolean;
+}) {
+  const { base } = useTheme();
+  const value = useMailbox(device, disconnect, setBusy, {
+    add: () => invitations.setInvitation({ type: 'contact', value: '' }), setSharing: invitations.setSharing,
+  });
+  // The authenticated first sync supplies the host contact. Never infer a
+  // profile from invitation text or interrupt another route while offline.
+  const waiting = useRef(newGuest);
+  const router = useRouter();
+  const path = usePathname();
+  useEffect(() => {
+    if (!waiting.current) return;
+    if (invitations.invitation || path !== '/' || value.connection === 'revoked') {
+      waiting.current = false;
+      return;
+    }
+    const host = value.contacts.find(person => person.id === device.nodeId && !person.deleted);
+    if (host) {
+      waiting.current = false;
+      router.navigate({ pathname: '/conversation', params: { peer: host.id } });
+    }
+  }, [value.contacts, device.nodeId, invitations.invitation, path, router, value.connection]);
+  if (value.connection === 'revoked') {
+    return <SafeAreaView style={[base.screen, base.center]}>
+      <Text style={base.copy}>Couldn’t clear this phone’s local data.</Text>
+      <Button title="Retry cleanup" onPress={() => void value.endSession('forget')} />
+    </SafeAreaView>;
+  }
+  const linkDesktop = () => invitations.setInvitation({ type: 'desktop', value: '' });
+  return <>
+    <UpdateProvider nodeUpdates={value.nodeUpdates} deferAutomatic={deferAutomatic} hasWork={hasWork}>
+      <LocationProvider book={value}>
+        <ChatStack value={{ ...value, linkDesktop, nodeId: device.nodeId }} invitations={invitations} />
+      </LocationProvider>
+      <ShareSheet book={value} device={device} />
+    </UpdateProvider>
+    {invitations.invitation?.type === 'desktop' &&
+      <DesktopSignIn notice={invitations.notice} device={device} account={value.account} endpoint={invitations.invitation.value}
+        scanned={endpoint => invitations.setInvitation(current => current && showDesktop(current, endpoint))}
+        close={() => invitations.setInvitation(null)} />}
+  </>;
+}
+
+function Demo({ exit }: { exit: () => void }) {
+  return <ChatStack value={useDemo(exit)} />;
+}
+
+function LinkNotice({ notice }: { notice: string }) {
+  const { base, color } = useTheme();
+  const { paddingTop, paddingLeft, paddingRight } = useScreen();
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: paddingTop + 8, left: paddingLeft + 16, right: paddingRight + 16 }}>
+      <Text testID="join-notice" accessibilityRole="alert"
+        style={[base.copy, { color: color.text, padding: 14, borderRadius: 15, backgroundColor: color.surface }]}>
+        {notice}
+      </Text>
+    </View>
+  );
+}
+
+export default function Layout() {
+  const { color, navigation } = useTheme();
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    // In edge-to-edge mode Android draws the three-button bar. Keep its
+    // icon contrast in sync with the palette, including a temporary preview.
+    const actions = requireNativeModule<{ setNavigationBarDark?: (dark: boolean) => Promise<void> }>('PepperActions');
+    void actions.setNavigationBarDark?.(navigation.dark);
+  }, [navigation.dark]);
+  const [device, setDevice] = useState<Device | null>();
+  useUnpairedSharing(device === null);
+  const [demo, setDemo] = useState(false);
+  const [newGuest, setNewGuest] = useState(false);
+  // A draft may be underneath a profile sheet on a wide display. Closing the
+  // sheet must not let an OTA reload discard the still-open draft.
+  const [blockers, setBlockers] = useState(0);
+  const [passive, setPassive] = useState(0);
+  const setBusy = useCallback<ChatsProps['setBusy']>((active, scope) => {
+    const adjust = scope === 'automatic' ? setPassive : setBlockers;
+    adjust(count => Math.max(0, count + (active ? 1 : -1)));
+  }, []);
+  // Remount the pairing screen with an opaque counter, never a secret URL as a React key.
+  const [links, setLinks] = useState(noInvitation);
+  const { invitation, notice } = links;
+  const setInvitation: Invitations['setInvitation'] = useCallback(next => {
+    setLinks(previous => ({ ...previous, notice: '',
+      invitation: typeof next === 'function' ? next(previous.invitation) : next }));
+  }, []);
+  const reviewing = useRef(false);
+  const pairing = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const [sharing, setSharing] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setLinks(current => ({ ...current, notice: '' })), 5500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const receive = useEffectEvent((url: string, restored: Device | null) => {
+    const current = device === undefined ? restored : device;
+    const busy = reviewing.current || pairing.current;
+    setLinks(previous => receiveInvitation(previous, url, { paired: !!current, reviewing: busy, demo, nodeId: current?.nodeId }));
+  });
+
+  useEffect(() => {
+    let active = true;
+    const ready = restore().then(async saved => {
+      const pending = await restorePendingInvitation(saved);
+      if (active) {
+        setLinks(pending);
+        setDevice(saved);
+      }
+      return saved;
+    }).catch(() => { if (active) setError(true); });
+    // Check the Keychain before accepting an invitation on cold launch.
+    function open(url: string | null | undefined) {
+      if (url) ready.then(saved => { if (active && saved !== undefined) receive(url, saved); });
+    }
+    Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', event => open(event.url));
+    return () => { active = false; sub.remove(); };
+  }, [attempt]);
+
+  useEffect(() => {
+    if (device !== undefined) void savePendingInvitation(links, device);
+  }, [links, device]);
+
+  const setReviewing = useCallback((active: boolean) => {
+    if (reviewing.current === active) return;
+    reviewing.current = active;
+    if (!active) setLinks(previous => previous.node ? { ...previous, node: '' } : previous);
+  }, []);
+
+  const disconnect = useCallback((action: SessionAction) => {
+    setReviewing(false);
+    setLinks({ ...noInvitation, notice: action === 'delete' ? 'Account deleted. You can remove its passkey from your password manager.'
+      : action === 'forget' ? 'This phone’s local chat history was cleared.' : '' });
+    setSharing(false);
+    setBlockers(0);
+    setPassive(0);
+    void savePendingInvitation(noInvitation, null);
+    setNewGuest(false);
+    setDevice(null);
+    setDemo(false);
+  }, [setReviewing]);
+
+  async function connect(authenticate: () => Promise<Device>, initialPhoto?: string, created = false) {
+    if (pairing.current || device) return;
+    pairing.current = true;
+    try {
+      const paired = await authenticate();
+      const photoSaved = await remember(paired, initialPhoto);
+      await savePendingInvitation({ ...links, node: '' }, paired);
+      setReviewing(false);
+      setNewGuest(created && !!paired.nodeId && paired.nodeId !== paired.account.id);
+      setDevice(paired);
+      if (!photoSaved) showAlert('Couldn’t save your photo', 'You can add it later in My Profile.');
+    } finally {
+      pairing.current = false;
+    }
+  }
+
+  return (
+    <ScreenProvider>
+      <StatusBar style={navigation.dark ? 'light' : 'dark'} />
+      {device === undefined ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          {error ? <>
+            <Text style={{ color: color.text }}>Could not open your local archive.</Text>
+            <Button title="Try again" onPress={() => { setError(false); setAttempt(a => a + 1); }} />
+          </> : <ActivityIndicator color={color.primary} />}
+        </View>
+      ) : device ? (
+        <Chats device={device} newGuest={newGuest} disconnect={disconnect} setBusy={setBusy}
+          hasWork={!!blockers || sharing || invitation !== null}
+          deferAutomatic={!!passive || !!notice}
+          invitations={{ invitation, notice, setInvitation, setSharing }} />
+      ) : demo ? (
+        <Demo exit={() => setDemo(false)} />
+      ) : <PairScreen key={links.serial} initialLink={links.node} connect={connect} setReviewing={setReviewing} tryDemo={() => setDemo(true)}
+        contactLink={invitation?.type === 'contact' ? invitation.value : undefined} dismissInvitation={() => setInvitation(null)}
+        onInvitation={value => setLinks(previous => receiveInvitation(previous, value, { paired: false, reviewing: false, demo: false }))} />}
+      {!!notice && !(device && invitation) && <LinkNotice notice={notice} />}
+    </ScreenProvider>
+  );
+}

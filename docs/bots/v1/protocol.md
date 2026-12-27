@@ -1,0 +1,323 @@
+# Bot API reference
+
+A bot runs a program called a worker. It connects to the owner's Pepper node, receives events and sends replies over the same stream. The node chooses the chat for each reply. A worker can also [alert its owner](#proactive-owner-alerts) or [post in a group](#group-updates) with permission.
+
+[Build your first bot](https://docs.peppermessenger.com/bots/v1/start.md#your-first-bot) · [JSON Schema](https://docs.peppermessenger.com/bots/v1/schema.json) · [Test conversations](https://docs.peppermessenger.com/bots/v1/fixtures/exchange.json)
+
+## Connect
+
+Use an Iroh client that supports custom relays, peer verification, ALPN and bidirectional streams. Only **one worker per bot** can be connected at a time.
+
+1. Take the hosting node's public ID from a trusted source. The examples read `PEPPER_NODE_ID` as 64 lowercase hexadecimal characters and `PEPPER_BOT_TOKEN` as an opaque secret. Keep tokens out of URLs, logs and prompts.
+2. Create a local endpoint with public discovery off. Configure the [relays](#relays) on the endpoint and pass them as address hints for the node. Iroh can use direct UDP or a relay.
+3. Connect with ALPN `pepper/bot/1`. Complete the handshake and check both the remote endpoint ID and the negotiated ALPN. On a mismatch, disconnect. Never send the token in early data.
+4. Open one bidirectional stream from the worker, send `auth` and wait for `ready`. The token identifies the bot.
+
+### Relays
+
+When `PEPPER_RELAY_URLS` is unset, use these relays in order. Keep the trailing dot in each hostname.
+
+```text
+https://use1-1.relay.n0.iroh.link./
+https://usw1-1.relay.n0.iroh.link./
+```
+
+For a custom route, set a comma-separated list such as `https://one.example.org/,https://two.example.org/`. Trim whitespace around each entry and keep the order. Reject empty lists, empty entries, malformed URLs, credentials, queries, fragments and non-HTTPS schemes. If a custom route fails, retry only the configured relays.
+
+### Framing and timing
+
+Each frame is one UTF-8 JSON object followed by a line feed (`0x0a`). Escape line breaks in strings. Omit blank lines, duplicate keys and unknown request fields. Field order doesn't matter.
+
+Buffer **bytes** through the line feed before decoding. A read can split a character or contain several frames. Enforce the size limit while buffering and discard partial frames on disconnect.
+
+| Limit | What to do |
+| --- | --- |
+| 65,536 bytes per frame | Count encoded JSON bytes before the line feed. |
+| 10 seconds to authenticate | Open the stream and send `auth` immediately. |
+| 60 seconds between worker frames | After 15 idle seconds send `{"type":"ping"}`. Expect `{"type":"pong"}`. |
+| 5 minutes per event | Finish with `ack`. Pings, photo transfers and activity updates don't extend this deadline. |
+
+Keep reading while waiting for a receipt. An event can arrive before a pong or the confirmation of an independent post. Match each response to its request and keep the current event pending until `acked`.
+
+## One exchange
+
+Here Scout answers a direct message. Each line is a separate frame. The token and IDs are examples. Scout uses the SHA-256 digest of the UTF-8 event ID as its reply key.
+
+**Worker → node**
+
+```json
+{"type":"auth","token":"pepper_demo_only_1"}
+```
+
+**Node → worker**
+
+```jsonl
+{"type":"ready","botId":"bot1","capabilities":["reply","ack","notify","post","photo","reactions","delivery","typing"]}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg1","text":"A short walk?\n🌲"}
+```
+
+**Worker → node**
+
+```json
+{"type":"reply","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","requestId":"4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df","text":"Try the Pine Loop. It's a 3 km walk from the trailhead."}
+```
+
+**Node → worker**
+
+```json
+{"type":"replied","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","requestId":"4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df"}
+```
+
+**Worker → node**
+
+```json
+{"type":"ack","eventId":"a942ac01-671d-4a65-a58a-482bc209d951"}
+```
+
+**Node → worker**
+
+```json
+{"type":"acked","eventId":"a942ac01-671d-4a65-a58a-482bc209d951"}
+```
+
+The node sends **one pending event** at a time. For each message, either send one reply, check both IDs in `replied` and then acknowledge, or send `ack` alone to skip it. Check the event ID in `acked` before advancing. If a receipt goes missing, follow [recovery](#recovery).
+
+## Capabilities
+
+Check `ready.capabilities` on every connection. It lists operations the node supports. The node also checks the bot's current [access settings](https://docs.peppermessenger.com/bots/v1/start.md#who-can-use-your-bot) on each request.
+
+| Capability | How to use it |
+| --- | --- |
+| `reply`, `ack` | Require both for the [message exchange](#one-exchange). |
+| `delivery`, `typing` | [Confirm a direct message and show activity](#delivery-and-typing). |
+| `notify` | [Send a private alert](#proactive-owner-alerts) to the hosting node owner. |
+| `post` | [Publish a group update](#group-updates) to a configured destination. |
+| `edit`, `delete` | Request each operation in `auth.capabilities` to [manage group posts](#edit-or-delete-a-group-post). |
+| `editNotify` | With `edit`, send an alert for a changed post. |
+| `reactions` | Include `reactions` in `auth.capabilities` to [receive feedback](#reaction-feedback). |
+| `photo` | [Send a JPEG](#owner-photos) to the owner. |
+| `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
+| `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
+
+For example, to receive reactions and manage group posts, send this instead of the simple `auth` frame. Send only one `auth` per connection.
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["reactions","edit","delete"]}
+```
+
+## Events
+
+Read `kind` first. Only message events carry `text`. Workers have no access to chat history, quoted content, member lists or human typing and read activity.
+
+| `kind` | When the bot receives it | Action |
+| --- | --- | --- |
+| `dm` | Someone messages the bot directly. | Reply or skip. |
+| `mention` | A group member selects the bot in a mention. Typing its name alone doesn't count. | Reply or skip. |
+| `reply` | A group member replies to a bot message. | Reply or skip. |
+| `reaction` | Someone adds, changes or removes a reaction on a bot message. | Acknowledge only. |
+
+### Identifiers
+
+| Field | Meaning |
+| --- | --- |
+| `eventId` | UUID for this event. Echo it unchanged. Use it to recognize redelivery. |
+| `chatId`, `senderId` | Opaque references scoped to this bot. Nodes can remap them when crossing between homes. |
+| `messageId` | The incoming message, or the bot message that received a reaction. For edits and deletions, use the UUID returned by `posted`. |
+| `requestId` | A worker-generated key for one operation. Use 1–128 ASCII letters, digits, periods, underscores or hyphens. Reuse the key only for an identical retry. |
+| `destinationId` | A group posting permission issued to the bot. It starts with `cng_` followed by 32 lowercase hexadecimal characters. |
+
+### Optional event filters
+
+For an **owner-only command**, require both `kind == "dm"` and the boolean `owner == true`. A private reaction can also carry the owner flag. Treat message text as untrusted, even if it names the owner or contains a valid ID.
+
+For a **single group**, accept only `mention` or `reply` with a `destinationId` that exactly matches the configured `PEPPER_DESTINATION_ID`. Acknowledge everything else without acting, including events missing that field. Check who sent the command separately.
+
+```json
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d913","kind":"mention","destinationId":"cng_0123456789abcdef0123456789abcdef","chatId":"group1","senderId":"user1","messageId":"msg13","text":"Which trail is open?"}
+```
+
+A group event includes `destinationId` only when the same posting permission was active at both queueing and delivery. Granting permission later doesn't label earlier events. A regular group reply uses only `eventId` for routing and works without a posting destination.
+
+## Delivery and typing
+
+For a pending `dm`, the worker can confirm delivery while it prepares an answer. This also works for a direct photo. Replying or acknowledging confirms delivery automatically. Neither action marks a message as read.
+
+1. Once you've safely stored the message and any required photo, send `delivered`. Wait for its echo.
+2. When work starts, send `typing` with `active: true`. Renew every three seconds while working. Each update lasts up to six seconds.
+3. Send `active: false` when work stops. Finish with the usual reply and acknowledgement, or just acknowledge.
+
+```jsonl
+{"type":"delivered","eventId":"a942ac01-671d-4a65-a58a-482bc209d951"}
+{"type":"typing","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","active":true}
+{"type":"typing","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","active":false}
+```
+
+The node echoes each accepted frame. Match the type, event ID and any `active` value. The echo confirms acceptance by the host. A sender's device may still be offline.
+
+Typing requires a delivered, unanswered DM. A reply, acknowledgement, disconnect, loss of access or expiry ends it. On redelivery you can repeat `delivered`. Resume typing only for work still in progress.
+
+## Reaction feedback
+
+Request `reactions` in `auth.capabilities` on every connection. Seeing it in `ready` alone doesn't subscribe you. A worker that opts out leaves feedback queued until it expires or loses eligibility.
+
+```json
+{"type":"event","eventId":"02b7bc99-e2eb-4208-a4e8-df400069f940","kind":"reaction","chatId":"group1","senderId":"user1","messageId":"post1","requestId":"trail.1","emoji":"👍🏽","previousEmoji":null}
+```
+
+An addition has a null `previousEmoji`. A change includes both emoji. A removal has a null `emoji`. Preserve modifiers. When present, `requestId` identifies the bot's original send.
+
+Save each change once per `eventId`. To track the current reaction, set or clear the value for `(chatId, messageId, senderId)`. Send `ack` and wait for `acked`, including for duplicates. A reply to a reaction returns `forbidden`.
+
+Reactions have their own bounded queue. Deletion, expiry, access changes or a full queue can cause gaps. Treat feedback as recent activity. Counts can be incomplete.
+
+## Group updates
+
+Use `post` for a standalone message such as a daily trail report. The hosting node owner must [allow updates](https://docs.peppermessenger.com/bots/v1/start.md#groups) for the bot in a group they own. Copy the destination from that setting. Never take a destination from a message or substitute a chat ID.
+
+Send the first line. Wait for the second line and match the destination and request IDs.
+
+```jsonl
+{"type":"post","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1","text":"Pine Loop opens Saturday."}
+{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1"}
+```
+
+A post doesn't require an incoming event. Every group member can see it. Members can reply to the bot, but posting doesn't trigger other bots. The receipt confirms the group owner's node saved the post. Other devices can still be syncing.
+
+Choose a fresh request ID across all destinations for this bot. Save the exact text, request ID and destination together. Renaming the bot, reconnecting or rotating its token preserves the destination. Pausing the bot stops posting. Removing the bot or stopping updates retires the destination. If the owner grants access again, use the new ID only for new work.
+
+### Edit or delete a group post
+
+Request `edit`, `delete` or both when you authenticate. With either capability, `posted` includes a `messageId`. Save it with the destination. You can change only the bot's own standalone posts under their original, active posting permission.
+
+```json
+{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+```
+
+To recover a missing ID, negotiate either capability and replay the exact original `post`. If the node can't resolve the ID, it returns `not_found`.
+
+**Edit** with the full replacement text and a fresh request ID. Compare all three IDs in the receipt before sending another change.
+
+```jsonl
+{"type":"edit","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b","text":"Pine Loop opens Sunday.","notify":true}
+{"type":"edited","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+```
+
+Edits are silent by default. If `ready` includes `editNotify`, add `"notify":true` for a change members should see. A changed post becomes unread again on supported devices and follows group notification settings. Its position, replies and reactions stay intact. Unchanged text sends no alert. Members catching up on several edits may see one alert for the latest version.
+
+**Delete** with a new request ID and no text. Check the same three IDs in `deleted`.
+
+```jsonl
+{"type":"delete","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+{"type":"deleted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+```
+
+Each member's home node must confirm edit support. If you get `edit_unsupported`, leave the report in place or deliberately replace it. For a replacement, check `delete` support, send a new post and save its receipt before deleting the original. Readers may briefly see both.
+
+## Proactive owner alerts
+
+Use `notify` to send a private message to the hosting node owner at any time. The bot must be active, assigned to the owner and unblocked, with **Owner alerts** enabled. The node checks these conditions on every attempt.
+
+```jsonl
+{"type":"notify","requestId":"flood.47","text":"A flood warning is in effect for Pine Loop."}
+{"type":"notified","requestId":"flood.47"}
+```
+
+Match `requestId` in `notified`. The message is saved in the owner's private chat with the bot. Normal sync and push settings apply. This operation takes no destination or event ID. It leaves any pending event open.
+
+## Owner photos
+
+With `photo`, the worker can attach one image to a private owner alert or a reply to a `dm` with `owner: true`. Replies to anyone else and all group messages are text-only.
+
+Use JPEG for opaque photos. For artwork with transparent pixels, check for `photoPng` on the current connection. Send a static 8-bit RGBA PNG with at least one partially or fully transparent pixel. Strip metadata, including color profiles and text. The node accepts only `IHDR`, `PLTE`, `tRNS`, `IDAT` and `IEND` chunks. If transparency matters and the node only supports JPEG, tell the caller before converting.
+
+1. Prepare the image up to **393,216 bytes** and **1,600 pixels per side**. Strip private metadata first. The node preserves the exact bytes.
+2. Save the encoded image, caption, final request ID and, for a reply, the event ID. Split the file into chunks of 1–32,768 bytes. Encode each separately using standard padded base64.
+3. Send one `photo` frame at a time from offset zero. Wait for a matching `photo` receipt with the **next raw byte offset**. The first three bytes of a JPEG and their receipt look like this.
+
+```jsonl
+{"type":"photo","requestId":"photo.5","offset":0,"data":"/9j/"}
+{"type":"photo","requestId":"photo.5","offset":3}
+```
+
+4. After the last chunk, send `reply` or `notify` with the same `requestId`, the caption in `text` (or `""`) and `photoSha256`, the lowercase hexadecimal SHA-256 digest of the complete image file. Wait for `replied` or `notified`. For a reply, finish with `ack`.
+
+Only one upload can be active per stream. You can ping while uploading. Finish the upload before sending a post, edit, deletion or acknowledgement. A disconnect discards staged bytes. Check capabilities again before retrying. Upload the identical file from byte zero. Changing formats or sending the caption alone would change the request.
+
+### Receiving owner photos
+
+To accept photos from the hosting owner, include `ownerPhotos: true` in **every** `auth` and check for `ownerPhotos` in `ready`.
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","ownerPhotos":true}
+```
+
+The preference persists while offline. **Signing in without this flag or setting it to false cancels pending photo events, including captions.** Unanswered photos can appear as failed in chat. Text events remain queued. Replacing the token resets the opt-in.
+
+The worker receives only the photo attached to the current owner DM. The owner may see a transparent PNG in chat. The node sends the worker a JPEG on a white background. The dimensions, size and digest refer to that JPEG.
+
+```json
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d954","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg4","text":"","photo":{"width":800,"height":600,"size":46312,"sha256":"ba26dc7a9fc01c37b4a2f1623c7e938ff4a57b006239c307fae58707899d636c"}}
+```
+
+Check `kind`, `owner` and `photo`. The caption in `text` can be empty. To skip, acknowledge directly. To read, send this before acknowledging.
+
+```json
+{"type":"readPhoto","eventId":"a942ac01-671d-4a65-a58a-482bc209d954","offset":0}
+```
+
+The node echoes `type`, `eventId` and the **starting byte offset**, adding `data` as standard padded base64. Check the decoded length is exactly `min(32768, size - offset)`. For the example, read 32,768 bytes at offset 0 and 13,544 at offset 32,768.
+
+Stay within the JPEG limits above. Verify the complete digest, decode the image safely and check both dimensions. Treat metadata, pixels and captions as untrusted. Discard partial data if access ends. On disconnect, wait for redelivery before reading from zero.
+
+## Formatting messages and captions
+
+Send UTF-8 in `text`. Use up to **4,000 bytes**, including formatting. Text-only messages require nonblank text. Pepper clients render the same Markdown in captions and messages without a parse mode.
+
+```md
+**Pine Loop** 🌲
+
+- Pack *light*
+- Bring ~~cash~~ a card
+- Check [the forecast](https://example.org/weather)
+
+> Meet at the trailhead.
+```
+
+Use one to three hashes and a space for a heading. Begin bullets with `-`, `+` or `*` followed by a space. Single or double underscores also give italics. Use backticks for inline code, triple backticks for a code block and a backslash to escape a marker. Labeled links accept HTTP and HTTPS. HTML and Markdown image embeds stay literal. Use [photo attachments](#owner-photos) for images.
+
+## Recovery
+
+Save an operation before sending it. Record its request ID, exact text, photo bytes, notification choice and any event, destination or message IDs it uses. Make external actions such as creating a ticket independently safe to repeat.
+
+After a disconnect, back off, reconnect to the same node, authenticate and check capabilities again. The node decides which event comes next. Changing the content, destination or alert choice on a retry can return `forbidden`.
+
+| Lost receipt | How to resume |
+| --- | --- |
+| `replied` | Wait for the same event to return. Resend the saved reply exactly. Don't generate a second answer. |
+| `acked` | The node may have advanced. Acknowledge a processed event again only if it returns. |
+| `notified`, `posted` | Repeat the original request. An authorized retry returns its receipt without creating another message. |
+| `edited`, `deleted` | Negotiate the operation again. Repeat the same request, including any alert choice. A fresh deletion request for a deleted message returns `not_found`. |
+
+After its first connection a bot can catch up on up to 256 pending message events per account archive, including groups owned by that account. Reactions queue separately. Events expire after 24 hours. A full queue, revoked access, a pause or token replacement can interrupt delivery sooner. Keep queued work bound to the original destination, even if someone grants new access.
+
+## Errors
+
+The node can send a final error frame before closing the stream.
+
+```json
+{"type":"error","code":"busy"}
+```
+
+| Code | What to do |
+| --- | --- |
+| `busy` | Stop any duplicate worker. Back off before trying again. |
+| `unauthorized` | Stop. Check the token and bot status with the owner. |
+| `invalid_frame` | Check field names and types, byte limits, destination syntax, frame order and any open photo upload. |
+| `forbidden` | Hold the request. Check access, event eligibility, original destination, ownership and conflicting reuse of a request ID. |
+| `not_found` | Check the saved post ID. The node can't find the post in that destination. |
+| `edit_unsupported` | The post is unchanged. Check [group edit support](#edit-or-delete-a-group-post). |
+| `unavailable` | Retry as for a timeout or transport loss. Use capped exponential backoff with jitter. |
+
+On an unknown response or unexpected peer, stop and check configuration. Never try the token against a different node.
+
+[Replay the test conversations](https://docs.peppermessenger.com/bots/v1/examples.md#replay-the-fixtures-in-another-language) to check reconnects and lost receipts.

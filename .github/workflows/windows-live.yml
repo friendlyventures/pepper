@@ -1,0 +1,31 @@
+name: Verify installed Windows update
+on:
+  workflow_dispatch:
+    inputs:
+      upgrade_from:
+        description: Older public version to install before exercising the live update
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Stage signed prior installer from public release
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: node scripts/live-base.cjs
+      - name: Install, use the title-bar update and verify relaunch
+        shell: powershell
+        run: ./scripts/live-upgrade.ps1

@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+  <queries>
+    <!-- Check for a reader before showing Android's chooser with no options. -->
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="content" android:mimeType="application/*" />
+    </intent>
+  </queries>
+  <application android:appComponentFactory="com.friendlyventures.pepper.actions.DocumentComponentFactory"
+    tools:replace="android:appComponentFactory">
+    <service android:name=".DocumentRenderer" android:exported="false"
+      android:process=":pdf" android:isolatedProcess="true" />
+    <provider
+      android:name=".PhotoClipboardProvider"
+      android:authorities="${applicationId}.pepper.clipboard"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/pepper_clipboard_paths" />
+    </provider>
+  </application>
+</manifest>

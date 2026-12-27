@@ -1,0 +1,450 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.peppermessenger.com/bots/v1/schema.json",
+  "title": "Pepper bot v1 frame",
+  "description": "One object per LF. Check the 65,536 byte limit before decoding. See https://docs.peppermessenger.com/bots/v1/protocol.md for session ordering.",
+  "$defs": {
+    "eventId": { "$ref": "#/$defs/uuid" },
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "reactionEmoji": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "A single reaction emoji, or null when there was no reaction."
+    },
+    "destinationId": {
+      "type": "string",
+      "pattern": "^cng_[0-9a-f]{32}$",
+      "maxLength": 36,
+      "description": "Opaque ID issued by the hosting node for this bot’s current group posting permission."
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "not": { "pattern": "[^a-zA-Z0-9._-]" }
+    },
+    "photoSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "maxLength": 64,
+      "description": "SHA-256 of the complete image file. Workers can send transparent PNGs when photoPng and photo are present. Incoming owner photos are JPEGs."
+    },
+    "photoChunk": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 43692,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+      "contentEncoding": "base64",
+      "description": "Enforce standard padded base64 and at most 32,768 decoded bytes separately."
+    },
+    "messageText": {
+      "if": { "required": ["photoSha256"] },
+      "then": { "properties": { "text": { "type": "string", "maxLength": 4000 } } },
+      "else": { "properties": { "text": { "$ref": "#/$defs/outgoingText" } } }
+    },
+    "outgoingText": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 4000,
+      "description": "Enforce 4,000 UTF-8 bytes separately."
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "token"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "auth"
+        },
+        "ownerPhotos": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt into receiving JPEGs deliberately sent by the hosting owner in private chat."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Request reactions, edit or delete independently on each connection. Check ready before use."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "botId",
+        "capabilities"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ready"
+        },
+        "botId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allOf": [
+            {
+              "contains": {
+                "const": "reply"
+              }
+            },
+            {
+              "contains": {
+                "const": "ack"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Worker receipt for a pending DM, echoed by the node. The event remains pending.",
+      "required": ["type", "eventId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "delivered" },
+        "eventId": { "$ref": "#/$defs/eventId" }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Worker typing activity for a pending DM, echoed by the node. Expires after six seconds.",
+      "required": ["type", "eventId", "active"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "typing" },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "active": { "type": "boolean" }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Feedback on a bot message. Acknowledge with ack, never reply.",
+      "required": ["type", "eventId", "kind", "chatId", "senderId", "messageId", "emoji", "previousEmoji"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "event" },
+        "kind": { "const": "reaction" },
+        "owner": { "const": true, "description": "Private owner feedback only. Never authorizes a command." },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "chatId": { "type": "string", "minLength": 1 },
+        "senderId": { "type": "string", "minLength": 1 },
+        "messageId": { "type": "string", "minLength": 1 },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "emoji": { "$ref": "#/$defs/reactionEmoji" },
+        "previousEmoji": { "$ref": "#/$defs/reactionEmoji" }
+      },
+      "not": { "properties": { "emoji": { "type": "null" }, "previousEmoji": { "type": "null" } } }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "eventId",
+        "kind",
+        "chatId",
+        "senderId",
+        "messageId",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "kind": {
+          "enum": [
+            "dm",
+            "mention",
+            "reply"
+          ]
+        },
+        "owner": {
+          "const": true,
+          "description": "Present only on direct messages from the hosting node owner."
+        },
+        "destinationId": {
+          "$ref": "#/$defs/destinationId",
+          "description": "Optional on group mentions and replies. The same posting permission must have been active at enqueue and delivery."
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": { "type": "string" },
+        "photo": {
+          "type": "object",
+          "required": ["width", "height", "size", "sha256"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "type": "integer", "minimum": 1, "maximum": 1600 },
+            "height": { "type": "integer", "minimum": 1, "maximum": 1600 },
+            "size": { "type": "integer", "minimum": 1, "maximum": 393216 },
+            "sha256": { "$ref": "#/$defs/photoSha256" }
+          }
+        }
+      },
+      "if": { "required": ["photo"] },
+      "then": { "required": ["owner"] },
+      "else": { "properties": { "text": { "pattern": "\\S" } } },
+      "dependentSchemas": {
+        "owner": {
+          "properties": { "kind": { "const": "dm" } }
+        },
+        "destinationId": {
+          "properties": { "kind": { "enum": ["mention", "reply"] } }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "eventId", "offset"],
+      "additionalProperties": false,
+      "description": "The worker omits data. The node echoes the starting offset with data.",
+      "properties": {
+        "type": { "const": "readPhoto" },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 393215, "multipleOf": 32768 },
+        "data": { "$ref": "#/$defs/photoChunk" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "destinationId", "requestId", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "post" },
+        "destinationId": { "$ref": "#/$defs/destinationId" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "text": { "$ref": "#/$defs/outgoingText" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "destinationId", "requestId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "posted" },
+        "destinationId": { "$ref": "#/$defs/destinationId" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "messageId": {
+          "$ref": "#/$defs/uuid",
+          "description": "Group post ID. Returned only when the worker negotiates edit or delete."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Replace the text of this bot’s standalone post in the original destination.",
+      "required": ["type", "destinationId", "requestId", "messageId", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "edit" },
+        "destinationId": { "$ref": "#/$defs/destinationId" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "messageId": { "$ref": "#/$defs/uuid" },
+        "notify": { "type": "boolean", "default": false, "description": "Alert members when the text changes. Requires editNotify in ready.capabilities." },
+        "text": { "$ref": "#/$defs/outgoingText" }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Delete a standalone group post, or confirm an edit or deletion. Match all three IDs on receipts.",
+      "required": ["type", "destinationId", "requestId", "messageId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["delete", "edited", "deleted"] },
+        "destinationId": { "$ref": "#/$defs/destinationId" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "messageId": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "offset", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "photo" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 393215 },
+        "data": { "$ref": "#/$defs/photoChunk" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "offset"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "photo" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "offset": { "type": "integer", "minimum": 1, "maximum": 393216 }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "text"],
+      "additionalProperties": false,
+      "$ref": "#/$defs/messageText",
+      "properties": {
+        "type": { "const": "notify" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "photoSha256": { "$ref": "#/$defs/photoSha256" },
+        "text": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "notified" },
+        "requestId": { "$ref": "#/$defs/requestId" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "eventId",
+        "requestId",
+        "text"
+      ],
+      "additionalProperties": false,
+      "$ref": "#/$defs/messageText",
+      "properties": {
+        "type": {
+          "const": "reply"
+        },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "photoSha256": { "$ref": "#/$defs/photoSha256" },
+        "text": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "eventId",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "replied"
+        },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "requestId": { "$ref": "#/$defs/requestId" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "eventId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ack"
+        },
+        "eventId": { "$ref": "#/$defs/eventId" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "eventId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "acked"
+        },
+        "eventId": { "$ref": "#/$defs/eventId" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ping"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pong"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "code": {
+          "enum": [
+            "unauthorized",
+            "busy",
+            "invalid_frame",
+            "forbidden",
+            "not_found",
+            "edit_unsupported",
+            "unavailable"
+          ]
+        }
+      }
+    }
+  ]
+}

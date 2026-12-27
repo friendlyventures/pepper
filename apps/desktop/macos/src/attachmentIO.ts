@@ -1,0 +1,64 @@
+import { NativeModules } from 'react-native';
+import { discardFile, registerLargeFiles } from '../../../mobile/largeFiles';
+import { safeFileName } from '../../../mobile/attachments';
+import { fileKind } from '../../../mobile/filePreview';
+import type { AttachmentInfo, ChatAttachment } from '../../../mobile/model';
+
+const bridge = NativeModules.PepperAttachments;
+
+export const supportsFilePreview = typeof bridge?.previewDocument === 'function';
+
+export function previewDocument(info: Extract<AttachmentInfo, { kind: 'file' }>, encoded: string): Promise<boolean> {
+  return bridge.previewDocument(safeFileName(info.name), fileKind(info.name), info.size, encoded);
+}
+
+// Older native installations may run this bundle before the next app upgrade.
+// Advertise large transfers only when the entire disk-backed bridge is present.
+if (bridge?.pickOriginal && bridge.readChunk && bridge.releaseFile && bridge.beginFile &&
+    bridge.writeChunk && bridge.finishFile && bridge.abortFile) {
+  registerLargeFiles({
+    read: (id, offset, length) => bridge.readChunk(id, offset, length),
+    release: id => bridge.releaseFile(id),
+    prune: bridge.pruneLarge ? keep => bridge.pruneLarge(keep) : undefined,
+    begin: (name, size) => bridge.beginFile(safeFileName(name), size),
+    write: (id, offset, data) => bridge.writeChunk(id, offset, data),
+    finish: id => bridge.finishFile(id),
+    abort: id => bridge.abortFile(id),
+  });
+}
+
+export function discardDraft(file?: ChatAttachment | null) {
+  if (file?.localFileId) void discardFile(file.localFileId).catch(() => {});
+}
+
+export async function pickFile(large: boolean, ticket?: string): Promise<ChatAttachment | null> {
+  const file = await (ticket ? bridge.takeDrop(ticket, large) : large ? bridge.pickOriginal() : bridge.pickFile());
+  if (!file) return null;
+  return { kind: 'file', name: safeFileName(file.name), size: file.size, jpeg: file.jpeg,
+    ...(file.localFileId && { localFileId: file.localFileId }) };
+}
+
+export function saveAttachment(info: AttachmentInfo, jpeg: string): Promise<void> {
+  const name = info.kind === 'file' ? safeFileName(info.name) : 'Voice message.wav';
+  return bridge.saveAttachment(name, info.size, jpeg);
+}
+
+export function startVoice(): Promise<void> {
+  return bridge.startVoice();
+}
+
+export function stopVoice(): Promise<ChatAttachment> {
+  return bridge.stopVoice();
+}
+
+export function cancelVoice(): Promise<void> {
+  return bridge.cancelVoice();
+}
+
+export function playVoice(jpeg: string, onEnd: () => void): Promise<void> {
+  return bridge.playVoice(jpeg, onEnd);
+}
+
+export function stopPlayback(): Promise<void> {
+  return bridge.stopPlayback();
+}

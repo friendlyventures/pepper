@@ -1,0 +1,466 @@
+import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { ArrowUp, Check, FileText, Images, LoaderCircle, Mic, Pencil, Plus, X } from 'lucide-react';
+import { Glass } from './Glass';
+import { canSendBotPhoto } from '../../../mobile/bots';
+import { botAudience, botMediaError } from '../../shared/botContacts';
+import { isDocumentDrop } from '../../shared/documentDrop';
+import { useChat } from '../../../mobile/chatContext';
+import { messagePreview } from '../../../mobile/chatPreview';
+import { groupAuthor } from '../../../mobile/groups';
+import type { ChatImage, Mention, Message, Person } from '../../../mobile/model';
+import { canSaveRevision, gifShortcut, hasContent, hasUpdateDraft, maxPhotos, photoStack, sendDraft, type Draft } from '../../shared/composer';
+import { useDesktopDraft } from '../../shared/useDesktopDraft';
+import { discardDesktopMedia } from '../../shared/desktopMedia';
+import { avatarGutter, bubbleInsets, bubbleTimeGap, stackSpan, chatToolbar, compactChat, composerHeight, gifPanel, maxPhotoWidth, maxTextBubble, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
+import { gifQuery, useInlineGif, type GifItem } from '../../../mobile/inlineGif';
+import { useComposerTyping } from '../../../mobile/useComposerTyping';
+import { prepareAttachment } from './chatPhotos';
+import { DraftQuality, DraftStrip } from './DraftQuality';
+import { AttachmentControl } from './AttachmentRow';
+import { MAX_ATTACHMENT_BYTES } from '../../../mobile/attachments';
+import { discardDraftFile, pickFile, prepareFile } from './attachmentIO';
+import { VoiceRecorder } from './VoiceRecorder';
+import { pastedClip } from './shell';
+import { useComposerSuggestions } from './Mentions';
+import { GifPanel } from './chatGifs';
+import { GifPosterContext, posterKey } from './gifPosters';
+import { setUpdateBusy } from './updates';
+
+export type { Draft };
+
+// Keep both ends of the send animation on the same CSS layout pass.
+export const desktopChatStyle = {
+  fontSize: textMetrics.fontSize,
+  lineHeight: textMetrics.lineHeight + 'px',
+  '--time-gap': bubbleTimeGap + 'px',
+  '--stack-span': stackSpan,
+  '--avatar-gutter': avatarGutter + 'px',
+  '--bubble-x': bubbleInsets.paddingHorizontal + 'px',
+  '--bubble-y': bubbleInsets.paddingVertical + 'px',
+  '--bubble-limit': maxTextBubble + 'px',
+  '--photo-limit': maxPhotoWidth + 'px',
+  '--composer-height': composerHeight + 'px',
+  '--action-slot': sendSlot + 'px',
+  '--chat-top': chatToolbar.top + 'px',
+  '--chat-tool': chatToolbar.size + 'px',
+  '--chat-tool-gap': chatToolbar.gap + 'px',
+  '--profile-width': chatToolbar.contentWidth + 'px',
+  '--wide-inset': wideChat.inset + 'px',
+  '--compact-inset': compactChat.inset + 'px',
+  '--wide-editor': wideChat.editorHeight + 'px',
+  '--compact-editor': compactChat.editorHeight + 'px',
+  '--gif-width': gifPanel.width + 'px',
+  '--gif-height': gifPanel.height + 'px',
+};
+export type Action = { edit: Message } | { reply: Message };
+export type Launch = { sent: Message; source: DOMRect; reply?: DOMRect; image: boolean; poster?: string; offset: number };
+
+export function Quote({ message, peer }: { message?: Message; peer: Person }) {
+  const { account } = useChat();
+  return <span className="chat-quote">
+    <strong>{!message ? 'Message unavailable' : message.sender === account.id ? 'You' : groupAuthor(peer, message.sender).name}</strong>
+    {message && <span>{messagePreview(message)}</span>}
+  </span>;
+}
+
+export function Composer({ drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest }: {
+  editLatest?: () => void;
+  present: (message: Message) => boolean;
+  drafts: Map<string, Draft>; peer: Person; focused: boolean; pending?: Action; launch: (motion: Launch) => void;
+  end: () => void; fileDrop: Ref<(files: File[]) => void>; error: string; report: (reason: string) => void;
+  setPickerOpen: (active: boolean) => void;
+}) {
+  const chat = useChat();
+  const { send, sendPhotos, sendAttachment, canSendImages, canSendVideos, editMessage, setTyping } = chat;
+  const { draft, update: setDraft, flush, media } = useDesktopDraft(chat, peer, drafts, focused);
+  const [revision, setRevision] = useState<{ text: string; mentions: Mention[] }>();
+  const [saving, setSaving] = useState(false);
+  const [picking, setPreparing] = useState(false);
+  const [quality, setQuality] = useState<{ id: string; images: ChatImage[] }>();
+  const pickingMedia = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pickingMedia.current?.abort(), []);
+  const preparing = picking || media.preparing;
+  const [recording, setRecording] = useState(false);
+  const options = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const applied = useRef<Action | undefined>(undefined);
+  const editing = pending && 'edit' in pending ? pending.edit : undefined;
+  const value = editing ? revision?.text ?? editing.body : draft.text;
+  const mentions = editing ? revision?.mentions ?? editing.mentions : draft.mentions;
+  const caption = !!(editing?.image || editing?.attachment);
+  const editLabel = caption ? 'Edit caption' : 'Edit message';
+  const images = editing ? undefined : draft.images;
+  const preview = quality && quality.images === images && media.items.find(item => item.id === quality.id);
+  useLayoutEffect(() => {
+    if (quality && !preview) setQuality(undefined);
+  }, [quality, preview]);
+  const attachment = editing ? undefined : draft.attachment;
+  const supports = (!peer.bot || canSendBotPhoto(peer)) && canSendImages && sendPhotos;
+  const attachments = supports || (!peer.bot && sendAttachment);
+  const audience = !editing && botAudience(peer, draft);
+  const command = !peer.bot && !editing && !attachment && !recording && gifQuery(value) !== null;
+  const posters = useContext(GifPosterContext);
+  const allowGif = !!(!peer.bot && supports && canSendVideos && !editing && !attachment && !images?.length);
+  const gifs = useInlineGif(value, allowGif && focused && command && !preparing, peer.id);
+  const chooseAttachment = !peer.bot && sendAttachment && !images?.length;
+  const attachLabel = peer.bot ? 'Attach photo' : chooseAttachment ? 'Attach' : canSendVideos ? 'Attach photos and videos' : 'Attach photos';
+  const suggestions = useComposerSuggestions(input, peer, value, mentions, focused && !command && !saving && !preparing && !recording,
+    allowGif, change, editing?.id);
+  const panelOpen = gifs.active || suggestions.visible || !!quality;
+  useLayoutEffect(() => { setPickerOpen(panelOpen); }, [panelOpen, setPickerOpen]);
+  const changed = !!editing && canSaveRevision(editing, value, mentions);
+  useLayoutEffect(() => {
+    setUpdateBusy(hasUpdateDraft(drafts), changed || preparing || saving || recording || gifs.sending);
+  }, [drafts, draft, revision, changed, preparing, saving, recording, gifs.sending]);
+  useLayoutEffect(() => () => setUpdateBusy(hasUpdateDraft(drafts), false), [drafts]);
+  const enabled = !peer.deleted && !command && !recording && !saving && !preparing && !quality &&
+    (editing ? !!editMessage && changed : media.available && hasContent(draft));
+
+  const { change: typingChanged, stop } = useComposerTyping(peer, !peer.bot && focused && !editing, setTyping);
+
+  const update = useCallback((changes: Partial<Draft>) => {
+    const next = { text: '', ...drafts.get(peer.id), ...changes };
+    setDraft(next);
+    report('');
+  }, [drafts, peer.id, report, setDraft]);
+
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (field?.value) field.setSelectionRange(field.value.length, field.value.length);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (draft.reply && !present(draft.reply)) update({ reply: undefined });
+  }, [draft.reply, present, update]);
+
+  useLayoutEffect(() => {
+    const previous = applied.current;
+    if (previous === pending) return;
+    applied.current = pending;
+    if (pending && 'reply' in pending) {
+      update({ reply: pending.reply });
+      end();
+      input.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!pending && previous && 'reply' in previous) return;
+    if (pending) stop();
+    else setRevision(undefined);
+    report('');
+    // The same field now contains the original message or the restored draft.
+    const field = input.current!;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.scrollTop = field.scrollHeight;
+  }, [pending, update, end, stop, report]);
+
+  function removeAttachment() {
+    discardDraftFile(draft.attachment);
+    update({ attachment: undefined });
+  }
+
+  function closeQuality() {
+    setQuality(undefined);
+    // Wait for the native modal to release focus and preserve the caption caret.
+    queueMicrotask(() => input.current?.focus({ preventScroll: true }));
+  }
+
+  async function stageOriginal(id: string) {
+    closeQuality();
+    report('');
+    try {
+      const next = await media.original(id);
+      if (next) update(next);
+    } catch (cause) {
+      if (input.current) report(cause instanceof Error ? cause.message : 'Couldn’t attach the original.');
+    }
+  }
+
+  function cancel() {
+    if (saving) return;
+    if (editing) end();
+    else update({ reply: undefined });
+    report('');
+    input.current?.focus({ preventScroll: true });
+  }
+  function searchGifs() {
+    options.current?.close();
+    const next = gifShortcut(drafts.get(peer.id));
+    if (next) change(next.text, next.mentions);
+    input.current?.focus({ preventScroll: true });
+  }
+  function closeGifs() {
+    update({ text: '', mentions: undefined });
+    stop();
+    input.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    if (!focused || picking || suggestions.visible ||
+        (!media.preparing && !editing && !draft.reply && !command && !recording && !attachment)) return;
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog[open]') ||
+          (e.target instanceof Element && e.target.closest('.win-sidebar'))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (media.preparing) media.cancel();
+      else if (recording) setRecording(false);
+      else if (attachment) removeAttachment();
+      else if (command) closeGifs();
+      else cancel();
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  });
+
+  async function addFile(file?: File) {
+    if (peer.bot) return report('Choose one still photo.');
+    if (!sendAttachment) return report('Update your node to send files.');
+    if (images?.length) return report('Send the photos or videos before attaching a file.');
+    setPreparing(true);
+    report('');
+    try {
+      const active = () => !!input.current;
+      const originals = !!chat.canSendLargeFiles;
+      const item = await (file ? prepareFile(file, originals, active) : pickFile(originals, active));
+      if (item && active()) update({ attachment: item });
+      else if (item) discardDraftFile(item);
+      input.current?.focus({ preventScroll: true });
+    } catch (cause) {
+      if (input.current) report(cause instanceof Error && !(cause instanceof DOMException) ? cause.message : 'Couldn’t open this file.');
+    } finally { setPreparing(false); }
+  }
+
+  const attach = async (files: File[], source: 'picker' | 'paste' | 'drop') => {
+    const paste = source === 'paste';
+    if ((!files.length && !paste) || preparing || quality || pickingMedia.current) return;
+    if (peer.bot && !canSendBotPhoto(peer)) return report('Photos aren’t available in this chat.');
+    if (peer.bot && (files.length > 1 || images?.length)) return report('Choose one still photo.');
+    if (command) return report('Close GIF search before attaching a file.');
+    if (editing || recording || attachment) return report('Attach files to a new message.');
+    if (source === 'drop' && files.length === 1 && isDocumentDrop(files[0].name, files[0].type)) {
+      return addFile(files[0]);
+    }
+    if (!supports) return report('Update your node to send photos.');
+    setPreparing(true);
+    report('');
+    const controller = new AbortController();
+    pickingMedia.current = controller;
+    const added: ChatImage[] = [];
+    let staged = false;
+    try {
+      if (paste && (!files.length || (files.length === 1 && files[0].type === 'image/png'))) {
+        const source = await pastedClip?.()?.catch(() => null);
+        if (source && 'tooLarge' in source) throw new Error('Choose a smaller GIF or video.');
+        if (source) files = [new File([source.bytes], 'Pasted clip', { type: source.type })];
+      }
+      if (!files.length) return;
+      if (files.length + (images?.length ?? 0) > maxPhotos) throw new Error('Choose up to six attachments.');
+      for (const file of files) {
+        if (controller.signal.aborted) return;
+        added.push(await prepareAttachment(file, !!canSendVideos, !!peer.bot, {
+          defaults: { photoQuality: chat.photoQuality, videoQuality: chat.videoQuality },
+          extended: !!chat.canSendExtendedMedia && !peer.bot,
+          originals: !!sendAttachment && !paste && !peer.bot && (file.size <= MAX_ATTACHMENT_BYTES || !!chat.canSendLargeFiles),
+          signal: controller.signal,
+        }));
+      }
+      if (!input.current || controller.signal.aborted) return;
+      const next = { images: [...(drafts.get(peer.id)?.images ?? []), ...added], botPhotoRevision: peer.bot?.accessRevision };
+      const mediaError = botMediaError(peer, next);
+      if (mediaError) return report(mediaError);
+      update(next);
+      staged = true;
+      input.current?.focus({ preventScroll: true });
+    } catch (cause) {
+      if (!controller.signal.aborted && input.current) report(cause instanceof Error && !(cause instanceof DOMException) ? cause.message : 'Couldn’t open this file.');
+    } finally {
+      if (!staged) discardDesktopMedia(added);
+      pickingMedia.current = null;
+      setPreparing(false);
+    }
+  };
+  // Consume the event once. Retaining dropped File objects in conversation
+  // state could replay the same drop when a paused bot becomes available.
+  useImperativeHandle(fileDrop, () => files => { void attach(files, 'drop'); });
+  useLayoutEffect(() => {
+    if (strip.current) strip.current.scrollLeft = strip.current.scrollWidth;
+  }, [images?.length]);
+
+  function change(text: string, mentions: Mention[]) {
+    if (editing) {
+      setRevision({ text, mentions });
+      report('');
+      return;
+    }
+    update({ text, mentions });
+    typingChanged(text);
+  }
+
+  const reply = draft.reply && { sender: draft.reply.sender, id: draft.reply.id };
+  function selectGif(item: GifItem, origin: DOMRect) {
+    void gifs.choose(item, file => {
+      const sent = send(peer.id, '', reply, file);
+      posters?.messages.put(posterKey(sent), posters.previews.get(item.id));
+      launch({ sent, source: origin, image: true, offset: 0 });
+      update({ text: '', mentions: undefined, reply: undefined });
+      stop();
+      input.current?.focus({ preventScroll: true });
+    });
+  }
+
+  async function submit() {
+    if (!enabled) return;
+    const text = suggestions.sendText();
+    const field = input.current!;
+    field.focus({ preventScroll: true });
+    if (editing && editMessage) {
+      const body = text.trim();
+      if (new TextEncoder().encode(body).length > 4000) return report('Write a shorter message, up to 4,000 bytes.');
+      setSaving(true);
+      try {
+        await editMessage(editing, text, mentions);
+        end();
+        report('');
+      } catch (cause) {
+        report(cause instanceof Error ? cause.message : 'Couldn’t save this edit.');
+      } finally { setSaving(false); }
+      return;
+    }
+    try {
+      const mediaError = botMediaError(peer, draft);
+      if (mediaError) return report(mediaError);
+      const outgoing = media.items.length ? await media.prepare(draft) : draft;
+      if (!outgoing) return;
+      const result = sendDraft(chat, peer.id, { ...outgoing, text });
+      if (result.error) return report(result.error);
+      const { sent, stack } = result;
+      const stripView = strip.current;
+      const first = stripView?.firstElementChild;
+      // A stack always sends its cover, even when scrolled out of view.
+      // Reuse only the bounded still rendered for the staged item.
+      const thumbnail = (stack ? first : stripView?.lastElementChild)?.querySelector<HTMLImageElement>('.draft-thumb-preview img');
+      const poster = thumbnail?.naturalWidth && Math.max(thumbnail.naturalWidth, thumbnail.naturalHeight) <= 640
+        ? thumbnail.currentSrc : undefined;
+      const origin = stack && first && first.getBoundingClientRect().left >= stripView.getBoundingClientRect().left
+        ? first : stripView?.lastElementChild ?? field;
+      const reply = sent.replyTo && field.closest('.chat-field')?.querySelector('.chat-intent .chat-quote')?.getBoundingClientRect();
+      launch({ sent, source: origin.getBoundingClientRect(), reply, image: !!images?.length, poster, offset: attachment ? 0 : field.scrollTop });
+      update({ text: '', mentions: undefined, reply: undefined, images: undefined, botPhotoRevision: undefined, attachment: undefined });
+      stop();
+    } catch (cause) {
+      if (input.current) report(media.items.length && cause instanceof Error ? cause.message : 'Couldn’t send this message. Your draft is still here.');
+    }
+  }
+
+  return <div className="chat-compose" data-switch-blocked={!!(editing || saving || preparing || recording || gifs.sending) || undefined}
+    data-attachments={attachments ? '' : undefined}>
+    {suggestions.panel}
+    {gifs.active && <GifPanel search={gifs} select={selectGif}/>}
+    {attachments && !editing && <>
+      <button className="chat-round chat-glass chat-attach" aria-label={attachLabel} title={attachLabel}
+        aria-haspopup={chooseAttachment ? 'dialog' : undefined}
+        disabled={command || preparing || recording || !!attachment || images?.length === (peer.bot ? 1 : maxPhotos)}
+        onClick={event => {
+          if (!chooseAttachment) return picker.current?.click();
+          options.current?.showModal();
+          if (event.detail) options.current?.focus({ preventScroll: true });
+        }}><Glass/><Plus size={20} strokeWidth={2.5}/></button>
+      {chooseAttachment && <dialog className="chat-menu chat-attach-choices" aria-label="Attach" ref={options} closedby="any">
+        <div className="chat-actions chat-glass">
+          <Glass/>
+          {supports && <button onClick={() => { options.current?.close(); picker.current?.click(); }}>
+            <Images size={16}/>{canSendVideos ? 'Photos or Videos…' : 'Photos…'}
+          </button>}
+          {allowGif && !value && <button onClick={searchGifs}>
+            <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="1" y="3" width="18" height="14" rx="3" stroke="currentColor" strokeWidth="1.5" fill="none"/>
+              <text x="10" y="13" textAnchor="middle" fill="currentColor" fontSize="8" fontWeight="700">GIF</text>
+            </svg>Search GIFs…
+          </button>}
+          <button onClick={() => { options.current?.close(); void addFile(); }}><FileText size={16}/>Choose File…</button>
+          <button onClick={() => {
+            options.current?.close();
+            stop();
+            report('');
+            setRecording(true);
+          }}><Mic size={16}/>Record Voice Message</button>
+        </div>
+      </dialog>}
+      <input hidden ref={picker} type="file" multiple={!peer.bot}
+        accept={peer.bot ? 'image/png,image/jpeg,image/webp,image/bmp,image/avif' : 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif' + (canSendVideos ? ',video/mp4,video/quicktime,.m4v' : '')}
+        onChange={e => { void attach(Array.from(e.target.files ?? []), 'picker'); e.target.value = ''; }}/>
+    </>}
+    <div className="chat-field chat-glass" onClick={() => input.current?.focus({ preventScroll: true })}>
+      <Glass/>
+      {audience && <div className="chat-notice chat-audience" role="status">{audience}</div>}
+      {(editing || draft.reply) && <div className="chat-intent">
+        {editing ? <div className="chat-edit">
+          <Pencil size={15} aria-hidden />
+          <strong>{editLabel}</strong>
+          <span dir="auto">{messagePreview(editing)}</span>
+        </div> :
+          <Quote message={draft.reply} peer={peer}/>}
+        <button aria-label={editing ? 'Cancel edit' : 'Cancel reply'} onClick={cancel} disabled={saving || preparing || gifs.sending}><X size={14} strokeWidth={3}/></button>
+      </div>}
+      {!!images?.length && <DraftStrip images={images} strip={strip} media={media} disabled={preparing}
+        open={id => setQuality({ id, images })}
+        remove={i => update({ botPhotoRevision: undefined, images: images.filter((_, index) => i !== index) })}/>}
+      {recording && <VoiceRecorder focused={focused} finish={(clip, reason) => {
+        setRecording(false);
+        if (clip) update({ attachment: clip });
+        if (reason) report(reason);
+        input.current?.focus({ preventScroll: true });
+      }}/>}
+      {attachment && <div className="chat-draft-file" ref={strip}>
+        <button className="chat-round" aria-label="Remove attachment" onClick={removeAttachment}><X size={16}/></button>
+        <AttachmentControl info={attachment} preview load={async () => attachment.jpeg}/>
+      </div>}
+      {(picking || error) && <div className="chat-notice" role="status" data-preparing={!error || undefined}>
+        {error || 'Preparing media…'}
+        {pickingMedia.current && <button className="draft-media-cancel" onClick={() => pickingMedia.current?.abort()}>Cancel</button>}
+      </div>}
+      {command && !gifs.active && !preparing && focused && <div className="chat-notice" role="status">
+        {images?.length ? 'Remove attachments to search GIFs.' : 'Update your node to send GIFs.'}
+      </div>}
+      <div className={'chat-entry' + (images?.length ? ' chat-caption' : '')} data-stack={photoStack(images) || undefined}>
+        {suggestions.mirror}
+        {gifs.active && value.length === 5 && <div aria-hidden className="chat-gif-hint"><span>{value}</span>Search GIFs</div>}
+        <textarea ref={input} rows={1} autoFocus aria-label={editing ? editLabel : 'Message'} data-media-paste=""
+          readOnly={saving || media.preparing || gifs.sending} value={value} placeholder={caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
+          {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
+          onPaste={e => {
+            const files = Array.from(e.clipboardData.files);
+            if (!files.length && e.clipboardData.types.includes('text/plain')) return;
+            e.preventDefault();
+            void attach(files, 'paste');
+          }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (suggestions.key(e)) return;
+            if (e.key === 'ArrowUp' && !e.repeat &&
+                editLatest && focused && !pending && !preparing && !saving && !gifs.sending &&
+                !draft.text && !draft.reply && !images?.length && !recording && !attachment && !e.currentTarget.value) {
+              e.preventDefault();
+              editLatest();
+              return;
+            }
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (!e.repeat) void submit();
+          }} />
+      </div>
+    </div>
+    {preview && images && <DraftQuality images={images} media={media} item={preview}
+      apply={(value, id) => { media.select(value, id); report(''); closeQuality(); }}
+      attachOriginal={stageOriginal} dismiss={closeQuality}/>}
+    {media.preparing ? <button className="chat-round chat-glass draft-cancel" aria-label="Cancel preparing media"
+      title="Cancel preparing media" aria-keyshortcuts="Escape" onClick={media.cancel}>
+      <Glass/><X size={16}/><LoaderCircle className="chat-spinner" size={28} strokeWidth={1.5} aria-hidden/>
+    </button>
+    : command ? <button className="chat-round chat-glass" aria-label="Close GIF search" onClick={closeGifs}><Glass/><X size={18}/></button>
+    : <button className="chat-round chat-send" data-glass="primary" aria-label={editing ? 'Save changes' : 'Send'} disabled={!enabled}
+      onMouseDown={e => e.preventDefault()} onClick={submit}><Glass/>{editing ? <Check size={18}/> : <ArrowUp size={20} strokeWidth={2.6}/>}</button>}
+  </div>;
+}

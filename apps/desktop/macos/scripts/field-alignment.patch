@@ -1,0 +1,13 @@
+--- Libraries/Text/TextInput/Singleline/RCTUITextField.mm
++++ Libraries/Text/TextInput/Singleline/RCTUITextField.mm
+@@ -365,2 +365,10 @@
+ #if TARGET_OS_OSX // [macOS
++  // Empty attributed strings carry no paragraph style. Give AppKit the same
++  // alignment for its insertion point, including when a field is recycled.
++  NSParagraphStyle *paragraph = defaultTextAttributes[NSParagraphStyleAttributeName];
++  NSTextAlignment alignment = paragraph ? paragraph.alignment : NSTextAlignmentNatural;
++  if (self.alignment != alignment) {
++    self.alignment = alignment;
++  }
++
+   [self setAttributedText:[[NSAttributedString alloc] initWithString:[self text]

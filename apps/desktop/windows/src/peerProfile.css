@@ -1,0 +1,197 @@
+/* Sticky avatar animations set their own visibility. Hide the entire layer
+   while keeping the live transcript's layout and scroll position intact. */
+.chat-pane > [inert] { visibility: hidden; opacity: 0; }
+.win-peer-profile:focus { outline: none; }
+.win-peer-profile {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.win-peer-profile > :is(.win-shared, p) {
+  width: 100%;
+  max-width: var(--profile-width);
+  margin-inline: auto;
+}
+.win-peer-profile > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: var(--chat-top) var(--chat-inset) 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.win-peer-profile > header .chat-round { align-self: flex-start; cursor: default; }
+.win-profile-tools { display: flex; gap: var(--chat-tool-gap); align-self: flex-start; }
+.win-peer-profile > header.win-group-overview {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 6px var(--chat-tool-gap);
+}
+.win-group-overview .win-chat-photo { grid-column: 2; grid-row: 1; }
+.win-group-overview .win-profile-tools { grid-column: 3; grid-row: 1; justify-self: end; }
+.win-group-overview .win-profile-title {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  text-align: center;
+  width: 100%;
+  max-width: var(--profile-width);
+  justify-self: center;
+}
+.win-group-overview .win-profile-title .win-buttons { justify-content: center; flex-wrap: wrap; }
+/* Dim the transcript in place and keep the blur local to the action panel. */
+dialog.win-group-dialog.win-preview::backdrop { backdrop-filter: none; background: #00000050; }
+.win-preview .win-preview-actions button { font-size: 13px; }
+.win-preview .win-preview-actions button:focus-visible { background: var(--selection); }
+.win-preview-actions button svg { flex: none; color: var(--muted); }
+.win-profile-title { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.win-profile-title .win-buttons { margin-top: 4px; justify-content: start; gap: 4px; }
+.win-profile-title .win-buttons button { flex: 0 1 auto; padding: 4px 8px; }
+.win-peer-profile > p { margin-block: 0; padding: 0 16px 8px; font-size: 13px; color: var(--muted); }
+.win-peer-profile > p[role=alert] { color: var(--error); }
+.win-profile-title h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 16px;
+  line-height: 19px;
+  color: var(--text);
+  font-weight: 600;
+}
+.win-peer-profile .win-chat-photo { --row-bg: var(--background); }
+.win-peer-profile .win-chat-photo button { display: flex; border-radius: 50%; }
+.win-peer-profile .win-chat-photo button:hover { opacity: .85; }
+.win-peer-profile .win-profile-online { color: var(--online); }
+.win-shared { flex: 1; container-type: size; overflow-y: auto; overscroll-behavior: contain; }
+.win-profile-body { padding: 0 12px 16px; }
+.win-profile-body[data-overview] { padding: 0 16px 24px; }
+.win-peer-bio { padding: 12px; color: var(--muted); font-size: 13px; line-height: 18px; }
+.win-peer-bio > div {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.win-profile-body > p { color: var(--muted); font-size: 13px; line-height: 18px; margin: 0; padding: 12px; }
+.win-profile-body > p[role=alert] { color: var(--error); }
+.win-profile-body > .win-action { width: 100%; margin-top: 8px; }
+.win-shared-kind, .win-shared-list > a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+.win-shared-kind { border-radius: 9px; text-align: start; }
+.win-shared-kind > :first-child { flex: none; }
+.win-shared-kind > :last-child { margin-left: auto; color: var(--muted); }
+.win-shared-kind:hover, .win-shared-list > :enabled:hover, .win-shared-list > a:hover { background: var(--surface); }
+.win-profile-body > .win-form { width: 100%; margin: 0 0 12px; }
+.win-profile-body > .win-profile-members {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 14px;
+  gap: 8px;
+}
+.win-profile-members .win-member { min-height: 56px; gap: 8px; }
+.win-profile-members .win-member-row > .win-icon { flex-shrink: 0; }
+.win-profile-members .win-members-heading { align-items: center; padding: 0 8px 0 12px; }
+.win-profile-members .win-members-heading h2 { flex: 1; }
+.win-member-row { display: flex; gap: 6px; align-items: center; }
+.win-member-row > .win-member { flex: 1; min-width: 0; }
+.win-member-row > .win-member:disabled { opacity: 1; }
+.win-member-row > .win-member > svg { color: var(--muted); }
+.win-member-name { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.win-shared-list > a {
+  position: relative;
+  text-decoration: none;
+  color: var(--text);
+  gap: 12px;
+  padding: 10px 8px;
+}
+.win-shared-list > a + a::before {
+  content: '';
+  position: absolute;
+  inset: 0 8px auto 74px;
+  border-top: 1px solid var(--line);
+  opacity: .55;
+}
+.win-shared-list > a:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.win-link-thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 23px;
+  font-weight: 600;
+}
+.win-link-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.win-link-details {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.win-link-details > bdi:first-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.win-link-details > span {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+  margin-top: 1px;
+  font-size: 12px;
+}
+.win-link-details > span bdi { flex: none; max-width: 100%; color: var(--primary); }
+.win-link-details time { white-space: nowrap; }
+.win-profile-file { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 8px; }
+.win-profile-file:hover { background: var(--surface); border-radius: 8px; }
+.win-profile-file + .win-profile-file { margin-top: 3px; }
+.win-profile-file > button.chat-attachment { flex: 1; padding-inline: 0; font-size: 13px; }
+.win-profile-file > span { display: grid; gap: 2px; text-align: end; max-width: 36%; font-size: 12px; }
+.win-profile-file time { color: var(--muted); }
+.win-profile-file .chat-attachment-icon { background: var(--primary); color: var(--onPrimary); }
+.win-profile-file .chat-attachment > svg, .win-profile-file .chat-attachment-name small {
+  color: var(--muted);
+  opacity: 1;
+}
+.win-shared-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.win-shared-grid .chat-photo {
+  aspect-ratio: 1 !important; /* The same media renderer uses natural proportions in the transcript. */
+  background: var(--surface);
+  border-radius: 6px;
+  max-height: none;
+}
+/* A gallery tile never reserves room for the transcript's reactions. */
+.win-shared-grid .chat-photo > button:not(.chat-transfer) svg {
+  bottom: 0;
+  padding: 11px;
+  stroke-width: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win-shared-grid .chat-photo > button > :is(img, video) { transition: scale .15s; }
+  .win-shared-grid .chat-photo > button:hover > :is(img, video) { scale: 1.04; }
+}

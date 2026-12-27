@@ -1,0 +1,50 @@
+appId: com.friendlyventures.pepper
+productName: Pepper
+asar: true
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+directories:
+  output: out
+files:
+  - dist/**/*
+  - dist-preload/preload.cjs
+  - electron/*.cjs
+  - electron/menu/*
+  - electron/update-public.pem
+  - electron/statements.json
+  - from: ../../../packages/brand
+    to: electron
+    filter:
+      - pepper.json
+extraResources:
+  - from: outgoing/pepper-outgoing.node
+    to: bin/pepper-outgoing.node
+  - from: transport/target/release/pepper-transport.exe
+    to: bin/pepper-transport.exe
+  - from: passkeys/pepper-passkeys.exe
+    to: bin/pepper-passkeys.exe
+  - from: assets/pepper.ico
+    to: bin/pepper.ico
+win:
+  signExts: ['.node']
+  icon: assets/pepper.ico
+  executableName: Pepper
+  target: nsis
+nsis:
+  # Pinned electron-builder UUIDv5 for com.friendlyventures.pepper.
+  guid: 7941aec9-41be-500f-958a-b01980a0188d
+  shortcutName: Pepper
+  createDesktopShortcut: true
+  artifactName: Pepper-Setup-${version}-${arch}.exe
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  createStartMenuShortcut: true
+  differentialPackage: true
+  include: assets/protocol.nsh
+publish: null

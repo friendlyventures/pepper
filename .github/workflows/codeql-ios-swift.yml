@@ -1,0 +1,96 @@
+name: iOS Swift CodeQL
+
+# The native build runs without signing on an ephemeral GitHub-hosted Mac.
+# CodeQL extraction and upload run in the public pepper-source snapshot.
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/ios/**'
+      - 'apps/mobile/modules/**/ios/**'
+      - 'apps/mobile/modules/**/extension/**'
+      - 'apps/mobile/modules/**/rust/**'
+      - 'apps/mobile/modules/**/build-ios.sh'
+      - 'apps/mobile/modules/**/expo-module.config.json'
+      - 'apps/mobile/modules/**/package.json'
+      - 'apps/mobile/plugins/**'
+      - 'apps/mobile/app.json'
+      - 'apps/mobile/package*.json'
+      - 'packages/relay-routing/**'
+      - 'package*.json'
+      - '.github/workflows/codeql-ios-swift.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/ios/**'
+      - 'apps/mobile/modules/**/ios/**'
+      - 'apps/mobile/modules/**/extension/**'
+      - 'apps/mobile/modules/**/rust/**'
+      - 'apps/mobile/modules/**/build-ios.sh'
+      - 'apps/mobile/modules/**/expo-module.config.json'
+      - 'apps/mobile/modules/**/package.json'
+      - 'apps/mobile/plugins/**'
+      - 'apps/mobile/app.json'
+      - 'apps/mobile/package*.json'
+      - 'packages/relay-routing/**'
+      - 'package*.json'
+      - '.github/workflows/codeql-ios-swift.yml'
+  schedule:
+    - cron: '19 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-ios-swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    # PepperLayout uses UIKit 27 APIs unavailable in macos-26's Xcode 26 SDK.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Verify Xcode toolchain
+        run: xcodebuild -version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - name: Install locked JavaScript dependencies
+        run: npm ci
+      - name: Compile device and simulator Iroh libraries
+        env:
+          CARGO_BUILD_JOBS: 2
+        run: apps/mobile/modules/pepper-iroh/build-ios.sh
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install native dependencies
+        working-directory: apps/mobile/ios
+        run: pod install
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      - name: Build iOS Swift targets for analysis
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild -quiet build -workspace Pepper.xcworkspace -scheme Pepper \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          category: /language:swift-ios

@@ -1,0 +1,54 @@
+{
+  "name": "pepper-windows",
+  "version": "1.0.17",
+  "private": true,
+  "type": "module",
+  "description": "Private conversations on your own server",
+  "author": "Friendly Ventures LLC",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && esbuild electron/preload.cjs --platform=node --target=node24 --bundle --external:electron --outfile=dist-preload/preload.cjs",
+    "start": "electron .",
+    "package": "electron-builder --win nsis --x64 --publish never",
+    "test": "node --test tests/*.test.cjs",
+    "prebuild": "node src/adapters/statements.cjs && node outgoing/build.cjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "overrides": {
+    "@electron/universal": {
+      "minimatch": "^11.0.8"
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.8",
+      "semver": "^7.8.6",
+      "tar": "^8.0.2"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
+    },
+    "node-gyp": {
+      "tar": "^8.0.2"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "base64-js": "1.5.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.96.0",
+    "mediabunny": "1.66.8",
+    "node-api-headers": "1.9.0",
+    "pdfjs-dist": "6.5.438",
+    "qrcode.react": "4.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "~6.0.3",
+    "vite": "8.4.6"
+  }
+}

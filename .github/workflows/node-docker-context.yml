@@ -1,0 +1,46 @@
+name: Verify Node Docker context
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/node-docker-context.yml"
+      - "Dockerfile"
+      - "Dockerfile.dockerignore"
+      - "ci/check-node-docker-context.py"
+      - "ci/test-node-docker-context.py"
+      - "packages/relay-routing/**"
+      - "apps/setup/**"
+      - "apps/node/src/**"
+      - "apps/node/Cargo.toml"
+      - "apps/node/Cargo.lock"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/node-docker-context.yml"
+      - "Dockerfile"
+      - "Dockerfile.dockerignore"
+      - "ci/check-node-docker-context.py"
+      - "ci/test-node-docker-context.py"
+      - "packages/relay-routing/**"
+      - "apps/setup/**"
+      - "apps/node/src/**"
+      - "apps/node/Cargo.toml"
+      - "apps/node/Cargo.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  node-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Rust module allowlist
+        run: |
+          python3 ci/test-node-docker-context.py
+          python3 ci/check-node-docker-context.py
+      - name: Build Linux AMD64 image without publishing
+        run: docker buildx build --platform linux/amd64 --load -t pepper-node:ci .

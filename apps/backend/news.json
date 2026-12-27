@@ -1,0 +1,64 @@
+[
+  {
+    "id": 1,
+    "publishedAt": "2026-12-26T20:42:00Z",
+    "title": "Find an emoji as you type",
+    "body": "Type :smile to see matching emoji. Tap one to add it to your message, or use the arrow keys and press Enter.",
+    "media": {
+      "image": "emoji-1.jpg",
+      "video": "emoji-1.mp4",
+      "width": 900,
+      "height": 900,
+      "alt": "Typing :smile brings up a row of suggestions. Selecting a grin replaces the shortcut with the emoji."
+    }
+  },
+  {
+    "id": 2,
+    "publishedAt": "2026-12-27T00:25:38Z",
+    "title": "Preview files in chat",
+    "body": "Tap a PDF or text file to read it, or use the download arrow to save a copy. With Pepper Node 0.74.0 or later, you’ll see first pages, book covers and text snippets in older chats too.",
+    "media": {
+      "image": "files-2.jpg",
+      "width": 900,
+      "height": 900,
+      "alt": "A chat shows the first page of a three-page walking guide, the cover of an EPUB and the first line of a packing list. Each file has a download arrow."
+    }
+  },
+  {
+    "id": 3,
+    "publishedAt": "2026-12-27T15:04:40Z",
+    "title": "Type a heart",
+    "body": "Type <3 and press Space for ❤️. Press Backspace once to keep <3 instead.",
+    "media": {
+      "image": "emoticons-3.jpg",
+      "video": "emoticons-3.mp4",
+      "width": 900,
+      "height": 900,
+      "alt": "In “See you soon <3”, pressing Space turns <3 into a red heart. Backspace restores the typed characters."
+    }
+  },
+  {
+    "id": 4,
+    "publishedAt": "2026-12-27T15:27:18Z",
+    "title": "Keep pinned chats in the list",
+    "body": "In Settings → Chats, turn on Show pins as chat rows to see the latest message under each name. Pepper Node 0.75.0 syncs your choice across devices.",
+    "media": {
+      "image": "pins-4.png",
+      "width": 900,
+      "height": 900,
+      "alt": "With Show pins as chat rows turned on, River Park and Jo Bennett stay pinned above a newer unread message from Milo Rivera."
+    }
+  },
+  {
+    "id": 5,
+    "publishedAt": "2026-12-27T16:29:14Z",
+    "title": "Connect from a group",
+    "body": "Open someone’s profile in a group and choose Request to connect. Once they accept, you can chat privately. Both of you need Pepper Node 0.76.0 or later.",
+    "media": {
+      "image": "connect-5.png",
+      "width": 900,
+      "height": 900,
+      "alt": "Milo Rivera’s profile with Request to connect and the confirmation to send a request."
+    }
+  }
+]

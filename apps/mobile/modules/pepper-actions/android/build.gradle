@@ -1,0 +1,37 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.friendlyventures.pepper'
+version = '1.0.0'
+
+def theme = new groovy.json.JsonSlurper().parse(file('../../../../../packages/brand/pepper.json'))
+
+dependencies {
+  implementation 'androidx.exifinterface:exifinterface:1.4.2'
+  implementation 'androidx.activity:activity:1.11.0'
+  implementation 'androidx.sharetarget:sharetarget:1.2.0'
+  implementation 'com.facebook.react:react-android'
+  // Match expo-video's Media3 runtime.
+  implementation 'androidx.media3:media3-transformer:1.9.1'
+  implementation 'androidx.media3:media3-effect:1.9.1'
+  implementation "com.facebook.fresco:animated-base:${expoLibs.versions.fresco.get()}"
+  implementation "com.facebook.fresco:animated-gif:${expoLibs.versions.fresco.get()}"
+  implementation "com.facebook.fresco:animated-webp:${expoLibs.versions.fresco.get()}"
+  testImplementation 'junit:junit:4.13.2'
+}
+
+android {
+  namespace 'com.friendlyventures.pepper.actions'
+  // CocoaPods requires resources to be under the podspec. Share that catalog.
+  sourceSets.main.assets.srcDir '../ios/resources'
+  buildFeatures { resValues = true }
+  defaultConfig {
+    ['background', 'text', 'primary', 'selection'].each { role ->
+      [light: theme.cayenne, dark: theme.ember].each { mode, colors ->
+        resValue 'color', "pepper_menu_${role}_${mode}", colors[role]
+      }
+    }
+  }
+}

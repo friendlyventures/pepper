@@ -1,0 +1,98 @@
+import type { NotificationMode, mediaLabel } from '../../mobile/model';
+import type { AddressBook, ReactionAlert } from '../../mobile/pushInbox';
+
+function text(value: string, max: number) {
+  return value.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
+    .slice(0, max).replace(/[\ud800-\udbff]$/, '');
+}
+
+// A group author can also be a direct contact with independent unread messages.
+function incomingPeer(message: AddressBook['messages'][number]) {
+  return message.recipient?.startsWith('group:') ? message.recipient : message.sender;
+}
+
+function incomingMessage(book: AddressBook, peer: string) {
+  for (let i = book.messages.length - 1; i >= 0; i--) {
+    const candidate = book.messages[i];
+    if (candidate.status === 'received' && incomingPeer(candidate) === peer) return candidate;
+  }
+}
+
+export function notificationContent(book: AddressBook, peer: string, label: typeof mediaLabel, reaction?: ReactionAlert,
+  edited?: AddressBook['messages'][number]) {
+  const person = book.contacts.find(p => p.id === peer && !p.deleted);
+  const source = reaction ?? edited ?? incomingMessage(book, peer);
+  if (!person || !source) return;
+  const author = person.group?.members.find(p => p.id === source.sender);
+  return {
+    title: text(author ? author.name + ' in ' + person.name : person.name, 128) || 'Pepper',
+    body: 'emoji' in source ? text(`Reacted ${source.emoji} to your message`, 240)
+      : source.body.trimStart().startsWith('📍 Location') ? 'Location'
+      : text(source.body, 240) || text(label(source.image, source.attachment), 240) || 'New message',
+    sender: author ?? person,
+  };
+}
+
+type Latest = Pick<AddressBook['messages'][number], 'sender' | 'id' | 'createdAt'>;
+export type Baseline = {
+  counts: Record<string, number>;
+  preference: NotificationMode;
+  reactions: Record<string, number>;
+  latest: Map<string, Latest>;
+  lastReaction?: number;
+  unreadRevision?: number;
+};
+
+// Coalesce a batch per chat. Removing the newest reaction can expose older
+// entries in the bounded window, so diffing sets alone would replay them.
+export function reconcileReactions(before: Baseline | null, alerts: ReactionAlert[] | undefined, account: string) {
+  const previous = before?.lastReaction;
+  // A missing snapshot during reconnect is not an acknowledgement.
+  if (!alerts) return { lastReaction: previous, reactions: before?.reactions ?? {}, arrivals: [] };
+  const latest = new Map<string, ReactionAlert>();
+  let lastReaction = previous ?? 0;
+  for (const alert of alerts) {
+    lastReaction = Math.max(lastReaction, alert.entry);
+    if (alert.sender !== account) latest.set(alert.peer, alert);
+  }
+  const reactions = Object.fromEntries(Array.from(latest, ([peer, item]) => [peer, item.entry]));
+  const arrivals = [...latest.values()].filter(item => previous !== undefined && item.entry > previous);
+  return { lastReaction, reactions, arrivals };
+}
+
+// Compare identities only at the end of a sync, never while paging through
+// history. A new message can arrive in the same interval as several reads.
+export function reconcile(before: Baseline | null, counts: Baseline['counts'], messages: AddressBook['messages'],
+  edits?: AddressBook['messages']) {
+  // Read and removal can expose an older report. Only a newly issued entry
+  // can alert again, including when the same message was already unread.
+  const reports = new Map<string, AddressBook['messages'][number]>();
+  if (before?.unreadRevision !== undefined) for (const edit of edits ?? []) {
+    if (edit.alertEntry && edit.alertEntry > before.unreadRevision && counts[edit.recipient]) reports.set(edit.recipient, edit);
+  }
+  const latest = new Map<string, Latest>();
+  const peers = Object.keys(counts);
+  for (let i = messages.length - 1; i >= 0 && latest.size < peers.length; i--) {
+    const message = messages[i];
+    const peer = incomingPeer(message);
+    if (message.status === 'received' && counts[peer] && !latest.has(peer)) {
+      const { sender, id, createdAt } = message;
+      latest.set(peer, { sender, id, createdAt });
+    }
+  }
+  const replaced = before ? peers.filter(peer => {
+    if (reports.has(peer)) return true;
+    const prior = before.latest.get(peer);
+    const current = latest.get(peer);
+    return prior && current ? prior.sender !== current.sender || prior.id !== current.id :
+      !!prior || counts[peer] > (before.counts[peer] ?? 0);
+  }) : [];
+  // Deleting the newest unread message can expose an older one. Retire
+  // the deleted notification without announcing that older message again.
+  const arrivals = before ? replaced.filter(peer => {
+    const prior = before.latest.get(peer);
+    const current = latest.get(peer);
+    return reports.has(peer) || !prior || (current && current.createdAt >= prior.createdAt);
+  }) : [];
+  return { latest, replaced, arrivals, reports };
+}

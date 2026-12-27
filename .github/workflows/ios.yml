@@ -1,0 +1,136 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: Upload to TestFlight for immediate internal testing and automatic Pepper Public review
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'friendlyventures/pepper' &&
+      (!inputs.testflight || (github.repository == 'friendlyventures/pepper' &&
+      vars.PEPPER_RELEASES_ENABLED == 'true' &&
+      vars.PEPPER_REPOSITORY_ID != '' && vars.PEPPER_REPOSITORY_ID == github.repository_id))
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the build environment
+        run: |
+          node --version
+          npm --version
+          pod --version
+          xcodebuild -version
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: node --test apps/backend/test/*.test.js apps/mobile/test/*.test.mjs
+      - run: npm test -w pepper-push
+      - name: Verify preview decryption and fallback
+        working-directory: apps/mobile/modules/pepper-preview
+        run: |
+          xcrun swiftc extension/Preview.swift ios/PreviewKey.swift ios/NotificationInbox.swift tests/main.swift -o "$RUNNER_TEMP/test-preview"
+          "$RUNNER_TEMP/test-preview"
+      - name: Verify share handoff and sign-out isolation
+        working-directory: apps/mobile/modules
+        run: |
+          xcrun swiftc pepper-preview/ios/ShareInbox.swift pepper-share/tests/main.swift -o "$RUNNER_TEMP/test-share"
+          "$RUNNER_TEMP/test-share"
+      - name: Compile the iPhone and simulator Iroh libraries
+        run: apps/mobile/modules/pepper-iroh/build-ios.sh
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: |
+          node -e 'const fs = require("node:fs"); const app = require("./app.json"); app.expo.ios.buildNumber = process.env.GITHUB_RUN_NUMBER; fs.writeFileSync("app.json", JSON.stringify(app))'
+          npx expo prebuild --platform ios --no-install
+      - name: Install native dependencies
+        working-directory: apps/mobile/ios
+        run: pod install
+      - name: Archive for iPhone
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild -quiet archive -workspace Pepper.xcworkspace -scheme Pepper \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Pepper.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO
+          app="$RUNNER_TEMP/Pepper.xcarchive/Products/Applications/Pepper.app"
+          node "$GITHUB_WORKSPACE/scripts/check-mobile-bundle.mjs" "$app/main.jsbundle"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = 'com.friendlyventures.pepper'
+          enabled=$(node -p "require('../app.json').expo.updates.enabled")
+          test "$(plutil -extract EXUpdatesEnabled raw "$app/Expo.plist")" = "$enabled"
+          if [ "$enabled" = true ]; then
+            node "$GITHUB_WORKSPACE/ci/mobile-release.mjs"
+            plutil -extract EXUpdatesCodeSigningCertificate raw -n "$app/Expo.plist" | cmp - ../certs/pepper.pem
+            test "$(plutil -extract EXUpdatesCheckOnLaunch raw "$app/Expo.plist")" = NEVER
+          fi
+          if plutil -extract BGTaskSchedulerPermittedIdentifiers json -o - "$app/Info.plist" 2>/dev/null | grep -Fq 'com.expo.modules.backgroundtask.processing'; then
+            echo 'Unexpected scheduled background update task'
+            exit 1
+          fi
+          # The runner has no local signing identity. Carry Expo's entitlements
+          # in a temporary signature so Xcode can preserve them at cloud signing.
+          preview="$app/PlugIns/NotificationPreview.appex"
+          test "$(plutil -extract CFBundleIdentifier raw "$preview/Info.plist")" = 'com.friendlyventures.pepper.preview'
+          test "$(plutil -extract CFBundleVersion raw "$preview/Info.plist")" = "$GITHUB_RUN_NUMBER"
+          codesign --force --sign - --entitlements ../modules/pepper-preview/extension/Preview.entitlements "$preview"
+          share="$app/PlugIns/PepperShare.appex"
+          test "$(plutil -extract CFBundleIdentifier raw "$share/Info.plist")" = 'com.friendlyventures.pepper.share'
+          test "$(plutil -extract CFBundleVersion raw "$share/Info.plist")" = "$GITHUB_RUN_NUMBER"
+          test "$(plutil -extract NSExtension.NSExtensionAttributes.IntentsSupported.0 raw "$share/Info.plist")" = 'INSendMessageIntent'
+          codesign --force --sign - --entitlements ../modules/pepper-share/extension/Share.entitlements "$share"
+          codesign --force --sign - --entitlements Pepper/Pepper.entitlements "$app"
+          codesign -d --entitlements - --xml "$preview" > "$RUNNER_TEMP/preview-entitlements.plist"
+          codesign -d --entitlements - --xml "$share" > "$RUNNER_TEMP/share-entitlements.plist"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/archive-entitlements.plist"
+          for target in share archive; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/$target-entitlements.plist")" = 'group.com.friendlyventures.pepper.share'
+          done
+          previewGroup=$(/usr/libexec/PlistBuddy -c 'Print :keychain-access-groups:0' "$RUNNER_TEMP/preview-entitlements.plist")
+          test "$previewGroup" = 'W2M45J7495.com.friendlyventures.pepper.preview-key'
+          test "$previewGroup" = "$(/usr/libexec/PlistBuddy -c 'Print :keychain-access-groups:1' "$RUNNER_TEMP/archive-entitlements.plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :keychain-access-groups:0' "$RUNNER_TEMP/archive-entitlements.plist")" = 'W2M45J7495.com.friendlyventures.pepper'
+          domain=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains:0' "$RUNNER_TEMP/archive-entitlements.plist")
+          test "$domain" = 'applinks:peppermessenger.com'
+          passkeys=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains:1' "$RUNNER_TEMP/archive-entitlements.plist")
+          test "$passkeys" = 'webcredentials:peppermessenger.com'
+          push=$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/archive-entitlements.plist")
+          test "$push" = 'production'
+          communication=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.usernotifications.communication' "$RUNNER_TEMP/archive-entitlements.plist")
+          test "$communication" = true
+          xcodebuild -project Pepper.xcodeproj -target NotificationPreview -configuration Release -sdk iphoneos -showBuildSettings \
+            | grep -E '^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = .*PEPPER_COMMUNICATION([[:space:]]|$)'
+      # The runner discards its archive after the job. Keep the matching
+      # symbols for diagnosing TestFlight crash reports by binary UUID.
+      - name: Preserve TestFlight crash symbols
+        if: inputs.testflight && github.ref == 'refs/heads/main' && github.repository == 'friendlyventures/pepper'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-symbols-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Pepper.xcarchive/dSYMs/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Sign and upload to TestFlight
+        if: inputs.testflight && github.ref == 'refs/heads/main'
+        env:
+          PEPPER_APP_STORE_ID: ${{ vars.PEPPER_APP_STORE_ID }}
+          PEPPER_TESTFLIGHT_LINK_ID: ${{ vars.PEPPER_TESTFLIGHT_LINK_ID }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_PATH: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_PATH }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_ID }}
+          PEPPER_APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          node ci/mobile-release.mjs
+          node apps/backend/scripts/apple.mjs
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Pepper.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist ci/ExportOptions.plist \
+            -allowProvisioningUpdates -authenticationKeyPath "$PEPPER_APP_STORE_CONNECT_API_KEY_PATH" \
+            -authenticationKeyID "$PEPPER_APP_STORE_CONNECT_API_KEY_ID" -authenticationKeyIssuerID "$PEPPER_APP_STORE_CONNECT_ISSUER_ID"

@@ -1,0 +1,48 @@
+name: Verify published node previews
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Published pepper-node image index digest (sha256)
+        type: string
+        required: true
+permissions: {}
+
+# Test the actual worker limits on native CPUs. Translation layers have a
+# different virtual memory footprint and may exhaust the address space cap.
+jobs:
+  previews:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Render a PDF and use its first page as an EPUB cover
+        env:
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/friendlyventures/pepper-node@$DIGEST"
+          docker pull "$image"
+          render() {
+            docker run --rm -i --network none --read-only --cap-drop ALL \
+              --entrypoint /usr/local/lib/pepper/pepper-node "$image" --render-preview "$1"
+          }
+          printf '%s\n' '%PDF-1.4' \
+            '1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj' \
+            '2 0 obj <</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 200 100]/Resources<<>>>> endobj' \
+            '3 0 obj <</Type/Page/Parent 2 0 R>> endobj' > sample.pdf
+          offset=$(wc -c < sample.pdf)
+          printf '%s\n' xref '0 4' '0000000000 65535 f ' '0000000009 00000 n ' \
+            '0000000054 00000 n ' '0000000141 00000 n ' trailer \
+            '<</Size 4/Root 1 0 R>>' startxref "$offset" '%%EOF' >> sample.pdf
+          render pdf < sample.pdf > page.json
+          jq -e '.pages == 1 and (.thumbnail | startswith("/9j/"))' page.json
+          jq -r .thumbnail page.json | base64 -d > cover.jpg
+          mkdir META-INF
+          echo '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>' > META-INF/container.xml
+          echo '<package><manifest><item properties="cover-image" href="cover.jpg"/></manifest></package>' > book.opf
+          zip book.epub META-INF/container.xml book.opf cover.jpg
+          render epub < book.epub > book.json
+          jq -e '.thumbnail | startswith("/9j/")' book.json

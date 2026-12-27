@@ -1,0 +1,86 @@
+--- React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
+@@ -729,5 +729,83 @@
+
+ #if TARGET_OS_OSX
++
++// A selectable message is one NSTextView, including wrapped inline actions.
++// AppKit otherwise installs an I-beam over the entire paragraph. Resolve the
++// live TextKit run instead of retaining rectangles across Fabric reuse.
++- (BOOL)pepperMessageParagraph
++{
++  for (NSView *view = self.superview; view; view = view.superview) {
++    if ([view.accessibilityIdentifier hasPrefix:@"message-menu:"]) return YES;
++  }
++  return NO;
++}
++
++- (NSCursor *)pepperCursorAtPoint:(NSPoint)point
++{
++  NSPoint origin = self.textContainerOrigin;
++  NSPoint position = NSMakePoint(point.x - origin.x, point.y - origin.y);
++  NSLayoutManager *layout = self.layoutManager;
++  NSTextContainer *container = self.textContainer;
++  if (!layout || !container || !self.textStorage.length) return NSCursor.arrowCursor;
++  NSUInteger glyph = [layout glyphIndexForPoint:position inTextContainer:container];
++  // Match MessageMenu.textHit. The nearest glyph can be a link on a short line.
++  if (glyph >= layout.numberOfGlyphs ||
++      !NSPointInRect(position, [layout boundingRectForGlyphRange:NSMakeRange(glyph, 1) inTextContainer:container])) {
++    return NSCursor.arrowCursor;
++  }
++  NSUInteger offset = [layout characterIndexForGlyphAtIndex:glyph];
++  if (offset >= self.textStorage.length) return NSCursor.arrowCursor;
++  for (NSValue *selection in self.selectedRanges) {
++    if (NSLocationInRange(offset, selection.rangeValue)) return NSCursor.IBeamCursor;
++  }
++  NSString *role = [self.textStorage attribute:RCTTextAttributesAccessibilityRoleAttributeName
++                                      atIndex:offset
++                               effectiveRange:NULL];
++  return [role isEqualToString:@"link"] || [role isEqualToString:@"button"]
++      ? NSCursor.pointingHandCursor : NSCursor.arrowCursor;
++}
++
++- (void)pepperUpdateCursor:(NSPoint)point
++{
++  NSPoint local = [self convertPoint:point fromView:nil];
++  if (!self.window.isKeyWindow || !NSPointInRect(local, self.visibleRect)) return;
++  NSView *root = self.window.contentView;
++  NSView *hit = [root hitTest:[root.superview convertPoint:point fromView:nil]];
++  // A floating control or the composer can cover the tracked text. Fabric
++  // returns the paragraph itself during clicks and its text view on hover.
++  if (hit != self && hit != self.superview) return;
++  NSCursor *cursor = [self pepperCursorAtPoint:local];
++  if (cursor != NSCursor.currentCursor) [cursor set];
++}
+
++- (void)resetCursorRects
++{
++  if (![self pepperMessageParagraph]) {
++    [super resetCursorRects];
++    return;
++  }
++  [self pepperUpdateCursor:self.window.mouseLocationOutsideOfEventStream];
++}
++
++- (void)setSelectedRanges:(NSArray<NSValue *> *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)selecting
++{
++  [super setSelectedRanges:ranges affinity:affinity stillSelecting:selecting];
++  if (!selecting && self.window.isKeyWindow && [self pepperMessageParagraph]) {
++    [self pepperUpdateCursor:self.window.mouseLocationOutsideOfEventStream];
++  }
++}
++
++- (void)cursorUpdate:(NSEvent *)event
++{
++  if ([self pepperMessageParagraph]) [self pepperUpdateCursor:event.locationInWindow];
++  else [super cursorUpdate:event];
++}
++
++- (void)mouseMoved:(NSEvent *)event
++{
++  if ([self pepperMessageParagraph]) [self pepperUpdateCursor:event.locationInWindow];
++  else [super mouseMoved:event];
++}
++
+ // NSTextView tries to reveal its insertion point from setFrameSize: even
+ // for a read-only paragraph. That scrolls the entire enclosing transcript

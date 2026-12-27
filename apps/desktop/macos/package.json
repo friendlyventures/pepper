@@ -1,0 +1,28 @@
+{
+  "name": "@pepper/macos",
+  "version": "1.0.19",
+  "private": true,
+  "scripts": {
+    "pods": "cd macos && pod install",
+    "start": "react-native start --port 8082",
+    "typecheck": "tsc --noEmit",
+    "build": "xcodebuild -workspace macos/Pepper.xcworkspace -scheme Pepper -configuration Release -derivedDataPath build -destination 'platform=macOS,arch=arm64' build"
+  },
+  "dependencies": {
+    "base64-js": "1.5.1",
+    "react": "19.2.6",
+    "react-native": "0.83.10",
+    "react-native-macos": "0.83.2",
+    "react-native-url-polyfill": "^3.0.0",
+    "fast-text-encoding": "^1.0.6"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.28.5",
+    "@react-native-community/cli": "^20.0.0",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10",
+    "@types/react": "^19.2.0",
+    "marked": "17.0.1",
+    "typescript": "~5.9.3"
+  }
+}

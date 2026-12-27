@@ -1,0 +1,46 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "types": [
+      "react",
+      "vite/client"
+    ],
+    "paths": {
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react/*": [
+        "./node_modules/@types/react/*"
+      ],
+      "expo": [
+        "./src/adapters/expo.ts"
+      ],
+      "expo-crypto": [
+        "./src/adapters/crypto.ts"
+      ],
+      "expo-secure-store": [
+        "./src/adapters/secureStore.ts"
+      ],
+      "expo-sqlite": [
+        "./src/adapters/sqlite.ts"
+      ],
+      "react-native": [
+        "./src/adapters/native.ts"
+      ],
+      "base64-js": [
+        "./node_modules/base64-js"
+      ]
+    }
+  },
+  "include": [
+    "src"
+  ]
+}

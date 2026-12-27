@@ -1,0 +1,12 @@
+dist-preload/
+out/
+release/
+target/
+*.obj
+*.exe
+*.pdb
+*.lib
+*.node
+*.exp
+!electron/update-public.pem
+electron/statements.json

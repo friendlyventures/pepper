@@ -1,0 +1,262 @@
+name: Verify release feeds
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_only:
+        description: Verify the signed node release without waiting for a store runner
+        type: boolean
+        default: false
+      check_play:
+        description: Check the published Google Play testing track
+        type: boolean
+        default: true
+      nominate_ios:
+        description: Retry pending Pepper Public submissions
+        type: boolean
+        default: false
+  workflow_run:
+    # Node releases dispatch node_only after the signed bundle is public.
+    workflows: [iOS, TestFlight availability, Android private beta, Windows]
+    branches: [main]
+    types: [completed]
+  # Store review and manual publication can finish long after the build.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  # A manually signed release can land after the image build completes.
+  # No App Store credentials or signing Mac are needed for this path.
+  node-release:
+    if: >-
+      inputs.node_only && github.repository == 'friendlyventures/pepper' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PEPPER_RELEASES_ENABLED == 'true' && vars.PEPPER_REPOSITORY_ID != '' &&
+      vars.PEPPER_REPOSITORY_ID == github.repository_id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Wait for the public manifest and verify the published index
+        run: |
+          for delay in 0 20 50 90; do
+            sleep "$delay"
+            result=$(node apps/backend/scripts/discover-node.mjs)
+            if [[ "$result" != '{}' ]]; then
+              NODE_IMAGE="$result" node apps/backend/scripts/promote-releases.mjs
+              exit 0
+            fi
+          done
+          echo "::error::The signed release still does not match the published image."
+          exit 1
+  index:
+    if: &trusted >-
+      !inputs.node_only &&
+      github.repository == 'friendlyventures/pepper' &&
+      github.ref == 'refs/heads/main' && vars.PEPPER_RELEASES_ENABLED == 'true' &&
+      vars.PEPPER_REPOSITORY_ID != '' && vars.PEPPER_REPOSITORY_ID == github.repository_id &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions: &publisher
+      actions: read
+      contents: read
+      id-token: write
+    # Serialize writers, not whole workflows. Otherwise a new upload can
+    # replace a queued Play rollout check, even with cancellation disabled.
+    concurrency: &writer
+      group: pepper-testflight-submissions
+      queue: max
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 15
+    outputs: &storeStatus
+      retry: ${{ steps.nominate.outputs.pending == 'true' && fromJSON(steps.apple.outputs.verified || '{}').ios < github.event.workflow_run.run_number }}
+    steps: &verify
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect overdue store checks, including delayed schedules
+        if: env.RECHECK != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list -w release-feed.yml --branch main --event schedule --status success --limit 1 --json createdAt --jq '.[0].createdAt')
+          node -e 'const minutes = Math.floor((Date.now() - Date.parse(process.argv[1])) / 60000);
+            if (!Number.isFinite(minutes) || minutes > 60)
+              console.error("::warning::No successful scheduled release check within an hour. Last start " + process.argv[1]);' "$last"
+      - name: Find the most recent successful iOS release run to double-check with Apple
+        if: github.event.workflow_run.name != 'iOS'
+        id: candidate
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(gh run list -w ios.yml --branch main --event workflow_dispatch --status success --limit 1 --json number --jq '.[0].number')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Nominate signed uploads for Pepper Public after Apple processing
+        id: nominate
+        if: >-
+          github.event_name == 'schedule' || inputs.nominate_ios ||
+          (github.event.workflow_run.name == 'iOS' && github.event.workflow_run.event == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_UPLOAD: ${{ github.event.workflow_run.run_number }}
+          PEPPER_APP_STORE_ID: ${{ vars.PEPPER_APP_STORE_ID }}
+          PEPPER_TESTFLIGHT_LINK_ID: ${{ vars.PEPPER_TESTFLIGHT_LINK_ID }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_PATH: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_PATH }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_ID }}
+          PEPPER_APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_ISSUER_ID }}
+        run: node apps/backend/scripts/nominate-ios.mjs
+      - name: Verify public and internal-only TestFlight distribution
+        if: '!cancelled()'
+        id: apple
+        env:
+          LATEST_IOS_BUILD: ${{ github.event.workflow_run.name == 'iOS' && github.event.workflow_run.run_number || steps.candidate.outputs.number }}
+          PEPPER_APP_STORE_ID: ${{ vars.PEPPER_APP_STORE_ID }}
+          PEPPER_TESTFLIGHT_LINK_ID: ${{ vars.PEPPER_TESTFLIGHT_LINK_ID }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_PATH: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_PATH }}
+          PEPPER_APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_API_KEY_ID }}
+          PEPPER_APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.PEPPER_APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          result=$(node apps/backend/scripts/discover-ios.mjs)
+          echo "verified=$result" >> "$GITHUB_OUTPUT"
+      - name: Check which staged channels are already public
+        id: live
+        if: >-
+          !cancelled() && env.RECHECK != 'true' && (github.event_name == 'schedule' ||
+          vars.PEPPER_NODE_RELEASE_PENDING == 'true')
+        run: |
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'JS'
+          import { readReleases } from './apps/mobile/releases.ts';
+          const response = await fetch('https://updates.peppermessenger.com/releases', {
+            redirect: 'error', signal: AbortSignal.timeout(10000),
+          });
+          const live = response.ok && readReleases(await response.json());
+          if (!live) throw Error('Cannot establish published channels');
+          console.log('android=' + Boolean(live.android));
+          console.log('node=' + Boolean(live.node));
+          JS
+      - name: Exclude unsigned Android validation runs from Play polling
+        id: bundle
+        if: "!cancelled() && github.event.workflow_run.name == 'Android private beta'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          signed=$(gh run view "$RUN_ID" --json jobs --jq 'any(.jobs[] | select(.conclusion == "success") | .steps[]; .name == "Build and verify signed Play bundle and ARM64 APK" and .conclusion == "success")')
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+      - name: Verify published Play testing track
+        id: play
+        # A multi-platform launch can exhaust Play's release-listing quota.
+        # Scheduled reads still catch withdrawals and delayed publication.
+        if: >-
+          !cancelled() && (github.event_name == 'schedule' ||
+          (github.event_name == 'workflow_dispatch' && inputs.check_play) ||
+          steps.bundle.outputs.signed == 'true')
+        env:
+          PEPPER_PLAY_READER_PATH: ${{ secrets.PEPPER_PLAY_READER_PATH }}
+          # Leave unset for internal testing. After verifying 100% rollout
+          # in Play Console, set to alpha:VERSION_CODE or beta:VERSION_CODE.
+          PEPPER_PLAY_TEST_RELEASE: ${{ vars.PEPPER_PLAY_TEST_RELEASE }}
+          PLAY_PENDING: ${{ github.event_name == 'schedule' && steps.live.outputs.android == 'false' }}
+        run: |
+          if [[ -z "$PEPPER_PLAY_READER_PATH" ]]; then
+            if [[ "$PLAY_PENDING" == true ]]; then
+              echo "Play reader not provisioned yet."
+              exit 0
+            fi
+            echo "::error::Google Play reader credentials are missing"
+            exit 1
+          fi
+          result=$(node apps/backend/scripts/discover-android.mjs)
+          test -n "$result"
+          echo "verified=$result" >> "$GITHUB_OUTPUT"
+      - name: Verify anonymous pulls of the multi-platform node release
+        id: image
+        if: >-
+          !cancelled() && env.RECHECK != 'true' && (vars.PEPPER_NODE_RELEASE_PENDING != 'true' ||
+          github.event.workflow_run.name == 'Publish Pepper Node' ||
+          steps.live.outputs.node != 'false')
+        run: |
+          result=$(node apps/backend/scripts/discover-node.mjs)
+          echo "verified=$result" >> "$GITHUB_OUTPUT"
+      - name: Advance verified channels and check the public response
+        if: '!cancelled()'
+        env:
+          APPLE: ${{ steps.apple.outputs.verified }}
+          PLAY: ${{ steps.play.outputs.verified }}
+          NODE_IMAGE: ${{ steps.image.outputs.verified }}
+          NODE_PENDING: ${{ steps.image.outcome == 'skipped' }}
+        run: |
+          if [[ "$NODE_PENDING" == true && "$APPLE" == '{}' && ( -z "$PLAY" || "$PLAY" == '{}' ) ]]; then
+            echo "No verified release to promote during initial provisioning."
+            exit 0
+          fi
+          node apps/backend/scripts/promote-releases.mjs
+
+  # Wait without credentials or a checkout. Only a still-pending signed
+  # upload gets two extra passes. Longer reviews use the regular schedule.
+  wait-processing:
+    needs: index
+    if: needs.index.outputs.retry == 'true'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      - run: sleep 60
+  processing:
+    needs: wait-processing
+    if: *trusted
+    permissions: *publisher
+    concurrency: *writer
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    env: { RECHECK: 'true' }
+    outputs: *storeStatus
+    steps: *verify
+  wait-review:
+    needs: processing
+    if: needs.processing.outputs.retry == 'true'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - run: sleep 180
+  review:
+    needs: wait-review
+    if: *trusted
+    permissions: *publisher
+    concurrency: *writer
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    env: { RECHECK: 'true' }
+    steps: *verify
+
+  desktop:
+    # A full installer download is independent of mobile distribution.
+    needs: index
+    if: >-
+      !cancelled() && needs.index.result != 'skipped' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.name == 'Windows')
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the latest signed Windows release
+        run: node apps/desktop/windows/scripts/verify-release.cjs --latest

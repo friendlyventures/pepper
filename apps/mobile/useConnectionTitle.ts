@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react';
+import type { ChatsProps } from './model';
+
+type Status = Pick<ChatsProps, 'connection' | 'checkingConnection' | 'catchingUp'>;
+type Title = 'Connecting…' | 'Updating…' | 'Offline' | undefined;
+export const relayTitle = 'Online via relay';
+export const relayDetail = 'Messages still work through a relay. We’ll keep trying to connect directly.';
+
+export function busyTitle(title?: string) {
+  return title === 'Connecting…' || title === 'Updating…';
+}
+
+const graceMs = 750;
+const minimumVisibleMs = 700;
+const phaseDelayMs = 200;
+
+export function createConnectionTitle(show: (title: Title) => void) {
+  let visible: Title;
+  let requested: Title;
+  let holdUntil = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function publish(title: Title) {
+    if (title === visible) return;
+    if (!visible && title) holdUntil = performance.now() + minimumVisibleMs;
+    visible = title;
+    show(title);
+  }
+
+  function cancel() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function schedule(delay: number) {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      publish(requested);
+    }, delay);
+  }
+
+  function update({ connection, checkingConnection, catchingUp }: Status) {
+    if (connection === 'demo' || connection === 'revoked') {
+      cancel();
+      requested = undefined;
+      publish(undefined);
+      return;
+    }
+    const next = catchingUp ? 'Updating…'
+      : connection === 'offline' ? 'Offline'
+      : connection === 'connecting' || checkingConnection ? 'Connecting…'
+      : undefined;
+    if (requested === next) return;
+    requested = next;
+
+    // Offline must disappear as soon as we have evidence of recovery.
+    if (visible === 'Offline') publish(undefined);
+    if (!visible && next) {
+      // Keep one deadline across connection, retries and initial sync.
+      schedule(graceMs);
+      return;
+    }
+
+    cancel();
+    if (next === visible) return;
+    // A brief final sync or retry shouldn't flash a different caption.
+    const delay = next ? phaseDelayMs : holdUntil - performance.now();
+    if (delay > 0) schedule(delay);
+    else publish(next);
+  }
+
+  function dispose() {
+    cancel();
+    visible = requested = undefined;
+  }
+  return { update, dispose };
+}
+
+export function useConnectionTitle({ connection, checkingConnection, catchingUp, relayed }: Status & Pick<ChatsProps, 'relayed'>) {
+  const [title, setTitle] = useState<Title>();
+  const [controller] = useState(() => createConnectionTitle(setTitle));
+  useEffect(() => controller.dispose, [controller]);
+  useEffect(() => {
+    controller.update({ connection, checkingConnection, catchingUp });
+  }, [controller, connection, checkingConnection, catchingUp]);
+  if (connection === 'revoked' || connection === 'demo') return;
+  // The transport already applies a grace period. Never hold a relay label
+  // after the next sync has confirmed a direct path.
+  return title ?? (connection === 'online' && relayed ? relayTitle : undefined);
+}

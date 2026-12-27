@@ -1,0 +1,136 @@
+name: Publish Pepper Node
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested image and signed Pepper node update
+        type: boolean
+        default: false
+      manual_bundles:
+        description: With publish enabled, push the image and leave signed bundle publication to the release operator
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: publish-node
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'friendlyventures/pepper' &&
+      (!inputs.publish || (github.repository == 'friendlyventures/pepper' &&
+      vars.PEPPER_RELEASES_ENABLED == 'true' &&
+      vars.PEPPER_REPOSITORY_ID != '' && vars.PEPPER_REPOSITORY_ID == github.repository_id))
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 35
+    env:
+      IMAGE: ghcr.io/friendlyventures/pepper-node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the node and passkey lifecycle
+        run: |
+          export PATH="$HOME/.cargo/bin:/usr/bin:/bin:$PATH"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export CC=/usr/bin/clang CXX=/usr/bin/clang++
+          cargo test --locked --manifest-path apps/node/Cargo.toml
+      - name: Build the container
+        run: |
+          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' apps/node/Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+            --label "org.opencontainers.image.version=$version" \
+            -t "$IMAGE:$version" -t "$IMAGE:latest" --load .
+      - name: Migrate a media archive with a read-only root filesystem
+        run: |
+          # A fresh archive fits in memory. Two legacy clips force SQLite
+          # to find writable temporary storage during the upgrade.
+          archive=$(mktemp)
+          trap 'rm -f "$archive"' EXIT
+          sqlite3 -bail "$archive" < apps/node/src/schema.sql
+          sqlite3 -bail "$archive" <<'SQL'
+          -- Synthetic Pepper archive with the older media schema.
+          PRAGMA application_id=0x50505052;
+          INSERT INTO account VALUES(1,'Node',zeroblob(32));
+          CREATE TABLE message_images(sender TEXT,id TEXT,jpeg BLOB,PRIMARY KEY(sender,id));
+          INSERT INTO messages VALUES('a','me','peer',1,x'01',NULL,'saved',1);
+          INSERT INTO messages VALUES('b','me','peer',2,x'02',NULL,'saved',2);
+          INSERT INTO message_images SELECT sender,id,zeroblob(4194304) FROM messages;
+          SQL
+          for arch in amd64 arm64; do
+            docker run --rm -i --network none --read-only --platform "linux/$arch" \
+              --entrypoint sh "$IMAGE:$VERSION" -ec '
+                test "$(pepper-node --version)" = "pepper-node $1"
+                test "$SQLITE_TMPDIR" = /data
+                cat > /data/node.sqlite
+                pepper-node id --data /data >/dev/null
+              ' sh "$VERSION" < "$archive"
+          done
+      - name: Check launcher and node on both architectures without a release server
+        run: |
+          for arch in amd64 arm64; do
+            instance=$(docker run --network none --read-only --cap-drop=ALL \
+              --security-opt no-new-privileges --platform "linux/$arch" -d "$IMAGE:$VERSION")
+            trap 'docker rm -fv "$instance"' EXIT
+            for i in {1..45}; do
+              if docker exec "$instance" curl -fsS --max-time 2 http://127.0.0.1:8781/healthz > "$RUNNER_TEMP/node-health"; then break; fi
+              sleep 1
+            done
+            grep -F '"version":"'"$VERSION"'"' "$RUNNER_TEMP/node-health" || { docker logs "$instance"; exit 1; }
+            docker exec "$instance" test -S /data/.pepper-updates/control.sock
+            docker rm -fv "$instance"
+            trap - EXIT
+          done
+      - name: Verify Pepper node signing and release order before publishing
+        if: inputs.publish
+        env: &signing
+          GH_TOKEN: ${{ inputs.manual_bundles && github.token || secrets.PEPPER_NODE_RELEASE_TOKEN }}
+          PEPPER_NODE_KEY_PATH: ${{ secrets.PEPPER_NODE_KEY_PATH }}
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          node scripts/node-release/publish.mjs "$VERSION" --check
+      - name: Publish both architectures to GitHub Container Registry
+        if: inputs.publish
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The self-hosted Mac's normal Docker config and Keychain stay untouched.
+          export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          umask 077
+          node -e '
+            const auth = Buffer.from(process.env.GITHUB_ACTOR + ":" + process.env.GHCR_TOKEN).toString("base64");
+            require("node:fs").writeFileSync(process.env.DOCKER_CONFIG + "/config.json",
+              JSON.stringify({auths:{"ghcr.io":{auth}}}));
+          '
+          unset GHCR_TOKEN
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+      - name: Sign and publish the application channel from the tested images
+        if: inputs.publish && !inputs.manual_bundles
+        env: *signing
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          node scripts/node-release/publish.mjs "$VERSION"
+
+  verify-signed-node-feed:
+    needs: publish
+    # Manual signing dispatches this from publish.mjs after bundle publication.
+    # Never refresh the feed merely because the image-only workflow completed.
+    if: needs.publish.result == 'success' && inputs.publish && !inputs.manual_bundles
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Verify the signed node release in the public feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-feed.yml --repo "$GITHUB_REPOSITORY" --ref main -f node_only=true

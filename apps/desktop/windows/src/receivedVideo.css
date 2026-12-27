@@ -1,0 +1,20 @@
+.chat-photo > .chat-video-download {
+  color: white;
+  background: #252730;
+}
+
+.chat-video-download span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% + 26px);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.win-shared-grid .chat-video-download span { display: none; }
+
+@container (height < 128px) or (width < 100px) {
+  .chat-video-download span { display: none; }
+}

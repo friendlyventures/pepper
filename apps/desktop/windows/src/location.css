@@ -1,0 +1,61 @@
+.chat-location-card {
+  position: relative;
+  margin: var(--bubble-y) var(--bubble-x);
+  max-width: calc(100% - 2 * var(--bubble-x));
+  text-align: left;
+  border-radius: 10px;
+}
+.chat-location { position: absolute; inset: 0; border-radius: inherit; }
+.chat-location-art {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.chat-location-art > .win-location-map { width: 100%; height: 100%; }
+.chat-location-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  font-size: 14px;
+}
+.chat-location-title strong { font-weight: 600; }
+.chat-location-title svg { margin-left: auto; flex: none; }
+.chat-location-card small { font-size: 12px; }
+.chat-location-card > small { display: block; opacity: .8; margin-top: 2px; }
+.chat-location-card:hover .chat-location-art { opacity: .87; }
+.chat-location:focus-visible { outline-offset: 3px; }
+.win-group-dialog.win-location-viewer { background: var(--panel); padding: 0; max-width: 100%; }
+.win-location-viewer > header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.win-location-viewer > header > div { flex: 1; min-width: 0; }
+.win-location-viewer > header strong { font-size: 16px; font-weight: 600; }
+.win-location-viewer small { display: block; color: var(--muted); font-size: 13px; line-height: 18px; }
+.win-location-viewer > header button {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--surface);
+}
+.win-location-viewer > header button:hover { background: var(--selection); }
+.win-location-map { position: relative; overflow: hidden; background: var(--surface); }
+.win-location-map iframe, .win-location-placeholder {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: none;
+}
+.win-location-placeholder {
+  display: grid; place-content: center; justify-items: center; gap: 6px;
+  background: var(--surface); color: var(--text);
+}
+.win-location-placeholder svg { color: var(--primary); }
+.win-location-status { position: absolute; bottom: 10px; width: 100%; text-align: center; }
+.win-location-status :is(button, [role=status]) {
+  background: var(--background); color: var(--text);
+  border-radius: 16px; padding: 8px 12px; font-size: 13px;
+}
+.win-location-status button:hover { background: var(--selection); }
+.win-location-viewer > footer { display: grid; padding: 12px; gap: 6px; text-align: center; }
+.win-location-viewer > footer small { user-select: text; font-size: 12px; }
+.win-location-viewer > footer button {
+  background: var(--primary); color: var(--onPrimary); font-size: 13px; font-weight: 600;
+  border-radius: 8px; height: 30px;
+}
+.win-location-viewer > footer button:hover { background: var(--primaryHover); }
+.win-location-viewer > footer button:focus-visible { outline-color: var(--onPrimary); outline-offset: -4px; }

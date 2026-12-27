@@ -1,0 +1,49 @@
+[package]
+name = "pepper-node"
+version = "0.76.3"
+default-run = "pepper-node"
+edition = "2024"
+publish = false
+
+[dependencies]
+pepper-relays = { path = "../../packages/relay-routing" }
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+emojis = "0.9.1"
+getrandom = "0.4"
+icu_properties = "2"
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+iroh-relay = { version = "=1.7.0", features = ["server"] }
+passki = "=0.5.1"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+ring = "0.17"
+rusqlite = { version = "0.41", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+subtle = "2.6"
+jpeg-decoder = { version = "0.3", default-features = false }
+jpeg-encoder = "0.7"
+png = "0.18"
+hayro = "0.10.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+rawzip = "0.5.3"
+flate2 = "1.1"
+roxmltree = "0.21"
+percent-encoding = "2"
+libc = "0.2"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net", "io-util", "process", "fs"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+mp4io = "0.1.2"
+
+[dev-dependencies]
+ciborium = "0.2"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = 0

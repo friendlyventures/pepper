@@ -1,0 +1,60 @@
+--- React/CoreModules/RCTTiming.mm
++++ React/CoreModules/RCTTiming.mm
+@@ -100,2 +100,6 @@
+   NSTimer *_sleepTimer;
++#if TARGET_OS_OSX
++  NSTimer *_displayFallback;
++  CFTimeInterval _lastDisplayTick;
++#endif
+   BOOL _sendIdleEvents;
+@@ -130,4 +134,6 @@
+   _inBackground = NO;
+-  RCTExecuteOnMainQueue(^{
++  // AppKit has no iOS foreground transition to undo background timing.
++  // Keep the JS display link for both visible and hidden launches.
+ #if !TARGET_OS_OSX // [macOS]
++  RCTExecuteOnMainQueue(^{
+      if (!self->_inBackground &&
+@@ -135,5 +141,2 @@
+          [UIDevice currentDevice].proximityState)) {
+-#else // [macOS
+-    if (!self->_inBackground && ![RCTSharedApplication() isHidden]) {
+-#endif
+       [self appDidMoveToBackground];
+@@ -143,2 +146,1 @@
+-#if !TARGET_OS_OSX // [macOS]
+   for (NSString *name in @[
+@@ -171,2 +173,5 @@
+   [_sleepTimer invalidate];
++#if TARGET_OS_OSX
++  [_displayFallback invalidate];
++#endif
+ }
+@@ -236,2 +241,19 @@
+     _paused = NO;
++#if TARGET_OS_OSX
++    // Core Video can stop delivering frames while a display sleeps. Only
++    // advance pending timers if the display link has actually gone silent.
++    _lastDisplayTick = CACurrentMediaTime();
++    if (!_displayFallback.valid) {
++      __weak RCTTiming *weakSelf = self;
++      const NSTimeInterval stall = 0.25;
++      _displayFallback = [NSTimer scheduledTimerWithTimeInterval:stall repeats:YES block:^(NSTimer *timer) {
++        RCTTiming *timing = weakSelf;
++        if (!timing || timing->_paused) {
++          [timer invalidate];
++        } else if (CACurrentMediaTime() - timing->_lastDisplayTick >= stall) {
++          [timing didUpdateFrame:nil];
++        }
++      }];
++    }
++#endif
+     if (_pauseCallback) {
+@@ -251,2 +273,7 @@
+ {
++#if TARGET_OS_OSX
++  if (update) {
++    _lastDisplayTick = CACurrentMediaTime();
++  }
++#endif
+   NSDate *nextScheduledTarget = [NSDate distantFuture];

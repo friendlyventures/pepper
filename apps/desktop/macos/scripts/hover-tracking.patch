@@ -1,0 +1,23 @@
+--- React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
+@@ -1009,4 +1009,8 @@
+   _eventEmitter.reset();
++#if TARGET_OS_OSX
++  // The next React owner must receive its own first enter event.
++  _hasMouseOver = NO;
++#endif
+   _isJSResponder = NO;
+   _removeClippedSubviews = NO;
+   _reactSubviews = [NSMutableArray new];
+@@ -2540,4 +2544,10 @@
+   if (!wouldRecreateIdenticalTrackingArea) {
+-    [self removeTrackingArea:_trackingArea];
++    if (_trackingArea) {
++      [self removeTrackingArea:_trackingArea];
++      _trackingArea = nil;
++    }
++    if (!hasMouseEventHandler) {
++      _hasMouseOver = NO;
++    }
+     if (hasMouseEventHandler) {
+       _trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds

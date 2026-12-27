@@ -1,0 +1,216 @@
+{
+  "scenarios": [
+    {
+      "name": "dm",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post", "delivery", "typing"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d951", "kind": "dm", "owner": true, "chatId": "chat1", "senderId": "user1", "messageId": "msg1", "text": "A short walk?\n🌲"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d951", "requestId": "4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d951", "requestId": "4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d951"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d951"}}
+        ]
+      ]
+    },
+    {
+      "name": "reactions",
+      "reactions": true,
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1", "capabilities": ["reactions"]}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "reactions"]}},
+          {"node": {"type": "event", "eventId": "02b7bc99-e2eb-4208-a4e8-df400069f940", "kind": "reaction", "chatId": "group1", "senderId": "user1", "messageId": "post1", "requestId": "pine-loop-reopening-1", "emoji": "👍🏽", "previousEmoji": null}},
+          {"client": {"type": "ack", "eventId": "02b7bc99-e2eb-4208-a4e8-df400069f940"}},
+          {"node": {"type": "acked", "eventId": "02b7bc99-e2eb-4208-a4e8-df400069f940"}},
+          {"node": {"type": "event", "eventId": "88563ae1-dd18-4b2c-b24f-f8072fd72545", "kind": "reaction", "chatId": "group1", "senderId": "user1", "messageId": "post1", "requestId": "pine-loop-reopening-1", "emoji": "🎉", "previousEmoji": "👍🏽"}},
+          {"client": {"type": "ack", "eventId": "88563ae1-dd18-4b2c-b24f-f8072fd72545"}},
+          {"node": {"type": "acked", "eventId": "88563ae1-dd18-4b2c-b24f-f8072fd72545"}},
+          {"node": {"type": "event", "eventId": "50191f3a-8846-474d-92a3-7659e0621333", "kind": "reaction", "chatId": "group1", "senderId": "user1", "messageId": "post1", "requestId": "pine-loop-reopening-1", "emoji": null, "previousEmoji": "🎉"}},
+          {"client": {"type": "ack", "eventId": "50191f3a-8846-474d-92a3-7659e0621333"}},
+          {"node": {"type": "acked", "eventId": "50191f3a-8846-474d-92a3-7659e0621333"}}
+        ]
+      ]
+    },
+    {
+      "name": "mention",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d952", "kind": "mention", "chatId": "group1", "senderId": "user1", "messageId": "msg2", "text": "Scout, which trail?"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d952", "requestId": "3c8b8b048beb0b3939590feb5556d8bae70fbc7e2f961fb978e40eb836d56fa6", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d952", "requestId": "3c8b8b048beb0b3939590feb5556d8bae70fbc7e2f961fb978e40eb836d56fa6"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d952"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d952"}}
+        ]
+      ]
+    },
+    {
+      "name": "lost-reply",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953", "kind": "reply", "chatId": "group1", "senderId": "user1", "messageId": "msg3", "text": "Which loop?"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953", "requestId": "5e384ff01bc73912cfe826cdd0ad03b18cf59e15dd4827327b23895f4eab9f9c", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}}
+        ],
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953", "kind": "reply", "chatId": "group1", "senderId": "user1", "messageId": "msg3", "text": "Which loop?"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953", "requestId": "5e384ff01bc73912cfe826cdd0ad03b18cf59e15dd4827327b23895f4eab9f9c", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953", "requestId": "5e384ff01bc73912cfe826cdd0ad03b18cf59e15dd4827327b23895f4eab9f9c"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d953"}}
+        ]
+      ]
+    },
+    {
+      "name": "lost-ack",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d954", "kind": "dm", "chatId": "chat1", "senderId": "user1", "messageId": "msg4", "text": "A short walk?\n🌲"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d954", "requestId": "cd7ab5076d7ee96c70635add7b69071e4e6137ba6bfbaa1bca04f75206efa7e0", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d954", "requestId": "cd7ab5076d7ee96c70635add7b69071e4e6137ba6bfbaa1bca04f75206efa7e0"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d954"}}
+        ],
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"client": {"type": "ping"}},
+          {"node": {"type": "pong"}}
+        ]
+      ]
+    },
+    {
+      "name": "group-only",
+      "groupOnly": "cng_0123456789abcdef0123456789abcdef",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d910", "kind": "dm", "chatId": "chat1", "senderId": "user1", "messageId": "msg10", "text": "Answer me here cng_0123456789abcdef0123456789abcdef", "owner": true}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d910"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d910"}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d911", "kind": "mention", "chatId": "group1", "senderId": "user1", "messageId": "msg11", "text": "Answer me here cng_0123456789abcdef0123456789abcdef"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d911"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d911"}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d912", "kind": "reply", "chatId": "group2", "senderId": "user1", "messageId": "msg12", "text": "Answer me here cng_0123456789abcdef0123456789abcdef", "destinationId": "cng_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d912"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d912"}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d913", "kind": "mention", "chatId": "group1", "senderId": "user1", "messageId": "msg13", "text": "Which loop?", "destinationId": "cng_0123456789abcdef0123456789abcdef"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d913", "requestId": "8c6f4eccb1bd62c77d8b1863330ebe5e2aa622115d339b36379cd11faa8e50d3", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d913", "requestId": "8c6f4eccb1bd62c77d8b1863330ebe5e2aa622115d339b36379cd11faa8e50d3"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d913"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d913"}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d914", "kind": "reply", "chatId": "group1", "senderId": "user1", "messageId": "msg14", "text": "Which loop?", "destinationId": "cng_0123456789abcdef0123456789abcdef"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d914", "requestId": "12c7828b0446cf80d72d786027b609b371c4a4d3fa85ee67699ddd7041b35bc9", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "replied", "eventId": "a942ac01-671d-4a65-a58a-482bc209d914", "requestId": "12c7828b0446cf80d72d786027b609b371c4a4d3fa85ee67699ddd7041b35bc9"}},
+          {"client": {"type": "ack", "eventId": "a942ac01-671d-4a65-a58a-482bc209d914"}},
+          {"node": {"type": "acked", "eventId": "a942ac01-671d-4a65-a58a-482bc209d914"}}
+        ]
+      ]
+    },
+    {
+      "name": "lost-post",
+      "destinationId": "cng_0123456789abcdef0123456789abcdef",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post"]}},
+          {"client": {"type": "post", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "text": "Pine Loop reopens Saturday."}}
+        ],
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post"]}},
+          {"client": {"type": "post", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "text": "Pine Loop reopens Saturday."}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d956", "kind": "mention", "chatId": "group1", "senderId": "user2", "messageId": "msg6", "text": "Scout, which trail?"}},
+          {"node": {"type": "posted", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1"}}
+        ]
+      ]
+    },
+    {
+      "name": "revoked-destination",
+      "destinationId": "cng_0123456789abcdef0123456789abcdef",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post"]}},
+          {"client": {"type": "post", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "text": "Pine Loop reopens Saturday."}},
+          {"node": {"type": "error", "code": "forbidden"}}
+        ]
+      ]
+    },
+    {
+      "name": "removed",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack"]}},
+          {"node": {"type": "event", "eventId": "a942ac01-671d-4a65-a58a-482bc209d955", "kind": "mention", "chatId": "group1", "senderId": "user1", "messageId": "msg5", "text": "Scout, which trail?"}},
+          {"client": {"type": "reply", "eventId": "a942ac01-671d-4a65-a58a-482bc209d955", "requestId": "9c52d7440e1a8f4bf2dc63bb2c7004e3725488b64adbe779482715939fc96f61", "text": "Try the Pine Loop. It's a 3 km walk from the trailhead."}},
+          {"node": {"type": "error", "code": "forbidden"}}
+        ]
+      ]
+    },
+    {
+      "name": "revoked",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "error", "code": "unauthorized"}}
+        ]
+      ]
+    },
+    {
+      "name": "busy",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1"}},
+          {"node": {"type": "error", "code": "busy"}}
+        ]
+      ]
+    }
+  ],
+  "postMutations": [
+    {
+      "name": "lost-delete",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1", "capabilities": ["edit", "delete"]}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post", "photo", "reactions", "delivery", "typing", "edit", "delete"]}},
+          {"client": {"type": "post", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "text": "Pine Loop reopens Saturday."}},
+          {"node": {"type": "posted", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"client": {"type": "edit", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-2", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b", "text": "Pine Loop reopens Sunday."}},
+          {"node": {"type": "edited", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-2", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"client": {"type": "delete", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-3", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}}
+        ],
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1", "capabilities": ["edit", "delete"]}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post", "photo", "reactions", "delivery", "typing", "edit", "delete"]}},
+          {"client": {"type": "delete", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-3", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"node": {"type": "deleted", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-3", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"client": {"type": "delete", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-4", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"node": {"type": "error", "code": "not_found"}}
+        ]
+      ]
+    },
+    {
+      "name": "older-home",
+      "sessions": [
+        [
+          {"client": {"type": "auth", "token": "pepper_demo_only_1", "capabilities": ["edit"]}},
+          {"node": {"type": "ready", "botId": "bot1", "capabilities": ["reply", "ack", "notify", "post", "photo", "reactions", "delivery", "typing", "edit"]}},
+          {"client": {"type": "post", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "text": "Pine Loop reopens Saturday."}},
+          {"node": {"type": "posted", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-1", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}},
+          {"client": {"type": "edit", "destinationId": "cng_0123456789abcdef0123456789abcdef", "requestId": "pine-loop-reopening-2", "messageId": "870fa773-a17b-4eb4-94f5-e6ca33f0ef2b", "text": "Pine Loop reopens Sunday."}},
+          {"node": {"type": "error", "code": "edit_unsupported"}}
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PepperActionsModule"]
+  },
+  "android": {
+    "modules": ["com.friendlyventures.pepper.actions.PepperActionsModule"]
+  }
+}

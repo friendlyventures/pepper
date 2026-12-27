@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "android": {
+    "modules": ["com.friendlyventures.pepper.iroh.PepperIrohModule"]
+  },
+  "apple": {
+    "modules": ["PepperIrohModule"]
+  }
+}

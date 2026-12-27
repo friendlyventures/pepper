@@ -1,0 +1,112 @@
+# Using Pepper
+
+[Download Pepper](https://peppermessenger.com/download) for iPhone, Android, Mac or Windows. Your account lives on a server called your home node. You can [run your own](../apps/node/README.md) or join one run by someone you trust. Friends on different nodes can chat with each other.
+
+**Choose your node carefully.** Pepper encrypts traffic between devices and nodes and between nodes. The operators of the nodes that store a conversation can read its messages and media. Pepper doesn’t provide end-to-end encryption between devices. Relays can see endpoint IDs and traffic patterns. Protect local caches, node storage and backups. Use test data while Pepper awaits a production security review.
+
+## Sign in on another device
+
+Open your node’s sign-in link or scan its sign-in QR code, then use your Pepper passkey for `peppermessenger.com`. If you know the public node ID, you can substitute its 64 lowercase hexadecimal characters for `NODE_ID` in `https://peppermessenger.com/connect#node=NODE_ID`.
+
+**On Mac or Windows**, you can also open Pepper on your computer and scan its pairing QR code from **Settings → Link desktop** on your signed-in phone. Compare the six digits on both screens. Approve only a match on your own computer, then use your passkey on your phone. Never approve a code someone sends you. Each computer gets its own session.
+
+Keep access to both the node and your passkey. A passkey alone can’t restore a lost archive. [Signing out and deleting your account](../apps/node/README.md#log-out-or-delete-an-account) have different effects. Deleting your account leaves other people’s copies of your messages intact.
+
+## Start a conversation
+
+**If you both use Pepper**, choose **Share my contact** in New chat or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
+
+Contact links work once within 24 hours. In **Settings → Invitations**, revoke an unused link or choose **Share with a code** and give the person the six-digit code separately.
+
+**If someone needs an account on your node**, the owner can choose **Settings → Account & node → Invite to my node**. The private invitation works once for up to 24 hours. After installing Pepper, the recipient reopens the invitation and registers. They and the owner become contacts automatically.
+
+Send private links intact to the intended person. Share the public download page freely. Keep the node’s reusable registration QR code private.
+
+### Groups and profiles
+
+Choose **New group** from the compose menu and select up to nine contacts. Give the group a name if you start it alone. Invitees can join or decline. **Anyone who joins can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
+
+Select the group title to rename it, change its photo or see members. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
+
+Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and fellow group members](../apps/node/README.md#who-sees-your-profile) can see them. Changing your name leaves your account ID intact.
+
+## Write and share messages
+
+Draft text, mentions and the message you’re replying to sync through your home node. Its operator can read saved drafts. Clear the text and dismiss the reply to discard a draft. Unsent attachments stay on the device where you picked them.
+
+Type `@` and part of a name to mention someone. Mentions respect mute settings. Type `:` and an emoji name to see matching emoji. Use `**bold**`, `__italic__` or `~~strikethrough~~` in text and captions. Wrap code in backticks or triple backticks for multiple lines. Select formatted code to copy it. Links inside code stay literal.
+
+Press and hold a message or right-click it on desktop to open its menu.
+
+- **Reply or react.** Choose the same emoji again to remove your reaction or another to replace it. [Reaction alerts](../PUSH.md#reaction-notifications) leave unread counts unchanged.
+- **Edit.** Change your text or photo caption. Editing clears the link preview and sends no new alert. Both nodes retain the original, and earlier notifications may still show it.
+- **Forward.** Choose one or more chats and review the copy. **Hide Sender** removes the original name. **Hide Caption** also hides the name. Check the content and filenames for identifying details. Set the default in **Settings → Chats → Hide sender when forwarding**. Forwarded copies survive edits and deletions.
+- **Delete.** In a direct chat, either person can delete a message for both. In groups, the author and group owner can delete for everyone. Check [who the deletion affects](../apps/node/README.md#delete-a-message) before confirming.
+
+### Saved Messages
+
+Open **Saved Messages** from Settings on your phone or the Chats menu on desktop. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
+
+From another app’s share sheet, choose **Pepper → Saved Messages**. On Mac, Pepper takes you straight there. Confirm with **Save** and open Pepper to sync if it was closed.
+
+## Photos, video and files
+
+Choose **+**, paste media or drag it into a desktop chat. Review the thumbnails, add a caption and press **Send**. On your phone, **+ → Camera** records clips up to 15 seconds. Allow microphone access for sound.
+
+**Quality.** In **Settings → Chats → Media quality**, choose **Data saver**, **Standard** or **High** separately for photos and video. Defaults sync across devices and apply to new selections. Open a draft item to change its quality or apply the choice to the set. Inline photos use JPEG or transparent PNG and strip camera and location metadata.
+
+**Motion and HDR.** Live Photos and supported Android Motion Photos start as stills. Tap the motion icon at the top left of the draft photo to include the clip and sound. Open the sent photo to play it. Copying the still leaves out motion and sound. High quality can preserve HDR on supported media. Playback depends on the display and decoder. Windows sends standard video.
+
+**Photo sets.** Send two to six still photos together. Swipe or use the desktop arrows to browse. The caption and quoted reply belong to the first photo. Reactions, replies and deletion apply to the selected photo.
+
+Open a photo to zoom or choose **…** to save the image as sent. iPhone saves to Photos and Android 10 or later to `Pictures/Pepper`. On desktop, use **⌘S** on Mac or **Ctrl+S** on Windows. Press **Esc** to close.
+
+**GIFs.** Choose **+ → GIF** or type `@gif` followed by a space, then enter a search. Hold a result to preview it. **Tapping or clicking a result sends it immediately**, including any reply you started. Pepper’s search service and the GIF provider can see search terms. Recipients play the copy stored on their node. To review a GIF before sending, paste the original file.
+
+**Files.** Use **+ → File** for an original up to **4 GiB**. Originals retain metadata, including location information. Select a supported PDF or text file to preview it. EPUBs can show cover art. Use the download arrow to save a copy. Only open files you trust.
+
+**Voice messages.** Use **+** to record up to two minutes. Stop to listen, add a caption or discard the recording.
+
+## Share a location
+
+On your phone, choose **+ → Location**. Check the accuracy or move the pin to a meeting place. Send a fixed pin to a person, a group or Saved Messages.
+
+In a direct chat, **Share live location** updates one message for 15 minutes, 1 hour or 8 hours. Each phone can share live with one person at a time, including in the background. Check the last update time. Poor reception or suspension can interrupt updates. Terminating the app ends updates until you start a new share.
+
+Use **Stop** on the sending phone to end a share early. If you’re offline, the live label may remain until the stop arrives or the timer expires. The last position stays in the chat until deleted for everyone. Forwarding sends a fixed pin.
+
+When a pin scrolls into view, Apple Maps on iPhone, Mac and Windows or Google Maps on Android can see your IP address and the area shown. Opening directions passes the destination to the maps app. Your own position stays out of the conversation until you share it.
+
+## Find a chat or attachment
+
+- Press and hold a chat and choose **Pin**, or right-click and choose **Pin chat** on desktop. Drag to reorder. Use the same menu to unpin. **Settings → Chats → Show pins as chat rows** switches to compact rows. Your pins, order and layout sync across devices.
+- Press **⌘K** on Mac or **Ctrl+K** on Windows. Type a name or initials, use the arrows and press **Enter**. Pressing **Enter** immediately switches back to the last chat. Search works offline.
+- Select a chat title to browse media, files and links synced to this device. Opening **Shared links** uses stored previews without visiting the sites. On desktop, right-click the conversation and choose **Show Times** to see timestamps until you scroll.
+
+## Delivery and notifications
+
+| Status | What happened |
+| --- | --- |
+| Clock or Queued | The message is waiting on this device. |
+| Sent | Your node stored the message. |
+| Delivered | The recipient’s node confirmed storage, even if their apps are closed. |
+| Read | Their app reported the message visible in the active chat. |
+| Not sent | Use **Retry** when available. |
+
+Group delivery and read receipts require every other member at send time. The read time reflects the last member to read it. Solo groups stay at **Sent**.
+
+The upload ring tracks progress to your node. Choose **×** to cancel just that attachment. After your node accepts it, use **Delete**. If your phone suspends Pepper, reopen it to resume pending sends.
+
+**Online via relay** means you can keep chatting while Pepper retries a direct connection. A dot on a contact’s photo means Pepper was recently active on a device. It can linger briefly after a disconnect. Direct contacts can see your activity too. Your node keeps only the latest approximate activity time for a contact for up to 24 hours. Backups may retain it longer.
+
+Offline, you can read cached chats and queue text, reactions and pin changes. Editing, deleting, forwarding and managing membership or invitations require a connection. If a message says **Sent** while the other node is offline, wait for delivery. You don't need to send it again.
+
+Set notifications on each device. **No previews** hides the sender and message. Windows uses the running desktop session. Reading a chat [clears matching alerts on other devices](../PUSH.md#notifications-across-devices) as they sync. [Unread counts](../PUSH.md#unread-counts) work with alerts off. If you enable icon badges, the push gateway and Apple or Google can see the total even with previews hidden.
+
+## Install and update Pepper
+
+- **iPhone and Android.** Open **Update** in Chats to install a downloaded update or get a new app build through TestFlight or Google Play. Compatible updates also apply automatically at a safe restart.
+- **Mac.** On macOS 14 or later, unzip the download and drag Pepper into Applications. Use **Update** in the title bar or **Pepper → Check for Updates…**. Pepper supports Apple silicon and Intel.
+- **Windows.** The x64 installer lacks a publisher signature, so Windows may show an unknown publisher warning. The app checks a signed checksum before installing updates. Close the window to keep Pepper running in the tray or choose **Quit** to stop notifications.
+
+Node owners can manage [node updates](../apps/node/README.md#node-updates) in **Settings → Account & node**. Automatic installation starts off. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.

@@ -1,0 +1,463 @@
+# Pepper Node
+
+Use the [public Docker Compose file](https://github.com/friendlyventures/pepper-node/blob/main/compose.yaml) with `docker compose up -d`. Keep the same data volume when running `docker compose pull && docker compose up -d`. The container runs as UID 10001, stores its data in `/data` (0700) and serves setup on 8782. Map that port only to a trusted local address. The direct TCP setup page accepts `127.0.0.1` and `localhost` browser hosts. Use the private Unix socket for a trusted HTTPS hostname. Health checks use the internal loopback port 8781. PDF and Office previews require the separate `preview` service from the matching Compose template; without it, originals still download but previews are blank.
+
+## Protect your archive
+
+After setup, set `PEPPER_EXPECTED_NODE_ID` to the verified node ID so a missing or incorrect volume cannot start a different node. [Back up the entire data directory](#upgrading-and-backing-up-an-archive). A passkey proves account ownership but cannot recover a lost archive.
+
+Test restores in isolation. Verify the node ID, accounts, contacts, groups, pins, messages, attachments and bot access before accepting traffic. Only one instance may serve a given node identity.
+
+## Document preview isolation
+
+The public Compose template runs PDF, EPUB and Office preview parsing in a separate service with no network or archive mount. If you deploy the service yourself, give it a separate UID, a read-only root, resource limits and only a private IPC mount shared with the node. Set `PEPPER_PREVIEW_SOCKET` on the node to that socket. The socket protocol has no separate peer identity check: restrict its directory to the preview UID and node group (mode 0750), create the socket with mode 0660 and do not share the mount with other services. Keep the node and preview image versions together. Plain text and Markdown excerpts of at most 1 MiB are handled directly by the node.
+
+## Private setup socket
+
+For a private reverse proxy on a LAN host, Pepper can serve setup over a Unix socket. Remove the Compose `ports` mapping and set `command: ["serve", "--data", "/data", "--iroh-devices", "--setup-socket", "/data/run/setup.sock"]`. Point the proxy at the corresponding socket on the host and preserve the browser’s Host header. The node creates the socket with mode 0600 in a private directory (0700). Only grant the proxy access to that directory, since the setup page contains the registration link. The separate `--proxy-socket` option forwards the device API.
+
+## Node updates
+
+An image built without the dedicated Pepper release verification key reports node updates as unavailable. It runs the included binary and makes no release checks. Install an image built with the verified Pepper key to enable signed updates.
+
+On a provisioned image the owner can open **Settings → Account & node → Node updates** on any paired device or **Updates** in the private web admin. Check for a release, choose **Update**, or enable automatic installation during a two-hour daily window. Automatic installation defaults to off. The time is stored in UTC and displayed in local time, so it can shift with daylight saving. Everyone on the node reconnects briefly during installation. You may close the app once the node accepts the request.
+
+The launcher checks the public release index every two to three minutes. A new version prompts a signed GitHub release check. The launcher also checks GitHub directly on startup, roughly every six hours and before the installation window. A connected owner app can request an earlier check. After a failed check or download the launcher retries with backoff. Only the installation itself waits for the window when automatic updates are enabled. It keeps serving the installed release while checking and downloading. It verifies the signed manifest, architecture, compatibility, version, file sizes and hashes, then probes the staged executable before restarting. Allow execution on the persistent volume and at least 256 MiB free. The container needs no host daemon access, extra mounts, additional service or inbound port. The image includes the initial release. Both later release slots, web assets, configuration and recovery metadata live in `/data/.pepper-updates`. Keep this directory with the archive when moving or backing up the node.
+
+On a failed start, an interrupted trial or repeated local health failures during the first minute of validation, the launcher reverts to the previous compatible release on the current archive and quarantines the failed version. It never rewinds messages or credentials. Only releases explicitly signed for a compatible upgrade and rollback are offered. Incompatible changes, a new launcher, signing key rotation and base OS patches require a fresh container image. Continue keeping independent protected backups. Verify the running version with `docker compose exec node pepper-node --version` even if the container tag is unchanged.
+
+### Media delivery after a downgrade
+
+Sending nodes remember confirmed media support for up to 24 hours. If you roll back a receiving node to a version that cannot read a queued format, delivery can stall. Restore a compatible version to receive those messages. Cache expiry affects future sends and does not convert messages already in the queue.
+
+## Registration settings
+
+**Keep the setup port private.** The node executable and quickstart open registration by default. The full public Compose template defaults to closed registration. Anyone with the shared QR code or its link can register while open unless you set a password. The first person to register becomes the node owner. Create your account before sharing the code.
+
+| Docker environment variable | Effect |
+| --- | --- |
+| `PEPPER_ALLOW_REGISTRATION` | Set to `false` for recovery only. This blocks new accounts even from previously issued links. The executable and quickstart default to `true`; the full public Compose template defaults to `false`. |
+| `PEPPER_REGISTRATION_PASSWORD` | Optional nonempty password for new accounts, including one-use invitations. Share it separately. Leave the variable unset to skip it. |
+| `PEPPER_EXPECTED_NODE_ID` | After setup, set this to the verified public node ID to reject a missing or different volume. Leave it unset for initial creation. |
+| `PEPPER_ANDROID_ORIGINS` | Comma-separated Android app origins. Each must be `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of a verified Pepper signing certificate. An override replaces the bundled list. |
+
+The official image trusts `https://peppermessenger.com` and the bundled Pepper Android signing origins. If you override the Android list, include every signing certificate you intend to trust and ensure the domain’s app association lists the same certificates. An invalid list prevents startup, including when registration is closed.
+
+With the public Compose file, set the registration variables in a private `.env` beside `compose.yaml`, then run `docker compose up -d`. Docker administrators can inspect environment variables. Existing accounts keep working when settings change. The shared registration link survives restarts and works again if you reopen registration. If it leaks, close registration or set a new password before reopening.
+
+## Share a node
+
+Open the setup page from a trusted computer. Let people scan the same QR code or use **Copy QR image** or **Copy registration link**. Each person chooses their name and registers a passkey. The owner and new member become contacts automatically. The owner can also share a separate, single-use 24-hour link through **Settings → Account & node → Invite to my node** and cancel it before redemption. For people who already have an account, choose **Share my contact** instead.
+
+Each node supports up to 32 people including its owner. Each member runs a separate endpoint and has a separate SQLite archive under `people/<id>`. Account names are unique on this node, ignoring case. Members can exchange contact requests with other accounts. Accounts are never listed in the public recovery flow.
+
+To recover an account, scan the node’s QR code, choose **I already have an account** or **Recover with passkey**, then select the saved passkey. The native app validates the node prefix on the credential handle. The node verifies a fresh, single-use challenge and signature against the account's stored key before issuing a new token. A display name and an invitation cannot recover a previous account. There is no lost-passkey override. Revoke lost devices explicitly.
+
+```sh
+docker compose exec node pepper-node people --data /data
+docker compose exec node pepper-node devices --data /data --person MEMBER_ID
+docker compose exec node pepper-node revoke --data /data --person MEMBER_ID --id DEVICE_UUID
+```
+
+Omit `--person MEMBER_ID` for the owner. Revocation takes effect on subsequent requests. Local data on the phone is outside the node's control.
+
+## Connect with someone
+
+In a shared group, open a member’s profile and choose **Request to connect**. The other person can accept or decline in Chats. Direct messages require approval. Both nodes must support group requests (0.76.0 or later).
+
+Requests expire after 24 hours. Leaving the group invalidates pending requests. A decline prevents further group requests from the same account for 24 hours, even through another group. Once you’ve connected, leaving the group doesn’t remove the contact.
+
+To connect outside a group, share a single-use contact link. In **Settings → Invitations**, you can require a six-digit code and revoke unused links. Send the code separately. A contact link never grants access to an account on your node.
+
+## Manage bots
+
+### Open the private console
+
+Claim the node with the first human account and register its passkey. Update the node and clients before assigning bots. Keep the setup listener private. Visit [Manage node](http://127.0.0.1:8782/admin) on the Docker host or use `/admin` on your trusted private HTTPS origin. Plain HTTP works only on loopback.
+
+Choose **Send code to Pepper**. On a device signed in as the node owner, open **Chats** and select the temporary **Pepper** sign-in message. Check that the address matches the page you opened, then enter the eight digits in the same browser. Ignore unsolicited requests. The code gives access to the entire private console, including bot credentials.
+
+The message is available to all paired owner devices while connected. It stays out of chat history, backups and notification previews. A code works once, expires after five minutes and stops working after five incorrect attempts. Requesting a code leaves the active admin session in place. Signing in replaces it. The node limits requests to one per minute and six per hour. A restart clears pending app codes.
+
+If you cannot access the app, expand **Use the node console**. Run this in a private terminal on the host. Anyone with access to this command and the setup page can administer the node's bots and read their tokens.
+
+```sh
+docker compose exec node pepper-node admin-code --data /data
+```
+
+Enter the result in **Console code**. It works once for ten minutes. The browser session lasts up to eight hours. **Sign out** when finished. Issuing a new console code invalidates previous codes and the current admin session, including one in a lost browser. Never paste a code, cookie or bot token into chat, issue reports, URLs or command arguments. Disable screen sharing and avoid recording setup requests or responses.
+
+### Connect a program
+
+Choose **Bots → New bot**, name it and save. This creates an identity and token. You can build and connect a worker without assigning contacts, joining a group or sending a message. Grant access only for the behavior you want.
+
+If you're using a coding agent, choose **Copy instructions** under **Build your bot**. Add a description of what should trigger your bot, what it should do and who can use it. The prompt includes the [public guide](https://docs.peppermessenger.com/bots/v1/start.md), node ID and applicable relay settings. It leaves out the token, profile and destinations. You can review it before copying.
+
+1. On the host where you'll run the worker, set `PEPPER_NODE_ID` to the trusted **Node ID** from the bot page.
+2. Inject **Bot token** through your secret store as `PEPPER_BOT_TOKEN`. Opening a hosted bot's detail page shows the full token. Copying it leaves it valid. Clear your clipboard after use.
+3. If **Custom relays** appears, use **Copy URLs** and set `PEPPER_RELAY_URLS` to that exact value. Otherwise leave it unset. The comma-separated HTTPS list replaces both default relays. The [example workers](https://docs.peppermessenger.com/bots/v1/examples.md) reject HTTP, including local HTTP test relays.
+4. Start one worker. It dials the node over Iroh using `pepper/bot/1`. No public setup port is needed. Check **Connected** for a running worker or **First connected** under **Deployment details** for one that has already finished. A second worker gets `busy`. Stop the old process before moving hosts.
+
+### Limit access to a hosted bot
+
+Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Only the hosting node owner can change these limits through a private setup session. The bot token cannot change them. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.
+
+- **Direct messages** lets the bot receive and reply to private messages.
+- **Owner alerts** lets it send you private updates independently of direct messages.
+- **All groups** allows activity in any group that has admitted the bot. **No groups** blocks all group activity. **Selected groups** allows only the groups you select from those you own, excluding groups owned by other accounts on this node or elsewhere. You can select a group before adding the bot. This neither adds the bot nor grants permission to send standalone posts.
+
+Choose **Save access** to apply the limits. A change disconnects the worker and can invalidate queued events. Reconnect with the same token. Review existing memberships and posting rights under **Groups**. To permanently retire a posting destination, choose **Stop updates** on its row.
+
+#### Private setup API
+
+Use same-origin JSON requests on the private setup origin with the authenticated owner session and `X-Pepper-Setup: 1`. Send `{"id":"<bot ID>"}` to `POST /admin/bot-access`. A new bot starts with the following policy.
+
+```json
+{"revision":0,"directMessages":true,"ownerAlerts":true,"groupMode":"all","groups":[]}
+```
+
+To update it, send the full policy plus `id` to `POST /admin/set-bot-access`. Keep the revision you read. For `"groupMode":"selected"`, use group IDs from the `group` fields returned by `POST /admin/groups` with the same `{"id":"<bot ID>"}`. For `"all"` or `"none"`, send an empty `groups` array. A successful write returns the current policy. The revision increases only for an effective change. On HTTP 409, fetch the latest policy and review the difference before resubmitting.
+
+### Optional contacts and private alerts
+
+Use **Add to contacts** on the bot page or select a person in **People**. Check that the contact appears on another paired device without sending a message. The hosting node's access limits still apply to direct messages and groups.
+
+On nodes that advertise `notify`, assigning a hosted bot to the node owner lets its worker send private alerts without a prior message when **Owner alerts** is on. Alerts use normal sync and notification settings. Blocking the bot or removing the assignment stops further alerts. Other accounts, groups and people who import the bot cannot receive them. For private commands, require a direct message with the node’s `"owner":true` marker. See the [bot protocol](https://docs.peppermessenger.com/bots/v1/protocol.md).
+
+A worker with `photo` can attach one [image with an optional caption](https://docs.peppermessenger.com/bots/v1/protocol.md#owner-photos) to a direct reply to the hosting owner or a private owner alert. Send opaque photos as JPEG. Transparent PNGs also require `photoPng` in the current ready frame.
+
+A worker can opt in to receiving photos with `ownerPhotos` at sign-in. The hosting owner can then send a single JPEG with or without a caption in the bot’s private chat. The worker can only read the photo attached to its pending message. Guests and groups cannot send photos to bots.
+
+### Optional group access and updates
+
+To invite a bot, upgrade all participating nodes for group bot support. A group owner can select a bot from their contacts in **Add members**. The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
+
+You can let a bot post without a mention or reply before the worker connects. Open **Manage node → Bots** and choose a bot you host. Add it to your contacts if needed, then use **Groups** to create a private group or choose one you own. Add the bot and confirm **Allow updates** separately. Every participating node, including those of pending invitees, must support group posts.
+
+For a worker dedicated to one group, choose **Copy setup for coding agent** on that group's row. It includes the destination and public connection details. Give the worker its token separately through a secret store. Enabling posts does not expand the messages it receives.
+
+An incoming group mention or reply can include `event.destinationId` only if the same posting permission was active when the node queued the event and when it delivered it. A worker dedicated to a single posting destination should act on an event only when its kind is `mention` or `reply` and its destination ID exactly matches the configured `PEPPER_DESTINATION_ID`. Acknowledge other events without acting on them, including events with no destination ID. Ordinary replies to mentions and replies do not require permission to post updates.
+
+To change permission in the app, open the group's member list and select the bot. **Stop updates** retires that destination permanently. After re-enabling or re-adding the bot, use the new destination only for new posts. Keep queued retries bound to their original destination.
+
+Owner setup tooling can invite the first trusted human contact to a group created here. Send the exact bot ID, group ID, current membership grant, destination ID and contact ID as `{id, group, grant, destinationId, contactId}` to `POST /admin/invite-group-contact` using the authenticated private setup session. If the peer cannot confirm group post support, no invitation is sent. Explicitly submit the same fields to `POST /admin/queue-group-contact` to wait up to seven days. The response gives a request ID and expiry in Unix milliseconds. The owner can see and cancel the wait under **Groups**. The node sends a regular invitation only after confirming support, with the original deadline. The contact still needs to accept. No group content is sent during the wait.
+
+### Share or import a contact
+
+Open **Share contact link → Copy link** and give the complete link to the other operator privately. Anyone with the link can present it for import on a compatible node. It carries profile information and a reference to the hosting node. It cannot start the bot or grant a human account. Imports respect **Direct messages** and can use groups on other nodes only under **All groups**. **Owner alerts** is exclusive to the hosting node owner.
+
+On the receiving node, open **Bots → Add from link**, paste the link including its fragment, and click **Review bot**. Both nodes need connectivity. Verify the operator and home node ID through a trusted channel before selecting **Add bot**. Assign the contact locally. The hosting operator keeps control of the program, profile and credentials. **Replace link** invalidates the old link for future imports. Existing imports remain authorized.
+
+### Direct message delivery and typing
+
+Workers can [confirm delivery before replying](https://docs.peppermessenger.com/bots/v1/protocol.md#delivery-and-typing) and show typing during active work. For a bot DM, `saved` means the sender’s node accepted the message. A worker receipt, reply or acknowledgement advances it to `delivered` across paired devices. Bots never report a human read time. The typing lease lasts up to six seconds and uses the same temporary sync fields as ordinary typing.
+
+### Decide who can read what
+
+Workers that request [reaction feedback](https://docs.peppermessenger.com/bots/v1/protocol.md#reaction-feedback) can see when someone adds, changes or removes a reaction on a bot message. The event identifies the message, chat and reacting person using opaque references. It contains no human message text, typing activity or read receipts. Devices should check `canReactToBots` on sync before offering direct reactions. The bot’s access settings still apply.
+
+The worker receives eligible direct text and new group text that explicitly mentions the bot or replies to one of its posts. It gets message references, including pseudonymous sender and chat IDs. Typing its name as plain text does not trigger it. The bot protocol gives no roster, history, attachment bytes or quoted message contents. The group owner’s node and the bot’s host can process eligible messages. Explain who operates the bot and which external services, including AI providers, may receive text. Removing access cannot recall copies already delivered.
+
+After the first connection, an offline worker can catch up on eligible events for up to 24 hours, with at most 256 pending events per bot per account archive. This includes groups owned by that account. Expiry, queue limits and access changes can prevent a reply. A worker may receive the same event again. Follow the [retry rules](https://docs.peppermessenger.com/bots/v1/protocol.md) and protect external actions against duplicate execution.
+
+- **Remove from contacts** ends the personal assignment. A personal block also stops direct delivery. Group membership is separate. Remove the bot from the group to end that group's access.
+- **Pause bot** disconnects the worker and stops delivery, replies, group posts and owner alerts. Resume and restart the worker when ready. Do not count on pending events surviving a pause.
+- **Revoke and replace** disconnects the worker, invalidates the old token and issues a new one for the same bot. Update the worker secret and reconnect. Contacts and groups remain. Unacknowledged events can be invalidated.
+- **Remove bot** permanently disables the hosted bot. Past conversations retain attribution. Creating another bot with the same name gives it a new identity. Deleting the node owner also ends bot administration on that node.
+
+### Upgrade, back up and restore
+
+Before an upgrade, stop the worker and node. Back up the [entire data directory](#upgrading-and-backing-up-an-archive) together, including `bots.sqlite`, SQLite sidecars, `bot-keys/`, all account archives and media. Encrypt the backup and restrict access. The registry holds token verifiers and encrypted copies. The separate per-bot key files make the tokens recoverable. Keep those files out of database exports. Preserve UID 10001 in Docker, mode 0700 on private directories and 0600 on key files.
+
+With the same volume, run `docker compose pull node` and `docker compose up -d node`. Verify the expected node ID and bot permissions. Restart workers with their existing credentials after a normal upgrade. Confirm they connect and test the behavior you configured. For bots that send messages, verify sync on a second device.
+
+**Restore in isolation.** Stop the previous instance and workers. Restore one consistent snapshot and start only the restored node with outbound and inbound traffic blocked except for local setup access. A registry restored without matching keys cannot authenticate affected workers. Use **Revoke and replace** if a key is unavailable. An older snapshot containing both registry and keys can revive revoked tokens, sessions, links, device grants and old assignments. Issue a fresh admin code, review devices, assignments and groups, rotate hosted tokens and replace shared links before reconnecting. Review imported bots and previously authorized nodes too. Link replacement alone cannot evict an existing import. Remove a hosted bot if that access must end.
+
+### Clean up a disposable bot pilot
+
+`pilot-purge` is an offline acceptance-test command. Use ordinary **Remove bot** for production. Prefer an isolated node. A live test can sync to paired devices and generate notifications.
+
+1. Keep the harness's printed `--owner`, `--bot` and `--pilot` values for each test. The harness creates a local bot named `Bot pilot UUID` using that same lowercase UUIDv4 as the creation request ID. Renaming an ordinary bot does not qualify. Assign only to the owner. Never import or share it. Use at most one new, private group with the identical title, no other people or bots, no group picture and no attachments.
+2. Finish pending work and mark test replies read. Stop the worker, **Pause bot** and remove its contact assignment. Leave the paused registry entry in place. Sign out the temporary device or revoke that device alone. Let any devices that saw the test sync with the updated node before cleanup.
+3. Run `docker compose stop node` and take a protected backup. Substitute the recorded identifiers in the command below. This dry run checks the scope and rolls back the history changes.
+
+```sh
+docker compose run --rm --no-deps node pilot-purge --data /data --owner OWNER_ID --bot BOT_ID --pilot UUID
+```
+
+Only after the dry run verifies the expected pilot, repeat with `--apply`.
+
+```sh
+docker compose run --rm --no-deps node pilot-purge --data /data --owner OWNER_ID --bot BOT_ID --pilot UUID --apply
+```
+
+If a check fails, stop and investigate the recorded identities and scope. Never edit SQLite to bypass the checks. If cleanup reports that history was cleared but registry cleanup failed, keep the service stopped and retry the same verified purge. The archive commits before the registry.
+
+After a successful purge, restart with `docker compose up -d node`. Check that the pilot bot, its conversation and test group are gone and unrelated chats still sync. Updated clients reconcile on their next sync. Automatic direct-chat cleanup requires a previously synced private pilot marker and a bot-capable node reporting that contact absent. Older or offline clients may retain local copies. Check each paired device and discard disposable test profiles. The command cannot remotely wipe devices, backups, notification previews or worker logs.
+
+## Change your display name
+
+Open **My Profile** from Settings on your phone or from the Chats menu on desktop. Edit your name and save. Names must be unique on your node, ignoring case, and fit in 100 UTF-8 bytes. Your account ID, passkey, photo and chat history stay the same.
+
+Your other devices receive the new name on sync. Confirmed contacts on updated nodes receive it even if you never send another message. The node retries if a contact is offline or still needs to upgrade.
+
+## Who sees your profile
+
+Your contacts and people who share a joined group with you can see your name, photo and optional bio. Edit your bio in **My Profile**. Clear the field to remove it. Joining a group does not create a contact or grant direct messaging access.
+
+Existing group members receive your current photo automatically when both nodes have upgraded and can sync. You don’t need to upload it again, exchange contact requests or post a message. Until then, the app can use the name from the signed group roster and show initials.
+
+A pending invitation alone gives no access to photos or bios. Once a node learns that two people no longer share a group, it stops sharing profile updates through that group. A confirmed contact or another joined group can still provide access. Previously received copies cannot be recalled.
+
+## Group photos
+
+Any joined member can change the group photo or remove it to restore the member collage. New members receive the current photo when they join. Older nodes can still exchange messages and pick up the photo after upgrading. Changes to the photo do not create messages or unread counts.
+
+## Saved Messages
+
+Saved Messages is a private chat for notes, links and files. It syncs across your devices through your own node. As with other chats, the node stores the contents. No other account receives them.
+
+When `/v1/sync` returns `canSaveMessages: true`, use `account.id` as `peer` on the authenticated `/v1/messages` and `/v1/messages/image` endpoints. The node returns `delivered` when it saves the message. It adds no contact and sends no notification or federation traffic. Replies, edits and reactions work within the chat. Use deletion scope `me`. Skip link previews, typing indicators and receipts.
+
+## Forwarding
+
+A device can forward a message to Saved Messages, a confirmed contact or a joined group. The node copies the current text and reuses the stored attachment. A later edit or deletion of the original leaves this copy intact. Reply references, reactions and preview data stay in the source chat.
+
+An attributed copy carries the original display name in `forwardedFrom`, including on subsequent forwards. This label comes from the forwarding node and does not prove authorship. Attributed copies cannot be edited. Hiding the sender sends an ordinary editable message. Removing a media caption also requires hiding the sender. These options leave file contents and filenames unchanged.
+
+For attribution outside Saved Messages, the node first checks that all current recipients are online and support forwarding. Members joining a group with attributed history also need a compatible node. Hidden copies use the usual delivery rules for text and attachments.
+
+## Log out or delete an account
+
+**Settings → Log out** revokes the current device and removes its local messages and drafts. Sign back in with the node QR and your passkey. If the node is unreachable, **Clear this phone only** removes the local copy and leaves the server session unconfirmed. An operator can revoke that device.
+
+**Settings → Advanced → Delete account** requires an online device, typing `DELETE` and verifying the account’s passkey. The node erases that person’s archive, profile, invites and credentials, then rejects all their devices. Remove the obsolete passkey from your password manager separately. This cannot erase offline copies, backups or other people’s messages. A phone clears its local archive when it learns its session was revoked.
+
+Contacts on updated nodes see **Deleted account** and keep a read-only chat. The node retries authenticated notifications to known contacts and pending requests for up to seven days. Until acknowledged or expired, it retains the endpoint key and remaining destination IDs. A retired member endpoint stays available for at least ten minutes to reject stale sessions. A node offline for the whole period may miss the notice. A recipient keeps the retired ID to prevent reconnection.
+
+Deleting the owner keeps the node ID, setup QR, registration settings and other accounts intact. The node no longer has an owner account. Use the node QR for new members. New registrations get fresh account IDs and no automatic contact with the former owner.
+
+## Push notifications
+
+The standard image supports notifications without a node key or extra configuration. Each device opts in separately. Existing subscriptions survive upgrades. Allow outbound HTTPS to `push.peppermessenger.com` for enrollment and delivery. Keep the node clock synchronized because enrollment tickets expire in about a minute.
+
+When a signed-in device requests a ticket, the node sends only its opaque claim to the push service. The node encrypts previews separately for each device that requests them. Chat delivery and sync work independently of push.
+
+For cross-device notification clearing, open each app once so it can sync its subscription. The sender’s node needs no change. The node queues alerts for all subscribed devices. Reading a message on one device cancels its pending alerts and asks the others to clear it, even when icon badges are disabled. Background delivery is best effort. A device that misses the update can catch up on its next sync.
+
+The gateway and Apple or Google can see delivery timing, the optional badge total and changes in a list of up to 16 opaque unread tags per subscription. These tags contain no sender names or account IDs. See [notification setup and troubleshooting](../../PUSH.md).
+
+## Delete a message
+
+Right-click or press and hold a message and choose **Delete**. In a direct chat, either person can delete a sent or received message for both people. Clear the checked option to remove it only from your own account. In a group, the author and the group owner can delete for everyone. Other members can remove only their own copy.
+
+Deletion applies across devices as they sync. It removes the message from the transcript and gallery. Replies keep their own text. A node keeps identifiers and delivery proofs to prevent a delayed sync from restoring the content. Deleting only for yourself still allows delivery to others, including through the group's replication log.
+
+There is no undo. A successful request confirms the local change. Other nodes and devices can be offline, running older software, or controlled by someone else. Deletion cannot recall screenshots, exported files, backups or previews people have already seen.
+
+After the first deletion for everyone in a group, all member nodes need the updated protocol to keep syncing that group. If a previously signed edit arrives after a deletion, the group transcript still hides it. Removing those bytes from a forwarding node may require another sync with the author or group owner.
+
+## Message edits
+
+Only the author can change a message or caption in an active chat. Edits keep the original position, photo, reply, reactions and read status. Editing permanently removes the link preview and sends no new notification.
+
+Sync shows the latest text and `editedAt` in Unix milliseconds. Both archives retain the original message for delivery and retry verification. The recipient can see the original before the edit arrives, including in notification previews. If the other node is offline or needs an upgrade, the latest edit waits without blocking new messages.
+
+## Chat photos, GIFs and video
+
+Sending two to six still photos together creates a photo set. Each photo retains its own delivery, reply, reaction and deletion identity. Older receiving apps display separate photos. No timestamp matching or wire format upgrade is required.
+
+When sync advertises `supportsCaptionReactions`, send `target: "caption"` alongside `emoji` in the direct reaction or group action. Use the ID and author of the album photo that owns the caption, even while another photo is visible. Read its `captionReactions` separately from each photo’s `reactions`. Omit the target to react to a photo. A null emoji clears only the selected reaction.
+
+Direct caption reactions retry separately until the peer upgrades. Before the first group caption reaction, the node verifies support with current member nodes. HTTP 409 means the group could not confirm support. Once the signed history includes a caption reaction, joining or syncing that group requires a compatible node.
+
+For one selection, generate one random UUID and use a distinct UUIDv8 submission ID per photo by replacing the third UUID field with `8a<count><index>`, for example `8a30`, `8a31`, `8a32` for three photos in order. Keep the RFC variant. The sender’s node derives a separate set of message IDs scoped to sender and destination, preserving that field. Match only still photos in the same chat from the same author with identical IDs apart from the index. Use the submission ID for your own messages and the message ID for received photos.
+
+Sync reports `canSendVideos` for the local node only. An older remote node can block delivery of the clip and later messages. The sender’s app searches through the Pepper GIF service, downloads the selected clip and submits its bytes. Recipients play the archived copy without contacting the search provider.
+
+Each account has its own attachment archive. SQLite keeps small payloads and references to larger files [stored by content](#upgrading-and-backing-up-an-archive). Message sync includes attachment metadata. A signed-in device can fetch the file from its account’s archive even when the other node is offline. Deleting an account removes its attachments from that archive. Recipients keep their copies. The push service gets no media bytes.
+
+### Motion photos and HDR video
+
+Pair a JPEG with its short movie or an AVC video with its HDR rendition in one visual message. Each pair has one submission ID, caption, reaction target and delivery receipt. Check `canSendExtendedMedia` and `canSendMotionPhotos` or `canSendHdrVideo` in sync. Check the destination with a `largeFile` probe using `motion: true`, `hdr: true` or both for a mixed batch. The response must confirm the requested features. Bots cannot receive these pairs.
+
+* For motion, include `image.motionSize` (the final AVC movie length) and use the Motion Photo JPEG directory in `apps/node/src/motion.rs`. The complete file can be up to 8 MiB. The movie can be up to 4 MiB and four seconds. Including motion and audio is a per-photo choice.
+* For HDR, include `image.hdrSize` (the HLG movie length). The standard AVC movie is followed by a top-level MP4 `uuid` box with ID `7b49453e-797b-4704-8918-4562ac3e31f0`. Its payload is a complete HEVC Main 10 HLG movie. Both renditions together, including the 24-byte box header, must fit within 64 MiB.
+
+On upload, `image.size` is the total. Device sync and message responses give the ordinary JPEG or AVC size in `size` and the complete length in `pairedSize`. Request `paired: true` on each image or chunk read for the complete file. Choose inline or chunked reads using the requested representation’s length (chunked above 4 MiB). Without the flag the node serves the plain JPEG or AVC, even when the complete file uses chunks. Forwarding a pair also requires `paired: true`.
+
+## Link previews
+
+For groups, update every member’s node so any member can relay the complete card. Older nodes can still relay text or the original link. Message delivery works independently of previews.
+
+For eligible public HTTPS links in new messages, the sending device requests the page directly. The site can see that device’s IP address and the time of the request. The node stores and forwards the page title, optional description, original URL and optional thumbnail. Neither the node nor the recipient fetches the page to display the card.
+
+Only the author can remove a preview. Removal syncs across devices and nodes, leaving the original text and clickable link intact. It cannot undo the initial request to the site.
+
+When `canLinkPreview` is true, a synced message may include `linkPreview: {href,title,description?}`. When `canRichLinkPreview` is also true, a card may include `image: {jpeg,width,height}`. Use standard base64 JPEG data up to 16,384 characters with the actual image dimensions, at most 640 pixels per side. The node checks that the URL matches a complete link in the original text, including any permitted query. A later update with `linkPreviewRemoved: true` permanently clears that message’s preview, even if an older update arrives out of order.
+
+## Publish the image
+
+Update `apps/node/Cargo.toml` and the lockfile. Run `gh workflow run node.yml --ref main` to verify the Linux AMD64 and ARM64 images without publishing. After provisioning the dedicated Pepper release key and enabling the repository release gates, an authorized maintainer can use `-f publish=true` to sign the release and publish `ghcr.io/friendlyventures/pepper-node` under the package version and `latest`. Verify a pull without credentials and a fresh Compose boot. The release excludes the web demo, build tools and source tree.
+
+## Private proxy socket
+
+Both `serve` and `relay` accept `--proxy-socket PATH` for an HTTPS proxy outside the container's network namespace. For example, pass `--proxy-socket /data/run/node.sock` and point the proxy at the corresponding host-side socket. The server still listens only on loopback for TCP. Share just the socket directory with the proxy, keep it private (0700), and give the proxy access to the 0600 socket. Use a separate directory per service. The bridge forwards raw streams including WebSocket upgrades and accepts up to 64 concurrent streams. It recovers stale sockets on startup and refuses to replace a live listener or a regular file.
+
+## Share a contact
+
+For people who already have an account, share from Chats. A contact link contains a public account ID, a self-chosen name and a separate, random invitation valid for 24 hours. The HTTPS page reads them from the fragment. The browser still has to trust the page code. For a direct handoff without loading the page, copy the full invitation and paste it into **Add contact** in Pepper. Treat the link as private until the other person claims it.
+
+The first account to claim an invitation binds it to its account ID. The invitation alone never grants device access or permission to send messages. Pending requests survive restarts. The requesting account’s node polls the inviter on `pepper/contact/1` using the configured relays. Both participants have to consent. A rejected or expired claim disappears. Verify IDs out of band before approving. Each account can have up to 32 active invitations and 32 outbound requests.
+
+## Device API
+
+JSON requests and responses. Send `Content-Type: application/json` with POST and `Authorization: Bearer TOKEN` after authentication. Registration and recovery use the node ID from the setup link. Sync and messaging use the account ID returned in `account.id`. The owner’s account shares the node’s endpoint.
+
+| Request | Result |
+| --- | --- |
+| `GET /healthz` | Unauthenticated process health, independent of peer connectivity |
+| `POST /v1/logout` with `{}` | Revokes just this bearer token |
+| `POST /v1/push` | `{action:"ticket",claim}` returns `{signature,expires}` for a claim of 64 lowercase hexadecimal characters. `{action:"subscribe",route,trigger,previewKey?,badge?,inbox?}`, `{action:"badge",enabled,inbox?}` and `{action:"disable"}` update this device only |
+| `POST /v1/account/delete/start` with `{}` | Requires a device token. Returns a one-use passkey challenge bound to this device and action |
+| `POST /v1/account/delete/finish` with `{session,credential}` | Requires the same device token and fresh assertion. Returns `{deleted:true}` after committing erasure |
+| `POST /v1/guests/invite` with `{}` | Owner only. Returns `{id,code,expiresAt}` for one new person |
+| `POST /v1/guests/cancel` with `{code}` | Owner only. Invalidates the unused invitation |
+| `POST /v1/guests/start` with `{code,name,password?}` or `/v1/recover/start` with `{}` | Returns `{session,nodeId,options}` for registration or a discoverable assertion. Sessions expire after three minutes |
+| `POST /v1/guests/finish` or `/v1/recover/finish` with `{session,credential}` | Returns `{token,account}` after verification. Use this token only with the returned account |
+| `POST /v1/messages` with `{submissionId,peer,body}` | `{message}`. Use a fresh UUID per submission and reuse it on retry. Text must be nonblank and at most 4,000 UTF-8 bytes |
+| `POST /v1/messages/image` | Send the same fields plus `image: {width,height,jpeg}` when sync reports `canSendImages`. The caption in `body` may be empty. Use standard base64 without a data URI prefix. Require `canSendPngPhotos` to send a static PNG with transparency in the same slot. Use JPEG for opaque photos. Both can be up to 384 KiB decoded and 1,600 pixels per side. For H.264 MP4 clips up to 4 MiB and 1,920 pixels per side, require `canSendVideos`, set `image.kind` to `gif` or `video` and use the same `jpeg` field for base64 bytes. Sync omits the bytes. Group sends use the same attachment format |
+| `POST /v1/forward` | When sync reports `canForward`, send `{source,message:{sender,id},recipient,id,expectedEditedAt,hideSender,hideCaption}`. Use conversation IDs for source and recipient, including your account ID for Saved Messages. Supply zero for an unedited message and a fresh operation UUID per copy. Repeat the exact request to retry. Returns `{ok:true}` on local acceptance, 412 for a changed or unavailable source, 409 for a conflict or unconfirmed forwarding support, or 422 for unconfirmed file or voice support |
+| `POST /v1/news` | Sync includes `news:{subscribed,readThrough,ack}` for Pepper News. Accounts start subscribed with no posts read. Send `{"subscription":{"subscribed":false,"seq":1}}` to unsubscribe. Increase the device sequence on each toggle and retry until sync acknowledges it. Send `{"readThrough":42}` independently to mark posts through that ID read. The highest ID wins across devices. |
+| `POST /v1/pin-layout` | When sync includes `pinLayout`, send `{rows,seq}` to change how pinned chats appear on all paired devices. Returns `{ok:true}` even for retries. |
+| `POST /v1/forwarding` | When sync includes `forwarding`, send `{hideSender,seq}` to change the account’s default for new forwards. Returns `{ok:true}` even for retries. |
+| `POST /v1/media-quality` | When sync includes `mediaQuality`, send one or both defaults, for example `{"photoQuality":{"value":"high","seq":1}}`. Returns `{ok:true}` even for retries. |
+| `POST /v1/messages/edit` | When sync reports `canEdit`, send `{id,body,expectedEditedAt}` with the last known `editedAt` or zero for an unedited message. Only a photo caption can be empty. Returns `{message}`. A stale edit returns 409 unless the requested text already matches |
+| `POST /v1/messages/delete` | When sync reports `canDelete`, send `{sender,id,scope}`. The scope is `me` or `everyone`. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"delete"` | Include `group`, `sender`, `id` and `scope`. Only the message author or group creator can request `everyone`. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |
+| `POST /v1/image` | `{sender,id}` returns `{jpeg}` for an attachment in the authorized account’s archive, or 404 if none exists |
+| `POST /v1/contacts` | `{action:"invite"}` returns `{code,expiresAt}`. Use `{action:"request",peer,name,code}` to claim one. For a protected link use `inviteProtected` and `requestProtected` with the separate six-digit `pin` string. `listInvites` returns outstanding invitations without secrets. `revokeInvite` takes the invitation `id`. When sync reports `canRequestGroupContacts`, use `{action:"requestGroup",peer,group}` to ask another member to connect. The recipient decides with `{action:"approve",peer}` or `{action:"decline",peer}`. |
+| `POST /v1/presence` | `{active}` renews or withdraws the authenticated device’s 35-second foreground lease. Only send this when sync includes `online`. |
+| `POST /v1/activity` | `{peer,typing?,receipts?:[{id,read}],reaction?,linkPreview?}`. Up to 100 receipts for messages from this contact. For a preview, send `linkPreview: {id,preview:{href,title,description?}}` for your own message. Set `preview` to `null` to remove it permanently |
+| `POST /v1/profile` | Send either `{name}` when sync reports `canEditName` or `{photo}` with a 160×160 JPEG or a static square PNG with transparency (48–160 pixels per side). Use up to 24,576 standard base64 characters without a data URL prefix, or send `null` to remove the photo. Name changes return `{ok:true,name}` with the trimmed name. A duplicate name returns 409. |
+| `POST /v1/profile` during signup | Send `{photo,initial:true}` for the optional signup photo and its retries. If any photo was ever set or removed, the node leaves the photo and version unchanged. Either outcome returns `{ok:true}`. For ordinary edits omit `initial` or send `false`. Non-boolean values return 400. Older nodes ignore this flag and treat retries as ordinary photo edits. |
+| `POST /v1/profile` with `{bio}` | When sync includes `bios`, send up to 160 Unicode scalar values. The node trims whitespace and returns `{ok:true,bio}`. Send an empty string to remove the bio. Sync returns a map of visible nonempty bios keyed by account ID. |
+| `POST /v1/photo` | `{id}` returns `{version,photo}` for yourself, a confirmed contact or a member of a shared joined group. Use the version in the sync response’s `photos` map to refresh a cached photo. |
+| `GET /v1/sync?after=0` | `{account,canInviteGuest,canLinkPreview,canSendImages,canSendVideos,canEdit,canForward,canDelete,canEnablePush,canPreviewPush,canSyncInbox,inbox?,typing,online,photos,contacts,incoming,outgoing,messages,deletions?,cursor,more}`. Contact lists and requests refresh independently of the message cursor. Up to 100 changes per page. Persist the cursor with the merged messages and deletions and repeat using `after=cursor` while `more` is true |
+
+When sync reports `canSyncInbox: true`, clients can include `inbox: true` with `subscribe` or `badge`. The response includes `{ok:true,inbox:{scope,revision,active}}`. Subsequent syncs include the same snapshot for that device. Compare revisions within one subscription scope only. The active tags describe which alerts to keep. Use the account unread count for badges.
+
+The node advertises `supportsMentions` on sync. When supported, send and edit requests can include `mentions` alongside the plain `body` for text or captions. Each entry is `{id, start, length}` with an account ID and a UTF-16 range over a single name in the body. Up to 32 sorted, non-overlapping ranges can reference other joined members or the direct recipient. The displayed spelling can outlive a rename. Only link a profile by its ID and only while it belongs to this chat. A replacement body replaces its mentions, and forwarding keeps only the text.
+
+Mention metadata travels alongside the original message during ordinary delivery, without a separate lookup. Direct delivery and repair negotiate support in the existing handshake. Group metadata is signed by the author against the original post and its roster. Older nodes and group history relayed through them may show plain text. No changes to the original event, signature or history checkpoint are required.
+
+Direct and group sync include `unreadRevision`. Combine counts from completed pages with matching revisions. Reads can change the unread set without changing either message cursor or the total. The final authenticated direct sync page includes `unreadIds`, the newest 128 unread messages across the account, grouped by sender or group ID and ordered newest first within each chat. Use the same message IDs for receipts. A missing ID outside this window does not imply a read. Keep using `unreadByPeer` for full counts and when connected to older nodes.
+
+After caching a window, request `/v1/sync?after=N&unreadRevision=R` with its revision. An unchanged revision omits `unreadIds`. An empty object means all messages are read. Discard the cached revision when changing accounts or rewinding. Older nodes reject this parameter, so omit it until the node reports support.
+
+Accounts have an endpoint public key `id` and a local display `name`. Merge messages by `(sender,id)`. Each has a UUID `id`, `sender`, `recipient`, `body`, `createdAt` in Unix milliseconds and `status`. Outgoing messages include `submissionId`. An update to an older message moves it to the end of the change feed. Status changes can be coalesced. A fresh device starts at cursor zero, regardless of peer availability.
+
+- `quickReactions` lists seven emoji in display order for this account. The node weighs the latest 128 active reactions across direct chats, groups and Saved Messages. Each 32 newer choices halve a vote's weight. Emoji scoring more than one vote come first, followed by unused defaults. Clients on older nodes use the defaults when the field is absent.
+- Both direct and group sync include `typing` and `typingRemainingMs`. The map gives the time left for each active chat ID, up to 6000 ms. A sync does not renew the timer. For groups, the last active member determines expiry. A new message clears only its author’s hint. Typing is temporary and never enters the archive.
+- Group contact requests appear in `incoming` and `outgoing` with the shared group ID in `viaGroup`. Both nodes must support `pepper/group-contact/1`. Each checks its own roster and follows the original membership grants. Pending requests last up to 24 hours and end when either membership ends. Declining silences further group requests from that account for 24 hours across all groups. Once accepted, contacts can message privately even if they leave the group.
+- `online` lists established contacts with an active client on a compatible node. Clients renew every 12 seconds while focused. The last device leaving the foreground clears presence. Separate, temporary `pepper/activity/1` frames carry only the remaining lifetime in seconds. Live leases exist only in memory and always clear on restart.
+- `lastSeenMinutes` maps offline contacts to the approximate age of their last foreground renewal. Each account's SQLite database keeps only the latest observed minute per established contact for up to 24 hours. Removing the contact or deleting the account erases it. The node shares this time only with the account's paired devices. It never sends the timestamp to peers or push providers. A crash can lose recent changes awaiting a batch write. Missing entries mean the time is unknown.
+- Direct messages use `saved` for **Sent** and `delivered` when the recipient’s node confirms storage. Older direct archives and clients may have `sent` for the same storage confirmation. The apps display both confirmed states as **Delivered**. A device sync can corroborate delivery. Only an active chat read receipt advances the message to `read`. Incoming messages are `received`. Devices retry queued receipts. Nodes exchange receipts, temporary typing activity and profile photo changes with trusted contacts over `pepper/activity/1`.
+- Groups use `sent` for local storage. Each original recipient’s authenticated batch acknowledgment or verified contiguous history advances delivery for that account. The author’s node reports `delivered` once every original recipient has the post and `read` when all of them have read it. Membership changes never supply missing receipts. Solo posts stay `sent`.
+- API errors include `{error}`. Invalid requests return 400, bad codes or tokens 401, invalid registration passwords or disallowed contacts 403, conflicting submission retries 409, closed registration 410 and a full outbox 429. The archive caps the pending queue at 4,096 messages.
+
+If a restored archive receives a cursor beyond the position it last issued to that device, sync returns an empty page with `rewindFrom` equal to the requested cursor, a lower `cursor` and `more: true`. Check the account and the exact local cursor before accepting it. Keep local messages, read state and queued work, then resume sync at the lower cursor. Change numbers alone can look valid again after a restore.
+
+Both sync feeds can return `deletions` with `{sender,id,submissionId?}`. Group deletions also include `group`. Scope local storage by conversation, sender and message ID. Drop pending sends matching your own submission IDs. Apply removals even if the original hasn't arrived and keep their identifiers so a late response cannot restore them. Clients upgrading from a version that ignored deletions should replay both feeds once from cursor zero.
+
+### Media quality
+
+Authenticated sync includes `mediaQuality` with `photoQuality`, `videoQuality`, `photoQualityAck` and `videoQualityAck`. Both defaults start at `standard`. Other choices are `dataSaver` and `high`. Changes apply to new picks. A draft retains its own choices, and retries reuse the prepared media.
+
+Keep separate increasing positive safe integer sequences for photos and videos on each paired device. Send only changed defaults. Retry the latest edit with its original sequence until the corresponding acknowledgement reaches it. Paired devices wake without a message. On older nodes, keep edits locally until sync advertises support.
+
+### Pinned chats
+
+Authenticated sync includes `pinLayout: {rows,ack}`. By default, pins appear as large circles. Set `rows` to true to show the same chats as rows at the top of the list. Switching layouts preserves the pins and their order.
+
+Keep a separate increasing sequence of positive safe integers for layout changes on each device. Queue offline changes locally and retry the latest with the same `seq` until `ack` reaches it. If sync omits `pinLayout`, keep the local choice until the node supports it. Changing the layout wakes other paired devices without sending a message.
+
+### Forwarding preference
+
+Authenticated `/v1/sync` includes `forwarding: {hideSender,ack}`. The default is false. The picker can still override this choice for a single forward. Each `/v1/forward` request carries its own sender and caption choices, including on retries.
+
+Apply changes locally while offline. Use increasing positive safe integers for `seq` per device. You can coalesce edits and retry the latest with the same sequence until the device’s `ack` reaches it. The node ignores sequences it has already acknowledged. Each new write wakes paired devices without creating a message. Older nodes omit `forwarding`, so retain the local choice and wait for support before sending it.
+
+### Private chat drafts
+
+`/v1/sync` advertises `draftRevision`. Absence means the client should keep drafts local. A revision change wakes paired devices without inserting messages or sending a notification. Only the user's home account stores the text. The node operator has access to it, as with conversation history. Other accounts, conversation partners and bots do not receive it.
+
+Use authenticated `POST /v1/drafts` with `{after, changes}`. Begin with `after: 0`. Pass an empty array to fetch changes or one edit with `{peer, seq, body, mentions?, reply?}`. The reply contains only the message sender and ID. A blank body without a reply clears the draft. Media bytes, local file references and in-progress message edits stay on the composing device.
+
+The result contains `{revision, ack, changes, more}`. Persist the returned revision with the merged page, including clears, and request the next page while `more` is true. Changes contain the latest value per conversation. A clear has an empty body and no reply. If the node restores an older snapshot and returns revision zero, refresh the synced copy and keep pending local work.
+
+Queue offline edits locally. Send them in ascending device sequence order and retry with the same sequence until acknowledged. The node accepts the last new write to a chat and ignores repeated sequences. An acknowledgement must never retire a newer edit. Keep drafts larger than 16,000 UTF-8 bytes, 26,000 JSON-encoded body bytes or 32 mentions local until they fit. Normal message size limits still apply when sending.
+
+## Reusing attachments
+
+A device can submit an existing attachment in a direct or group send. Keep the metadata and replace `image.jpeg` with `image.sha256`, the lowercase hexadecimal SHA-256 of the exact decoded attachment bytes. The node only reuses content visible in the authenticated account. A hit submits the message immediately. On HTTP 428, retry with the original bytes and the same submission ID. Older nodes reject the digest form with HTTP 400. The full upload form still works.
+
+Each account stores one copy of the bytes, shared across direct messages and group posts. Deleting a message releases its reference when the content is no longer needed. An outstanding delivery or a signed group post needed for history can keep the bytes alive after **Delete for me**. Once the last reference is gone, the node removes the stored bytes. Federation still delivers complete attachments to peers.
+
+### Large originals
+
+When sync advertises `canSendLargeFiles`, use the authenticated `POST /v1/messages/image` route for originals over 4 MiB through 4 GiB. Use a stable submission UUID for `largeFile.id`. The `status` action takes the ID and total size and returns the next byte offset. Send `put` with that ID, size, offset and standard base64 `data` in 1 MiB chunks, with a shorter final chunk when needed. Check the returned offset. After interruption, resume at the node's reported offset. Unpublished uploads expire after 24 hours idle. Each account can stage 32 files or 16 GiB in total, whichever comes first.
+
+Publish the message with the same submission ID and `image: {kind: "file", name, size, uploadId}`. Direct and group delivery require compatible nodes. Download on demand with `largeFile: {action: "get", sender, id, offset}` using the visible message ID and including `group` for a group post. Large originals deduplicate on disk by chunk. Uploading a new copy still transfers bytes from the device.
+
+### Upgrading and backing up an archive
+
+Stop the node and back up its **entire data directory** before upgrading. Include the people directory, SQLite files and sidecars, the [bot registry and keys](#upgrade-back-up-and-restore), and any `node.sqlite.media` and `node.sqlite.chunks` directories. Preserve permissions. Restore the whole snapshot together. Only restore a snapshot with a compatible version. Keep the original archive intact until you verify the restore.
+
+Backups include last-seen minutes and may retain them beyond the live database's 24-hour window. Protect and expire backups accordingly. On startup the node discards expired and future minutes and entries for missing contacts. Restoring a backup never marks a contact online. Older versions without this feature do not prune these rows.
+
+The node upgrades each account to schema 4 on open. SQLite retains message references, manifests and small payloads. Ordinary attachments over 256 KiB move into that account's private `node.sqlite.media` directory, keyed by SHA-256. Large originals use SHA-256-addressed blocks in `node.sqlite.chunks`. Identical bytes are shared within an account.
+
+Existing attachments remain readable during migration. The node checks up to 128 rows and moves up to four attachments per batch on open and during maintenance. It verifies durable file contents before committing the SQLite change. Interrupted batches retry. Allow spare disk space for the migrated files. SQLite reuses freed pages and the database file may keep its previous size.
+
+## Direct message recovery
+
+With both nodes upgraded, trusted contacts compare the sequence and digest of the latest received original over `pepper/repair/1`. They check on startup, periodically and after delivery gaps. If the recipient restored an older backup, the sender can replay the missing tail of acknowledged messages, including photos and current captions. Recovery does not create new unreads or enqueue push alerts. Pending messages still require ordinary delivery receipts. Update clients too so they can resume sync after a restore.
+
+Keep independent backups. Repair requires intact identities, contact relationships and the sender’s originals. It cannot reconstruct lost outgoing history, previous unread state, reactions or changes to messages already present. A missing or conflicting original at the reported checkpoint pauses outgoing delivery to that contact across restarts. Restore a known-good copy of the sender’s archive from before the conflict was recorded and verify both histories before resuming.
+
+## Direct connections
+
+Iroh can start a connection through a relay and switch to direct UDP when it finds a working path. This applies separately to the app’s connection to its own node and to each connection between nodes. A first message may travel through the relay while Iroh checks the network. Older peers and networks that block UDP continue to work through relays. Desktop QR pairing between the phone and computer stays on the relay.
+
+Docker Compose needs no change for automatic routing. Allow outbound UDP and reply traffic for direct connections, and keep outbound HTTPS available for relays. Docker, routers and firewalls can prevent a direct path even on the same Wi-Fi. Keep the setup page private. Publishing its TCP port on the internet will not improve the messaging connection.
+
+If peers can reach the Docker host over a LAN but cannot discover it, set `PEPPER_IROH_ADDR=192.168.1.20:8783` using your host’s LAN IPv4 address and publish `8783:8783/udp` in Compose. Use the same UDP port on both sides and allow it only from trusted networks. The primary account advertises this address to Iroh peers. Additional accounts keep automatic routing. Relay fallback stays enabled.
+
+To troubleshoot, temporarily set `PEPPER_LOG_PATHS=1` on the node and inspect `docker compose logs node`. Look for `role=device` on device responses and `role=federation` on outgoing direct messages. The path is a snapshot at write time. A connected relay can stay available while traffic flows directly. These diagnostics omit addresses, account IDs and message contents.
+
+## Relay failover
+
+Stock nodes and native clients know Iroh’s US East and US West relays. Each account starts listening on East. After four seconds without a connection it tries the next relay, keeping the same endpoint key. It stays on a healthy fallback. Outbound connections try the configured addresses, so peers can use different listening relays. Setup codes and invitations still contain the same account or node ID. No extra service or credentials are required.
+
+Upgrade nodes and native clients together. Older clients know only East. Cached sync reads can reconnect after three seconds of silence. A write can still time out during a switch. The transport never automatically repeats a write that might have reached its destination. The outbox retries messages with the original submission ID.
+
+For a private network, repeat `--relay URL` on `serve` for each approved relay, preferred first. Any explicit list replaces the defaults. Use HTTPS except on loopback. One explicit relay disables failover, including in the isolated local demo. Stock apps do not learn private relay addresses from links. A custom deployment must configure matching client and node relay sets.
+
+Both stock relays are operated by the same provider. A provider-wide outage or a network partition preventing access to a peer’s listening relay can still delay delivery. Detection time also depends on transport timeouts and queue backoff.
+
+## Trust and limits
+
+Nodes authenticate peers using Iroh endpoint keys. A peer that knows an endpoint ID can learn network addresses during connection setup, before the node checks account credentials or accepts a contact. This can happen even if the connection stays on the relay. Your device connects to your node, and other nodes connect to yours. Public address publication and automatic router port mapping remain disabled. Relays can observe endpoint identifiers and traffic patterns. Node operators can read the conversations they store. This pilot has no device-to-device encryption.
+
+Under `pepper/federation/1`, one bidirectional stream carries a bounded JSON event and a receipt for its UUID and SHA-256 digest. Attachment events use version 2 and append a NUL separator and raw JPEG, PNG or MP4 bytes to the JSON header. The receipt covers the complete frame. Each contact has its own ordered queue. The sender retries the original bytes until the peer confirms storage. The receiver checks both endpoints, sequence and event identity. A conflicting replay or sequence gap never earns a receipt. Without a valid receipt, that contact's queue waits indefinitely. Both nodes must overlap online with a reachable relay path. The phones can sync later.
+
+If direct messages stay **Sent**, check the sending node’s container logs for `DM delivery stalled`. After three consecutive failures, the node reports the stage and whether an attempt timed out, then repeats at most every five minutes for that stall. A temporary tag links the warning to `DM storage confirmed` on recovery. The tag resets on restart. These entries omit names, addresses, IDs, message text and attachment bytes.
+
+- For `connect`, check that both nodes are online and can reach the relays. For `outbox`, check the sending node’s archive and storage.
+- For `upload` or `awaiting_storage`, verify that the receiving node supports the queued message format. An older receiver can hold up later text in the same direction while replies still work. Update the receiver and allow automatic retries to finish.
+- For `verify_receipt`, check both node versions and the peer’s logs. Never clear the queue or mark an unverified message delivered.
+
+Protect the data directory as a credential. It holds plaintext history and the node’s private key. Use encrypted storage. Stop the service before making a filesystem copy of the entire directory, including SQLite sidecars. Never operate two copies of one identity. Restoring an old snapshot can resurrect device grants, lose messages or conflict with peer sequences. Lost-key recovery, identity rotation, spam controls, automated backups and public enrollment are outside this proof of concept.

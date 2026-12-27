@@ -1,0 +1,29 @@
+{
+  "name": "pepper",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "demo": "node scripts/build-node.mjs && node scripts/pilot.mjs",
+    "check:changelog": "node --test apps/backend/test/changelog.test.js",
+    "check:changelog:live": "node apps/backend/scripts/check-changelog.mjs",
+    "test:nodes": "node scripts/build-node.mjs && node --test scripts/pilot.test.mjs scripts/groups.test.mjs scripts/media.test.mjs",
+    "mobile": "npm run start --workspace mobile",
+    "ios": "npm run ios --workspace mobile --",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "ota": "npm run export:ota -w mobile && npm run ota -w backend",
+    "ota:ios": "npm run export:ios -w mobile && npm run ota -w backend -- ios",
+    "ota:android": "npm run export:android -w mobile && npm run ota -w backend -- android"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.5"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    }
+  }
+}

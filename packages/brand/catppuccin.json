@@ -1,0 +1,23 @@
+{
+  "background": { "light": "#EFF1F5", "dark": "#1E1E2E" },
+  "panel": { "light": "#E6E9EF", "dark": "#181825" },
+  "surface": { "light": "#DCE0E8", "dark": "#313244" },
+  "line": { "light": "#CCD0DA", "dark": "#45475A" },
+  "text": { "light": "#4C4F69", "dark": "#CDD6F4" },
+  "muted": { "light": "#585B70", "dark": "#A6ADC8" },
+  "primary": { "light": "#7022CD", "dark": "#CBA6F7" },
+  "onPrimary": { "light": "#EFF1F5", "dark": "#11111B" },
+  "primaryHover": { "light": "#5919AA", "dark": "#D8BCFA" },
+  "selection": { "light": "#E1D5F8", "dark": "#413657" },
+  "outgoing": { "light": "#E1D5F8", "dark": "#51406F" },
+  "onOutgoing": { "light": "#392559", "dark": "#F5EEFF" },
+  "outgoingNote": { "light": "#594475", "dark": "#E2CFFB" },
+  "online": { "light": "#137544", "dark": "#A6E3A1" },
+  "onlineRing": { "light": "#11111B", "dark": "#11111B" },
+  "warning": { "light": "#834311", "dark": "#F9E2AF" },
+  "error": { "light": "#A80D37", "dark": "#FFB2C4" },
+  "avatarBlue": { "light": "#C8DCF9", "dark": "#334264" },
+  "avatarPeach": { "light": "#F6D3BF", "dark": "#593E3D" },
+  "avatarViolet": { "light": "#E1CFFB", "dark": "#503967" },
+  "avatarSky": { "light": "#BCE5EA", "dark": "#234956" }
+}

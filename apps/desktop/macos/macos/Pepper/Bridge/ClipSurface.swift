@@ -1,0 +1,613 @@
+import AppKit
+import AVFoundation
+import CoreImage
+import CryptoKit
+import UniformTypeIdentifiers
+import VideoToolbox
+
+// Serve only the attachment's own byte ranges. No file paths, remote manifests
+// or external media references are accepted by this player.
+final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
+    let bytes: Data
+    private let hdr: Data?
+    private static let hdrBoxID = UUID(uuidString: "7b49453e-797b-4704-8918-4562ac3e31f0")!.uuid
+    private static let limit = 4 * 1024 * 1024
+    private let url = URL(string: "pepper-clip://message/\(UUID().uuidString).mp4")!
+    private static let queue = DispatchQueue(label: "Pepper.clipBytes", qos: .userInitiated)
+
+    convenience init?(_ data: Data?) {
+        self.init(data, maximum: Self.limit)
+    }
+
+    private init?(_ data: Data?, maximum: Int, allowPair: Bool = true) {
+        guard let data, (12...maximum).contains(data.count),
+              data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) else { return nil }
+        // Keep both renditions as slices. Posters, copy and save only ever see
+        // the standalone AVC movie, including when opened outside the gallery.
+        if allowPair, let box = Self.hdrBox(data) {
+            bytes = data[..<box.start]
+            hdr = box.complete ? data[(box.start + 24)...] : nil
+        } else {
+            bytes = data
+            hdr = nil
+        }
+    }
+
+    // Only a final top-level Pepper uuid box is a rendition. Never scan
+    // compressed samples for a magic byte string or trust an offset alone.
+    private static func hdrBox(_ data: Data) -> (start: Int, complete: Bool)? {
+        var start = data.startIndex
+        for _ in 0..<128 {
+            let rest = data[start...]
+            guard rest.count >= 8 else { return nil }
+            var size = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            if size == 1 {
+                guard rest.count >= 16, rest.dropFirst(8).prefix(4).allSatisfy({ $0 == 0 }) else { return nil }
+                size = rest.dropFirst(12).prefix(4).reduce(0) { $0 << 8 | Int($1) }
+                guard size >= 16 else { return nil }
+            } else if rest.count >= 24, rest.dropFirst(4).prefix(4).elementsEqual("uuid".utf8),
+                      withUnsafeBytes(of: hdrBoxID, { rest.dropFirst(8).prefix(16).elementsEqual($0) }) {
+                guard start - data.startIndex >= 12 else { return nil }
+                return (start, size == rest.count && size >= 36)
+            }
+            guard size >= 8, size <= rest.count else { return nil }
+            start += size
+        }
+        return nil
+    }
+
+    func hdrSource(expectedSize: Int) -> ClipSource? {
+        guard let hdr, hdr.count == expectedSize else { return nil }
+        return ClipSource(hdr, maximum: 64 * 1024 * 1024, allowPair: false)
+    }
+
+    static func decode(_ uri: String) -> ClipSource? {
+        if uri.hasPrefix("pepper-video:") {
+            return ClipSource(PepperVideoBytes.take(uri), maximum: 64 * 1024 * 1024)
+        }
+        let prefix = "data:video/mp4;base64,"
+        guard uri.hasPrefix(prefix), uri.utf8.count <= prefix.utf8.count + ((limit + 2) / 3) * 4 else { return nil }
+        return ClipSource(Data(base64Encoded: String(uri.dropFirst(prefix.count))))
+    }
+
+    func asset() -> AVURLAsset {
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ])
+        asset.resourceLoader.setDelegate(self, queue: Self.queue)
+        return asset
+    }
+
+    func resourceLoader(_ loader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
+        guard request.request.url == url else { return false }
+        if let info = request.contentInformationRequest {
+            info.contentType = UTType.mpeg4Movie.identifier
+            info.contentLength = Int64(bytes.count)
+            info.isByteRangeAccessSupported = true
+        }
+        if let range = request.dataRequest {
+            let start = Int(range.currentOffset)
+            guard (0...bytes.count).contains(start) else { return false }
+            let count = range.requestsAllDataToEndOfResource ? bytes.count - start : min(range.requestedLength, bytes.count - start)
+            let offset = bytes.startIndex + start
+            range.respond(with: bytes[offset..<(offset + count)])
+        }
+        request.finishLoading()
+        return true
+    }
+
+}
+
+// Public, content-addressed News media never goes through the JS bridge as
+// base64. Keep the attachment player's byte-only AVAsset boundary intact.
+private final class NewsClips: NSObject, URLSessionTaskDelegate {
+    private static let limit = 4 * 1024 * 1024
+    private static let cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = limit * 2
+        cache.countLimit = 6
+        return cache
+    }()
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForResource = 30
+        return URLSession(configuration: config, delegate: NewsClips(), delegateQueue: nil)
+    }()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func load(_ uri: String) async throws -> ClipSource? {
+        let prefix = "pepper-news:https://updates.peppermessenger.com/news/"
+        guard uri.hasPrefix(prefix), uri.hasSuffix(".mp4") else { return nil }
+        let hash = uri.dropFirst(prefix.count).dropLast(4)
+        guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let url = URL(string: String(uri.dropFirst("pepper-news:".count))) else { return nil }
+        let key = String(hash) as NSString
+        if let data = cache.object(forKey: key) { return ClipSource(data as Data) }
+        let (stream, response) = try await session.bytes(from: url)
+        guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
+              response.expectedContentLength <= limit else { stream.task.cancel(); return nil }
+        var bytes = Data()
+        bytes.reserveCapacity(max(0, Int(response.expectedContentLength)))
+        for try await byte in stream {
+            guard bytes.count < limit, !Task.isCancelled else { stream.task.cancel(); return nil }
+            bytes.append(byte)
+        }
+        guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == hash,
+              let clip = ClipSource(bytes) else { return nil }
+        cache.setObject(bytes as NSData, forKey: key, cost: bytes.count)
+        return clip
+    }
+}
+
+extension AppDelegate {
+    func makeClipSurface() -> NSView { ClipSurface(frame: .zero, gravity: .resizeAspectFill) }
+    func clearClipPosters(_ account: String) {
+        if ClipPosters.current?.account == account { ClipPosters.current = nil }
+    }
+    func makeGifPreview() -> NSView { GifPreview() }
+    func makeGifHint() -> NSView { GifHint() }
+}
+
+// NSTextView draws the new character before React can remove the hint.
+// Hide it in the editor's own change notification, including paste and IME.
+private final class GifHint: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSText.didChangeNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateHint),
+            name: NSText.didChangeNotification, object: nil)
+        if let editor = window.firstResponder as? NSTextView { update(editor) }
+    }
+
+    @objc private func updateHint(_ note: Notification) {
+        if let editor = note.object as? NSTextView, editor === window?.firstResponder { update(editor) }
+    }
+
+    private func update(_ editor: NSTextView) {
+        isHidden = editor.string.lowercased() != "@gif "
+    }
+}
+
+// RN macOS flattens animated images during resizing. Let AppKit advance
+// the original GIF frames, and let the tile clip them at their natural ratio.
+private final class GifPreview: NSImageView {
+    private var request: Task<Void, Never>?
+    @objc var onQuickPick: (([String: Any]) -> Void)?
+    @objc var holdMs: Double = 0 { didSet { if holdMs == 0 { endPress() } } }
+    @objc var fadeMs: Double = 0
+    @objc var onPreviewReady: (([String: Any]) -> Void)?
+    @objc var onDecodeError: (([String: Any]) -> Void)?
+    @objc var uri: String? {
+        didSet {
+            guard uri != oldValue else { return }
+            endPress()
+            request?.cancel()
+            image = nil
+            guard let uri, let url = URL(string: uri), url.scheme == "https" else { return }
+            imageScaling = .scaleAxesIndependently
+            request = Task { [weak self] in
+                let result = try? await URLSession.shared.data(from: url)
+                guard !Task.isCancelled, let self else { return }
+                guard let (data, response) = result, response.mimeType == "image/gif",
+                      let preview = NSImage(data: data) else { onDecodeError?([:]); return }
+                image = preview
+                animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                onPreviewReady?([:])
+            }
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        holdMs > 0 && image != nil && super.hitTest(point) != nil ? self : nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        endPress()
+        if window != nil { _ = Self.mouseDownMonitor }
+    }
+
+    private static func tile(at event: NSEvent) -> GifPreview? {
+        guard let root = event.window?.contentView else { return nil }
+        let point = root.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        return root.hitTest(point) as? GifPreview
+    }
+
+    // Own the whole pointer sequence before RN's press recognizer sees it.
+    // Keyboard and accessibility activation still go through the Pressable.
+    private static let mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+        guard !event.modifierFlags.contains(.control), let source = tile(at: event) else { return event }
+        source.beginPress(event)
+        return nil
+    }
+
+    private var monitor: Any?
+    private var timer: Timer?
+    private var overlay: GifOverlay?
+
+    private func beginPress(_ down: NSEvent) {
+        guard let window else { return }
+        endPress()
+        let delay = holdMs / 1000
+        NotificationCenter.default.addObserver(self, selector: #selector(endPress),
+            name: NSWindow.didResignKeyNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(endPress),
+            name: NSWindow.willCloseNotification, object: window)
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let root = self.window?.contentView else { return }
+                let view = GifOverlay(frame: root.bounds)
+                view.autoresizingMask = [.width, .height]
+                view.wantsLayer = true
+                view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.67).cgColor
+                view.imageScaling = .scaleProportionallyUpOrDown
+                view.image = self.image
+                view.animates = self.animates
+                view.alphaValue = 0
+                root.addSubview(view)
+                self.overlay = view
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = self.animates ? self.fadeMs / 1000 : 0
+                    view.animator().alphaValue = 1
+                }
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp,
+            .leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .scrollWheel && event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0 { return event }
+            guard event.window === self.window, event.type == .leftMouseUp || event.type == .leftMouseDragged else {
+                self.endPress()
+                return event
+            }
+            let target = Self.tile(at: event)
+            let a = down.locationInWindow, b = event.locationInWindow
+            let moved = hypot(a.x - b.x, a.y - b.y) > 10
+            if event.type == .leftMouseUp {
+                let pick = self.overlay == nil && !moved && target === self && event.timestamp - down.timestamp < delay
+                self.endPress()
+                if pick { self.onQuickPick?([:]) }
+            } else if let overlay = self.overlay {
+                if let target, target.image !== overlay.image { overlay.image = target.image }
+            } else if moved {
+                self.endPress()
+            }
+            return nil
+        }
+    }
+
+    @objc private func endPress() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        timer?.invalidate()
+        timer = nil
+        overlay?.removeFromSuperview()
+        overlay = nil
+    }
+
+    deinit { request?.cancel() }
+}
+
+private final class GifOverlay: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+// Only the current account owns a poster cache. Surfaces and in-flight
+// snapshots hold it weakly so logout also discards any late results.
+@MainActor private final class ClipPosters {
+    static var current: ClipPosters?
+    let account: String
+    let frames = NSCache<NSString, CGImage>()
+
+    init(account: String) {
+        self.account = account
+        frames.countLimit = 48
+        frames.totalCostLimit = 2 * 1024 * 1024
+    }
+
+    // These tiny, one-off blurs don't need a GPU pipeline or texture cache.
+    private nonisolated static let context = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
+
+    nonisolated static func firstFrame(_ asset: AVAsset) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 112, height: 112)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
+        guard !Task.isCancelled, let frame = try? await generator.image(at: .zero).image,
+              !Task.isCancelled else { return nil }
+        let image = CIImage(cgImage: frame)
+        return context.createCGImage(image.clampedToExtent().applyingGaussianBlur(sigma: 1), from: image.extent)
+    }
+}
+
+final class ClipSurface: NSView, LightboxSurface {
+    private let video: AVPlayerLayer
+    private let poster = CALayer()
+    private var spinner: NSProgressIndicator?
+    private weak var posters: ClipPosters?
+    private var snapshot: Task<Void, Never>?
+    private var ready: NSKeyValueObservation?
+    private var source: ClipSource?
+    private var hdrSource: ClipSource?
+    private var decoding: Task<Void, Never>?
+    private var status: NSKeyValueObservation?
+    private var looper: AVPlayerLooper?
+    private var loopStatus: NSKeyValueObservation?
+    @objc var gallery: String?
+    @objc var photoKey: String? { didSet { if oldValue != photoKey { bindPoster() } } }
+    @objc var posterAccount: String? { didSet { if oldValue != posterAccount { bindPoster() } } }
+    @objc var loading = false { didSet { updatePlaceholder() } }
+    @objc var deferred = false
+    @objc var hdrSize = 0
+    @objc var onDecodeError: (([String: Any]) -> Void)?
+    var onClipEnd: (() -> Void)?
+    @objc var onPlaybackEnd: (([String: Any]) -> Void)?
+    @objc var muted = false { didSet { syncPlayback() } }
+    @objc var playing = false { didSet { syncPlayback() } }
+    @objc var loop = false { didSet { syncPlayback() } }
+    @objc var uri: String? {
+        didSet {
+            guard uri != oldValue else { return }
+            reset()
+            guard let uri else { return }
+            decoding = Task.detached(priority: .userInitiated) { [weak self] in
+                if uri.hasPrefix("pepper-news:") {
+                    let clip = try? await NewsClips.load(uri)
+                    await self?.installNews(clip)
+                } else if uri.hasPrefix("pepper-draft:") {
+                    let asset = await MacDraftMedia.shared.videoAsset(uri)
+                    await self?.installAsset(asset)
+                } else {
+                    let source = ClipSource.decode(uri)
+                    await self?.install(source)
+                }
+            }
+        }
+    }
+
+    init(frame: NSRect, gravity: AVLayerVideoGravity) {
+        // Both layer creation and initial gravity must share a non-animated
+        // transaction. Otherwise AVFoundation scales the first visible frame.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video = AVPlayerLayer()
+        video.videoGravity = gravity
+        CATransaction.commit()
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func makeBackingLayer() -> CALayer { video }
+
+    deinit {
+        decoding?.cancel()
+        snapshot?.cancel()
+    }
+
+    private func bindPoster() {
+        guard let posterAccount, let photoKey else {
+            posters = nil
+            poster.removeFromSuperlayer()
+            poster.contents = nil
+            return
+        }
+        if ClipPosters.current?.account != posterAccount {
+            ClipPosters.current = ClipPosters(account: posterAccount)
+        }
+        posters = ClipPosters.current
+        wantsLayer = true
+        poster.contentsGravity = .resizeAspectFill
+        poster.masksToBounds = true
+        poster.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        poster.frame = video.bounds
+        video.addSublayer(poster)
+        poster.contents = posters?.frames.object(forKey: photoKey as NSString)
+        updatePlaceholder()
+    }
+
+    private func updatePlaceholder() {
+        // Keep the poster over the player until it has pixels to present.
+        let displaying = video.player != nil && video.isReadyForDisplay
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        poster.isHidden = displaying
+        CATransaction.commit()
+        if !loading || displaying || poster.contents != nil {
+            spinner?.stopAnimation(nil)
+            spinner?.removeFromSuperview()
+            spinner = nil
+        } else if spinner == nil {
+            let indicator = NSProgressIndicator(frame: NSRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20))
+            indicator.style = .spinning
+            indicator.appearance = NSAppearance(named: .darkAqua)
+            indicator.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+            addSubview(indicator)
+            indicator.startAnimation(nil)
+            spinner = indicator
+        }
+    }
+
+    private func preparePoster(_ item: AVPlayerItem) {
+        guard let posters, let photoKey else { return }
+        ready = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak item] _, _ in
+            DispatchQueue.main.async {
+                if let item, self?.video.player?.currentItem === item { self?.updatePlaceholder() }
+            }
+        }
+        guard poster.contents == nil else { return }
+        snapshot = Task(priority: .utility) { [weak self, weak posters] in
+            guard let frame = await ClipPosters.firstFrame(item.asset), !Task.isCancelled,
+                  let posters, let self, self.posters === posters, self.photoKey == photoKey else { return }
+            posters.frames.setObject(frame, forKey: photoKey as NSString, cost: frame.bytesPerRow * frame.height)
+            poster.contents = frame
+            updatePlaceholder()
+        }
+    }
+
+    func open() -> Bool {
+        guard let gallery, let photoKey, let app = window?.delegate as? AppDelegate else { return false }
+        if deferred { return app.showPhoto(nil, gallery: gallery, key: photoKey) }
+        guard let source else { return false }
+        let size = video.player?.currentItem?.presentationSize ?? .zero
+        return app.showPhoto(.clip(source, size.width > 0 && size.height > 0 ? size : bounds.size, loop: loop, hdrSize: hdrSize),
+                             gallery: gallery, key: photoKey)
+    }
+
+    // A second, SDR monitor can host the window even if AVPlayer reports
+    // global HDR eligibility.
+    var canPlayHDR: Bool {
+        (window?.screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1 &&
+            AVPlayer.eligibleForHDRPlayback && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    }
+
+    func showClip(_ source: ClipSource, loop: Bool, hdrSize: Int = 0) {
+        self.loop = loop
+        playing = true
+        hdrSource = loop ? nil : source.hdrSource(expectedSize: hdrSize)
+        install(source)
+    }
+
+    private func install(_ clip: ClipSource?) {
+        guard !Task.isCancelled else { return }
+        guard let clip else { onDecodeError?([:]); return }
+        source = clip
+        installAsset((hdrSource ?? clip).asset())
+    }
+
+    func installNews(_ clip: ClipSource?) async {
+        guard !Task.isCancelled else { return }
+        guard let clip else { onDecodeError?([:]); return }
+        let asset = clip.asset()
+        // AVPlayerLooper otherwise loads the duration synchronously on the main thread.
+        let duration = try? await asset.load(.duration)
+        guard !Task.isCancelled else { return }
+        guard let duration, duration.isNumeric, duration > .zero else {
+            onDecodeError?([:])
+            return
+        }
+        source = clip
+        guard loop else { installAsset(asset); return }
+
+        // Queue the next pass before the current one ends. News is always
+        // silent, and the normal player still owns single-pass Reduce Motion.
+        wantsLayer = true
+        let queue = AVQueuePlayer()
+        queue.isMuted = true
+        let looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(asset: asset))
+        self.looper = looper
+        loopStatus = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
+            guard looper.status == .failed else { return }
+            DispatchQueue.main.async {
+                guard let self, self.looper === looper else { return }
+                self.clearPlayer()
+                self.onDecodeError?([:])
+            }
+        }
+        video.player = queue
+        syncPlayback()
+    }
+
+    private func installAsset(_ asset: AVURLAsset?, resumeAt time: CMTime = .zero) {
+        guard !Task.isCancelled else { return }
+        guard let asset else { onDecodeError?([:]); return }
+        wantsLayer = true
+        let item = AVPlayerItem(asset: asset)
+        status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async {
+                self?.failed(item)
+            }
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(failedToPlay(_:)),
+            name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+        NotificationCenter.default.addObserver(self, selector: #selector(ended),
+            name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        video.player = AVPlayer(playerItem: item)
+        if time.isNumeric && time > .zero { video.player?.seek(to: time) }
+        syncPlayback()
+        preparePoster(item)
+    }
+
+    @objc nonisolated private func failedToPlay(_ note: Notification) {
+        guard let item = note.object as? AVPlayerItem else { return }
+        DispatchQueue.main.async { [weak self] in self?.failed(item) }
+    }
+
+    // A Main10 decoder can fail after the item becomes ready. Fall back
+    // once, ignoring late callbacks from a removed or replaced player.
+    private func failed(_ item: AVPlayerItem) {
+        guard video.player?.currentItem === item else { return }
+        let time = item.currentTime()
+        clearPlayer()
+        guard let source, hdrSource != nil else { onDecodeError?([:]); return }
+        hdrSource = nil
+        installAsset(source.asset(), resumeAt: time)
+    }
+
+    @objc private func ended() {
+        video.player?.seek(to: .zero)
+        if loop { syncPlayback() }
+        else {
+            playing = false
+            onClipEnd?()
+            onPlaybackEnd?([:])
+        }
+    }
+
+    private func reset() {
+        decoding?.cancel()
+        clearPlayer()
+        source = nil
+        hdrSource = nil
+        updatePlaceholder()
+    }
+
+    private func clearPlayer() {
+        snapshot?.cancel()
+        ready = nil
+        status = nil
+        loopStatus = nil
+        looper?.disableLooping()
+        looper = nil
+        NotificationCenter.default.removeObserver(self, name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil)
+        video.player?.pause()
+        video.player = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(syncPlayback),
+                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        syncPlayback()
+    }
+
+    @objc private func syncPlayback() {
+        guard let player = video.player else { return }
+        player.isMuted = loop || muted
+        if playing && window?.occlusionState.contains(.visible) == true { player.play() }
+        else { player.pause() }
+    }
+}

@@ -1,0 +1,28 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.friendlyventures.pepper'
+version = '1.0.0'
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+}
+
+android {
+  namespace "com.friendlyventures.pepper.iroh"
+  defaultConfig { consumerProguardFiles 'consumer-rules.pro' }
+}
+
+// Link the same Rust archive as iOS. Never silently ship an APK without its ABI.
+def output = layout.buildDirectory.dir("generated/jniLibs")
+android.sourceSets.main.jniLibs.srcDir(output.get().asFile)
+def nativeIroh = tasks.register('buildIroh', Exec) {
+  inputs.files(fileTree('../rust') { include 'Cargo.*', 'src/**' }, '../ios/PepperIroh.h', 'bridge.c', 'build.sh')
+  inputs.files(fileTree('../../../../../packages/relay-routing') { include 'Cargo.toml', 'src/**' })
+  outputs.file(output.map { it.file('arm64-v8a/libpepper_iroh.so') })
+  environment 'NDK', new File(android.sdkDirectory, "ndk/" + android.ndkVersion)
+  commandLine 'sh', 'build.sh', output.get().asFile
+}
+tasks.named('preBuild').configure { dependsOn nativeIroh }

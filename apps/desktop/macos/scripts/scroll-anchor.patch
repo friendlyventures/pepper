@@ -1,0 +1,41 @@
+--- React/Fabric/Mounting/ComponentViews/ScrollView/RCTScrollViewComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/ScrollView/RCTScrollViewComponentView.mm
+@@ -127,2 +127,3 @@
+   CGRect _prevFirstVisibleFrame;
++  CGPoint _prevFirstVisibleOffset;
+   __weak RCTPlatformView *_firstVisibleView; // [macOS]
+@@ -1215,4 +1216,7 @@
+ - (void)_prepareForMaintainVisibleScrollPosition
+ {
++  // Preparation reads the previous props. Adjustment reads the new ones.
++  // Never carry a measurement across a mount that skips preparation.
++  _firstVisibleView = nil;
+   const auto &props = static_cast<const ScrollViewProps &>(*_props);
+   if (!props.maintainVisibleContentPosition || _avoidAdjustmentForMaintainVisibleContentPosition) {
+@@ -1234,2 +1238,5 @@
+       _prevFirstVisibleFrame = subview.frame;
++      // AppKit may clamp the clip view when the document shrinks. Apply
++      // the row displacement to the original offset, before that clamp.
++      _prevFirstVisibleOffset = _scrollView.contentOffset;
+       _firstVisibleView = subview;
+@@ -1249,6 +1256,5 @@
+-  if (ReactNativeFeatureFlags::enableViewCulling()) {
+-    // Abort if the first visible view has changed (different tag)
+-    if (_firstVisibleView && _firstVisibleView.tag != _firstVisibleViewTag) {
+-      return;
+-    }
++  // An unmounted or recycled row no longer describes the same position.
++  if (!_firstVisibleView || _firstVisibleView.superview != _contentView ||
++      _firstVisibleView.tag != _firstVisibleViewTag) {
++    return;
+   }
+@@ -1263,3 +1269,3 @@
+       [self _forceDispatchNextScrollEvent];
+-      _scrollView.contentOffset = CGPointMake(_scrollView.contentOffset.x + deltaX, _scrollView.contentOffset.y);
++      _scrollView.contentOffset = CGPointMake(_prevFirstVisibleOffset.x + deltaX, _scrollView.contentOffset.y);
+       if (autoscrollThreshold) {
+@@ -1277,3 +1283,3 @@
+       [self _forceDispatchNextScrollEvent];
+-      _scrollView.contentOffset = CGPointMake(_scrollView.contentOffset.x, _scrollView.contentOffset.y + deltaY);
++      _scrollView.contentOffset = CGPointMake(_scrollView.contentOffset.x, _prevFirstVisibleOffset.y + deltaY);
+       if (autoscrollThreshold) {

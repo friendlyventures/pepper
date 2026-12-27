@@ -1,0 +1,420 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { appURL } = require('../electron/shell.cjs');
+const { install } = require('../electron/notifications.cjs');
+
+function session() {
+  const handlers = {};
+  const toasts = [];
+  let activate;
+  const page = Object.assign(new EventEmitter(), {
+    mainFrame: { url: appURL },
+    send(name, peer) { page.emit(name, peer); },
+  });
+  const win = Object.assign(new EventEmitter(), {
+    webContents: page,
+    isVisible: () => win.visible, isFocused: () => win.focused,
+    isDestroyed: () => false, isMinimized: () => false,
+    show() { win.visible = true; }, focus() { win.focused = true; },
+    hide() { win.visible = false; },
+    setOverlayIcon(icon, label) { win.badge = icon ? label : null; },
+  });
+  install(win, {}, {
+    app: new EventEmitter(),
+    ipcMain: { handle(name, action) { handlers[name] = action; } },
+    nativeImage: { createFromBitmap: bytes => bytes },
+    Menu: { buildFromTemplate() {} },
+    Tray: class extends EventEmitter { setImage() {} setToolTip() {} setContextMenu() {} },
+    Notification: class extends EventEmitter {
+      static isSupported() { return true; }
+      static handleActivation(handler) { activate = handler; }
+      constructor(options) { super(); this.options = options; this.id = options.id; }
+      show() { toasts.push(this); }
+      close() { this.closed = true; }
+    },
+  });
+  const event = { sender: page, senderFrame: page.mainFrame };
+  return {
+    win, toasts, activate,
+    sync: (counts, preference, replaced, reactions) => handlers['notifications:sync'](event, counts && {
+      counts, preference, replaced, reactions, badge: new Uint8Array(32 * 32 * 4),
+    }),
+    result: (id, queued) => handlers['notifications:reply-result'](event, { id, queued }),
+    arrive: (peer, replySession, reaction) => handlers['notifications:show'](event, {
+      peer, ...(reaction === undefined ? { count: 1 } : { reaction }), replySession,
+      preview: { title: 'Sender', body: 'Private', icon: new Uint8Array(96 * 96 * 4) },
+    }),
+  };
+}
+
+const a = 'a'.repeat(64), b = 'b'.repeat(64);
+const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
+
+test('toast photos use only a received still, stop when superseded and never hold up a slow alert', async t => {
+  const { notificationPhoto } = await import('../src/notifications.ts');
+  const still = { status: 'received', image: { width: 800, height: 1200 } };
+  const uri = 'data:image/jpeg;base64,/9j/2Q==';
+  const previous = global.Image;
+  t.after(() => { if (previous) global.Image = previous; else delete global.Image; });
+  let decoded = 0;
+  global.Image = class {
+    naturalWidth = 800;
+    naturalHeight = 1200;
+    async decode() { decoded++; }
+  };
+  const active = () => true;
+  let reads = 0;
+  const read = async () => { reads++; return uri; };
+  for (const image of [{ kind: 'video' }, { kind: 'gif' }, { motionSize: 32 }, { size: 400000 }, { height: 1800 }]) {
+    assert.equal(await notificationPhoto({ ...still, image: { ...still.image, ...image } }, read, active), undefined);
+  }
+  assert.equal(await notificationPhoto({ ...still, notificationPreview: true }, read, active), undefined);
+  assert.equal(await notificationPhoto(still, read, () => false), undefined);
+  assert.equal(reads, 0);
+  assert.equal(await notificationPhoto(still, async () => 'https://example.com/photo.jpg', active), undefined);
+  let live = true;
+  const replaced = notificationPhoto(still, read, () => live);
+  live = false;
+  assert.equal(await replaced, undefined);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let finish;
+  const waiting = notificationPhoto(still, () => new Promise(resolve => { finish = resolve; }), active);
+  t.mock.timers.tick(1000);
+  assert.equal(await waiting, undefined);
+  finish(uri);
+  await Promise.resolve();
+  assert.equal(decoded, 0);
+  assert.equal((await notificationPhoto(still, read, active)).src, uri);
+  assert.equal(decoded, 1);
+});
+
+test('Windows alerts require an explicit choice for this account, including after restart', async () => {
+  const { notificationChoice, notificationPolicy, restoreNotificationChoice } = await import('../src/notificationChoice.ts');
+  const key = 'pepper.windows.notifications';
+  const values = new Map();
+  const store = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  function restart(restored, account = a) {
+    restoreNotificationChoice(restored, store);
+    const choice = notificationChoice(account, store);
+    const { mode, offer } = notificationPolicy(choice.read());
+    const { sync, arrive, toasts } = session();
+    sync({ [b]: 1 }, mode);
+    arrive(b, pairing);
+    return { offer, alerts: toasts.map(t => t.options.body) };
+  }
+  const undecided = { offer: true, alerts: [] };
+  assert.deepEqual(restart(), undecided);
+  assert.deepEqual(restart(a), undecided);
+  for (const [answer, alerts] of [['later', []], ['preview', ['Private']], ['generic', ['New message']], ['off', []]]) {
+    notificationChoice(a, store).save(answer);
+    assert.deepEqual(restart(a), { offer: false, alerts });
+    assert.deepEqual(restart(b, b), undecided);
+    if (answer === 'later') continue;
+    values.clear();
+    values.set(key, answer);
+    assert.deepEqual(restart(a), { offer: false, alerts });
+    assert.deepEqual(restart(b, b), undecided);
+  }
+  values.clear();
+  values.set(key, 'preview');
+  assert.deepEqual(restart(), undecided);
+  assert.deepEqual(restart(a), undecided);
+  notificationChoice(a, store).save('preview');
+  store.setItem = () => { throw new Error('Storage full'); };
+  notificationChoice(a, store).save('generic');
+  assert.deepEqual(restart(a), undecided);
+});
+
+test('location toasts keep the sender and hide the fix', async () => {
+  const { notificationContent } = await import('../../shared/incoming.ts');
+  const sender = { id: a, name: 'Alice' };
+  const body = '📍 Location\ngeo:51.500000,-0.125000;u=12\nTime: 1798143800000';
+  const book = { contacts: [sender], messages: [{ sender: a, status: 'received', body }] };
+  assert.deepEqual(notificationContent(book, a), { sender, title: 'Alice', body: 'Location' });
+});
+
+test('reaction sync skips startup history, self, duplicates and older entries exposed by removal', async () => {
+  const { reconcileReactions } = await import('../src/notifications.ts');
+  const group = 'group:' + b + ':' + crypto.randomUUID();
+  const first = { entry: 10, peer: a, sender: a, emoji: '❤️' };
+  const initial = reconcileReactions(null, [first], b);
+  assert.deepEqual(initial.arrivals, []);
+  const changed = { ...first, entry: 11, emoji: '👋' };
+  const other = { ...first, entry: 12, peer: group };
+  const latest = { ...changed, entry: 13 };
+  const active = [changed, other, latest, { ...other, entry: 14, sender: b }];
+  const next = reconcileReactions(initial, active, b);
+  assert.deepEqual(next.reactions, { [a]: 13, [group]: 12 });
+  assert.deepEqual(next.arrivals, [latest, other]);
+  const reconnect = reconcileReactions(next, undefined, b);
+  assert.deepEqual(reconnect.reactions, next.reactions);
+  assert.deepEqual(reconcileReactions(reconnect, active, b).arrivals, []);
+  assert.deepEqual(reconcileReactions(next, [first, other], b).arrivals, []);
+  assert.deepEqual(reconcileReactions(reconcileReactions(null, [], b), [first], b).arrivals, [first]);
+});
+
+test('reaction toasts clear independently, protect previews and never contribute to unread counts', () => {
+  const { win, sync, arrive, toasts } = session();
+  const counts = { [a]: 1 };
+  sync(counts, 'preview', [], { [a]: 10 });
+  arrive(a);
+  arrive(a, pairing, 10);
+  for (const toast of toasts) toast.emit('show');
+  assert.equal(toasts.length, 2);
+  assert.match(win.badge, /1 unread/);
+  sync(counts, 'preview', [], { [a]: 11 });
+  assert.equal(toasts[1].closed, true);
+  assert.ok(!toasts[0].closed);
+  arrive(a, pairing, 10); // A stale portrait finished after the emoji changed.
+  assert.equal(toasts.length, 2);
+  arrive(a, pairing, 11);
+  toasts[2].emit('show');
+  sync({}, 'preview', [], { [a]: 11 });
+  assert.equal(toasts[0].closed, true);
+  assert.ok(!toasts[2].closed);
+  assert.equal(win.badge, null);
+  sync({}, 'preview', [], {});
+  assert.equal(toasts[2].closed, true);
+  sync({}, 'off', [], { [a]: 12 });
+  arrive(a, pairing, 12);
+  assert.equal(toasts.length, 3);
+  sync({}, 'generic', [], { [a]: 13 });
+  arrive(a, pairing, 13);
+  assert.equal(toasts[3].options.body, 'New message');
+  assert.ok(!toasts[3].options.icon && !toasts[3].options.hasReply);
+  let opened;
+  win.webContents.once('notifications:open', peer => { opened = peer; });
+  toasts[3].emit('click');
+  assert.equal(opened, a);
+  sync({}, 'preview', [], { [b]: 14 });
+  arrive(b, pairing, 14);
+  assert.equal(toasts.length, 4);
+});
+
+test('tray replies target the originating direct or group chat once without opening the window', () => {
+  const { win, sync, arrive, toasts, result, activate } = session();
+  const group = 'group:' + a + ':7d777db2-a2c8-4db9-815e-12345a180bce';
+  const responses = [];
+  win.webContents.on('notifications:reply', response => responses.push(response));
+  sync({ [a]: 1, [group]: 1 }, 'preview');
+  for (const peer of [group, a]) {
+    arrive(peer, pairing);
+    const toast = toasts.at(-1);
+    assert.ok(toast.options.hasReply);
+    toast.emit('show');
+    toast.emit('close', { reason: 'timedOut' });
+    activate({ type: 'reply', arguments: 'type=reply&tag=' + toast.id, reply: 'Hi 👋' });
+    toast.emit('reply', { reply: 'Hi 👋' });
+    toast.emit('reply', { reply: 'duplicate' });
+    toast.emit('click');
+    assert.equal(toast.closed, true);
+    assert.deepEqual(responses.at(-1), { id: toast.options.id, session: pairing, peer, text: 'Hi 👋' });
+    result(toast.options.id, true);
+  }
+  assert.equal(responses.length, 2);
+  assert.equal(toasts.length, 2);
+  assert.ok(!win.visible);
+  assert.match(win.badge, /2 unread/);
+});
+
+test('orphaned Windows activation warns after restart without routing by untrusted arguments', () => {
+  const { win, toasts, activate } = session();
+  win.webContents.on('notifications:reply', () => assert.fail('No live notification'));
+  activate({ type: 'reply', arguments: 'type=reply&tag=orphan&peer=' + a, reply: 'Do not send' });
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].options.body, /check the chat/i);
+  assert.ok(!win.visible);
+});
+
+test('stale and generic alerts cannot send replies. A failed save shows a private warning', () => {
+  const { win, sync, arrive, toasts, result } = session();
+  const responses = [];
+  win.webContents.on('notifications:reply', response => responses.push(response));
+  const unread = { [a]: 1 };
+  sync(unread, 'preview');
+  arrive(a, pairing);
+  sync(unread, 'generic');
+  arrive(a, pairing);
+  assert.ok(!toasts[1].options.hasReply);
+  sync(null);
+  sync(unread, 'preview');
+  arrive(a, pairing);
+  for (const toast of toasts) toast.emit('reply', { reply: 'Private response' });
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].id, toasts[2].options.id);
+  result(responses[0].id, false);
+  assert.equal(toasts.length, 4);
+  assert.match(toasts[3].options.body, /check the chat/i);
+  assert.doesNotMatch(toasts[3].options.body, /Private response/);
+  assert.ok(!toasts[3].options.hasReply);
+});
+
+test('closing a dialog resumes reads and quick scrolling records only exposed bubbles', async t => {
+  const { trackReads } = await import('../src/trackReads.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let covered = true, offset = 0;
+  const doc = Object.assign(new EventTarget(), { hasFocus: () => true, querySelector: () => covered });
+  const rows = Array.from({ length: 50 }, (_, i) => ({
+    dataset: { incoming: String(i) },
+    getBoundingClientRect() {
+      const top = 30 + i * 40 - offset;
+      return { top, height: 40, bottom: top + 40 };
+    },
+  }));
+  const list = Object.assign(new EventTarget(), {
+    ownerDocument: doc, querySelectorAll: () => rows, getBoundingClientRect: () => ({ top: 0 }),
+  });
+  const seen = [];
+  const tracker = trackReads(list, { getBoundingClientRect: () => ({ top: 120 }) }, ids => seen.push(...ids));
+  t.mock.timers.tick(500);
+  assert.deepEqual(seen, []);
+  covered = false;
+  doc.dispatchEvent(new Event('close'));
+  t.mock.timers.tick(500);
+  assert.deepEqual(seen, ['1']);
+  for (const row of [15, 30, 48]) {
+    offset = row * 40;
+    list.dispatchEvent(new Event('scroll'));
+  }
+  tracker.dispose();
+  assert.deepEqual(seen, ['1', '16', '31', '49']);
+});
+
+test('a new report alert replaces the toast even with unchanged counts and a later human reply', async () => {
+  const { reconcile, notificationContent } = await import('../../shared/incoming.ts');
+  const group = 'group:' + b + ':' + crypto.randomUUID();
+  const report = { sender: a, recipient: group, id: 'one', status: 'received', body: 'Sale', alertEntry: 6, createdAt: 1 };
+  const messages = [{ ...report, sender: b, id: 'two', body: 'Reply', createdAt: 2, alertEntry: undefined }];
+  const counts = { [group]: 1 };
+  const before = { ...reconcile(null, counts, messages), counts, unreadRevision: 5 };
+  const next = reconcile(before, counts, messages, [report]);
+  assert.deepEqual(next.arrivals, [group]);
+  assert.deepEqual(next.replaced, [group]);
+  const book = { contacts: [{ id: group, name: 'Sales', group: { members: [{ id: a, name: 'FV Bot' }] } }], messages };
+  const content = notificationContent(book, group, undefined, undefined, next.reports.get(group));
+  assert.equal(content.title, 'FV Bot in Sales');
+  assert.equal(content.body, 'Sale');
+  assert.deepEqual(reconcile({ ...before, unreadRevision: 6 }, counts, messages, [report]).arrivals, []);
+  assert.deepEqual(reconcile(null, counts, messages, [report]).arrivals, []);
+});
+
+test('a group and a direct chat with the same sender have independent alerts', async () => {
+  const { reconcile } = await import('../src/notifications.ts');
+  const { win, sync, arrive, toasts } = session();
+  const group = 'group:' + b + ':' + crypto.randomUUID();
+  const messages = [{ sender: a, id: 'one', recipient: b, status: 'received' }];
+  const counts = { [a]: 1 };
+  const before = { ...reconcile(null, counts, messages), counts };
+  messages.push({ sender: a, id: 'two', recipient: group, status: 'received' });
+  const both = { ...counts, [group]: 1 };
+  const { arrivals, replaced } = reconcile(before, both, messages);
+  assert.deepEqual(arrivals, [group]);
+  sync(both, 'preview', replaced);
+  arrive(a);
+  arrive(group);
+  for (const toast of toasts) toast.emit('show');
+  sync({ [group]: 1 }, 'preview');
+  assert.equal(toasts[0].closed, true);
+  assert.ok(!toasts[1].closed);
+  let opened;
+  win.webContents.once('notifications:open', peer => { opened = peer; });
+  toasts[1].emit('click');
+  assert.equal(opened, group);
+});
+
+test('an arrival replaces the old alert even when reads offset or exceed it', async () => {
+  const { reconcile } = await import('../src/notifications.ts');
+  const { sync, arrive, toasts } = session();
+  const messages = [{ sender: a, id: 'first', status: 'received', createdAt: 1 }];
+  const counts = { [a]: 1 };
+  const initial = reconcile(null, counts, messages);
+  assert.deepEqual(initial.arrivals, []);
+  sync(counts, 'preview');
+  arrive(a);
+  toasts[0].emit('show');
+  const before = { ...initial, counts };
+  // Inbox summaries retain the latest incoming row even when a newer
+  // outgoing message occupies the sidebar and the transcript is paged away.
+  messages.splice(0, 1, { sender: a, id: 'next', status: 'received', createdAt: 2 },
+    { sender: b, recipient: a, id: 'reply', status: 'sent' });
+  const next = reconcile(before, counts, messages);
+  assert.deepEqual(next.arrivals, [a]);
+  assert.deepEqual(reconcile({ ...before, counts: { [a]: 3 } }, counts, messages).arrivals, [a]);
+  sync(counts, 'preview', next.replaced);
+  arrive(a);
+  assert.ok(toasts[0].closed);
+  assert.equal(toasts.length, 2);
+  assert.deepEqual(reconcile({ ...next, counts }, counts, messages).arrivals, []);
+});
+
+test('deleting the latest message retires its toast without renotifying for older history', async () => {
+  const { reconcile } = await import('../src/notifications.ts');
+  const { sync, arrive, toasts } = session();
+  const counts = { [a]: 1 };
+  const older = { sender: a, id: 'older', status: 'received', createdAt: 1 };
+  const newest = { ...older, id: 'newest', createdAt: 2 };
+  const before = { ...reconcile(null, counts, [older, newest]), counts };
+  sync(counts, 'preview');
+  arrive(a);
+  toasts[0].emit('show');
+  const next = reconcile(before, counts, [older]);
+  assert.deepEqual(next.arrivals, []);
+  sync(counts, 'preview', next.replaced);
+  assert.equal(toasts[0].closed, true);
+});
+
+test('remote reads clear expired banners by chat and logout removes remaining alerts and badge', () => {
+  const { win, toasts, sync, arrive } = session();
+  sync({ [a]: 1, [b]: 1 }, 'preview');
+  arrive(a);
+  arrive(b);
+  toasts[0].emit('show');
+  assert.equal(toasts[0].options.body, 'Private');
+  toasts[0].emit('close', { reason: 'timedOut' });
+  sync({ [b]: 1 }, 'preview');
+  assert.equal(toasts[0].closed, true);
+  assert.ok(!toasts[1].closed);
+  assert.match(win.badge, /1 unread/);
+  sync(null);
+  assert.ok(!toasts[1].closed);
+  toasts[1].emit('show');
+  assert.equal(toasts[1].closed, true);
+  assert.equal(win.badge, null);
+  arrive(b);
+  assert.equal(toasts.length, 2);
+});
+
+test('background alerts honor privacy even if a preview finishes after preferences change', () => {
+  const { win, toasts, sync, arrive } = session();
+  win.show();
+  win.focus();
+  const counts = { [a]: 1, [b]: 1 };
+  sync(counts, 'preview');
+  arrive(a);
+  assert.equal(toasts.length, 0);
+  win.emit('close', { preventDefault() {} });
+  assert.equal(win.visible, false);
+  sync(counts, 'generic');
+  arrive(a);
+  toasts[0].emit('show');
+  assert.equal(toasts[0].options.title, 'Pepper');
+  assert.equal(toasts[0].options.body, 'New message');
+  assert.ok(!toasts[0].options.icon);
+  sync(counts, 'off');
+  arrive(b);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].closed, true);
+  assert.match(win.badge, /2 unread/);
+  sync(counts, 'preview');
+  arrive(b);
+  let opened;
+  win.webContents.once('notifications:open', peer => { opened = peer; });
+  toasts[1].emit('click');
+  assert.equal(opened, b);
+  assert.equal(win.visible, true);
+});

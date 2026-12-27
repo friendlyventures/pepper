@@ -1,0 +1,160 @@
+import React, { useContext, useMemo } from 'react';
+import { Clipboard, Image, Linking, Platform, Pressable as NativePressable, Text, View, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
+import { showAlert } from '../showAlert';
+
+import type { Message } from '../model';
+import { isLink, type MessagePart, type WebLink } from './messageLinks';
+import { CodeCopy, CopyCode } from './CodeCopy';
+import { messageContent } from './preview';
+import { linkCard } from './linkCard';
+import { runStyle } from './runStyle';
+
+type OpenMention = (id: string) => void;
+
+type Colors = Record<'primary' | 'primaryHover' | 'panel' | 'muted' | 'text' | 'background', string>;
+
+function write(text: string) {
+  Clipboard.setString(text);
+}
+
+export function CodeClipboard({ colors, bottom, left = 0, right = 0, children }: {
+  colors: Colors; bottom: number; left?: number; right?: number; children: React.ReactNode;
+}) {
+  return <CodeCopy write={write} systemConfirmation={Platform.OS === 'android' && Platform.Version >= 33} notice={message => (
+    <View pointerEvents="none" style={{ position: 'absolute', bottom, left, right, zIndex: 10, alignItems: 'center' }}>
+      <View style={{ backgroundColor: colors.text, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 8 }}>
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite"
+          style={{ color: colors.background, fontSize: 13, fontWeight: '500' }}>{message}</Text>
+      </View>
+    </View>
+  )}>{children}</CodeCopy>;
+}
+
+function activate(part: MessagePart, copy: (text: string) => void, onMention?: OpenMention) {
+  if (typeof part === 'string') return;
+  if (part.mentionId) onMention?.(part.mentionId);
+  else if (part.code) copy(part.text);
+  else if (isLink(part)) openLink(part);
+}
+
+// AppKit reports a UTF-16 index into the rendered paragraph. JS string
+// lengths use the same units, even after emoji or stripped formatting.
+export function activateRun(parts: MessagePart[], offset: number, copy: (text: string) => void, onMention?: OpenMention) {
+  if (!Number.isInteger(offset) || offset < 0) return;
+  for (const part of parts) {
+    const length = typeof part === 'string' ? part.length : part.text.length;
+    if (offset < length) return activate(part, copy, onMention);
+    offset -= length;
+  }
+}
+
+export const messageMatch = { color: '#271D0B', backgroundColor: '#FFD86A' };
+
+// Keep the same native attributed text layout in the transcript, the
+// measured send destination and the moving copy. Only live runs handle taps.
+export function messageRuns(parts: MessagePart[], c: Colors, copy?: (text: string) => void, desktop = false,
+  match?: [number, number], onMention?: OpenMention) {
+  let offset = 0;
+  return parts.map((part, i) => {
+    const text = typeof part === 'string' ? part : part.text;
+    let run: React.ReactNode = text;
+    if (match) {
+      // Match offsets are UTF-16 positions in the rendered text. A match
+      // can cross style boundaries, links and inline code without reflow.
+      const start = Math.max(0, match[0] - offset);
+      const end = Math.min(text.length, match[1] - offset);
+      if (start < end) run = <Text key={i}>{text.slice(0, start)}
+        <Text style={messageMatch}>{text.slice(start, end)}</Text>{text.slice(end)}</Text>;
+      offset += text.length;
+    }
+    if (typeof part === 'string') return run;
+    const link = isLink(part);
+    const press = copy && (part.code || link || (part.mentionId && onMention)) ? () => activate(part, copy, onMention) : undefined;
+    return <Text key={i} testID={part.mentionId ? 'message-mention' : part.code ? 'message-code' : link ? 'message-link' : undefined}
+      accessibilityRole={part.mentionId || part.code ? 'button' : link ? 'link' : undefined}
+      accessibilityHint={part.mentionId ? 'View profile' : part.code ? 'Copy code' : link && part.destination ? part.host : undefined}
+      onPress={desktop && String(Platform.OS) !== 'windows' ? undefined : press}
+      accessibilityActions={desktop && press ? [{ name: 'activate', label: part.mentionId ? 'View profile' : part.code ? 'Copy code' : 'Open link' }] : undefined}
+      onAccessibilityAction={desktop ? press : undefined}
+      style={{
+        ...runStyle(part, c.primaryHover, desktop),
+        ...(part.mentionId && { cursor: 'pointer' }),
+        ...(part.strike && { textDecorationLine: link ? 'underline line-through' : 'line-through' }),
+        ...(link && { color: c.primaryHover, cursor: 'pointer', ...(!part.strike && { textDecorationLine: 'underline' }) }),
+        ...(part.code && { fontFamily: Platform.OS === 'android' ? 'monospace' : String(Platform.OS) === 'windows' ? 'Consolas' : 'Menlo',
+          color: c.primaryHover, backgroundColor: c.background + '80', cursor: 'pointer' }),
+      }}>{run}</Text>;
+  });
+}
+
+export function openLink(link: WebLink) {
+  const open = () => { Linking.openURL(link.href).catch(() => showAlert('Couldn’t open this link')); };
+  if (!link.destination) return open();
+  showAlert(`Open ${link.host}?`, link.href, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Open', onPress: open },
+  ]);
+}
+
+export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemoved }: Message) {
+  const preview = linkPreviewRemoved ? undefined : linkPreview;
+  return useMemo(() => messageContent(body, preview, mentions), [body, preview, mentions]);
+}
+
+export function MessageText({ content, colors: c, style, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention }: {
+  content: ReturnType<typeof messageContent>;
+  colors: Colors;
+  style: StyleProp<TextStyle>;
+  desktop?: boolean;
+  pressable?: React.ComponentType<PressableProps>;
+  remove?: () => void;
+  hover?: boolean;
+  moving?: boolean;
+  match?: [number, number];
+  onMention?: OpenMention;
+}) {
+  const copy = useContext(CopyCode);
+  const { parts } = content;
+  const card = moving ? null : linkCard(content);
+  const nativeID = Platform.OS === 'android' && !desktop && !moving ? 'pepper-message-body' : undefined;
+  const testID = Platform.OS === 'ios' && !desktop && !moving ? 'message-body' : undefined;
+  if (!match && parts.length === 1 && typeof parts[0] === 'string') {
+    return <Text nativeID={nativeID} testID={testID} selectable={desktop} style={style}>{parts[0]}</Text>;
+  }
+  return <>
+    {!card?.standalone && <Text nativeID={nativeID} selectable={desktop} style={style}
+      testID={desktop && !moving && (content.codes.length || content.links.length || parts.some(part => typeof part !== 'string' && part.mentionId)) ? 'message-inline' : testID}>
+      {messageRuns(parts, c, moving ? undefined : copy, desktop, match, onMention)}
+    </Text>}
+    {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 6 }}>
+      <Pressable testID="link-preview" accessibilityRole="link"
+        accessibilityLabel={card.link.host + ' · ' + card.page.title}
+        onPress={() => openLink(card.link)} style={({ pressed }) => ({
+          backgroundColor: c.panel, overflow: 'hidden', borderRadius: 10,
+          cursor: 'pointer', opacity: pressed ? 0.8 : 1,
+        })}>
+        {card.artwork && <Image accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
+          style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />}
+        <View style={{ paddingHorizontal: 10, paddingVertical: 8, gap: 3 }}>
+          <Text style={{ color: c.primary, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: remove && !card.artwork ? 20 : 0 }}
+            numberOfLines={1} ellipsizeMode="head">{card.link.host}</Text>
+          <Text style={{ color: c.text, fontWeight: '600', fontSize: desktop ? 13 : 15 }} numberOfLines={3}>
+            {card.page.title}
+          </Text>
+          {!card.artwork && !!card.page.description && <Text style={{ color: c.muted, fontSize: desktop ? 12 : 14 }} numberOfLines={2}>
+            {card.page.description}
+          </Text>}
+        </View>
+      </Pressable>
+      {remove && hover && <Pressable testID="link-preview-remove" accessibilityRole="button"
+        accessibilityLabel="Remove link preview" onPress={remove}
+        style={({ pressed }) => ({
+          position: 'absolute', right: 3, top: 3, width: 24, height: 24, alignItems: 'center',
+          backgroundColor: c.panel, borderRadius: 12,
+          justifyContent: 'center', cursor: 'pointer', opacity: pressed ? 0.55 : 1,
+        })}>
+        <Text style={{ fontSize: 18, color: c.muted }}>×</Text>
+      </Pressable>}
+    </View>}
+  </>;
+}

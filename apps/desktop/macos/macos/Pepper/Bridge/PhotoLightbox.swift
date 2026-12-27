@@ -1,0 +1,1227 @@
+import AppKit
+import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
+
+struct PhotoMotion {
+    let source: ClipSource
+    let hasAudio: Bool
+
+    static func read(_ uri: String?) async -> Self? {
+        guard let uri, uri.hasPrefix("data:video/mp4;base64,"), let source = ClipSource.decode(uri) else { return nil }
+        let asset = source.asset()
+        guard let duration = try? await asset.load(.duration), duration.seconds > 0, duration.seconds <= 4,
+              let tracks = try? await asset.load(.tracks), tracks.contains(where: { $0.mediaType == .video }) else { return nil }
+        return Self(source: source, hasAudio: tracks.contains { $0.mediaType == .audio })
+    }
+}
+
+enum LightboxItem {
+    // The still URI is the only exportable representation, even during playback.
+    case photo(CGImage, String, motion: PhotoMotion? = nil)
+    case clip(ClipSource, CGSize, loop: Bool, hdrSize: Int)
+}
+
+// Both surfaces copy the full attachment, even while showing a thumbnail.
+enum MediaClipboard {
+    case photo(Data, CGImage)
+    case clip(ClipSource, loop: Bool)
+
+    static let clipKind = NSPasteboard.PasteboardType("org.friendlyventures.pepper.clip-kind")
+
+    init?(_ uri: String, kind: String) {
+        switch kind {
+        case "photo":
+            guard let data = PhotoLightbox.photoData(uri), let original = PhotoLightbox.decode(data) else { return nil }
+            self = .photo(data, original)
+        case "video", "gif":
+            guard let source = ClipSource.decode(uri) else { return nil }
+            self = .clip(source, loop: kind == "gif")
+        default: return nil
+        }
+    }
+
+    @MainActor func write(to board: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        switch self {
+        case let .photo(bytes, image):
+            let type: UTType = bytes.first == 0x89 ? .png : .jpeg
+            guard item.setData(bytes, forType: .init(type.identifier)) else { return false }
+            if let tiff = NSImage(cgImage: image, size: .zero).tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+        case let .clip(source, loop):
+            guard item.setData(source.bytes, forType: .init(UTType.mpeg4Movie.identifier)),
+                  item.setString(loop ? "gif" : "video", forType: Self.clipKind) else { return false }
+        }
+        board.clearContents()
+        return board.writeObjects([item])
+    }
+}
+
+@MainActor protocol LightboxSurface: AnyObject {
+    var gallery: String? { get }
+    var photoKey: String? { get }
+    @discardableResult
+    func open() -> Bool
+}
+
+extension AppDelegate {
+    func makePhotoDeck() -> NSView { PhotoDeck() }
+    func makePhotoSurface() -> NSView { PhotoSurface() }
+    func makeFlightPhoto() -> NSView { FlightPhoto() }
+
+    // Keyboard and accessibility activation use the same decoded pixels as
+    // a pointer click. Match only a mounted photo in this conversation.
+    func showPhoto(_ gallery: String, key: String) {
+        guard let root = chats.contentView else { return }
+        PhotoSurface.find(in: root, gallery: gallery, key: key)?.open()
+    }
+
+    private var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
+
+    func showPhoto(_ item: LightboxItem?, gallery: String, key: String) -> Bool {
+        guard chats.isKeyWindow, !gallery.isEmpty, lightbox == nil, let screen = chats.screen else { return false }
+        let viewer = PhotoLightbox(display: screen, item: item, gallery: gallery, key: key)
+        chats.addChildWindow(viewer, ordered: .above)
+        viewer.makeKeyAndOrderFront(nil)
+        if case let .photo(image, uri, _)? = item,
+           max(image.width, image.height) < PhotoLightbox.maxEdge || viewer.canDisplayHDR {
+            viewer.load(uri, key: key)
+        }
+        viewer.send(["open": key, "deferred": item == nil])
+        return true
+    }
+
+    func galleryWindow(_ viewer: String, keys: [String]) {
+        guard let panel = lightbox, panel.token == viewer else { return }
+        panel.select(keys)
+    }
+
+    func galleryProgress(_ viewer: String, key: String, label: String, fraction: Double) {
+        guard let panel = lightbox, panel.token == viewer else { return }
+        panel.progress(key, label: label, fraction: fraction)
+    }
+
+    func galleryImage(_ viewer: String, key: String, uri: String, kind: String, width: Double, height: Double, hdrSize: Int) {
+        guard let panel = lightbox, panel.token == viewer else { return }
+        panel.load(uri, key: key, kind: kind, size: CGSize(width: width, height: height), hdrSize: hdrSize)
+    }
+
+    func galleryMotion(_ viewer: String, key: String, still: String, motion: String) {
+        guard let panel = lightbox, panel.token == viewer else { return }
+        panel.load(still, key: key, motion: motion)
+    }
+
+    func dismissPhoto(_ gallery: String) {
+        if lightbox?.gallery == gallery { lightbox?.close() }
+    }
+
+    func dismissPhoto() { lightbox?.close() }
+}
+
+// The thumbnail belongs to the rendered message, with no process-wide cache.
+// Keep its full aspect ratio for the lightbox, cropping only in the bubble.
+@MainActor private final class PhotoBitmap {
+    private var requested = CGSize.zero
+    private var image: CGImage?
+    private var decoding: Task<Void, Never>?
+    let layer = CALayer()
+    weak var host: NSView?
+    var onDecodeError: (() -> Void)?
+    private var key: String?
+    private var uri: String?
+    private var thumbnail: String?
+
+    // Only the full decode sets image (and can open a lightbox). An encrypted
+    // push's validated, tiny JPEG is a temporary backing for this one key.
+    func setSource(key: String?, uri: String?, thumbnail: String?) {
+        guard key != self.key || uri != self.uri || thumbnail != self.thumbnail else { return }
+        let switching = key != self.key || uri != self.uri
+        let promoting = key != nil && key == self.key && self.uri == nil && uri != nil
+            && thumbnail != nil && thumbnail == self.thumbnail
+        if switching {
+            decoding?.cancel()
+            requested = .zero
+            image = nil
+        }
+        self.key = key
+        self.uri = uri
+        self.thumbnail = thumbnail
+        if image == nil && !promoting {
+            let placeholder = thumbnail.flatMap { encoded -> CGImage? in
+                guard key != nil, encoded.utf8.count <= 1024 else { return nil }
+                return PhotoLightbox.decode("data:image/jpeg;base64," + encoded)
+            }
+            display(placeholder)
+        }
+        updateResolution()
+    }
+
+    init(host: NSView) {
+        self.host = host
+        layer.contentsGravity = .resizeAspectFill
+        layer.masksToBounds = true
+    }
+    deinit { decoding?.cancel() }
+
+    func updateResolution() {
+        guard let uri, !uri.isEmpty, let host, host.window != nil, !host.bounds.isEmpty else { return }
+        let pixels = host.convertToBacking(host.bounds).size
+        guard pixels.width > requested.width || pixels.height > requested.height else { return }
+        // Grow in steps during live resizing. Never replace sharp pixels with
+        // a smaller rendition or blank the previous image during an upgrade.
+        let target = CGSize(width: max(requested.width, ceil(pixels.width / 64) * 64),
+                            height: max(requested.height, ceil(pixels.height / 64) * 64))
+        requested = target
+        decoding?.cancel()
+        decoding = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let image = PhotoLightbox.decode(uri, filling: target)
+            await self?.finish(image)
+        }
+    }
+
+    private func finish(_ image: CGImage?) {
+        guard !Task.isCancelled else { return }
+        guard let image else {
+            if self.image == nil {
+                display(nil)
+                onDecodeError?()
+            }
+            return
+        }
+        self.image = image
+        display(image)
+    }
+
+    private func display(_ image: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = image
+        CATransaction.commit()
+    }
+
+    func open(gallery: String?, key: String?) -> Bool {
+        guard let image, let uri, let gallery, let key,
+              let app = host?.window?.delegate as? AppDelegate else { return false }
+        return app.showPhoto(.photo(image, uri), gallery: gallery, key: key)
+    }
+}
+
+// The flight changes size every frame. Keep one decoded photo at its full
+// resolution and let Core Animation crop it as the shared clip moves.
+private final class FlightPhoto: NSView {
+    @objc var uri: String? {
+        didSet {
+            guard uri != oldValue else { return }
+            layer?.contents = uri.flatMap { PhotoLightbox.decode($0) }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let bitmap = CALayer()
+        bitmap.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        bitmap.contentsGravity = .resizeAspectFill
+        clipsToBounds = true
+        layer = bitmap
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+final class PhotoSurface: NSView, LightboxSurface {
+    private lazy var bitmap = PhotoBitmap(host: self)
+    @objc var gallery: String?
+    var photoKey: String? { source?["key"] }
+    @objc var onDecodeError: (([String: Any]) -> Void)?
+    // Apply identity and both representations atomically on view reuse.
+    @objc var source: [String: String]? {
+        didSet { bitmap.setSource(key: photoKey, uri: source?["uri"], thumbnail: source?["thumbnail"]) }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = bitmap.layer
+        wantsLayer = true
+        bitmap.onDecodeError = { [weak self] in self?.onDecodeError?([:]) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        bitmap.updateResolution()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        bitmap.updateResolution()
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        bitmap.updateResolution()
+    }
+
+    static func find(in view: NSView, gallery: String? = nil, key: String? = nil) -> LightboxSurface? {
+        guard !view.isHidden else { return nil }
+        if let surface = view as? LightboxSurface, gallery == nil || (gallery == surface.gallery && key == surface.photoKey) { return surface }
+        for child in view.subviews {
+            if let surface = find(in: child, gallery: gallery, key: key) { return surface }
+        }
+        return nil
+    }
+
+    func open() -> Bool { bitmap.open(gallery: gallery, key: photoKey) }
+}
+
+// The front card owns lightbox activation. Neighbors stay decoded while
+// changing depth, so the handoff does not wait for a new image or JS frame.
+final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
+    private struct Pose: Decodable {
+        let x, y, scale, rotation, opacity: CGFloat
+        let zIndex: CGFloat
+    }
+    private struct Motion: Decodable {
+        let frames: [[Pose]]
+        let joinRadius: CGFloat
+        let drag: [CGFloat]
+        let duration: Double
+    }
+    private static var cached: (source: String, table: Motion)?
+    private var table: Motion?
+    @objc var motion: String? {
+        didSet {
+            guard let motion else { return }
+            if Self.cached?.source != motion,
+               let decoded = try? JSONDecoder().decode(Motion.self, from: Data(motion.utf8)) {
+                Self.cached = (motion, decoded)
+            }
+            table = Self.cached?.table
+            drawCards()
+        }
+    }
+
+    private var keys: [String] = []
+    private var cards: [String: (frame: CALayer, bitmap: PhotoBitmap)] = [:]
+    private weak var movingTray: CALayer?
+    private var index = 0
+    private var origin = 0
+    private var progress: CGFloat = 0
+    private var clock: CADisplayLink?
+    private var start: CFTimeInterval = 0
+    private var from: CGFloat = 0
+    private var to: CGFloat = 0
+    private var dragging = false
+    private(set) var gallery: String?
+    var photoKey: String? { keys.indices.contains(index) ? keys[index] : nil }
+    func open() -> Bool {
+        guard !dragging, let photoKey else { return false }
+        return cards[photoKey]?.bitmap.open(gallery: gallery, key: photoKey) == true
+    }
+
+    @objc var onDecodeError: (([String: Any]) -> Void)?
+    @objc var sources: [String: [String: String]]? { didSet { syncCards() } }
+    @objc var joinColor: NSColor? { didSet { drawCards() } }
+    @objc var cardColor: NSColor? { didSet { drawCards() } }
+    @objc var selection: NSDictionary? {
+        didSet {
+            guard let keys = selection?["keys"] as? [String],
+                  let index = selection?["index"] as? Int, keys.indices.contains(index) else { return }
+            gallery = selection?["gallery"] as? String
+            let step = index - self.index
+            let changed = self.keys != keys
+            self.keys = keys
+            self.index = index
+            syncCards()
+            guard changed || step != 0 else { return }
+            if !changed, abs(step) == 1, step == selection?["direction"] as? Int,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                if origin != index - step || progress * CGFloat(step) < 0 { progress = 0 }
+                origin = index - step
+                settle(at: CGFloat(step))
+            } else {
+                reset()
+            }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = CALayer()
+        wantsLayer = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { reset() } else { syncCards() }
+    }
+
+    private func syncCards() {
+        for (key, card) in cards where !keys.contains(key) {
+            card.frame.removeFromSuperlayer()
+            cards[key] = nil
+        }
+        for key in keys where cards[key] == nil {
+            let card = PhotoBitmap(host: self)
+            // The card owns the outer silhouette. Its bitmap rounds only
+            // the inner joins, so they reveal the bubble, not the next card.
+            let frame = CALayer()
+            frame.masksToBounds = true
+            frame.cornerRadius = 15
+            frame.cornerCurve = .continuous
+            frame.borderWidth = 0.5
+            frame.borderColor = NSColor(white: 0, alpha: 0.12).cgColor
+            card.onDecodeError = { [weak self] in self?.onDecodeError?(["key": key]) }
+            frame.addSublayer(card.layer)
+            layer?.addSublayer(frame)
+            cards[key] = (frame, card)
+        }
+        for (key, card) in cards {
+            let source = sources?[key]
+            card.bitmap.setSource(key: key, uri: source?["uri"], thumbnail: source?["thumbnail"])
+            card.bitmap.updateResolution()
+        }
+        drawCards()
+    }
+
+    override func layout() {
+        super.layout()
+        drawCards()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        for card in cards.values { card.bitmap.updateResolution() }
+    }
+
+    func dragAlbum(_ distance: CGFloat) {
+        guard let table, bounds.width > 0, distance != 0 || dragging,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        if !dragging {
+            reset()
+            dragging = true
+        }
+        let step = distance > 0 ? 1 : -1
+        let sample = min(1, abs(distance) / bounds.width) * CGFloat(table.drag.count - 1)
+        let a = table.drag[Int(sample)], b = table.drag[Int(ceil(sample))]
+        let scrub = a + (b - a) * (sample - floor(sample))
+        progress = keys.indices.contains(index + step) ? CGFloat(step) * scrub : 0
+        drawCards()
+    }
+
+    func endAlbumDrag(_ commit: Bool) {
+        guard dragging else { return }
+        dragging = false
+        // Selection commits on the React side, same as an arrow key.
+        if !commit && progress != 0 { settle(at: 0) }
+    }
+
+    private func reset() {
+        clock?.invalidate()
+        clock = nil
+        progress = 0
+        origin = index
+        dragging = false
+        drawCards()
+    }
+
+    private func settle(at target: CGFloat) {
+        guard table != nil, window != nil else { reset(); return }
+        from = progress
+        to = target
+        start = CACurrentMediaTime()
+        if clock == nil {
+            // Use the screen clock so scrolling the row offscreen cannot
+            // suspend a cancelled gesture halfway through the return.
+            guard let screen = window?.screen ?? NSScreen.main else { reset(); return }
+            clock = screen.displayLink(target: self, selector: #selector(tick(_:)))
+            clock?.add(to: .main, forMode: .common)
+        }
+        drawCards()
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let table else { reset(); return }
+        let duration = to == 0 ? 0.2 : table.duration * (1 - abs(from))
+        let t = (link.targetTimestamp - start) / duration
+        guard t < 1 else { reset(); return }
+        let fraction = to == 0 ? 1 - pow(1 - t, 3) : t
+        progress = from + (to - from) * fraction
+        drawCards()
+    }
+
+    // The pills are live React controls beside the native deck. Scrub them
+    // on the same display clock as their card, including cancelled drags.
+    // Only the front card exposes its controls, even during a depth change.
+    private func positionReactions() {
+        // A sync can remove the row mid-gesture. Clear the previous pose
+        // before Fabric reuses the control for another message.
+        movingTray?.sublayerTransform = CATransform3DIdentity
+        movingTray = nil
+        var stack = superview
+        while let view = stack, !view.accessibilityIdentifier().hasPrefix("photo-stack:") {
+            stack = view.superview
+        }
+        guard let stack else { return }
+        let prefix = "photo-reactions:"
+        for view in stack.subviews {
+            let id = view.accessibilityIdentifier()
+            guard id.hasPrefix(prefix), let card = cards[String(id.dropFirst(prefix.count))]?.frame,
+                  let layer = view.layer else { continue }
+            let front = card.zPosition >= 4 && card.opacity > 0
+            layer.opacity = front ? 1 : 0
+            guard front && progress != 0 else { continue }
+            movingTray = layer
+            // AppKit's card is y-up. React uses a flipped coordinate system
+            // and a different layer anchor. Rotate around the card center.
+            let x = (0.5 - layer.anchorPoint.x) * bounds.width
+            let y = (0.5 - layer.anchorPoint.y) * bounds.height
+            var pose = card.affineTransform()
+            if view.isFlipped != isFlipped {
+                pose.b = -pose.b
+                pose.c = -pose.c
+                pose.ty = -pose.ty
+            }
+            let transform = CGAffineTransform(translationX: x, y: y)
+            layer.sublayerTransform = CATransform3DMakeAffineTransform(
+                pose.translatedBy(x: -x, y: -y).concatenating(transform))
+        }
+    }
+
+    private func drawCards() {
+        guard let table, !bounds.isEmpty else { return }
+        let sample = (1 + max(-1, min(progress, 1))) * CGFloat(table.frames.count - 1) / 2
+        // At the first fraction of a drag use the direction-specific
+        // ordering immediately, then step depth only at whole samples.
+        let middle = table.frames.count / 2
+        let depth = progress == 0 ? middle :
+            progress > 0 ? max(middle + 1, Int(sample)) : min(middle - 1, Int(ceil(sample)))
+        let row = table.frames[Int(sample)]
+        let next = table.frames[min(Int(sample) + 1, table.frames.count - 1)]
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * (sample - floor(sample)) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (i, key) in keys.enumerated() {
+            guard let card = cards[key] else { continue }
+            let layer = card.frame
+            if layer.bounds.size != bounds.size {
+                layer.bounds = bounds
+                layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+                card.bitmap.layer.frame = bounds
+                card.bitmap.updateResolution()
+            }
+            let slot = row.count / 2 + i - origin
+            guard row.indices.contains(slot) else { layer.opacity = 0; continue }
+            let a = row[slot], b = next[slot]
+            let scale = mix(a.scale, b.scale)
+            layer.setAffineTransform(CGAffineTransform(translationX: mix(a.x, b.x) * bounds.width,
+                                                        y: -mix(a.y, b.y) * bounds.height)
+                .rotated(by: -mix(a.rotation, b.rotation) * .pi / 180)
+                .scaledBy(x: scale, y: scale))
+            layer.opacity = Float(mix(a.opacity, b.opacity))
+            layer.zPosition = table.frames[depth][slot].zIndex
+            let top: CACornerMask = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            let bottom: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            var joins: CACornerMask = []
+            if layer.zPosition >= 4 {
+                if selection?["header"] as? Bool == true { joins.formUnion(top) }
+                if selection?["caption"] as? Bool == true { joins.formUnion(bottom) }
+            }
+            layer.maskedCorners = top.union(bottom).subtracting(joins)
+            card.bitmap.layer.maskedCorners = joins
+            card.bitmap.layer.cornerRadius = joins.isEmpty ? 0 : table.joinRadius
+            // Transparent cards should show the chat surface, never the next photo.
+            layer.backgroundColor = (joins.isEmpty ? cardColor : joinColor)?.cgColor
+        }
+        positionReactions()
+        // Keep capture and context-menu snapshots in the same depth order
+        // as the onscreen compositor, including the instant of handoff.
+        if let layers = layer?.sublayers, zip(layers, layers.dropFirst()).contains(where: { $0.zPosition > $1.zPosition }) {
+            layer?.sublayers = layers.sorted { $0.zPosition < $1.zPosition }
+        }
+    }
+}
+
+// A borderless child stays in the chat's Space, even in native full screen.
+// Never resize the chat or transfer its editor's first responder.
+final class PhotoLightbox: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    let token = UUID().uuidString
+    let gallery: String
+    private var keys: [String]
+    // Save the original attachment even when displaying a downsampled image.
+    private var items: [String: LightboxItem] = [:]
+    private var failed = Set<String>()
+    private var decoding: [String: Task<Void, Never>] = [:]
+    private var canvas: PhotoCanvas? { contentView as? PhotoCanvas }
+    fileprivate let canDisplayHDR: Bool
+
+    init(display: NSScreen, item: LightboxItem?, gallery: String, key: String) {
+        canDisplayHDR = display.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+        self.gallery = gallery
+        keys = [key]
+        super.init(contentRect: display.frame, styleMask: [.borderless, .closable],
+                   backing: .buffered, defer: false)
+        title = "Photo"
+        identifier = .init("photo-viewer")
+        isReleasedWhenClosed = false
+        isRestorable = false
+        isExcludedFromWindowsMenu = true
+        collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+        level = .popUpMenu
+        hidesOnDeactivate = true
+        acceptsMouseMovedEvents = true
+        hasShadow = false
+        backgroundColor = .black
+        animationBehavior = .none
+        let canvas = PhotoCanvas(frame: NSRect(origin: .zero, size: display.frame.size))
+        contentView = canvas
+        initialFirstResponder = canvas
+        items[key] = item
+        refresh(key, reset: true)
+        NotificationCenter.default.addObserver(self, selector: #selector(performClose(_:)),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    func send(_ event: [String: Any]) {
+        MacWindow.photoGallery(event.merging(["viewer": token, "gallery": gallery]) { _, value in value })
+    }
+
+    // The first key is the cursor. Only keep that image and its two
+    // neighbors, even through key repeat and in-flight full-size upgrades.
+    func select(_ next: [String]) {
+        guard let key = next.first, next.count <= 3 else { return }
+        let moved = key != keys.first
+        keys = next
+        for (id, task) in decoding where !keys.contains(id) {
+            task.cancel()
+            decoding[id] = nil
+        }
+        items = items.filter { keys.contains($0.key) }
+        failed.formIntersection(keys)
+        if moved {
+            refresh(key, reset: true)
+            canvas?.showControls()
+        }
+    }
+
+    func progress(_ key: String, label: String, fraction: Double) {
+        guard keys.first == key, items[key] == nil, !failed.contains(key) else { return }
+        canvas?.progress(label, fraction: fraction)
+    }
+
+    func load(_ uri: String, key: String, kind: String = "photo", size: CGSize = .zero, motion: String? = nil, hdrSize: Int = 0) {
+        guard keys.contains(key) else { return }
+        decoding[key]?.cancel()
+        let preferHDR = canDisplayHDR
+        decoding[key] = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
+            // Preload adjacent bytes, but only build a player for the visible item.
+            let item: LightboxItem?
+            if kind == "photo" {
+                let live = await PhotoMotion.read(motion)
+                guard !Task.isCancelled else { return }
+                item = Self.photoData(uri).flatMap { Self.decode($0, preferHDR: preferHDR) }.map { .photo($0, uri, motion: live) }
+            } else if (kind == "gif" || kind == "video"), (1...1920).contains(size.width), (1...1920).contains(size.height) {
+                item = ClipSource.decode(uri).map { .clip($0, size, loop: kind == "gif", hdrSize: hdrSize) }
+            } else {
+                item = nil
+            }
+            await self?.finish(item, key: key)
+        }
+    }
+
+    private func finish(_ item: LightboxItem?, key: String) {
+        guard !Task.isCancelled, keys.contains(key) else { return }
+        decoding[key] = nil
+        if let item {
+            items[key] = item
+            failed.remove(key)
+        } else if items[key] == nil {
+            failed.insert(key)
+        }
+        if key == keys.first { refresh(key, reset: false) }
+    }
+
+    private func refresh(_ key: String, reset: Bool) {
+        switch items[key] {
+        case let .photo(image, _, motion):
+            title = motion == nil ? "Photo" : "Live Photo"
+            canvas?.show(NSImage(cgImage: image, size: .zero), reset: reset, motion: motion)
+        case let .clip(source, size, loop, hdrSize):
+            title = loop ? "GIF" : "Video"
+            canvas?.show(source, size: size, loop: loop, hdrSize: hdrSize) { [weak self] in
+                guard let self, keys.first == key else { return }
+                items[key] = nil
+                failed.insert(key)
+                canvas?.placeholder(failed: true)
+            }
+        case nil:
+            title = "Media"
+            canvas?.placeholder(failed: failed.contains(key))
+        }
+    }
+
+    nonisolated private static let pngPrefix = "data:image/png;base64,"
+
+    nonisolated fileprivate static func photoData(_ uri: String) -> Data? {
+        let limit = 8 * 1024 * 1024
+        let png = uri.hasPrefix(pngPrefix)
+        let prefix = png ? pngPrefix : "data:image/jpeg;base64,"
+        guard png || uri.hasPrefix(prefix + "/9j/"),
+              uri.utf8.count <= prefix.utf8.count + ((limit + 2) / 3) * 4,
+              let data = Data(base64Encoded: String(uri.dropFirst(prefix.count))), data.count <= limit,
+              !png || data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { return nil }
+        return data
+    }
+
+    nonisolated fileprivate static let maxEdge = 2560
+
+    nonisolated fileprivate static func decode(_ uri: String, filling target: CGSize? = nil) -> CGImage? {
+        photoData(uri).flatMap { decode($0, filling: target) }
+    }
+
+    nonisolated fileprivate static func decode(_ bytes: Data, filling target: CGSize? = nil, preferHDR: Bool = false) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        if CGImageSourceGetType(source) as String? == UTType.png.identifier {
+            guard CGImageSourceGetCount(source) == 1,
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, (1...maxEdge).contains(width),
+                  let height = info[kCGImagePropertyPixelHeight] as? Int, (1...maxEdge).contains(height) else { return nil }
+        } else if CGImageSourceGetType(source) as String? != UTType.jpeg.identifier { return nil }
+        // ImageIO limits the longest side. Aspect-fill must have enough
+        // pixels on the cropped axis too, especially for tall screenshots.
+        var edge = maxEdge
+        if let target, let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           var width = info[kCGImagePropertyPixelWidth] as? CGFloat,
+           var height = info[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0 {
+            if (5...8).contains(info[kCGImagePropertyOrientation] as? Int ?? 1) { swap(&width, &height) }
+            let scale = max(target.width / width, target.height / height)
+            edge = min(maxEdge, Int(ceil(max(width, height) * min(1, scale))))
+        }
+        var options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+        ]
+        // Only the gallery requests extended pixels. The transcript, transition,
+        // and pasteboard stay on the standard JPEG base.
+        if #available(macOS 15, *), preferHDR, CGImageSourceGetType(source) as String? == UTType.jpeg.identifier {
+            options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+            options[kCGImageSourceShouldAllowFloat] = true
+            if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) { return image }
+            options.removeValue(forKey: kCGImageSourceShouldAllowFloat)
+        }
+        if #available(macOS 14, *) { options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToSDR }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    fileprivate func copyMedia(to board: NSPasteboard = .general) {
+        guard attachedSheet == nil, let key = keys.first, let item = items[key] else { return }
+        let media: MediaClipboard?
+        switch item {
+        case let .photo(_, uri, _): media = MediaClipboard(uri, kind: "photo")
+        case let .clip(source, _, loop, _): media = .clip(source, loop: loop)
+        }
+        if media?.write(to: board) != true { NSSound.beep() }
+    }
+
+    fileprivate func savePhoto() {
+        guard attachedSheet == nil, let key = keys.first, let item = items[key] else { return }
+        let panel = NSSavePanel()
+        switch item {
+        case let .photo(_, uri, _):
+            let png = uri.hasPrefix(Self.pngPrefix)
+            panel.allowedContentTypes = [png ? .png : .jpeg]
+            panel.nameFieldStringValue = png ? "Photo.png" : "Photo.jpg"
+        case let .clip(_, _, loop, _):
+            panel.allowedContentTypes = [.mpeg4Movie]
+            panel.nameFieldStringValue = loop ? "Animation.mp4" : "Video.mp4"
+        }
+        panel.beginSheetModal(for: self) { [weak self] response in
+            guard let self, self.parent != nil else { return }
+            self.canvas?.showControls()
+            guard response == .OK, let url = panel.url else { return }
+            Task { [weak self] in
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        let bytes: Data
+                        switch item {
+                        case let .photo(_, uri, _):
+                            guard let data = Self.photoData(uri) else { throw CocoaError(.fileReadCorruptFile) }
+                            bytes = data
+                        case let .clip(source, _, _, _): bytes = source.bytes
+                        }
+                        try bytes.write(to: url, options: .atomic)
+                    }.value
+                } catch {
+                    guard let self, self.parent != nil else { return }
+                    let alert = NSAlert(error: error)
+                    alert.messageText = "Couldn’t save attachment"
+                    await alert.beginSheetModal(for: self)
+                }
+            }
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else {
+            return super.keyDown(with: event)
+        }
+        switch event.keyCode {
+        case 53: close()
+        case 49: if !event.isARepeat { canvas?.togglePlayback() }
+        case 46: if !event.isARepeat { canvas?.toggleSound() }
+        case 123, 124: send(["step": event.keyCode == 123 ? -1 : 1])
+        case 36, 76:
+            if let key = keys.first, failed.remove(key) != nil {
+                canvas?.placeholder(failed: false)
+                send(["step": 0])
+            }
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "w": close(); return true
+            case "c":
+                if !event.isARepeat { copyMedia() }
+                return true
+            case "s":
+                if !event.isARepeat { savePhoto() }
+                return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+    override func performClose(_ sender: Any?) { close() }
+
+    override func close() {
+        guard let chat = parent else { return }
+        let restoreFocus = isKeyWindow && NSApp.isActive
+        send(["closed": true])
+        if let sheet = attachedSheet { endSheet(sheet, returnCode: .cancel) }
+        for task in decoding.values { task.cancel() }
+        canvas?.stopClip()
+        items.removeAll()
+        chat.removeChildWindow(self)
+        super.close()
+        contentView = nil
+        if restoreFocus { chat.makeKey() }
+    }
+}
+
+private final class PhotoCanvas: NSView, NSMenuDelegate {
+    override var acceptsFirstResponder: Bool { true }
+    private let photo = NSImageView()
+    private var clipSize: CGSize?
+    private var clip: ClipSurface?
+    private var motion: PhotoMotion?
+    private var muted = true
+    private let sound = NSButton()
+    private let playback = NSButton()
+    private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
+    private let more = NSButton()
+    private let dismiss = NSButton()
+    private var idle: Timer?
+    private var controlsVisible = true
+    private var clickStart: CGPoint?
+    private var controlsBeforeClick = true
+    private let status = NSTextField(labelWithString: "")
+    private let indicator = NSProgressIndicator()
+    private var swipe: CGFloat?
+    private var zoom: CGFloat = 1
+    private var offset = CGPoint.zero
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        photo.imageScaling = .scaleProportionallyUpOrDown
+        if #available(macOS 14, *) { photo.preferredImageDynamicRange = .constrainedHigh }
+        photo.setAccessibilityHelp("Use the left and right arrows to browse media. Press Space to play or stop a Live Photo or pause a video. Press M to toggle Live Photo sound. Click to toggle controls. Double-click or pinch to zoom. Drag or scroll to pan. Press Command-S to save.")
+        addSubview(photo)
+
+        status.textColor = .white
+        status.alignment = .center
+        status.isHidden = true
+        addSubview(status)
+
+        indicator.style = .spinning
+        indicator.appearance = NSAppearance(named: .darkAqua)
+        indicator.maxValue = 1
+        indicator.isHidden = true
+        indicator.setAccessibilityLabel("Media download")
+        addSubview(indicator)
+
+        controls.appearance = NSAppearance(named: .darkAqua)
+        controls.wantsLayer = true
+        if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let glass = NSGlassEffectView(frame: controls.bounds)
+            glass.cornerRadius = 22
+            glass.autoresizingMask = [.width, .height]
+            controls.addSubview(glass)
+        } else {
+            controls.layer?.cornerRadius = 22
+            controls.layer?.backgroundColor = NSColor(white: 0.13, alpha: 0.94).cgColor
+        }
+        addControl(playback, x: 3, symbol: "pause.fill", label: "Pause", shortcut: "Space", action: #selector(togglePlayback))
+        playback.isHidden = true
+        addControl(sound, x: 45, symbol: "speaker.slash.fill", label: "Unmute", shortcut: "M", action: #selector(toggleSound))
+        sound.isHidden = true
+        addControl(more, x: 3, symbol: "ellipsis", label: "More actions", action: #selector(showMenu))
+        addControl(dismiss, x: 45, symbol: "xmark", label: "Close viewer", shortcut: "Esc", action: #selector(closePhoto))
+        more.autoresizingMask = .minXMargin
+        dismiss.autoresizingMask = .minXMargin
+        addSubview(controls)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved], owner: self))
+        showControls()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func addControl(_ button: NSButton, x: CGFloat, symbol: String, label: String, shortcut: String? = nil, action: Selector) {
+        button.frame = NSRect(x: x, y: 2, width: 40, height: 40)
+        button.title = ""
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.contentTintColor = .white
+        button.setAccessibilityLabel(label)
+        button.toolTip = shortcut.map { "\(label) (\($0))" } ?? label
+        button.target = self
+        button.action = action
+        controls.addSubview(button)
+    }
+
+    @objc private func closePhoto() { window?.close() }
+    @objc private func copyMedia() { (window as? PhotoLightbox)?.copyMedia() }
+    @objc private func savePhoto() { (window as? PhotoLightbox)?.savePhoto() }
+
+    @objc func togglePlayback() {
+        if let motion {
+            if clip != nil { endMotion(); return }
+            // Keep the still in place while AVFoundation prepares the first
+            // frame. Closing, paging and playback completion all release it.
+            let player = ClipSurface(frame: photo.bounds, gravity: .resizeAspectFill)
+            player.autoresizingMask = [.width, .height]
+            player.muted = muted
+            player.onClipEnd = { [weak self, weak player] in
+                if let player, self?.clip === player { self?.endMotion() }
+            }
+            player.onDecodeError = { [weak self, weak player] _ in
+                if let player, self?.clip === player { self?.endMotion(); NSSound.beep() }
+            }
+            clip = player
+            photo.addSubview(player)
+            player.showClip(motion.source, loop: false)
+            updatePlayback()
+            return
+        }
+        guard let clip, !clip.loop else { return }
+        clip.playing.toggle()
+        updatePlayback()
+    }
+
+    private func endMotion() {
+        clip?.playing = false
+        clip?.removeFromSuperview()
+        clip = nil
+        updatePlayback()
+    }
+
+    @objc func toggleSound() {
+        guard motion?.hasAudio == true else { return }
+        muted.toggle()
+        clip?.muted = muted
+        updatePlayback()
+    }
+
+    private func updatePlayback() {
+        let action: String
+        let symbol: String
+        if let motion {
+            action = clip == nil ? "Play Live Photo" : "Stop Live Photo"
+            symbol = clip == nil ? "livephoto" : "stop.fill"
+            let label = muted ? "Unmute" : "Mute"
+            sound.isHidden = !motion.hasAudio
+            sound.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", accessibilityDescription: label)
+            sound.setAccessibilityLabel(label)
+            sound.toolTip = "\(label) (M)"
+        } else {
+            guard let clip, !clip.loop else { return }
+            action = clip.playing ? "Pause" : "Play"
+            symbol = clip.playing ? "pause.fill" : "play.fill"
+        }
+        playback.isHidden = false
+        controls.setFrameSize(CGSize(width: sound.isHidden ? 130 : 172, height: 44))
+        needsLayout = true
+        playback.image = NSImage(systemSymbolName: symbol, accessibilityDescription: action)
+        playback.setAccessibilityLabel(action)
+        playback.toolTip = "\(action) (Space)"
+        showControls()
+    }
+
+    func showControls() {
+        if !controlsVisible { setControlsVisible(true) }
+        let deadline = Date(timeIntervalSinceNow: 2.5)
+        if let idle, idle.isValid {
+            idle.fireDate = deadline
+        } else {
+            idle = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.fadeIfIdle() }
+            }
+        }
+    }
+
+    private func fadeIfIdle() {
+        guard let window, window.attachedSheet == nil,
+              !NSWorkspace.shared.isVoiceOverEnabled,
+              !controls.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
+              window.firstResponder !== more, window.firstResponder !== dismiss, window.firstResponder !== playback,
+              window.firstResponder !== sound else { return }
+        setControlsVisible(false)
+    }
+
+    private func setControlsVisible(_ visible: Bool) {
+        guard visible != controlsVisible else { return }
+        controlsVisible = visible
+        idle?.invalidate()
+        if visible { controls.isHidden = false }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (visible ? 0.1 : 0.2)
+            controls.animator().alphaValue = visible ? 1 : 0
+        } completionHandler: { [weak self] in
+            guard let self, !self.controlsVisible else { return }
+            self.controls.isHidden = true
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) { showControls() }
+
+    func stopClip() {
+        guard clip != nil || motion != nil else { return }
+        motion = nil
+        muted = true
+        sound.isHidden = true
+        clip?.playing = false
+        clip?.removeFromSuperview()
+        self.clip = nil
+        clipSize = nil
+        playback.isHidden = true
+        controls.setFrameSize(CGSize(width: 88, height: 44))
+        needsLayout = true
+    }
+
+    func progress(_ label: String, fraction: Double) {
+        status.stringValue = label
+        let spinning = fraction < 0
+        if indicator.isHidden || indicator.isIndeterminate != spinning {
+            indicator.stopAnimation(nil)
+            indicator.isIndeterminate = spinning
+            indicator.isHidden = false
+            if spinning { indicator.startAnimation(nil) }
+        }
+        if !spinning { indicator.doubleValue = fraction }
+    }
+
+    private func hideProgress() {
+        indicator.stopAnimation(nil)
+        indicator.isHidden = true
+        status.isHidden = true
+    }
+
+    func placeholder(failed: Bool) {
+        hideProgress()
+        stopClip()
+        zoom = 1
+        offset = .zero
+        photo.image = nil
+        photo.setAccessibilityLabel(nil)
+        more.isEnabled = false
+        status.stringValue = failed ? "Media unavailable. Press Return to retry." : "Loading…"
+        status.isHidden = false
+    }
+
+    func show(_ image: NSImage, reset: Bool = false, motion: PhotoMotion? = nil) {
+        stopClip()
+        if reset { zoom = 1; offset = .zero }
+        self.motion = motion
+        if motion != nil { updatePlayback() }
+        photo.setAccessibilityLabel(motion == nil ? "Message photo" : "Live Photo")
+        hideProgress()
+        photo.image = image
+        more.isEnabled = true
+        positionPhoto()
+    }
+
+    func show(_ source: ClipSource, size: CGSize, loop: Bool, hdrSize: Int, onFailure: @escaping () -> Void) {
+        stopClip()
+        zoom = 1
+        offset = .zero
+        photo.image = nil
+        clipSize = size
+        photo.setAccessibilityLabel(loop ? "Message GIF" : "Message video")
+        hideProgress()
+        more.isEnabled = true
+        positionPhoto()
+        let clip = ClipSurface(frame: photo.bounds, gravity: .resizeAspect)
+        self.clip = clip
+        clip.autoresizingMask = [.width, .height]
+        clip.onDecodeError = { [weak self, weak clip] _ in
+            if let clip, self?.clip === clip { onFailure() }
+        }
+        photo.addSubview(clip)
+        clip.showClip(source, loop: loop, hdrSize: hdrSize > 0 && clip.canPlayHDR ? hdrSize : 0)
+        if !loop {
+            clip.onClipEnd = { [weak self] in self?.updatePlayback() }
+            updatePlayback()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        status.frame = NSRect(x: 0, y: bounds.midY - 12, width: bounds.width, height: 24)
+        indicator.frame = NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
+        controls.setFrameOrigin(NSPoint(x: bounds.maxX - 16 - controls.frame.width,
+                                        y: bounds.maxY - 16 - controls.frame.height - (window?.screen?.safeAreaInsets.top ?? 0)))
+        positionPhoto()
+    }
+
+    private func positionPhoto() {
+        guard let size = clipSize ?? photo.image?.size else { return }
+        // The camera housing occupies the top edge on some Mac displays.
+        var area = bounds
+        area.size.height -= window?.screen?.safeAreaInsets.top ?? 0
+        let scale = zoom * min(area.width / size.width, area.height / size.height)
+        let w = size.width * scale, h = size.height * scale
+        let dx = max(0, (w - area.width) / 2), dy = max(0, (h - area.height) / 2)
+        offset.x = min(dx, max(-dx, offset.x))
+        offset.y = min(dy, max(-dy, offset.y))
+        photo.frame = NSRect(x: area.midX - w / 2 + offset.x, y: area.midY - h / 2 + offset.y,
+                             width: w, height: h)
+    }
+
+    private func zoom(to value: CGFloat, at point: CGPoint) {
+        let next = max(1, min(8, value))
+        let factor = 1 - next / zoom
+        offset.x += (point.x - photo.frame.midX) * factor
+        offset.y += (point.y - photo.frame.midY) * factor
+        zoom = next
+        positionPhoto()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // Transparent AppKit controls still intercept clicks during the fade.
+        if !controlsVisible, hit?.isDescendant(of: controls) == true { return self }
+        return hit === photo || hit === status || hit === indicator ? self : hit
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard photo.image != nil || clipSize != nil, photo.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+        return mediaMenu()
+    }
+
+    @objc private func showMenu() {
+        let menu = mediaMenu()
+        let x = controls.frame.maxX - (userInterfaceLayoutDirection == .rightToLeft ? 0 : menu.size.width)
+        menu.popUp(positioning: nil, at: NSPoint(x: x, y: controls.frame.minY - 4), in: self)
+    }
+
+    private func mediaMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.allowsContextMenuPlugIns = false
+        let copy = menu.addItem(withTitle: "Copy", action: #selector(copyMedia), keyEquivalent: "c")
+        copy.target = self
+        copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        let save = menu.addItem(withTitle: "Save As…", action: #selector(savePhoto), keyEquivalent: "s")
+        save.target = self
+        save.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+        return menu
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { idle?.invalidate() }
+    func menuDidClose(_ menu: NSMenu) { if controlsVisible { showControls() } }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        clickStart = nil
+        if event.modifierFlags.contains(.control) {
+            if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+            return
+        }
+        let loaded = photo.image != nil || clipSize != nil
+        if loaded && !photo.frame.contains(point) { closePhoto(); return }
+        if event.clickCount == 2, loaded {
+            // The first click already toggled the HUD. Double-click only zooms.
+            if controlsBeforeClick { showControls() } else { setControlsVisible(false) }
+            zoom(to: zoom > 1 ? 1 : 2, at: point)
+        } else if event.clickCount == 1 {
+            clickStart = point
+            controlsBeforeClick = controlsVisible
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard clickStart != nil else { return }
+        clickStart = nil
+        if controlsBeforeClick { setControlsVisible(false) } else { showControls() }
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoom(to: zoom * (1 + event.magnification), at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if zoom > 1 {
+            swipe = nil
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 14
+            pan(event.scrollingDeltaX * scale, event.scrollingDeltaY * scale)
+            return
+        }
+        // One deliberate horizontal trackpad stroke, never its momentum.
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) { swipe = 0 }
+        guard let distance = swipe else { return }
+        if !event.phase.isDisjoint(with: [.ended, .cancelled]) ||
+            (distance == 0 && abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)) {
+            swipe = nil
+            return
+        }
+        let dx = distance + event.scrollingDeltaX
+        swipe = dx
+        if abs(dx) >= 40 {
+            swipe = nil
+            (window as? PhotoLightbox)?.send(["step": dx < 0 ? 1 : -1])
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let start = clickStart {
+            let point = convert(event.locationInWindow, from: nil)
+            guard hypot(point.x - start.x, point.y - start.y) > 3 else { return }
+            clickStart = nil
+        }
+        pan(event.deltaX, event.deltaY)
+    }
+
+    private func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        guard zoom > 1 else { return }
+        offset.x += dx
+        offset.y -= dy
+        positionPhoto()
+    }
+}

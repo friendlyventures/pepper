@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Manage node · Pepper</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./admin.js" defer></script>
+</head>
+<body>
+  <div id="entry">
+    <div class="signature">
+      <img src="./mark.svg" alt="" width="40" height="40">
+      <img src="./wordmark.svg" alt="Pepper" width="118" height="34">
+    </div>
+    <div class="card">
+      <h1>Manage node</h1>
+      <p id="notice" role="status">Checking your session…</p>
+      <fieldset id="login" hidden aria-label="Owner sign-in">
+        <div id="app-login">
+          <p id="instructions">We’ll send a sign-in code to the node owner in Pepper.</p>
+          <button id="send-code" type="button" class="primary">Send code to Pepper</button>
+          <form id="verify" method="post">
+            <div class="line between">
+              <label for="code">Sign-in code</label>
+              <small id="validity"></small>
+            </div>
+            <input id="code" type="text" placeholder="–––– ––––" inputmode="numeric" autocomplete="one-time-code" required
+              pattern="[0-9]{8}" title="Enter the 8-digit code" aria-describedby="instructions validity" spellcheck="false">
+            <button class="primary">Sign in</button>
+          </form>
+        </div>
+        <details id="console-login">
+          <summary><span>Use the node console instead</span><span>Back to Pepper sign-in</span></summary>
+          <p>Run this inside your node’s container. For a standalone node, replace <code>/data</code> with its data directory.</p>
+          <code class="value" id="console-command">pepper-node admin-code --data /data</code>
+          <p>This signs out the current admin session. The console code works once for 10 minutes.</p>
+          <form method="post">
+            <label for="console-code">Console code</label>
+            <input id="console-code" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false">
+            <button class="primary">Sign in</button>
+          </form>
+        </details>
+      </fieldset>
+      <button id="retry" hidden>Try again</button>
+    </div>
+    <a href="./">Back to setup</a>
+  </div>
+  <div id="workspace" class="card" hidden>
+    <nav aria-label="Node administration">
+      <div class="line brand">
+        <img src="./mark.svg" alt="Pepper" width="36" height="36">
+        <div><b id="node"></b><small>Node admin</small></div>
+      </div>
+      <a href="#people" id="people">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m2 2q4 1 4 6"/></svg>
+        People
+      </a>
+      <a href="#bots" id="bots">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="5"/><path d="M12 3v3m-4 6v2m8-2v2M1 12v2m22-2v2"/></svg>
+        Bots
+      </a>
+      <a href="#updates" id="updates">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7M12 16V8m-3 3 3-3 3 3"/></svg>
+        Updates
+      </a>
+      <a href="https://docs.peppermessenger.com/bots/" target="_blank" rel="noreferrer" id="guide">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg>
+        Bot guide
+      </a>
+      <button id="logout">Sign out</button>
+    </nav>
+    <main id="content" tabindex="-1"></main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "name": "backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "deploy": "node scripts/check-deploy-env.mjs && cf deploy",
+    "ota": "node scripts/publish-ota.mjs",
+    "news": "node scripts/publish-news.mjs",
+    "releases": "node scripts/publish-releases.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "^1.4.0",
+    "mime-types": "^2.1.35",
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
+  }
+}

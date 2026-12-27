@@ -1,0 +1,86 @@
+name: Swift CodeQL
+
+# Compile the macOS target without signing on an ephemeral GitHub-hosted runner.
+# CodeQL extraction runs in the public pepper-source snapshot, while the
+# private publisher validates the same unsigned native build path in advance.
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/macos/macos/**/*.swift'
+      - 'apps/desktop/macos/macos/**/*.m'
+      - 'apps/desktop/macos/macos/**/*.mm'
+      - 'apps/desktop/macos/macos/**/*.h'
+      - 'apps/desktop/macos/macos/**/*.pch'
+      - 'apps/desktop/macos/macos/**/*.modulemap'
+      - 'apps/desktop/macos/macos/**/*.pbxproj'
+      - 'apps/desktop/macos/macos/**/*.xcscheme'
+      - 'apps/desktop/macos/macos/**/*.xcconfig'
+      - 'apps/desktop/macos/macos/**/*.plist'
+      - 'apps/desktop/macos/macos/**/*.entitlements'
+      - 'apps/desktop/macos/macos/Podfile*'
+      - 'apps/desktop/macos/package*.json'
+      - '.github/workflows/codeql-swift.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/macos/macos/**/*.swift'
+      - 'apps/desktop/macos/macos/**/*.m'
+      - 'apps/desktop/macos/macos/**/*.mm'
+      - 'apps/desktop/macos/macos/**/*.h'
+      - 'apps/desktop/macos/macos/**/*.pch'
+      - 'apps/desktop/macos/macos/**/*.modulemap'
+      - 'apps/desktop/macos/macos/**/*.pbxproj'
+      - 'apps/desktop/macos/macos/**/*.xcscheme'
+      - 'apps/desktop/macos/macos/**/*.xcconfig'
+      - 'apps/desktop/macos/macos/**/*.plist'
+      - 'apps/desktop/macos/macos/**/*.entitlements'
+      - 'apps/desktop/macos/macos/Podfile*'
+      - 'apps/desktop/macos/package*.json'
+      - '.github/workflows/codeql-swift.yml'
+  schedule:
+    - cron: '47 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        working-directory: apps/desktop/macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - name: Install unsigned build dependencies
+        run: |
+          npm ci
+          pod --version
+          npm run pods -- --deployment
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      - name: Build macOS Swift targets for analysis
+        run: |
+          npm run build -- -quiet CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: github.event.repository.private == false
+        with:
+          category: /language:swift

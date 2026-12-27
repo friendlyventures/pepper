@@ -1,0 +1,77 @@
+name: Objective-C static analysis
+
+# CodeQL does not support Objective-C. Run Xcode's Clang analyzer on an
+# ephemeral hosted Mac without publisher credentials or signing identities.
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/macos/macos/**/*.m'
+      - 'apps/desktop/macos/macos/**/*.mm'
+      - 'apps/desktop/macos/macos/**/*.h'
+      - 'apps/desktop/macos/macos/**/*.pch'
+      - 'apps/desktop/macos/macos/**/*.modulemap'
+      - 'apps/desktop/macos/macos/**/*.pbxproj'
+      - 'apps/desktop/macos/macos/**/*.xcscheme'
+      - 'apps/desktop/macos/macos/**/*.xcconfig'
+      - 'apps/desktop/macos/macos/Podfile*'
+      - 'apps/desktop/macos/package*.json'
+      - 'ci/check-xcode-analyzer.*'
+      - '.github/workflows/clang-objc.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/macos/macos/**/*.m'
+      - 'apps/desktop/macos/macos/**/*.mm'
+      - 'apps/desktop/macos/macos/**/*.h'
+      - 'apps/desktop/macos/macos/**/*.pch'
+      - 'apps/desktop/macos/macos/**/*.modulemap'
+      - 'apps/desktop/macos/macos/**/*.pbxproj'
+      - 'apps/desktop/macos/macos/**/*.xcscheme'
+      - 'apps/desktop/macos/macos/**/*.xcconfig'
+      - 'apps/desktop/macos/macos/Podfile*'
+      - 'apps/desktop/macos/package*.json'
+      - 'ci/check-xcode-analyzer.*'
+      - '.github/workflows/clang-objc.yml'
+  schedule:
+    - cron: '43 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clang-objc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/desktop/macos/package-lock.json
+      - run: node --test ci/check-xcode-analyzer.test.mjs
+      - name: Install locked macOS dependencies
+        working-directory: apps/desktop/macos
+        run: |
+          npm ci
+          npm run pods -- --deployment
+      - name: Analyze Objective-C bridges
+        working-directory: apps/desktop/macos
+        run: |
+          xcodebuild -quiet -workspace macos/Pepper.xcworkspace -scheme Pepper \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath "$RUNNER_TEMP/PepperAnalysis.xcresult" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES analyze
+      - name: Gate first-party analyzer findings
+        run: |
+          set -o pipefail
+          xcrun xcresulttool get build-results --path "$RUNNER_TEMP/PepperAnalysis.xcresult" |
+            node ci/check-xcode-analyzer.mjs "$GITHUB_WORKSPACE"

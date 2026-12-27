@@ -1,0 +1,234 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import pepper from '../../../../packages/brand/pepper.json' with { type: 'json' };
+import { avatarSwatch } from '../../../mobile/avatarTint.ts';
+import { avatarUri } from '../../../mobile/avatarUri.ts';
+import { matchesMediaUri, mediaLabel, type ChatsProps, type Device, type Message, type NotificationControl, type NotificationMode, type Person } from '../../../mobile/model.ts';
+import type { NotificationReply, ReplyHandler } from '../../../mobile/notificationReply';
+import type { AddressBook, PushSnapshot, ReactionAlert } from '../../../mobile/pushInbox';
+import { notificationContent, reconcile, reconcileReactions, type Baseline } from '../../shared/incoming.ts';
+import { notificationChoice, notificationPolicy } from './notificationChoice.ts';
+export { reconcile, reconcileReactions };
+
+type Preview = { title: string; body: string; icon: Uint8Array };
+type Snapshot = {
+  preference: NotificationMode;
+  counts: Record<string, number>;
+  reactions: Record<string, number>;
+  badge?: Uint8Array;
+  replaced: string[];
+};
+type Bridge = {
+  sync: (snapshot: Snapshot | null) => Promise<void>;
+  show: (message: { peer: string; preview?: Preview; replySession?: string } &
+    ({ count: number } | { reaction: number })) => Promise<void>;
+  onOpen: (listener: (peer: string) => void) => () => void;
+  onReply: (listener: (response: NotificationReply & { session: string }) => Promise<boolean>) => () => void;
+};
+const bridge = () => (window as unknown as { pepper: { notifications: Bridge } }).pepper.notifications;
+export const onNotificationOpen = (listener: (peer: string) => void) => bridge().onOpen(listener);
+
+const key = 'pepper:notifications-changed';
+function listen(listener: () => void) {
+  window.addEventListener(key, listener);
+  return () => window.removeEventListener(key, listener);
+}
+
+// Electron's Windows nativeImage expects premultiplied BGRA pixels.
+function circle(size: number, draw: (ctx: CanvasRenderingContext2D) => void, photo?: HTMLImageElement) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  // Windows has one toast icon slot. Keep the sender as an inset and
+  // send only the same fixed-size bitmap to the main process.
+  if (photo) {
+    const { naturalWidth: w, naturalHeight: h } = photo;
+    const side = Math.min(w, h);
+    ctx.roundRect(0, 0, 96, 96, 14);
+    ctx.clip();
+    ctx.drawImage(photo, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 96, 96);
+    ctx.beginPath();
+    ctx.arc(74, 74, 21, 0, 2 * Math.PI);
+    ctx.fillStyle = 'white';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.translate(55, 55);
+    ctx.scale(38 / 96, 38 / 96);
+  }
+  ctx.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI);
+  ctx.clip();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  draw(ctx);
+  const pixels = ctx.getImageData(0, 0, size, size).data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3] / 255;
+    const r = pixels[i];
+    pixels[i] = pixels[i + 2] * a;
+    pixels[i + 1] *= a;
+    pixels[i + 2] = r * a;
+  }
+  return new Uint8Array(pixels.buffer);
+}
+
+function badge(count: number) {
+  return circle(32, ctx => {
+    ctx.fillStyle = pepper.cayenne.primary;
+    ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = pepper.cayenne.onPrimary;
+    ctx.font = 'bold 21px "Segoe UI", sans-serif';
+    ctx.fillText(count > 99 ? '99+' : String(count), 16, 16, 26);
+  });
+}
+
+// A toast outlives the app's theme. Match the Apple and Android monograms.
+async function portrait(person: Person, photo?: HTMLImageElement) {
+  if (person.photo && person.photo.length <= 24576) {
+    const image = new Image();
+    image.src = avatarUri(person.photo);
+    try {
+      await image.decode();
+      return circle(96, ctx => ctx.drawImage(image, 0, 0, 96, 96), photo);
+    } catch { /* Use the monogram for unsupported photos. */ }
+  }
+  const swatch = pepper.cayenne[avatarSwatch(person.id)];
+  const words = person.name.trim().split(/\s+/);
+  const segments = new Intl.Segmenter();
+  const initial = (word: string) => segments.segment(word).containing(0)?.segment ?? '';
+  const initials = initial(words[0]) + (words.length > 1 ? initial(words.at(-1)!) : '');
+  return circle(96, ctx => {
+    ctx.fillStyle = swatch;
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.fillStyle = pepper.cayenne.text;
+    ctx.font = '600 37px "Segoe UI", sans-serif';
+    ctx.fillText(initials.toUpperCase() || '?', 48, 48, 76);
+  }, photo);
+}
+
+// usePush runs inside useMailbox. Bind the returned session loader before
+// its passive effects so the toast and transcript share one cache and queue.
+const readers = new WeakMap<Device, NonNullable<ChatsProps['loadImage']>>();
+export function useNotificationPhotos(device: Device, read: ChatsProps['loadImage']) {
+  useLayoutEffect(() => {
+    if (!read) return;
+    readers.set(device, read);
+    return () => { readers.delete(device); };
+  }, [device, read]);
+}
+
+let loading = 0;
+export async function notificationPhoto(message: Message, read: ChatsProps['loadImage'], active: () => boolean) {
+  const { image } = message;
+  // Ordinary stills without a declared size are capped at 384 KiB by
+  // mediaInfo. Don't fetch extended originals, motion or video for a toast.
+  if (!read || !image || image.kind || image.motionSize || image.hdrSize || message.attachment ||
+      message.notificationPreview || message.status !== 'received' || (image.size ?? 0) > 384 * 1024 ||
+      image.width > 1600 || image.height > 1600 || loading >= 2 || !active()) return;
+  let expired = false;
+  const live = () => !expired && active();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>(resolve => { timer = setTimeout(resolve, 850); });
+  loading++;
+  const load = async () => {
+    const uri = await read(message, live);
+    if (!live() || uri.length > 512 * 1024 + 'data:image/jpeg;base64,'.length || !matchesMediaUri(image, uri)) return;
+    const photo = new Image();
+    photo.src = uri;
+    await photo.decode();
+    if (live() && photo.naturalWidth && photo.naturalHeight) return photo;
+  };
+  try {
+    return await Promise.race([timeout, load().finally(() => { loading--; })]);
+  } catch {
+    // A slow or unavailable photo must never suppress the alert.
+    return;
+  } finally {
+    expired = true;
+    clearTimeout(timer);
+  }
+}
+
+async function preview(book: AddressBook, peer: string, reaction: ReactionAlert | undefined, source: Message | undefined,
+  read: ChatsProps['loadImage'], active: () => boolean): Promise<Preview | undefined> {
+  const content = notificationContent(book, peer, mediaLabel, reaction, source);
+  if (!content) return;
+  const photo = source && !reaction ? await notificationPhoto(source, read, active) : undefined;
+  if (active()) return { title: content.title, body: content.body, icon: await portrait(content.sender, photo) };
+}
+
+const pending = new Map<string | number, symbol>();
+export function revokePush() {
+  pending.clear();
+  return bridge().sync(null);
+}
+
+// Windows receives incoming messages directly over the live desktop session.
+// Use the node's per-chat unread snapshot, since a read elsewhere doesn't
+// advance the message cursor or change the local message's 'received' status.
+export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported: boolean, total?: number,
+  snapshot?: PushSnapshot, book?: AddressBook, counts?: Record<string, number>, reply?: ReplyHandler): NotificationControl {
+  const choice = useMemo(() => notificationChoice(device.account.id), [device.account.id]);
+  const { mode, offer } = notificationPolicy(useSyncExternalStore(listen, choice.read));
+  function change(value: NotificationMode | 'later') {
+    choice.save(value);
+    window.dispatchEvent(new Event(key));
+  }
+  const previous = useRef<Baseline | null>(null);
+  const revision = snapshot?.device === device ? snapshot.inbox?.revision : undefined;
+  const reactionAlerts = snapshot?.device === device ? snapshot.reactionAlerts : undefined;
+  const unreadRevision = snapshot?.device === device ? snapshot.unreadRevision : undefined;
+  const unreadEdits = snapshot?.device === device ? snapshot.unreadEdits : undefined;
+  const currentBook = useEffectEvent(() => book);
+  // A live toast belongs to one pairing. Never send device credentials to
+  // the toast process or let a delayed IPC delivery cross a login boundary.
+  const session = useMemo(() => crypto.randomUUID(), [device.account.id, device.url, device.token]);
+  const answer = useEffectEvent(async ({ session: source, ...response }: NotificationReply & { session: string }) => {
+    if (source !== session || choice.read() !== 'preview' || !reply) return false;
+    return reply(response);
+  });
+  useEffect(() => bridge().onReply(response => answer(response)), []);
+  useEffect(() => () => {
+    previous.current = null;
+    void revokePush();
+  }, [session]);
+  useEffect(() => {
+    const data = currentBook();
+    if (total === undefined || !counts || data?.account.id !== device.account.id ||
+        Object.values(counts).reduce((sum, n) => sum + n, 0) !== total) return;
+    const before = previous.current;
+    const { latest, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits);
+    const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, reactionAlerts, data.account.id);
+    previous.current = { counts, preference: mode, latest, lastReaction, reactions, unreadRevision };
+    void bridge().sync({ counts, preference: mode, badge: total ? badge(total) : undefined, replaced, reactions });
+    for (const key of pending.keys()) {
+      if (before?.preference !== mode || (typeof key === 'number' ? !Object.values(reactions).includes(key)
+        : before.counts[key] !== counts[key] || replaced.includes(key))) pending.delete(key);
+    }
+    // First sync establishes a baseline. Older unread messages count toward
+    // the badge but shouldn't generate a burst of alerts on launch.
+    if (!before || before.preference !== mode || mode === 'off' || document.hasFocus()) return;
+    const notify = (peer: string, reaction?: ReactionAlert) => {
+      const key = reaction?.entry ?? peer;
+      const token = Symbol();
+      pending.set(key, token);
+      const active = () => pending.get(key) === token && mode === choice.read();
+      const current = latest.get(peer);
+      // Group and direct messages from the same sender can reuse an ID.
+      const source = mode === 'preview' && !reaction ? reports.get(peer) ?? (current && data.messages.find(m =>
+        m.sender === current.sender && m.id === current.id && m.status === 'received' &&
+        m.recipient === (peer === current.sender ? data.account.id : peer))) : undefined;
+      const content = mode === 'preview'
+        ? preview(data, peer, reaction, source, readers.get(device), active).catch(() => undefined)
+        : Promise.resolve(undefined);
+      void content.then(result => {
+        if (!active()) return;
+        pending.delete(key);
+        const identity = reaction ? { reaction: reaction.entry } : { count: counts[peer] };
+        return bridge().show({ peer, ...identity, preview: result, replySession: result && reply ? session : undefined });
+      });
+    };
+    for (const peer of arrivals.slice(-16)) notify(peer);
+    for (const reaction of reacted) notify(reaction.peer, reaction);
+  }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits]);
+  return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false,
+    change, offer, dismiss: () => change('later') };
+}

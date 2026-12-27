@@ -1,0 +1,1 @@
+-keep class com.friendlyventures.pepper.iroh.PepperIrohModule { native <methods>; }

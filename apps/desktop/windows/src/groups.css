@@ -1,0 +1,61 @@
+.win-action.win-group-create {
+  width: 100%;
+  min-height: 34px;
+  background: var(--selection);
+  font-size: 14px;
+}
+.win-group-invitation { display: grid; gap: 6px; }
+.win-group-row { display: flex; align-items: center; gap: 8px; }
+.win-group-row > h1 { flex: 1; }
+.win-group-row > button { flex-shrink: 0; }
+.win-group-picker .win-new-group { gap: 8px; }
+.win-group-picker .win-members { display: grid; max-height: none; gap: 2px; }
+.win-group-picker .win-member { padding-inline: 6px; gap: 8px; }
+.win-group-picker .win-member > bdi { flex: 1; text-align: start; }
+.win-group-circle { color: var(--muted); flex: none; }
+.win-group-check {
+  width: 16px;
+  height: 16px;
+  margin-inline: 1px;
+  background: var(--primary);
+  color: var(--onPrimary);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex: none;
+}
+.win-icon.win-group-back {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  color: var(--muted);
+  background: var(--background);
+}
+.win-detail:has(> .win-center .win-group-picker) > .win-close { display: none; }
+.win-group-entry { display: grid; gap: 4px; }
+.win-group-confirm { justify-content: flex-end; }
+.win-profile-body > .win-form.win-profile-members { gap: 12px; }
+.win-profile-body .win-profile-members > .win-members-heading { padding: 0; min-height: 30px; }
+.win-group-entry .win-member-row { gap: 8px; }
+.win-group-entry .win-member-row .win-member { min-height: 44px; margin-inline-start: -6px; padding: 6px; }
+
+/* Present the picker inside the chat pane. The native dialog keeps Tab, Escape
+   and outside clicks inside the review even while a group change is pending. */
+.win-detail { anchor-name: --group-pane; }
+dialog.win-group-dialog.win-add-members {
+  position: fixed;
+  position-anchor: --group-pane;
+  inset: anchor(top, var(--titlebar-height)) anchor(right, 0) anchor(bottom, 0) anchor(left, 0);
+  margin: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  max-width: none;
+  padding: 40px 16px 16px;
+  background: var(--background);
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+dialog.win-add-members[open] { display: flex; }
+dialog.win-add-members::backdrop { background: transparent; }

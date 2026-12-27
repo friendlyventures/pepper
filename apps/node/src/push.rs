@@ -1,0 +1,1976 @@
+//! Delivery uses opaque capabilities, device-encrypted previews and opt-in counts.
+use super::{Denied, Shared, Store, digest, images, now};
+use anyhow::{Result, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::{Client, redirect};
+use ring::{aead, hmac};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const GATEWAY: &str = "https://push.peppermessenger.com/v1";
+const SCHEMA: &str = "
+PRAGMA foreign_keys=ON;
+CREATE TEMP TABLE IF NOT EXISTS silent_pilot_reply(
+    group_id TEXT NOT NULL, bot TEXT NOT NULL, PRIMARY KEY(group_id,bot)
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_routes (
+    device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    route TEXT NOT NULL, credential TEXT NOT NULL UNIQUE
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_jobs (
+    event TEXT PRIMARY KEY,
+    device TEXT NOT NULL REFERENCES push_routes(device) ON DELETE CASCADE,
+    expires INTEGER NOT NULL, due INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS push_due ON push_jobs(due);
+";
+
+pub(super) fn initialize(db: &mut Connection) -> Result<()> {
+    db.execute_batch(SCHEMA)?;
+    // Existing clients may have received any position up to the current tip.
+    // New pairings start at zero and advance only on authenticated sync.
+    if !db.column_exists(None, "devices", "issued_cursor")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE devices ADD COLUMN issued_cursor INTEGER NOT NULL DEFAULT 0;
+             UPDATE devices SET issued_cursor=(SELECT COALESCE(MAX(changed),0) FROM messages);",
+        )?;
+        tx.commit()?;
+    }
+    // Existing devices keep generic alerts until each one supplies its own key.
+    if !db.column_exists(None, "push_routes", "preview_key")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE push_routes ADD COLUMN preview_key BLOB CHECK(length(preview_key)=32);
+             ALTER TABLE push_jobs ADD COLUMN preview TEXT;",
+        )?;
+        tx.commit()?;
+    }
+    if !db.column_exists(None, "push_routes", "badge")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE push_routes ADD COLUMN badge INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE push_jobs ADD COLUMN badge_only INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE push_jobs ADD COLUMN unread_entry INTEGER REFERENCES unread(entry) ON DELETE CASCADE;
+             CREATE UNIQUE INDEX pending_badge ON push_jobs(device) WHERE badge_only=1;
+             CREATE INDEX pending_alerts ON push_jobs(unread_entry);",
+        )?;
+        tx.commit()?;
+    }
+    // Existing subscriptions keep their legacy provider payloads until the
+    // individual client confirms it can reconcile delivered notifications.
+    if !db.column_exists(None, "push_routes", "inbox_key")? {
+        db.execute_batch(
+            "ALTER TABLE push_routes ADD COLUMN inbox_key BLOB CHECK(length(inbox_key)=32);",
+        )?;
+    }
+    // Keep the DM foreign key intact. Both unread sets allocate from the same
+    // clock, so a device can reconcile all alerts in one opaque inbox window.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS group_alerts(
+            entry INTEGER PRIMARY KEY,
+            message TEXT NOT NULL UNIQUE REFERENCES group_messages(id) ON DELETE CASCADE
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS group_edit_alerts(
+            message TEXT PRIMARY KEY REFERENCES group_messages(id) ON DELETE CASCADE,
+            entry INTEGER NOT NULL, alerted INTEGER NOT NULL
+         ) STRICT;
+         CREATE TRIGGER IF NOT EXISTS group_alert_added AFTER INSERT ON group_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;
+         CREATE TRIGGER IF NOT EXISTS group_alert_removed AFTER DELETE ON group_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;
+         CREATE TRIGGER IF NOT EXISTS group_message_read AFTER UPDATE OF unread ON group_messages
+         WHEN OLD.unread=1 AND NEW.unread=0 BEGIN
+           DELETE FROM group_alerts WHERE message=OLD.id;
+         END;",
+    )?;
+    if !db.column_exists(None, "push_jobs", "group_entry")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE push_jobs ADD COLUMN group_entry INTEGER REFERENCES group_alerts(entry) ON DELETE CASCADE;
+             CREATE INDEX pending_group_alerts ON push_jobs(group_entry);",
+        )?;
+        tx.commit()?;
+    }
+    // Reactions share the device reconciliation clock but never the unread count.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS reaction_alerts(
+           entry INTEGER PRIMARY KEY, peer TEXT NOT NULL, message TEXT NOT NULL,
+           sender TEXT NOT NULL, emoji TEXT NOT NULL, UNIQUE(peer,message,sender)
+         ) STRICT;
+         CREATE TRIGGER IF NOT EXISTS reaction_alert_added AFTER INSERT ON reaction_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;
+         CREATE TRIGGER IF NOT EXISTS reaction_alert_removed AFTER DELETE ON reaction_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;",
+    )?;
+    if !db.column_exists(None, "push_jobs", "reaction_entry")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE push_jobs ADD COLUMN reaction_entry INTEGER REFERENCES reaction_alerts(entry) ON DELETE CASCADE;
+             CREATE INDEX pending_reaction_alerts ON push_jobs(reaction_entry);",
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct ReactionAlert {
+    entry: i64,
+    peer: String,
+    sender: String,
+    emoji: String,
+}
+
+#[derive(Serialize)]
+pub struct Inbox {
+    scope: String,
+    revision: i64,
+    active: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+}
+
+struct InboxTags(hmac::Key);
+
+impl InboxTags {
+    fn new(secret: &[u8; 32]) -> Self {
+        // The gateway knows the route and trigger, so neither can key these
+        // opaque identifiers. Only this archive holds the subscription secret.
+        Self(hmac::Key::new(hmac::HMAC_SHA256, secret))
+    }
+
+    fn tag(&self, label: &[u8], value: &[u8]) -> String {
+        let mut mac = hmac::Context::with_key(&self.0);
+        mac.update(label);
+        mac.update(value);
+        let bytes = mac.sign();
+        format!(
+            "{:032x}",
+            u128::from_be_bytes(bytes.as_ref()[..16].try_into().unwrap())
+        )
+    }
+
+    fn scope(&self) -> String {
+        self.tag(b"pepper-inbox-v1:scope", &[])
+    }
+
+    fn message(&self, entry: i64) -> String {
+        self.tag(b"pepper-inbox-v1:message:", &entry.to_be_bytes())
+    }
+}
+
+impl Inbox {
+    fn snapshot(db: &Connection, secret: &[u8; 32], alert: Option<i64>) -> Result<Self> {
+        let tags = InboxTags::new(secret);
+        let revision = db.query_row("SELECT revision FROM unread_clock", [], |r| r.get(0))?;
+        let mut stmt = db.prepare(
+            // Fill the bounded inbox with unread messages first.
+            "WITH messages AS (
+                 SELECT entry FROM unread UNION ALL SELECT entry FROM group_alerts
+                 ORDER BY entry DESC LIMIT 16
+             ), alerts AS (
+                 SELECT entry,0 AS priority FROM messages
+                 UNION ALL SELECT entry,1 FROM reaction_alerts
+                 ORDER BY priority,entry DESC LIMIT 16
+             ) SELECT entry FROM alerts ORDER BY entry DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut active = Vec::new();
+        let mut id = None;
+        while let Some(row) = rows.next()? {
+            let entry: i64 = row.get(0)?;
+            let opaque = tags.message(entry);
+            if Some(entry) == alert {
+                id = Some(opaque.clone());
+            }
+            active.push(opaque);
+        }
+        Ok(Self {
+            scope: tags.scope(),
+            revision,
+            active,
+            id,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Ticket {
+        claim: String,
+    },
+    Subscribe {
+        route: String,
+        trigger: String,
+        #[serde(rename = "previewKey")]
+        preview_key: Option<String>,
+        #[serde(default)]
+        badge: bool,
+        #[serde(default)]
+        inbox: bool,
+    },
+    Badge {
+        enabled: bool,
+        #[serde(default)]
+        inbox: bool,
+    },
+    SeenReactions {
+        entries: Vec<i64>,
+    },
+    Disable,
+}
+
+pub enum Reply {
+    Ticket(TicketRequest),
+    Updated(Option<Inbox>),
+}
+
+fn valid(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+fn gateway_client() -> reqwest::Result<Client> {
+    let _ = iroh_relay::tls::default_provider()
+        .as_ref()
+        .clone()
+        .install_default();
+    Client::builder()
+        .https_only(true)
+        .redirect(redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+}
+
+// Only the opaque claim crosses the account boundary. Never forward device
+// credentials or request headers to the enrollment endpoint.
+#[derive(Serialize)]
+pub struct TicketRequest {
+    claim: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    signature: String,
+    expires: i64,
+}
+
+impl TicketRequest {
+    fn request(&self) -> reqwest::Result<reqwest::RequestBuilder> {
+        Ok(gateway_client()?
+            .post(format!("{GATEWAY}/ticket"))
+            .json(self))
+    }
+
+    pub async fn fetch(self) -> Result<Value> {
+        let response = self.request()?.send().await?;
+        Self::read(response).await
+    }
+
+    async fn read(mut response: reqwest::Response) -> Result<Value> {
+        ensure!(response.status().is_success(), "ticket unavailable");
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(body.len() + chunk.len() <= 512, "oversized ticket");
+            body.extend_from_slice(&chunk);
+        }
+        let ticket: Ticket = serde_json::from_slice(&body)?;
+        let time = now();
+        ensure!(
+            valid(&ticket.signature) && (time + 30_000..time + 90_000).contains(&ticket.expires),
+            "invalid ticket"
+        );
+        Ok(serde_json::to_value(ticket)?)
+    }
+}
+
+impl Store {
+    // Only for authenticated devices. Alert entry order is shared by both
+    // feeds. Limit the merge before looking up group IDs in the archive.
+    pub(super) fn recent_unread_ids(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        let mut stmt = self.db.prepare_cached(
+            "WITH recent AS (
+                 SELECT entry,sender,id FROM unread
+                 UNION ALL SELECT entry,NULL,message FROM group_alerts
+                 ORDER BY entry DESC LIMIT 128
+             )
+             SELECT coalesce(sender,(SELECT group_id FROM group_messages WHERE id=r.id)),r.id
+             FROM recent r ORDER BY r.entry DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut ids = std::collections::HashMap::<String, Vec<String>>::new();
+        while let Some(row) = rows.next()? {
+            ids.entry(row.get(0)?).or_default().push(row.get(1)?);
+        }
+        Ok(ids)
+    }
+
+    pub fn sync_device(&self, token: &str, after: i64) -> Result<super::Page> {
+        let (device, issued, secret, forwarding, media_quality, news, pin_layout) = self
+            .db
+            .query_row(
+                "SELECT d.id, d.issued_cursor, p.inbox_key, a.hide_forward_sender, d.forwarding_ack,
+                        a.photo_quality, a.video_quality, d.photo_quality_ack, d.video_quality_ack,
+                        a.news_subscribed, a.news_read_through, d.news_ack,
+                        a.pins_as_rows, d.pin_layout_ack
+                 FROM devices d JOIN account a ON a.singleton=1
+                 LEFT JOIN push_routes p ON p.device=d.id WHERE d.digest=?",
+                [digest(token.as_bytes())],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<[u8; 32]>>(2)?,
+                        super::forward::Preference {
+                            hide_sender: row.get(3)?,
+                            ack: row.get(4)?,
+                        },
+                        super::media_quality::Snapshot {
+                            photo_quality: row.get(5)?,
+                            video_quality: row.get(6)?,
+                            photo_quality_ack: row.get(7)?,
+                            video_quality_ack: row.get(8)?,
+                        },
+                        super::news::Snapshot {
+                            subscribed: row.get(9)?,
+                            read_through: row.get(10)?,
+                            ack: row.get(11)?,
+                        },
+                        super::pins::Layout {
+                            rows: row.get(12)?,
+                            ack: row.get(13)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Denied::Auth)?;
+        // After a restore, even an apparently valid cursor may skip new rows
+        // which reused lost change numbers. Rewind to the last position this
+        // copy of the archive actually issued to this device. Don't advance
+        // until the client retries from there, even if the response is lost.
+        let mut page = self.sync(if after > issued { i64::MAX } else { after })?;
+        page.pins = Some(self.pin_snapshot(&device)?);
+        page.pin_layout = Some(pin_layout);
+        page.forwarding = Some(forwarding);
+        page.media_quality = Some(media_quality);
+        page.news = Some(news);
+        page.draft_revision = Some(super::drafts::revision(&self.db)?);
+        page.unread_count += self
+            .db
+            .query_row("SELECT count(*) FROM group_alerts", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+        if after > issued {
+            page.cursor = issued;
+            page.rewind_from = Some(after);
+            page.more = true;
+            return Ok(page);
+        }
+        // Windows also needs the authenticated list without a push route.
+        page.reaction_alerts = self
+            .db
+            .prepare_cached("SELECT entry,peer,sender,emoji FROM reaction_alerts ORDER BY entry")?
+            .query_map([], |row| {
+                Ok(ReactionAlert {
+                    entry: row.get(0)?,
+                    peer: row.get(1)?,
+                    sender: row.get(2)?,
+                    emoji: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if let Some(key) = secret {
+            page.inbox = Some(Inbox::snapshot(&self.db, &key, None)?);
+        }
+        if page.cursor > issued {
+            self.db.execute(
+                "UPDATE devices SET issued_cursor=? WHERE id=?",
+                params![page.cursor, device],
+            )?;
+        }
+        Ok(page)
+    }
+
+    // Issue a request only after authenticating. The caller performs network
+    // I/O after Shared::run has released the account lock.
+    pub fn push(&mut self, token: &str, action: Action) -> Result<Reply> {
+        let tx = self.db.transaction()?;
+        let device: String = tx
+            .query_row(
+                "SELECT id FROM devices WHERE digest=?",
+                [digest(token.as_bytes())],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Denied::Auth)?;
+        let snapshot = match action {
+            Action::Ticket { claim } => {
+                ensure!(valid(&claim), Denied::Invalid);
+                return Ok(Reply::Ticket(TicketRequest { claim }));
+            }
+            Action::Subscribe {
+                route,
+                trigger,
+                preview_key,
+                badge,
+                inbox,
+            } => {
+                ensure!(valid(&route) && valid(&trigger), Denied::Invalid);
+                let preview_key = preview_key.as_deref().map(decode_key).transpose()?;
+                // A replacement route gets a fresh scope. A preview change
+                // cancels pending ciphertext but retains the existing scope.
+                tx.execute(
+                    "DELETE FROM push_routes WHERE device=? AND
+                     (route<>? OR credential<>?)",
+                    params![device, route, trigger],
+                )?;
+                tx.execute(
+                    "DELETE FROM push_jobs WHERE badge_only=0 AND device IN
+                     (SELECT device FROM push_routes WHERE device=? AND preview_key IS NOT ?)",
+                    params![device, preview_key],
+                )?;
+                tx.execute(
+                    "INSERT INTO push_routes(device,route,credential,preview_key)
+                     VALUES(?,?,?,?) ON CONFLICT(device) DO UPDATE SET preview_key=excluded.preview_key",
+                    params![device, route, trigger, preview_key],
+                )?;
+                set_options(&tx, &device, badge, inbox)?
+            }
+            Action::Badge { enabled, inbox } => set_options(&tx, &device, enabled, inbox)?,
+            Action::SeenReactions { entries } => {
+                ensure!(
+                    (1..=16).contains(&entries.len()) && entries.iter().all(|&id| id > 0),
+                    Denied::Invalid
+                );
+                // Exact observed entries only. A newer emoji gets a fresh entry.
+                if tx.execute(
+                    "DELETE FROM reaction_alerts WHERE entry IN (SELECT value FROM json_each(?))",
+                    [serde_json::to_string(&entries)?],
+                )? > 0
+                {
+                    queue_refresh(&tx, now())?;
+                }
+                None
+            }
+            Action::Disable => {
+                tx.execute("DELETE FROM push_routes WHERE device=?", [device])?;
+                None
+            }
+        };
+        tx.commit()?;
+        Ok(Reply::Updated(snapshot))
+    }
+}
+
+fn set_options(db: &Connection, device: &str, enabled: bool, inbox: bool) -> Result<Option<Inbox>> {
+    let mut secret: Option<[u8; 32]> = db
+        .query_row(
+            "UPDATE push_routes SET badge=? WHERE device=? RETURNING inbox_key",
+            params![enabled, device],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(Denied::Invalid)?;
+    if inbox && secret.is_none() {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|_| anyhow::anyhow!("no entropy"))?;
+        db.execute(
+            "UPDATE push_routes SET inbox_key=? WHERE device=?",
+            params![key, device],
+        )?;
+        secret = Some(key);
+    }
+    if !enabled && secret.is_none() {
+        db.execute(
+            "DELETE FROM push_jobs WHERE device=? AND badge_only=1",
+            [device],
+        )?;
+    }
+    secret
+        .map(|key| Inbox::snapshot(db, &key, None))
+        .transpose()
+}
+
+fn decode_key(hex: &str) -> Result<[u8; 32]> {
+    ensure!(valid(hex), Denied::Invalid);
+    let mut bytes = [0u8; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)?;
+    }
+    Ok(bytes)
+}
+
+const PREVIEW_AAD: &[u8] = b"pepper-preview-v1";
+const MAX_JSON: usize = 1500;
+
+#[derive(Clone, Copy)]
+struct GroupPreview<'a> {
+    id: &'a str,
+    name: &'a str,
+}
+
+fn preview_json(
+    sender: &str,
+    sender_id: Option<&str>,
+    group: Option<GroupPreview<'_>>,
+    body: &str,
+    reaction: bool,
+    mut message: Option<Value>,
+) -> Option<Vec<u8>> {
+    // Redact before flattening the banner. Otherwise the multiline original
+    // also gets copied into the encrypted transcript hint below.
+    let body = if body.trim_start().starts_with("📍 Location") {
+        // Only authenticated sync should insert a pin, never a text stub.
+        message = None;
+        "Location"
+    } else {
+        body
+    };
+    let mut text = body.trim().replace(char::is_control, " ");
+    let encode = |text: &str, message: Option<&Value>| {
+        let mut preview = json!({"sender":sender,"body":text});
+        if reaction {
+            preview["reaction"] = json!(true);
+        } else if let Some(message) = message {
+            preview["message"] = message.clone();
+        }
+        if let Some(id) = sender_id {
+            preview["senderId"] = json!(id);
+        }
+        if let Some(group) = group {
+            preview["groupId"] = json!(group.id);
+            preview["groupName"] = json!(group.name);
+        }
+        serde_json::to_vec(&preview).ok()
+    };
+    // The banner remains a single line. Preserve the original transcript
+    // text only when it differs and both copies fit in the sealed payload.
+    if text != body
+        && let Some(hint) = message.as_mut()
+    {
+        hint["body"] = json!(body);
+        let bytes = encode(&text, Some(hint))?;
+        if bytes.len() <= MAX_JSON {
+            return Some(bytes);
+        }
+        hint.as_object_mut()?.remove("body");
+    }
+    let bytes = encode(&text, message.as_ref())?;
+    if bytes.len() <= MAX_JSON {
+        return Some(bytes);
+    }
+    // Count encoded bytes, including JSON escapes, without splitting a UTF-8 character.
+    let overhead = encode("…", message.as_ref())?.len();
+    // Keep the real ID and dimensions if long sender/group names crowd out the JPEG.
+    if overhead > MAX_JSON
+        && let Some(photo) = message
+            .as_mut()
+            .and_then(|hint| hint.get_mut("photo"))
+            .and_then(Value::as_object_mut)
+        && photo.remove("thumbnail").is_some()
+    {
+        return preview_json(sender, sender_id, group, body, reaction, message);
+    }
+    if overhead > MAX_JSON && message.is_some() {
+        return preview_json(sender, sender_id, group, body, reaction, None);
+    }
+    let mut budget = MAX_JSON.checked_sub(overhead)?;
+    for (index, ch) in text.char_indices() {
+        let size = ch.len_utf8() + usize::from(matches!(ch, '"' | '\\'));
+        if size > budget {
+            text.truncate(index);
+            text.push('…');
+            break;
+        }
+        budget -= size;
+    }
+    encode(&text, message.as_ref())
+}
+
+// Use a fresh nonce for every device and message. Retry the same sealed bytes.
+fn encrypt(key: &[u8; 32], mut plaintext: Vec<u8>) -> Option<String> {
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, key).ok()?);
+    let mut nonce = [0u8; 12];
+    getrandom::fill(&mut nonce).ok()?;
+    key.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(nonce),
+        aead::Aad::from(PREVIEW_AAD),
+        &mut plaintext,
+    )
+    .ok()?;
+    Some(URL_SAFE_NO_PAD.encode([nonce.as_slice(), &plaintext].concat()))
+}
+
+pub(super) struct Preview<'a> {
+    body: &'a str,
+    image: Option<&'a images::Dimensions>,
+    thumbnail: Option<&'a images::Thumbnail>,
+}
+
+impl<'a> Preview<'a> {
+    pub(super) fn new(
+        body: &'a str,
+        image: Option<&'a images::Dimensions>,
+        thumbnail: Option<&'a images::Thumbnail>,
+    ) -> Self {
+        Self {
+            body,
+            image,
+            thumbnail,
+        }
+    }
+
+    fn photo(&self) -> Option<Value> {
+        let images::Dimensions::Visual(v) = self.image? else {
+            return None;
+        };
+        if !v.is_still() {
+            return None;
+        }
+        let mut photo = json!({"width":v.width, "height":v.height});
+        if !self.body.trim().is_empty() {
+            photo["captioned"] = json!(true);
+        }
+        if let Some(jpeg) = self.thumbnail.and_then(images::Thumbnail::encode) {
+            photo["thumbnail"] = json!(jpeg);
+        }
+        Some(photo)
+    }
+}
+
+impl<'a> From<&'a str> for Preview<'a> {
+    fn from(body: &'a str) -> Self {
+        Self::new(body, None, None)
+    }
+}
+
+// Called only for the first successful receive, within its transaction. Bound
+// the backlog even when providers are offline. Message IDs stay encrypted.
+pub(super) fn queue<'a>(
+    db: &Connection,
+    time: i64,
+    sender: &str,
+    body: impl Into<Preview<'a>>,
+    entry: i64,
+) -> Result<()> {
+    queue_alert(db, time, sender, None, body.into(), Alert::Direct(entry))
+}
+
+// Only a committed change from another account, targeting one of our own
+// visible messages, reaches here. Replacing an emoji cancels any older job.
+pub(super) fn reaction(
+    db: &Connection,
+    local: iroh::EndpointId,
+    peer: &str,
+    sender: &str,
+    message: &str,
+    emoji: Option<&str>,
+) -> Result<()> {
+    let time = now();
+    let removed = db.execute(
+        "DELETE FROM reaction_alerts WHERE peer=? AND message=? AND sender=?",
+        params![peer, message, sender],
+    )?;
+    let Some(emoji) = emoji else {
+        if removed > 0 {
+            queue_refresh(db, time)?;
+        }
+        return Ok(());
+    };
+    let entry = db.query_row(
+        "INSERT INTO reaction_alerts(entry,peer,message,sender,emoji)
+         SELECT revision+1,?,?,?,? FROM unread_clock RETURNING entry",
+        params![peer, message, sender, emoji],
+        |r| r.get(0),
+    )?;
+    db.execute(
+        "DELETE FROM reaction_alerts WHERE entry IN (
+            SELECT entry FROM reaction_alerts ORDER BY entry DESC LIMIT -1 OFFSET 16)",
+        [],
+    )?;
+    queue_alert(
+        db,
+        time,
+        sender,
+        (peer != sender).then_some((local, peer)),
+        format!(
+            "Reacted {emoji} to your {}",
+            if message.starts_with("caption:") {
+                "caption"
+            } else {
+                "message"
+            }
+        )
+        .as_str()
+        .into(),
+        Alert::Reaction(entry),
+    )
+}
+
+// Called inside the receive transaction for new, live group posts only.
+// A report keeps its message ID and place in the transcript. Give each
+// notifying edit its own reconciliation tag, replacing any earlier alert
+// without incrementing the unread count twice. Runs in the edit transaction.
+pub(super) fn queue_group_edit(
+    db: &Connection,
+    local: iroh::EndpointId,
+    group: &str,
+    sender: &str,
+    id: &str,
+    body: &str,
+) -> Result<()> {
+    if db.execute(
+        "UPDATE group_messages SET unread=1 WHERE group_id=? AND sender=? AND id=?
+          AND EXISTS(SELECT 1 FROM group_chats WHERE id=group_messages.group_id AND state='joined')",
+        params![group,sender,id],
+    )? == 0 {
+        return Ok(());
+    }
+    db.execute("DELETE FROM group_alerts WHERE message=?", [id])?;
+    // Keep this marker after read. Devices may still have a read queued
+    // offline for an older revision or the original post.
+    db.execute(
+        "INSERT INTO group_edit_alerts(message,entry,alerted)
+         VALUES(?,(SELECT revision+1 FROM unread_clock),?)
+         ON CONFLICT(message) DO UPDATE SET entry=excluded.entry,alerted=excluded.alerted",
+        params![id, now()],
+    )?;
+    queue_group(db, local, group, sender, id, body)
+}
+
+pub(super) fn queue_group<'a>(
+    db: &Connection,
+    local: iroh::EndpointId,
+    group: &str,
+    sender: &str,
+    id: &str,
+    body: impl Into<Preview<'a>>,
+) -> Result<()> {
+    let entry: Option<i64> = db
+        .query_row(
+            "INSERT INTO group_alerts(entry,message)
+             SELECT revision+1,id FROM unread_clock, group_messages
+             WHERE id=? AND group_id=? AND sender=? AND unread=1
+             ON CONFLICT(message) DO NOTHING RETURNING entry",
+            params![id, group, sender],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(entry) = entry else {
+        return Ok(());
+    };
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM push_routes)
+            AND NOT EXISTS(SELECT 1 FROM silent_pilot_reply WHERE group_id=? AND bot=?)",
+        params![group, sender],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    // Compress a delayed batch into one pending alert per chat. All unread
+    // messages still count toward the badge. Leave recent live alerts alone.
+    let time = now();
+    db.execute(
+        "DELETE FROM push_jobs WHERE group_entry IS NOT NULL
+         AND EXISTS(SELECT 1 FROM group_messages WHERE id=?1 AND created<?2)
+         AND NOT EXISTS(SELECT 1 FROM group_edit_alerts WHERE message=?1 AND alerted>=?2)
+         AND EXISTS(SELECT 1 FROM group_alerts a JOIN group_messages m ON m.id=a.message
+                    WHERE a.entry=push_jobs.group_entry AND m.group_id=?3 AND m.created<?2
+                    AND NOT EXISTS(SELECT 1 FROM group_edit_alerts WHERE message=m.id AND alerted>=?2))",
+        params![id, time - 60_000, group],
+    )?;
+    queue_alert(
+        db,
+        time,
+        sender,
+        Some((local, group)),
+        body.into(),
+        Alert::Group(entry),
+    )
+}
+
+enum Alert {
+    Direct(i64),
+    Group(i64),
+    Reaction(i64),
+}
+
+// Only sync can commit the message. Its cursor tells clients when to drop
+// the temporary preview, even if the first sync already contains a deletion.
+struct MessageHint {
+    alert: i64,
+    id: String,
+    created_at: i64,
+    cursor: i64,
+}
+
+impl Alert {
+    fn hint(&self, db: &Connection) -> Option<MessageHint> {
+        let (alert, sql) = match self {
+            Self::Direct(entry) => (
+                *entry,
+                "SELECT m.id,json_extract(CAST(m.wire AS TEXT),'$.createdAt'),m.changed
+                 FROM unread u JOIN messages m USING(sender,id) WHERE u.entry=?",
+            ),
+            Self::Group(entry) => (
+                *entry,
+                "SELECT m.id,m.created,m.cursor FROM group_alerts a
+                 JOIN group_messages m ON m.id=a.message WHERE a.entry=?",
+            ),
+            Self::Reaction(_) => return None,
+        };
+        // A missing projection must never block delivery of the message.
+        db.prepare_cached(sql)
+            .ok()?
+            .query_row([alert], |row| {
+                Ok(MessageHint {
+                    alert,
+                    id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    cursor: row.get(2)?,
+                })
+            })
+            .ok()
+    }
+}
+
+impl MessageHint {
+    fn bind(&self, secret: &[u8; 32]) -> Value {
+        let tags = InboxTags::new(secret);
+        json!({
+            "scope": tags.scope(), "tag": tags.message(self.alert),
+            "id": self.id, "createdAt": self.created_at, "entry": self.cursor,
+        })
+    }
+}
+
+fn queue_alert(
+    db: &Connection,
+    time: i64,
+    sender: &str,
+    group: Option<(iroh::EndpointId, &str)>,
+    content: Preview<'_>,
+    alert: Alert,
+) -> Result<()> {
+    let (direct, post, reaction) = match alert {
+        Alert::Direct(e) => (Some(e), None, None),
+        Alert::Group(e) => (None, Some(e), None),
+        Alert::Reaction(e) => (None, None, Some(e)),
+    };
+    let title;
+    let (name, group): (Option<String>, _) = if let Some((local, id)) = group {
+        let author = db
+            .query_row(
+                "SELECT coalesce(p.name,m.name) FROM group_members m
+                 LEFT JOIN peers p ON p.id=m.id WHERE m.group_id=?1 AND m.id=?2
+                 UNION ALL SELECT name FROM group_bots WHERE group_id=?1 AND id=?2 AND active",
+                params![id, sender],
+                |row| row.get(0),
+            )
+            .optional()?;
+        title = super::group_device::name(db, local, id)?;
+        (author, Some(GroupPreview { id, name: &title }))
+    } else {
+        (
+            db.query_row(
+                "SELECT name FROM peers WHERE id=?1
+                 UNION ALL SELECT name FROM bot_contacts WHERE id=?1",
+                [sender],
+                |r| r.get(0),
+            )
+            .optional()?,
+            None,
+        )
+    };
+    db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
+    // One indexed lookup for all devices, skipped for generic and legacy alerts.
+    let body = images::preview(content.body, content.image);
+    let hint = std::cell::LazyCell::new(|| alert.hint(db).map(|hint| (hint, content.photo())));
+    let mut routes = db.prepare("SELECT device,preview_key,inbox_key FROM push_routes")?;
+    let mut insert = db.prepare(
+        "INSERT INTO push_jobs(event,device,expires,due,preview,unread_entry,group_entry,reaction_entry)
+         VALUES(lower(hex(randomblob(32))),?1,?2+60000,?2,?3,?4,?5,?6)",
+    )?;
+    let mut rows = routes.query([])?;
+    while let Some(row) = rows.next()? {
+        let device: String = row.get(0)?;
+        let key: Option<[u8; 32]> = row.get(1)?;
+        let inbox: Option<[u8; 32]> = row.get(2)?;
+        let preview = key.zip(name.as_deref()).and_then(|(key, name)| {
+            let sender_id = inbox.map(|_| sender);
+            let message = inbox.and_then(|secret| {
+                hint.as_ref().map(|(h, photo)| {
+                    let mut bound = h.bind(&secret);
+                    if let Some(photo) = photo {
+                        bound["photo"] = photo.clone();
+                    }
+                    bound
+                })
+            });
+            encrypt(
+                &key,
+                preview_json(name, sender_id, group, body, reaction.is_some(), message)?,
+            )
+        });
+        insert.execute(params![device, time, preview, direct, post, reaction])?;
+    }
+    // Match the inbox window. Reactions never evict unread message jobs.
+    db.execute(
+        "DELETE FROM push_jobs WHERE rowid IN (
+           SELECT job FROM (SELECT j.rowid AS job,
+             CASE WHEN inbox_key IS NULL THEN 8 ELSE 16 END AS capacity,
+             row_number() OVER (PARTITION BY device ORDER BY reaction_entry IS NOT NULL, j.rowid DESC) AS rank
+             FROM push_jobs j JOIN push_routes USING(device) WHERE badge_only=0) WHERE rank>capacity)",
+        [],
+    )?;
+    Ok(())
+}
+
+// A batch of reads needs only one silent refresh per subscribed device.
+pub(super) fn queue_refresh(db: &Connection, time: i64) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO push_jobs(event,device,expires,due,badge_only)
+         SELECT lower(hex(randomblob(32))),device,?1+60000,?1,1 FROM push_routes
+         WHERE badge=1 OR inbox_key IS NOT NULL",
+        [time],
+    )?;
+    Ok(())
+}
+
+struct Job {
+    event: String,
+    route: String,
+    credential: String,
+    expires: i64,
+    attempt: u32,
+    preview: Option<String>,
+    badge: Option<i64>,
+    badge_only: bool,
+    inbox: Option<Inbox>,
+}
+
+fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
+    db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
+    // Look up the total at dispatch, including retries, so an older job cannot
+    // restore the count from before a read or another incoming message. Keep
+    // previews in receive order even if the provider throttles an earlier one.
+    let row = db
+        .query_row(
+            "SELECT event,route,credential,expires,attempt,preview,
+                    CASE WHEN badge=1 THEN (SELECT count(*) FROM unread)+(SELECT count(*) FROM group_alerts) END,badge_only,
+                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry)
+             FROM push_jobs j JOIN push_routes USING(device)
+             WHERE due<=? AND (badge_only=1 OR NOT EXISTS (
+               SELECT 1 FROM push_jobs prev WHERE prev.device=j.device
+               AND prev.badge_only=0 AND prev.rowid<j.rowid
+             )) ORDER BY badge_only DESC,due,j.rowid LIMIT 1",
+            [time],
+            |r| {
+                Ok((
+                    Job {
+                        event: r.get(0)?,
+                        route: r.get(1)?,
+                        credential: r.get(2)?,
+                        expires: r.get(3)?,
+                        attempt: r.get(4)?,
+                        preview: r.get(5)?,
+                        badge: r.get(6)?,
+                        badge_only: r.get(7)?,
+                        inbox: None,
+                    },
+                    r.get::<_, Option<[u8; 32]>>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((mut job, key, entry)) = row else {
+        return Ok(None);
+    };
+    if let Some(key) = key {
+        let inbox = Inbox::snapshot(db, &key, entry)?;
+        // Never deliver an old alert after a read or eviction. A pre-upgrade
+        // queue may also contain an alert without a matching unread entry.
+        if !job.badge_only && inbox.id.is_none() {
+            db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
+            return Ok(None);
+        }
+        job.inbox = Some(inbox);
+    }
+    Ok(Some(job))
+}
+
+fn finish(db: &Connection, job: Job, status: u16, time: i64) -> Result<()> {
+    match status {
+        410 => {
+            db.execute(
+                "DELETE FROM push_routes WHERE credential=? AND route=?
+                 AND EXISTS (SELECT 1 FROM push_jobs WHERE event=? AND device=push_routes.device)",
+                params![job.credential, job.route, job.event],
+            )?;
+        }
+        0 | 408 | 429 | 500..=599 => {
+            let delay = (1000 << job.attempt.min(4)) + i64::from(job.event.as_bytes()[0]) * 5;
+            let delay = if status == 429 {
+                delay.max(3000)
+            } else {
+                delay
+            };
+            db.execute(
+                "UPDATE push_jobs SET attempt=attempt+1,due=? WHERE event=?",
+                params![time + delay, job.event],
+            )?;
+        }
+        _ => {
+            db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
+        }
+    }
+    Ok(())
+}
+
+impl Job {
+    fn body(&self) -> Value {
+        let mut body = json!({"route":self.route,"event":self.event,"expires":self.expires});
+        if let Some(preview) = &self.preview {
+            body["preview"] = json!(preview);
+        }
+        if let Some(badge) = self.badge {
+            body["badge"] = json!(badge);
+        }
+        if self.badge_only {
+            body["badgeOnly"] = json!(true);
+        }
+        if let Some(inbox) = &self.inbox {
+            body["inbox"] = json!(inbox);
+        }
+        body
+    }
+}
+
+// One bounded worker per account, and no network I/O inside Shared::run.
+pub async fn dispatch(db: Shared) -> ! {
+    let client = loop {
+        if let Ok(client) = gateway_client() {
+            break client;
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    };
+    loop {
+        let Ok(Some(job)) = db.run(|s| next(&s.db, now())).await else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        };
+        let status = client
+            .post(format!("{GATEWAY}/send"))
+            .bearer_auth(&job.credential)
+            .json(&job.body())
+            .send()
+            .await
+            .map(|r| r.status().as_u16())
+            .unwrap_or(0);
+        let _ = db.run(move |s| finish(&s.db, job, status, now())).await;
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    pub(in crate::store) fn subscribe_photos(store: &mut Store) -> Result<()> {
+        let token = store.test_device()?;
+        store.push(
+            &token,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: false,
+                inbox: true,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::store) fn take_photo(db: &Connection) -> Result<Value> {
+        let job = next(db, now())?.unwrap();
+        let request = job.body();
+        assert_private_metadata(&request, &["photo", "thumbnail", "captioned"]);
+        let mut sealed = URL_SAFE_NO_PAD.decode(request["preview"].as_str().unwrap())?;
+        let key =
+            aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &[0x3c; 32]).unwrap());
+        let bytes = key
+            .open_in_place(
+                aead::Nonce::try_assume_unique_for_key(&sealed[..12]).unwrap(),
+                aead::Aad::from(PREVIEW_AAD),
+                &mut sealed[12..],
+            )
+            .unwrap();
+        assert!(bytes.len() <= 1500);
+        let preview: Value = serde_json::from_slice(bytes)?;
+        let message = &preview["message"];
+        assert_eq!(message["tag"], request["inbox"]["id"]);
+        let jpeg = message["photo"]["thumbnail"].as_str().unwrap();
+        assert!(jpeg.len() <= 1024);
+        let raw = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
+        let image = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg)?;
+        assert!(image.width().max(image.height()) <= 96);
+        finish(db, job, 204, now())?;
+        Ok(preview)
+    }
+
+    // Random base64url ciphertext can contain short names like "Bob". Check
+    // the visible fields separately and authenticate the actual wire preview
+    // in the caller before checking its contents.
+    fn assert_private_metadata(request: &Value, private: &[&str]) {
+        let mut visible = request.clone();
+        visible.as_object_mut().unwrap().remove("preview");
+        let metadata = visible.to_string();
+        for value in private {
+            assert!(!metadata.contains(value), "private value in push metadata");
+        }
+    }
+
+    #[test]
+    fn restored_device_resumes_before_reused_change_numbers() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("alice");
+        let mut alice = Store::open(&path, Some("Alice"))?;
+        let bob = Store::open(&root.path().join("bob"), Some("Bob"))?
+            .account
+            .id;
+        alice.peer(bob, "Bob")?;
+        let phone = alice.test_device()?;
+        let laptop = alice.test_device()?;
+        alice.submit(bob, Uuid::new_v4(), "first".into(), None)?;
+        let checkpoint = alice.sync_device(&phone, 0)?.cursor;
+        let backup = root.path().join("backup");
+        alice
+            .db
+            .execute("VACUUM INTO ?", [backup.to_str().unwrap()])?;
+        alice.submit(bob, Uuid::new_v4(), "before restore".into(), None)?;
+        let stale = alice.sync_device(&phone, checkpoint)?.cursor;
+        drop(alice);
+        std::fs::rename(backup, path.join("node.sqlite"))?;
+        let mut alice = Store::open(&path, None)?;
+        let new = alice.submit(bob, Uuid::new_v4(), "after restore".into(), None)?;
+        // Another device has already observed the reused cursor.
+        assert_eq!(alice.sync_device(&laptop, 0)?.cursor, stale);
+        for _ in 0..2 {
+            let rewind = alice.sync_device(&phone, stale)?;
+            assert_eq!(rewind.rewind_from, Some(stale));
+            assert_eq!(rewind.cursor, checkpoint);
+            assert!(rewind.more && rewind.messages.is_empty());
+        }
+        let recovered = alice.sync_device(&phone, checkpoint)?;
+        assert_eq!(recovered.messages.len(), 1);
+        assert_eq!(recovered.messages[0].id, new.id);
+        let before = alice.db.total_changes();
+        let idle = alice.sync_device(&phone, recovered.cursor)?;
+        assert!(!idle.more && idle.messages.is_empty() && idle.rewind_from.is_none());
+        assert_eq!(alice.db.total_changes(), before);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn enrollment_forwards_only_authenticated_claims_and_bounds_tickets() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut bob = Store::open(&dir.path().join("bob"), Some("Bob"))?;
+        let token = bob.test_device()?;
+        let claim = "ab".repeat(32);
+        let ticket = |claim: &str| Action::Ticket {
+            claim: claim.to_owned(),
+        };
+        assert!(bob.push("bad token", ticket(&claim)).is_err());
+        assert!(bob.push(&token, ticket(&claim.to_uppercase())).is_err());
+        assert!(bob.push(&token, ticket(&claim[1..])).is_err());
+        let Reply::Ticket(ticket) = bob.push(&token, ticket(&claim))? else {
+            panic!()
+        };
+        let request = ticket.request()?.build()?;
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(
+            request.url().as_str(),
+            "https://push.peppermessenger.com/v1/ticket"
+        );
+        assert!(!request.headers().contains_key("authorization"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap())?,
+            json!({"claim":claim})
+        );
+        let read = |code, body: String| {
+            let response = axum::http::Response::builder()
+                .status(code)
+                .body(body)
+                .unwrap();
+            TicketRequest::read(response.into())
+        };
+        let good = json!({"signature":"c".repeat(64),"expires":now()+60_000});
+        assert_eq!(read(200, good.to_string()).await?, good);
+        assert!(read(307, good.to_string()).await.is_err());
+        assert!(
+            read(200, format!("{}{}", good, " ".repeat(512)))
+                .await
+                .is_err()
+        );
+        for bad in [
+            json!({"signature":"C".repeat(64),"expires":now()+60_000}),
+            json!({"signature":"c".repeat(64),"expires":now()}),
+            json!({"signature":"c".repeat(64),"expires":now()+600_000}),
+            json!({"signature":"c".repeat(64),"expires":now()+60_000,"extra":true}),
+        ] {
+            assert!(read(200, bad.to_string()).await.is_err());
+        }
+        assert!(next(&bob.db, now())?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_and_reading_on_two_devices_with_badges_off() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bob");
+        let mut bob = Store::open(&path, Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        alice.peer(b, "Bob")?;
+        bob.peer(a, "Alice")?;
+        let phone = bob.test_device()?;
+        let mac = bob.test_device()?;
+        let off = bob.test_device()?;
+        let subscribe = |key: &str, inbox| Action::Subscribe {
+            route: key.repeat(64),
+            trigger: key.repeat(64),
+            preview_key: None,
+            badge: false,
+            inbox,
+        };
+        let mut send = |s: &mut Store| -> Result<Uuid> {
+            alice.submit(b, Uuid::new_v4(), "message".into(), None)?;
+            let id = s.receive(a, &alice.pending(b)?.unwrap())?;
+            alice.delivered(id)?;
+            Ok(id)
+        };
+        let read = |s: &mut Store, ids: &[Uuid]| {
+            s.device_activity("/v1/activity",json!({
+            "peer":a,"receipts":ids.iter().map(|id|json!({"id":id,"read":true})).collect::<Vec<_>>()
+        }))
+        };
+        bob.push(&phone, subscribe("a", false))?;
+        let first = send(&mut bob)?;
+        // Start from a pre-inbox archive with an active route and a queued alert.
+        bob.db.execute_batch(
+            "DROP TRIGGER unread_added; DROP TRIGGER unread_removed;
+            DROP TRIGGER group_alert_added; DROP TRIGGER group_alert_removed;
+            DROP TRIGGER reaction_alert_added; DROP TRIGGER reaction_alert_removed;
+            DROP TABLE unread_clock; ALTER TABLE push_routes DROP COLUMN inbox_key;",
+        )?;
+        drop(bob);
+        let mut bob = Store::open(&path, None)?;
+        assert!(bob.sync_device(&phone, 0)?.inbox.is_none());
+        assert!(next(&bob.db, now())?.unwrap().inbox.is_none());
+        let Reply::Updated(Some(start)) = bob.push(
+            &phone,
+            Action::Badge {
+                enabled: false,
+                inbox: true,
+            },
+        )?
+        else {
+            panic!()
+        };
+        assert_eq!(start.revision, 1);
+        assert_eq!(start.active.len(), 1);
+        let job = next(&bob.db, now())?.unwrap();
+        assert_eq!(job.body()["inbox"]["id"], start.active[0]);
+        finish(&bob.db, job, 204, now())?;
+        let Reply::Updated(Some(other)) = bob.push(&mac, subscribe("b", true))? else {
+            panic!()
+        };
+        assert_ne!(start.scope, other.scope);
+        assert_ne!(start.active, other.active);
+        let second = send(&mut bob)?;
+        assert!(bob.sync_device(&off, 0)?.inbox.is_none());
+        let mut alerts = Vec::new();
+        for _ in 0..2 {
+            let alert = next(&bob.db, now())?.unwrap();
+            let token = if alert.route == "a".repeat(64) {
+                &phone
+            } else {
+                &mac
+            };
+            let sync = bob.sync_device(token, 0)?.inbox.unwrap();
+            let body = alert.body();
+            assert_eq!(body["inbox"]["scope"], sync.scope);
+            assert_eq!(body["inbox"]["revision"], 2);
+            assert_eq!(body["inbox"]["active"], json!(sync.active));
+            assert_eq!(body["inbox"]["id"], sync.active[0]);
+            assert!(body.get("preview").is_none() && body.get("badge").is_none());
+            assert!(!body.to_string().contains(&a.to_string()));
+            alerts.push(sync.active[0].clone());
+            finish(&bob.db, alert, 204, now())?;
+        }
+        assert_ne!(alerts[0], alerts[1]);
+        assert!(next(&bob.db, now())?.is_none());
+        read(&mut bob, &[first])?;
+        let stale = next(&bob.db, now())?.unwrap();
+        assert_eq!(stale.inbox.as_ref().unwrap().active.len(), 1);
+        read(&mut bob, &[second])?;
+        finish(&bob.db, stale, 204, now())?;
+        for _ in 0..2 {
+            let clear = next(&bob.db, now())?.unwrap();
+            let body = clear.body();
+            assert_eq!(body["badgeOnly"], true);
+            assert!(body.get("badge").is_none() && body["inbox"].get("id").is_none());
+            assert_eq!(body["inbox"]["revision"], 4);
+            assert_eq!(body["inbox"]["active"], json!([]));
+            finish(&bob.db, clear, 204, now())?;
+        }
+        read(&mut bob, &[first, second])?;
+        assert!(next(&bob.db, now())?.is_none());
+        drop(bob);
+        let mut bob = Store::open(&path, None)?;
+        send(&mut bob)?;
+        let after = bob.sync_device(&phone, 0)?.inbox.unwrap();
+        assert_eq!(after.scope, start.scope);
+        assert_eq!(after.revision, 5);
+        assert_ne!(after.active, start.active);
+        for _ in 0..16 {
+            send(&mut bob)?;
+        }
+        let window = bob.sync_device(&phone, 0)?.inbox.unwrap();
+        assert_eq!(window.active.len(), 16);
+        assert!(!window.active.contains(&after.active[0]));
+        let oldest = next(&bob.db, now())?.unwrap();
+        assert_eq!(oldest.body()["inbox"]["revision"], 21);
+        assert_eq!(
+            oldest.body()["inbox"]["id"],
+            oldest.body()["inbox"]["active"][15]
+        );
+        bob.push(&phone, Action::Disable)?;
+        assert!(bob.sync_device(&phone, 0)?.inbox.is_none());
+        bob.push(&phone, subscribe("a", true))?;
+        assert_ne!(
+            bob.sync_device(&phone, 0)?.inbox.unwrap().scope,
+            start.scope
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn counts_follow_local_reads_and_only_opted_in_devices_get_silent_updates() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bob");
+        let mut bob = Store::open(&path, Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let mut carol = Store::open(&dir.path().join("carol"), Some("Carol"))?;
+        let (a, b, c) = (alice.account.id, bob.account.id, carol.account.id);
+        let phone = bob.test_device()?;
+        let tablet = bob.test_device()?;
+        bob.push(
+            &phone,
+            serde_json::from_value(json!({
+                "action":"subscribe","route":"a".repeat(64),"trigger":"b".repeat(64),
+                "previewKey":"c".repeat(64),"badge":true
+            }))?,
+        )?;
+        let toggle = |s: &mut Store, token: &str, enabled| {
+            s.push(
+                token,
+                Action::Badge {
+                    enabled,
+                    inbox: false,
+                },
+            )
+        };
+        assert!(toggle(&mut bob, &tablet, false).is_err());
+        assert!(toggle(&mut bob, "bad token", false).is_err());
+        let send = |sender: &mut Store, bob: &mut Store| -> Result<Uuid> {
+            let peer = sender.account.id;
+            sender.peer(b, "Bob")?;
+            bob.peer(peer, "Contact")?;
+            sender.submit(b, Uuid::new_v4(), "private".into(), None)?;
+            let wire = sender.pending(b)?.unwrap();
+            let id = bob.receive(peer, &wire)?;
+            bob.receive(peer, &wire)?;
+            Ok(id)
+        };
+        let first = send(&mut alice, &mut bob)?;
+        let job = next(&bob.db, now())?.unwrap();
+        assert_eq!(job.body()["badge"], 1);
+        finish(&bob.db, job, 204, now())?;
+        let second = send(&mut carol, &mut bob)?;
+        let cursor = bob.sync(0)?.cursor;
+        let receipt = |s: &mut Store, peer: iroh::EndpointId, id: Uuid, read: bool| {
+            s.device_activity(
+                "/v1/activity",
+                json!({"peer":peer,"receipts":[{"id":id,"read":read}]}),
+            )
+        };
+        receipt(&mut bob, a, first, false)?;
+        let page = bob.sync(cursor)?;
+        assert!(page.messages.is_empty());
+        assert_eq!(page.unread_count, 2);
+        assert_eq!(page.unread_by_peer[&a.to_string()], 1);
+        assert_eq!(page.unread_by_peer[&c.to_string()], 1);
+        let alert = next(&bob.db, now())?.unwrap();
+        assert_eq!(alert.badge, Some(2));
+        finish(&bob.db, alert, 429, now())?;
+        receipt(&mut bob, a, first, true)?;
+        let update = next(&bob.db, now())?.unwrap();
+        assert_eq!(
+            update.body(),
+            json!({"route":update.route,"event":update.event,
+            "expires":update.expires,"badge":1,"badgeOnly":true})
+        );
+        toggle(&mut bob, &phone, false)?;
+        assert!(next(&bob.db, now())?.is_none());
+        let retry = next(&bob.db, now() + 5000)?.unwrap();
+        assert_eq!(retry.badge, None);
+        toggle(&mut bob, &phone, true)?;
+        let enabled = next(&bob.db, now() + 5000)?.unwrap();
+        assert_eq!(enabled.badge, Some(1));
+        assert!(enabled.preview.is_some() && enabled.preview == retry.preview);
+        // Reading the preview's message cancels even a throttled delivery.
+        receipt(&mut bob, c, second, true)?;
+        let clear = next(&bob.db, now())?.unwrap();
+        assert!(clear.badge_only && clear.badge == Some(0));
+        finish(&bob.db, clear, 204, now())?;
+        receipt(&mut bob, c, second, true)?;
+        receipt(&mut bob, c, second, false)?;
+        assert!(next(&bob.db, now() + 5000)?.is_none());
+        assert_eq!(bob.sync(cursor)?.unread_count, 0);
+
+        // Simulate upgrading an existing archive with mixed receipt states.
+        carol.delivered(second)?;
+        let third = send(&mut carol, &mut bob)?;
+        receipt(&mut bob, c, third, false)?;
+        bob.db
+            .execute_batch("DROP TABLE push_jobs; DROP TABLE push_routes; DROP TABLE unread;")?;
+        drop(bob);
+        let bob = Store::open(&path, None)?;
+        let page = bob.sync(cursor)?;
+        assert_eq!(page.unread_count, 1);
+        assert_eq!(page.unread_by_peer[&c.to_string()], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn crowded_photo_push_preserves_dimensions_before_dropping_the_message() -> Result<()> {
+        let hint = json!({"id":"id", "photo":{"width":1200,"height":900,"thumbnail":"A".repeat(1024),"captioned":true}});
+        let name = format!("A{}", "\\".repeat(99));
+        let group = GroupPreview {
+            id: &"b".repeat(107),
+            name: &name,
+        };
+        let body = "📷".repeat(1000);
+        let bytes = preview_json(
+            &name,
+            Some(&"c".repeat(64)),
+            Some(group),
+            &body,
+            false,
+            Some(hint),
+        )
+        .unwrap();
+        assert!(bytes.len() <= MAX_JSON);
+        let preview: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(
+            preview["message"],
+            json!({"id":"id","photo":{"width":1200,"height":900,"captioned":true}})
+        );
+        assert!(preview["body"].as_str().unwrap().ends_with('…'));
+        Ok(())
+    }
+
+    #[test]
+    fn location_notifications_never_include_coordinates_in_the_banner_or_inbox_hint() -> Result<()>
+    {
+        let pin = "📍 Location\ngeo:51.500000,-0.125000;u=12\nTime: 1798143800000";
+        for body in [pin.to_owned(), format!("{pin}\nLive until: 1798144700000")] {
+            let bytes = preview_json(
+                "Alice",
+                Some("alice"),
+                None,
+                &body,
+                false,
+                Some(json!({"id":"m"})),
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes)?,
+                json!({"sender":"Alice","senderId":"alice","body":"Location"})
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn previews_are_device_scoped_and_switching_back_cancels_pending_ciphertext() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut bob = Store::open(&dir.path().join("bob"), Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (from, to) = (alice.account.id, bob.account.id);
+        alice.peer(to, "Bob")?;
+        bob.peer(from, "Alice")?;
+        let phone = bob.test_device()?;
+        let subscribe = |s: &mut Store, preview: Option<String>| {
+            let mut action = json!({"action":"subscribe","route":"a".repeat(64),"trigger":"b".repeat(64),"inbox":true});
+            if let Some(key) = preview {
+                action["previewKey"] = json!(key);
+            }
+            s.push(&phone, serde_json::from_value(action)?)
+        };
+        assert!(subscribe(&mut bob, Some("AB".repeat(32))).is_err());
+        let key = "3c".repeat(32);
+        subscribe(&mut bob, Some(key.clone()))?;
+        // Advance the sync cursor independently of the unread counter.
+        bob.submit(from, Uuid::new_v4(), "hello".into(), None)?;
+        let before = bob.sync_device(&phone, 0)?.cursor;
+        let text = format!("private canary {}", "🍏\"\\".repeat(600));
+        alice.submit(to, Uuid::new_v4(), text.clone(), None)?;
+        let id = bob.receive(from, &alice.pending(to)?.unwrap())?;
+        let page = bob.sync_device(&phone, before)?;
+        let job = next(&bob.db, now())?.unwrap();
+        let request = job.body();
+        assert_private_metadata(
+            &request,
+            &[
+                &key,
+                "Alice",
+                "private canary",
+                &from.to_string(),
+                &id.to_string(),
+            ],
+        );
+        let sealed = URL_SAFE_NO_PAD.decode(request["preview"].as_str().unwrap())?;
+        let open = |key: [u8; 32]| {
+            let key =
+                aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &key).unwrap());
+            let mut payload = sealed[12..].to_vec();
+            key.open_in_place(
+                aead::Nonce::try_assume_unique_for_key(&sealed[..12]).unwrap(),
+                aead::Aad::from(b"pepper-preview-v1"),
+                &mut payload,
+            )
+            .map(|json| json.to_vec())
+        };
+        assert!(open([0; 32]).is_err());
+        let bytes = open([0x3c; 32]).unwrap();
+        assert!(bytes.len() <= 1500);
+        let preview: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(preview["sender"], "Alice");
+        assert_eq!(preview["senderId"], from.to_string());
+        assert_eq!(
+            preview["message"],
+            json!({
+                "scope": request["inbox"]["scope"], "tag": request["inbox"]["id"],
+                "id": id, "createdAt": page.messages[0].created_at, "entry": page.cursor,
+            })
+        );
+        let truncated = preview["body"].as_str().unwrap().strip_suffix('…').unwrap();
+        assert!(truncated.starts_with("private canary") && text.starts_with(truncated));
+
+        subscribe(&mut bob, Some(key))?;
+        assert_eq!(next(&bob.db, now())?.unwrap().body(), request);
+        subscribe(&mut bob, None)?;
+        assert!(next(&bob.db, now())?.is_none());
+        // A stale provider response cannot retire the replacement subscription.
+        finish(&bob.db, job, 410, now())?;
+        let entry = bob
+            .db
+            .query_row("SELECT entry FROM unread", [], |row| row.get(0))?;
+        queue(&bob.db, now(), &from.to_string(), "private again", entry)?;
+        assert!(
+            next(&bob.db, now())?
+                .unwrap()
+                .body()
+                .get("preview")
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn group_alerts_share_the_badge_and_clear_without_losing_a_direct_alert() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut bob = Store::open(&dir.path().join("bob"), Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        alice.peer(b, "Bob")?;
+        bob.peer(a, "Alice")?;
+        let phone = bob.test_device()?;
+        let mac = bob.test_device()?;
+        for (token, route, preview_key) in [(&phone, "a", Some("3c".repeat(32))), (&mac, "b", None)]
+        {
+            bob.push(
+                token,
+                Action::Subscribe {
+                    route: route.repeat(64),
+                    trigger: route.repeat(64),
+                    preview_key,
+                    badge: true,
+                    inbox: true,
+                },
+            )?;
+        }
+        alice.submit(b, Uuid::new_v4(), "direct".into(), None)?;
+        bob.receive(a, &alice.pending(b)?.unwrap())?;
+        let direct = bob.sync_device(&phone, 0)?.inbox.unwrap();
+        for _ in 0..2 {
+            let job = next(&bob.db, now())?.unwrap();
+            finish(&bob.db, job, 204, now())?;
+        }
+
+        // Model the receive projection for an author without a DM relationship.
+        let group = bob.create_group(Some("Trip ideas"), &[])?;
+        let author = iroh::SecretKey::generate().public().to_string();
+        bob.db.execute(
+            "INSERT INTO group_members(group_id,id,name,pending,position,grant) VALUES(?,?,'Jo',0,1,?)",
+            params![group,author,Uuid::new_v4().to_string()],
+        )?;
+        // A pre-join message stays quiet. Two delayed messages count twice
+        // but create just one alert per device, even when replayed.
+        let (older, latest) = (Uuid::new_v4(), Uuid::new_v4());
+        let tx = bob.db.transaction()?;
+        let created = now() - 90_000;
+        let mut cursor = 0;
+        for (id, body, unread) in [
+            (Uuid::new_v4(), "history", false),
+            (older, "earlier", true),
+            (latest, "camping\ntrip", true),
+        ] {
+            tx.execute(
+                "INSERT INTO group_messages(group_id,sender,id,operation,body,created,unread)
+                 VALUES(?1,?2,?3,?3,?4,?5,?6)",
+                params![group, author, id.to_string(), body, created, unread],
+            )?;
+            cursor = tx.last_insert_rowid();
+            queue_group(&tx, b, &group, &author, &id.to_string(), body)?;
+        }
+        queue_group(&tx, b, &group, &author, &older.to_string(), "earlier")?;
+        tx.commit()?;
+        let page = bob.sync_device(&phone, 0)?;
+        assert_eq!(page.unread_count, 3);
+        assert_eq!(page.unread_by_peer.len(), 1);
+        assert_eq!(page.inbox.unwrap().active.len(), 3);
+        for _ in 0..2 {
+            let job = next(&bob.db, now())?.unwrap();
+            assert_eq!(job.badge, Some(3));
+            let wire = job.body();
+            assert_private_metadata(
+                &wire,
+                &[
+                    &group,
+                    &author,
+                    "Trip ideas",
+                    "camping",
+                    &latest.to_string(),
+                ],
+            );
+            if job.route == "a".repeat(64) {
+                let mut sealed = URL_SAFE_NO_PAD.decode(wire["preview"].as_str().unwrap())?;
+                let key = aead::LessSafeKey::new(
+                    aead::UnboundKey::new(&aead::AES_256_GCM, &[0x3c; 32]).unwrap(),
+                );
+                let plaintext = key
+                    .open_in_place(
+                        aead::Nonce::try_assume_unique_for_key(&sealed[..12]).unwrap(),
+                        aead::Aad::from(PREVIEW_AAD),
+                        &mut sealed[12..],
+                    )
+                    .unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(plaintext)?,
+                    json!({
+                        "sender":"Jo","senderId":author,"groupId":group,"groupName":"Trip ideas","body":"camping trip",
+                        "message":{
+                            "scope": wire["inbox"]["scope"], "tag": wire["inbox"]["id"],
+                            "id":latest,"createdAt":created,"entry":cursor,"body":"camping\ntrip"
+                        }
+                    })
+                );
+            } else {
+                assert!(wire.get("preview").is_none());
+            }
+            // Leave both alerts queued for retry. Reading should cancel them.
+            finish(&bob.db, job, 503, now())?;
+        }
+        bob.group_receipts(
+            &group,
+            &[older, latest],
+            true,
+            Default::default(),
+            Default::default(),
+        )?;
+        for _ in 0..2 {
+            let refresh = next(&bob.db, now())?.unwrap();
+            assert!(refresh.badge_only);
+            assert_eq!(refresh.badge, Some(1));
+            assert_eq!(refresh.inbox.as_ref().unwrap().active.len(), 1);
+            finish(&bob.db, refresh, 204, now())?;
+        }
+        let cleared = bob.sync_device(&phone, 0)?.inbox.unwrap();
+        assert!(cleared.revision > direct.revision);
+        assert_eq!(cleared.active, direct.active);
+        assert!(next(&bob.db, now() + 10_000)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn reactions_replace_and_clear_across_devices_without_marking_messages_read() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let mut bob = Store::open(&dir.path().join("bob"), Some("Bob"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        alice.peer(b, "Bob")?;
+        bob.peer(a, "Alice")?;
+        let phone = alice.test_device()?;
+        let windows = alice.test_device()?;
+        alice.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let id = alice
+            .submit(b, Uuid::new_v4(), "private text".into(), None)?
+            .id;
+        bob.receive(a, &alice.pending(b)?.unwrap())?;
+        alice.delivered(id)?;
+        bob.submit(a, Uuid::new_v4(), "still unread".into(), None)?;
+        alice.receive(b, &bob.pending(a)?.unwrap())?;
+        let original = next(&alice.db, now())?.unwrap();
+        let unread = original.inbox.as_ref().unwrap().active.clone();
+        finish(&alice.db, original, 204, now())?;
+
+        let react = |alice: &mut Store, revision: i64, emoji: Option<&str>| {
+            alice.receive_activity(
+                b,
+                serde_json::from_value(json!({"reactions":[{
+                    "revision": revision, "reaction":{"sender":a,"id":id,"emoji":emoji}
+                }]}))?,
+            )
+        };
+        react(&mut alice, 1, Some("❤️"))?;
+        let alert = next(&alice.db, now())?.unwrap();
+        let active = alert.inbox.as_ref().unwrap();
+        assert_eq!(active.id.as_ref(), active.active.first());
+        assert_eq!(active.active[1..], unread);
+        assert_eq!(alert.badge, Some(1));
+        let body = alert.body();
+        assert_private_metadata(
+            &body,
+            &["Bob", "❤️", "reaction", "private text", &b.to_string()],
+        );
+        let mut sealed = URL_SAFE_NO_PAD.decode(body["preview"].as_str().unwrap())?;
+        let key =
+            aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &[0x3c; 32]).unwrap());
+        let nonce = aead::Nonce::try_assume_unique_for_key(&sealed[..12]).unwrap();
+        let preview = key
+            .open_in_place(
+                nonce,
+                aead::Aad::from(b"pepper-preview-v1"),
+                &mut sealed[12..],
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(preview)?,
+            json!({
+                "sender":"Bob","senderId":b,"body":"Reacted ❤️ to your message","reaction":true
+            })
+        );
+        let first = alice.sync_device(&windows, 0)?.reaction_alerts[0].entry;
+        react(&mut alice, 1, Some("❤️"))?;
+        react(&mut alice, 2, Some("❤️"))?;
+        assert_eq!(next(&alice.db, now())?.unwrap().event, alert.event);
+        react(&mut alice, 3, Some("🔥"))?;
+        let seen = |s: &mut Store, entry: i64| {
+            s.push(
+                &windows,
+                serde_json::from_value(json!({"action":"seenReactions","entries":[entry]}))?,
+            )
+        };
+        seen(&mut alice, first)?;
+        let page = alice.sync_device(&phone, 0)?;
+        assert_eq!(page.reaction_alerts.len(), 1);
+        let last = page.reaction_alerts[0].entry;
+        assert!(last > first);
+        assert_eq!(
+            json!(page)["reactionAlerts"],
+            json!([{"peer":b,"sender":b,"entry":last,"emoji":"🔥"}])
+        );
+        seen(&mut alice, last)?;
+        let refresh = next(&alice.db, now())?.unwrap();
+        assert!(refresh.badge_only);
+        assert_eq!(refresh.badge, Some(1));
+        assert_eq!(refresh.inbox.as_ref().unwrap().active, unread);
+        finish(&alice.db, refresh, 204, now())?;
+        assert!(next(&alice.db, now())?.is_none());
+        react(&mut alice, 4, Some("👍"))?;
+        react(&mut alice, 5, None)?;
+        react(&mut alice, 4, Some("👍"))?;
+        assert!(alice.sync_device(&windows, 0)?.reaction_alerts.is_empty());
+        react(&mut alice, 6, Some("👍"))?;
+        alice.delete_message(serde_json::from_value(
+            json!({"sender":a,"id":id,"scope":"me"}),
+        )?)?;
+        assert!(alice.sync_device(&phone, 0)?.reaction_alerts.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn reactions_never_evict_unread_messages_from_full_inboxes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut alice = Store::open(&dir.path().join("a"), Some("Alice"))?;
+        let mut bob = Store::open(&dir.path().join("b"), Some("Bob"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        bob.peer(a, "Alice")?;
+        alice.peer(b, "Bob")?;
+        let phone = bob.test_device()?;
+        bob.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: None,
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        for _ in 0..16 {
+            let id = alice.submit(b, Uuid::new_v4(), "unread".into(), None)?.id;
+            bob.receive(a, &alice.pending(b)?.unwrap())?;
+            alice.delivered(id)?;
+        }
+        let before = bob.sync_device(&phone, 0)?.inbox.unwrap().active;
+        let peer = a.to_string();
+        for _ in 0..17 {
+            reaction(
+                &bob.db,
+                b,
+                &peer,
+                &peer,
+                &Uuid::new_v4().to_string(),
+                Some("❤️"),
+            )?;
+        }
+        let page = bob.sync_device(&phone, 0)?;
+        assert_eq!(page.reaction_alerts.len(), 16);
+        assert_eq!(page.inbox.unwrap().active, before);
+        for _ in 0..16 {
+            let job = next(&bob.db, now())?.unwrap();
+            assert_eq!(job.badge, Some(16));
+            assert!(job.preview.is_none());
+            finish(&bob.db, job, 204, now())?;
+        }
+        assert!(next(&bob.db, now())?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn replay_retry_rotation_and_revocation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bob");
+        let mut bob = Store::open(&path, Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (from, to) = (alice.account.id, bob.account.id);
+        alice.peer(to, "Bob")?;
+        bob.peer(from, "Alice")?;
+        let a = bob.test_device()?;
+        let b = bob.test_device()?;
+        let _off = bob.test_device()?;
+        let page = bob.sync(0)?;
+        assert!(page.can_enable_push && page.can_preview_push);
+        let sub = |s: &mut Store, token: &str, key: &str| {
+            s.push(
+                token,
+                Action::Subscribe {
+                    route: "f".repeat(64),
+                    trigger: key.repeat(64),
+                    preview_key: None,
+                    badge: false,
+                    inbox: false,
+                },
+            )
+        };
+        assert!(sub(&mut bob, "wrong", "a").is_err());
+        sub(&mut bob, &a, "a")?;
+        sub(&mut bob, &b, "b")?;
+        alice.submit(to, Uuid::new_v4(), "private canary".into(), None)?;
+        let wire = alice.pending(to)?.unwrap();
+        bob.receive(from, &wire)?;
+        drop(bob);
+        let mut bob = Store::open(&path, None)?;
+        bob.receive(from, &wire)?;
+        let count = |s: &Store| {
+            s.db.query_row("SELECT count(*) FROM push_jobs", [], |r| r.get::<_, i64>(0))
+        };
+        assert_eq!(count(&bob)?, 2);
+        let id = bob.sync(0)?.messages[0].id;
+        alice.delivered(id)?;
+        alice.edit_message(serde_json::from_value(json!({
+            "id":id,"body":"corrected","expectedEditedAt":0
+        }))?)?;
+        bob.receive_activity(from, alice.next_edit(to)?.unwrap())?;
+        assert_eq!(count(&bob)?, 2);
+        bob.logout(&b)?;
+        assert_eq!(count(&bob)?, 1);
+        let job = next(&bob.db, now())?.unwrap();
+        assert_eq!(job.credential, "a".repeat(64));
+        assert_eq!(
+            job.body(),
+            json!({"route":"f".repeat(64),"event":job.event,"expires":job.expires})
+        );
+        let id = job.event.clone();
+        finish(&bob.db, job, 503, now())?;
+        assert!(next(&bob.db, now())?.is_none());
+        let retry = next(&bob.db, now() + 5000)?.unwrap();
+        assert_eq!(retry.event, id);
+        sub(&mut bob, &a, "c")?;
+        finish(&bob.db, retry, 410, now())?;
+        assert_eq!(count(&bob)?, 0);
+        let entry = bob
+            .db
+            .query_row("SELECT entry FROM unread", [], |row| row.get(0))?;
+        queue(&bob.db, now(), &from.to_string(), "another message", entry)?;
+        assert_eq!(count(&bob)?, 1);
+        for _ in 0..20 {
+            queue(&bob.db, now(), &from.to_string(), "another message", entry)?;
+        }
+        assert_eq!(count(&bob)?, 8);
+        let oldest = next(&bob.db, now())?.unwrap();
+        let expected = oldest.event.clone();
+        finish(&bob.db, oldest, 429, now())?;
+        assert!(next(&bob.db, now())?.is_none());
+        assert_eq!(next(&bob.db, now() + 5000)?.unwrap().event, expected);
+        queue(
+            &bob.db,
+            now() + 61000,
+            &from.to_string(),
+            "another message",
+            entry,
+        )?;
+        assert_eq!(count(&bob)?, 1);
+        bob.push(&a, Action::Disable)?;
+        assert_eq!(count(&bob)?, 0);
+        Ok(())
+    }
+}

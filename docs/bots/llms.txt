@@ -1,0 +1,15 @@
+# Pepper bots
+
+> A Pepper bot runs as a worker that connects to its host node over Iroh using ALPN `pepper/bot/1`. Use one worker per bot. Use fictional credentials for tests and keep live tokens out of prompts and logs.
+
+## Guides
+
+- [Your first bot](https://docs.peppermessenger.com/bots/v1/start.md): Create a bot, run the sample, manage access and share it with other nodes.
+- [Examples](https://docs.peppermessenger.com/bots/v1/examples.md): Run Python and Rust workers and test them offline.
+- [Protocol reference](https://docs.peppermessenger.com/bots/v1/protocol.md): Connect, authenticate, handle events, send replies and updates, and recover from interruptions.
+
+## Protocol v1
+
+- [JSON Schema](https://docs.peppermessenger.com/bots/v1/schema.json): Validate one frame.
+- [Test conversations](https://docs.peppermessenger.com/bots/v1/fixtures/exchange.json): Replay worker exchanges and reconnects.
+- [Changelog](https://docs.peppermessenger.com/bots/v1/changes.md): Protocol changes.

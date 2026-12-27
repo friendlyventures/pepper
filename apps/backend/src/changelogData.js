@@ -1,0 +1,559 @@
+// Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
+export const releases = [
+  {
+    date: '2026-12-27', id: 'node-0-76-2', builds: { node: '0.76.2' },
+    changes: [
+      'Update your Docker Compose file to include the isolated preview service when upgrading to Pepper Node 0.76.2.',
+      'PDF, EPUB and Office files still download with the old Compose file, but their previews are blank until the service runs.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-76-1', builds: { node: '0.76.1' },
+    changes: [
+      'A security update to SQLite fixes a memory disclosure issue when opening a specially crafted database or write-ahead log.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'apps-group-contacts', builds: { ios: 'App update', android: 'App update', mac: '1.0.18', windows: '1.0.16' },
+    changes: [
+      'You can request a private chat from a group member’s profile when both nodes run 0.76.0 or later.',
+      'In Settings → Invitations, you can revoke unused contact links or require a six-digit code.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mobile-pins-emoticons', builds: { ios: 'App update', android: 'App update' },
+    changes: [
+      'Turn on Show pins as chat rows in Settings → Chats to keep pinned chats at the top of the list.',
+      'Type <3 followed by a space to insert a heart, or press Backspace after it appears to restore the original text.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mac-1-0-17', builds: { mac: '1.0.17' },
+    changes: [
+      'Opening a chat with one unread message brings it into view above the composer.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mac-1-0-16', builds: { mac: '1.0.16', windows: '1.0.15' },
+    changes: [
+      'Pinned chats can appear as regular rows at the top of Chats.',
+      'A single emoji sent as a reply appears beside the quote.',
+      'Returning to an unread chat keeps the first unread message in view.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mac-1-0-15', builds: { mac: '1.0.15', windows: '1.0.14' },
+    changes: [
+      'The unread badge clears when all new messages are visible.',
+      'Type <3 followed by a space to insert a heart, then press Backspace once to restore <3.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'apps-photo-notifications', builds: { ios: 'TestFlight 17', android: 'internal beta 7', mac: '1.0.14', windows: '1.0.13' },
+    changes: [
+      'Photo notifications include a thumbnail when previews are on and your node runs 0.74.2 or later.',
+      'Albums keep their place in the chat while photos load.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mac-1-0-13', builds: { mac: '1.0.13', windows: '1.0.12' },
+    changes: [
+      'Unsubscribe is in the Pepper News menu and asks for confirmation.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'mac-1-0-12', builds: { mac: '1.0.12', windows: '1.0.11' },
+    changes: [
+      'Dragging an EPUB into a chat attaches it as a file.',
+      'You can close the update window and check progress later while your node updates.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'apps-file-previews', builds: { ios: 'TestFlight 16', android: 'internal beta 6', mac: '1.0.11', windows: '1.0.10' },
+    changes: [
+      'You can read PDFs and text files in a chat without opening another app.',
+      'Pepper Node 0.74.0 or later adds page previews, book covers and text excerpts to older messages.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-76-0', builds: { node: '0.76.0' },
+    changes: [
+      'With both nodes on 0.76.0 or later, you can send a contact request from a group member’s profile.',
+      'In Settings → Invitations, you can revoke unused contact links or require a six-digit code.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-75-0', builds: { node: '0.75.0' },
+    changes: [
+      'Your choice of circles or rows for pinned chats syncs across your devices.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-74-2', builds: { node: '0.74.2' },
+    changes: [
+      'Photo notifications can include an encrypted thumbnail so your chat can show the photo or album while the full images load.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-74-1', builds: { node: '0.74.1' },
+    changes: [
+      'Pull the new container image once to get faster update checks and automatic retries for slow downloads.',
+      'Your installation window stays the same.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-74-0', builds: { node: '0.74.0' },
+    changes: [
+      'Your node generates previews for PDFs, EPUBs and text files locally, including files already in your chats.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-73-0', builds: { node: '0.73.0' },
+    changes: [
+      'Reading a Pepper News post or unsubscribing on one device updates your other devices.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-72-0', builds: { node: '0.72.0' },
+    changes: [
+      'Your pinned chats keep the same order across devices.',
+      'When a bot sends an alert about an edit, the chat moves to the top of the list.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-71-1', builds: { node: '0.71.1' },
+    changes: [
+      'Updated nodes can exchange Live Photos, Motion Photos and HDR videos.',
+      'Older apps can still display the photo or play the video in standard dynamic range.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-70-0', builds: { node: '0.70.0' },
+    changes: [
+      'Bots can send transparent PNGs in private replies and alerts to the node owner.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-69-0', builds: { node: '0.69.0' },
+    changes: [
+      'Photo and video quality settings sync across devices.',
+      'Updated nodes can exchange larger photos and videos.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-68-1', builds: { node: '0.68.1' },
+    changes: [
+      'The setup page refreshes its sign-in QR code when you return to the page.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-68-0', builds: { node: '0.68.0' },
+    changes: [
+      'Nodes can continue exchanging direct and group messages while one side updates.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'node-0-67-0', builds: { node: '0.67.0' },
+    changes: [
+      'The setup page offers a separate sign-in link and QR code for existing accounts, even when registration is open.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'ios-15', builds: { ios: 'TestFlight 15' },
+    changes: [
+      'Tap + and choose GIF to search from the message field.',
+      'A single emoji appears larger and without a chat bubble.',
+      'Drag a pinned chat onto the chat list to unpin it.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mobile-emoji-search', builds: { ios: 'App update', android: 'App update' },
+    changes: [
+      'Type a colon followed by a name to find an emoji as you write.',
+      'Pepper News brings release highlights to your chat list.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'android-5', builds: { android: 'internal beta 5' },
+    changes: [
+      'Drag pinned chats to rearrange them across devices with Pepper Node 0.72.0 or later.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'android-4', builds: { android: 'internal beta 4' },
+    changes: [
+      'Tap the motion icon on a supported Motion Photo to send the clip and sound along with the still image.',
+      'High quality can preserve HDR video for compatible displays.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'android-3', builds: { android: 'internal beta 3' },
+    changes: [
+      'Choose separate photo and video quality defaults in Settings → Chats → Media quality.',
+      'Tap an attachment before sending to change its quality just this once.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-10', builds: { mac: '1.0.10', windows: '1.0.9' },
+    changes: [
+      'A single emoji appears full size without a message bubble.',
+      'Choose GIF from the + menu to search for a GIF.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-9', builds: { mac: '1.0.9', windows: '1.0.8' },
+    changes: [
+      'Pepper News shows short demos of new features in Chats on Pepper Node 0.73.0 or later.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-8', builds: { mac: '1.0.8', windows: '1.0.7' },
+    changes: [
+      'Type a colon and a few letters to find an emoji without leaving the composer.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-7', builds: { mac: '1.0.7', windows: '1.0.6' },
+    changes: [
+      'Drag pinned chats to reorder them across devices with Pepper Node 0.72.0 or later.',
+      'A bot edit that sends a notification moves the chat up the list and marks it unread.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-6', builds: { mac: '1.0.6', windows: '1.0.5' },
+    changes: [
+      'You can play Live Photos and Motion Photos with sound.',
+      'On Mac, compatible displays also play video in HDR.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-5', builds: { mac: '1.0.5', windows: '1.0.4' },
+    changes: [
+      'An empty composer no longer blocks updates.',
+      'You can choose Update anyway if you have unsent changes.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-4', builds: { mac: '1.0.4', windows: '1.0.3' },
+    changes: [
+      'Choose Apply to all in a photo or video preview to change the quality of the whole selection.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-3', builds: { mac: '1.0.3', windows: '1.0.2' },
+    changes: [
+      'You can set separate upload quality defaults for photos and videos in Settings.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-2', builds: { mac: '1.0.2', windows: '1.0.1' },
+    changes: [
+      'You can share a contact link from My Profile.',
+    ],
+  },
+  {
+    date: '2026-12-26', id: 'mac-1-0-1', builds: { mac: '1.0.1' },
+    changes: [
+      'Signing back in restores the notification preference for that account.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'node-0-66-0', builds: { node: '0.66.0' },
+    changes: [
+      'Group members can see each other’s names, profile photos and bios without adding each other as contacts.',
+      'Existing profile photos appear automatically once both nodes update.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'node-0-65-0', builds: { node: 'Preview 0.65.0' },
+    changes: [
+      'Bots can notify a group about an edit without replacing the original message.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'node-0-64-0', builds: { node: 'Preview 0.64.0' },
+    changes: [
+      'Photos sent as PNGs keep their transparent backgrounds when all the nodes in the chat support PNG.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'node-0-63-0', builds: { node: 'Preview 0.63.0' },
+    changes: [
+      'Install the updated container image to manage signed node updates from the app or web console.',
+      'Automatic installation is off by default and runs in a daily window you choose.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'mobile-group-profiles', builds: { ios: 'Preview', android: 'Preview' },
+    changes: [
+      'People in the same group can see each other’s profile photos and bios before they become contacts.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'mac-1-0-0', builds: { mac: '1.0.0', windows: '1.0.0' },
+    changes: [
+      'You can link a computer by scanning its QR code with a signed-in phone or sign in with a passkey.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-125', builds: { mac: 'Preview 1.0.125', windows: 'Preview 1.0.99' },
+    changes: [
+      'Messages continue over a relay while the app retries a direct connection.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-124', builds: { mac: 'Preview 1.0.124', windows: 'Preview 1.0.98' },
+    changes: [
+      'Location previews show the streets around the shared pin.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-123', builds: { mac: 'Preview 1.0.123', windows: 'Preview 1.0.97' },
+    changes: [
+      'People in a group can see each other’s names, photos and bios before they become contacts.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-121', builds: { mac: 'Preview 1.0.121', windows: 'Preview 1.0.95' },
+    changes: [
+      'Transparent PNGs keep their backgrounds clear in chat.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-120', builds: { mac: 'Preview 1.0.120' },
+    changes: [
+      'Leaving a chat open on Mac no longer causes high CPU usage.',
+    ],
+  },
+  {
+    date: '2026-12-25', id: 'preview-mac-1-0-117', builds: { mac: 'Preview 1.0.117', windows: 'Preview 1.0.91' },
+    changes: [
+      'Node owners can schedule automatic updates from Settings.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-62-0', builds: { node: 'Preview 0.62.0' },
+    changes: [
+      'Location notifications omit coordinates, and forwarding a live location shares a fixed pin.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-61-0', builds: { node: 'Preview 0.61.0' },
+    changes: [
+      'Bots can edit and delete their own group posts when all participating nodes support those actions.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-60-0', builds: { node: 'Preview 0.60.0' },
+    changes: [
+      'A slow media transfer no longer holds up other requests to your node.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-59-0', builds: { node: 'Preview 0.59.0' },
+    changes: [
+      'Your choice to hide the original sender when forwarding messages syncs across devices.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-58-0', builds: { node: 'Preview 0.58.0' },
+    changes: [
+      'Node owners can edit a hosted bot’s name, description and photo from a linked device.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-57-0', builds: { node: 'Preview 0.57.0' },
+    changes: [
+      'With notification previews enabled, iOS, Android and macOS can show incoming messages in the chat while reconnecting.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-56-0', builds: { node: 'Preview 0.56.0' },
+    changes: [
+      'You can start a draft on one device and finish it on another.',
+      'Unsent attachments stay on the device where you selected them.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-55-0', builds: { node: 'Preview 0.55.0' },
+    changes: [
+      'Bots can confirm delivery and show a typing indicator while preparing a reply.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-54-0', builds: { node: 'Preview 0.54.0' },
+    changes: [
+      'Bots can opt in to receive reactions to their messages in direct and group chats.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-53-0', builds: { node: 'Preview 0.53.0' },
+    changes: [
+      'Node owners can send a photo in a private chat with a bot that accepts photos.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-52-0', builds: { node: 'Preview 0.52.0' },
+    changes: [
+      'Bots can attach a JPEG to a private reply or alert for the node owner.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-51-0', builds: { node: 'Preview 0.51.0' },
+    changes: [
+      'Profile photos for people and bots keep transparent backgrounds.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-50-0', builds: { node: 'Preview 0.50.0' },
+    changes: [
+      'Node owners can sign in to the web console with a one-time code sent to their linked devices.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-49-0', builds: { node: 'Preview 0.49.0' },
+    changes: [
+      'Node owners can turn direct messages and owner alerts on or off separately and limit a bot to selected groups.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'node-0-48-0', builds: { node: 'Preview 0.48.0' },
+    changes: [
+      'Bots can send private alerts to their node owner and post in groups that grant permission.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'mobile-forwarding', builds: { ios: 'Preview', android: 'Preview' },
+    changes: [
+      'Turn on Hide sender when forwarding in Settings → Chats to leave out the original sender’s name by default.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-116', builds: { mac: 'Preview 1.0.116', windows: 'Preview 1.0.90' },
+    changes: [
+      'You can follow a live location in a chat and see when it last changed.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-115', builds: { mac: 'Preview 1.0.115', windows: 'Preview 1.0.89' },
+    changes: [
+      'You can keep writing while a photo uploads on a slow connection.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-113', builds: { mac: 'Preview 1.0.113', windows: 'Preview 1.0.87' },
+    changes: [
+      'You can hide the original sender’s name by default when forwarding messages.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-107', builds: { mac: 'Preview 1.0.107', windows: 'Preview 1.0.82' },
+    changes: [
+      'Pepper Node 0.56.0 or later syncs text drafts across your devices.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-103', builds: { mac: 'Preview 1.0.103', windows: 'Preview 1.0.78' },
+    changes: [
+      'You can send a photo with a question in its caption to a bot you host.',
+    ],
+  },
+  {
+    date: '2026-12-24', id: 'preview-mac-1-0-100', builds: { mac: 'Preview 1.0.100', windows: 'Preview 1.0.75' },
+    changes: [
+      'Node owners can sign in to the web admin with a one-time code from the app.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'node-0-47-1', builds: { node: 'Preview 0.47.1' },
+    changes: [
+      'A delayed photo upload during registration no longer replaces a newer profile photo.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'node-0-47-0', builds: { node: 'Preview 0.47.0' },
+    changes: [
+      'Node owners can create bots and manage their credentials in the web console.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'node-0-46-0', builds: { node: 'Preview 0.46.0' },
+    changes: [
+      'Mentions work across nodes, and group chats show who’s typing.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'node-0-45-1', builds: { node: 'Preview 0.45.1' },
+    changes: [
+      'Linked devices can identify which recent messages are unread.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'mobile-mentions', builds: { ios: 'Preview', android: 'Preview' },
+    changes: [
+      'Type @ in a group chat to mention a member without overriding their mute settings.',
+      'The typing indicator shows the photos of up to three people typing in a group.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'preview-windows-1-0-71', builds: { windows: 'Preview 1.0.71' },
+    changes: [
+      'Press Ctrl+K and type part of a name to switch chats.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'preview-windows-1-0-70', builds: { windows: 'Preview 1.0.70' },
+    changes: [
+      'Type @ to mention someone in a chat.',
+    ],
+  },
+  {
+    date: '2026-12-23', id: 'preview-windows-1-0-69', builds: { windows: 'Preview 1.0.69' },
+    changes: [
+      'Reading offline clears the unread count even if you restart the app before reconnecting.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'node-0-45-0', builds: { node: 'Preview 0.45.0' },
+    changes: [
+      'You can react to a photo and its caption separately.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'node-0-44-0', builds: { node: 'Preview 0.44.0' },
+    changes: [
+      'A contact’s approximate last active time remains available for up to 24 hours, even after your node restarts.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'node-0-43-0', builds: { node: 'Preview 0.43.0' },
+    changes: [
+      'You can send files up to 4 GiB between compatible nodes.',
+      'Nodes can resume interrupted file transfers.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'mobile-caption-reactions', builds: { ios: 'Preview', android: 'Preview' },
+    changes: [
+      'You can react to a photo and its caption separately.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'preview-windows-1-0-65', builds: { windows: 'Preview 1.0.65' },
+    changes: [
+      'Large file transfers that previously stalled can start and resume.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'preview-windows-1-0-63', builds: { windows: 'Preview 1.0.63' },
+    changes: [
+      'You can select several messages to forward, share or delete together.',
+    ],
+  },
+  {
+    date: '2026-12-22', id: 'preview-windows-1-0-60', builds: { windows: 'Preview 1.0.60' },
+    changes: [
+      'With node version 0.43.0 or later, you can send files up to 4 GiB.',
+    ],
+  },
+];

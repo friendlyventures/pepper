@@ -1,0 +1,9 @@
+--- Libraries/Text/TextInput/Singleline/RCTUITextField.mm
++++ Libraries/Text/TextInput/Singleline/RCTUITextField.mm
+@@ -110,4 +110,6 @@
+     [self setBordered:NO];
+     [self setAllowsEditingTextAttributes:YES];
+     [self setBackgroundColor:[NSColor clearColor]];
++    self.cell.scrollable = YES;
++    self.cell.usesSingleLineMode = YES;
+ #endif // macOS]

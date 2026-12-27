@@ -1,0 +1,724 @@
+import AVFoundation
+import UIKit
+
+private final class MenuScrollView: UIScrollView {
+  override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
+private extension CALayer {
+  // The menu snapshot freezes video. Mirror the inline GIF's existing
+  // player so the two surfaces share a clock, a decoder and the loop.
+  func liveClip() -> CALayer? {
+    let content: CALayer
+    if let video = self as? AVPlayerLayer, let player = video.player, player.isMuted {
+      let mirror = AVPlayerLayer(player: player)
+      mirror.videoGravity = video.videoGravity
+      content = mirror
+    } else {
+      var child: CALayer?
+      for layer in sublayers ?? [] {
+        child = layer.liveClip()
+        if child != nil { break }
+      }
+      guard let child else { return nil }
+      content = CALayer()
+      content.addSublayer(child)
+    }
+    // Preserve the nested media crop and Fabric's asymmetric bubble mask,
+    // including messages with a quote above or a caption below the clip.
+    content.bounds = bounds
+    content.position = position
+    content.anchorPoint = anchorPoint
+    content.transform = transform
+    content.masksToBounds = masksToBounds
+    content.cornerRadius = cornerRadius
+    content.maskedCorners = maskedCorners
+    content.cornerCurve = cornerCurve
+    if let shape = mask as? CAShapeLayer {
+      let clip = CAShapeLayer()
+      clip.frame = shape.frame
+      clip.path = shape.path
+      content.mask = clip
+    }
+    return content
+  }
+}
+
+// Keep the original snapshot (including formatting, links and live media).
+// TextKit supplies only the selection highlight, handles and edit menu.
+private final class SelectionLayout: NSLayoutManager {
+  override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {}
+}
+
+private final class PreviewText: UITextView {
+  private let wordMenu = UIEditMenuInteraction(delegate: nil)
+  var onSelectWord: (() -> Void)?
+
+  init(paragraph: UIView, bubble: MessageActionsView) {
+    let container = NSTextContainer(size: paragraph.bounds.size)
+    container.lineFragmentPadding = 0
+    container.lineBreakMode = .byClipping
+    let layout = SelectionLayout()
+    layout.usesFontLeading = false
+    layout.addTextContainer(container)
+    let storage = NSTextStorage()
+    storage.addLayoutManager(layout)
+    super.init(frame: paragraph.bounds, textContainer: container)
+    isEditable = false
+    isSelectable = true
+    isScrollEnabled = false
+    backgroundColor = .clear
+    textContainerInset = .zero
+    contentInsetAdjustmentBehavior = .never
+    let scale = bubble.selectionScale > 0 ? bubble.selectionScale : 1
+    // Match the transcript's type and baseline, including dynamic type.
+    let font = UIFont.systemFont(ofSize: 17 * scale)
+    let style = NSMutableParagraphStyle()
+    style.minimumLineHeight = 21 * scale
+    style.maximumLineHeight = style.minimumLineHeight
+    let formatted = NSMutableAttributedString()
+    let runs = bubble.selectionRuns
+    if runs.isEmpty {
+      formatted.append(NSAttributedString(string: paragraph.accessibilityLabel ?? bubble.body,
+        attributes: [.font: font]))
+    }
+    for run in runs {
+      var face = font
+      if run.code {
+        face = UIFont(name: "Menlo", size: font.pointSize) ?? .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+      } else if run.bold || run.italic {
+        var traits = font.fontDescriptor.symbolicTraits
+        if run.bold { traits.insert(.traitBold) }
+        if run.italic { traits.insert(.traitItalic) }
+        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) {
+          face = UIFont(descriptor: descriptor, size: font.pointSize)
+        }
+      }
+      formatted.append(NSAttributedString(string: run.text, attributes: [.font: face]))
+    }
+    let full = NSRange(location: 0, length: formatted.length)
+    formatted.addAttributes([.paragraphStyle: style,
+      .baselineOffset: (style.maximumLineHeight - font.lineHeight) / 2], range: full)
+    attributedText = formatted
+    addInteraction(wordMenu)
+    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(selectWord)))
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func selectWord(_ tap: UITapGestureRecognizer) {
+    let point = tap.location(in: self)
+    guard let character = characterRange(at: point), !character.isEmpty else { return }
+    let word = tokenizer.rangeEnclosingPosition(character.start, with: .word, inDirection: .storage(.forward))
+    let range = word ?? character
+    guard becomeFirstResponder() else { return }
+    selectedTextRange = range
+    onSelectWord?()
+    let selection = firstRect(for: range)
+    let config = UIEditMenuConfiguration(identifier: nil,
+      sourcePoint: CGPoint(x: selection.midX, y: selection.minY - 8))
+    config.preferredArrowDirection = .down
+    wordMenu.presentEditMenu(with: config)
+  }
+
+  func clearSelection() {
+    selectedTextRange = nil
+    wordMenu.dismissMenu()
+    resignFirstResponder()
+  }
+}
+
+// A sibling of the transcript so that neither inversion nor list clipping
+// affects the controls.
+final class MessageMenu: UIView, UITextViewDelegate {
+  private weak var bubble: MessageActionsView?
+  private var source: CGRect
+  private let preview = UIScrollView()
+  private var previewText: PreviewText?
+  private var croppedTop = false
+  private var croppedBottom = false
+  private let edgeFade = CAGradientLayer()
+  private let dim = UIControl()
+  private let strip = UIStackView()
+  private let actions = UIStackView()
+  private let actionScroll = MenuScrollView()
+  private let tray = glass()
+  private let menu = glass()
+  private var picker: ReactionPicker?
+  private var expanded = false
+  private var opening = true
+  private var closing = false
+  private let rowHeight: CGFloat
+
+  private let more = UIButton(type: .system)
+  private weak var previousEditor: UIView?
+  private var keyboardFrame: CGRect?
+
+  private static func glass() -> UIVisualEffectView {
+    let view = UIVisualEffectView()
+    if #available(iOS 26, *) {
+      view.effect = UIGlassEffect()
+      view.cornerConfiguration = .corners(radius: .fixed(26))
+    } else {
+      view.effect = UIBlurEffect(style: .systemMaterial)
+      view.layer.cornerRadius = 26
+      view.layer.cornerCurve = .continuous
+    }
+    view.clipsToBounds = true
+    return view
+  }
+
+  init(bubble: MessageActionsView, window: UIWindow) {
+    self.bubble = bubble
+    source = bubble.convert(bubble.bounds, to: window).intersection(window.bounds)
+    let font = UIFontMetrics.default.scaledFont(for: .systemFont(ofSize: 17), maximumPointSize: 26)
+    rowHeight = max(44, ceil(font.lineHeight) + 14)
+    super.init(frame: window.bounds)
+    accessibilityViewIsModal = true
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    dim.frame = bounds
+    dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    dim.backgroundColor = .black.withAlphaComponent(0.55)
+    dim.addAction(UIAction { [weak self] _ in self?.tapOutside() }, for: .touchUpInside)
+    dim.accessibilityLabel = "Dismiss message actions"
+    addSubview(dim)
+
+    preview.contentInsetAdjustmentBehavior = .never
+    preview.delegate = self
+    preview.showsVerticalScrollIndicator = false
+    preview.layer.cornerRadius = 16
+    preview.isAccessibilityElement = true
+    preview.accessibilityLabel = bubble.body.isEmpty ? (bubble.accessibilityLabel ?? "Attachment") : bubble.body
+    addSubview(preview)
+
+    strip.distribution = .fillEqually
+    tray.contentView.addSubview(strip)
+    tray.isHidden = bubble.choices.isEmpty
+    addSubview(tray)
+    var choices = bubble.choices
+    if !choices.isEmpty, !bubble.mine.isEmpty, !choices.contains(bubble.mine) {
+      choices.insert(bubble.mine, at: 0)
+    }
+    for emoji in choices {
+      let selected = bubble.mine == emoji
+      let button = UIButton(primaryAction: UIAction(title: emoji) { [weak self] action in
+        self?.react(emoji, from: (action.sender as? UIButton)?.titleLabel)
+      })
+      button.titleLabel?.font = .systemFont(ofSize: 24)
+      button.accessibilityLabel = (selected ? "Remove reaction " : "React with ") + emoji
+      if selected {
+        button.layer.cornerRadius = 21
+        button.backgroundColor = .secondarySystemFill
+        button.accessibilityTraits.insert(.selected)
+      }
+      strip.addArrangedSubview(button)
+    }
+    more.addAction(UIAction { [weak self] _ in self?.togglePicker() }, for: .touchUpInside)
+    more.setImage(UIImage(systemName: "chevron.down.circle.fill"), for: .normal)
+    more.accessibilityLabel = "More reactions"
+    more.tintColor = .secondaryLabel
+    more.setPreferredSymbolConfiguration(.init(pointSize: 22, weight: .medium), forImageIn: .normal)
+    tray.contentView.addSubview(more)
+
+    actions.axis = .vertical
+    actions.distribution = .fillEqually
+    actionScroll.delaysContentTouches = false
+    actionScroll.contentInsetAdjustmentBehavior = .never
+    actionScroll.showsVerticalScrollIndicator = false
+    actionScroll.addSubview(actions)
+    menu.contentView.addSubview(actionScroll)
+    addSubview(menu)
+    func add(_ title: String, _ icon: String, _ name: String) {
+      var config = UIButton.Configuration.plain()
+      config.title = title
+      config.baseForegroundColor = name == "delete" ? .systemRed : .label
+      config.image = UIImage(systemName: icon)
+      config.imagePadding = 14
+      config.imageReservation = 24
+      config.contentInsets = .init(top: 0, leading: 20, bottom: 0, trailing: 12)
+      config.titleTextAttributesTransformer = .init { attributes in
+        var result = attributes
+        result.font = font
+        return result
+      }
+      let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+        self?.dismiss(["action": name])
+      })
+      button.contentHorizontalAlignment = .leading
+      button.configurationUpdateHandler = { button in
+        var config = button.configuration
+        config?.background.backgroundColor = button.isHighlighted ? .secondarySystemFill : .clear
+        config?.background.cornerRadius = 14
+        config?.background.backgroundInsets = .init(top: 1, leading: 4, bottom: 1, trailing: 4)
+        button.configuration = config
+      }
+      actions.addArrangedSubview(button)
+    }
+    if bubble.canRetry { add("Retry", "arrow.clockwise", "retry") }
+    if bubble.canReply { add("Reply", "arrowshape.turn.up.left", "reply") }
+    if bubble.canForward { add("Forward", "arrowshape.turn.up.right", "forward") }
+    if bubble.canEdit { add("Edit", "pencil", "edit") }
+    if !bubble.mediaCopyLabel.isEmpty { add(bubble.mediaCopyLabel, "doc.on.doc", "copyMedia") }
+    if !bubble.body.isEmpty {
+      add(bubble.mediaCopyLabel.isEmpty ? "Copy" : "Copy text", "doc.on.doc", "copy")
+      add("Share", "square.and.arrow.up", "share")
+    }
+    if bubble.canRemovePreview { add("Remove preview", "rectangle.badge.minus", "removePreview") }
+    add("Details", "info.circle", "details")
+    if bubble.canDelete { add("Delete", "trash", "delete") }
+    if bubble.canSelect { add("Select", "checkmark.circle", "select") }
+    if bubble.selectAlbumCount > 1 {
+      add("Select All \(bubble.selectAlbumCount) Items", "checkmark.circle.fill", "selectAlbum")
+    }
+  }
+
+  // Only take a snapshot once the gesture wins. The transcript can move
+  // between touch-down and recognition, including when a new message arrives.
+  func capture(in window: UIWindow) -> Bool {
+    guard let bubble else { return false }
+    let frame = bubble.convert(bubble.bounds, to: window)
+    source = frame.intersection(window.bounds)
+    guard !source.isEmpty, let snapshot = bubble.resizableSnapshotView(
+      from: window.convert(source, to: bubble), afterScreenUpdates: false, withCapInsets: .zero)
+    else { return false }
+    croppedTop = frame.minY < source.minY
+    croppedBottom = frame.maxY > source.maxY
+    snapshot.frame = CGRect(origin: .zero, size: source.size)
+    preview.addSubview(snapshot)
+    if let clip = bubble.layer.liveClip() {
+      clip.frame = CGRect(origin: CGPoint(x: frame.minX - source.minX, y: frame.minY - source.minY), size: frame.size)
+      preview.layer.addSublayer(clip)
+      preview.layer.cornerRadius = 0
+      // The live player covers the frozen GIF, including the pills baked
+      // into that snapshot. Mirror just the transparent reaction strip above it.
+      if let pills = bubble.mediaReactions, let overlay = pills.snapshotView(afterScreenUpdates: false) {
+        overlay.frame = pills.convert(pills.bounds, to: window)
+          .offsetBy(dx: -source.minX, dy: -source.minY)
+        overlay.isUserInteractionEnabled = false
+        overlay.layer.zPosition = 1
+        preview.addSubview(overlay)
+      }
+    }
+    if let paragraph = bubble.messageParagraph {
+      let rect = paragraph.convert(paragraph.bounds, to: window)
+      if rect.intersects(source) {
+        let text = PreviewText(paragraph: paragraph, bubble: bubble)
+        text.delegate = self
+        text.onSelectWord = { [weak self] in self?.setSelectingText(true) }
+        text.frame = rect.offsetBy(dx: -source.minX, dy: -source.minY)
+        preview.addSubview(text)
+        previewText = text
+      }
+    }
+    preview.contentSize = source.size
+    setNeedsLayout()
+    NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: UIApplication.willResignActiveNotification, object: nil)
+    return true
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  // This overlay uses manual frames. Reading the guide alone doesn't trigger
+  // layout if tapping Search brings up a keyboard for the first time.
+  @objc private func keyboardChanged(_ note: Notification) {
+    guard !closing, let window, let info = note.userInfo,
+          let frame = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+    if let screen = note.object as? UIScreen, screen !== window.screen { return }
+    keyboardFrame = convert(frame, from: window.screen.coordinateSpace)
+    let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
+    let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
+    setNeedsLayout()
+    UIView.animate(withDuration: duration, delay: 0,
+                   options: [.beginFromCurrentState, .init(rawValue: curve << 16)]) {
+      self.layoutIfNeeded()
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard !closing, !source.isEmpty, let bubble else { return }
+    var safe = safeAreaInsets
+    safe.left = max(safe.left, bubble.railLeft)
+    safe.right = max(safe.right, bubble.railRight)
+    var area = bounds.inset(by: safe).insetBy(dx: 0, dy: 8)
+    let keyboard = keyboardFrame ?? keyboardLayoutGuide.layoutFrame
+    if keyboard.maxY >= area.maxY, keyboard.minY > area.minY {
+      area.size.height = min(area.height, keyboard.minY - area.minY - 8)
+    }
+    // Keep the preview in place while text selection hides the reaction tray.
+    let top = bubble.choices.isEmpty ? 0.0 : 64.0
+    let space = max(0, area.height - top - 12)
+    let actionHeight = rowHeight * CGFloat(actions.arrangedSubviews.count)
+    let menuHeight = min(actionHeight + 16, max(60, space - min(source.height, 56)))
+    let trayHeight = expanded ? min(area.height, 366) : 52
+    // Keep the message attached below the picker whenever even one line
+    // fits. With the keyboard up, give the grid the available height.
+    let room = expanded ? area.height - trayHeight - 12 : space - menuHeight
+    let height = min(source.height, max(0, room))
+    let anchor = max(area.minY + top, min(source.minY, area.maxY - menuHeight - 12 - height))
+    let trayY = expanded ? min(anchor - 64, area.maxY - height - trayHeight - 12) : anchor - 64
+    let y = expanded ? max(area.minY, trayY) + trayHeight + 12 : anchor
+    let x = max(area.minX, min(source.minX, area.maxX - source.width))
+    preview.isHidden = height < min(34, source.height)
+    // A handle extends above the first line and below the last one.
+    preview.clipsToBounds = previewText == nil || height < source.height || croppedTop || croppedBottom
+    preview.frame = CGRect(x: x, y: y, width: source.width, height: height)
+    updateFade()
+
+    func aligned(_ width: CGFloat) -> CGFloat {
+      let ideal = bubble.outgoing ? preview.frame.maxX - width : preview.frame.minX
+      return max(area.minX, min(ideal, area.maxX - width))
+    }
+    let width = min(area.width - 16, 248)
+    menu.frame = CGRect(x: aligned(width), y: y + height + 12, width: width, height: menuHeight)
+    actionScroll.frame = menu.bounds.insetBy(dx: 4, dy: 8)
+    actions.frame = CGRect(x: 0, y: 0, width: actionScroll.bounds.width, height: actionHeight)
+    actionScroll.contentSize = actions.frame.size
+    let trayWidth = min(area.width - 16, 364)
+    tray.frame = CGRect(x: aligned(trayWidth), y: max(area.minY, trayY), width: trayWidth, height: trayHeight)
+    more.frame = CGRect(x: trayWidth - 50, y: 4, width: 44, height: 44)
+    let stripWidth = trayWidth - 56
+    strip.frame = CGRect(x: 6, y: 4, width: stripWidth, height: 44)
+    // Leave the selected reaction tappable even on a narrow outer display.
+    let count = min(Int(stripWidth / 44), bubble.choices.count)
+    let selected = strip.arrangedSubviews.firstIndex { $0.accessibilityTraits.contains(.selected) }
+    for (i, button) in strip.arrangedSubviews.enumerated() {
+      let replaceLast = (selected ?? -1) >= count && i == count - 1
+      button.isHidden = i != selected && (i >= count || replaceLast)
+    }
+    picker?.frame = CGRect(x: 6, y: 4, width: trayWidth - 12, height: max(0, trayHeight - 14))
+  }
+
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    if scrollView === preview { updateFade() }
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    setSelectingText(textView.selectedRange.length > 0)
+  }
+
+  private func setSelectingText(_ selecting: Bool) {
+    guard !closing, !expanded, let bubble else { return }
+    // UIKit positions the edit menu above or below the selection as the
+    // handles move. Leave both sides clear of competing controls.
+    tray.isHidden = selecting || bubble.choices.isEmpty
+    menu.isHidden = selecting
+  }
+
+  // Only soften cut edges. As the user scrolls to either end of a tall
+  // preview the first and last lines should become completely readable.
+  private func updateFade() {
+    // A mask sized to the model layer would clip the in-flight snapshot
+    // to its destination height before the viewport gets there.
+    guard !opening, !closing else { return }
+    let rect = preview.bounds
+    let top = croppedTop || rect.minY > 0.5
+    let bottom = croppedBottom || rect.maxY < source.height - 0.5
+    guard rect.height > 0, top || bottom else {
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let full = UIColor.black.cgColor
+    let clear = UIColor.clear.cgColor
+    let fade = min(0.4, 12 / rect.height)
+    edgeFade.frame = rect
+    edgeFade.colors = [top ? clear : full, full, full, bottom ? clear : full]
+    edgeFade.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
+    preview.layer.mask = edgeFade
+    CATransaction.commit()
+  }
+
+  // The original is behind the floating toolbar, the preview is above it.
+  // Keep their content aligned as opacity crosses the glass on lift and
+  // return. A tall preview can be shorter than its source and scrolled.
+  private func contentTransform(from rect: CGRect) -> CGAffineTransform {
+    CGAffineTransform(translationX: preview.frame.minX - preview.contentOffset.x - rect.minX,
+                      y: preview.frame.minY - preview.contentOffset.y - rect.minY)
+  }
+
+  // Match a scrolling viewport without resizing the React Native message.
+  // Otherwise the rest of a long message shows through the moving menu.
+  private var viewportMask: UIView?
+
+  private func prepareViewport(on bubble: MessageActionsView, in rect: CGRect) {
+    guard bubble.layer.mask == nil else { return }
+    let mask = UIView(frame: rect)
+    mask.backgroundColor = .black
+    bubble.mask = mask
+    viewportMask = mask
+  }
+
+  private func restoreViewport() {
+    if let viewportMask, bubble?.mask === viewportMask { bubble?.mask = nil }
+    viewportMask = nil
+  }
+
+  func show(in window: UIWindow, pressedScale: CGFloat) {
+    ReactionPicker.activate(bubble?.accountId ?? "")
+    previousEditor = window.editingView
+    window.addSubview(self)
+    layoutIfNeeded()
+    preview.alpha = 0
+    dim.alpha = 0
+    let trayEffect = tray.effect
+    let menuEffect = menu.effect
+    tray.effect = nil
+    menu.effect = nil
+    actionScroll.alpha = 0
+    strip.alpha = 0
+    more.alpha = 0
+    let destination = preview.frame
+    let animateMotion = !UIAccessibility.isReduceMotionEnabled
+    let sourceRect = bubble.map { convert(source, to: $0) } ?? .zero
+    if animateMotion {
+      // Animate the viewport itself, keeping the snapshot at its source
+      // width. A tall message starts at its full height, not pre-cropped.
+      preview.frame = source
+      preview.layer.mask = nil
+      if let bubble {
+        if source.size != destination.size || croppedTop || croppedBottom {
+          prepareViewport(on: bubble, in: sourceRect)
+        }
+        bubble.transform = CGAffineTransform(scaleX: pressedScale, y: pressedScale)
+        preview.transform = bubble.transform
+        preview.transform.ty = (sourceRect.midY - bubble.bounds.midY) * (pressedScale - 1)
+      }
+      let dx = source.midX - destination.midX
+      menu.transform = CGAffineTransform(translationX: dx, y: source.maxY - destination.maxY)
+        .scaledBy(x: 0.86, y: 0.86)
+      tray.transform = CGAffineTransform(translationX: dx, y: source.minY - destination.minY)
+        .scaledBy(x: 0.86, y: 0.86)
+    }
+    UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0) {
+      self.dim.alpha = 1
+      self.preview.alpha = 1
+      self.preview.transform = .identity
+      self.preview.frame = destination
+      if animateMotion {
+        self.bubble?.transform = self.contentTransform(from: self.source)
+        self.viewportMask?.frame = CGRect(origin: sourceRect.origin, size: destination.size)
+      } else {
+        self.bubble?.alpha = 0.01
+      }
+      self.tray.effect = trayEffect
+      self.menu.effect = menuEffect
+      self.actionScroll.alpha = 1
+      self.strip.alpha = 1
+      self.more.alpha = 1
+      self.menu.transform = .identity
+      self.tray.transform = .identity
+    } completion: { _ in
+      guard !self.closing else { return }
+      self.bubble?.alpha = 0.01
+      self.bubble?.transform = .identity
+      self.restoreViewport()
+      self.opening = false
+      self.updateFade()
+    }
+    UIAccessibility.post(notification: .screenChanged, argument: tray.isHidden ? actions.arrangedSubviews.first : strip.arrangedSubviews.first)
+  }
+
+  private func react(_ emoji: String, from label: UILabel?) {
+    guard !closing, let bubble, !bubble.choices.isEmpty else { return }
+    if bubble.mine != emoji {
+      ReactionPicker.remember(emoji)
+      if let label, let window, !UIAccessibility.isReduceMotionEnabled {
+        ReactionFlight.launch(emoji, from: label, to: bubble, in: window)
+      }
+    }
+    UISelectionFeedbackGenerator().selectionChanged()
+    dismiss(["action": "react", "emoji": emoji])
+  }
+
+  private func togglePicker() {
+    guard let bubble else { return }
+    if !expanded { restoreEditor() }
+    previewText?.clearSelection()
+    expanded.toggle()
+    previewText?.isUserInteractionEnabled = !expanded
+    if expanded {
+      let picker = ReactionPicker(mine: bubble.mine, quick: bubble.choices)
+      picker.select = { [weak self] in self?.react($0, from: $1) }
+      tray.contentView.insertSubview(picker, belowSubview: more)
+      self.picker = picker
+    } else {
+      restoreEditor()
+      picker?.removeFromSuperview()
+      picker = nil
+    }
+    if expanded { strip.removeFromSuperview() }
+    else { tray.contentView.insertSubview(strip, belowSubview: more) }
+    more.setImage(UIImage(systemName: expanded ? "chevron.up.circle.fill" : "chevron.down.circle.fill"), for: .normal)
+    more.accessibilityLabel = expanded ? "Collapse reactions" : "More reactions"
+    menu.isHidden = expanded
+    setNeedsLayout()
+    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.34, delay: 0,
+                   usingSpringWithDamping: 0.88, initialSpringVelocity: 0) {
+      self.layoutIfNeeded()
+    }
+  }
+
+  private func restoreEditor() {
+    guard picker?.editingView != nil || previewText?.isFirstResponder == true else { return }
+    if previousEditor?.window !== window || previousEditor?.becomeFirstResponder() != true {
+      picker?.endEditing(true)
+    }
+  }
+
+  private func tapOutside() {
+    if !expanded, let previewText, previewText.selectedRange.length > 0 || menu.isHidden {
+      restoreEditor()
+      previewText.clearSelection()
+      setSelectingText(false)
+    } else {
+      dismiss()
+    }
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    if expanded { togglePicker() } else { tapOutside() }
+    return true
+  }
+
+  @objc func cancel() { dismiss(animated: false) }
+
+  // The inverted list paints older cells above newer ones. As the snapshot
+  // gives way to the live message, keep its branch in front until it lands.
+  // Animate only the presentation layers so Fabric keeps its own z-order.
+  private func liftForReturn(_ bubble: UIView, duration: TimeInterval) {
+    let lift = CABasicAnimation(keyPath: "zPosition")
+    lift.duration = duration
+    var child = bubble
+    while let parent = child.superview, !(parent is UIScrollView) {
+      if parent.subviews.count > 1 {
+        let top = (parent.subviews.map { $0.layer.zPosition }.max() ?? 0) + 1
+        lift.fromValue = top
+        lift.toValue = top
+        child.layer.add(lift, forKey: "menuReturn")
+      }
+      child = parent
+    }
+  }
+
+  // Hand the pixels to the aligned live bubble in one transaction. Its
+  // footer can grow on the very next frame, so even a short crossfade would
+  // show two text baselines. Keep the dimmer off it as the backdrop fades.
+  private func revealLiveBubble(at target: CGRect, duration: TimeInterval) {
+    func cutout(_ frame: CGRect) -> CGPath {
+      let path = UIBezierPath(rect: dim.bounds)
+      path.append(UIBezierPath(roundedRect: frame, cornerRadius: preview.layer.cornerRadius))
+      return path.cgPath
+    }
+    let mask = CAShapeLayer()
+    mask.frame = dim.bounds
+    mask.fillRule = .evenOdd
+    mask.path = cutout(target)
+    let move = CABasicAnimation(keyPath: "path")
+    move.fromValue = cutout(preview.frame)
+    move.toValue = mask.path
+    move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    move.duration = duration
+    dim.layer.mask = mask
+    mask.add(move, forKey: "menuReturn")
+    preview.isHidden = true
+  }
+
+  private func dismiss(_ payload: [String: String]? = nil, animated: Bool = true) {
+    guard !closing else { return }
+    closing = true
+    if animated { restoreEditor() }
+    previewText?.clearSelection()
+    isUserInteractionEnabled = false
+    // Queue the reaction immediately so the real bubble grows while it
+    // travels back. Navigation and dialogs still wait for menu dismissal.
+    let reacting = payload?["action"] == "react"
+    let immediate = reacting || payload?["action"] == "copy" || payload?["action"] == "copyMedia"
+    if immediate, let payload { bubble?.onAction(payload) }
+    let duration = animated ? (reacting ? 0.25 : 0.2) : 0
+    // Fade glyphs first. Fading a UIVisualEffectView's alpha directly
+    // drops its material before the labels and leaves floating text.
+    let fade = reacting ? duration * 0.32 : duration * 0.7
+    UIView.animate(withDuration: fade * 0.52, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+      self.actionScroll.alpha = 0
+      self.strip.alpha = 0
+      self.more.alpha = 0
+      self.picker?.alpha = 0
+    }
+    UIView.animate(withDuration: fade, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+      self.tray.effect = nil
+      self.menu.effect = nil
+    }
+    preview.layer.mask = nil
+    bringSubviewToFront(preview)
+    var returnFrame: CGRect?
+    if animated, !UIAccessibility.isReduceMotionEnabled, let bubble, !preview.isHidden {
+      // An interrupted lift is still moving both views together. Let UIKit
+      // reverse from their presentation state without applying a second offset.
+      let target = opening ? source : bubble.convert(bubble.bounds, to: self).intersection(bounds)
+      if !target.isEmpty, target.size == source.size {
+        returnFrame = target
+        if reacting { liftForReturn(bubble, duration: duration) }
+        if !opening {
+          if preview.bounds.size != target.size || preview.contentOffset != .zero || croppedTop || croppedBottom {
+            let rect = convert(target, to: bubble)
+            prepareViewport(on: bubble, in: preview.bounds.offsetBy(dx: rect.minX, dy: rect.minY))
+          } else if reacting {
+            revealLiveBubble(at: target, duration: duration)
+          }
+          bubble.transform = contentTransform(from: target)
+          bubble.alpha = 1
+        }
+      }
+    }
+    // Cropped or interrupted previews still need the viewport transition.
+    UIView.animate(withDuration: reacting ? fade : duration, delay: 0,
+                   options: [.beginFromCurrentState, .curveEaseInOut]) {
+      self.dim.alpha = 0
+      self.preview.alpha = 0
+    }
+    UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+      self.bubble?.transform = .identity
+      self.bubble?.alpha = 1
+      if let bubble = self.bubble { self.viewportMask?.frame = bubble.bounds }
+      if let returnFrame {
+        self.preview.contentOffset = .zero
+        self.preview.frame = returnFrame
+        self.tray.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+        self.menu.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+      }
+    } completion: { _ in
+      self.restoreViewport()
+      self.removeFromSuperview()
+      UIAccessibility.post(notification: .screenChanged, argument: self.bubble)
+      if let payload, !immediate { self.bubble?.onAction(payload) }
+    }
+  }
+}
+
+private extension UIView {
+  var messageParagraph: UIView? {
+    if accessibilityIdentifier == "message-body" { return self }
+    for child in subviews {
+      if let body = child.messageParagraph { return body }
+    }
+    return nil
+  }
+
+  var mediaReactions: UIView? {
+    if accessibilityIdentifier == "media-reactions" { return self }
+    for child in subviews {
+      if let pills = child.mediaReactions { return pills }
+    }
+    return nil
+  }
+
+  var editingView: UIView? {
+    if isFirstResponder && self is UITextInput { return self }
+    for child in subviews {
+      if let editor = child.editingView { return editor }
+    }
+    return nil
+  }
+}

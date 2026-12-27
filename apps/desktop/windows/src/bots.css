@@ -1,0 +1,46 @@
+.win-bot-badge {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--selection);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.win-bot-notice {
+  margin: 0 auto;
+  padding: 10px;
+  max-width: 400px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.win-bot-notice summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.win-bot-notice[open] summary { margin-bottom: 5px; }
+.win-bot-intro {
+  display: grid;
+  gap: 6px;
+  max-width: none;
+  padding-inline: 20px;
+  font-size: 14px;
+}
+.win-bot-intro strong, .win-bot-profile p.win-bot-description { color: var(--text); }
+.win-profile-body > .win-bot-profile { gap: 10px; padding-block: 12px; }
+.win-profile-body > form.win-bot-profile { width: 100%; }
+.win-bot-profile label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.win-bot-profile textarea { resize: vertical; min-height: 84px; line-height: 18px; }
+.win-peer-profile .win-pick-avatar { padding: 0; }
+.win-profile-title .win-field { font-size: 14px; font-weight: 600; }
+.win-bot-profile > p, .win-bot-review > p { font-size: 14px; line-height: 1.4; }
+.win-bot-review > h2 { font-size: 16px; }
+.win-bot-review > .win-buttons { justify-content: flex-end; flex-wrap: wrap; }
+.win-bot-review > .win-buttons > button { flex: none; }

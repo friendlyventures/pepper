@@ -1,0 +1,90 @@
+/* Match the Mac form. The QR stays opaque and the provider chooser stays native. */
+.win-node-login .win-auth { text-align: left; }
+.win-node-login .win-auth .win-mark { margin-bottom: 0; }
+.win-node-login .win-auth h1 { text-align: center; margin-bottom: 2px; }
+.win-wordmark { width: 96px; height: 27px; align-self: center; mask: center / contain no-repeat; }
+@media (forced-colors: active) {
+  .win-wordmark { forced-color-adjust: none; background-color: CanvasText !important; }
+}
+.win-node-login .win-auth code { font: 12px/1.2 Consolas, monospace; }
+.win-node-login .win-auth input:focus { box-shadow: none; border-color: var(--line); }
+.win-node-login .win-auth input:focus-visible { border-color: color-mix(in srgb, var(--primary) 40%, var(--line)); }
+.win-provider-help { text-align: center; font-size: 13px; color: var(--muted); }
+.win-provider-help summary { cursor: pointer; }
+.win-auth .win-provider-help p { margin-block: 8px; }
+.win-auth-request {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  background: var(--selection);
+  border-radius: 8px;
+  text-align: left;
+}
+.win-auth-request p { flex: 1; }
+.win-registration-photo { display: flex; flex-wrap: wrap; align-items: center; }
+.win-registration-photo .win-pick-avatar {
+  padding: 0;
+  gap: 8px;
+  border-radius: 8px;
+  align-items: center;
+  color: var(--primary);
+}
+.win-registration-photo b {
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.win-registration-photo button:enabled:hover b { background: var(--surface); }
+.win-registration-portrait {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  position: relative;
+  background: var(--selection);
+}
+.win-registration-portrait > span:last-child {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--background);
+  background: var(--primary);
+  color: var(--onPrimary);
+}
+
+.win-link { --qr-size: 228px; --link-gap: 12px; padding-block: var(--link-gap); }
+.win-link .win-form { gap: var(--link-gap); }
+.win-link-status, .win-link-options { display: grid; justify-items: center; }
+.win-link-status { gap: var(--link-gap); }
+.win-link-status strong {
+  color: var(--primary);
+  font-size: 36px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.win-link-frame {
+  width: var(--qr-size);
+  height: var(--qr-size);
+  display: grid;
+  place-items: center;
+  background: white;
+  border-radius: 16px;
+}
+.win-link-frame > svg { width: 100%; height: 100%; border-radius: inherit; shape-rendering: crispEdges; }
+.win-link-status .win-link-progress { width: 22px; height: 22px; color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .win-link-progress { animation: win-link-pending .85s linear infinite var(--loop-play-state, running); }
+}
+@keyframes win-link-pending { to { transform: rotate(1turn); } }
+@media (max-height: 451px) {
+  .win-link { --qr-size: 171px; --link-gap: 6px; }
+}

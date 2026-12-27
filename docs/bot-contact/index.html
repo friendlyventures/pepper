@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Bot contact · Pepper</title>
+<style>
+:root { color-scheme:light dark; --accent:light-dark(#6324bc,#d5baff); font:105%/1.5 system-ui,sans-serif }
+body { min-height:100svh; display:grid; place-items:center; margin:auto; background:color-mix(in srgb,var(--accent) 8%,Canvas) }
+main { margin:1rem; padding:clamp(1.25rem,5vw,2.4rem); max-width:26rem; border-radius:2rem; background:Canvas; box-shadow:0 1rem 4rem #25184710; overflow-wrap:anywhere }
+b, small { color:var(--accent); font-weight:650 }
+h1 { margin:.5rem 0; line-height:1.2 }
+h2 { font-size:1rem; margin:1.6rem 0 .3rem }
+p { margin:0 0 .75rem }
+button { font:inherit; font-weight:600; background:var(--accent); color:Canvas; width:100%; border:0; border-radius:1.4rem; padding:.65rem; cursor:pointer }
+</style>
+<main>
+<b>Pepper &nbsp;·&nbsp; Bot</b>
+<h1 id="name" dir="auto">Bot contact</h1>
+<p id="hint">Open the full link in a browser to preview this bot.</p>
+<section hidden>
+<p id="about" dir="auto"></p>
+<small>Operated by <bdi id="operator"></bdi></small>
+<h2>What can it read?</h2>
+<p>It gets the text you send it directly. In groups it gets only new messages that mention it or reply to it. The operator may use other services, including AI, to process these messages.</p>
+<h2>To add this bot</h2>
+<p>Ask your node owner to paste this link in Bots → Add from link. They’ll check the current profile before adding it to your contacts.</p>
+<button type="button">Copy contact link</button>
+</section>
+</main>
+<script>
+(async () => {
+  const hint = document.querySelector('#hint')
+  try {
+    const parts = location.hash.slice(1).split('.')
+    if (parts.length !== 2 || location.hash.length > 4096) throw Error()
+    const [info, signature] = parts.map(s =>
+      Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0)))
+    const profile = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(info))
+    if (!/^[a-f0-9]{64}$/.test(profile.node)) throw Error()
+    const raw = Uint8Array.from(profile.node.match(/../g), s => parseInt(s,16))
+    const key = await crypto.subtle.importKey('raw',raw,'Ed25519',false,['verify'])
+    const prefix = new TextEncoder().encode('pepper/bot-link/1\0')
+    const data = new Uint8Array([...prefix,...info])
+    if (!await crypto.subtle.verify('Ed25519',key,signature,data)) throw Error()
+    hint.hidden = true
+    for (const [id,text] of [['name',profile.name],['about',profile.description],['operator',profile.operator]]) {
+      document.getElementById(id).textContent = text
+    }
+    const button = document.querySelector('button')
+    button.onclick = async () => {
+      try { await navigator.clipboard.writeText(location.href); button.textContent = 'Link copied' }
+      catch { button.textContent = 'Copy the URL from your address bar' }
+    }
+    document.querySelector('section').hidden = false
+  } catch {
+    hint.textContent = 'Couldn’t verify this preview. Ask your node owner to check the full link in Bots → Add from link.'
+  }
+})()
+</script>
+</html>

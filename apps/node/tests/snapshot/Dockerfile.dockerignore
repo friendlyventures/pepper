@@ -1,0 +1,10 @@
+**
+!packages/relay-routing/Cargo.toml
+!packages/relay-routing/src/**/*.rs
+!apps/node/Cargo.toml
+!apps/node/Cargo.lock
+!apps/node/src/*.rs
+!apps/node/src/bots/*.rs
+!apps/node/src/*.sql
+
+!apps/node/tests/**

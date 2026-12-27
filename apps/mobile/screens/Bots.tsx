@@ -1,0 +1,175 @@
+import { type ReactNode, useRef, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { botReview, canAddBot } from '../bots';
+import { useChat } from '../chatContext';
+import type { Person } from '../model';
+import { NodeError } from '../nodeApi';
+import { showAlert } from '../showAlert';
+import { useBotPosting } from '../useBotPosting';
+import { Sheet } from './Screen';
+import { themedStyles } from './theme';
+import { Avatar, noScrollIndicators } from './ui';
+
+export function BotInfo({ person, group = false, intro = false }: { person: Person; group?: boolean; intro?: boolean }) {
+  const { base, s } = useStyles();
+  const bot = person.bot;
+  if (!bot) return null;
+  return <>
+    {bot.assigned && <Text style={base.note}>Added by your node admin</Text>}
+    {!!bot.description && <Text style={[s.description, intro && s.intro]}>{bot.description}</Text>}
+    <Text style={[base.copy, intro && s.intro]}>{group
+      ? `${person.name} sees new text that mentions or replies to it and reactions to its own posts in this group. `
+      : `${person.name} receives your direct messages and reactions to its posts. `}{bot.operator} runs this bot and may process this data outside Pepper, including with AI services.</Text>
+  </>;
+}
+
+// Reuse the existing native presentation. A second modal can get lost during
+// transitions on iOS. Only confirm against the latest saved contact and roster.
+type Review = { bot: Person; group: Person };
+
+export function BotGroupSheet({ choice, cancel, done, title, close, children, pending: saving }: {
+  choice?: Review; cancel: () => void; done: () => void;
+  title: string; close: () => void; children: ReactNode; pending?: boolean;
+}) {
+  const { contacts, bots, account } = useChat();
+  const { base, s } = useStyles();
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const [error, setError] = useState('');
+  const bot = choice && contacts.find(p => p.id === choice.bot.id);
+  const group = choice && contacts.find(p => p.id === choice.group.id);
+  const valid = choice && bots && bot && group && canAddBot(bot, group, account.id) &&
+    bot.name === choice.bot.name && group.name === choice.group.name &&
+    bot.bot?.operator === choice.bot.bot?.operator &&
+    bot.bot?.accessRevision === choice.bot.bot?.accessRevision &&
+    group.group?.botAccessRevision === choice.group.group?.botAccessRevision;
+  async function confirm() {
+    if (busy.current || !valid || !bot || !group || !bots) return;
+    busy.current = true;
+    setPending(true);
+    setError('');
+    try {
+      await bots.addToGroup(bot.id, group.id);
+      done();
+    } catch (reason) {
+      setError(reason instanceof NodeError
+        ? 'Couldn’t add this bot. Check the group and make sure everyone’s node supports bots.'
+        : reason instanceof Error ? reason.message : 'Couldn’t add this bot. Try again.');
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+  const dismiss = () => { setError(''); cancel(); };
+  return <Sheet title={title} close={choice ? dismiss : close} pending={pending || saving}>
+    {choice ? <ScrollView {...noScrollIndicators} contentContainerStyle={s.review}>
+      <View style={s.card}>
+        <Avatar person={choice.bot} size={72} />
+        <Text style={s.title} accessibilityRole="header">Add {choice.bot.name} to {choice.group.name}?</Text>
+        <Text style={base.copy}>{botReview(choice.bot, choice.group)}</Text>
+        <Text style={base.note}>Everyone in the group will see that {choice.bot.name} joined.</Text>
+        {!pending && (!valid || !!error) && <Text accessibilityRole="alert" style={s.error}>
+          {!valid ? 'The contact or group changed. Go back and check your selection.' : error}
+        </Text>}
+        {(valid || pending) && <Pressable accessibilityRole="button" testID="bot-confirm" onPress={confirm} disabled={pending}
+          style={({ pressed }) => [s.button, s.primary, (pending || pressed) && base.pressed]}>
+          <Text style={s.confirm}>{pending ? 'Adding…' : error ? 'Try again' : 'Add to ' + choice.group.name}</Text>
+        </Pressable>}
+        <Pressable accessibilityRole="button" onPress={dismiss} disabled={pending} style={s.button}>
+          <Text style={s.link}>Cancel</Text>
+        </Pressable>
+      </View>
+    </ScrollView> : children}
+  </Sheet>;
+}
+
+export function BotProfile({ person, groupId, onEdit }: { person: Person; groupId?: string; onEdit?: () => void }) {
+  const chat = useChat();
+  const { contacts, bots, account } = chat;
+  const posting = useBotPosting(chat, groupId, person);
+  const { base, s } = useStyles();
+  const [picking, setPicking] = useState(false);
+  const [choice, setChoice] = useState<Review>();
+  const [pending, setPending] = useState(false);
+  const saved = contacts.find(p => p.id === person.id && !!p.bot?.assigned);
+  const blocked = person.bot?.blocked;
+  const eligible = saved && bots ? contacts.filter(p => p.group && canAddBot(saved, p, account.id)) : [];
+
+  async function changeBlock() {
+    if (!bots || pending || !saved) return;
+    setPending(true);
+    try {
+      await bots.block(saved.id, !blocked);
+    } catch {
+      showAlert('Couldn’t update bot', 'Check your connection and try again.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <View style={s.profile}>
+    <BotInfo person={person} group={!!groupId} />
+    {onEdit && !posting?.reviewing && <Pressable accessibilityRole="button" testID="edit-bot-profile"
+      disabled={pending} onPress={onEdit} style={({ pressed }) => [s.action, (pending || pressed) && base.pressed]}>
+      <Text style={s.link}>Edit bot profile</Text>
+    </Pressable>}
+    {posting && (posting.reviewing ? <>
+      <Text style={base.title}>{posting.question}</Text>
+      <Text style={base.copy}>{posting.explanation}</Text>
+      {!!posting.error && <Text accessibilityRole="alert" style={s.error}>{posting.error}</Text>}
+      <Pressable accessibilityRole="button" disabled={posting.busy} onPress={posting.confirm}
+        style={({ pressed }) => [s.button, s.primary, (posting.busy || pressed) && base.pressed]}>
+        <Text style={s.confirm}>{posting.busy ? 'Saving…' : posting.action}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" disabled={posting.busy} onPress={posting.cancel} style={s.button}>
+        <Text style={s.link}>Cancel</Text>
+      </Pressable>
+    </> : <>
+      <Text style={base.title}>{posting.status}</Text>
+      <Pressable accessibilityRole="button" disabled={pending || posting.busy} onPress={posting.start}
+        style={({ pressed }) => [s.action, pressed && base.pressed]}>
+        <Text style={s.link}>{posting.action}…</Text>
+      </Pressable>
+    </>)}
+    {!posting?.reviewing && !!eligible.length && <Pressable accessibilityRole="button" testID="bot-add-to-group"
+      disabled={pending} onPress={() => setPicking(true)} style={({ pressed }) => [s.action, pressed && base.pressed]}>
+      <Text style={s.link}>Add to group</Text>
+    </Pressable>}
+    {!posting?.reviewing && saved && bots && saved.bot?.status !== 'removed' &&
+      <Pressable accessibilityRole="button" disabled={pending} onPress={() => blocked ? void changeBlock() :
+        showAlert('Block ' + person.name + '?', 'This stops direct messages on all your devices. The bot stays in its groups.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Block', style: 'destructive', onPress: changeBlock },
+        ])} style={({ pressed }) => [s.action, (pending || pressed) && base.pressed]}>
+        <Text style={[s.link, !blocked && s.error]}>{blocked ? 'Unblock bot' : 'Block bot'}</Text>
+      </Pressable>}
+    {picking && <BotGroupSheet choice={choice} cancel={() => setChoice(undefined)}
+      done={() => { setChoice(undefined); setPicking(false); }} title="Add to group" close={() => setPicking(false)}>
+        <FlatList {...noScrollIndicators} data={eligible} keyExtractor={item => item.id}
+          ListEmptyComponent={<Text style={[base.copy, s.row]}>No eligible groups.</Text>}
+          renderItem={({ item }) => <Pressable accessibilityRole="button" onPress={() => setChoice({ bot: person, group: item })}
+            style={({ pressed }) => [s.row, pressed && base.pressed]}>
+            <Avatar person={item} size={42} />
+            <Text style={[base.title, s.flex]}>{item.name}</Text>
+          </Pressable>} />
+      </BotGroupSheet>}
+  </View>;
+}
+
+const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
+  flex: { flex: 1 },
+  row: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 10 },
+  review: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
+  card: { width: '100%', maxWidth: 440, backgroundColor: color.panel, borderRadius: 24, padding: 20, gap: 12, alignItems: 'center' },
+  title: { ...base.title, fontSize: 21, textAlign: 'center' },
+  button: { ...base.center, minHeight: 48, alignSelf: 'stretch', padding: 8 },
+  primary: { borderRadius: 16, backgroundColor: color.primary },
+  confirm: { ...base.title, textAlign: 'center', color: color.onPrimary },
+  profile: { gap: 10, marginHorizontal: 10, marginBottom: 14 },
+  description: { ...base.copy, color: color.text },
+  intro: { maxWidth: 300, textAlign: 'center' },
+  action: { minHeight: 48, justifyContent: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderColor: color.line },
+  link: { ...base.title, color: color.primary },
+  error: { color: color.error },
+}));

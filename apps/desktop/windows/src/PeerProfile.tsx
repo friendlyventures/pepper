@@ -1,0 +1,351 @@
+import { navigatePane } from './navigation';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Search, Video } from 'lucide-react';
+import { chatToolbar, type SidebarAction } from '../../shared/transcript';
+import { fileAuthor, posted, profileCategories, profilePage } from '../../shared/chatProfile';
+import { useGroupConnection } from '../../shared/useGroupConnection';
+import { useChat } from '../../../mobile/chatContext';
+import { groupMemberProfile } from '../../../mobile/groups';
+import { galleryKey } from '../../../mobile/mediaGallery';
+import type { Message, Person } from '../../../mobile/model';
+import { sharedLinkDetails, type SharedKind } from '../../../mobile/sharedMedia';
+import { useProfilePresence } from '../../../mobile/useProfilePresence';
+import { botDescriptionLimit, botNameLimit, useBotProfileEditor } from '../../../mobile/useBotProfileEditor';
+import { useSharedMedia } from '../../../mobile/useSharedMedia';
+import { AttachmentRow } from './AttachmentRow';
+import { Avatar, OnlineDot } from './Avatar';
+import { BubblePhoto, ProfilePhoto, type PhotoSelection } from './chatPhotos';
+import { BotProfile } from './Bots';
+import { Dialog } from './Dialog';
+import { Glass } from './Glass';
+import { GroupMembers } from './Groups';
+import { OverlayScrollbar } from './OverlayScrollbar';
+import { Profile, type ProfileHandle } from './Profile';
+import { PhotoPicker } from './PhotoActions';
+import { openExternal } from './shell';
+import { useAction } from './useAction';
+import './peerProfile.css';
+
+const icons = {
+  photos: Image, videos: Video, files: File, audio: Headphones, links: Link2, voice: Mic,
+  gifs: () => <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
+    <path d="M6 16H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2"/>
+    <rect x="6" y="8" width="16" height="12" rx="2"/>
+    <path d="M12 10.7v6.6l5-3.3Z" stroke="none" fill="currentColor"/>
+  </svg>,
+};
+
+function SharedLink({ message, url, open }: { message: Message; url: string; open: () => void }) {
+  const { title, host, subtitle, image, swatch, initial } = sharedLinkDetails(message, url);
+  const date = posted.format(message.createdAt);
+  return <a href={url} title={url} onClick={e => { e.preventDefault(); open(); }}
+    aria-label={[title, subtitle, url, date].filter(Boolean).join(', ')}>
+    <span className="win-link-thumbnail" aria-hidden style={{ backgroundColor: 'var(--' + swatch + ')' }}>
+      {initial}
+      {image && <img key={image} src={image} alt="" loading="lazy" draggable={false} onError={e => { e.currentTarget.hidden = true; }}/>}
+    </span>
+    <span className="win-link-details">
+      <bdi>{title}</bdi>
+      {subtitle && <bdi className="win-truncate">{subtitle}</bdi>}
+      <span>
+        {host !== title && <bdi dir="ltr" className="win-truncate">{host}</bdi>}
+        <time>{date}</time>
+      </span>
+    </span>
+  </a>;
+}
+
+function MoreMedia({ load }: { load: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) load();
+    });
+    observer.observe(ref.current!);
+    return () => observer.disconnect();
+  }, [load]);
+  return <button ref={ref} className="win-action" onClick={load}>Load more</button>;
+}
+
+function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: string; message: (id: string) => void }) {
+  const action = useGroupConnection(useChat(), groupId, peer);
+  if (action.state === 'unavailable') return null;
+  if (action.state === 'contact') return <button className="win-action primary" onClick={() => message(peer.id)}>Message</button>;
+  if (action.status) return <button className="win-action" disabled aria-live="polite">{action.status}</button>;
+  if (action.state === 'incoming') return <div className="win-form" data-switch-blocked={action.working || undefined}>
+    <p>{action.incoming?.viaGroupName ? <>From <bdi>{action.incoming.viaGroupName}</bdi></> : 'Wants to connect with you'}</p>
+    <p>Verify the account ID before approving a contact.</p>
+    <code>{peer.id}</code>
+    {action.error && <p role="alert">{action.error}</p>}
+    <div className="win-buttons">
+      <button className="win-action" disabled={action.working} onClick={action.decline}>Decline</button>
+      <button className="win-action primary" disabled={action.working} onClick={action.approve}>Approve</button>
+    </div>
+  </div>;
+  return <>
+    <button className="win-action primary" onClick={action.start}>Request to connect</button>
+    {action.reviewing && <Dialog data-glass="panel" aria-labelledby="connect-title" busy={action.working} dismiss={action.cancel}>
+      <div className="win-form">
+        <h2 id="connect-title">{action.question}</h2>
+        <p>{action.explanation}</p>
+        {action.error && <p role="alert">{action.error}</p>}
+        <div className="win-buttons">
+          <button className="win-action" data-initial-focus disabled={action.working} onClick={action.cancel}>Cancel</button>
+          <button className="win-action primary" disabled={action.working} onClick={action.send}>
+            {action.working ? 'Sending…' : 'Send request'}
+          </button>
+        </div>
+      </div>
+    </Dialog>}
+  </>;
+}
+
+export function ToolbarActions({ find, sidebar, disabled }: {
+  find?: () => void; sidebar?: SidebarAction; disabled?: boolean;
+}) {
+  return <>
+    {find && <button className="chat-round chat-glass chat-find" aria-label="Search this chat"
+      disabled={disabled} title="Search this chat (Ctrl+F)" onClick={find}><Glass/><Search size={17}/></button>}
+    {sidebar && <button className="chat-round chat-glass" disabled={disabled} aria-keyshortcuts="Control+B"
+      aria-label={sidebar.hidden ? 'Show sidebar' : 'Hide sidebar'} aria-expanded={!sidebar.hidden}
+      title={sidebar.hidden ? 'Show sidebar (Ctrl+B)' : 'Hide sidebar (Ctrl+B)'} onClick={sidebar.toggle}>
+      <Glass/><PanelLeft size={18} aria-hidden />
+    </button>}
+  </>;
+}
+
+export function PeerProfile({ peer, open, close, find, sidebar, member, groupId, messageMember }: {
+  sidebar?: SidebarAction;
+  messageMember?: (id: string) => void;
+  groupId?: string;
+  find?: () => void; member?: 'contact' | 'member';
+  peer: Person; open: (selection: PhotoSelection & { profilePeer: string }) => void; close: () => void;
+}) {
+  const chat = useChat();
+  const { working, perform, feedback, clearFeedback } = useAction();
+  const editor = useBotProfileEditor(chat, peer);
+  const editing = editor?.editing;
+  const wasEditing = useRef(false);
+  const groups = chat.groups;
+  const presence = useProfilePresence(peer, chat);
+  const profile = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
+  const [kind, select] = useState<SharedKind>();
+  const [portrait, setPortrait] = useState<string>();
+  const [draft, setDraft] = useState<string | null>();
+  const [selected, setSelected] = useState<string>();
+  const target = selected ? groupMemberProfile(peer, selected, chat) : undefined;
+  const row = useRef<HTMLButtonElement>(null);
+  const selfBack = useRef<HTMLButtonElement>(null);
+  const selfProfile = useRef<ProfileHandle>(null);
+  const closeMember = useCallback(() => {
+    if (!selfProfile.current?.cancelEdit()) navigatePane('detail', false, () => setSelected(undefined));
+  }, []);
+  const page = profilePage(peer, kind);
+  if (member && !kind) page.back = 'Back to group';
+  const photo = page.portrait;
+  const [linkError, setLinkError] = useState(false);
+  const { counts, items, more, loadMore, loading } = useSharedMedia(member === 'member' ? '' : peer.id, chat, kind);
+  const rows = profileCategories(counts);
+  const photoControls = !kind && groups && peer.group?.photoVersion !== undefined &&
+    peer.group.members.some(member => member.id === chat.account.id) &&
+    <div className="win-buttons">
+      {draft === undefined ? <>
+        <PhotoPicker label={peer.group.photoVersion ? 'Change photo…' : 'Add photo…'}
+          disabled={working} perform={perform} failure="Couldn’t prepare this photo. Try another image."
+          pick={async photo => { setDraft(photo); return ''; }}/>
+        {peer.group.photoVersion > 0 && <button className="win-action danger" disabled={working}
+          onClick={() => setDraft(null)}>Remove…</button>}
+      </> : <>
+        <button className="win-action" disabled={working} onClick={() => setDraft(undefined)}>Cancel</button>
+        <button className={'win-action ' + (draft ? 'primary' : 'danger')} disabled={working}
+          onClick={() => perform(async () => {
+            await groups.setPhoto(peer.id, draft);
+            setDraft(undefined);
+            return draft ? 'Photo updated.' : 'Photo removed.';
+          }, 'Couldn’t update the photo. Please try again.')}>{draft ? 'Save photo' : 'Remove photo'}</button>
+      </>}
+    </div>;
+  const goBack = useCallback(() => {
+    if (working) return;
+    if (editor?.editing) return editor.cancel();
+    if (draft !== undefined) return setDraft(undefined);
+    if (!kind) return close();
+    navigatePane('detail', false, () => {
+      select(undefined);
+      setLinkError(false);
+    });
+  }, [close, kind, draft, working, editor]);
+  useLayoutEffect(() => {
+    if (target && target.kind !== 'self') return;
+    // Handle Back after inline editors and before the window's inbox shortcut.
+    // Keep this on the document so a click on whitespace doesn't strand focus.
+    function keydown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing ||
+          !(e.key === 'Escape' || e.key === 'BrowserBack' || (e.altKey && e.key === 'ArrowLeft')) ||
+          profile.current?.closest('.chat-pane[inert]') || document.querySelector('dialog[open]') ||
+          (e.target instanceof Element && e.target.closest('.win-sidebar'))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (target) closeMember();
+      else goBack();
+    }
+    document.addEventListener('keydown', keydown);
+    return () => document.removeEventListener('keydown', keydown);
+  }, [goBack, target, closeMember]);
+  useLayoutEffect(() => {
+    if (target?.kind === 'self') selfBack.current?.focus();
+    if (target) return;
+    if (selected) setSelected(undefined);
+    row.current?.focus({ preventScroll: true });
+    row.current = null;
+  }, [selected, target?.kind]);
+  // Announce the destination and leave Back as the first tab stop.
+  useLayoutEffect(() => { profile.current?.focus({ preventScroll: true }); }, [kind]);
+  useLayoutEffect(() => {
+    if (wasEditing.current && !editing) {
+      (profile.current?.querySelector<HTMLButtonElement>('[data-edit-bot]') ?? profile.current)?.focus();
+    }
+    wasEditing.current = !!editing;
+  }, [editing]);
+  useLayoutEffect(() => {
+    if (!kind && !loading && previous.current) {
+      const list = body.current!;
+      list.scrollTop = previous.current.scroll;
+      list.querySelector<HTMLButtonElement>('[data-category="' + previous.current.kind + '"]')?.focus({ preventScroll: true });
+      previous.current = undefined;
+    }
+  }, [kind, loading]);
+
+  const titleId = member ? 'member-profile-title' : 'profile-title';
+  if (editor?.editing) {
+    const busy = working || editor.busy;
+    return <section className="win-peer-profile" ref={profile} aria-label="Edit bot profile" data-switch-blocked>
+      <header>
+        <button className="chat-round chat-glass" aria-label="Cancel editing bot profile" disabled={busy}
+          onClick={goBack}><Glass/><ChevronLeft size={18}/></button>
+        <div className="win-draft-avatar">
+          <PhotoPicker label={editor.photo ? 'Change profile photo' : 'Add profile photo'} disabled={busy} perform={perform}
+            failure="Couldn’t prepare this photo. Try another image." pick={async photo => { editor.setPhoto(photo); return ''; }}>
+            <Avatar person={{ ...peer, name: editor.name, photo: editor.photo }} size={72}/>
+            <span style={{ width: 30, height: 30 }}><Camera size={16}/></span>
+          </PhotoPicker>
+        </div>
+        <div className="win-profile-title">
+          <input className="win-field" autoFocus placeholder="Bot name" aria-label="Bot name" disabled={busy} value={editor.name}
+            maxLength={botNameLimit} onChange={e => editor.setName(e.target.value)} form={titleId}/>
+          {editor.photo && <div className="win-buttons"><button className="win-action danger" disabled={busy}
+            onClick={() => editor.setPhoto(null)}>Remove photo</button></div>}
+        </div>
+      </header>
+      <div className="win-shared">
+        <OverlayScrollbar/>
+        <div className="win-profile-body" data-overview>
+          <form id={titleId} className="win-form win-bot-profile" onSubmit={e => {
+            e.preventDefault();
+            if (!busy && editor.canSave) void editor.save();
+          }}>
+            <label htmlFor={titleId + '-description'}>Description
+              <span>{Array.from(editor.description).length}/{botDescriptionLimit}</span>
+            </label>
+            <textarea id={titleId + '-description'} className="win-field" rows={4} disabled={busy} value={editor.description}
+              placeholder="What does this bot do?" onChange={e => editor.setDescription(e.target.value)}/>
+            {feedback}
+            {editor.error && <p role="alert">{editor.error}</p>}
+            <div className="win-buttons">
+              <button type="button" className="win-action" disabled={busy} onClick={goBack}>Cancel</button>
+              <button className="win-action primary" disabled={busy || !editor.canSave}>{editor.busy ? 'Saving…' : 'Save'}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>;
+  }
+  return <>
+  <section className="win-peer-profile" ref={profile} tabIndex={-1} aria-labelledby={titleId} inert={!!target}
+    data-switch-blocked={working || draft !== undefined || undefined}>
+    <header className={page.groupOverview ? 'win-group-overview' : undefined}>
+      <button className="chat-round chat-glass" disabled={working}
+        aria-label={draft !== undefined ? 'Cancel photo change' : page.back} onClick={goBack}><Glass/><ChevronLeft size={18}/></button>
+      <span className="win-chat-photo">
+        {photo ? <button aria-label="View profile photo" onClick={() => setPortrait(peer.id)}>
+          <Avatar person={peer} size={42}/>
+        </button> : <Avatar person={draft === undefined ? peer : { ...peer, photo: draft ?? undefined }}
+          size={page.groupOverview ? chatToolbar.groupPhoto : 42}/>}
+        {!kind && !peer.group && <span aria-hidden><OnlineDot online={presence.online}/></span>}
+      </span>
+      <div className="win-profile-title">
+        <h2 id={titleId} style={{ WebkitLineClamp: page.titleLines }} title={page.title}>{page.title}</h2>
+        {page.subtitle ? <bdi className="win-truncate">{page.subtitle}</bdi> :
+          presence.label && <span role="status" className={presence.online ? 'win-profile-online' : undefined}>
+            {presence.label}
+          </span>}
+        {photoControls}
+      </div>
+      {!kind && (find || sidebar) && <div className="win-profile-tools">
+        <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar} disabled={working || draft !== undefined}/>
+      </div>}
+    </header>
+    {photoControls && feedback}
+    <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
+      <OverlayScrollbar/>
+      <div className="win-profile-body" data-overview={!kind || undefined}>
+        {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
+        {!kind && member && groupId && messageMember && !peer.bot &&
+          <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}
+        {!kind && peer.bot && <BotProfile person={peer} groupId={groupId} edit={editor && (() => {
+          clearFeedback();
+          editor.start();
+        })}/>}
+        {member === 'member' ? null : loading ? <p role="status">Loading media…</p> : !kind ? <>
+          {rows.map(({ kind: key, label }) => {
+            const Icon = icons[key];
+            return <button className="win-shared-kind" key={key} data-category={key} onClick={() => {
+              previous.current = { kind: key, scroll: body.current!.scrollTop };
+              navigatePane('detail', true, () => select(key));
+            }}>
+              <Icon size={19} strokeWidth={1.7}/>{label}<ChevronRight size={14}/>
+            </button>;
+          })}
+          {!rows.length && !peer.bot && <p>{page.empty}</p>}
+          {peer.group && chat.groups && <GroupMembers peer={{ ...peer, group: peer.group }}
+            actions={chat.groups} close={close} openMember={(id, button) => {
+              row.current = button;
+              navigatePane('detail', true, () => setSelected(id));
+            }}/>}
+        </> : <>
+          {!items.length && <p>{page.empty}</p>}
+          {linkError && <p role="alert">Couldn’t open this link.</p>}
+          <div className={page.grid ? 'win-shared-grid' : 'win-shared-list'}>
+            {items.map(({ message, ordinal, url }) => {
+              const key = galleryKey(message) + ':' + ordinal;
+              if (url) return <SharedLink key={key} message={message} url={url} open={() => {
+                setLinkError(false);
+                void openExternal(url).catch(() => setLinkError(true));
+              }}/>;
+              if (message.attachment) {
+                const author = fileAuthor(peer, chat.account.id, message);
+                return <div key={key} className="win-profile-file">
+                  <AttachmentRow message={message} loadAttachment={chat.loadAttachment}/>
+                  <span>{author && <bdi className="win-truncate">{author}</bdi>}<time>{posted.format(message.createdAt)}</time></span>
+                </div>;
+              }
+              return message.image && <BubblePhoto key={key} message={message}
+                open={selection => open({ ...selection, profilePeer: peer.id })}/>;
+            })}
+          </div>
+          {more && <MoreMedia load={loadMore}/>}
+        </>}
+      </div>
+    </div>
+    {photo && portrait === peer.id && <ProfilePhoto photo={photo} name={peer.name} dismiss={() => setPortrait(undefined)}/>}
+  </section>
+  {target && (target.kind === 'self' ? <section className="win-peer-profile">
+    <header><button ref={selfBack} className="chat-round chat-glass" aria-label="Back to group"
+      onClick={closeMember}><Glass/><ChevronLeft size={20}/></button></header>
+    <Profile ref={selfProfile}/>
+  </section> : <PeerProfile key={target.kind} member={target.kind} groupId={peer.id} peer={target.person}
+      open={open} close={closeMember} messageMember={messageMember}/>)}
+  </>;
+}

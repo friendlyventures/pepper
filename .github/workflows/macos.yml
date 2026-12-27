@@ -1,0 +1,138 @@
+name: macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      first_release:
+        description: Bootstrap Sparkle only if the Pepper appcast is absent
+        type: boolean
+        default: false
+      publish:
+        description: Publish to GitHub Pages
+        type: boolean
+        default: false
+      pages_only:
+        description: Refresh the download pages using the current signed Mac release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'friendlyventures/pepper' &&
+      (!inputs.pages_only || inputs.publish) &&
+      (!inputs.first_release || (inputs.publish && !inputs.pages_only)) &&
+      (!inputs.publish || (github.repository == 'friendlyventures/pepper' &&
+      vars.PEPPER_RELEASES_ENABLED == 'true' &&
+      vars.PEPPER_REPOSITORY_ID != '' && vars.PEPPER_REPOSITORY_ID == github.repository_id))
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 60
+    outputs:
+      downloads: ${{ steps.refresh.outputs.downloads || steps.package.outputs.downloads }}
+    defaults:
+      run:
+        working-directory: apps/desktop/macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the runner's Homebrew and Rust installations
+        run: |
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install desktop dependencies
+        run: |
+          node --version
+          pod --version
+          rustup show active-toolchain
+          npm ci
+          npm run pods -- --deployment
+          git diff --exit-code -- ../../mobile
+      - run: npm run typecheck
+        if: ${{ !inputs.pages_only }}
+      - name: Check shared desktop behavior
+        if: ${{ !inputs.pages_only }}
+        run: node --test ../shared/*.test.mjs
+      - name: Select version and build
+        if: ${{ !inputs.pages_only }}
+        run: |
+          echo "MAC_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "MAC_BUILD=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
+      - name: Build Pepper and its notification extension
+        if: ${{ !inputs.pages_only }}
+        env:
+          MAC_SPARKLE_PUBLIC_KEY: ${{ secrets.PEPPER_MAC_SPARKLE_PUBLIC_KEY }}
+        run: |
+          npm run build -- -quiet CODE_SIGNING_ALLOWED=NO ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$MAC_VERSION" CURRENT_PROJECT_VERSION="$MAC_BUILD" \
+            SPARKLE_PUBLIC_KEY="$MAC_SPARKLE_PUBLIC_KEY"
+          contents=build/Build/Products/Release/Pepper.app/Contents
+          test -s "$contents/Resources/main.jsbundle"
+          node "$GITHUB_WORKSPACE/scripts/check-mobile-bundle.mjs" "$contents/Resources/main.jsbundle"
+          test -s "$contents/PlugIns/Preview.appex/Contents/Info.plist"
+          test -d "$contents/Frameworks/Sparkle.framework"
+      - name: Check animation pacing in the built Mac app
+        if: ${{ !inputs.pages_only }}
+        timeout-minutes: 3
+        run: python3 scripts/check-frame-pacing.py
+      - name: Reuse the live signed appcast, ZIPs and deltas
+        id: refresh
+        if: inputs.pages_only
+        env:
+          MAC_SPARKLE_PRIVATE_KEY: ${{ secrets.PEPPER_MAC_SPARKLE_PRIVATE_KEY }}
+        run: python3 scripts/release.py --pages-only
+      - name: Sign, notarize, verify Sparkle deltas and package Pages
+        id: package
+        if: inputs.publish && !inputs.pages_only
+        env:
+          PEPPER_MAC_FIRST_RELEASE: ${{ inputs.first_release }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.PEPPER_BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.PEPPER_P12_PASSWORD }}
+          MAC_PROVISION_PROFILE_BASE64: ${{ secrets.PEPPER_MAC_PROVISION_PROFILE_BASE64 }}
+          MAC_PREVIEW_PROVISION_PROFILE_BASE64: ${{ secrets.PEPPER_MAC_PREVIEW_PROVISION_PROFILE_BASE64 }}
+          NOTARIZATION_APPLE_ID: ${{ secrets.PEPPER_NOTARIZATION_APPLE_ID }}
+          NOTARIZATION_PASS: ${{ secrets.PEPPER_NOTARIZATION_PASS }}
+          MAC_SPARKLE_PUBLIC_KEY: ${{ secrets.PEPPER_MAC_SPARKLE_PUBLIC_KEY }}
+          MAC_SPARKLE_PRIVATE_KEY: ${{ secrets.PEPPER_MAC_SPARKLE_PRIVATE_KEY }}
+        run: python3 scripts/release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish
+        with:
+          name: github-pages
+          path: apps/desktop/macos/dist/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    if: inputs.publish
+    needs: build
+    runs-on: [self-hosted, macOS, ARM64]
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: pages
+
+  verify:
+    needs: [build, deploy]
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify published download page and signed Sparkle assets
+        env:
+          DOWNLOADS: ${{ needs.build.outputs.downloads }}
+        run: python3 apps/desktop/macos/scripts/release.py --verify-pages

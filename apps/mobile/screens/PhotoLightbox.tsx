@@ -1,0 +1,702 @@
+import { requireNativeModule, requireNativeView } from 'expo';
+import { Image as AdaptiveImage } from 'expo-image';
+import type { VideoThumbnail } from 'expo-video';
+import { useGlobalSearchParams, usePathname } from 'expo-router';
+import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, AppState, BackHandler, Image, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
+import { showAlert } from '../showAlert';
+import {
+  GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture,
+} from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation, clamp, Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoRequest, usePhotoSource } from '../MessagePhoto';
+import { useChat } from '../chatContext';
+import { peerId } from '../groups';
+import { galleryKey, galleryWindow } from '../mediaGallery';
+import { useMediaGallery } from '../useConversationHistory';
+import { DownloadProgress } from '../TransferProgress';
+import { ClipPosters, DraftClip, GalleryClip, MotionClip, type MotionPlayback } from './MessageClip';
+import { mediaLabel, type MediaInfo, type Message } from '../model';
+import type { PreparedPick } from '../pickerSelection';
+import { copyMedia, savePhoto } from '../savePhoto';
+import { useScreen } from './Screen';
+import { SymbolView } from './symbols';
+import { themedStyles } from './theme';
+import { ControlSurface, IconButton } from './ui';
+
+export function frameOf(anchor?: MediaAnchor) {
+  const rect = anchor?.thumbnail.current?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  return { corners: anchor?.corners, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: rect.width, h: rect.height };
+}
+
+// Slots are relative to where we opened. Inserting history ahead of the
+// selected message never changes its position under the finger.
+type Page = { key: string; slot: number };
+type PhotoAction = 'copy' | 'save';
+type PhotoMenuProps = {
+  canOpen: boolean;
+  saved: boolean;
+  onPhotoMenu: (event: NativeSyntheticEvent<{ action: PhotoAction | 'open' | 'dismiss' }>) => void;
+};
+const PhotoMenu = requireNativeView<ViewProps & PhotoMenuProps & { menuButton: boolean }>('PepperActions', 'PhotoMenuView');
+
+function PhotoOptions(props: PhotoMenuProps) {
+  const { color, base } = useStyles();
+  const android = Platform.OS === 'android';
+  const opacity = useSharedValue(1);
+  const backing = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  // Use the same glass as Close, even during the first frame of the HUD
+  // fade. The native button above it owns the menu and its animation.
+  return (
+    <View style={[base.action, android && { backgroundColor: color.selection, overflow: 'hidden' }]}>
+      <Animated.View pointerEvents="none" style={[base.action, backing]}>
+        {!android && <ControlSurface radius={22} fallback={color.surface} />}
+        <SymbolView name="ellipsis" tintColor={props.canOpen ? color.primary : color.muted} weight="semibold" size={22} />
+      </Animated.View>
+      <PhotoMenu {...props} menuButton style={StyleSheet.absoluteFill} onPhotoMenu={event => {
+        // UIKit replaces the source button with the menu. Hide its backing
+        // glass too, so the button doesn't shine through the expanded menu.
+        const { action } = event.nativeEvent;
+        if (!android && action === 'open') opacity.set(withTiming(0, { duration: 90 }));
+        if (!android && action === 'dismiss') opacity.set(withTiming(1, { duration: 160 }));
+        props.onPhotoMenu(event);
+      }} {...(android && {
+        accessible: true, accessibilityRole: 'button', accessibilityLabel: 'Photo options',
+        accessibilityState: { disabled: !props.canOpen }, testID: 'photo-options',
+      })} />
+    </View>
+  );
+}
+
+// Keep the navigation stack mounted, including the original scroll position.
+// The overlay borrows the displayed image for its lifetime, without another fetch.
+export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: boolean, hideStatus: boolean) => ReactNode }) {
+  const path = usePathname();
+  const { peer } = useGlobalSearchParams();
+  const { account: { id: account }, loadImage } = useChat();
+  const photos = useMemo(() => new PreviewCache<string>(12), [loadImage]);
+  const posters = useMemo(() => new PreviewCache<VideoThumbnail>(32), [loadImage]);
+  const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean } | null>(null);
+  const present = useCallback((photo: PhotoRequest) => setOpen(state => state ?? {
+    photo, path, peer, account, ready: false, controls: true, page: { key: galleryKey(photo.message), slot: 0 },
+  }), [path, peer, account]);
+  if (open && (open.path !== path || open.peer !== peer || open.account !== account)) setOpen(null);
+  const photo = open?.photo;
+  const select = useCallback((page: Page) => setOpen(state =>
+    state && state.photo === photo ? { ...state, page } : state), [photo]);
+  const finish = useCallback(() => setOpen(state => state?.photo === photo ? null : state), [photo]);
+  const show = useCallback((visible: boolean) => setOpen(state =>
+    state && state.photo === photo && state.controls !== visible ? { ...state, controls: visible } : state), [photo]);
+  // Resolve the current page's live destination after paging or a keyboard resize.
+  const anchors = useRef(new Map<string, MediaAnchor>());
+  const register = useCallback((key: string, anchor: MediaAnchor) => {
+    const map = anchors.current;
+    map.set(key, anchor);
+    return () => { if (map.get(key) === anchor) map.delete(key); };
+  }, []);
+  const destination = useCallback((key: string) => frameOf((photo?.anchors ?? anchors.current).get(key)), [photo]);
+  const reveal = useCallback(() => setOpen(state =>
+    state && state.photo === photo && !state.ready ? { ...state, ready: true } : state), [photo]);
+  const active = open?.ready ? open.page.key : undefined;
+  const viewer = useMemo(() => ({ present, register, photos, viewing: !!photo, origin: photo?.thumbnail, active }),
+    [present, register, photos, photo, active]);
+  return (
+    <ClipPosters.Provider value={posters}>
+      <PhotoPresentation.Provider value={viewer}>
+        <View collapsable={false} style={{ flex: 1 }} accessibilityElementsHidden={!!photo}
+          importantForAccessibility={photo ? 'no-hide-descendants' : 'auto'} pointerEvents={photo ? 'none' : 'auto'}>
+          {children(!!photo, !!open && !open.controls)}
+        </View>
+        {open && <PhotoLightbox destination={destination} ready={open.ready} revealMedia={reveal} photo={open.photo} page={open.page} select={select} finish={finish}
+          controls={open.controls} show={show} />}
+      </PhotoPresentation.Provider>
+    </ClipPosters.Provider>
+  );
+}
+
+function bound(offset: number, scaled: number, available: number) {
+  'worklet';
+  const limit = Math.max(0, (scaled - available) / 2);
+  return clamp(offset, -limit, limit);
+}
+
+function ignore() {}
+
+const timing = { duration: 190, easing: Easing.out(Easing.cubic) };
+
+// Older Android binaries can still display the SDR primary image after a JS update.
+const GalleryPhoto = Platform.OS === 'android' && requireNativeModule<{ hasGalleryPhoto?: boolean }>('PepperActions').hasGalleryPhoto
+  ? requireNativeView<ViewProps & { source: string; active: boolean; onPhotoLoad: () => void; onPhotoError: () => void }>(
+    'PepperActions', 'GalleryPhotoView')
+  : null;
+
+function GalleryImage({ source, current, onLoad, onError }: {
+  source: string; current: boolean; onLoad: () => void; onError: () => void;
+}) {
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const [fallback, setFallback] = useState<string>();
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  if (source !== fallback && source.startsWith('data:image/jpeg;base64,')) {
+    if (GalleryPhoto) return <GalleryPhoto source={source} active={current && foreground} style={StyleSheet.absoluteFill}
+      accessible={false} onPhotoLoad={onLoad} onPhotoError={() => setFallback(source)} />;
+    // iOS chooses headroom per image. Decode preloaded neighbors the same way
+    // so a swipe never has to replace a visibly lower-range preview.
+    if (Platform.OS === 'ios') return <AdaptiveImage source={{ uri: source }} preferHighDynamicRange={foreground}
+      cachePolicy="none" contentFit="contain" style={StyleSheet.absoluteFill} accessible={false}
+      onLoad={onLoad} onError={() => setFallback(source)} />;
+  }
+  return <Image source={{ uri: source }} style={StyleSheet.absoluteFill} resizeMode="contain"
+    fadeDuration={0} accessible={false} onLoad={onLoad} onError={onError} />;
+}
+
+function PhotoPage({ message, ready, current, onReady, menu, motion }: {
+  menu: PhotoMenuProps;
+  motion?: MotionPlayback;
+  message: Message; ready?: string; current: boolean;
+  onReady: (uri: string | undefined) => void;
+}) {
+  const { source, failed, retry } = usePhotoSource(message, ready, current || !message.image?.size);
+  const { width, height } = useWindowDimensions();
+  const { s: styles } = useStyles();
+  const [decoded, setDecoded] = useState<string>();
+  const [playing, setPlaying] = useState(false);
+  if (playing && !motion) setPlaying(false);
+  if (decoded && decoded !== source) setDecoded(undefined);
+  useLayoutEffect(() => {
+    if (current) onReady(source && source === decoded ? source : undefined);
+  }, [current, decoded, onReady, source]);
+  if (source === undefined) {
+    return current && <DownloadProgress message={message} width={width} />;
+  }
+  if (!source) {
+    return <Pressable accessibilityRole="button" accessibilityLabel="Retry loading photo"
+      testID="retry-photo" onPress={retry} style={styles.retry}>
+      <Text style={styles.retryText}>Retry</Text>
+    </Pressable>;
+  }
+  // Match the native context target to the rendered photo, excluding
+  // letterbox bars. Keeping this inside the page also follows pinch zoom.
+  const { width: iw, height: ih } = message.image!;
+  const fit = Math.min(width / iw, height / ih);
+  const size = { width: iw * fit, height: ih * fit };
+  const image = <>
+    {current && motion && !!message.image?.motionSize &&
+      <View pointerEvents="none" style={[size, { position: 'absolute' }]}>
+        <MotionClip source={source} length={message.image.motionSize} playback={motion} onFrame={() => setPlaying(true)} />
+      </View>}
+    {/* Let TextureView draw at full opacity behind the decoded still until
+        the first frame is ready. A transparent player can start black. */}
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, playing && { opacity: 0 }]}>
+      <GalleryImage source={source} current={current} onLoad={() => setDecoded(source)} onError={failed} />
+    </View>
+  </>;
+  if (Platform.OS === 'ios') {
+    return <PhotoMenu {...menu} menuButton={false} style={size}>{image}</PhotoMenu>;
+  }
+  return <>{image}<PhotoMenu {...menu} menuButton={false} style={size} importantForAccessibility="no-hide-descendants" /></>;
+}
+
+function GalleryPage({ slot, position, step, current, children }: {
+  slot: number; position: SharedValue<number>; step: number; current: boolean; children: ReactNode;
+}) {
+  const { s: styles } = useStyles();
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: (slot - position.value) * step }] }));
+  return <Animated.View style={[styles.clip, slide]} pointerEvents={current ? 'auto' : 'none'}
+    accessibilityElementsHidden={!current} importantForAccessibility={current ? 'auto' : 'no-hide-descendants'}>
+    {children}
+  </Animated.View>;
+}
+
+type ViewerProps = {
+  ready: boolean; revealMedia: () => void;
+  destination: (key: string) => ReturnType<typeof frameOf>;
+  page: Page; select: (page: Page) => void; finish: () => void;
+  controls: boolean; show: (visible: boolean) => void;
+};
+
+function PhotoLightbox({ photo, ...viewer }: ViewerProps & { photo: PhotoRequest }) {
+  const chat = useChat();
+  const { setBusy, account, prioritizeMedia } = chat;
+  const peer = peerId(photo.message, account.id);
+  const items = useMediaGallery(chat, peer);
+  const { current, index, previous, next } = galleryWindow(items, viewer.page.key);
+  const origin = galleryKey(photo.message);
+  useLayoutEffect(() => prioritizeMedia?.(viewer.page.key), [prioritizeMedia, viewer.page.key]);
+  useEffect(() => {
+    setBusy(true, 'automatic');
+    return () => setBusy(false, 'automatic');
+  }, [setBusy]);
+  function entry(message?: Message) {
+    if (!message) return;
+    const key = galleryKey(message);
+    return { key, message, uri: key === origin ? photo.uri : undefined, startTime: key === origin ? photo.startTime : undefined };
+  }
+  return <MediaViewer {...viewer} count={items.length} index={index} image={current?.image ?? photo.message.image!}
+    entries={[entry(previous), entry(current), entry(next)]} initialAnchor={photo} />;
+}
+
+type ViewerEntry = { key: string } & ({ message: Message; uri?: string; startTime?: number } | { pick: PreparedPick });
+
+// Both the transcript and draft preview page through the same gesture surface.
+// Drafts never enter the message gallery, download/cache pipeline, or save menu.
+export function MediaViewer({ destination, ready, revealMedia, page, select, finish, controls, show,
+  count, index, image, entries, initialAnchor, draft }: ViewerProps & {
+  count: number; index: number; image: MediaInfo; entries: (ViewerEntry | undefined)[];
+  initialAnchor?: MediaAnchor;
+  draft?: { requestClose: RefObject<(() => void) | null>; remove: (key: string) => void; restoreInput?: () => void;
+    quality?: ReactNode; motion?: ReactNode; choosing?: boolean };
+}) {
+  const { width, height } = useWindowDimensions();
+  const { s: styles } = useStyles();
+  const { rail, paddingTop, paddingRight, paddingLeft, bottom } = useScreen();
+  const fit = Math.min(width / image.width, height / image.height);
+  const w = image.width * fit;
+  const h = image.height * fit;
+  const { slot } = page;
+  const previous = entries[0]?.key;
+  const next = entries[2]?.key;
+  const [paused, setPaused] = useState<string>();
+  const label = mediaLabel(image);
+  const step = width + 18;
+  const position = useSharedValue(0);
+  const settling = useSharedValue(false);
+  const axis = useSharedValue<'x' | 'y' | null>(null);
+  const reduced = useReducedMotion();
+  const inDraft = !!draft;
+  const [initial] = useState(() => draft ? destination(page.key) : frameOf(initialAnchor));
+  const frame = useSharedValue(initial);
+  const progress = useSharedValue(reduced ? 1 : 0);
+  const closing = useSharedValue(false);
+  const zoom = useSharedValue(1);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const drag = useSharedValue({ x: 0, y: 0 });
+  const start = useSharedValue({ x: 0, y: 0 });
+  const pinchOrigin = useSharedValue({ x: 0, y: 0, zoom: 1 });
+  const pinching = useSharedValue(false);
+  const [screenReader, setScreenReader] = useState(false);
+  const [loaded, setLoaded] = useState<{ key: string; uri: string }>();
+  const onReady = useCallback((uri?: string) => {
+    if (uri) revealMedia();
+    setLoaded(uri ? { key: page.key, uri } : undefined);
+  }, [page.key, revealMedia]);
+  const [menu, setMenu] = useState(false);
+  const [pending, setPending] = useState<PhotoAction>();
+  const [result, setResult] = useState<{ key: string; action: PhotoAction }>();
+  const saved = result?.key === page.key && result.action === 'save';
+  const available = !image.kind && loaded?.key === page.key && !pending;
+  const live = !inDraft && !image.kind && !!image.motionSize;
+  const [motion, setMotion] = useState<{ key: string; playing: boolean; audio: boolean; sound: boolean }>();
+  // Never resume sound or playback after navigating to another photo.
+  if (motion && (!live || motion.key !== page.key)) setMotion(undefined);
+  const playingMotion = motion?.playing && motion.key === page.key;
+  function stopMotion() {
+    setMotion(previous => previous?.playing && previous.key === page.key ? { ...previous, playing: false } : previous);
+  }
+  const stopOnBackground = useEffectEvent(stopMotion);
+  useEffect(() => {
+    if (!playingMotion) return;
+    const sub = AppState.addEventListener('change', state => { if (state !== 'active') stopOnBackground(); });
+    return () => sub.remove();
+  }, [playingMotion]);
+  const playbackMotion: MotionPlayback | undefined = playingMotion && available ? {
+    sound: motion.sound,
+    onAudio: () => setMotion(previous => previous?.key === page.key && !previous.audio
+      ? { ...previous, audio: true } : previous),
+    onEnd: stopMotion,
+    fail: () => {
+      stopMotion();
+      showAlert('Couldn’t play Live Photo', 'You can still view and save the photo.');
+    },
+  } : undefined;
+  const busy = useRef(false);
+  const visible = controls || screenReader;
+  const opacity = useSharedValue(1);
+  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pause = useCallback(() => clearTimeout(idle.current), []);
+  const resume = useCallback(() => {
+    pause();
+    if (visible && !screenReader && !pending && !menu && !inDraft && !playingMotion) idle.current = setTimeout(() => show(false), 3000);
+  }, [pause, visible, screenReader, pending, menu, show, inDraft, playingMotion]);
+  useEffect(() => {
+    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setScreenReader);
+    void AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    opacity.set(withTiming(visible ? 1 : 0, { duration: visible ? 90 : 180 }));
+    resume();
+    return pause;
+  }, [opacity, pause, resume, slot, visible]);
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => setResult(undefined), 1800);
+    return () => clearTimeout(timer);
+  }, [result]);
+  const menuProps: PhotoMenuProps = {
+    canOpen: available, saved,
+    onPhotoMenu: ({ nativeEvent: { action } }) => {
+      if (action === 'open') {
+        stopMotion();
+        pause();
+        setMenu(true);
+      } else if (action === 'dismiss') {
+        setMenu(false);
+      } else {
+        void perform(action);
+      }
+    },
+  };
+  async function perform(action: PhotoAction) {
+    if (!available || busy.current || closing.get() || settling.get() || position.get() !== slot) return;
+    busy.current = true;
+    stopMotion();
+    setPending(action);
+    show(true);
+    try {
+      if (action === 'copy') await copyMedia(loaded.uri, image);
+      else if (!await savePhoto(loaded.uri, image.motionSize)) return;
+      setResult({ key: loaded.key, action });
+      AccessibilityInfo.announceForAccessibility(action === 'copy' ? 'Photo copied' : 'Photo saved');
+    } catch (error) {
+      showAlert(`Couldn’t ${action} photo`, error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      busy.current = false;
+      setPending(undefined);
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (index < 0) finish();
+  }, [finish, index]);
+  useLayoutEffect(() => {
+    settling.set(false);
+    if (progress.get() === 1) frame.set(destination(page.key));
+  }, [settling, frame, destination, slot, progress, page.key]);
+  useLayoutEffect(() => {
+    if (ready) {
+      if (!closing.get()) progress.set(withTiming(1, inDraft ? { ...timing, duration: 295 } : timing));
+      if (!inDraft) Keyboard.dismiss();
+      return;
+    }
+    // A failed decode must still expose retry and close.
+    const timeout = setTimeout(revealMedia, 500);
+    return () => clearTimeout(timeout);
+  }, [closing, inDraft, progress, ready, revealMedia]);
+  const restoreInput = draft?.restoreInput;
+  function close() {
+    if (menu) return;
+    if (closing.get()) return;
+    closing.set(true);
+    stopMotion();
+    if (reduced) return finish();
+    restoreInput?.();
+    // Virtualized or offscreen rows have no visible return target. Fade in place.
+    if (settling.get()) cancelAnimation(position);
+    const target = position.get() === slot ? destination(page.key) : null;
+    frame.set(target && target.y + target.h / 2 > 0 && target.y - target.h / 2 < height ? target : null);
+    progress.set(withTiming(0, { ...timing, duration: inDraft ? 225 : 160 }, done => {
+      'worklet';
+      if (done) scheduleOnRN(finish);
+    }));
+  }
+  useImperativeHandle(draft?.requestClose, () => close);
+  const onBack = useEffectEvent(() => { close(); return true; });
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => sub.remove();
+  }, []);
+
+  function turn(direction: number) {
+    'worklet';
+    if (closing.value || settling.value) return;
+    const key = direction > 0 ? next : direction < 0 ? previous : undefined;
+    if (!key) {
+      position.set(withSpring(slot, { stiffness: 350, damping: 32 }));
+      return;
+    }
+    settling.set(true);
+    const target = slot + direction;
+    position.set(withTiming(target, timing, done => {
+      'worklet';
+      if (done && !closing.value) scheduleOnRN(select, { key, slot: target });
+    }));
+  }
+
+  const pinch = usePinchGesture({
+    onActivate: e => {
+      'worklet';
+      if (settling.value || closing.value) return;
+      position.set(slot);
+      pinching.value = true;
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(zoom);
+      pinchOrigin.value = {
+        x: (e.focalX - width / 2 - x.value) / zoom.value,
+        y: (e.focalY - height / 2 - y.value) / zoom.value, zoom: zoom.value,
+      };
+    },
+    onUpdate: e => {
+      'worklet';
+      // Android reports a final update centered on the remaining finger.
+      // Keep the last two-finger focal point instead of jumping to that touch.
+      if (!pinching.value || e.numberOfPointers < 2) return;
+      const anchor = pinchOrigin.value;
+      const scale = clamp(anchor.zoom * e.scale, 1, 5);
+      zoom.value = scale;
+      x.value = bound(e.focalX - width / 2 - anchor.x * scale, w * scale, width);
+      y.value = bound(e.focalY - height / 2 - anchor.y * scale, h * scale, height);
+    },
+    onDeactivate: () => {
+      'worklet';
+      pinching.value = false;
+    },
+  });
+  const pan = usePanGesture({
+    maxPointers: 1, minDistance: 6,
+    onBegin: e => {
+      'worklet';
+      start.value = { x: e.absoluteX, y: e.absoluteY };
+      scheduleOnRN(pause);
+    },
+    onFinalize: () => {
+      'worklet';
+      scheduleOnRN(resume);
+    },
+    onActivate: () => {
+      'worklet';
+      axis.value = null;
+      if (settling.value || closing.value) return;
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(zoom);
+      cancelAnimation(position);
+      drag.value = { x: x.value, y: y.value };
+    },
+    onUpdate: e => {
+      'worklet';
+      if (settling.value || closing.value || pinching.value || e.numberOfPointers > 1) return;
+      if (zoom.value > 1) {
+        x.value = bound(drag.value.x + e.translationX, w * zoom.value, width);
+        y.value = bound(drag.value.y + e.translationY, h * zoom.value, height);
+        return;
+      }
+      const dx = e.absoluteX - start.value.x;
+      const dy = e.absoluteY - start.value.y;
+      if (!axis.value) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
+        axis.value = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+        if (axis.value === 'x') y.value = 0;
+        else position.set(slot);
+      }
+      if (axis.value === 'x') {
+        const delta = -dx / step;
+        const available = delta > 0 ? next : previous;
+        position.set(slot + (available ? clamp(delta, -1, 1) : 0.14 * Math.tanh(delta * 2)));
+      } else {
+        y.value = drag.value.y + dy;
+      }
+    },
+    onDeactivate: e => {
+      'worklet';
+      if (settling.value || closing.value || pinching.value || zoom.value > 1) return;
+      // A brisk flick can go straight from activation to release. Use the
+      // entire touch, including travel before the native pan activated.
+      const dx = e.absoluteX - start.value.x;
+      const dy = e.absoluteY - start.value.y;
+      if (axis.value === 'x' || Math.abs(dx) > Math.abs(dy)) {
+        y.value = 0;
+        const flick = Math.abs(dx) >= 10 && Math.abs(e.velocityX) > 420 && dx * e.velocityX > 0;
+        const commit = !e.canceled && (flick || Math.abs(dx) >= Math.min(64, width * 0.16));
+        turn(commit ? -Math.sign(dx) : 0);
+        return;
+      }
+      const flick = dy * e.velocityY > 0 && Math.abs(e.velocityY) > 850;
+      if (!e.canceled && (Math.abs(y.value) > Math.min(height / 5, 140) || flick)) {
+        scheduleOnRN(close);
+      } else {
+        y.value = withSpring(0, { stiffness: 350, damping: 32 });
+      }
+    },
+  });
+  // The first tap of a zoom hides the controls immediately too. Only a
+  // reveal waits for the double tap to fail, so zoom never flashes chrome.
+  const wasHidden = useSharedValue(false);
+  const hide = useTapGesture({
+    maxDistance: 10,
+    onBegin: () => {
+      'worklet';
+      wasHidden.value = !visible;
+    },
+    onActivate: () => {
+      'worklet';
+      if (!closing.value && !screenReader) scheduleOnRN(show, false);
+    },
+  });
+  const reveal = useTapGesture({
+    maxDistance: 10,
+    onActivate: () => {
+      'worklet';
+      if (!closing.value && !screenReader && wasHidden.value) scheduleOnRN(show, true);
+    },
+  });
+  const doubleTap = useTapGesture({
+    numberOfTaps: 2, maxDistance: 10, maxDelay: 200,
+    onActivate: e => {
+      'worklet';
+      if (settling.value || closing.value) return;
+      const target = zoom.value > 1 ? 1 : 2.5;
+      zoom.value = withTiming(target, timing);
+      x.value = withTiming(bound((width / 2 - e.x) * (target - 1), w * target, width), timing);
+      y.value = withTiming(bound((height / 2 - e.y) * (target - 1), h * target, height), timing);
+    },
+  });
+  const movement = useSimultaneousGestures(pan, pinch);
+  const zoomOrReveal = useExclusiveGestures(doubleTap, reveal);
+  const taps = useSimultaneousGestures(hide, zoomOrReveal);
+  const gestures = useCompetingGestures(movement, taps);
+
+  const dim = useAnimatedStyle(() => ({
+    opacity: progress.value * (zoom.value > 1 ? 1 : Math.max(0.1, 1 - Math.abs(y.value) / (height / 2))),
+  }));
+  const hud = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  // Clip the visible media, not its letterboxed page. Keep the page at
+  // constant size and scale it uniformly inside the moving crop window.
+  const clip = useAnimatedStyle(() => {
+    const from = frame.value;
+    const p = progress.value;
+    const moving = from && (p < 1 || (zoom.value === 1 && y.value !== 0));
+    const cw = moving ? from.w * (1 - p) + w * zoom.value * p : width;
+    const ch = moving ? from.h * (1 - p) + h * zoom.value * p : height;
+    const cx = moving ? from.x * (1 - p) + (width / 2 + x.value) * p : width / 2;
+    const cy = moving ? from.y * (1 - p) + (height / 2 + y.value) * p : height / 2;
+    const corners = from?.corners;
+    const dragRound = zoom.value === 1 ? clamp(Math.abs(y.value) / 48, 0, 1) : 0;
+    const round = Math.max(dragRound, 1 - p ** 5);
+    return {
+      opacity: from ? 1 : p, width: cw, height: ch, left: cx - cw / 2, top: cy - ch / 2,
+      borderTopLeftRadius: (corners?.top ?? 0) * round, borderTopRightRadius: (corners?.top ?? 0) * round,
+      borderBottomLeftRadius: (corners?.left ?? 0) * round, borderBottomRightRadius: (corners?.right ?? 0) * round,
+    };
+  });
+  const picture = useAnimatedStyle(() => {
+    const from = frame.value;
+    const p = progress.value;
+    const moving = from && (p < 1 || (zoom.value === 1 && y.value !== 0));
+    const scale = moving ? p * zoom.value + (1 - p) * Math.max(from.w / w, from.h / h) : zoom.value;
+    return { transform: [
+      { translateX: moving ? 0 : x.value }, { translateY: moving ? 0 : y.value }, { scale },
+    ] };
+  });
+
+  return (
+    <View testID="photo-viewer" style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={close}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'black' }, dim]} />
+      <GestureDetector gesture={gestures}>
+        <View style={StyleSheet.absoluteFill} collapsable={false}>
+          <Animated.View style={[styles.mask, clip]}>
+            <Animated.View style={[{ width, height, flexShrink: 0 }, picture]}>
+              {entries.map((entry, i) => {
+                if (!entry) return null;
+                const { key } = entry;
+                const selected = i === 1;
+                const playback = {
+                  playing: selected && paused !== key && !draft?.choosing, onReady: selected ? revealMedia : ignore,
+                  onEnd: () => { if (selected) { setPaused(key); show(true); } },
+                };
+                return <GalleryPage key={key} current={selected} slot={slot + i - 1} position={position} step={step}>
+                  {'pick' in entry ? entry.pick.image.kind
+                    ? <DraftClip {...playback} image={entry.pick.image} poster={entry.pick.uri}
+                        previewUri={entry.pick.source?.previewUri} previewMuted={entry.pick.source?.previewMuted} />
+                    : <Image style={StyleSheet.absoluteFill} resizeMode="contain" fadeDuration={0} source={{ uri: entry.pick.uri }}
+                        accessible={false} onLoad={playback.onReady} />
+                    : entry.message.image?.kind
+                      ? <GalleryClip message={entry.message} uri={entry.uri} startTime={entry.startTime} current={selected} {...playback} />
+                      : <PhotoPage message={entry.message} current={selected} onReady={onReady}
+                          motion={selected ? playbackMotion : undefined}
+                          menu={{ ...menuProps, canOpen: selected && available }} ready={entry.uri} />}
+                </GalleryPage>;
+              })}
+            </Animated.View>
+          </Animated.View>
+        </View>
+      </GestureDetector>
+      <View testID="photo-page" accessible accessibilityRole="adjustable" pointerEvents="box-none"
+        style={StyleSheet.absoluteFill} accessibilityLabel={`${label} ${index + 1} of ${count}`}
+        accessibilityActions={[
+          ...(previous ? [{ name: 'decrement', label: 'Previous item' }] : []),
+          ...(next ? [{ name: 'increment', label: 'Next item' }] : []),
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          zoom.set(1);
+          x.set(0);
+          y.set(0);
+          turn(nativeEvent.actionName === 'increment' ? 1 : -1);
+        }} />
+      <Animated.View pointerEvents={visible ? 'box-none' : 'none'} accessibilityElementsHidden={!visible}
+        importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+        style={[StyleSheet.absoluteFill, hud]}>
+        <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, dim]}>
+          {draft?.motion}
+          {live && <View pointerEvents="box-none" style={[styles.controls,
+            { flexDirection: 'row', top: paddingTop + 8, left: paddingLeft + 14 }]}>
+            <IconButton testID="motion-play" name={playingMotion ? 'stop.fill' : 'livephoto'}
+              label={playingMotion ? 'Stop Live Photo' : 'Play Live Photo'} disabled={!available}
+              onPress={() => {
+                if (settling.get() || closing.get()) return;
+                if (playingMotion) return stopMotion();
+                setMotion({ key: page.key, playing: true, audio: !!motion?.audio, sound: !!motion?.sound });
+              }} />
+            {motion?.audio && <IconButton testID="motion-audio" name={motion.sound ? 'speaker.wave.2.fill' : 'speaker.slash.fill'}
+              label={motion.sound ? 'Mute Live Photo' : 'Unmute Live Photo'}
+              onPress={() => { setMotion({ ...motion, sound: !motion.sound }); resume(); }} />}
+          </View>}
+          <View pointerEvents="box-none" style={[styles.controls,
+            rail ? { ...rail, paddingTop: 4 } : { flexDirection: 'row-reverse', top: paddingTop + 8, right: paddingRight + 14 }]}>
+            <IconButton name="xmark" label={`Close ${image.kind === 'gif' ? 'GIF' : label.toLowerCase()}`} testID="close-photo" onPress={close} />
+            {image.kind === 'video' && <IconButton name={paused === page.key ? 'play.fill' : 'pause.fill'}
+              label={paused === page.key ? 'Play video' : 'Pause video'} onPress={() => {
+                setPaused(paused === page.key ? undefined : page.key);
+                resume();
+              }} />}
+            {draft?.quality}
+            {draft ? <IconButton name="trash" label="Remove attachment" testID="remove-preview" onPress={() => {
+              if (settling.get() || closing.get()) return;
+              draft.remove(page.key);
+              close();
+            }} /> : !image.kind && <PhotoOptions key={page.key} {...menuProps} />}
+          </View>
+          <View pointerEvents="box-none" style={[styles.footer, { bottom: bottom + 12,
+            paddingHorizontal: Math.max(paddingLeft, paddingRight) }]}>
+            {(count > 1 || (!image.kind && !draft?.quality)) && <View pointerEvents="none" style={styles.counter}>
+              <Text accessible={false} testID="photo-counter" style={styles.count}>
+                {pending === 'save' ? 'Saving…' : saved ? 'Saved' : result?.key === page.key ? 'Copied' : `${index + 1} / ${count}`}
+              </Text>
+            </View>}
+          </View>
+        </Animated.View>
+      </Animated.View>
+    </View>
+  );
+}
+
+const useStyles = themedStyles(({ color }) => StyleSheet.create({
+  retry: { backgroundColor: color.surface, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 14 },
+  retryText: { color: color.text, fontWeight: '600', fontSize: 16 },
+  mask: { position: 'absolute', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  clip: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  controls: { position: 'absolute', alignItems: 'center', gap: 8 },
+  footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 6 },
+  counter: { backgroundColor: color.panel + 'ee', borderRadius: 20,
+    paddingHorizontal: 12, paddingVertical: 6 },
+  count: { color: color.text, fontWeight: '600', fontSize: 13, fontVariant: ['tabular-nums'] },
+}));

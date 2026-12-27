@@ -1,0 +1,153 @@
+:root {
+  font-size: 15px;
+}
+body { width: min(94%, 968px); max-width: none; padding-block: clamp(15px, 6vh, 60px); overflow-wrap: anywhere }
+.card, dialog {
+  background: var(--background);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 21px;
+}
+#entry, dialog { width: min(100%, 440px); margin: auto }
+#entry .signature { justify-content: center; margin-bottom: clamp(24px, 8svh, 48px) }
+@media (max-height: 580px) {
+  body { padding-block: 16px }
+  #entry .signature { margin-bottom: 24px }
+}
+#entry .card, dialog { padding: clamp(19px, 4vw, 34px) clamp(16px, 4vw, 34px) }
+#entry .card { background: var(--panel); border-radius: 18px }
+#entry h1 { font-size: 1.6rem }
+#entry p { font-size: .94rem; line-height: 1.45 }
+#entry a { display: block; margin-top: 18px; text-align: center; color: var(--muted); font-size: .9rem }
+#entry button { width: 100%; margin-top: 10px; min-height: 46px; border-radius: 16px }
+#entry input { background: var(--background); border-radius: 12px }
+#entry #send-code:disabled { background: var(--surface); color: var(--muted); opacity: 1 }
+#verify { margin-top: 20px }
+#verify:invalid button { background: var(--surface); color: var(--primary) }
+#entry #notice:empty { margin: 0 }
+#login { margin: 0; padding: 0; border: 0; min-width: 0 }
+#login:has(#console-login[open]) #app-login { display: none }
+#verify .line { margin-bottom: 9px }
+#verify label { margin: 0 }
+#login #code { text-align: center; font-size: 1.2rem; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: .32em; text-indent: .32em; padding: 10px }
+#login #code::placeholder { color: var(--muted); opacity: 1 }
+#validity { font-variant-numeric: tabular-nums }
+#login button:not(.primary) { margin-top: 5px; text-align: center; font-size: .94rem }
+#login button:disabled { cursor: default; text-decoration: none }
+#login #send-code.primary { margin-top: 0 }
+#console-login { margin: 14px 0 0 }
+#console-login[open] { margin-top: 0 }
+#console-login summary { padding-block: 5px; font-size: .9rem; text-align: center; list-style: none }
+#console-login summary::-webkit-details-marker { display: none }
+#console-login[open] summary span:first-child,
+#console-login:not([open]) summary span:last-child { display: none }
+#workspace { display: grid; grid-template-columns: 212px minmax(0, 1fr); min-height: min(630px, 88svh); overflow: clip; background: linear-gradient(to right, var(--panel) 211px, var(--line) 211px 212px, var(--background) 212px) }
+nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; padding: 24px 14px; height: min(100%, 88svh) }
+nav a, nav button, .brand { display: flex; align-items: center; gap: 10px; padding: 11px 13px; border-radius: 11px; color: var(--text) }
+.brand { padding: 5px 9px 18px; line-height: 1.3; font-size: 16px }
+nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+nav a[aria-current] { color: var(--primary); background: var(--selection) }
+#guide { margin-top: auto }
+main { display: block; width: min(100%, 680px); margin: 0 auto; padding: clamp(20px, 4vw, 45px); outline: none }
+h1 { font-size: 1.8rem; line-height: 1.22; letter-spacing: -.035em }
+h2 { font-size: 1.13rem; letter-spacing: -.02em }
+p { margin: 10px 0 18px }
+small { display: block; font-size: .88rem; font-weight: 400; color: var(--muted) }
+a, summary { font-weight: 580; color: var(--primary); text-decoration: none; cursor: pointer }
+a:hover, summary:hover { text-decoration: underline }
+:focus-visible:not(main) { outline: 2px solid var(--primary); outline-offset: 3px }
+button, .primary, .secondary { min-height: 40px; padding: 8px 0; text-align: start }
+.primary, .secondary { display: inline-block; border-radius: 11px; padding: 10px 16px; line-height: 1.4; text-align: center; font-weight: 600 }
+.primary { background: var(--primary); color: var(--onPrimary) }
+.secondary { background: var(--selection); color: var(--primary) }
+.primary:hover, .secondary:hover, nav a:hover, nav button:hover, .item:hover { text-decoration: none; background: var(--panel) }
+.primary:hover { background: var(--primaryHover) }
+.danger, .error { color: var(--error) }
+.primary.danger { background: var(--error); color: var(--onPrimary) }
+.error:empty { margin: 0 }
+.error:not(:empty)::before { content: "!"; display: inline-grid; place-items: center; width: 1.2em; height: 1.2em; border: 1.5px solid; border-radius: 50%; font-weight: 650; margin-right: .4em }
+.line, .controls, .item { display: flex; align-items: center; gap: 12px }
+.between, .controls { flex-wrap: wrap; justify-content: space-between }
+.grow { flex: 1; min-width: 0 }
+.controls { margin-top: 22px }
+.list { margin-top: 10px }
+.item { width: 100%; color: var(--text); margin: 0; padding: 13px 8px; border-bottom: 1px solid var(--line) }
+.item:last-child { border: none }
+.item::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-top: 2px solid var(--muted); transform: rotate(45deg); margin-inline: 6px }
+label.item::after { display: none }
+.avatar { width: 42px; aspect-ratio: 1; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--avatarViolet); color: var(--onOutgoing); font-weight: 650; font-size: 17px; overflow: hidden }
+.avatar img { width: 100%; height: 100%; object-fit: cover }
+.avatar:has(img) { background: transparent }
+.avatar.large { width: 68px; font-size: 27px }
+.tag { background: var(--selection); color: var(--primary); padding: 3px 7px; border-radius: 7px; font-size: .78rem; vertical-align: middle; letter-spacing: normal; white-space: nowrap }
+.connected { color: var(--online); font-weight: 570 }
+.connected::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin: 0 6px 1px 0 }
+.back { display: inline-block; margin-bottom: 18px }
+.box { margin-block: 18px; padding: 16px; border-radius: 14px; background: var(--panel) }
+.box p { margin-bottom: 12px }
+.box small { margin-top: 6px }
+.update-window { background: var(--background); color: inherit; font: inherit; border-radius: 10px; border: 1px solid var(--line); padding: 9px; width: 100% }
+.update-switch { margin: 0; justify-content: space-between }
+.update-switch input { margin: 0 }
+.update-panel .line { margin-top: 12px }
+.update-panel button:disabled { cursor: default; opacity: .65 }
+.access-summary { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 16px; margin: 8px 0 12px; font-size: 1rem }
+.access-summary dt { margin: 0 }
+.access-summary dd { text-align: end }
+dialog[open]:has(.access-choice) { display: flex; flex-direction: column; padding-bottom: 0 }
+dialog:has(.access-choice) > p { margin-bottom: 0 }
+dialog:has(.access-choice) .list { overflow-y: auto; margin-inline: -6px; padding: 6px }
+dialog:has(.access-choice) .controls { position: static; flex: none; margin-top: 8px; border-top: 1px solid var(--line) }
+dialog fieldset { min-width: 0; margin: 12px 0 0; border: none; padding: 0 }
+dialog legend { font-weight: 620; padding: 0 }
+.access-choice { display: flex; align-items: start; gap: 10px; padding-block: 8px; margin: 0 }
+.access-choice input { margin: 2px 0 0 }
+.access-choice input[type=radio] { padding: 0 }
+.group-row { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px }
+.group-row small { margin-top: 1px }
+.group-row details { margin-bottom: 0 }
+.group-invitation { background: var(--background); border-radius: 10px; margin-top: 12px; padding: 12px 14px 6px }
+.group-invitation .line { row-gap: 0; margin-top: 4px }
+.group-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px }
+.group-actions button { flex: 1 1 auto }
+.groups .item { justify-content: space-between }
+.value { display: block; background: var(--background); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 6px 0; white-space: pre-wrap; user-select: all }
+.credential { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center }
+.credential button { justify-self: start }
+.credential .value { margin: 0 }
+code { font: .89rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace }
+details { margin: 14px 0 }
+details p { margin: 8px 0 }
+dl { font-size: .89rem; margin-bottom: 0 }
+dt { color: var(--muted); margin-top: 8px }
+dd { margin: 0; font-weight: 550 }
+hr { border: none; border-top: 1px solid var(--line); margin: 20px 0 12px }
+input { accent-color: var(--primary) }
+input:not([type=checkbox]) { width: 100%; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: inherit; font-size: 16px }
+input[type=checkbox], input[type=radio] { width: 20px; height: 20px; flex: none }
+label { display: block; font-weight: 550; margin: 16px 0 6px; cursor: pointer }
+dialog { width: min(94%, 470px); max-height: 90svh }
+dialog::backdrop { background: color-mix(in srgb, light-dark(var(--text), var(--background)) 54%, transparent) }
+body:has(dialog[open]) { overflow: hidden }
+dialog .controls { position: sticky; bottom: 0; background: var(--background); padding: 10px 0 }
+#toast:not(:empty) { position: fixed; bottom: 4vh; left: 50%; transform: translateX(-50%); color: var(--onPrimary); background: var(--primary); padding: 10px 18px; border-radius: 14px; text-align: center; width: max-content; max-width: 90% }
+@media (max-width: 710px) {
+  #workspace { display: block; min-height: 0; background: var(--background) }
+  nav { display: grid; grid-template-columns: auto auto auto 1fr; padding: 14px; border-bottom: 1px solid var(--line); gap: 4px; background: var(--panel); position: static; height: auto }
+  nav a, nav button { padding: 9px; font-size: .92rem; gap: 6px }
+  .brand { padding: 4px 6px; grid-column: 1/4 }
+  #logout { grid-area: 1/4; justify-self: end }
+  #guide { justify-self: end }
+  main { padding: 20px }
+  .controls, .line { gap: 9px }
+}
+@media (max-width: 490px) {
+  nav svg { display: none }
+  nav a, nav button { padding: 7px 4px }
+  .credential { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 380px) {
+  nav a, nav button { font-size: .84rem }
+  main, nav { padding: 12px }
+  .box { padding: 12px }
+}

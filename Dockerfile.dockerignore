@@ -1,0 +1,16 @@
+**
+!packages/relay-routing/Cargo.toml
+!packages/relay-routing/src/**/*.rs
+!apps/node/Cargo.toml
+!apps/node/Cargo.lock
+!apps/node/src/**/*.rs
+!apps/node/src/bin/launcher/public.key
+!apps/node/src/*.sql
+!apps/setup/index.html
+!apps/setup/app.js
+!apps/setup/style.css
+!apps/setup/mark.svg
+!apps/setup/wordmark.svg
+!apps/setup/admin.html
+!apps/setup/admin.js
+!apps/setup/admin.css

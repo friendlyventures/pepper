@@ -1,0 +1,16 @@
+{
+  "name": "pepper-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "test": "node --test *.test.js"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "^1.4.0",
+    "miniflare": "5.20261210.1",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,655 @@
+import { discardDraftFile } from './attachmentIO';
+import { discardDesktopMedia } from '../../shared/desktopMedia';
+import { hasUpdateDraft } from '../../shared/composer';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { navigatePane } from './navigation';
+import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
+import { SendingClock } from './SendingClock';
+import { useChat } from '../../../mobile/chatContext';
+import type { Invitation } from '../../../mobile/contactLink';
+import { chatActivityAt, isGroupId } from '../../../mobile/groups';
+import { chatBackLabel } from '../../../mobile/jumpToLatest';
+import { galleryKey } from '../../../mobile/mediaGallery';
+import type { Message, Person } from '../../../mobile/model';
+import { pinnedPhotoLayout } from '../../../mobile/pins';
+import { colorsById, isDarkTheme, useAppearance } from '../../../mobile/appearance';
+import { pinBoxShadow } from '../../../mobile/pinShadow';
+import { pinTint } from '../../shared/avatar';
+import type { ReceiptInfo } from '../../../mobile/receipt';
+import { useChatTimestamp } from '../../../mobile/useChatTimestamp';
+import { useMediaSource } from '../../../mobile/useMediaSource';
+import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../../../mobile/useChatSearch';
+import { SignInEntry, SignInMessage } from './SignInMessage';
+import { useSignInMessage } from '../../../mobile/useSignInMessage';
+import { inboxChats, inboxRow } from '../../shared/inbox';
+import { accountNavigation, type AccountPanel, filterLayout, inboxLayout, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
+import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
+import { Conversation, type Draft, type ReadingPosition } from './Conversation';
+import { Glass } from './Glass';
+import { usePepperNews, type NewsPost } from '../../../mobile/usePepperNews';
+import { newsLabel, newsTitle, withNews } from '../../shared/news';
+import { News, NewsTitle } from './News';
+import { useSidebarStatus } from '../../shared/sidebarStatus';
+import { ConnectionHint } from './ConnectionHint';
+import { QuickSwitcher } from './QuickSwitcher';
+import { visitChat } from '../../shared/quickSwitcher';
+import { flushSync } from 'react-dom';
+import { useConversationSearch } from '../../../mobile/useConversationSearch';
+import { ChatSearch, ClearSearch, SearchRow } from './ChatSearch';
+import { OverlayScrollbar } from './OverlayScrollbar';
+import { GifPosterContext, GifPosters } from './gifPosters';
+import { GroupPicker } from './Groups';
+import { onNotificationOpen } from './notifications';
+import { Contacts, Profile, type ProfileHandle } from './Profile';
+import { InvitationSettings, Settings } from './Settings';
+import { InvitationCreated, useInvitationToast } from '../../shared/InvitationActions';
+import { pinMenu } from './shell';
+import { changePin } from './pinMotion';
+import { usePinReorder } from './pinReorder';
+import { setUpdateBusy } from './updates';
+
+type Panel = 'news' | AccountPanel | 'contacts' | 'newGroup' | null;
+
+function Badge({ count }: { count: number }) {
+  return count > 0 ? <span className="win-badge">{count > 99 ? '99+' : count}</span> : null;
+}
+
+function PinnedPhoto({ message, size }: { message: Message; size: number }) {
+  const { source, failed } = useMediaSource(message, true);
+  const [ready, setReady] = useState(false);
+  if (!source) return null;
+  const { radius, corner, inset, ...frame } = pinnedPhotoLayout(size);
+  const radii = (r: number, left: number) => `${r}px ${r}px ${r}px ${left}px`;
+  return <span className="win-pin-preview" aria-hidden hidden={!ready}
+    style={{ ...frame, padding: inset, borderRadius: radii(radius, corner) }}>
+    <img src={source} alt="" draggable={false} decoding="async"
+      style={{ borderRadius: radii(radius - inset, corner - inset) }}
+      onLoad={event => void event.currentTarget.decode().then(() => setReady(true), failed)} onError={failed} />
+  </span>;
+}
+
+function ReceiptCheck({ underneath = false }: { underneath?: boolean }) {
+  // The overlapping circle covers the right six points of the first glyph.
+  // Center its check in the remaining crescent so both ticks stay legible.
+  return <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" aria-hidden>
+    <circle cx="7" cy="7" r="5.65" strokeWidth="1.2" />
+    <path d={underneath ? 'M3 7.1 4.85 9.1 7.65 5' : 'M4.1 7.1 6.25 9.3 9.95 4.85'}
+      strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
+function Receipt({ status, label, doubleCheck }: ReceiptInfo) {
+  if (status === 'received') return null;
+  if (status === 'queued') return <SendingClock />;
+  return <span role="img" aria-label={label} className={'win-state ' + status}>
+    {status === 'failed' ? <CircleAlert size={14} /> : <ReceiptCheck underneath={doubleCheck} />}
+    {doubleCheck && <ReceiptCheck />}
+  </span>;
+}
+
+function ChannelRow({ post, unread, rail, active, select }: {
+  post: NewsPost; unread: number; rail: boolean; active: boolean; select: () => void;
+}) {
+  const timestamp = useChatTimestamp();
+  return <button className="win-chat-row" aria-current={active} title={rail ? newsTitle : undefined}
+    style={{ height: rowHeight }} aria-label={newsLabel(post, unread)} onClick={select}>
+    <NewsAvatar size={44} />
+    {rail ? <Badge count={unread} /> : <span className="win-row-main">
+      <span className="win-row-line">
+        <NewsTitle />
+        <time>{timestamp(post.publishedAt)}</time>
+      </span>
+      <span className="win-row-line"><span className="win-truncate">{post.title} · {post.body}</span><Badge count={unread} /></span>
+    </span>}
+  </button>;
+}
+
+function ChatRow({ person, last, active, rail, select, tile, shadow, searching }: {
+  person: Person; last?: Message; active: boolean; rail: boolean; select: () => void; tile?: ReturnType<typeof pinGrid>;
+  shadow?: string; searching?: boolean;
+}) {
+  const chat = useChat();
+  const { setPinned } = chat;
+  const timestamp = useChatTimestamp();
+  const time = last && timestamp(chatActivityAt(last));
+  const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
+    inboxRow(chat, person, last, rail, !!tile, time, searching);
+  const pinEnabled = !!setPinned && !person.deleted;
+  async function show(button: HTMLButtonElement, x: number, y: number) {
+    if (pinEnabled && await pinMenu(isPinned, Math.round(x), Math.round(y)) && button.isConnected) {
+      changePin(button, () => setPinned(person.id, !isPinned));
+    }
+  }
+  const avatarSize = tile?.size ?? 44;
+  const unreadDot = unread > 0 && <span className="win-pin-unread" aria-hidden />;
+  const slot = isPinned && (tile || rail || pinnedRow);
+  return <button className="win-chat-row" data-peer={person.id} aria-current={active} title={slot ? person.name : undefined}
+    data-pin-slot={slot ? '' : undefined} data-pin-row={pinnedRow ? '' : undefined}
+    style={{ width: tile?.stride, height: tile?.height ?? rowHeight }} aria-label={person.bot ? label + ', Bot' : label}
+    onClick={select} aria-haspopup={pinEnabled ? 'menu' : undefined}
+    aria-keyshortcuts={pinEnabled ? 'Shift+F10 ContextMenu' + (slot && chat.movePin
+      ? ' Control+Shift+ArrowLeft Control+Shift+ArrowRight Control+Shift+ArrowUp Control+Shift+ArrowDown' : '') : undefined}
+    onKeyDown={event => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      void show(event.currentTarget, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    }}
+    onContextMenu={event => {
+      event.preventDefault();
+      void show(event.currentTarget, event.clientX, event.clientY);
+    }}>
+    <span className={tile ? 'win-pin-photo' : 'win-chat-photo'} style={tile && { boxShadow: shadow }}>
+      <Avatar person={person} size={avatarSize} />
+      <OnlineDot online={present} />
+      {pin?.kind === 'photo' && <PinnedPhoto key={galleryKey(pin.message)} message={pin.message} size={avatarSize} />}
+      {pin && pin.kind !== 'photo' && <span className={'win-pin-speech' + (pin.kind === 'typing' ? ' chat-typing' : '')}
+        aria-hidden style={{ top: -Math.round(avatarSize * 0.08), maxWidth: tile ? Math.floor((tile.stride + avatarSize) / 2) + 3 : 24 }}>
+        {pin.kind === 'typing' ? <><span/><span/><span/></> : rail ? <i/> : <span dir="auto">{pin.text}</span>}
+      </span>}
+    </span>
+    {tile ? <span className="win-pin-caption">
+      {unreadDot}
+      <bdi className="win-truncate">{caption}</bdi>
+    </span>
+    : rail ? <>
+      {isPinned && <Pin className="win-rail-pin" size={11} fill="currentColor" />}
+      {isPinned ? unreadDot : <Badge count={unread} />}
+    </> : <span className="win-row-main">
+      <span className="win-row-line">
+        {person.group && <UsersRound size={14} aria-hidden />}
+        <bdi className="win-truncate">{person.name}</bdi>
+        {time && <time>{time}</time>}
+      </span>
+      <span className={'win-row-line' + (writing ? ' typing' : '')}>
+        <span className="win-truncate" dir="auto">
+          {writing && <span className="win-typing-dots" aria-hidden="true"><i /><i /><i /></span>}
+          {draft && <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Draft: </span>}
+          {writing ? 'typing' : preview}
+        </span>
+        {unread > 0 ? <Badge count={unread} /> : outgoing && <Receipt {...outgoing} />}
+        {pinnedRow && !unread && <Pin size={12} fill="currentColor" aria-hidden />}
+      </span>
+    </span>}
+  </button>;
+}
+
+function Offer({ open }: { open: () => void }) {
+  const { notifications } = useChat();
+  if (!notifications?.offer || !notifications.supported) return null;
+  return <footer className="win-footer">
+    <button disabled={notifications.busy} onClick={open}><Bell size={15} />Set up notifications</button>
+    <button onClick={notifications.dismiss}>Later</button>
+  </footer>;
+}
+
+function subscribeResize(listener: () => void) {
+  window.addEventListener('resize', listener);
+  return () => window.removeEventListener('resize', listener);
+}
+
+// Chromium reflows the transcript directly. Only the pin grid needs actual
+// pixels between navigation breakpoints, and only while it is on screen.
+function PinnedChats({ favorites, latest, active, select, split }: {
+  favorites: Person[]; latest: ReadonlyMap<string, Message>; active?: string | null; select: (id: string) => void; split: boolean;
+}) {
+  const width = useSyncExternalStore(subscribeResize, () =>
+    sidebarWidth(window.innerWidth, split));
+  const tile = pinGrid(width);
+  const { active: theme } = useAppearance();
+  return <div role="group" aria-label="Pinned chats" className="win-pins">
+    {favorites.map(person => <ChatRow key={person.id} person={person} active={person.id === active}
+      shadow={pinBoxShadow(tile.size, !isDarkTheme(theme), pinTint(person, colorsById[theme]))}
+      rail={false} tile={tile} last={latest.get(person.id)} select={() => select(person.id)} />)}
+  </div>;
+}
+
+export function Inbox({ focused, invitation, dismiss }: {
+  focused: boolean; invitation: Invitation | null; dismiss: () => void;
+}) {
+  const chat = useChat();
+  const news = usePepperNews();
+  const status = useSidebarStatus(chat);
+  const signIn = useSignInMessage(chat.adminSignIn, focused);
+  const { account, connection, contacts, messages, requests, groups, endSession, loadImage } = chat;
+  const demo = connection === 'demo';
+  const mode = useSyncExternalStore(subscribeResize, () => windowMode(window.innerWidth));
+  const [hidden, setHidden] = useState(false);
+  const [selected, setSelected] = useState<string | null>(() => demo && mode !== 'single' ? contacts[0]?.id : null);
+  const [panel, setPanel] = useState<Panel>(null);
+  useLayoutEffect(() => {
+    if (panel === 'news' && !news.subscribed) setPanel(null);
+  }, [panel, news.subscribed]);
+  // Reopening the same peer (e.g. via a notification) should return from
+  // profile details without remounting the transcript or its draft.
+  const [visit, setVisit] = useState(0);
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [scope, setScope] = useState<string>();
+  const [filter, setFilter] = useState<SearchFilter>('all');
+  const [resultOpen, setResultOpen] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [target, setTarget] = useState<Message>();
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const profile = useRef<ProfileHandle>(null);
+  const profileTrigger = useRef<HTMLElement | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const menu = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const drafts = useRef(new Map<string, Draft>()).current;
+  const positions = useRef(new Map<string, ReadingPosition>()).current;
+  const visits = useRef<string[]>([]);
+  const switchID = useRef(0);
+  const [switcher, setSwitcher] = useState<number>();
+  useLayoutEffect(() => {
+    if (selected) visits.current = visitChat(visits.current, selected);
+  }, [selected]);
+  const previews = useMemo(() => new GifPosters(), [account.id]);
+  // The mailbox rotates its image loader when synced media is deleted.
+  const posters = useMemo(() => ({ previews, messages: new GifPosters() }), [previews, loadImage]);
+  useEffect(() => {
+    const previous = drafts.size;
+    for (const id of drafts.keys()) {
+      if (isGroupId(id) && !contacts.some(p => p.id === id)) {
+        discardDesktopMedia(drafts.get(id)?.images);
+        discardDraftFile(drafts.get(id)?.attachment);
+        drafts.delete(id);
+      }
+    }
+    if (previous !== drafts.size) setUpdateBusy(hasUpdateDraft(drafts));
+  }, [contacts, drafts]);
+  useEffect(() => () => {
+    for (const draft of drafts.values()) {
+      discardDesktopMedia(draft.images);
+      discardDraftFile(draft.attachment);
+    }
+    drafts.clear();
+    setUpdateBusy(false);
+  }, [drafts]);
+  const saved = contacts.find(p => p.saved);
+  const current = contacts.find(p => p.id === selected);
+  const invites = groups?.invitations.length ?? 0;
+  const incoming = (requests?.incoming.length ?? 0) + invites;
+  const page = invitation ? 'invite' : panel;
+  const inviteToast = useInvitationToast(page, focused);
+  useLayoutEffect(() => {
+    if (page) setSwitcher(undefined);
+  }, [page]);
+  const { parent, retainChat } = accountNavigation(page);
+  useLayoutEffect(() => {
+    if (parent) return;
+    if (page === 'settings') profileTrigger.current?.focus({ preventScroll: true });
+    profileTrigger.current = null;
+  }, [page, parent]);
+  const scoped = !page && current && !current.deleted && current.id === scope ? current : undefined;
+  const scopedInput = useRef<HTMLInputElement>(null);
+  const session = useConversationSearch(chat, scoped?.id, hit => setTarget(hit.message));
+  const browsing = searching && !page && (!resultOpen || !current);
+  const layout = inboxLayout(mode, hidden, !!(current || page), browsing);
+  const rail = layout === 'rail';
+  const backTarget = useMemo(() => {
+    if (page || !current || layout === 'split' || layout === 'list') return;
+    if (resultOpen && searching) return { label: 'Back to search results' };
+    if (layout === 'detail') return chatBackLabel(chat.unreadByPeer, current.id);
+  }, [page, current, layout, resultOpen, searching, chat.unreadByPeer]);
+  const showSearch = searching && !page && (layout === 'split' || layout === 'list');
+  const { results, more, loading, refreshing, showProgress, loadMore } = useChatSearch(chat, query, filter);
+  const recents = !query.trim() && (filter === 'all' || filter === 'chats');
+  const prompt = !query.trim() && filter === 'messages';
+  const filters = useSyncExternalStore(subscribeResize, () =>
+    filterLayout(window.innerWidth, layout === 'split', false));
+  const { latest, favorites, remaining, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts),
+    [contacts, messages, chat.pinned, account.id, chat.composerDrafts]);
+  const inlinePins = rail || !!chat.pinsAsRows;
+  const rows = useMemo(() => {
+    const chats = withNews(remaining, news.latest, person => chatActivityAt(latest.get(person.id)));
+    return inlinePins ? [...favorites, ...chats] : chats;
+  }, [inlinePins, remaining, news.latest, latest, favorites]);
+  const showGrid = !inlinePins && !showSearch && favorites.length > 0;
+  const pinAnnouncement = usePinReorder(list, favorites, !showSearch && layout !== 'detail' &&
+    !(scoped && layout === 'split') ? chat.movePin : undefined);
+  const highlighted = Math.max(0, recents ? sorted.findIndex(p => p.id === highlight) :
+    results.findIndex(hit => hit.key === highlight));
+  const active = showSearch ? recents ? sorted[highlighted]?.id : results[highlighted]?.key : page ? null : selected;
+
+  function stopSearch() {
+    search.current?.blur();
+    setSearching(false);
+    setStale(false);
+    setScope(undefined);
+    setFilter('all');
+    setResultOpen(false);
+    setTarget(undefined);
+    setQuery('');
+    setHighlight(null);
+  }
+  function open(next: Panel, id: string | null = selected, hit?: SearchResult) {
+    if (hit) {
+      // An indexed hit may disappear during sync between rendering and activation.
+      if (refreshing) return;
+      if (!contacts.some(person => person.id === hit.person.id && !person.deleted) ||
+          (hit.message && chat.history && !chat.history.locate(hit.person.id, hit.message))) {
+        setStale(true);
+        return;
+      }
+      setStale(false);
+    }
+    menu.current?.close();
+    const update = () => {
+      if (hit) {
+        setHighlight(hit.key);
+        setResultOpen(true);
+        setTarget(hit.message);
+      } else stopSearch();
+      dismiss();
+      setPanel(next);
+      setSelected(id);
+      setVisit(previous => previous + 1);
+    };
+    if ((page === 'settings' && accountNavigation(next).parent) || (parent && next === parent)) {
+      return navigatePane('detail', !parent, update);
+    }
+    // Slide the entire inbox only when the list and detail replace each other.
+    const destination = inboxLayout(mode, hidden, !!(next || id), false);
+    const push = layout === 'list' && destination === 'detail';
+    const pop = layout === 'detail' && destination === 'list';
+    if (!push && !pop) return update();
+    navigatePane('inbox', push, update);
+  }
+  function closePanel() {
+    if (!profile.current?.cancelEdit()) open(parent);
+  }
+  function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations') {
+    profileTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    open(destination);
+  }
+  function showMenu() {
+    menu.current?.showModal();
+  }
+  async function hideMenu(next?: Panel | 'saved') {
+    const dialog = menu.current;
+    if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
+    // Keep the native focus trap until both the drawer and backdrop finish.
+    // CSS transitions can reverse from a partially open position.
+    dialog.setAttribute('data-closing', '');
+    const transitions = dialog.getAnimations({ subtree: true });
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+    dialog.removeAttribute('data-closing');
+    if (!dialog.open || !dialog.isConnected) return;
+    if (next === 'saved') select(account.id);
+    else if (next) open(next);
+    else dialog.close();
+  }
+  function select(id: string) {
+    open(null, id);
+  }
+  function find(peer?: string) {
+    dismiss();
+    setPanel(null);
+    setResultOpen(false);
+    if (peer) {
+      if (scope !== peer) {
+        stopSearch();
+        setScope(peer);
+        // Also dismiss the profile when search is invoked via Ctrl+F.
+        setVisit(previous => previous + 1);
+      }
+      scopedInput.current?.focus();
+      scopedInput.current?.select();
+      return;
+    }
+    if (scope) {
+      setQuery(session.query);
+      setScope(undefined);
+    }
+    setSearching(true);
+    search.current?.focus();
+    search.current?.select();
+  }
+  function clear() {
+    setStale(false);
+    if (query) setQuery('');
+    else if (filter !== 'all') setFilter('all');
+    else {
+      stopSearch();
+      detail.current?.querySelector<HTMLTextAreaElement>('.chat-compose textarea')?.focus({ preventScroll: true });
+      return;
+    }
+    setHighlight(null);
+    search.current?.focus();
+  }
+  function back() {
+    if (resultOpen && searching) setResultOpen(false);
+    else open(null, null);
+  }
+  function toggleSidebar() {
+    stopSearch();
+    if (mode === 'single') {
+      if (current && !page) back();
+    } else setHidden(value => !value);
+  }
+  function newChat() {
+    if (demo) find();
+    else open('contacts');
+  }
+
+  useEffect(() => {
+    if (!demo) return onNotificationOpen(id => {
+      menu.current?.close();
+      setSwitcher(undefined);
+      stopSearch();
+      setPanel(null);
+      setSelected(id);
+      setVisit(previous => previous + 1);
+    });
+  }, [demo]);
+  useLayoutEffect(() => {
+    if (scope && !scoped) stopSearch();
+    else if (browsing || (showSearch && resultOpen)) search.current?.focus({ preventScroll: true });
+  }, [browsing, layout, scope, scoped?.id, resultOpen, showSearch, visit]);
+  useLayoutEffect(() => {
+    if (showSearch && list.current) list.current.scrollTop = 0;
+  }, [query, filter, scope]);
+  useLayoutEffect(() => {
+    list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active, layout, inlinePins]);
+
+  useEffect(() => {
+    function keydown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
+      const key = e.key.toLowerCase();
+      if (e.ctrlKey && key === 'k' && !e.shiftKey && !e.altKey && !e.metaKey) {
+        if (page || e.repeat || document.querySelector('[data-switch-blocked="true"]')) return;
+        // Mount and focus before the next keystroke can reach the draft.
+        flushSync(() => setSwitcher(++switchID.current));
+      } else if (key === 'escape' || (e.altKey && key === 'arrowleft')) {
+        if (page) closePanel();
+        else if (scoped) {
+          if (session.list && layout !== 'split') session.setList(false);
+          else stopSearch();
+        } else if (resultOpen && layout !== 'split') back();
+        else if (searching) clear();
+        else if (current) back();
+        else return;
+      } else if (e.ctrlKey && key === 'f') {
+        find(!e.shiftKey && layout !== 'list' && !page && !current?.deleted ? current?.id : undefined);
+      } else if (e.ctrlKey && key === 'n') newChat();
+      else if (e.ctrlKey && key === ',') parent ? closePanel() : open('settings');
+      else if (e.ctrlKey && key === 'b') toggleSidebar();
+      else if (e.ctrlKey && /^[1-9]$/.test(key)) {
+        const person = sorted[Number(key) - 1];
+        if (person) select(person.id);
+      } else if ((e.ctrlKey && key === 'tab') || (e.altKey && ['arrowup', 'arrowdown'].includes(key))) {
+        const previous = key === 'arrowup' || e.shiftKey;
+        const index = sorted.findIndex(person => person.id === selected);
+        const next = index < 0 ? (previous ? sorted.length - 1 : 0) :
+          (index + (previous ? -1 : 1) + sorted.length) % sorted.length;
+        if (sorted[next]) select(sorted[next].id);
+      } else return;
+      e.preventDefault();
+    }
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  });
+
+  const compose = <button className="win-icon win-compose" data-glass="control" aria-label="New chat" title="New chat (Ctrl+N)"
+    onClick={newChat}><Glass /><SquarePen size={18} /><Badge count={incoming} /></button>;
+
+  const menuButton = <>
+    <button className="win-icon win-menu-trigger" aria-label="Main menu" aria-haspopup="dialog"
+      title="Main menu" onClick={showMenu}>
+      <svg width="18" height="12" viewBox="0 0 18 12" aria-hidden="true">
+        <path d="M.75 .75H17.25 M.75 5.75H17.25 M.75 10.75H17.25"
+          stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    </button>
+    <dialog className="win-menu" ref={menu} closedby="any" aria-label="Main menu"
+      onCancel={event => { event.preventDefault(); void hideMenu(); }}
+      onKeyDown={event => {
+        if (event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
+          event.preventDefault();
+          void hideMenu();
+        }
+      }}>
+      <button className="win-menu-account" onClick={() => hideMenu('profile')}>
+        <Avatar person={account} size={48} />
+        <span className="win-truncate"><bdi>{account.name}</bdi><small>My Profile</small></span>
+        <ChevronRight size={16} />
+      </button>
+      {saved && <button onClick={() => hideMenu('saved')}><Bookmark size={20}/> {saved.name}</button>}
+      {requests && <button onClick={() => hideMenu('contacts')}><UsersRound size={20}/> Contacts</button>}
+      {groups && <button onClick={() => hideMenu('newGroup')}><UserRoundPlus size={20}/> New group</button>}
+      <button onClick={() => hideMenu('settings')} aria-keyshortcuts="Control+,">
+        <SettingsIcon size={20} />Settings<kbd>Ctrl+,</kbd>
+      </button>
+    </dialog>
+  </>;
+
+  const hint = rail || (!showSearch && !query) ? status : undefined;
+  const footer = demo ? <footer className="win-footer">Local demo
+    <button onClick={() => void endSession('logout')}>Exit demo</button>
+  </footer> : connection === 'online' && <Offer open={() => open('settings')} />;
+
+  return <main className={'win-inbox ' + layout}>
+    {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
+      sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}
+    {scoped && <ChatSearch session={session} peer={scoped} input={scopedInput}
+      menu={menuButton} compose={compose} footer={footer} split={layout === 'split'} rail={rail} global={() => find()} close={stopSearch}/>}
+    {layout !== 'detail' && !(scoped && layout === 'split') && <aside className="win-sidebar"
+      style={rail ? { width: railWidth } : layout === 'split' ? splitSidebar : undefined}>
+      <div className="win-toolbar">
+        {menuButton}
+        {rail ? <button className="win-icon" data-glass="control" aria-label="Search" title={['Search (Ctrl+Shift+F)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
+          <Glass /><Search size={17} />{hint && <ConnectionHint status={hint} rail />}</button> :
+          <div className="win-search" data-glass="pill"
+            onClick={e => { if (!(e.target as Element).closest('button')) search.current?.focus(); }}>
+            <Glass />
+            <Search size={13} />
+            <input ref={search} placeholder="Search" aria-label="Search chats and messages"
+              value={query} spellCheck={false}
+              onFocus={() => { dismiss(); setPanel(null); setSearching(true); }}
+              onChange={e => { setResultOpen(false); setQuery(e.target.value); setStale(false); setHighlight(null); }}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+                    (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+                e.preventDefault();
+                if (refreshing) return;
+                if (e.key === 'Enter') {
+                  const hit = results[highlighted];
+                  if (recents && sorted[highlighted]) select(sorted[highlighted].id);
+                  else if (hit) open(null, hit.person.id, hit);
+                } else {
+                  const index = highlighted + (e.key === 'ArrowDown' ? 1 : -1);
+                  const next = recents ? sorted[index]?.id : results[index]?.key;
+                  if (next) setHighlight(next);
+                  if (more && index >= results.length - 2) loadMore();
+                }
+              }} />
+            {hint && <ConnectionHint status={hint} />}
+            {showSearch && <button aria-label={query ? 'Clear search' : 'Close search'}
+              onClick={clear}>
+              <ClearSearch /></button>}
+          </div>}
+        {!rail && compose}
+      </div>
+      {showSearch && <>
+        <div className="win-filters" data-layout={filters} role="group" aria-label="Search filters">
+          {searchFilters.map(value => {
+            const label = searchLabel(value);
+            return <button key={value} title={label} aria-label={label} aria-pressed={filter === value}
+              onClick={() => { setFilter(value); setStale(false); setHighlight(null); search.current?.focus(); }}>
+              {label}
+            </button>;
+          })}
+        </div>
+      </>}
+      {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
+      {signIn.entryVisible && <SignInEntry show={signIn.show} dismiss={signIn.dismiss} rail={rail} />}
+      {!rail && !showSearch && invites > 0 && <button className="win-more" onClick={newChat}>
+        {invites === 1 ? 'Group invitation' : invites + ' group invitations'}
+      </button>}
+      <div className="win-list" ref={list} data-testid="chat-list" onScroll={({ currentTarget: node }) => {
+        if (showSearch && more && node.scrollHeight - node.scrollTop - node.clientHeight < 140) loadMore();
+      }}>
+        <OverlayScrollbar />
+        <span className="win-sr-only" role="status">{pinAnnouncement}</span>
+        <div className="win-list-content">{(!showSearch || recents) ? <>
+          {showGrid && <PinnedChats favorites={favorites} latest={latest} active={active} select={select} split={layout === 'split'} />}
+          {(showSearch ? sorted : rows).map(person => 'post' in person ?
+            <ChannelRow key={person.key} post={person.post} unread={news.unread} rail={rail}
+              active={page === 'news'} select={() => open('news')} />
+            : <ChatRow key={person.id} person={person} last={latest.get(person.id)} searching={showSearch}
+            active={person.id === active} rail={rail} select={() => select(person.id)} />)}
+          {!sorted.length && (showSearch || !news.latest) && !rail && connection !== 'connecting' && !chat.catchingUp && <p>No chats yet</p>}
+        </> : <>
+          {results.map((hit, index) => <Fragment key={hit.key}>
+            {hit.message && index > 0 && !results[index - 1].message && <h3>Messages</h3>}
+            <SearchRow hit={hit} active={active === hit.key}
+              select={refreshing ? undefined : () => open(null, hit.person.id, hit)} />
+          </Fragment>)}
+          {showProgress ? <p role="status">Searching…</p> :
+            more && !loading ? <button className="win-more" onClick={loadMore}>Show more</button> :
+            !results.length && (!loading || refreshing) && <p role="status">{prompt ? 'Search messages' : 'No results'}</p>}
+        </>}</div>
+      </div>
+      {rail ? compose : footer}
+    </aside>}
+    {layout !== 'list' && <div ref={detail} inert={!!scoped && layout !== 'split' && session.list} className="win-detail" key={page && !retainChat ? page : current?.id ?? 'empty'}>
+      {page === 'news' ? <News news={news} close={closePanel} active={focused && !signIn.message} /> : page &&
+        <InvitationCreated.Provider value={inviteToast.show}>
+        {parent ? <button key="back" className="win-icon win-close" style={{ left: 7, right: 'auto' }} autoFocus
+          aria-label="Back" title="Back to Settings (Esc)" onClick={closePanel}><ChevronLeft size={17} /></button>
+          : <button className="win-icon win-close" aria-label="Close" title="Close (Esc)" onClick={closePanel}><X size={17} /></button>}
+        {(page === 'settings' || parent) && <Settings visible={!parent} onProfile={() => openSettingsPage('settingsProfile')}
+          onInvitations={() => openSettingsPage('contactInvitations')} onSaved={select} />}
+        {(page === 'profile' || page === 'settingsProfile') && <Profile ref={profile} />}
+        {page === 'contactInvitations' && <InvitationSettings />}
+        {!retainChat && (page === 'newGroup' && groups ?
+          <div className="win-center win-settings">
+            <GroupPicker actions={groups} cancel={() => open(null)} done={select}/>
+          </div> : <Contacts invitation={invitation} close={() => open(null)} select={select} />)}
+        {inviteToast.label && <button className="win-invitation-toast" onClick={() => open('contactInvitations')}>
+          <span role="status">{inviteToast.label}</span><strong>Manage</strong>
+        </button>}
+      </InvitationCreated.Provider>}
+      {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
+        <Conversation peer={current} visit={visit} covered={retainChat} focused={focused && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+          sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
+          match={scoped && session.current?.message} needle={scoped && session.query}
+          closeSearch={scoped && stopSearch} inlineSearch={!!scoped && layout !== 'split'}
+          target={target} handled={() => setTarget(undefined)}
+          back={backTarget && { ...backTarget, onClick: back }} />
+      </GifPosterContext.Provider>}
+      {!page && !current && <div className="win-center"><div className="win-form win-empty-inbox">
+          <Mark size={56} />
+          <h1>{sorted.length ? 'Select a chat' : 'Start a conversation'}</h1>
+          {sorted.length ? <p>Press Ctrl+K to switch chats or Ctrl+F to search.</p> :
+            <button className="win-action primary" onClick={newChat}>New chat</button>}
+        </div></div>}
+    </div>}
+    {(layout === 'detail' || scoped && layout === 'split') && signIn.notice && !switcher &&
+      <SignInEntry show={signIn.show} dismiss={signIn.dismiss} floating />}
+    {signIn.message && <SignInMessage message={signIn.message} close={signIn.close} />}
+  </main>;
+}

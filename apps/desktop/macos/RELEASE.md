@@ -1,0 +1,230 @@
+# Pepper for Mac
+
+The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
+
+## Pepper 1.0.19
+
+Back and Search stay in place when you open group details. Right-click a message marked Not sent to delete it. Settings now shows your node version.
+
+Links show a pointing hand. The unread divider appears with the first new message when Pepper is in the background.
+
+With Pepper Node 0.76.3, photos and videos can queue while another member is offline. Sent means your node has saved the message. Delivered means all recipients’ nodes have it.
+
+## Pepper 1.0.18
+
+Open a group member’s profile and choose Request to connect. Once they accept, you can message each other privately. Both nodes need Pepper Node 0.76.0 or later.
+
+In Settings → Invitations, you can protect a contact link with a six-digit code or revoke it before you connect.
+
+## Pepper 1.0.17
+
+Fixed a scroll jump when opening a chat from Chats. If you have one new message, it appears above the composer. Longer backlogs open at the first unread message.
+
+## Pepper 1.0.16
+
+Fixed a blank chat that could appear until you scrolled after returning to an unread message.
+
+Turn on Show pins as chat rows in Settings to keep pinned conversations at the top with their latest messages. Pepper Node 0.75.0 syncs the setting across your devices.
+
+Reply with a single emoji to see it beside a compact quote. Select the quote to jump to the original message.
+
+Pepper now pauses read receipts when the Mac app loses focus or the display sleeps. It can also restore a missing notification registration in the background when permissions and credentials are still valid.
+
+## Pepper 1.0.15
+
+Chats open at the first unread message. When all the new messages fit on screen, the badge clears without scrolling. Type :) for 🙂 or <3 followed by Space for ❤️. Press Backspace once to restore what you typed.
+
+## Pepper 1.0.14
+
+With notification previews on and Pepper Node 0.74.2 or later, photo alerts include a thumbnail. Open an alert and the album takes its place in chat while the photos load.
+
+## Pepper 1.0.13
+
+In Pepper News, open the ••• menu to unsubscribe. Pepper now asks for confirmation before removing the channel from your devices.
+
+## Pepper 1.0.12
+
+Drag an EPUB into a chat to attach it, just like choosing it from Files.
+
+Pepper checks for updates while you’re using it. When you update your node, you can watch it prepare, restart and verify the new version. Close the window once the node takes over and click **Updating node** to check back.
+
+## Pepper 1.0.11
+
+Click a PDF or text file to read it in chat. Open an EPUB in Books, or use the download button to save a copy. Pepper Node 0.74.0 adds first pages, covers and excerpts to existing conversations.
+
+The title bar shows Pepper and your unread count beside the window controls. Pepper News opens more smoothly and uses the same red icon as on iPhone.
+
+The date fades in above the first message of the day. To copy a large emoji, right-click it and choose Copy.
+
+## Pepper 1.0.10
+
+Send a single emoji to see it full size, without a bubble. To find a GIF, click **+** next to an empty message, choose **GIF**, then start typing.
+
+## Pepper 1.0.9
+
+Open **Pepper News** in Chats for release notes and short, looping demos. Click a demo to pause it. Choose **Unsubscribe** to remove the channel from all your devices.
+
+Pepper News requires Pepper Node 0.73.0 or later.
+
+## Pepper 1.0.8
+
+Type a colon and a few letters to find emoji as you write. Use the arrow keys to browse, Return or Tab to insert, and Escape to keep typing.
+
+## Pepper 1.0.7
+
+Drag pinned chats into the order you want. With Pepper Node 0.72.0 or later, your other devices follow along. When a bot asks to notify you about an edit, the chat moves up and shows as unread.
+
+## Pepper 1.0.6
+
+Open a Live Photo or Motion Photo to play it with sound. High quality videos can play in HDR on supported displays. Other displays show the standard version automatically.
+
+## Pepper 1.0.5
+
+An empty composer no longer gets in the way of an update. If you have unsent changes, you can choose **Update anyway**.
+
+## Pepper 1.0.4
+
+Tap a photo or video to adjust its quality. Choose **Apply to all** to change the whole selection.
+
+## Pepper 1.0.3
+
+Choose photo and video quality in **Settings → Chats → Media quality**. Before sending, change the whole batch or open one attachment to adjust it and see its estimated size.
+
+## Pepper 1.0.2
+
+Open **My Profile** to share your contact link. Someone who already uses Pepper can request a chat from their own node.
+
+## Pepper 1.0.1
+
+When you sign back in on this Mac, Pepper restores the notification setting you chose for that account. If you turned notifications off, they stay off.
+
+## Pepper 1.0.0
+
+Link this Mac by scanning with a signed-in phone and comparing the six digits. You can also enter your public node ID or paste a sign-in link and use your Pepper passkey. A private node invitation creates a new account. **Set up my own node** opens the [hosting guide](https://peppermessenger.com/setup).
+
+**Settings → Chats → Appearance** follows your Mac by default, using Cayenne for light mode and Ember for dark mode. Choose from six light and six dark themes, or lock the app to one mode.
+
+Each installation stores the mailbox under `~/Library/Application Support/com.friendlyventures.pepper` and the device credential in the `com.friendlyventures.pepper.mac` Keychain service. History, media, contacts, groups and pins come from the authenticated node.
+
+## Navigation
+
+With a chat open, narrow the window to turn the chat list into an avatar rail. Use **View → Toggle Sidebar** (⌃⌘S) to hide or show it. At the narrowest size, the chat fills the window. Click the back arrow to return to the list.
+
+- **⌘K** opens the quick switcher. Type a name and press **Return** to open a chat.
+- **⌘F** opens search. Use **↑** and **↓** to select a result and **Return** to open it.
+- **⌘N** starts a new chat. In the demo it opens search.
+- **⌥⌘↑** and **⌥⌘↓** move to the previous or next chat in order of recent activity.
+- **Escape** backs up one step. It closes the current menu or panel, clears search, or cancels a reply before returning to the chat list.
+
+## Links and preview privacy
+
+Click an HTTP or HTTPS link to open it in your browser. Links starting with `www.` open over HTTPS.
+
+After a node that supports previews accepts your message, your Mac automatically requests a text preview for its first eligible public HTTPS link. Sending doesn’t wait for the preview. The site can see the requested URL and your IP address. Links you send in the local demo also trigger a preview request.
+
+The nodes sync the title and optional description. Reading a received message or opening chat history never requests the preview from the site. Removing a preview clears the card for everyone and leaves the link in the message.
+
+## Local development
+
+Use Xcode, CocoaPods, Node 26 and stable Rust via rustup on an Apple silicon Mac. The desktop package has its own npm and CocoaPods lockfiles. From the repository root, run
+
+```sh
+cd apps/desktop/macos
+npm ci
+npm run pods -- --deployment
+npm run typecheck
+npm run build
+open build/Build/Products/Release/Pepper.app
+```
+
+This builds a local app with embedded JavaScript. Test the interface with **Try a local demo**. Ad hoc builds omit the update key, which hides the update command. Test passkeys, Keychain sharing and push with a Developer ID build.
+
+If macOS refuses to load an embedded framework because its signing team differs from the local build, re-sign a disposable development copy. This strips distribution signatures. Never use it on a download or a release candidate.
+
+```sh
+scratch=$(mktemp -d)
+ditto build/Build/Products/Release/Pepper.app "$scratch/Pepper.app"
+codesign --force --deep --sign - "$scratch/Pepper.app"
+open "$scratch/Pepper.app"
+```
+
+### Check cursors in a message
+
+1. Open a chat with a URL that wraps across lines. Focus the composer and type a draft. Move across the message without clicking. Expect an arrow over ordinary text and empty space, and a hand on every line of the link.
+2. Select a few words and part of the URL. The I-beam should appear only over the selection. Copy it and check the rest of the link still shows a hand.
+3. Switch away and return with the pointer over the URL. Clear the selection, scroll the message away and back, then widen the window and repeat. Check that the draft and scroll position survive the focus change.
+
+### Check the first scroll after new messages
+
+1. In a 375 × 510 pt window, open a test chat at the bottom with 81 alternating messages of three to five lines each. Scroll up 85 pt, wait one second, then return to the bottom.
+2. Receive ten 120-character messages at once. Wait one second, scroll up 21 pt and pause for 300 ms. Return to the bottom and repeat with 31 pt.
+3. The last bubbles should move smoothly. The viewport should settle exactly 21 pt and 31 pt from the end of the chat respectively. Measure the gap as `NSHeight(scroll.documentView.frame) - NSMaxY(scroll.documentVisibleRect)`. Loading older messages above the viewport should also keep the current bubble in place.
+
+### Check slow scrolling over photos
+
+1. Open a 375 × 512 pt test chat at the bottom with 50 outgoing messages. Use short lines of text except for messages 47 and 49, which should be separate 412 × 536 images. Keep the pointer over a photo.
+2. Scroll up in 2 pt steps to 78 pt from the end, then return to the bottom. Repeat four times. The distance from the end should increase by 2 pt per step, including when rows are recycled. It should never reset to zero until you scroll back down.
+3. Jump to the first message through search. Check that it clears the search header and remains visible after closing search. Return to the bottom and repeat the scroll check with the sidebar open in a wide window.
+
+### Check arrivals while reading near the bottom
+
+1. In a paged conversation, pause 16 pt above the bottom with a delivery receipt under the last outgoing message. Receive a short reply and wait one second. The visible messages should stay in place and the offscreen reply should remain unread.
+2. Scroll down using the trackpad without clicking the jump button. The reply should scroll into view, become read and leave the chat following new arrivals. Repeat with a mouse wheel.
+
+## Mac notification previews
+
+Build only the notification service (`Preview.appex`) with Mac Catalyst. On macOS 27, the native macOS build of this extension can sign and notarize successfully but time out during the system’s two-second startup window, before the preview handler runs. The main app and Share extension stay native macOS. The release check verifies both architectures and shared preview Keychain access in the signed download.
+
+## Publish a beta
+
+Review the changes on `main`. Set the marketing version in the desktop `package.json` and keep the corresponding lockfile in sync. The [macOS workflow](../../../.github/workflows/macos.yml) runs manually on main. To build without publishing, run
+
+```sh
+gh workflow run macos.yml --ref main
+```
+
+To publish an approved build, run
+
+```sh
+gh workflow run macos.yml --ref main -f publish=true
+```
+
+For the very first Pepper publication only, include `-f first_release=true` with `-f publish=true`. This requires an explicit HTTP 404 for the new appcast. Verify the update hostname, route and Pages origin first. Leave this option off for every subsequent build.
+
+The workflow uses a sortable UTC build number and checks it against the previous signed feed. It builds both architectures and signs a copy of the app, its frameworks and its notification extension. The signing keychain is temporary. After Apple accepts the submission, the job staples and checks the ticket, validates the app with Gatekeeper and verifies the Sparkle signatures on the ZIP and appcast.
+
+GitHub Pages hosts the [signed appcast](https://updates.peppermessenger.com/macos/appcast.xml), latest universal ZIP, up to two preceding ZIPs and signed delta patches to the latest build. The private repository stays private. The workflow retrieves the preceding ZIPs from the signed feed and verifies each signature before Sparkle opens the archives. It generates LZFSE patches, applies each one to its source build, compares the reconstructed bundle with the release and checks its code signature and notarization ticket. Sparkle skips patches that would save too little space.
+
+To roll back, build the reverted source from main with a higher build number. Check the downloaded app with `spctl --assess --type execute /Applications/Pepper.app` and test **Check for Updates…** from a previous build.
+
+### Refresh the signed release archive and bot guides
+
+The [download page](https://peppermessenger.com/download) is managed separately and only links verified releases. The Mac archive contains a link back to that page, Sparkle files and the allowlisted [bot guides](https://docs.peppermessenger.com/bots/). It contains no enrollment, app association or setup pages. The update endpoint must preserve signed asset bytes, including for `/macos/` and the signed feed.
+
+Use `gh workflow run macos.yml --ref main -f pages_only=true -f publish=true` to deploy unchanged Mac downloads and updated documentation from the approved Pepper repository. Use `python3 -m unittest test_bot_pages.py` from `scripts` to check the archive locally without deploying. The workflow verifies the signed feed, every ZIP and every delta before republishing. No Mac build or version change is required.
+
+## Signing and renewal
+
+The table lists the environment variables used by the packaging script. In the private Pepper repository, prefix each GitHub Actions secret with `PEPPER_` (for example `PEPPER_MAC_SPARKLE_PUBLIC_KEY`). Keep private credentials out of source, build settings and logs.
+
+| Packaging variable | Purpose |
+| --- | --- |
+| `BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD` | Base64-encoded Developer ID Application identity and PKCS#12 password |
+| `MAC_PROVISION_PROFILE_BASE64`, `MAC_PREVIEW_PROVISION_PROFILE_BASE64` | Base64-encoded Developer ID profiles for `com.friendlyventures.pepper` and `com.friendlyventures.pepper.preview` |
+| `NOTARIZATION_APPLE_ID`, `NOTARIZATION_PASS` | Apple ID and app-specific password for notarytool |
+| `MAC_SPARKLE_PRIVATE_KEY`, `MAC_SPARKLE_PUBLIC_KEY` | Dedicated Sparkle Ed25519 seed and public key, each in Sparkle's base64 format |
+
+Issue Developer ID profiles specifically for Pepper. Renew both when replacing the certificate. Keep the production push, associated domains and shared preview Keychain grants. The updater key is independent of the certificate. Generate a dedicated Pepper updater key before the first release and preserve the login Keychain item for the `com.friendlyventures.pepper` account under `https://sparkle-project.org`. Losing the key can force installed clients to download a fresh copy manually.
+
+For a private local release, supply the same variables in a secure environment. Local profile paths `MAC_PROVISION_PROFILE_PATH` and `MAC_PREVIEW_PROVISION_PROFILE_PATH` can replace the encoded profiles. Build with the public key and version metadata first. Restrict private credentials to the final packaging command.
+
+```sh
+export MAC_VERSION=$(node -p "require('./package.json').version")
+export MAC_BUILD=$(date -u +%Y%m%d%H%M%S)
+npm run build -- CODE_SIGNING_ALLOWED=NO ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+  MARKETING_VERSION="$MAC_VERSION" CURRENT_PROJECT_VERSION="$MAC_BUILD" \
+  SPARKLE_PUBLIC_KEY="$MAC_SPARKLE_PUBLIC_KEY"
+python3 scripts/release.py
+```
+
+Packaging submits the app to Apple for notarization and writes `dist/site` locally. Only the workflow deploys Pages.

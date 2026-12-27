@@ -1,0 +1,210 @@
+'use strict';
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const { isTrusted } = require('./shell.cjs');
+
+const validPeer = id => typeof id === 'string' &&
+  /^(?:[a-f0-9]{64}|group:[a-f0-9]{64}:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
+const validCount = n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff;
+const validEntry = n => Number.isSafeInteger(n) && n > 0;
+const validBitmap = (pixels, size) => pixels instanceof Uint8Array && pixels.byteLength === size * size * 4;
+
+function install(win, { checkForUpdates } = {}, electron = require('electron')) {
+  const { app, ipcMain, Tray, Menu, Notification, nativeImage } = electron;
+  const smoke = process.argv.includes('--smoke-test');
+  const icon = app.isPackaged ? path.join(process.resourcesPath, 'bin', 'pepper.ico')
+    : path.resolve(__dirname, '../assets/pepper.ico');
+  const tray = smoke ? null : new Tray(icon);
+  let quitting = false;
+  let mode = 'off';
+  let unread = new Map();
+  let reactions = new Map();
+  const messages = new Map();
+  const reactionToasts = new Map();
+  const displayed = new WeakSet();
+  const replies = new Map();
+
+  function open() {
+    if (quitting || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  function clear(alerts, peer) {
+    const toast = alerts.get(peer);
+    alerts.delete(peer);
+    if (displayed.has(toast)) toast.close();
+  }
+
+  function reset() {
+    mode = 'off';
+    unread.clear();
+    reactions.clear();
+    for (const alerts of [messages, reactionToasts]) {
+      for (const peer of alerts.keys()) clear(alerts, peer);
+    }
+    if (!quitting && tray && !win.isDestroyed()) {
+      tray.setToolTip('Pepper');
+      tray.setImage(icon);
+      win.setOverlayIcon(null, '');
+    }
+  }
+
+  if (tray) {
+    tray.setToolTip('Pepper');
+    tray.on('click', open);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open Pepper', click: open },
+      ...(checkForUpdates ? [{ label: 'Check for updates', click() { open(); checkForUpdates(); } }] : []),
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+    win.on('close', event => {
+      if (quitting) return;
+      event.preventDefault();
+      win.hide();
+    });
+    app.once('before-quit', () => {
+      quitting = true;
+      reset();
+      tray.destroy();
+    });
+    win.webContents.on('render-process-gone', reset);
+    win.webContents.on('did-start-loading', reset);
+  }
+
+  function handle(channel, action) {
+    ipcMain.handle(channel, (event, value) => {
+      if (!isTrusted(event, win)) throw new Error('Untrusted request');
+      if (!smoke && !quitting) return action(value);
+    });
+  }
+
+  function warnReply() {
+    const warning = new Notification({ title: 'Pepper', body: 'Couldn’t confirm your reply. Check the chat before sending again.' });
+    warning.once('click', open);
+    warning.show();
+  }
+  // Normally quitting removes every toast. After a crash, Windows can
+  // activate an orphan with no trusted session. Never route by launch args.
+  if (tray && Notification.handleActivation) {
+    Notification.handleActivation(details => {
+      if (details.type !== 'reply' || quitting) return;
+      const tag = new URLSearchParams(details.arguments).get('tag');
+      if (!replies.has(tag) && ![...messages.values(), ...reactionToasts.values()].some(toast => toast.id === tag)) warnReply();
+    });
+  }
+
+  // Only the outbox can confirm that a reply was saved. Retain no reply
+  // text here while waiting, and don't expose it again on the lock screen.
+  function finishReply({ id, queued }) {
+    const timeout = replies.get(id);
+    if (!timeout) return;
+    clearTimeout(timeout);
+    replies.delete(id);
+    if (queued !== true && !quitting) warnReply();
+  }
+  handle('notifications:reply-result', finishReply);
+
+  // Accept fixed-size, already decoded bitmaps only. No renderer-supplied
+  // paths, toast XML, URLs or image codecs enter the privileged process.
+  const bitmap = (pixels, size) => nativeImage.createFromBitmap(Buffer.from(pixels), { width: size, height: size });
+  handle('notifications:sync', snapshot => {
+    if (snapshot === null) return reset();
+    const { counts, preference, badge, replaced = [], reactions: entries = {} } = snapshot;
+    if (!['off', 'preview', 'generic'].includes(preference) ||
+        !entries || typeof entries !== 'object' || Array.isArray(entries) ||
+        !counts || typeof counts !== 'object' || Array.isArray(counts)) throw new Error('Invalid inbox');
+    const nextReactions = new Map(Object.entries(entries));
+    if (nextReactions.size > 16) throw new Error('Too many reaction alerts');
+    for (const [peer, entry] of nextReactions) {
+      if (!validPeer(peer) || !validEntry(entry)) throw new Error('Invalid reaction alert');
+    }
+    const next = new Map(Object.entries(counts));
+    if (!Array.isArray(replaced) || replaced.length > next.size ||
+        !replaced.every(peer => next.has(peer))) throw new Error('Invalid replacements');
+    const changed = new Set(replaced);
+    let total = 0;
+    for (const [peer, count] of next) {
+      if (!validPeer(peer) || !validCount(count)) throw new Error('Invalid unread count');
+      total += count;
+    }
+    if (total && (!validCount(total) || !validBitmap(badge, 32))) throw new Error('Invalid badge');
+    for (const peer of messages.keys()) {
+      if (preference !== mode || next.get(peer) !== unread.get(peer) || changed.has(peer)) clear(messages, peer);
+    }
+    for (const peer of reactionToasts.keys()) {
+      if (preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);
+    }
+    mode = preference;
+    unread = next;
+    reactions = nextReactions;
+    const overlay = total ? bitmap(badge, 32) : null;
+    const text = total ? 'Pepper · ' + total + ' unread' : 'Pepper';
+    tray.setToolTip(text);
+    tray.setImage(overlay ?? icon);
+    win.setOverlayIcon(overlay, text);
+  });
+
+  handle('notifications:show', message => {
+    const { peer, count, reaction, preview, replySession } = message;
+    const isReaction = reaction !== undefined;
+    if (!validPeer(peer) || (isReaction ? !validEntry(reaction) || count !== undefined : !validCount(count))) {
+      throw new Error('Invalid notification');
+    }
+    const alerts = isReaction ? reactionToasts : messages;
+    const active = isReaction ? reactions.get(peer) === reaction : unread.get(peer) === count;
+    if (mode === 'off' || !active || alerts.has(peer) ||
+        (win.isVisible() && win.isFocused() && !win.isMinimized()) || !Notification.isSupported()) return;
+    const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New message' };
+    if (mode === 'preview' && preview) {
+      if (typeof preview.title !== 'string' || preview.title.length > 128 ||
+          typeof preview.body !== 'string' || preview.body.length > 240 ||
+          !validBitmap(preview.icon, 96)) throw new Error('Invalid preview');
+      options.title = preview.title;
+      options.body = preview.body;
+      options.icon = bitmap(preview.icon, 96);
+      if (typeof replySession === 'string' && /^[0-9a-f-]{36}$/.test(replySession)) {
+        options.hasReply = true;
+        options.replyPlaceholder = 'Message';
+      }
+    }
+    // Keep the handle after the banner times out. Electron's Windows
+    // close() removes its tagged entry from Action Center even then.
+    if (alerts.size >= 16) clear(alerts, alerts.keys().next().value);
+    const toast = new Notification(options);
+    alerts.set(peer, toast);
+    // WinRT creates the toast asynchronously. A remote read can arrive
+    // before Electron has a native handle to dismiss.
+    toast.once('show', () => {
+      if (alerts.get(peer) === toast) displayed.add(toast);
+      else toast.close();
+    });
+    const forget = () => {
+      if (alerts.get(peer) === toast) alerts.delete(peer);
+    };
+    toast.on('failed', forget);
+    toast.on('close', event => {
+      if (event?.reason === 'userCanceled' || event?.reason === 'applicationHidden') forget();
+    });
+    if (options.hasReply) toast.once('reply', ({ reply }) => {
+      if (alerts.get(peer) !== toast || win.isDestroyed() || quitting) return;
+      clear(alerts, peer);
+      if (typeof reply !== 'string' || !reply.trim()) return;
+      const id = options.id;
+      // The transport can wait up to 90 seconds behind media requests.
+      replies.set(id, setTimeout(() => finishReply({ id }), 100_000).unref());
+      win.webContents.send('notifications:reply', { id, session: replySession, peer, text: reply });
+    });
+    toast.on('click', () => {
+      if (alerts.get(peer) !== toast || win.isDestroyed()) return;
+      forget();
+      open();
+      win.webContents.send('notifications:open', peer);
+    });
+    toast.show();
+  });
+}
+
+module.exports = { install };

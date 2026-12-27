@@ -1,0 +1,84 @@
+import { requireNativeModule } from 'expo';
+
+import { validMentions } from '../mentions';
+import type { LinkPreview, Mention, Message } from '../model';
+import { isLink, messageLinks, type WebLink } from './messageLinks';
+
+type NativeLinks = {
+  canPreview(href: string): boolean;
+  preview(href: string): Promise<string | null>;
+};
+
+function firstEligible(parts: ReturnType<typeof messageLinks>, rich = true) {
+  try {
+    const native = requireNativeModule<NativeLinks>('PepperIroh');
+    return parts.find((link): link is WebLink => {
+      // Private links can carry an invitation or pairing grant in the fragment.
+      // Never send those targets across the preview bridge.
+      if (!isLink(link) || !link.href.startsWith('https://') || link.href.includes('#')) return false;
+      if (!rich && link.href.includes('?')) return false;
+      // Check the spelling before URL normalization as well. Dot segments,
+      // explicit ports and escapes must not disappear before policy runs.
+      const source = link.destination ?? link.text;
+      // A bare domain in prose is tappable, never permission to fetch.
+      if (!/^(?:https?:\/\/|www\.)/i.test(source)) return false;
+      const raw = /^www\./i.test(source) ? 'https://' + source : source;
+      return native.canPreview(raw) && (raw === link.href || native.canPreview(link.href));
+    });
+  } catch {
+    // A missing preview bridge should never break text messages or clicks.
+    return undefined;
+  }
+}
+
+function clean(value: unknown, length: number) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
+  return Array.from(text).slice(0, length).join('');
+}
+
+function thumbnail(value: unknown): LinkPreview['image'] {
+  if (!value || typeof value !== 'object' || !('jpeg' in value && 'width' in value && 'height' in value)) return;
+  const { jpeg, width, height } = value;
+  if (typeof width !== 'number' || !Number.isInteger(width) || width < 1 || width > 640 ||
+      typeof height !== 'number' || !Number.isInteger(height) || height < 1 || height > 640 ||
+      typeof jpeg !== 'string' || jpeg.length > 16384 || jpeg.length % 4 ||
+      !jpeg.startsWith('/9j/') || !/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)) return;
+  return { width, height, jpeg };
+}
+
+function metadata(href: string, data: unknown, rich = true): LinkPreview | null {
+  if (!data || typeof data !== 'object' || !('title' in data)) return null;
+  const title = clean(data.title, 160);
+  if (!title) return null;
+  const description = 'description' in data && clean(data.description, 280);
+  const image = rich && 'image' in data && thumbnail(data.image);
+  return { href, title, ...(description && { description }), ...(image && { image }) };
+}
+
+// Only the author's send path calls this. Rendering a transcript never
+// contacts the linked site, even for our own messages.
+export async function createLinkPreview(body: string, rich = true): Promise<LinkPreview | null> {
+  try {
+    const link = firstEligible(messageLinks(body), rich);
+    if (!link) return null;
+    const raw = await requireNativeModule<NativeLinks>('PepperIroh').preview(link.href);
+    return raw ? metadata(link.href, JSON.parse(raw), rich) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function messageContent(body: string, preview: Message['linkPreview'], mentions?: readonly Mention[]) {
+  const parts = messageLinks(body, mentions && validMentions(body, mentions));
+  const links = parts.filter(isLink);
+  const codes = parts.flatMap(part => typeof part !== 'string' && part.code ? [part.text] : []);
+  const text = parts.map(part => typeof part === 'string' ? part : part.text).join('');
+  // Message metadata is untrusted. Derive the card destination and displayed
+  // domain from the original body and require an exact match.
+  // Text-only cards created by legacy clients skipped every URL with a query.
+  const link = preview && typeof preview.href === 'string' &&
+    firstEligible(links, preview.href.includes('?') || !!preview.image);
+  const page = link && link.href === preview?.href ? metadata(link.href, preview) : null;
+  return { parts, text, codes, links, card: page && link ? { link, page } : null };
+}

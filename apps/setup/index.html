@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Connect to Pepper Node</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="signature">
+      <img src="./mark.svg" alt="" width="40" height="40">
+      <img src="./wordmark.svg" alt="Pepper" width="118" height="34">
+    </div>
+    <a href="./admin">Manage node</a>
+  </header>
+  <main>
+    <section>
+      <div id="mode" role="group" aria-label="Account access" hidden>
+        <button type="button" id="sign-in" aria-pressed="true">Sign in</button>
+        <button type="button" id="register" aria-pressed="false">Register</button>
+      </div>
+      <h1 id="title">Connect to your node</h1>
+      <p id="intro" role="status">Checking your setup…</p>
+      <ol id="steps" hidden>
+        <li><a href="https://peppermessenger.com/download" target="_blank" rel="noreferrer">Get Pepper</a> on your phone. Choose <strong>Link this device → Scan QR code</strong>.</li>
+        <li id="create">Choose <strong>Accept invitation</strong>, add your name and an optional photo, then tap <strong>Continue</strong>. <span id="password" hidden>Enter the registration password when prompted. </span>Choose <strong>Create passkey</strong>.</li>
+        <li id="returning">Choose <strong>Sign in with passkey</strong> and select the Pepper passkey for your account.</li>
+      </ol>
+      <a id="open" rel="noreferrer" hidden>Open Pepper</a>
+      <p id="sharing" hidden>To chat with someone already on Pepper, choose <strong>Share my contact</strong> in the app.</p>
+      <button id="show" type="button" hidden>Try again</button>
+    </section>
+    <aside>
+      <div id="kind" hidden></div>
+      <div id="picture">
+        <img id="mark" src="./mark.svg" alt="">
+        <img id="qr" alt="Pepper Node QR code" hidden>
+      </div>
+      <div id="remote" hidden>
+        <div class="actions">
+          <button id="copy-image" type="button">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 17l5-5 4 4 4-6 5 7"/><circle cx="8" cy="8" r="1.5"/></svg>
+            <span id="image-action">Copy QR image</span>
+          </button>
+          <button id="copy-link" type="button">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-2-2 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0m0 2-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0"/></svg>
+            <span id="link-action">Copy link</span>
+          </button>
+        </div>
+        <p id="copy-status" role="status"></p>
+        <button id="refresh" type="button">Refresh code</button>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3"/></svg>
+    <span id="privacy">Keep your node link private.</span>
+  </footer>
+</body>
+</html>

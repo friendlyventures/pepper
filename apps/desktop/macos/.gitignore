@@ -1,0 +1,7 @@
+build/
+DerivedData/
+macos/Pods/
+macos/.xcode.env*
+xcuserdata/
+*.xcuserstate
+*.provisionprofile

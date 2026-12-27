@@ -1,0 +1,122 @@
+import { requireNativeView } from 'expo';
+import { createContext, type ReactNode, use, useState } from 'react';
+import { Modal, type NativeSyntheticEvent, Platform, StyleSheet, Text, View, type ViewProps } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { actionSize, useTheme } from './theme';
+import { IconButton } from './ui';
+
+type Geometry = {
+  side: number; extent: number; top: number; bottom: number; inset: number;
+  foldStart: number; foldEnd: number;
+  barCenter?: number; barLeft?: number; barRight?: number;
+};
+const Probe = Platform.OS === 'ios' && parseFloat(String(Platform.Version)) >= 27.1
+  ? requireNativeView<ViewProps & { onGeometry: (event: NativeSyntheticEvent<Geometry>) => void }>('PepperLayout')
+  : null;
+
+function useGeometry(layout?: Geometry) {
+  const safe = useSafeAreaInsets();
+  const { base } = useTheme();
+  const vertical = !!layout?.side;
+  const left = layout?.side === -1;
+  const extent = layout ? layout.extent + layout.inset : 0;
+  const paddingLeft = Math.max(safe.left, vertical && left ? extent : 0);
+  const paddingRight = Math.max(safe.right, vertical && !left ? extent : 0);
+  const paddingTop = vertical ? safe.top : Math.max(safe.top, layout?.top ?? 0);
+  // Only bars can use the space beside the status indicators. Content without
+  // a bar (including custom modal layouts) still needs the full safe area.
+  const topBar = !vertical && layout?.barCenter !== undefined ? {
+    marginTop: Math.max(0, layout.barCenter - base.bar.minHeight / 2),
+    marginLeft: Math.max(0, (layout.barLeft ?? 0) - paddingLeft - base.bar.paddingHorizontal),
+    marginRight: Math.max(0, (layout.barRight ?? 0) - paddingRight - base.bar.paddingHorizontal),
+  } : undefined;
+  // Floating controls already have a gutter. Keep the profile aligned with
+  // the bubbles at the sidebar divider and reserve space on the status side.
+  const chatBar = topBar && layout?.barCenter !== undefined ? {
+    marginTop: Math.max(0, layout.barCenter - actionSize / 2 - 8),
+    marginLeft: topBar.marginLeft > topBar.marginRight ? topBar.marginLeft : 0,
+    marginRight: topBar.marginRight > topBar.marginLeft ? topBar.marginRight : 0,
+  } : undefined;
+  return {
+    vertical, paddingLeft, paddingRight, paddingTop, topBar, chatBar, bottom: safe.bottom,
+    fold: layout?.foldStart ? { start: layout.foldStart - paddingLeft, gap: layout.foldEnd - layout.foldStart } : null,
+    rail: vertical && layout ? {
+      top: Math.max(layout.top, safe.top) + 8, bottom: Math.max(layout.bottom, safe.bottom),
+      width: layout.extent, ...(left ? { left: layout.inset } : { right: layout.inset }),
+    } : null,
+  };
+}
+
+// A moving native-stack scene gets progressively larger safe-area insets as
+// it leaves the window. Measure once per presentation, outside that transition.
+const ScreenContext = createContext<ReturnType<typeof useGeometry> | null>(null);
+
+function Presentation({ children }: { children: ReactNode }) {
+  const [layout, setLayout] = useState<Geometry>();
+  const screen = useGeometry(layout);
+  return (
+    <ScreenContext.Provider value={screen}>
+      {Probe && <Probe style={StyleSheet.absoluteFill} pointerEvents="none"
+        onGeometry={({ nativeEvent }) => setLayout(nativeEvent)} />}
+      {children}
+    </ScreenContext.Provider>
+  );
+}
+
+export function ScreenProvider({ children }: { children: ReactNode }) {
+  const { base } = useTheme();
+  return <SafeAreaProvider style={base.screen}><Presentation>{children}</Presentation></SafeAreaProvider>;
+}
+
+export function useScreen() {
+  const screen = use(ScreenContext);
+  if (!screen) throw new Error('Missing screen provider');
+  return screen;
+}
+
+type Props = {
+  children: ReactNode; title?: string; navigation?: ReactNode;
+  extendBottom?: boolean; trailing?: boolean; extendTop?: boolean;
+};
+
+export function Screen({ children, title, navigation, extendBottom, trailing, extendTop }: Props) {
+  const screen = useScreen();
+  const { base } = useTheme();
+  const { paddingLeft, paddingRight, bottom, rail, topBar } = screen;
+  const bar = title || (!rail && navigation);
+  const paddingTop = topBar && (bar || extendTop) ? 0 : screen.paddingTop;
+  return (
+    <View style={base.screen}>
+      <View style={[base.screen, { paddingTop, paddingLeft, paddingRight, paddingBottom: extendBottom ? 0 : bottom }]}>
+        {!!bar && <View style={[base.bar, topBar]}>
+          {!rail && !trailing && navigation}
+          {title && <Text accessibilityRole="header" numberOfLines={1} style={[base.title, { flex: 1 }]}>{title}</Text>}
+          {!rail && trailing && navigation}
+        </View>}
+        {children}
+      </View>
+      {rail && navigation && <View testID="navigation-rail" pointerEvents="box-none"
+        style={[rail, { position: 'absolute', alignItems: 'center' }]}>
+        <View style={{ gap: 8, paddingVertical: 4 }}>
+          {navigation}
+        </View>
+      </View>}
+    </View>
+  );
+}
+
+export function Sheet({ title, close, pending, children }: {
+  title?: string; close: () => void; pending?: boolean; children: ReactNode;
+}) {
+  return (
+    <Modal visible presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!pending}
+      onRequestClose={() => { if (!pending) close(); }}>
+      <ScreenProvider>
+        <Screen title={title} trailing navigation={!pending && <IconButton name="xmark" label="Close" onPress={close} />}>
+          {children}
+        </Screen>
+      </ScreenProvider>
+    </Modal>
+  );
+}

@@ -1,0 +1,136 @@
+{
+  "expo": {
+    "name": "Pepper",
+    "slug": "pepper",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.friendlyventures.pepper",
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": ["comgooglemaps"],
+        "NSLocationWhenInUseUsageDescription": "Share your current location in a chat. If you choose live sharing, updates continue in the background until you stop or time runs out.",
+        "UIBackgroundModes": ["location"],
+        "PHPhotoLibraryPreventAutomaticLimitedAccessAlert": true,
+        "NSLocalNetworkUsageDescription": "Connect directly to your Pepper node when it’s on this network. If you decline, Pepper can still use a relay."
+      },
+      "entitlements": {
+        "aps-environment": "production",
+        "keychain-access-groups": [
+          "W2M45J7495.com.friendlyventures.pepper",
+          "W2M45J7495.com.friendlyventures.pepper.preview-key"
+        ]
+      },
+      "appleTeamId": "W2M45J7495",
+      "associatedDomains": [
+        "applinks:peppermessenger.com",
+        "webcredentials:peppermessenger.com"
+      ],
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "icon": "./assets/Conversation.icon"
+    },
+    "android": {
+      "runtimeVersion": "pepper-android-1.0.4",
+      "allowBackup": false,
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "adaptiveIcon": {
+        "backgroundColor": "#FF352B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.friendlyventures.pepper",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "peppermessenger.com",
+              "path": "/contact"
+            },
+            {
+              "scheme": "https",
+              "host": "peppermessenger.com",
+              "path": "/invite"
+            },
+            {
+              "scheme": "https",
+              "host": "peppermessenger.com",
+              "path": "/connect"
+            },
+            {
+              "scheme": "https",
+              "host": "peppermessenger.com",
+              "path": "/pair"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "pepper",
+    "runtimeVersion": "pepper-ios-1.0.6",
+    "updates": {
+      "checkAutomatically": "NEVER",
+      "url": "https://updates.peppermessenger.com/updates",
+      "enabled": true,
+      "codeSigningCertificate": "./certs/pepper.pem",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "./modules/pepper-preview/withPreview.js",
+      "./modules/pepper-share/withShare.js",
+      "./modules/pepper-actions/withAndroidShare.js",
+      "./modules/pepper-actions/withPhotoSave.js",
+      "./modules/pepper-layout/withKeyboardTracking.js",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
+          "microphonePermission": "Record voice messages and sound for videos you take in chats.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pepper shows recent photos and videos in the attachment picker and lets you choose a profile picture.",
+          "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
+          "microphonePermission": "Record voice messages and sound for videos you take in chats."
+        }
+      ],
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 98,
+          "backgroundColor": "#FFFCF9",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#19171D"
+          }
+        }
+      ],
+      "expo-image",
+      "expo-video"
+    ]
+  }
+}

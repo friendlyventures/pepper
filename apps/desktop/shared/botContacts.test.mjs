@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier.endsWith('/mobile/bots') ? specifier + '.ts' : specifier, context);
+  },
+});
+const { botAudience, botMediaError, groupChoices, newChatContacts, reviewPair, sameReview, deliveryCaption } = await import('./botContacts.ts');
+const owner = { id: 'owner', name: 'Sam' };
+const human = { id: 'human', name: 'Scout' };
+const bot = { id: 'bot', name: 'Scout', bot: { operator: 'Trails', status: 'connected', assigned: true, accessRevision: 'first' } };
+const group = { id: 'team', name: 'Team', group: { members: [owner], creator: owner.id } };
+const chat = { account: owner, bots: {}, contacts: [group, human, bot] };
+
+test('a bot with the same name as a contact can never enter a normal invitation or new group', () => {
+  assert.deepEqual(newChatContacts(chat.contacts, 'scout'), [human, bot]);
+  const selected = [human.id, bot.id];
+  assert.deepEqual(groupChoices(chat, undefined, selected).choices, [human]);
+  const picker = groupChoices(chat, group, selected);
+  assert.deepEqual(picker.choices, [human, bot]);
+  assert.deepEqual(picker.members, [human.id]);
+  assert.equal(picker.count, 2);
+  const history = { ...bot, bot: { ...bot.bot, assigned: false } };
+  assert.deepEqual(newChatContacts([history], ''), []);
+});
+
+test('a private review fails closed on a changed operator, lost assignment, permissions or membership', () => {
+  const choice = reviewPair(chat, bot.id, group.id);
+  const updated = (person, target = group) => reviewPair({ ...chat, contacts: [target, person] }, bot.id, group.id);
+  const change = patch => ({ ...bot, bot: { ...bot.bot, ...patch } });
+  assert.ok(sameReview(choice, updated(change({ status: 'offline' }))));
+  for (const changeTo of [{ operator: 'Someone else' }, { accessRevision: 'new' }, { accessRevision: undefined }, { blocked: true }, { assigned: false }]) {
+    assert.equal(sameReview(choice, updated(change(changeTo))), false);
+  }
+  for (const changeTo of [{ creator: human.id }, { pending: [bot] }, { members: [owner, bot] }]) {
+    assert.equal(sameReview(choice, updated(bot, { ...group, group: { ...group.group, ...changeTo } })), false);
+  }
+});
+
+test('the privacy notice follows identity-backed mentions and replies in a group with namesakes', () => {
+  const room = { ...group, group: { ...group.group, members: [owner, human, bot] } };
+  assert.equal(botAudience(room, { reply: { sender: human.id }, mentions: [{ id: human.id }] }), undefined);
+  assert.match(botAudience(room, { mentions: [{ id: bot.id }] }), /outside Pepper/);
+  assert.match(botAudience(room, { reply: { sender: bot.id } }), /receives this text/);
+});
+
+test('only a current owner grant permits a single photo, with or without a caption', () => {
+  const eligible = { ...bot, bot: { ...bot.bot, ownerPhotos: true } };
+  const draft = { text: '', images: [{ jpeg: 'photo' }], botPhotoRevision: 'first' };
+  assert.equal(botAudience(eligible, draft), 'Photos go to Scout.');
+  assert.equal(botMediaError(eligible, draft), undefined);
+  assert.equal(botMediaError(eligible, { ...draft, text: 'What is this?' }), undefined);
+  for (const peer of [bot, human, group, { ...eligible, bot: { ...eligible.bot, accessRevision: 'second' } }]) {
+    assert.ok(botMediaError(peer, draft));
+  }
+  for (const patch of [{ botPhotoRevision: undefined }, { attachment: {} }, { images: [{}, {}] },
+    { images: [{ kind: 'gif' }] }, { images: [{ kind: 'video' }] }]) {
+    assert.ok(botMediaError(eligible, { ...draft, ...patch }));
+  }
+  assert.equal(botMediaError(human, { images: [{}, {}] }), undefined);
+  assert.equal(botMediaError(bot, { text: 'hello' }), undefined);
+});
+
+test('bot delivery distinguishes pending and expired sends without showing human read receipts', () => {
+  assert.equal(deliveryCaption(bot, { status: 'queued' }, 'Sending'), 'Sending');
+  assert.equal(deliveryCaption(bot, { status: 'saved' }, 'Sent'), 'Sent');
+  assert.equal(deliveryCaption(bot, { status: 'sent' }, 'Delivered'), 'Sent');
+  assert.equal(deliveryCaption(bot, { status: 'delivered' }, 'Delivered'), 'Delivered');
+  assert.equal(deliveryCaption(bot, { status: 'read' }, 'Read'), 'Delivered');
+  assert.equal(deliveryCaption(bot, { status: 'failed', submissionId: 'retry' }, 'Not sent'), 'Not sent');
+  assert.equal(deliveryCaption(bot, { status: 'failed' }, 'Not sent'), 'Delivery expired or cancelled');
+  assert.equal(deliveryCaption(human, { status: 'read' }, 'Read'), 'Read');
+});
