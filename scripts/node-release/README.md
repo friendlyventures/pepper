@@ -20,7 +20,7 @@ end
 
 Before dispatching the node workflow, update `compatibility.json` alongside Cargo. Set the minimum to the oldest version tested for both a direct upgrade and a binary downgrade on current data, including messages and grants created after activation. For a container-only change, set it equal to the new version. The trusted release Mac needs GitHub CLI write access to the public node repository and its dedicated local signing key. For automatic publication, after testing and publishing the Docker images, the workflow runs `node scripts/node-release/publish.mjs VERSION`. It extracts the same executables from the local multi-platform image, signs the bundles and verifies the draft downloads before promotion. If promotion is interrupted, inspect the draft and verify all three assets before continuing. Never reissue changed code under the same version.
 
-No new Rust dependencies. Generate a dedicated Ed25519 private key once on the signing machine, outside the checkout. Use Node 24 or newer.
+Generate a dedicated Ed25519 private key once on the signing machine, outside the checkout. Use Node 24 or newer.
 
 ```fish
 umask 077

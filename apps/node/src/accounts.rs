@@ -2,6 +2,7 @@
 //! a new identity only. A fresh WebAuthn assertion recovers an existing one.
 use super::{Denied, Person, Store, digest, insert_contact, new_token, now};
 use anyhow::{Context, Result, ensure};
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{EndpointId, SecretKey};
 use passki::{
@@ -24,8 +25,43 @@ use uuid::Uuid;
 pub(super) struct Registration {
     pub enabled: bool,
     link: String,
-    password: Option<[u8; 32]>,
+    password: Option<PasswordVerifier>,
     failures: Vec<Instant>,
+}
+
+struct PasswordVerifier {
+    salt: [u8; 16],
+    hash: [u8; 32],
+}
+
+impl PasswordVerifier {
+    fn derive(password: &str, salt: &[u8; 16]) -> Result<[u8; 32]> {
+        // A registration password is chosen by a person. Keep its verifier
+        // separate from SHA-256 digests of random tokens and file contents.
+        let params = Params::new(19 * 1024, 2, 1, Some(32))
+            .map_err(|_| anyhow::anyhow!("invalid registration password KDF parameters"))?;
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut hash = [0; 32];
+        argon2
+            .hash_password_into(password.as_bytes(), salt, &mut hash)
+            .map_err(|_| anyhow::anyhow!("registration password KDF failed"))?;
+        Ok(hash)
+    }
+
+    fn new(password: &str) -> Result<Self> {
+        let mut salt = [0; 16];
+        getrandom::fill(&mut salt).map_err(|_| anyhow::anyhow!("no entropy"))?;
+        Ok(Self {
+            salt,
+            hash: Self::derive(password, &salt)?,
+        })
+    }
+
+    fn matches(&self, password: &str) -> Result<bool> {
+        Ok(bool::from(
+            self.hash.ct_eq(&Self::derive(password, &self.salt)?),
+        ))
+    }
 }
 
 impl Registration {
@@ -40,7 +76,7 @@ impl Registration {
         self.failures
             .retain(|when| when.elapsed() < Duration::from_secs(60));
         ensure!(self.failures.len() < 8, Denied::Capacity);
-        if !bool::from(expected.ct_eq(&digest(password.as_bytes()))) {
+        if !expected.matches(&password)? {
             self.failures.push(Instant::now());
             return Err(Denied::Password.into());
         }
@@ -300,7 +336,7 @@ impl Store {
                 !secret.trim().is_empty(),
                 "Unset PEPPER_REGISTRATION_PASSWORD or set a non-empty password"
             );
-            self.registration.password = Some(digest(secret.as_bytes()));
+            self.registration.password = Some(PasswordVerifier::new(&secret)?);
         }
         // The published endpoint ID alone is insufficient for enrollment.
         // Keep the reusable QR separate from single-use invitations.
@@ -783,6 +819,30 @@ impl super::Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_passwords_are_salted_and_rate_limited() -> Result<()> {
+        let first = PasswordVerifier::new("node pass")?;
+        let second = PasswordVerifier::new("node pass")?;
+        assert_ne!(first.salt, second.salt);
+        assert_ne!(first.hash, second.hash);
+
+        let mut registration = Registration {
+            password: Some(first),
+            ..Default::default()
+        };
+        assert!(registration.check_password(Some("wrong".into())).is_err());
+        registration.check_password(Some("node pass".into()))?;
+        for _ in 1..8 {
+            assert!(registration.check_password(Some("wrong".into())).is_err());
+        }
+        assert!(
+            registration
+                .check_password(Some("node pass".into()))
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn android_origins_are_explicit_and_reject_malformed_lists() {

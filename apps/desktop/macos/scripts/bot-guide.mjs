@@ -14,6 +14,8 @@ const canonical = key => key === 'start' ? site + 'bots/' : base + key + '.html'
 const renderer = new marked.Renderer();
 const sections = [];
 const ids = new Set();
+const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
 // Keep published bookmarks working when a section gets a clearer name.
 const aliases = {
@@ -39,7 +41,7 @@ renderer.heading = function (token) {
   for (let i = 2; ids.has(id); i++) id = slug + '-' + i;
   ids.add(id);
   if (token.depth === 2) {
-    const label = title.replace(/<[^>]+>/g, '');
+    const label = escapeHtml(token.text);
     sections.push(`<a href="#${id}">${label}</a>`);
   }
   const bookmarks = (Object.hasOwn(aliases, id) ? aliases[id] : []).map(old => `<span id="${old}"></span>`).join('');
@@ -59,6 +61,7 @@ renderer.code = token => {
 const article = marked.parse(readFileSync(0, 'utf8'), {
   renderer,
   walkTokens(token) {
+    if (token.type === 'html') throw new Error('Raw HTML is not allowed in bot guides');
     if (token.type !== 'link' || token.href.startsWith('#')) return;
     const url = new URL(token.href, markdown);
     if (!url.href.startsWith(base)) return;
