@@ -19,7 +19,7 @@
     "ota:android": "npm run export:android -w mobile && npm run ota -w backend -- android"
   },
   "devDependencies": {
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "@expo/fingerprint": {
