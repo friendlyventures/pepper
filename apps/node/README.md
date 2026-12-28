@@ -456,6 +456,19 @@ If devices on a trusted LAN keep using a relay, set `PEPPER_IROH_ADDR=<LAN_IP>:8
 
 With the owner on `8783`, the node assigns each member a distinct port from `8784–8847`. The first member gets `8784`. For an owner and that member, the Compose mappings are `<LAN_IP>:8783:8783/udp` and `<LAN_IP>:8784:8784/udp`. Check each member’s saved `.iroh-port` in their archive before adding a mapping. Remove unused mappings when members leave. Keep the owner port fixed and include hidden files in backups. Relay fallback stays available.
 
+If Wi-Fi works directly but mobile data stays on relay, check whether your container network uses the same UDP source port for discovery and for new peers. A different port can prevent a direct connection.
+
+[Yeet OS supports UDP port preservation](https://github.com/yeetrun/yeet-os/blob/1dce4b48e5d0c36add9cfa363fb47153e7d8dada/yeet/website/docs/payloads/containers.mdx#preserve-a-dedicated-udp-port-on-the-lan) for dedicated ports. If Pepper already has exclusive use of UDP port 8783 and publishes it as `8783:8783/udp`, add the following option to its existing network in Compose. Recreate the service network for the change to take effect. Keep all existing access restrictions in place.
+
+```yaml
+networks:
+  default:
+    driver_opts:
+      dev.catchit.preserve-udp-ports: "8783"
+```
+
+Test with a fresh connection from outside the LAN. Other routers and carriers can still require a relay.
+
 To troubleshoot, temporarily set `PEPPER_LOG_PATHS=1` on the node and inspect `docker compose logs node`. Look for `role=device` on device responses and `role=federation` on outgoing direct messages. The path is a snapshot at write time. A connected relay can stay available while traffic flows directly. These diagnostics omit addresses, account IDs and message contents.
 
 When a device connection that reached a response closes, `role=device summary` shows the initial and last selected paths and milliseconds from acceptance to the first observed direct path (`first_direct_ms=-1` if unknown or never observed). The `direct`, `relay` and `unknown` counters cover QUIC bytes received (`rx`) and sent (`tx`) by the node across the whole connection, including protocol overhead. A nonzero `missed` means the path history is incomplete. Keep logs private since byte counts can reveal transfer sizes. This adds one event-driven observer per device connection while enabled and skips wake connections.
