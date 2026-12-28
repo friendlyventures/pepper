@@ -9,6 +9,8 @@ mod bot_examples;
 mod deletion;
 #[path = "node/desktop_link.rs"]
 mod desktop_link;
+#[path = "node/direct_ports.rs"]
+mod direct_ports;
 #[path = "node/dot_bridge.rs"]
 mod dot_bridge;
 #[path = "node/file_previews.rs"]
@@ -272,6 +274,29 @@ struct Phone {
 }
 
 impl Phone {
+    async fn connect_direct(id: &str, address: SocketAddr, token: &str) -> Result<Self> {
+        let id = id.parse::<EndpointId>()?;
+        // The Docker test has no relay fallback. A successful request proves
+        // the published UDP path reached this authenticated account.
+        let endpoint = pepper_relays::endpoint_builder()
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await?;
+        let remote = EndpointAddr::new(id).with_ip_addr(address);
+        let link = timeout(
+            Duration::from_secs(15),
+            endpoint.connect(remote, b"pepper/device/1"),
+        )
+        .await
+        .context("direct Iroh connection timed out")??;
+        assert_eq!(link.remote_id(), id);
+        Ok(Self {
+            _endpoint: endpoint,
+            link,
+            token: token.to_owned(),
+        })
+    }
+
     async fn connect(relay: &RelayUrl, id: &str, token: &str) -> Result<Self> {
         let id = id.parse::<EndpointId>()?;
         let endpoint = Endpoint::builder(presets::Minimal)
