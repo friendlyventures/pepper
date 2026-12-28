@@ -60,5 +60,31 @@
       "height": 900,
       "alt": "Milo Rivera’s profile with Request to connect and the confirmation to send a request."
     }
+  },
+  {
+    "id": 6,
+    "publishedAt": "2026-12-28T20:39:01Z",
+    "title": "Reply to a photo in an album",
+    "body": "Open a photo and choose Reply, then tap the thumbnail in your reply to open that photo again. Choose … → Show in Chat to see the messages around it.",
+    "media": {
+      "image": "photo-replies.jpg",
+      "video": "photo-replies.mp4",
+      "width": 900,
+      "height": 900,
+      "alt": "Maya asks which poster to print. A reply to the second photo says “This one. Love that blue.” Tapping the thumbnail opens the blue poster again."
+    }
+  },
+  {
+    "id": 7,
+    "publishedAt": "2026-12-28T20:39:02Z",
+    "title": "More room for your conversation",
+    "body": "On iPad and Android tablets, tap the divider beside your chats to show just the avatars. Tap again to bring back names and message previews.",
+    "media": {
+      "image": "tablet-chats.jpg",
+      "video": "tablet-chats.mp4",
+      "width": 900,
+      "height": 900,
+      "alt": "Tapping the divider shrinks the chat list to a column of avatars, giving the open conversation more room. A second tap brings the full list back."
+    }
   }
 ]
