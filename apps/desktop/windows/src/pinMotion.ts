@@ -1,12 +1,10 @@
 import { flushSync } from 'react-dom';
+import { pinOffset, pinReturn, pinReturnMs } from '../../shared/pinOrder';
 
 // Sample the same critically damped spring as the mobile and Mac lists.
 const timing = {
-  duration: 417,
-  easing: 'linear(' + Array.from({ length: 51 }, (_, i) => {
-    const phase = (i / 50) * 0.417 * 20;
-    return i === 50 ? 1 : 1 - (1 + phase) * Math.exp(-phase);
-  }).join(',') + ')',
+  duration: pinReturnMs,
+  easing: 'linear(' + Array.from({ length: 51 }, (_, i) => pinReturn(i / 50)).join(',') + ')',
 };
 
 export function changePin(source: HTMLButtonElement, update: () => void) {
@@ -19,11 +17,13 @@ export function changePin(source: HTMLButtonElement, update: () => void) {
   // every contact below the fold in a long inbox.
   for (const row of rows()) {
     const rect = row.getBoundingClientRect();
-    if (rect.bottom >= viewport.top - 130 && rect.top <= viewport.bottom + 130) before.set(row.dataset.peer!, rect);
+    if (row === source || (rect.bottom >= viewport.top - 130 && rect.top <= viewport.bottom + 130)) {
+      before.set(row.dataset.peer!, rect);
+    }
   }
   const from = before.get(source.dataset.peer!);
   if (!from) return flushSync(update);
-  const ghost = source.cloneNode(true) as HTMLButtonElement;
+  const dropped = source.hasAttribute('data-pin-drag');
   const wasTile = !!source.closest('.win-pins');
   const gridHeight = () => list.querySelector<HTMLElement>('.win-pins:not(.win-pin-outgoing)')?.offsetHeight ?? 0;
   const oldHeight = gridHeight();
@@ -42,7 +42,16 @@ export function changePin(source: HTMLButtonElement, update: () => void) {
   const bounds = list.getBoundingClientRect();
   const reveal = ['inset(0 0 100% 0)', 'inset(0 0 0% 0)'];
   for (const { row, start, end } of current) {
-    if (row.dataset.peer === source.dataset.peer && row !== source) {
+    if (dropped && row.dataset.peer === source.dataset.peer && end.width && end.height) {
+      // The lifted button is scaled around its center. Match its last painted
+      // bounds, even for a same-slot drop, and lower it only when it lands.
+      const { x, y } = pinOffset(start, end);
+      row.animate({
+        transform: [`translate(${x}px, ${y}px) scale(${start.width / end.width}, ${start.height / end.height})`, 'none'],
+        zIndex: [1, 1],
+      }, { ...timing, id: 'pin' });
+    } else if (row.dataset.peer === source.dataset.peer && row !== source) {
+      const ghost = source.cloneNode(true) as HTMLButtonElement;
       if (focused) row.focus({ preventScroll: true });
       row.animate({
         opacity: [0, 1], ...((wasTile || gridShift) && { clipPath: reveal }),

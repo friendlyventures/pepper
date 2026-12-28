@@ -1,4 +1,4 @@
-import { type ComponentRef, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Platform, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
@@ -28,24 +28,33 @@ function settle(t: number) {
   return t === 1 ? 1 : 1 - (1 + phase) * Math.exp(-phase);
 }
 
-// Let the row text arrive with the surrounding rows, but hand off the
-// avatar only once the lifted preview has nearly reached its center.
-function handoff(progress: Animated.Value, leaving = false) {
-  return progress.interpolate({
-    inputRange: [0, 0.985, 0.994, 1], outputRange: leaving ? [1, 1, 0, 0] : [0, 0, 1, 1],
-  });
-}
-
 export function usePinMotion(pinned: ChatsProps['pinned'], setPinned: ChatsProps['setPinned'], gridRows: number) {
   const reduced = useReducedMotion();
   const stage = useRef<Node>(null);
   const nodes = useRef(new Map<string, Node>());
   const pending = useRef<Change | null>(null);
   const [motion, setMotion] = useState<Motion>();
+  // UIKit's drop animation can outlast the list animation, even when
+  // reduced motion skips the list animation entirely.
+  const [drops, setDrops] = useState<Map<string, string>>(() => new Map());
+  const mountStage = useCallback((node: Node | null) => {
+    stage.current = node;
+    // Switching between the rail and the list can unmount the native
+    // target before it delivers its completion event.
+    if (!node) setDrops(current => current.size ? new Map() : current);
+  }, []);
+  function landed(dropID: string) {
+    setDrops(current => {
+      const next = new Map(current);
+      next.delete(dropID);
+      return next;
+    });
+  }
 
   // Measure by peer, not list index. A pin can change virtualized parents
   // when its neighbors wrap onto another line.
-  function toggle(peer: string, pin: boolean, drop?: Drop) {
+  function toggle(peer: string, pin: boolean, drop?: Drop, dropID?: string) {
+    if (dropID) setDrops(current => new Map(current).set(dropID, peer));
     if (!reduced && nodes.current.has(peer)) {
       const before = new Map<string, Bounds>();
       for (const [id, node] of nodes.current) {
@@ -107,7 +116,8 @@ export function usePinMotion(pinned: ChatsProps['pinned'], setPinned: ChatsProps
   }, [motion]);
 
   function avatar(id: string) {
-    if (motion?.drop && motion.peer === id) return { opacity: handoff(motion.progress) };
+    for (const peer of drops.values()) if (peer === id) return { opacity: 0 };
+    if (motion?.drop && motion.drop !== 'native' && motion.peer === id) return { opacity: 0 };
   }
 
   function cell(id: string, fullRow = false) {
@@ -116,8 +126,10 @@ export function usePinMotion(pinned: ChatsProps['pinned'], setPinned: ChatsProps
       if (node) nodes.current.set(id, node);
       else nodes.current.delete(id);
     };
+    const hidden = fullRow && avatar(id);
+    if (hidden) return { ref, style: hidden };
     if (motion?.departure && motion.peer === id) {
-      if (motion.drop) return { ref, style: fullRow ? avatar(id) : { opacity: motion.progress.interpolate({
+      if (motion.drop) return { ref, style: fullRow ? undefined : { opacity: motion.progress.interpolate({
         inputRange: [0, 0.7, 1], outputRange: [0, 0, 1],
       }) } };
       const translateY = motion.progress.interpolate({
@@ -141,7 +153,6 @@ export function usePinMotion(pinned: ChatsProps['pinned'], setPinned: ChatsProps
       const { left, top, width, height, landing } = drop;
       return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={{ position: 'absolute', left, top, width, height,
-          opacity: handoff(progress, true),
           transform: [{ translateX: to(0, landing.x - left - width / 2) },
             { translateY: to(0, landing.y - top - height / 2) }, { scale: to(drop.scale, landing.scale) }] }}>
         {render(peer, true)}
@@ -162,5 +173,5 @@ export function usePinMotion(pinned: ChatsProps['pinned'], setPinned: ChatsProps
     );
   }
 
-  return { stage, nodes, cell, avatar, departing, reduced, restoring: motion?.pin === false, toggle: setPinned && toggle };
+  return { stage, mountStage, nodes, cell, avatar, landed, departing, reduced, restoring: motion?.pin === false, toggle: setPinned && toggle };
 }

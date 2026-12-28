@@ -338,8 +338,9 @@ export function ChatsFrame({ selected, children }: {
   // near the edges and can leave Search partially revealed on cancel.
   const scrollEnabled = !PinListDrop || !drag?.pickup;
   function listStage(list: ReactNode, compact = false) {
-    return <View ref={motion.stage} style={[base.screen, s.viewport]}>
-      {PinListDrop ? <PinListDrop style={base.screen} landing={drag?.pickup?.landing}>{list}</PinListDrop> : list}
+    return <View ref={motion.mountStage} style={[base.screen, s.viewport]}>
+      {PinListDrop ? <PinListDrop style={base.screen} landing={drag?.pickup?.landing}
+        onPinDropFinished={({ nativeEvent }) => motion.landed(nativeEvent.dropID)}>{list}</PinListDrop> : list}
       {motion.departing((id, tile) => {
         const person = contacts.find(contact => contact.id === id);
         if (!person) return null;

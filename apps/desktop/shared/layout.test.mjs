@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { receiptPlacement } from './transcript.ts';
-import { pinKeyTarget, pinNeighborSlot } from './pinOrder.ts';
+import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
 import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
 import { accountNavigation, filterLayout, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
@@ -58,6 +58,18 @@ test('opening requests preserves the transcript and waits for fresh pending stat
   assert.match(requestNotice({ connection: 'online' }), /No pending/);
   assert.equal(requestNotice(pending), undefined);
   assert.equal(requestNotice({ connection: 'online', groups: { invitations: [{}] } }), undefined);
+});
+
+test('a lifted pin returns to its own center without a scale offset or overshoot', () => {
+  const slot = { left: 120, top: 10, width: 100, height: 120 };
+  // Release 30 points below the slot while the pin is still 5% larger.
+  const drawn = { left: 117.5, top: 37, width: 105, height: 126 };
+  assert.deepEqual(pinOffset(drawn, slot), { x: 0, y: 30 });
+  assert.deepEqual(pinOffset(drawn, { ...slot, left: 220 }), { x: -100, y: 30 });
+  const remaining = Array.from({ length: 26 }, (_, i) => 30 * (1 - pinReturn(i / 25)));
+  assert.equal(remaining[0], 30);
+  assert.equal(remaining.at(-1), 0);
+  assert.ok(remaining.every((y, i) => !i || y < remaining[i - 1]));
 });
 
 test('a drag and a keyboard move open the same slot across rows, including a short last row', () => {
