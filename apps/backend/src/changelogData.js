@@ -1,6 +1,33 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'apps-1-1-0', builds: { ios: '1.1.0 · Internal TestFlight build 19', android: '1.1.0 · Google Play internal build 9', mac: '1.1.0', windows: '1.1.0' },
+    changes: [
+      'Open Requests above your chats to review contact requests and group invitations in one place.',
+      'With Pepper Node 1.1.0 or later, new contacts appear just below your pins and any pending requests.',
+      'Pepper Node 1.1.0 or later also supports previews for links you send to Saved Messages.',
+      'Pepper shows previews for public posts on X, Reddit, YouTube, TikTok and Instagram when the site provides one.',
+      'When your device requests a preview, the site and its image host can see your IP address.',
+      'Turn on Show node route in Settings → Advanced to see a green dot for a direct connection or an amber dot for a relay.',
+      'When you drop a pinned chat, its avatar no longer appears twice.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'mac-windows-keyboard-1-1-0', builds: { mac: '1.1.0', windows: '1.1.0' },
+    changes: [
+      'When you browse Chats with ↑ and ↓ or J and K, the highlight clears after two seconds of inactivity.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'node-1-1-0', builds: { node: '1.1.0' },
+    changes: [
+      'You can update directly from Pepper Node 0.66.0 or later to this beta.',
+      'Your node records when a contact request is accepted so Pepper 1.1.0 or later can show new contacts near the top of Chats.',
+      'When you add or remove a link preview in Saved Messages, the change syncs to your other devices.',
+      'If you log connection paths, session summaries show how much data each device sent and received directly and through a relay.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'windows-1-0-18', builds: { windows: '1.0.18' },
     changes: [
       'Keep Pepper running in the system tray to get alerts for contact requests and group invitations while the window is closed.',
