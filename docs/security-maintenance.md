@@ -4,7 +4,9 @@
 
 The required `guard` job checks every tracked Swift, Objective-C and Kotlin source file against local rules. It fails if a file is missed or a rule fails. These checks catch selected API patterns. They cannot verify that the app compiles or trace how data moves through it.
 
-The `rust-inputs` check validates Cargo manifests and Node Docker inputs. Rust CodeQL runs separately as part of the CodeQL matrix. Node authentication and federation tests, Windows Hello self-tests, JavaScript lint and type checks, and Cargo advisory checks run in Security CI. Only a verified PR diff can omit unrelated native tests.
+The required `rust-inputs` check validates Cargo manifests and Node Docker inputs. Security CI runs CodeQL for Actions, JavaScript, TypeScript and Python on PRs and pushes to `main`. Weekly and manual dispatches add Rust CodeQL.
+
+Security CI also runs Node authentication and federation tests, Windows Hello self-tests, JavaScript lint and type checks, and Cargo advisory checks. Only a verified PR diff can omit unrelated native tests.
 
 ## Weekly audit and manual checks
 
