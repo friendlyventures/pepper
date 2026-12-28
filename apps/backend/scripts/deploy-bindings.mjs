@@ -15,10 +15,8 @@ export function deployBindings(env) {
   if (missing.length) {
     throw new Error('Backend deploy requires configured environment variables: ' + missing.join(', '));
   }
-  const source = env.PEPPER_MAC_ASSETS_SOURCE ?? 'pages';
-  if (source !== 'pages' && source !== 'r2') {
-    throw new Error('PEPPER_MAC_ASSETS_SOURCE must be pages or r2');
-  }
+  const source = env.PEPPER_MAC_ASSETS_SOURCE;
+  if (source !== 'r2') throw new Error('PEPPER_MAC_ASSETS_SOURCE must be r2');
   return { ...Object.fromEntries(bindingNames.map(name => [name, env[name]])),
     PEPPER_MAC_ASSETS_SOURCE: source };
 }

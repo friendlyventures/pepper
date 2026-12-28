@@ -1,6 +1,6 @@
 // The Mac release packages public docs and signed Sparkle files in one
-// artifact. Keep the public hosts and path allowlists stable during storage
-// migration, and never forward caller credentials to either source.
+// artifact. Keep the public hosts and path allowlists stable, and only serve
+// the verified R2 copy.
 async function r2Download(request, bucket, key, appcast) {
   if (!bucket) return new Response(null, { status: 502 });
   const head = request.method === 'HEAD';
@@ -58,7 +58,7 @@ async function r2Download(request, bucket, key, appcast) {
   return new Response(head ? null : object.body, { status: range ? 206 : 200, headers });
 }
 
-export async function macDownloads(request, env = {}, fetchAsset = fetch) {
+export async function macDownloads(request, env = {}) {
   const url = new URL(request.url);
   const docs = url.origin === 'https://docs.peppermessenger.com';
   if (!['GET', 'HEAD'].includes(request.method)) {
@@ -82,28 +82,6 @@ export async function macDownloads(request, env = {}, fetchAsset = fetch) {
     file = url.pathname.slice('/macos/'.length);
   }
 
-  // Default to Pages until the entire signed artifact and bot guide copy has
-  // been compared. In R2 mode, a missing object fails closed: silent fallback
-  // would hide an incomplete copy until Pages is retired.
-  if (env.PEPPER_MAC_ASSETS_SOURCE === 'r2') {
-    return r2Download(request, env.MAC_ASSETS, file || 'index.html', !docs && file === 'appcast.xml');
-  }
-  const upstream = new URL('https://friendlyventures.github.io/pepper/' + file);
-  for (const name of ['refresh', 'verify', 'first']) {
-    const value = url.searchParams.get(name);
-    if (/^[0-9a-f]{16}$/.test(value)) upstream.searchParams.set(name, value);
-  }
-  const headers = new Headers();
-  const range = request.headers.get('range');
-  if (range && /^bytes=\d+-\d*$/.test(range)) headers.set('range', range);
-  const result = await fetchAsset(upstream, { method: request.method, headers, redirect: 'manual' });
-  if (![200, 206].includes(result.status)) {
-    return new Response(null, { status: [404, 416].includes(result.status) ? result.status : 502 });
-  }
-  const outgoing = new Headers({ 'x-content-type-options': 'nosniff' });
-  for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
-    if (result.headers.has(name)) outgoing.set(name, result.headers.get(name));
-  }
-  if (!docs && file === 'appcast.xml') outgoing.set('cache-control', 'no-store');
-  return new Response(result.body, { status: result.status, headers: outgoing });
+  if (env.PEPPER_MAC_ASSETS_SOURCE !== 'r2') return new Response(null, { status: 502 });
+  return r2Download(request, env.MAC_ASSETS, file || 'index.html', !docs && file === 'appcast.xml');
 }

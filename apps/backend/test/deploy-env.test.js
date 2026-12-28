@@ -17,7 +17,7 @@ const script = fileURLToPath(new URL('../scripts/check-deploy-env.mjs', import.m
 const backend = fileURLToPath(new URL('..', import.meta.url));
 
 test('backend deployment rejects absent bindings and an empty repository ID without exposing values', () => {
-  const env = { ...process.env };
+  const env = { ...process.env, PEPPER_MAC_ASSETS_SOURCE: 'r2' };
   for (const name of required) env[name] = 'test-secret-value';
   assert.equal(spawnSync(process.execPath, [script], { env }).status, 0);
   for (const name of required) {
@@ -42,11 +42,13 @@ test('backend deployment rejects absent bindings and an empty repository ID with
   assert.equal(spawnSync(process.execPath, [script], { env: optional }).status, 0);
 });
 
-test('Mac asset source defaults to Pages and accepts only an explicit R2 cutover', () => {
+test('Mac asset deployments require an explicit R2 source', () => {
   const env = Object.fromEntries(required.map(name => [name, 'test-value']));
-  assert.equal(deployBindings(env).PEPPER_MAC_ASSETS_SOURCE, 'pages');
   assert.equal(deployBindings({ ...env, PEPPER_MAC_ASSETS_SOURCE: 'r2' }).PEPPER_MAC_ASSETS_SOURCE, 'r2');
-  assert.throws(() => deployBindings({ ...env, PEPPER_MAC_ASSETS_SOURCE: 'other' }), /PEPPER_MAC_ASSETS_SOURCE/);
+  for (const source of [undefined, 'pages', 'other']) {
+    assert.throws(() => deployBindings({ ...env, PEPPER_MAC_ASSETS_SOURCE: source }),
+      /PEPPER_MAC_ASSETS_SOURCE must be r2/);
+  }
 });
 
 test('direct Cloudflare dry run rejects absent bindings during config evaluation', () => {
@@ -60,8 +62,8 @@ test('direct Cloudflare dry run rejects absent bindings during config evaluation
   for (const name of required) assert.match(result.stderr, new RegExp(name));
 });
 
-test('direct Cloudflare dry run accepts explicitly empty optional bindings', () => {
-  const env = { ...process.env, PEPPER_REPOSITORY_ID: '1' };
+test('direct Cloudflare dry run accepts explicitly empty optional bindings with R2 configured', () => {
+  const env = { ...process.env, PEPPER_REPOSITORY_ID: '1', PEPPER_MAC_ASSETS_SOURCE: 'r2' };
   for (const name of required.slice(1)) env[name] = '';
   const result = spawnSync(process.execPath, [cfCli, 'deploy', '--dry-run'], {
     cwd: backend, env, encoding: 'utf8', timeout: 30_000,
