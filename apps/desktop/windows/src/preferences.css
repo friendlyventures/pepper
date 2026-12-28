@@ -18,10 +18,13 @@
   border-radius: 18px;
   font-size: 13px;
 }
+.win-contacts[data-reviewing=true] { margin-top: 0; }
+.win-contacts .win-person > div, .win-contacts .win-group-row > div { min-width: 0; overflow-wrap: anywhere; }
+.win-contacts summary { width: fit-content; color: var(--primary); font-size: 13px; line-height: 24px; cursor: pointer; }
 .win-contacts .win-request { display: flex; flex-direction: column; gap: 6px; }
 .win-contacts .win-person { display: flex; align-items: center; gap: 8px; }
 .win-contacts .win-buttons > button { flex: none; }
-.win-contacts .win-review, .win-contacts fieldset {
+.win-contacts .win-review {
   display: flex;
   flex-direction: column;
   gap: 12px;

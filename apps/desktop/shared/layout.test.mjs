@@ -49,6 +49,20 @@ test('news sits after equally recent chats and preserves the conversation on ret
   assert.equal(accountNavigation('news').retainChat, true);
 });
 
+test('the requests shortcut counts incoming contacts and groups only and leaves chat order intact', async () => {
+  const { pendingRequests, requestRowKey, withRequests } = await import('./incoming.ts');
+  const chats = [{ key: 'chat' }, { key: newsRowKey }];
+  const requests = { outgoing: [{}], incoming: [] };
+  assert.deepEqual(withRequests(chats, pendingRequests({ requests })), chats);
+  const groups = { invitations: [{}] };
+  assert.equal(withRequests([], pendingRequests({ groups }))[0].requestCount, 1);
+  requests.incoming.push({}, {});
+  const [shortcut, ...rest] = withRequests(chats, pendingRequests({ requests, groups }));
+  assert.equal(shortcut.key, requestRowKey);
+  assert.equal(shortcut.requestCount, 3);
+  assert.deepEqual(rest, chats);
+});
+
 test('opening requests preserves the transcript and waits for fresh pending state', async () => {
   const { requestNotice } = await import('./incoming.ts');
   const pending = { connection: 'online', requests: { incoming: [{ id: 'other' }] } };
