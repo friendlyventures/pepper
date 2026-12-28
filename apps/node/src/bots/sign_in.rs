@@ -331,6 +331,31 @@ mod tests {
     }
 
     #[test]
+    fn admin_recovery_from_an_older_node_revokes_web_sessions() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let owner = iroh::SecretKey::generate().public();
+        let open = || Hub::open(dir.path(), owner, "Owner", vec![]);
+        let origin = "https://node.example";
+        let hub = open()?;
+        let (browser, _) = hub.request_code(owner, origin, "")?;
+        let code = hub.pending_code(owner)?.unwrap().code;
+        let (session, _) = hub.login(&code, origin, &browser)?;
+        hub.authorize_admin(&session, origin, false)?;
+        drop(hub);
+
+        // A rollback can run the previous console command, which knows only
+        // admin_access. Recovery must still hold on the next upgrade.
+        let db = Connection::open(dir.path().join("bots.sqlite"))?;
+        db.execute_batch(
+            "BEGIN; DELETE FROM admin_access;
+             INSERT INTO admin_access VALUES ('code', randomblob(32), 0, NULL);
+             COMMIT;",
+        )?;
+        assert!(open()?.authorize_admin(&session, origin, false).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn console_recovery_and_restart_invalidate_app_codes() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("node");

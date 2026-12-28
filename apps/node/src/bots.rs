@@ -122,6 +122,14 @@ fn connect(data: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS web_sessions (
             proof BLOB PRIMARY KEY, person TEXT NOT NULL, expires INTEGER NOT NULL, origin TEXT NOT NULL
         );
+        -- An older console command can issue a recovery code during rollback.
+        -- Reset browsers here so recovery still holds when the node upgrades.
+        -- Keep the generation after redemption to invalidate pending app PINs.
+        CREATE TRIGGER IF NOT EXISTS reset_web_access AFTER INSERT ON admin_access
+        WHEN NEW.kind='code' BEGIN
+            DELETE FROM web_sessions;
+            INSERT OR REPLACE INTO admin_access VALUES ('generation',randomblob(32),0,NULL);
+        END;
         CREATE TABLE IF NOT EXISTS node_access_log (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, target TEXT,
             at INTEGER NOT NULL, action TEXT NOT NULL

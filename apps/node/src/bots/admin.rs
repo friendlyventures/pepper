@@ -26,15 +26,8 @@ pub(crate) fn issue_code(data: &Path) -> Result<String> {
     let mut db = connect(data)?;
     let code = secrets::secret()?;
     let tx = db.transaction()?;
-    // Issuing a new code is also console recovery for a lost browser.
+    // The reset_web_access trigger clears browser sessions and rotates the generation.
     tx.execute("DELETE FROM admin_access", [])?;
-    tx.execute("DELETE FROM web_sessions", [])?;
-    // Keep this generation after redemption so no outstanding app code
-    // can survive a reset just because the console code was already used.
-    tx.execute(
-        "INSERT INTO admin_access VALUES ('generation',randomblob(32),0,NULL)",
-        [],
-    )?;
     tx.execute(
         "INSERT INTO admin_access VALUES ('code',?,?,NULL)",
         params![digest(code.as_bytes()), now() + 600_000],

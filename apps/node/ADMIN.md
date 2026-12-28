@@ -8,7 +8,9 @@ Existing accounts keep their identities. There is one owner and no delegated adm
 
 Access follows the account across paired devices. Older apps keep their existing update controls. An admin with an older app can use the private console for updates. Upgrade the app to see admin controls in Settings. Removing access ends web sessions immediately. Signing back in as an admin requires a new grant and a fresh code.
 
-Use the [host console recovery command](README.md#open-the-private-console) to sign out all browsers. After restoring a backup, run it before allowing console access and check the saved grants. Backups can restore previously removed permissions. A node version without delegated access can expose the reusable registration QR on the setup page. Restrict that listener to the owner before any downgrade.
+Use the [host console recovery command](README.md#open-the-private-console) to sign out all browsers. After restoring a backup, run it before allowing console access and check the saved grants. Backups can restore previously removed permissions.
+
+Before downgrading, restrict the setup listener to the owner and sign out all browsers with the recovery command. Older versions can expose the reusable registration QR on the setup page. They also leave admin grants on disk but cannot revoke them. Remove unwanted grants before downgrading and review them when you upgrade again.
 
 ## Access log
 
