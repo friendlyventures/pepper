@@ -1,6 +1,14 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'windows-1-0-18', builds: { windows: '1.0.18' },
+    changes: [
+      'Keep Pepper running in the system tray to get alerts for contact requests and group invitations while the window is closed.',
+      'You can paste a file or drop it into a chat even if Pepper can’t preview it.',
+      'Use ↑ and ↓ or J and K to browse chats and pins without marking them as read, then press Enter to open one.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'ios-18', builds: { ios: '1.0.0 · Public TestFlight build 18' },
     changes: [
       'On iPad, drag the divider to resize the chat list or tap it to show just the avatars.',
@@ -26,7 +34,7 @@ export const releases = [
     ],
   },
   {
-    date: '2026-12-28', id: 'apps-photo-replies', builds: { ios: '1.0.0 · Public TestFlight build 18', android: '1.0.0 · Google Play internal build 8', mac: '1.0.21' },
+    date: '2026-12-28', id: 'apps-photo-replies', builds: { ios: '1.0.0 · Public TestFlight build 18', android: '1.0.0 · Google Play internal build 8', mac: '1.0.21', windows: '1.0.18' },
     changes: [
       'You can reply to an individual photo in an album and open that photo from the thumbnail in your reply.',
       'In the photo viewer, choose Show in Chat to read the messages around the original photo.',
