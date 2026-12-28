@@ -119,4 +119,4 @@ Set notifications on each device. **No previews** hides the sender and message. 
 - **Mac.** On macOS 14 or later, unzip the download and drag Pepper into Applications. Use **Update** in the title bar or **Pepper → Check for Updates…**. Pepper supports Apple silicon and Intel.
 - **Windows.** The x64 installer lacks a publisher signature, so Windows may show an unknown publisher warning. The app checks a signed checksum before installing updates. Close the window to keep Pepper running in the tray or choose **Quit** to stop notifications.
 
-Node owners can manage [node updates](../apps/node/README.md#node-updates) in **Settings → Account & node**. Automatic installation starts off. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.
+Owners and [admins](../apps/node/ADMIN.md) can check for and install [node updates](../apps/node/README.md#node-updates) in **Settings → Account & node**. Automatic installation is off by default. Only the owner can turn it on or change the schedule. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.

@@ -69,4 +69,4 @@ The per-user installer registers only `pepper:`. Pepper.exe and its shortcuts sh
 
 The direct installer checks the signed manifest at launch and every four hours. Switching away or closing to the tray lets Pepper prepare the update in the background. A normal quit installs a ready update without reopening the app. Drafts, edits and recordings block automatic installation. Choose **Update** in the title bar and **Update anyway** to restart once despite unsent changes. New work or switching away during the download defers the restart. Pepper reuses cached bytes where possible and verifies the installer again before launching it. Manifest signing is mandatory.
 
-Owners of nodes supporting in-app updates can check for signed node updates, install them or set an automatic update window in Settings. If both updates are available, **Update** runs the node update first.
+On nodes with in-app updates, owners and admins can check for and install signed node updates in Settings. Only the owner can schedule automatic updates. If both updates are available, **Update** runs the node update first.
