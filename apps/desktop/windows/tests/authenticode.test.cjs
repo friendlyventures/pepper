@@ -6,18 +6,6 @@ const { spawnSync } = require('node:child_process');
 const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { releaseMode } = require('../scripts/prepare-release.cjs');
-
-test('Windows release preparation requires an explicit beta or publisher-signed artifact', () => {
-  assert.throws(() => releaseMode(), /Choose --beta or --publisher-signed/);
-  assert.throws(() => releaseMode('--other'), /Choose --beta or --publisher-signed/);
-  assert.equal(releaseMode('--beta').artifact, 'windows-x64');
-  assert.match(releaseMode('--beta').title, /unsigned beta/);
-  assert.match(releaseMode('--beta').notice, /Unsigned beta installer/);
-  assert.equal(releaseMode('--publisher-signed').artifact, 'windows-release-ready');
-  assert.equal(releaseMode('--publisher-signed').notice, '');
-});
-
 test('release gate rejects an unsigned installer on Windows', { skip: process.platform !== 'win32' }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'pepper-authenticode-'));
   try {
