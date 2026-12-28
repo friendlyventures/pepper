@@ -15,7 +15,7 @@ const devices = {
   android: {
     name: 'Android', channel: 'Google Play · Invited testers only',
     allow: url => /^https:\/\/play\.google\.com\/apps\/internaltest\/[0-9]+$/.test(url),
-    steps: ['Use the Google account invited to the Play test. A Pepper node invitation is separate.', 'Join the test and install Pepper from Google Play.'],
+    steps: ['Use the Google account invited to the Play test. A Pepper node invitation is separate.', 'Join the test and install Pepper from Google Play on your phone or tablet.'],
   },
   mac: {
     name: 'Mac', channel: 'macOS 14+ · Universal ZIP',
