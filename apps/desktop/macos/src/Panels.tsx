@@ -1,3 +1,4 @@
+import { requestNotice } from '../../shared/incoming';
 import { newChatContacts } from '../../shared/botContacts';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { joinAudience, profileAudience } from '../../../mobile/profileBio';
@@ -427,11 +428,13 @@ const settings = StyleSheet.create({
   link: { ...settingRows.desktop, padding: 8, marginHorizontal: -8, borderRadius: 9, cursor: 'pointer' },
 });
 
-export function Contacts({ invitation, close, newGroup, select }: {
-  invitation: Invitation | null; close: () => void; newGroup: () => void; select: (id: string) => void;
+export function Contacts({ requestsOnly, invitation, close, newGroup, select }: {
+  requestsOnly?: boolean; invitation: Invitation | null; close: () => void; newGroup: () => void; select: (id: string) => void;
 }) {
   const c = useColors();
-  const { account, requests, contacts, groups } = useChat();
+  const chat = useChat();
+  const { account, requests, contacts, groups } = chat;
+  const notice = requestsOnly && requestNotice(chat);
   const [input, setInput] = useState('');
   const [review, setReview] = useState(invitation);
   const [filter, setFilter] = useState('');
@@ -439,10 +442,27 @@ export function Contacts({ invitation, close, newGroup, select }: {
   const { working, perform, feedback } = useAction();
   const { contact, error } = contactInput(input, account.id);
   if (!requests) return null;
+  const invitations = groups?.invitations.map(invite => <View key={invite.id} style={{ gap: 6 }}>
+    <View style={s.row}>
+      <Avatar person={invite.inviter} size={32} />
+      <View style={s.fill}>
+        <Text style={[s.name, { color: c.text }]} numberOfLines={1}>{invite.name}</Text>
+        <Text style={[s.note, { color: c.muted }]} numberOfLines={1}>Invited by {invite.inviter.name}</Text>
+      </View>
+    </View>
+    <Note>{joinAudience}</Note>
+    <View style={s.row}>
+      {[true, false].map(accept => <Button key={String(accept)} primary={accept} disabled={working}
+        label={accept ? 'Join' : 'Decline'} onPress={() => perform(async () => {
+          await groups.respond(invite.id, accept);
+          return accept ? 'Accepted. The group will appear in Chats when you join.' : 'Invitation declined.';
+        })} />)}
+    </View>
+  </View>);
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
     <View style={s.form}>
-      <Text style={[s.title, { color: c.text }]}>{review ? 'Add contact' : 'New chat'}</Text>
-      {review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+      <Text style={[s.title, { color: c.text }]}>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</Text>
+      {requestsOnly ? (notice ? <Note>{notice}</Note> : invitations) : review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
         working={working} perform={perform} select={select} close={() => {
           if (invitation) close();
           else { setReview(null); setInput(''); }
@@ -476,23 +496,7 @@ export function Contacts({ invitation, close, newGroup, select }: {
             <Glyph name="person.2.badge.plus" color={c.primary} />
             <Text style={[s.name, { color: c.primary }]}>New group</Text>
           </Button>
-          {groups.invitations.map(invite => <View key={invite.id} style={{ gap: 6 }}>
-            <View style={s.row}>
-              <Avatar person={invite.inviter} size={32} />
-              <View style={s.fill}>
-                <Text style={[s.name, { color: c.text }]} numberOfLines={1}>{invite.name}</Text>
-                <Text style={[s.note, { color: c.muted }]} numberOfLines={1}>Invited by {invite.inviter.name}</Text>
-              </View>
-            </View>
-            <Note>{joinAudience}</Note>
-            <View style={s.row}>
-              {[true, false].map(accept => <Button key={String(accept)} primary={accept} disabled={working}
-                label={accept ? 'Join' : 'Decline'} onPress={() => perform(async () => {
-                  await groups.respond(invite.id, accept);
-                  return accept ? 'Accepted. The group will appear in Chats when you join.' : 'Invitation declined.';
-                })} />)}
-            </View>
-          </View>)}
+          {invitations}
         </>}
         <Note>Got a contact link? Paste it here.</Note>
         <Field autoFocus placeholder="Contact link" value={input} onChangeText={setInput}
@@ -501,7 +505,7 @@ export function Contacts({ invitation, close, newGroup, select }: {
         <Button label="Review contact" primary={!!contact} disabled={working || !contact} onPress={() => setReview(contact)} />
       </>}
       {feedback}
-      {!review && requests.incoming.length > 0 && <>
+      {!notice && !review && requests.incoming.length > 0 && <>
         <Text style={[s.name, { color: c.text }]}>Contact requests</Text>
         <Note>Verify the account ID before approving a contact.</Note>
         {requests.incoming.map(person => <View key={person.id} style={{ gap: 6 }}>
@@ -517,7 +521,7 @@ export function Contacts({ invitation, close, newGroup, select }: {
           </View>
         </View>)}
       </>}
-      {!review && requests.outgoing.length > 0 && <>
+      {!requestsOnly && !review && requests.outgoing.length > 0 && <>
         <Text style={[s.name, { color: c.text }]}>Awaiting approval</Text>
         {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
       </>}

@@ -67,7 +67,18 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     let body = content.userInfo["body"] as? [String: Any]
     guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
           let kind = body?["kind"] as? String,
-          kind == "message" || kind == "replyStatus" else { complete(); return }
+          kind == "message" || kind == "request" || kind == "replyStatus" else { complete(); return }
+    if kind == "request" {
+      // Never interpret a request as a chat, even if its sender has since
+      // become a contact. The shared client also checks the current pairing.
+      let scope = ForegroundAlerts.requestScope(content.userInfo, current: NotificationInbox.current())
+      DispatchQueue.main.async {
+        AppDelegate.showConversationWindow()
+        if let scope { PepperPush.open(["kind": "request", "scope": scope]) }
+        complete()
+      }
+      return
+    }
     // Older service extensions only supplied groupTag for groups. A delivered
     // direct alert can still carry a signed, subscription-scoped reply route.
     let tag = body?["groupTag"] as? String ?? (content.categoryIdentifier == ReplyRoute.category ?
@@ -87,14 +98,14 @@ final class PepperPush: RCTEventEmitter {
   @objc func setReadingTranscript(_ reading: Bool) {
     readingTranscript = reading
   }
-  private static var pendingConversation: String?
+  private static var pendingOpen: Any?
 
-  fileprivate static func open(_ tag: String?) {
+  fileprivate static func open(_ destination: Any?) {
     guard let current else {
-      pendingConversation = tag
+      pendingOpen = destination
       return
     }
-    current.sendEvent(withName: "pepperPushOpen", body: tag)
+    current.sendEvent(withName: "pepperPushOpen", body: destination)
   }
   private var registration: (resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock)?
   // Thumbnails can take longer than a frame. Serialize writes with key removal
@@ -120,9 +131,9 @@ final class PepperPush: RCTEventEmitter {
     Self.current = self
     NotificationCenter.default.addObserver(self, selector: #selector(repliesChanged(_:)),
                                            name: NotificationReply.changed, object: nil)
-    if let tag = Self.pendingConversation {
-      Self.pendingConversation = nil
-      Self.open(tag)
+    if let destination = Self.pendingOpen {
+      Self.pendingOpen = nil
+      Self.open(destination)
     }
   }
   override func stopObserving() {
@@ -201,6 +212,7 @@ final class PepperPush: RCTEventEmitter {
   @objc func unregister(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     registration?.reject("cancelled", "APNs request cancelled", nil)
     registration = nil
+    Self.pendingOpen = nil
     NSApplication.shared.unregisterForRemoteNotifications()
     UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     storage.async {

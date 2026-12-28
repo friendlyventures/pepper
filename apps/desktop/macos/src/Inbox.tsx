@@ -63,7 +63,7 @@ import { MenuButton, SidebarMenu, type MenuDestination, type MenuPanel } from '.
 
 type MemberPanel = { member: string; parent: 'details' | null; kind?: SharedKind };
 const isMember = (panel: Panel): panel is MemberPanel => panel !== null && typeof panel === 'object';
-type Panel = 'news' | MemberPanel | MenuPanel | AccountPanel | 'groupFromContacts' | 'details' | 'addMembers' | SharedKind | null;
+type Panel = 'requests' | 'news' | MemberPanel | MenuPanel | AccountPanel | 'groupFromContacts' | 'details' | 'addMembers' | SharedKind | null;
 function isCategory(panel: Panel): panel is SharedKind {
   return sharedKinds.some(kind => kind === panel);
 }
@@ -735,7 +735,9 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (scope && (command === 'back' || command === 'escape') && !invitation && !panel) return closeFind();
       if (command === 'find') find(layout === 'list' || (panel && !inProfile) || invitation || current?.deleted ? undefined : current?.id);
       else if (command === 'findAll') find();
-      else if (command === 'newChat') newChat();
+      else if (command === 'requests') {
+        if (!invitation && !conversation.current?.switchBlocked) open('requests');
+      } else if (command === 'newChat') newChat();
       else if (command === 'settings') accountNav.parent ? closePanel() : open('settings');
       else if (command === 'toggleSidebar') toggleSidebar();
       else if (command === 'previousChat' || command === 'nextChat') {
@@ -924,7 +926,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const sidebarAction = mode === 'single' ? undefined : { hidden, toggle: toggleSidebar };
 
   function panelContent({ current, panel, invitation }: typeof route, visible: boolean, reduceMotion: boolean) {
-    if (invitation || panel === 'contacts') return <Contacts key={invitation ? 'invite' : 'contacts'}
+    if (invitation || panel === 'contacts' || panel === 'requests') return <Contacts
+      key={invitation ? 'invite' : panel === 'requests' ? 'requests' : 'contacts'} requestsOnly={!invitation && panel === 'requests'}
       invitation={invitation} select={select} close={() => open(null)} newGroup={() => open('groupFromContacts')} />;
     if (panel === 'profile' || panel === 'settingsProfile') return <Profile ref={visible ? profile : null} />;
     if (panel === 'settings') return <Settings visible={visible} onProfile={() => open('settingsProfile')}

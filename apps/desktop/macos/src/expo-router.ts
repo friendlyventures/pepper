@@ -5,6 +5,11 @@ import { DeviceEventEmitter } from 'react-native';
 export const router = {
   canDismiss: () => false,
   dismissAll: () => {},
-  navigate: (route: { pathname: '/conversation'; params: { peer: string; notificationVisit?: string } }) =>
-    DeviceEventEmitter.emit('PepperOpenConversation', route.params.peer),
+  navigate: (route:
+    | { pathname: '/conversation'; params: { peer: string; notificationVisit?: string } }
+    | { pathname: '/requests'; params: { requestVisit: string } }
+  ) => {
+    if (route.pathname === '/requests') DeviceEventEmitter.emit('PepperCommand', 'requests');
+    else DeviceEventEmitter.emit('PepperOpenConversation', route.params.peer);
+  },
 };

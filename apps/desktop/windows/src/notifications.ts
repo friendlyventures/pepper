@@ -5,7 +5,7 @@ import { avatarUri } from '../../../mobile/avatarUri.ts';
 import { matchesMediaUri, mediaLabel, type ChatsProps, type Device, type Message, type NotificationControl, type NotificationMode, type Person } from '../../../mobile/model.ts';
 import type { NotificationReply, ReplyHandler } from '../../../mobile/notificationReply';
 import type { AddressBook, PushSnapshot, ReactionAlert } from '../../../mobile/pushInbox';
-import { notificationContent, reconcile, reconcileReactions, type Baseline } from '../../shared/incoming.ts';
+import { notificationContent, reconcile, reconcileReactions, reconcileRequests, type RequestBaseline, type Baseline } from '../../shared/incoming.ts';
 import { notificationChoice, notificationPolicy } from './notificationChoice.ts';
 export { reconcile, reconcileReactions };
 
@@ -17,15 +17,55 @@ type Snapshot = {
   badge?: Uint8Array;
   replaced: string[];
 };
+type Destination = string | { requestSession: string };
 type Bridge = {
+  requests: (snapshot: {
+    session: string; preference: NotificationMode; active: string[];
+    arrivals: { id: string; title?: string; body?: string }[];
+  } | null) => Promise<void>;
   sync: (snapshot: Snapshot | null) => Promise<void>;
   show: (message: { peer: string; preview?: Preview; replySession?: string } &
     ({ count: number } | { reaction: number })) => Promise<void>;
-  onOpen: (listener: (peer: string) => void) => () => void;
+  onOpen: (listener: (destination: Destination) => void) => () => void;
   onReply: (listener: (response: NotificationReply & { session: string }) => Promise<boolean>) => () => void;
 };
 const bridge = () => (window as unknown as { pepper: { notifications: Bridge } }).pepper.notifications;
-export const onNotificationOpen = (listener: (peer: string) => void) => bridge().onOpen(listener);
+// A new pairing mounts a new inbox, including when the account is the same.
+// Only this inbox can act on its requests. No contact or group ID is routed.
+export function useNotificationOpen(chat: ChatsProps, open: (peer?: string) => void) {
+  const { account, connection, checkingConnection, catchingUp, requests, groups, notifications } = chat;
+  const session = useMemo(() => crypto.randomUUID(), [account.id]);
+  const previous = useRef<RequestBaseline | undefined>(undefined);
+  const preference = !notifications?.enabled ? 'off' : notifications.previews ? 'preview' : 'generic';
+  const receive = useEffectEvent((destination: Destination) => {
+    if (typeof destination === 'string') open(destination);
+    else if (destination.requestSession === session && preference !== 'off' && connection !== 'revoked') open();
+  });
+  const demo = connection === 'demo';
+  useEffect(() => {
+    if (demo) return;
+    previous.current = undefined;
+    const unsubscribe = bridge().onOpen(destination => receive(destination));
+    return () => {
+      unsubscribe();
+      void bridge().requests(null);
+    };
+  }, [session, demo]);
+  useEffect(() => {
+    if (demo) return;
+    if (previous.current && preference !== previous.current.preference) {
+      previous.current = undefined;
+      void bridge().requests(null);
+    }
+    if (connection !== 'online' || checkingConnection || catchingUp || !requests) return;
+    const result = reconcileRequests(previous.current, preference, requests.incoming, groups?.invitations ?? []);
+    if (!result) return;
+    previous.current = result.next;
+    if (preference !== 'off') {
+      void bridge().requests({ session, preference, active: [...result.next.ids], arrivals: result.arrivals });
+    }
+  }, [session, demo, connection, checkingConnection, catchingUp, preference, requests?.incoming, groups?.invitations]);
+}
 
 const key = 'pepper:notifications-changed';
 function listen(listener: () => void) {

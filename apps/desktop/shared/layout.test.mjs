@@ -49,6 +49,17 @@ test('news sits after equally recent chats and preserves the conversation on ret
   assert.equal(accountNavigation('news').retainChat, true);
 });
 
+test('opening requests preserves the transcript and waits for fresh pending state', async () => {
+  const { requestNotice } = await import('./incoming.ts');
+  const pending = { connection: 'online', requests: { incoming: [{ id: 'other' }] } };
+  assert.equal(accountNavigation('requests').retainChat, true);
+  assert.match(requestNotice({ ...pending, connection: 'offline' }), /Reconnect/);
+  assert.match(requestNotice({ ...pending, catchingUp: true }), /Checking/);
+  assert.match(requestNotice({ connection: 'online' }), /No pending/);
+  assert.equal(requestNotice(pending), undefined);
+  assert.equal(requestNotice({ connection: 'online', groups: { invitations: [{}] } }), undefined);
+});
+
 test('a drag and a keyboard move open the same slot across rows, including a short last row', () => {
   const down = pinKeyTarget(2, 'ArrowDown', 3, 5);
   assert.equal(down, 4);

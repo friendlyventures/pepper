@@ -1,4 +1,4 @@
-import type { NotificationMode, mediaLabel } from '../../mobile/model';
+import type { ChatsProps, GroupInvite, NotificationMode, Person, mediaLabel } from '../../mobile/model';
 import type { AddressBook, ReactionAlert } from '../../mobile/pushInbox';
 
 function text(value: string, max: number) {
@@ -31,6 +31,37 @@ export function notificationContent(book: AddressBook, peer: string, label: type
       : text(source.body, 240) || text(label(source.image, source.attachment), 240) || 'New message',
     sender: author ?? person,
   };
+}
+
+export function requestNotice(chat: Pick<ChatsProps,
+  'connection' | 'checkingConnection' | 'catchingUp' | 'groups' | 'requests'>) {
+  if (chat.connection === 'offline' || chat.connection === 'revoked') return 'Reconnect to check requests and invitations.';
+  if (chat.connection === 'connecting' || chat.checkingConnection || chat.catchingUp) return 'Checking requests…';
+  if (!chat.requests?.incoming.length && !chat.groups?.invitations.length) return 'No pending requests or invitations.';
+}
+
+export type RequestBaseline = { preference: NotificationMode; ids: Set<string> };
+
+// The pending lists can change without an unread message or a cursor change.
+// Ignore profile edits and reordering, and silently baseline the first full
+// sync and any change to the notification setting.
+export function reconcileRequests(before: RequestBaseline | undefined, preference: NotificationMode,
+  incoming: Person[], invitations: GroupInvite[]) {
+  const ids = new Set([...incoming.map(p => p.id), ...invitations.map(g => g.id)]);
+  if (before?.preference === preference && ids.size === before.ids.size && [...ids].every(id => before.ids.has(id))) return;
+  const next = { preference, ids };
+  const arrivals: { id: string; title?: string; body?: string }[] = [];
+  if (before?.preference === preference && preference !== 'off') {
+    function add(id: string, name: string, body: string) {
+      if (before?.ids.has(id)) return;
+      arrivals.push(preference === 'preview'
+        ? { id, title: text(name, 128) || 'Pepper', body: text(body, 240) }
+        : { id });
+    }
+    for (const person of incoming) add(person.id, person.name, 'Sent you a contact request');
+    for (const group of invitations) add(group.id, group.inviter.name, 'Invited you to ' + group.name);
+  }
+  return { next, arrivals: arrivals.slice(-16) };
 }
 
 type Latest = Pick<AddressBook['messages'][number], 'sender' | 'id' | 'createdAt'>;

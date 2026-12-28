@@ -1,3 +1,4 @@
+import { requestNotice } from '../../shared/incoming';
 import { contactInput, contactShareHint } from '../../shared/invitations';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { profileAudience } from '../../../mobile/profileBio';
@@ -210,10 +211,12 @@ export function Profile({ ref }: { ref?: Ref<ProfileHandle> }) {
   </div></div>;
 }
 
-export function Contacts({ invitation, close, select }: {
-  invitation: Invitation | null; close: () => void; select: (id: string) => void;
+export function Contacts({ requestsOnly, invitation, close, select }: {
+  requestsOnly?: boolean; invitation: Invitation | null; close: () => void; select: (id: string) => void;
 }) {
-  const { account, requests, contacts, groups } = useChat();
+  const chat = useChat();
+  const { account, requests, contacts, groups } = chat;
+  const notice = requestsOnly && requestNotice(chat);
   const [filter, setFilter] = useState('');
   const recipients = newChatContacts(contacts, filter);
   const [input, setInput] = useState('');
@@ -226,8 +229,10 @@ export function Contacts({ invitation, close, select }: {
   </div>;
   if (!requests) return null;
   return <div className="win-center win-settings win-account-pane"><div className="win-form win-contacts">
-    <h1>{review ? 'Add contact' : 'New chat'}</h1>
-    {review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+    <h1>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</h1>
+    {requestsOnly ? (notice ? <p role="status">{notice}</p> : groups && <fieldset disabled={working}>
+      <Invitations actions={groups} select={select} />
+    </fieldset>) : review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
       working={working} perform={perform} select={select} close={() => {
         if (invitation) close();
         else { setReview(null); setInput(''); }
@@ -268,7 +273,7 @@ export function Contacts({ invitation, close, select }: {
       </form>
     </>}
     {feedback}
-    {!review && requests.incoming.length > 0 && <>
+    {!notice && !review && requests.incoming.length > 0 && <>
       <h2>Contact requests</h2>
       <p>Verify the account ID before approving a contact.</p>
       {requests.incoming.map(person => <div className="win-request" key={person.id}>
@@ -284,7 +289,7 @@ export function Contacts({ invitation, close, select }: {
         </div>
       </div>)}
     </>}
-    {!review && requests.outgoing.length > 0 && <>
+    {!requestsOnly && !review && requests.outgoing.length > 0 && <>
       <h2>Awaiting approval</h2>
       {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
     </>}
