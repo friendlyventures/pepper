@@ -440,6 +440,8 @@ With the owner on `8783`, the node assigns each member a distinct port from `878
 
 To troubleshoot, temporarily set `PEPPER_LOG_PATHS=1` on the node and inspect `docker compose logs node`. Look for `role=device` on device responses and `role=federation` on outgoing direct messages. The path is a snapshot at write time. A connected relay can stay available while traffic flows directly. These diagnostics omit addresses, account IDs and message contents.
 
+When a device connection that reached a response closes, `role=device summary` shows the initial and last selected paths and milliseconds from acceptance to the first observed direct path (`first_direct_ms=-1` if unknown or never observed). The `direct`, `relay` and `unknown` counters cover QUIC bytes received (`rx`) and sent (`tx`) by the node across the whole connection, including protocol overhead. A nonzero `missed` means the path history is incomplete. Keep logs private since byte counts can reveal transfer sizes. This adds one event-driven observer per device connection while enabled and skips wake connections.
+
 ## Relay failover
 
 Stock nodes and native clients know Iroh’s US East and US West relays. Each account starts listening on East. After four seconds without a connection it tries the next relay, keeping the same endpoint key. It stays on a healthy fallback. Outbound connections try the configured addresses, so peers can use different listening relays. Setup codes and invitations still contain the same account or node ID. No extra service or credentials are required.

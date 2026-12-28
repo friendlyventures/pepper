@@ -959,6 +959,7 @@ async fn read_device_frame(recv: &mut iroh::endpoint::RecvStream) -> Result<Vec<
 
 pub async fn serve_iroh(db: Shared, connection: Connection) -> Result<()> {
     let watching = connection.alpn() == WAKE_PROTOCOL;
+    let mut first_reply = crate::federation::path_summary::start(&connection);
     // One request at a time per connection. Authenticate every stream, even
     // on a connection that predates revocation of the device.
     loop {
@@ -982,6 +983,9 @@ pub async fn serve_iroh(db: Shared, connection: Connection) -> Result<()> {
                     let bytes = read_device_frame(&mut recv).await?;
                     let _inflight = crate::runtime::admit()?;
                     let response = timeout(MEDIA_IDLE, reply(db.clone(), &bytes)).await??;
+                    if let Some(ready) = first_reply.take() {
+                        let _ = ready.send(());
+                    }
                     crate::federation::log_path(&connection);
                     // QUIC can buffer the entire reply before the first ACK.
                     // Bound the final drain by the actual response size as well.

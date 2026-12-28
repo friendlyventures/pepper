@@ -963,6 +963,7 @@ async fn device_streams_recheck_credentials_on_the_same_iroh_connection() -> Res
         let conn = phone
             .connect(url.address(node.id()), device::PROTOCOL)
             .await?;
+        let summary = tokio::spawn(federation::path_summary::observe(&conn));
         let sync = "/v1/sync?after=0";
         assert_eq!(request(&conn, json!({"path":sync})).await?["status"], 401);
         conn.paths_stream()
@@ -1117,6 +1118,11 @@ async fn device_streams_recheck_credentials_on_the_same_iroh_connection() -> Res
         assert_eq!(request(&conn, ticket("a".repeat(64))).await?["status"], 401);
         assert_eq!(request(&conn, save).await?["status"], 401);
         assert_eq!(request(&conn, authorized).await?["status"], 401);
+        // The passive observer must finish when the last handle drops.
+        drop(conn);
+        let summary = summary.await?.expect("missing final connection stats");
+        assert_eq!(summary.missed, 0);
+        assert!(summary.direct_rx > 0 && summary.direct_tx > 0);
         Ok::<(), anyhow::Error>(())
     })
     .await??;
