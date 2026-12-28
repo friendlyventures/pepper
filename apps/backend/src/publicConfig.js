@@ -13,8 +13,8 @@ export const downloads = {
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.0.17',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.0.17/Pepper-Setup-1.0.17-x64.exe',
+    version: '1.0.18',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.0.18/Pepper-Setup-1.0.18-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
