@@ -52,6 +52,26 @@ async function setup() {
   return { render, initial, stale, status };
 }
 
+test('a delegated admin can check but cannot configure or retain access after revocation', async () => {
+  const { render, initial, stale, status } = await setup();
+  initial.receive(stale, status, 'admin');
+  const admin = render().controls;
+  assert.equal(admin.canConfigure, false);
+  admin.configure(true, 9);
+  reply = Promise.withResolvers();
+  admin.check();
+  assert.deepEqual(requests.map(r => r.command.action), ['check']);
+  initial.receive(initial.revision.current, status, 'member');
+  assert.equal(render().controls, undefined);
+  reply.resolve(status);
+  await setImmediate();
+  assert.equal(render().controls, undefined);
+  admin.check();
+  assert.equal(requests.length, 1);
+  initial.receive(initial.revision.current, status, 'owner');
+  assert.equal(render().controls.canConfigure, true);
+});
+
 test('owner update controls ignore stale sync and reconcile an interrupted install on reconnect', async () => {
   const { render, initial, stale, status } = await setup();
   render('offline').controls.install();

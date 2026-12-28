@@ -43,6 +43,7 @@ export default function Settings() {
   const { bottom, vertical } = useScreen();
   const demo = connection === 'demo';
   const [advanced, setAdvanced] = useState(false);
+  const [adminExpanded, setAdminExpanded] = useState(false);
   const debug = useDebugMode();
 
   const mode = notificationMode(notifications);
@@ -54,7 +55,7 @@ export default function Settings() {
   const summary = notifications?.busy ? 'Updating…' : notificationLabels[mode];
   function recovery() {
     if (!nodeId) {
-      showAlert('Account recovery', 'Scan your node’s QR code on a new phone. Sign in with your passkey to restore your chats.');
+      showAlert('Account recovery', 'Scan your node’s QR code on a new device. Sign in with your passkey to restore your chats.');
       return;
     }
     showAlert('Sign in on another device',
@@ -141,7 +142,7 @@ export default function Settings() {
         </View>
         {demo ? <View style={s.demo}>
           <Text style={base.title}>Chat with Echo</Text>
-          <Text style={base.copy}>Echo repeats your messages on this phone. Exit the demo to clear the chat and return to pairing.</Text>
+          <Text style={base.copy}>Echo repeats your messages on this device. Exit the demo to clear the chat and return to pairing.</Text>
         </View> : <>
           {notifications && <View style={s.section}>
             <Pressable accessibilityRole="button" accessibilityLabel="Notifications"
@@ -165,6 +166,16 @@ export default function Settings() {
                 <SettingContent icon={icon('person.badge.key.fill')} title="Account recovery" color={color} />
                 {chevron}
               </Pressable>
+              {chat.webAdmin && <>
+                {divider}
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: adminExpanded }}
+                  onPress={() => setAdminExpanded(open => !open)} style={row}>
+                  <SettingContent icon={icon('server.rack')} title={chat.webAdmin.title}
+                    value={chat.webAdmin.value} color={color} />
+                  <View style={{ transform: [{ rotate: adminExpanded ? '90deg' : '0deg' }] }}>{chevron}</View>
+                </Pressable>
+                {adminExpanded && <Text style={s.footer}>{chat.webAdmin.detail}</Text>}
+              </>}
               {nodeUpdates ? <>
                 {divider}
                 <Pressable accessibilityRole="button" testID="node-updates" onPress={nodeUpdates.show} style={row}>

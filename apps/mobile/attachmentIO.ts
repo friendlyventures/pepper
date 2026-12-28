@@ -2,7 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { type NativeModule, requireNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
-import { MAX_ATTACHMENT_BYTES, safeFileName } from './attachments';
+import { MAX_ATTACHMENT_BYTES, safeFileName, selectedFile } from './attachments';
 import { saveFile } from './largeFiles';
 import type { AttachmentInfo, ChatAttachment } from './model';
 
@@ -45,7 +45,7 @@ export async function pickFile(): Promise<ChatAttachment | null> {
   });
   if (!picked) return null;
   if (!picked.size || picked.size > MAX_ATTACHMENT_BYTES) throw new Error('Choose a file up to 4 MiB.');
-  return { ...picked, kind: 'file', name: safeFileName(picked.name) };
+  return selectedFile(picked);
 }
 
 export async function saveAttachment(info: AttachmentInfo, jpeg: string): Promise<void> {

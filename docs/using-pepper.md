@@ -45,9 +45,15 @@ Press and hold a message or right-click it on desktop to open its menu.
 
 ### Saved Messages
 
-Open **Saved Messages** from Settings on your phone or the Chats menu on desktop. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
+Open **Saved Messages** from Settings on your phone or tablet, or from the Chats menu on desktop. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
 
-From another app’s share sheet, choose **Pepper → Saved Messages**. On Mac, Pepper takes you straight there. Confirm with **Save** and open Pepper to sync if it was closed.
+To save something from another app, share text, a link, one file or up to six photos or videos at a time.
+
+- **iPhone, iPad and Android.** Tap **Share → Pepper**, choose **Saved Messages**, then tap **Send**.
+- **Mac.** Choose **Share → Pepper → Save** to save directly to **Saved Messages**. For a single photo or video, select **Save as file** before saving if you want the original.
+- **Windows.** Pepper doesn’t appear in the Windows share menu. Open **Saved Messages**, paste or drag the item into the chat, or use **+ → Choose File…**. Press **Send**.
+
+If Pepper was closed when you shared, open it to sync.
 
 ## Photos, video and files
 
@@ -63,7 +69,7 @@ Open a photo to zoom or choose **…** to save the image as sent. iPhone saves t
 
 **GIFs.** Choose **+ → GIF** or type `@gif` followed by a space, then enter a search. Hold a result to preview it. **Tapping or clicking a result sends it immediately**, including any reply you started. Pepper’s search service and the GIF provider can see search terms. Recipients play the copy stored on their node. To review a GIF before sending, paste the original file.
 
-**Files.** Use **+ → File** for an original up to **4 GiB**. Originals retain metadata, including location information. Select a supported PDF or text file to preview it. EPUBs can show cover art. Use the download arrow to save a copy. Only open files you trust.
+**Files.** Use **+ → File** for a nonempty file up to **4 GiB**. Originals retain metadata, including location information. Select a supported PDF or text file to preview it. EPUBs can show cover art. If Pepper can’t preview a format, the file card still shows the name and size. Use the download arrow to save a copy. Only open files you trust.
 
 **Voice messages.** Use **+** to record up to two minutes. Stop to listen, add a caption or discard the recording.
 
@@ -80,6 +86,8 @@ When a pin scrolls into view, Apple Maps on iPhone, Mac and Windows or Google Ma
 ## Find a chat or attachment
 
 - Press and hold a chat and choose **Pin**, or right-click and choose **Pin chat** on desktop. Drag to reorder. Use the same menu to unpin. **Settings → Chats → Show pins as chat rows** switches to compact rows. Your pins, order and layout sync across devices.
+- In the desktop chat list, use **↓** and **↑** or **J** and **K** to browse without marking messages as read. Press **Enter** to open the highlighted chat.
+- To switch chats immediately, use **⌥⌘↑** or **⌥⌘↓** on Mac, or **Alt+↑** or **Alt+↓** on Windows.
 - Press **⌘K** on Mac or **Ctrl+K** on Windows. Type a name or initials, use the arrows and press **Enter**. Pressing **Enter** immediately switches back to the last chat. Search works offline.
 - Select a chat title to browse media, files and links synced to this device. Opening **Shared links** uses stored previews without visiting the sites. On desktop, right-click the conversation and choose **Show Times** to see timestamps until you scroll.
 

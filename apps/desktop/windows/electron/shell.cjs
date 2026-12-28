@@ -182,6 +182,13 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
     if (typeof value === 'boolean' && process.platform === 'win32') win.setTitleBarOverlay(caption(value));
   });
   handle('shell:paste-clip', () => pastedClip(clipboard));
+  handle('shell:regular-file', async source => {
+    if (typeof source !== 'string' || !path.isAbsolute(source) || source.includes('\0')) return false;
+    // Reject network/device paths and alternate data streams before touching disk.
+    if (process.platform === 'win32' && !/^[a-z]:\\[^:]+$/i.test(source)) return false;
+    const info = await fs.lstat(source).catch(() => null);
+    return !!info?.isFile();
+  });
   if (process.platform === 'win32' && app) {
     const addon = () => require(app.isPackaged
       ? path.join(process.resourcesPath, 'bin', 'pepper-outgoing.node')
@@ -288,6 +295,7 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
     actionMenu(value, value.pinned ? 'Unpin chat' : 'Pin chat', value.pinned ? 'pin-off' : 'pin'));
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
+  handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
   handle('shell:news-menu', value => actionMenu(value, 'Unsubscribe'));
   // Only return a fixed choice. Copy and Save As validate the photo separately.
   handle('shell:photo-menu', value => {
@@ -297,6 +305,8 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
         x < 0 || x > width || y < 0 || y > height) throw new Error('Unexpected menu arguments');
     return new Promise(resolve => {
       Menu.buildFromTemplate([
+        ...(value.reply === true ? [{ label: 'Reply', accelerator: 'Ctrl+R', click: () => resolve('reply') }] : []),
+        ...(value.showInChat === true ? [{ label: 'Show in Chat', click: () => resolve('showInChat') }] : []),
         { label: 'Copy', icon: menuIcon(nativeImage, 'copy'), click: () => resolve('copy') },
         { label: 'Save As…', icon: menuIcon(nativeImage, 'download'), accelerator: 'Ctrl+S', click: () => resolve('save') },
       ]).popup({ window: win, x, y, callback: () => resolve(null) });

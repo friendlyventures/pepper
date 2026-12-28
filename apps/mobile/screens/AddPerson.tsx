@@ -16,7 +16,7 @@ import { themedStyles } from './theme';
 
 function failure(error: unknown) {
   if (error instanceof NodeError) {
-    if (error.status === 401) return 'Pair this phone with your node again.';
+    if (error.status === 401) return 'Pair this device with your node again.';
     if (error.status === 403) return 'Only the node owner can invite someone.';
     if (error.status === 409) return 'This invitation is no longer active.';
     if (error.status === 429) return 'This server has reached its limit for new accounts.';

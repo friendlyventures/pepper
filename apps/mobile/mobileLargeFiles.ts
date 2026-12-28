@@ -1,6 +1,6 @@
 import { requireNativeModule } from 'expo';
 import { pickFile } from './attachmentIO';
-import { safeFileName } from './attachments';
+import { safeFileName, selectedFile } from './attachments';
 import { discardFile, registerLargeFiles } from './largeFiles';
 import type { ChatAttachment } from './model';
 
@@ -47,5 +47,5 @@ export async function pickOriginal(allowed: boolean): Promise<ChatAttachment | n
     throw new Error('Choose a readable file up to 4 GB and check your available storage.');
   });
   if (!result) return null;
-  return { ...result, kind: 'file', name: safeFileName(result.name) };
+  return selectedFile(result);
 }

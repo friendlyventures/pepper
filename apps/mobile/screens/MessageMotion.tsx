@@ -1,5 +1,6 @@
 import { createRef, useCallback, useLayoutEffect, useState, type Ref, type RefObject } from 'react';
-import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image } from 'expo-image';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { usePanGesture } from 'react-native-gesture-handler';
 import Animated, { Easing, type FrameInfo, makeMutable, useAnimatedStyle, useDerivedValue, useFrameCallback, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -11,6 +12,7 @@ import { AttachmentLabel } from './AttachmentRow';
 import { stackSize } from './PhotoStack';
 import type { MediaInfo, Message } from '../model';
 import { photoJoinRadius, photoSize } from '../MessagePhoto';
+import { photoFlight, photoFlightDuration } from '../photoGeometry';
 import { messageMatch, messageRuns, useMessageContent } from '../links/MessageText';
 import { glassDuration, glassFrame } from './glassFlight';
 
@@ -26,7 +28,7 @@ export function mediaCorners(outgoing: boolean, header: boolean, footer: boolean
   };
 }
 const thumbnail = 14;
-const duration = 335;
+const duration = photoFlightDuration;
 const travel = Easing.bezierFn(0.24, 0, 0.22, 1);
 const emojiSize = 92;
 export const emojiFrame = 108;
@@ -188,6 +190,20 @@ export function useSendMotion(rows: readonly Message[], accountId: string) {
   return { insertions: state.items, latestSend: state.items.findLast(i => i.flight), launch, finish, cancel };
 }
 
+// Android delivers an Image drawable asynchronously even on a memory hit.
+// Keep one warm thumbnail at the handoff until the first moving frame.
+export function PhotoHandoff({ uri, sending }: { uri: string; sending?: Insertion }) {
+  const { s } = useMessageStyles();
+  const progress = sending?.layout.progress;
+  const frame = sending?.flight?.photo;
+  const size = frame?.size ?? 124;
+  const visibility = useAnimatedStyle(() => ({ opacity: progress?.value ? 0 : 1 }));
+  return <Animated.View pointerEvents="none" style={[s.flight, visibility,
+    { left: frame?.x ?? 0, top: frame?.y ?? -size, width: size, height: size, borderRadius: thumbnail }]}>
+    <Image accessible={false} source={uri} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} cachePolicy="memory" />
+  </Animated.View>;
+}
+
 export function FlyingMessage({ item, stage, newer, dock, finish }: {
   item: Insertion;
   newer: SendLayout[];
@@ -302,6 +318,16 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   });
   const glass = useDerivedValue(() => from.glass && !emoji ? glassFrame(elapsed.value, from, end.value, from.glass) : null);
   const bar = flight.quote?.frame;
+  // Let a single photo lift out of the field before it finishes opening.
+  // Its top and trailing edge lead. Keep the caption on the moving seam
+  // without changing the transcript clock or rewrapping the text.
+  const singlePhoto = !!photo && !photo.album && !bar && !message.image?.kind;
+  const photoFrame = (p: number, width: number, height: number) => {
+    'worklet';
+    if (singlePhoto) return photoFlight(p, width - thumbSize, height - thumbSize);
+    const arc = Math.sin(Math.PI * p) * 3;
+    return { grow: p, inset: 0, arc, lift: arc };
+  };
   const moving = useAnimatedStyle(() => {
     const p = progress.value;
     const dest = end.value;
@@ -321,13 +347,14 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
       ] };
     }
     const height = dest.height - dest.photoHeight;
+    const frame = singlePhoto ? photoFrame(p, dest.width, dest.photoHeight) : null;
     return {
       width: dest.width, height: glass.value?.textHeight ?? height - Math.max(0, height - from.height + 4) * (1 - p),
       transform: glass.value ? [
         { translateX: glass.value.textX }, { translateY: glass.value.textY - offset.value }, { scale: glass.value.scale },
       ] : [
-        { translateX: from.x + (dest.x - from.x) * p },
-        { translateY: from.y + (dest.y + dest.photoHeight - from.y) * p - Math.sin(Math.PI * p) * 3 - offset.value },
+        { translateX: from.x + (dest.x - from.x) * p + (frame?.inset ?? 0) },
+        { translateY: from.y + (dest.y + dest.photoHeight - from.y) * p - (frame?.lift ?? Math.sin(Math.PI * p) * 3) - offset.value },
       ],
     };
   });
@@ -341,18 +368,19 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   const image = useAnimatedStyle(() => {
     const p = progress.value;
     const dest = end.value;
+    const { grow, inset, arc } = photoFrame(p, dest.width, dest.photoHeight);
     // Match both the outer clip and the inner joins at handoff.
     const top = thumbnail + (topRadius - thumbnail) * p;
     return {
-      width: thumbSize + (dest.width - thumbSize) * p,
-      height: thumbSize + (dest.photoHeight - thumbSize) * p,
+      width: thumbSize + (dest.width - thumbSize) * grow,
+      height: thumbSize + (dest.photoHeight - thumbSize) * grow,
       borderTopLeftRadius: top,
       borderTopRightRadius: top,
       borderBottomLeftRadius: thumbnail + (bottomLeftRadius - thumbnail) * p,
       borderBottomRightRadius: thumbnail + (bottomRightRadius - thumbnail) * p,
       transform: [
-        { translateX: thumbX + (dest.x - thumbX) * p },
-        { translateY: thumbY + (dest.y - thumbY) * p - Math.sin(Math.PI * p) * 3 - offset.value },
+        { translateX: thumbX + (dest.x - thumbX) * p + inset },
+        { translateY: thumbY + (dest.y - thumbY) * p - arc - offset.value },
       ],
     };
   });
@@ -410,17 +438,18 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
     }
     if (thumbSize) {
       // Extend the caption fill behind the photo's rounded join at handoff.
+      const { grow, inset, lift } = photoFrame(p, dest.width, dest.photoHeight);
       const start = thumbY + thumbSize;
       const overlap = bottomLeftRadius * p;
       return {
-        width: thumbSize + (dest.width - thumbSize) * p,
+        width: thumbSize + (dest.width - thumbSize) * grow,
         height: from.height + (fullHeight - dest.photoHeight - from.height) * p + overlap,
         borderTopLeftRadius: 0,
         borderTopRightRadius: 0,
         opacity: Math.min(1, p * 2),
         transform: [
-          { translateX: thumbX + (dest.x - thumbX) * p },
-          { translateY: start + (dest.y + dest.photoHeight - start) * p - overlap - Math.sin(Math.PI * p) * 3 - offset.value },
+          { translateX: thumbX + (dest.x - thumbX) * p + inset },
+          { translateY: start + (dest.y + dest.photoHeight - start) * p - overlap - lift - offset.value },
         ],
       };
     }
@@ -455,7 +484,9 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
         {stamp}
       </Animated.View>}
       {photo && <Animated.View pointerEvents="none" style={[s.flight, image]}>
-        <Image source={{ uri: photo.uri }} accessible={false} resizeMode="cover" style={StyleSheet.absoluteFill} />
+        {/* Use the composer's memory cache and keep the thumbnail visible from frame one. */}
+        <Image source={photo.uri} accessible={false} contentFit="cover" cachePolicy="memory"
+          transition={0} style={StyleSheet.absoluteFill} />
         {barePhoto && stamp}
       </Animated.View>}
       {!!message.body && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"

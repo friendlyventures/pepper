@@ -3,7 +3,7 @@ import { alreadyPairedHint, classifyInvitationLink } from './invitationLink';
 export type Invitation = { type: 'contact' | 'desktop'; value: string };
 export type LinkState = { invitation: Invitation | null; notice: string; node: string; serial: number };
 export const noInvitation: LinkState = { invitation: null, notice: '', node: '', serial: 0 };
-export const signInFirst = 'Sign in on this phone first, then scan the code on your computer again.';
+export const signInFirst = 'Sign in on this device first, then scan the code on your computer again.';
 export const recoveryHint = 'This link is for account recovery. You’re already signed in.';
 
 // Process initial URLs and warm opens against the same state. A link can

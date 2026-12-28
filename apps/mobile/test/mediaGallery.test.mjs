@@ -1,6 +1,62 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canPreloadPhoto, galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
+import { registerHooks } from 'node:module';
+import { canPreloadPhoto, canShowInChat, galleryItems, galleryKey, galleryWindow, hasChatMessage, isReplyablePhoto } from '../mediaGallery.ts';
+import { mediaReturn } from '../mediaReturn.ts';
+
+const hooks = registerHooks({ resolve: (name, context, next) => next(name === './mediaGallery' ? './mediaGallery.ts' : name, context) });
+const { albumGallery, albumIds, photoReplyLabel } = await import('../albums.ts');
+hooks.deregister();
+
+test('Show in Chat requires a confirmed message still present in the same chat when the menu closes', () => {
+  const video = { id: '1', sender: 'alex', recipient: 'me', status: 'received', image: { kind: 'video' } };
+  const chat = { account: { id: 'me' }, messages: [video] };
+  assert.equal(hasChatMessage(chat, 'alex', video), true);
+  assert.equal(hasChatMessage(chat, 'group:one', video), false);
+  assert.equal(canShowInChat({ ...video, image: undefined, body: 'https://example.org' }), true);
+  for (const change of [{ status: 'queued' }, { status: 'failed' }, { notificationPreview: true }]) {
+    assert.equal(canShowInChat({ ...video, ...change }), false);
+  }
+  chat.messages = [{ ...video, recipient: 'group:one' }];
+  assert.equal(hasChatMessage(chat, 'alex', video), false);
+});
+
+test('Show in Chat reuses the exact chat and unwinds profiles without popping the source group', () => {
+  const stack = (...routes) => ({ index: routes.length - 1, routes });
+  const list = { name: 'index' };
+  const chat = { name: 'conversation', params: { peer: 'alex' } };
+  const profile = { name: 'chat-info' };
+  const gallery = { name: 'shared-media' };
+  const wrapped = stack({ name: 'root', state: stack(list, chat, profile, gallery) });
+  assert.deepEqual(mediaReturn(wrapped, 'alex'), { dismiss: 2, mounted: true });
+  assert.deepEqual(mediaReturn(stack(list, chat), 'alex'), { dismiss: 0, mounted: true });
+  assert.deepEqual(mediaReturn(stack(list, profile, gallery), 'alex'), { dismiss: 2, mounted: false });
+  const group = { name: 'conversation', params: { peer: 'group:family' } };
+  assert.deepEqual(mediaReturn(stack(list, group, profile, profile, gallery), 'alex'), { dismiss: 3, mounted: false });
+});
+
+test('a photo reply keeps its album slot across acknowledgements, missing siblings and deletion', () => {
+  const image = { width: 96, height: 80 };
+  const photos = albumIds([image, image, image], () => '40646e25-112a-42dc-b862-6d08c259701c')
+    .map(id => ({ id, sender: 'me', recipient: 'group:friends', image, status: 'queued' }));
+  const key = galleryKey(photos[1]);
+  const sent = photos.map((photo, n) => ({ ...photo, id: 'node-' + n, submissionId: photo.id, status: 'sent' }));
+  const selected = galleryWindow(albumGallery([sent[2], sent[1]]), key).current;
+  assert.equal(selected.id, 'node-1');
+  assert.equal(photoReplyLabel(selected), 'Photo 2 of 3');
+  assert.equal(isReplyablePhoto(selected), true);
+  assert.equal(isReplyablePhoto(galleryWindow([sent[2]], key).current), false);
+  assert.equal(photoReplyLabel({ ...selected, submissionId: undefined }), 'Photo');
+});
+
+test('the viewer excludes drafts, failures, push previews, GIFs and videos from still photo replies', () => {
+  const photo = { image: { width: 20, height: 20 }, status: 'received' };
+  assert.equal(isReplyablePhoto(photo), true);
+  for (const override of [{ status: 'failed' }, { status: 'queued' }, { notificationPreview: true },
+    { image: undefined }, { image: { kind: 'gif' } }, { image: { kind: 'video' } }]) {
+    assert.equal(isReplyablePhoto({ ...photo, ...override }), false);
+  }
+});
 
 test('the gallery stays within one chat, preserving both directions and transcript order', () => {
   const first = { id: '1', sender: 'me', recipient: 'a', image: { width: 20, height: 30 }, createdAt: 1 };

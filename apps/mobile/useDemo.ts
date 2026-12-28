@@ -17,7 +17,7 @@ const echo = { id: 'echo', name: 'Echo' };
 export function useDemo(exit: () => void): ChatsProps {
   const [messages, setMessages] = useState<Message[]>(() => [{
     id: 'welcome', sender: echo.id, recipient: account.id, createdAt: Date.now(), status: 'received',
-    body: 'Hi, I’m Echo. I’ll repeat what you send. This chat clears when you leave. Your phone visits links you send to create previews.',
+    body: 'Hi, I’m Echo. I’ll repeat what you send. This chat clears when you leave. Your device opens links you send to create previews.',
   }]);
   const actions = useDemoEcho(account.id, [echo], setMessages);
   return {
@@ -33,7 +33,9 @@ export function useDemoEcho(
   onEcho?: (peer: string) => void,
 ) {
   const sequence = useRef(0);
-  const [media, setMedia] = useState(() => new Map<string, string>());
+  // Messages drive rendering. Keep the byte store and loaders stable so
+  // attaching a new picture doesn't blank every earlier photo in Echo.
+  const media = useRef(new Map<string, string>());
   const pendingEchoes = useRef(new Set<string>());
   const [typing, setTyping] = useState<string[]>([]);
   const [pinned, setPins] = useState<string[]>([]);
@@ -53,15 +55,15 @@ export function useDemoEcho(
   const lastPending = useRef(new Map<string, string>());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const loadImage = useCallback(async (message: Message) => {
-    const jpeg = media.get(message.id);
+    const jpeg = media.current.get(message.id);
     if (!jpeg || !message.image) throw new Error('Attachment unavailable.');
     return mediaUri(message.image, jpeg);
-  }, [media]);
+  }, []);
   const loadAttachment = useCallback(async (message: Message) => {
-    const bytes = media.get(message.id);
+    const bytes = media.current.get(message.id);
     if (!bytes || !message.attachment) throw new Error('Attachment unavailable.');
     return bytes;
-  }, [media]);
+  }, []);
 
   useEffect(() => {
     const pending = timers.current;
@@ -98,7 +100,7 @@ export function useDemoEcho(
     if (file) {
       if (file.kind === 'file' || file.kind === 'voice') message.attachment = attachmentInfo(file);
       else message.image = mediaInfo(file);
-      setMedia(previous => new Map(previous).set(id, file.jpeg));
+      media.current.set(id, file.jpeg);
     }
     setMessages(previous => [...previous, message]);
     // Simulate the destination storing the message, then Echo reading it
@@ -129,7 +131,7 @@ export function useDemoEcho(
         id: 'echo-' + id, sender: peer, recipient: local, body, image: message.image, status: 'received', createdAt: Date.now(),
         attachment: message.attachment, submissionId,
       };
-      if (file) setMedia(previous => new Map(previous).set(reply.id, file.jpeg));
+      if (file) media.current.set(reply.id, file.jpeg);
       setMessages(previous => {
         const source = previous.find(item => item.id === id);
         return [...previous, { ...reply, body: source?.body ?? body, mentions: source?.mentions, linkPreview: source?.linkPreview,
@@ -162,11 +164,7 @@ export function useDemoEcho(
     async deleteMessage(message: Message, _scope: DeleteScope) {
       const matches = (ref: MessageRef) => ref.sender === message.sender && ref.id === message.id;
       pendingEchoes.current.delete(message.id);
-      if (message.image || message.attachment) setMedia(previous => {
-        const next = new Map(previous);
-        next.delete(message.id);
-        return next;
-      });
+      if (message.image || message.attachment) media.current.delete(message.id);
       setMessages(previous => previous.filter(item => !matches(item)).map(item =>
         item.replyTo && matches(item.replyTo) ? { ...item, replyTo: undefined } : item));
     },

@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { Easing, FadeInDown, FadeOutDown, LinearTransition, useAnimatedStyle, useReducedMotion, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeInDown, FadeOutDown, LayoutAnimationConfig, LinearTransition, useAnimatedStyle, useReducedMotion, withTiming } from 'react-native-reanimated';
 import { FullWindowOverlay } from 'react-native-screens';
 
 import type { PickSlot, PreparedPick } from '../pickerSelection';
@@ -44,7 +44,7 @@ export function PhotoStrip({ slots, photos, remove, flightIndex, thumbnail, setP
   const reduced = useReducedMotion();
   const expanded = slots.length > 0;
   const growth = useAnimatedStyle(() => ({
-    height: withTiming(expanded ? size + 6 : 0, { duration: expanded ? 255 : 200, easing: curve }),
+    height: reduced ? (expanded ? size + 6 : 0) : withTiming(expanded ? size + 6 : 0, { duration: expanded ? 255 : 200, easing: curve }),
   }));
   function open(id: string) {
     // The system may move the keyboard while presenting the modal. Measure
@@ -60,56 +60,60 @@ export function PhotoStrip({ slots, photos, remove, flightIndex, thumbnail, setP
   }
 
   return (
-    <Animated.View ref={container} style={[s.crop, growth]} pointerEvents={expanded ? 'auto' : 'none'}
-      onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-      <ScrollView {...noScrollIndicators} ref={strip} horizontal style={[s.strip, { height: size + 6 }]}
-        contentContainerStyle={s.content} keyboardShouldPersistTaps="always" nestedScrollEnabled
-        onContentSizeChange={() => strip.current?.scrollToEnd({ animated: !reduced })}>
-        {slots.map((slot, index) => {
-          const { id, uri, image } = slot;
-          const status = slot.image && qualityStatus(slot);
-          const motion = slot.image && slot.includeMotion;
-          const label = image?.kind === 'gif' ? 'GIF' : image?.kind ?? 'photo';
-          return (
-            <Animated.View key={id} entering={enter} exiting={leave} layout={move}>
-              <View collapsable={false} ref={view => {
-                if (view) tiles.current.set(id, view);
-                else tiles.current.delete(id);
-                if (index === flightIndex) thumbnail.current = view;
-              }} style={{ width: size, height: size }}>
-                <Pressable accessibilityRole="button" disabled={!image || exporting}
-                  accessibilityLabel={image ? `Preview ${label} ${index + 1}` : `Preparing attachment ${index + 1}`}
-                  accessibilityValue={status && { text: status.description + (motion ? ', including motion and sound' : '') }}
-                  accessibilityState={{ busy: exporting || !image }}
-                  testID={`preview-draft-${index}`} onPress={() => open(id)}
-                  style={[s.thumb, !uri && { backgroundColor: color.panel }]}>
-                  {uri && (image?.kind === 'gif' && !preview ? <DraftGif data={image.jpeg} poster={uri} />
-                    : <Image style={StyleSheet.absoluteFill} source={uri} contentFit="cover" cachePolicy="memory"
-                        transition={reduced ? 0 : 100} />)}
-                  {motion && <MotionBadge />}
-                  <View style={[s.order, motion ? s.lowerOrder : s.upperOrder, { backgroundColor: image ? color.primary : color.muted }]}>
-                    <Text style={[s.number, { color: color.onPrimary }]}>{index + 1}</Text>
-                  </View>
-                  {(image?.kind === 'video' || status?.unavailable) && <View style={s.video}>
-                    {image?.kind === 'video' && <SymbolView name="play.fill" size={12} tintColor={mediaControl.ink} />}
-                    {status?.unavailable && <Text numberOfLines={1} style={s.badge}>Choose</Text>}
-                  </View>}
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label} ${index + 1}`}
-                  style={s.hit} onPress={() => remove(id)}>
-                  <View style={s.remove}><SymbolView name="xmark" tintColor={mediaControl.ink} size={12} weight="bold" /></View>
-                </Pressable>
-              </View>
-            </Animated.View>
-          );
-        })}
-      </ScrollView>
-      {preview && <DraftPreview preview={preview} photos={photos} {...qualityProps} restoreInput={() => setPreviewing(false)} finish={id => {
-        setPreview(undefined);
-        setPreviewing(false);
-        if (id) remove(id);
-      }} />}
-    </Animated.View>
+    // Sending resets the entire strip. The flight owns the thumbnail then,
+    // while removing an individual item still plays its normal exit.
+    <LayoutAnimationConfig skipExiting>
+      <Animated.View ref={container} style={[s.crop, growth]} pointerEvents={expanded ? 'auto' : 'none'}
+        onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+        <ScrollView {...noScrollIndicators} ref={strip} horizontal style={[s.strip, { height: size + 6 }]}
+          contentContainerStyle={s.content} keyboardShouldPersistTaps="always" nestedScrollEnabled
+          onContentSizeChange={() => strip.current?.scrollToEnd({ animated: !reduced })}>
+          {slots.map((slot, index) => {
+            const { id, uri, image } = slot;
+            const status = slot.image && qualityStatus(slot);
+            const motion = slot.image && slot.includeMotion;
+            const label = image?.kind === 'gif' ? 'GIF' : image?.kind ?? 'photo';
+            return (
+              <Animated.View key={id} entering={enter} exiting={leave} layout={move}>
+                <View collapsable={false} ref={view => {
+                  if (view) tiles.current.set(id, view);
+                  else tiles.current.delete(id);
+                  if (index === flightIndex) thumbnail.current = view;
+                }} style={{ width: size, height: size }}>
+                  <Pressable accessibilityRole="button" disabled={!image || exporting}
+                    accessibilityLabel={image ? `Preview ${label} ${index + 1}` : `Preparing attachment ${index + 1}`}
+                    accessibilityValue={status && { text: status.description + (motion ? ', including motion and sound' : '') }}
+                    accessibilityState={{ busy: exporting || !image }}
+                    testID={`preview-draft-${index}`} onPress={() => open(id)}
+                    style={[s.thumb, !uri && { backgroundColor: color.panel }]}>
+                    {uri && (image?.kind === 'gif' && !preview ? <DraftGif data={image.jpeg} poster={uri} />
+                      : <Image style={StyleSheet.absoluteFill} source={uri} contentFit="cover" cachePolicy="memory"
+                          transition={reduced ? 0 : 100} />)}
+                    {motion && <MotionBadge />}
+                    <View style={[s.order, motion ? s.lowerOrder : s.upperOrder, { backgroundColor: image ? color.primary : color.muted }]}>
+                      <Text style={[s.number, { color: color.onPrimary }]}>{index + 1}</Text>
+                    </View>
+                    {(image?.kind === 'video' || status?.unavailable) && <View style={s.video}>
+                      {image?.kind === 'video' && <SymbolView name="play.fill" size={12} tintColor={mediaControl.ink} />}
+                      {status?.unavailable && <Text numberOfLines={1} style={s.badge}>Choose</Text>}
+                    </View>}
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label} ${index + 1}`}
+                    style={s.hit} onPress={() => remove(id)}>
+                    <View style={s.remove}><SymbolView name="xmark" tintColor={mediaControl.ink} size={12} weight="bold" /></View>
+                  </Pressable>
+                </View>
+              </Animated.View>
+            );
+          })}
+        </ScrollView>
+        {preview && <DraftPreview preview={preview} photos={photos} {...qualityProps} restoreInput={() => setPreviewing(false)} finish={id => {
+          setPreview(undefined);
+          setPreviewing(false);
+          if (id) remove(id);
+        }} />}
+      </Animated.View>
+    </LayoutAnimationConfig>
   );
 }
 

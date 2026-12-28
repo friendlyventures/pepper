@@ -27,7 +27,7 @@ export function contactFailure(error: unknown, protectedLink = false) {
   if (error instanceof NodeError) {
     if (protectedLink && [400, 404, 422].includes(error.status)) return 'Update your node to use invitations with a code.';
     if (error.status === 404) return 'Update your node to use contact invitations.';
-    if (error.status === 401) return 'Pair this phone with your node again.';
+    if (error.status === 401) return 'Pair this device with your node again.';
     if (error.status === 429) return 'Too many pending requests or invitations. Try again later.';
     if ([400, 403, 409].includes(error.status)) return 'Check your requests in Chats or ask for a new contact link.';
   }

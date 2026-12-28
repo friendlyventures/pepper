@@ -194,6 +194,7 @@ function InvitationButton({ label, onPress, disabled, primary, danger }: {
 export function Settings({ visible, onProfile, onSaved, onInvitations }: SettingsProps) {
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
+    webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
   const cancel = useRef<HTMLButtonElement>(null);
@@ -270,6 +271,13 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
         <h2>{accountTitle}</h2>
         <div className="win-card">
           {relayNote && <p>{relayNote}</p>}
+          {webAdmin && <>
+            <button className="win-setting-row" aria-expanded={adminExpanded} onClick={toggleAdmin}>
+              <Server />{webAdmin.title}<span>{webAdmin.value}</span>
+              <ChevronRight style={{ transform: adminExpanded ? 'rotate(90deg)' : undefined }} />
+            </button>
+            {adminExpanded && <p>{webAdmin.detail}</p>}
+          </>}
           {nodeUpdates ? <button className="win-setting-row" data-testid="node-updates" onClick={nodeUpdates.show}>
             <ArrowDownCircle />
             <span className="win-setting-detail">Node updates<small>{nodeUpdates.summary}</small></span>

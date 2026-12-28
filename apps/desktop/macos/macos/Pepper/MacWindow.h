@@ -27,8 +27,13 @@
 - (NSView *_Nonnull)makeMessageAnchor NS_SWIFT_UI_ACTOR;
 - (NSView *_Nonnull)makeGifHint NS_SWIFT_UI_ACTOR;
 - (void)showPhoto:(NSString *_Nonnull)gallery key:(NSString *_Nonnull)key NS_SWIFT_UI_ACTOR;
+- (void)showQuotedPhoto:(NSString *_Nonnull)gallery key:(NSString *_Nonnull)key NS_SWIFT_UI_ACTOR;
 - (void)dismissPhoto:(NSString *_Nonnull)gallery NS_SWIFT_UI_ACTOR;
 - (void)galleryWindow:(NSString *_Nonnull)viewer keys:(NSArray<NSString *> *_Nonnull)keys NS_SWIFT_UI_ACTOR;
+- (void)galleryWindowWithReply:(NSString *_Nonnull)viewer keys:(NSArray<NSString *> *_Nonnull)keys canReply:(BOOL)canReply
+    NS_SWIFT_NAME(galleryWindowWithReply(_:keys:canReply:)) NS_SWIFT_UI_ACTOR;
+- (void)galleryWindowWithActions:(NSString *_Nonnull)viewer keys:(NSArray<NSString *> *_Nonnull)keys canReply:(BOOL)canReply canShow:(BOOL)canShow
+    NS_SWIFT_NAME(galleryWindowWithActions(_:keys:canReply:canShow:)) NS_SWIFT_UI_ACTOR;
 - (void)galleryProgress:(NSString *_Nonnull)viewer key:(NSString *_Nonnull)key
                   label:(NSString *_Nonnull)label fraction:(double)fraction NS_SWIFT_UI_ACTOR;
 - (void)galleryImage:(NSString *_Nonnull)viewer key:(NSString *_Nonnull)key uri:(NSString *_Nonnull)uri

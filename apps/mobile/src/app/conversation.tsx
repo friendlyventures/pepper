@@ -23,7 +23,7 @@ import { shareSelection } from '../../shareSelection';
 import { ForwardSheet } from '../../screens/ForwardSheet';
 import { sendHaptic, useDeferredSendHaptic } from '../../screens/haptics';
 import { ClosingGap, MessageDust, useDeletionEffects } from '../../screens/MessageDust';
-import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessage, type Insertion, mediaCorners, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
+import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessage, type Insertion, mediaCorners, PhotoHandoff, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
 import { emojiReplyLayout, largeEmoji } from '../../largeEmoji';
 import { useShowTimestamps } from '../../showTimestamps';
 import { receiptOpacity } from '../../screens/glassFlight';
@@ -40,14 +40,15 @@ import { botDelivery, botSendError, botStatus, canSendBotPhoto } from '../../bot
 import { BotInfo } from '../../screens/Bots';
 import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../../screens/GroupPortrait';
 import { DateCell, DateGeometry, DaySeparator, FloatingDate, useTranscriptDates } from '../../screens/TranscriptDates';
-import { galleryKey, inConversation } from '../../mediaGallery';
-import { albumCaption, albumKey, unreadRows, isAlbumPhoto, type AlbumRow } from '../../albums';
+import { galleryKey, inConversation, isReplyablePhoto } from '../../mediaGallery';
+import { albumCaption, albumKey, unreadRows, isAlbumPhoto, photoReplyLabel, type AlbumRow } from '../../albums';
 import { PhotoStack, stackSize, stackWidth, type Stack } from '../../screens/PhotoStack';
 import { useArrivalDivider } from '../../useArrivalDivider';
 import { useConversationHistory } from '../../useConversationHistory';
+import { maxColumn, pageInset, transcriptLayout } from '../../conversationLayout';
 import { useComposerTyping } from '../../useComposerTyping';
 import { useDraftWriter } from '../../useDraftWriter';
-import { PhotoPresentation, photoSize } from '../../MessagePhoto';
+import { PhotoPresentation, photoQuoteCorners, photoSize } from '../../MessagePhoto';
 import { ClipVisibility, shortVideo, TranscriptMedia } from '../../screens/MessageClip';
 import { MentionPicker, MentionProfile } from '../../screens/MentionPicker';
 import { EmojiStrip } from '../../screens/EmojiStrip';
@@ -91,7 +92,6 @@ function renderIOSScroll(props: React.ComponentProps<typeof ScrollView>) {
 const messageKey = ({ sender, id }: MessageRef) => sender + ':' + id;
 type HostView = React.ComponentRef<typeof View>;
 type RailSide = 'left' | 'right';
-const pageInset = 14;
 const jumpInset = pageInset + 8;
 const android = Platform.OS === 'android';
 // UIKit handles interactive dismissal in the scroll view. Android exposes
@@ -239,10 +239,13 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const insets = contact?.saved ? { paddingLeft: outgoingInset }
     : outgoing ? { marginLeft: outgoingInset } : { marginRight: motion.gutter };
   const grid = selection && stack;
-  const photoWidth = Math.max(1, availableWidth - 2 * pageInset -
+  const bubbleWidth = Math.max(1, availableWidth - 2 * pageInset -
     (outgoing ? outgoingInset : motion.gutter + (run ? authorGutter : 0)));
+  const photoWidth = item.image && !rail ? Math.min(420, bubbleWidth) : bubbleWidth;
   const pair = emoji && cover.replyTo ? emojiReplyLayout(photoWidth, emojiFrame) : undefined;
   const onJump = original ? () => jump(original) : undefined;
+  const openQuote = useRef<() => void>(null);
+  const quotedPhoto = original && isReplyablePhoto(original) ? photoReplyLabel(original) : undefined;
   const attribution = item.forwardedFrom && `Forwarded from ${item.forwardedFrom}`;
   const joinTop = !!(run?.first || cover.replyTo || attribution);
   const joinBottom = !!caption.body;
@@ -265,7 +268,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
     parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
   const label = [sender, attribution, mediaLabel(item.image, item.attachment), point ? locationLabel(point) : content.text, showEdited && 'Edited', time, readTime ? `${delivery} ${readTime}` : delivery,
-    original && `In reply to ${author}, ${messagePreview(original)}`].filter(Boolean).join(', ');
+    original && `In reply to ${author}, ${quotedPhoto ?? messagePreview(original)}`].filter(Boolean).join(', ');
   const divider = unreadStart && <View ref={unreadLanding} collapsable={false} style={s.unreadStart}>
     <View style={s.unreadLine} />
     <Text accessibilityRole="header" style={s.unreadLabel}>Unread messages</Text>
@@ -298,7 +301,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
             <SendingClock receipt compact />
           </View>}
           <MessageActions {...actions} item={item} selecting={!!selection} label={label}
-            onJump={onJump}
+            onJump={quotedPhoto ? () => openQuote.current?.() : onJump} jumpLabel={quotedPhoto && `Open ${quotedPhoto}`}
             region={split || stack ? 'photo' : undefined} overlay={split ? media : overlay}>
             {(reactions, wrapPhoto, quickReact) => {
               const photo = stack && media ? <PhotoStack stack={stack} corners={corners} size={media} reactions={reactions} /> :
@@ -314,7 +317,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
               const contents = <>
                 {cover.replyTo && <View ref={opening?.quote} collapsable={!opening?.quote} pointerEvents={grid ? 'none' : 'auto'}
                   style={pair ? { width: pair.width } : item.image && s.photoQuote}>
-                  <QuotedMessage item={original} name={author} outgoing={outgoing} jump={onJump} floating={!!pair} />
+                  <QuotedMessage ref={openQuote} item={original} name={author} outgoing={outgoing} jump={onJump} floating={!!pair} />
                 </View>}
                 <View ref={target ?? (outgoing ? undefined : incoming)} collapsable={false} pointerEvents={grid ? 'box-none' : 'auto'}
                   style={pair ? { width: emojiFrame } : !!emoji && outgoing && s.alignEnd}>
@@ -606,6 +609,7 @@ const MessageHistory = memo(function MessageHistory({
   const reduceMotion = useReducedMotion();
   const deletion = useDeletionEffects(thread, active && !reduceMotion);
   const [availableWidth, setAvailableWidth] = useState(0);
+  const { column, paddingHorizontal } = transcriptLayout(availableWidth, !!rail);
   // Measure before paint. A warm photo can decode on the very first mount,
   // so a guessed width would size both its bitmap and caption incorrectly.
   useLayoutEffect(() => {
@@ -879,7 +883,8 @@ const MessageHistory = memo(function MessageHistory({
           {...noScrollIndicators}
           maintainVisibleContentPosition={readingBack && !sending && (!highlighted || landed === highlighted) ? { minIndexForVisible: 0 } : undefined}
           keyExtractor={albumKey}
-          contentContainerStyle={[s.history, (!thread.length || !!selection || searching || !!boundary) && s.headerClearance]}
+          contentContainerStyle={[s.history, { paddingHorizontal },
+            (!thread.length || !!selection || searching || !!boundary) && s.headerClearance]}
           ListHeaderComponentStyle={{ paddingBottom: (sending ? 0 : bottom) + 6 }}
           ListHeaderComponent={
             // Put the composer clearance inside the inverted header so that
@@ -911,7 +916,7 @@ const MessageHistory = memo(function MessageHistory({
               accountId, sequence, groupIndex: sequence ? thread.length - 1 - index + (preceding ? 1 : 0) : 0,
               // Native text wraps with its parent. Only rows that calculate
               // media, reply or reaction geometry need each live divider position.
-              availableWidth: item.image || item.album || item.reactions || item.replyTo || location ? availableWidth : 0,
+              availableWidth: item.image || item.album || item.reactions || item.replyTo || location ? column : 0,
               outgoingInset, rail,
               measure, item, outgoing, browsing: searching, retry: contact?.deleted || selection || searching ? undefined : retry,
               selection, mode, onSelect, onSelectAlbum,
@@ -1127,12 +1132,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const { base, color, s } = useStyles();
   const glass = useLiquidGlass();
   const chat = useChat();
-  const viewingPhoto = useContext(PhotoPresentation)?.viewing;
+  const { viewing: viewingPhoto, registerReply, present } = useContext(PhotoPresentation) ?? {};
   const { account, contacts, connection, send, sendPhotos, canSendImages, editMessage, retry, setBusy, setTyping, markRead } = chat;
   const search = useSearchJump();
   const [initialUnread] = useState(() => search.target?.peer === peer || peer === account.id
     ? undefined : chat.history?.firstUnread(peer));
-  const history = useConversationHistory(chat, peer, initialUnread);
+  const history = useConversationHistory(chat, peer, search.target?.peer === peer ? search.target.ref : initialUnread);
   const [pickingLocation, setPickingLocation] = useState(false);
   const [mapRef, setMapRef] = useState<MessageRef>();
   // Resolve the message again after every sync so the open map follows edits and deletion.
@@ -1376,6 +1381,28 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   // Leaving the conversation cancels a pending choice. Switching apps
   // while a selected GIF downloads is still part of the same send.
   const [inChat, setInChat] = useState(false);
+  const canStartReply = writable && !editing && !file.pending && !exporting;
+  const allowViewerReply = canStartReply && chat.canReply && focused && inChat && !picks && !searching && !gifMode;
+  const replyThumbnail = useRef<HostView>(null);
+  const focusAfterQuote = useRef<string | null>(null);
+  const quotedKey = reply && isReplyablePhoto(reply) ? galleryKey(reply) : undefined;
+  const openQuotedPhoto = reply && quotedKey && present ? () => {
+    // Previewing the draft's quote does not change the draft or request a new keyboard.
+    focusAfterQuote.current = input.current?.isFocused() ? quotedKey : null;
+    present({ message: reply, thumbnail: replyThumbnail, corners: photoQuoteCorners, fromQuote: true });
+  } : undefined;
+  useLayoutEffect(() => {
+    if (allowViewerReply) return registerReply?.({ peer, quotedKey, thumbnail: replyThumbnail, reply(item) {
+      focusAfterQuote.current = galleryKey(item);
+      setReply(item);
+    } });
+  }, [allowViewerReply, registerReply, peer, quotedKey, setReply]);
+  // Keep the keyboard out of the photo's return path, even if it was previously open.
+  useLayoutEffect(() => {
+    if (viewingPhoto || !focusAfterQuote.current) return;
+    if (allowViewerReply && (!reply || quotedKey === focusAfterQuote.current)) input.current?.focus();
+    focusAfterQuote.current = null;
+  }, [viewingPhoto, allowViewerReply, reply, quotedKey]);
   const gif = useInlineGif(text, gifMode && !!chat.canSendVideos && !slots.length && inChat && !viewingPhoto, peer, focused);
   const suggest = interactive && inputFocused && writable && !editing?.saving && !draft.active &&
     !draft.previewing && !file.pending && !gifMode;
@@ -1730,7 +1757,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             typingMembers={chat.typingMembers?.[peer]}
             account={account} contact={contact} retry={retry}
             header={header} bottom={dockHeight} unread={chat.unreadByPeer?.[peer]} onRead={reading && markRead ? onRead : undefined}
-            onAuthor={openAuthor} onMention={setProfileId} onReply={!writable || editing || file.pending || exporting ? undefined : onReply}
+            onAuthor={openAuthor} onMention={setProfileId} onReply={canStartReply ? onReply : undefined}
             selection={picks} mode={mode} onSelect={canSelect ? selectMessage : undefined} onSelectAlbum={canSelect ? selectAlbum : undefined}
             onForward={chat.forward && !file.pending && !exporting ? onForward : undefined}
             onEdit={!editing && !file.pending && !pendingMedia && writable && !contact.bot && editMessage ? onEdit : undefined} />
@@ -1754,8 +1781,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         </Animated.View>
         {menu && <MentionPicker choices={menu.choices} choose={chooseMention} dismiss={dismissSuggestions}
           left={left + pageInset} right={right + pageInset} bottom={dockHeight + 4} />}
-        {emojis && <EmojiStrip query={emojis.query} choices={emojis.choices} choose={chooseEmoji} dismiss={dismissSuggestions}
-          left={left + pageInset} right={right + pageInset} bottom={dockHeight + 4} />}
+        {emojis && <View pointerEvents="box-none" style={[s.suggestions, !rail && s.column]}>
+          <EmojiStrip query={emojis.query} choices={emojis.choices} choose={chooseEmoji} dismiss={dismissSuggestions}
+            left={left + pageInset} right={right + pageInset} bottom={dockHeight + 4} />
+        </View>}
         {gif.active && <InlineGifPanel gif={gif} left={left + pageInset} right={right + pageInset} bottom={dockHeight + 4}
           choose={chooseGif} cancel={() => edit('')} />}
         {/* Keep the draft mounted and measured. A multi-line draft or a reply
@@ -1767,7 +1796,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           {searching ? <View style={protectedArea}><SearchDock session={session} /></View>
           : writable ? (
             <>
-              <View style={protectedArea}>
+              <View style={rail ? protectedArea : s.column}>
                 {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
                 {stalePhoto ? <Text style={s.notice}>Bot access changed. Remove the photo and attach it again.</Text>
                 : contact.bot && (draft.active || slots.length > 0) && <Text style={s.notice}>
@@ -1780,11 +1809,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                   {photos.length ? 'Remove attachments to send a GIF.' : 'Update your node to send GIFs.'}
                 </Text>}
                 {editing && connection === 'offline' && <Text style={s.notice}>Reconnect to save changes.</Text>}
-                {!editing && reply && <ReplyBar ref={replyBar} item={reply} name={replyName}
-                  cancel={() => setReply(undefined)} />}
+                {!editing && reply && <ReplyBar ref={replyBar} item={reply} name={replyName} thumbnail={replyThumbnail}
+                  openPhoto={openQuotedPhoto} cancel={() => setReply(undefined)} />}
               </View>
               <ComposerGesture scrollDraft={scrollDraft} releasing={extraHeight > 0}>
-                <View style={[s.compose, leading && s.leading, composerInsets]}>
+                <View style={[s.compose, !rail && s.column, leading && s.leading, composerInsets]}>
                   <View style={[s.editor, leading && s.leading]}>
                     {editing ? <IconButton compact testID="cancel-edit" label="Cancel edit" name="xmark" disabled={editing.saving} onPress={cancelEdit} />
                       : file.active ? <IconButton compact label={file.pending?.kind === 'voice' ? 'Cancel recording' : 'Remove attachment'}
@@ -1879,6 +1908,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         </Animated.View>}
         {rail && railJump && <LatestControl {...railJump} enabled offset={offset} unread={chat.unreadByPeer?.[peer]}
           bottom={dockHeight} railRight={right + jumpInset} />}
+        {android && !reduceMotion && (photos.length === 1 && !photos[0].image.kind && !draft.original
+          ? <PhotoHandoff uri={photos[0].uri} />
+          : flight?.photo && !flight.photo.album && !flight.message.image?.kind
+            ? <PhotoHandoff uri={flight.photo.uri} sending={latestSend} /> : null)}
         {insertions.map((item, index) => <FlyingMessage key={item.key} item={item}
           newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />)}
       </View>
@@ -1913,7 +1946,9 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
     backgroundColor: Platform.OS === 'ios' ? undefined : color.text },
   confirmed: { ...base.note, color: Platform.OS === 'ios' ? color.text : color.background, textAlign: 'center', fontWeight: '500' },
   // Leave room for the oldest date below the collapsed header.
-  history: { paddingHorizontal: pageInset, paddingBottom: 22 },
+  history: { paddingBottom: 22 },
+  column: { alignSelf: 'center', width: '100%', maxWidth: maxColumn },
+  suggestions: { position: 'absolute', top: 0, bottom: 0, width: '100%', zIndex: 1 },
   unreadStart: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   unreadLine: { flex: 1, backgroundColor: color.primary, opacity: 0.4, height: StyleSheet.hairlineWidth },
   unreadLabel: { color: color.primary, fontWeight: '600', fontSize: 13 },

@@ -13,7 +13,7 @@ import type { usePinMotion } from './PinMotion';
 
 type Frame = { top: number; left: number; width: number; height: number };
 type Pickup = {
-  peer: string; pinsAsRows: boolean; order: string[]; slots: PinSlot[]; from: number; canMove: boolean;
+  peer: string; rail: boolean; pinsAsRows: boolean; order: string[]; slots: PinSlot[]; from: number; canMove: boolean;
   frame: Frame; anchor: Frame; band: Frame; stage: Frame;
   landing: ReturnType<typeof unpinLanding>;
 };
@@ -79,7 +79,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
   }, [pickup, clear]);
 
   if (!people.length) return;
-  function start(peer: string) {
+  function start(peer: string, rail = false) {
     const bounds = stage.current?.getBoundingClientRect();
     const frame = nodes.current.get(peer)?.getBoundingClientRect();
     if (!bounds || !frame?.width || AppState.currentState !== 'active') return;
@@ -104,7 +104,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     const { narrow, columns, diameter } = layout;
     const landing = unpinLanding({ stage: bounds, gridBottom: bottom, tile: frame, count: ids.length,
       columns, diameter, narrow, rtl: I18nManager.isRTL, next: row(next), previous: row(previous), first: !previous });
-    const session = { peer, pinsAsRows: layout.pinsAsRows, order: ids, slots, from: ids.indexOf(peer), canMove, stage: bounds, landing,
+    const session = { peer, rail, pinsAsRows: layout.pinsAsRows, order: ids, slots, from: ids.indexOf(peer), canMove, stage: bounds, landing,
       band: { top, left, width: right - left, height: bottom - top },
       anchor: { top: frame.top, left: frame.left, width: frame.width, height: frame.height },
       frame: { top: frame.top - bounds.top, left: frame.left - bounds.left, width: frame.width, height: frame.height } };
@@ -115,7 +115,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     // UIKit provides the lift preview, haptic and menu on iOS.
     if (PinInteraction) return;
     targets.set({ slots, from: session.from, listTop: bounds.top + landing.edge });
-    if (!reduced) scale.set(withSpring(layout.pinsAsRows ? 1.025 : 1.12, { stiffness: 440, damping: 31, mass: 0.85 }));
+    if (!reduced) scale.set(withSpring(!rail && layout.pinsAsRows ? 1.025 : 1.12, { stiffness: 440, damping: 31, mass: 0.85 }));
     pinHaptic('lift');
     timer.current = setTimeout(() => {
       if (current.current === session) setMenuOpen(true);
@@ -175,10 +175,10 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     }
   }
 
-  function overlay(render: (person: Person) => ReactNode) {
+  function overlay(render: (person: Person, rail: boolean) => ReactNode) {
     if (PinInteraction) return null;
     const person = pickup && people.find(p => p.id === pickup.peer);
-    return pickup && person && <Lifted frame={pickup.anchor} x={x} y={y} scale={scale}>{render(person)}</Lifted>;
+    return pickup && person && <Lifted frame={pickup.anchor} x={x} y={y} scale={scale}>{render(person, pickup.rail)}</Lifted>;
   }
 
   return { ids, move, start, finish, nativeDrag, overlay, pickup, x, y, scale, over, targets, reduced, menuOpen, dismissMenu: clear, hideMenu };

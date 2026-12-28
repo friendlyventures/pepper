@@ -42,10 +42,26 @@ test('Finder and Explorer book drops attach the original without treating visual
   assert.equal(isDocumentDrop('Low Tide.epub', 'application/zip'), true);
   assert.equal(isDocumentDrop('Notes.markdown'), true);
   assert.equal(isDocumentDrop('Map.pdf'), true);
+  assert.equal(isDocumentDrop('Notes.txt', 'text/plain'), true);
+  assert.equal(isDocumentDrop('Archive.zip', 'application/zip'), true);
+  assert.equal(isDocumentDrop('Song.mp3', 'audio/mpeg'), true);
   assert.equal(isDocumentDrop('Photo.epub', 'image/heic'), false);
   assert.equal(isDocumentDrop('Clip.zip', 'video/mp4'), false);
   assert.equal(isDocumentDrop('Photo.cr3'), false);
-  assert.equal(isDocumentDrop('Unknown'), false);
+  assert.equal(isDocumentDrop('Unknown'), true);
+  assert.equal(isDocumentDrop('Archive.fvblob', 'application/octet-stream'), true);
+  assert.equal(isDocumentDrop('Screenshot.JPG', 'application/octet-stream'), false);
+  assert.equal(isDocumentDrop('clip.mov'), false);
+});
+
+test('an ambiguous file cannot silently attach the original bytes of a photo or movie', async () => {
+  const { checkDocumentHeader } = await import('./documentDrop.ts');
+  for (const header of ['\xff\xd8\xff', 'GIF89a', '\x89PNG\r\n\x1a\n', 'RIFF....WEBP', '....ftypheic', '....ftypisom']) {
+    assert.throws(() => checkDocumentHeader(Buffer.from(header, 'latin1')), /Choose File/);
+  }
+  for (const header of ['%PDF-', 'PK\x03\x04', '\0\xfe\xff', '....ftypM4A ', 'RIFF....WAVE']) {
+    assert.doesNotThrow(() => checkDocumentHeader(Buffer.from(header, 'latin1')));
+  }
 });
 
 const { stageDesktopMedia, desktopQualitySummary, desktopQualityEditor, selectDesktopQuality,

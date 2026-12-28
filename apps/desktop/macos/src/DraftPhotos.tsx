@@ -50,7 +50,7 @@ export function usePhotoAttachments(person: Person, drafts: Map<string, Draft>, 
       if (event.error) {
         setError(event.error);
       } else if (event.fileTicket) {
-        if (event.fileExtension && isDocumentDrop('.' + event.fileExtension)) fileDrop(event.fileTicket);
+        if (typeof event.fileExtension === 'string' && isDocumentDrop('.' + event.fileExtension)) fileDrop(event.fileTicket);
         else setError('To attach this file, choose + and then Choose File.');
       } else if (event.images) {
         const draft = drafts.get(peer) ?? { text: '' };

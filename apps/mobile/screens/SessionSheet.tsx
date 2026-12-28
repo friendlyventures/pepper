@@ -38,7 +38,7 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
       } else if (deleting) {
         setError('Couldn’t confirm deletion. Check your connection to the node and try again.');
       } else {
-        setError('Couldn’t confirm logout. If you clear only this phone, its session may stay active on the node.');
+        setError('Couldn’t confirm logout. If you clear only this device, its session may stay active on the node.');
       }
     }
   }
@@ -48,7 +48,7 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
       <ScrollView {...noScrollIndicators} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={s.sheet}>
         <View style={base.center}><Avatar person={account} size={66} /></View>
         <Text style={s.name}>{account.name}</Text>
-        <Text accessibilityRole="header" style={s.title}>{deleting ? 'Delete account?' : 'Log out of this phone?'}</Text>
+        <Text accessibilityRole="header" style={s.title}>{deleting ? 'Delete account?' : 'Log out of this device?'}</Text>
         {deleting ? <>
           <Text style={base.copy}>This erases your account, profile and chats from the node and signs out all your devices. Other accounts stay active and keep their copies of your messages.</Text>
           <Text style={base.copy}>You can’t undo this. Your passkey won’t restore this account.</Text>
@@ -57,7 +57,7 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
             value={confirmation} onChangeText={setConfirmation} placeholder="DELETE" placeholderTextColor={color.muted}
             autoCorrect={false} autoCapitalize="characters" autoComplete="off" style={s.input} />
         </> : (
-          <Text style={base.copy}>Logging out clears chat history on this phone and discards unsent messages. Your account and chats stay on the node. Scan its QR code and use your passkey to log back in.</Text>
+          <Text style={base.copy}>Logging out clears chat history on this device and discards unsent messages. Your account and chats stay on the node. Scan its QR code and use your passkey to log back in.</Text>
         )}
         {!!error && <Text accessibilityRole="alert" style={[base.copy, { color: color.error }]}>{error}</Text>}
         <Pressable accessibilityRole="button" disabled={disabled} testID={deleting ? 'confirm-delete' : 'confirm-logout'}
@@ -69,7 +69,7 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
         </Pressable>
         {!deleting && !!error && <Pressable accessibilityRole="button" disabled={pending}
           onPress={() => void submit('forget')} style={s.button}>
-          <Text style={[base.copy, { color: color.error }]}>Clear this phone only</Text>
+          <Text style={[base.copy, { color: color.error }]}>Clear this device only</Text>
         </Pressable>}
         <Pressable accessibilityRole="button" disabled={pending} onPress={close} style={s.button}>
           <Text style={[base.title, { color: color.primary }]}>Cancel</Text>

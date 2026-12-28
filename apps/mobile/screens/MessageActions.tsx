@@ -1,5 +1,6 @@
 import { requireNativeModule, requireNativeView } from 'expo';
-import { type ReactNode, type Ref, useContext, useRef, useState } from 'react';
+import { Image } from 'expo-image';
+import { type ReactNode, type Ref, useContext, useImperativeHandle, useRef, useState } from 'react';
 import {
   Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View,
   type NativeSyntheticEvent, type ViewProps,
@@ -17,7 +18,10 @@ import { groupAuthor, reactionPills } from '../groups';
 import type { MessagePart, WebLink } from '../links/messageLinks';
 import { openLink } from '../links/MessageText';
 import { CopyCode } from '../links/CodeCopy';
-import { MediaCopyActions } from '../MessagePhoto';
+import { photoReplyLabel } from '../albums';
+import { galleryKey, isReplyablePhoto } from '../mediaGallery';
+import { MediaCopyActions, MediaReactionOverlay, PhotoPresentation, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
+import { SymbolView } from './symbols';
 import { defaultQuickReactions, mediaLabel, type Message, type Person } from '../model';
 import { reactionPillHeight, ReactionPills } from '../ReactionPills';
 import { deferredVideo } from '../receivedVideo';
@@ -96,7 +100,7 @@ function ReactionFooter({ width, children, timestamp }: { width: number; childre
   </LayoutAnimationConfig>;
 }
 
-export function MessageActions({ item, album, region, contact, outgoing, delivery, label, links, codes, parts, hasLinkPreview, overlay, timestamp, reactionWidth, children, onReply, onJump, onEdit, onForward, onSelect, onSelectAlbum, selecting }: {
+export function MessageActions({ item, album, region, contact, outgoing, delivery, label, links, codes, parts, hasLinkPreview, overlay, timestamp, reactionWidth, children, onReply, onJump, jumpLabel, onEdit, onForward, onSelect, onSelectAlbum, selecting }: {
   item: Message; contact?: Person; outgoing: boolean; delivery: string; label: string;
   overlay?: { width: number; height: number };
   reactionWidth: number;
@@ -108,6 +112,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   links: WebLink[]; codes: string[]; parts: MessagePart[]; hasLinkPreview: boolean;
   onReply?: (item: Message) => void;
   onJump?: () => void;
+  jumpLabel?: string;
   onEdit?: (item: Message) => void;
   album?: readonly Message[];
   onForward?: (messages: readonly Message[]) => void;
@@ -207,7 +212,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   codes.forEach((_, index) => actions.push({ name: 'code' + index,
     label: codes.length === 1 ? 'Copy code' : 'Copy code ' + (index + 1) }));
   const mediaActions: typeof actions = [];
-  if (onJump) actions.push({ name: 'jump', label: 'Go to original message' });
+  if (onJump) actions.push({ name: 'jump', label: jumpLabel ?? 'Go to original message' });
   if (mediaCopyLabel) mediaActions.push({ name: 'copyMedia', label: mediaCopyLabel });
   if (item.body) mediaActions.push({ name: 'copy', label: 'Copy text' });
   if (forward) mediaActions.push({ name: 'forward', label: 'Forward' });
@@ -276,7 +281,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
     // The animated tray measures at the maximum width. Reserve the localized
     // clock there, but anchor the visible time to the actual bubble edge.
     const paired = clock && shown.length > 0 && <BubbleTime paired time={timestamp.time} outgoing={outgoing} />;
-    return <ReactionPills pills={shown} media={overlay} messageKey={photo.sender + ':' + photo.id}
+    return <ReactionPills pills={shown} media={overlay} photoBadge={!!photo.image && !photo.image.kind} messageKey={photo.sender + ':' + photo.id}
       PillContainer={overlay || reduceMotion ? undefined : PillContainer}
       trailing={reduceMotion ? paired : paired && <View style={s.reserve}>{paired}</View>}
       wrapRow={overlay ? undefined : row => {
@@ -347,7 +352,11 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const quickReact = enabled && !outgoing && author?.bot && !selecting && !region &&
     parts.every(part => typeof part === 'string') && quickReactions.length
     ? () => setReaction(mine === quickReactions[0] ? null : quickReactions[0]) : undefined;
-  const content = region === 'photo' ? children(reactions, menu) : menu(children(reactions, undefined, quickReact));
+  const body = region === 'photo' ? children(reactions, menu) : menu(children(reactions, undefined, quickReact));
+  const content = overlay ? <MediaReactionOverlay.Provider value={pills.length ? (
+    <ReactionPills pills={pills} media={overlay} photoBadge={!item.image?.kind} messageKey={item.sender + ':' + item.id}
+      colors={color} reduceMotion />
+  ) : null}>{body}</MediaReactionOverlay.Provider> : body;
   return (
     <>
       {target ? <View pointerEvents={selecting ? 'none' : 'auto'} accessibilityElementsHidden={selecting}
@@ -375,41 +384,73 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   );
 }
 
-function Quote({ item, name, outgoing }: { item?: Message; name: string; outgoing?: boolean }) {
+type Thumbnail = React.ComponentRef<typeof View>;
+
+function QuotePhoto({ item, thumbnail }: { item: Message; thumbnail?: Ref<Thumbnail> }) {
+  const { color, s } = useStyles();
+  const { source, failed } = usePhotoSource(item);
+  return <View ref={thumbnail} collapsable={false} style={s.quotePhoto} accessible={false}>
+    {source ? <Image source={source} contentFit="cover" cachePolicy="memory" style={StyleSheet.absoluteFill}
+      accessible={false} onError={failed} /> : <SymbolView name="photo.on.rectangle" size={18} tintColor={color.muted} />}
+  </View>;
+}
+
+function Quote({ item, name, outgoing, thumbnail }: { item?: Message; name: string; outgoing?: boolean; thumbnail?: Ref<Thumbnail> }) {
   const { color, s } = useStyles();
   const tint = outgoing ? color.outgoingNote : color.primary;
+  const photo = isReplyablePhoto(item) ? item : undefined;
   return (
-    <View style={[s.quote, { borderLeftColor: tint }]}>
-      {item && <Text numberOfLines={1} style={[s.author, { color: tint }]}>{name}</Text>}
-      <Text numberOfLines={1} style={[s.note, outgoing && { color: color.onOutgoing }]}>
-        {item ? messagePreview(item) : 'Original message unavailable'}
-      </Text>
+    <View style={[s.quote, { borderLeftColor: tint }, photo && s.withPhoto]}>
+      {photo && <QuotePhoto key={galleryKey(photo)} item={photo} thumbnail={thumbnail} />}
+      <View style={s.quoteText}>
+        {item && <Text numberOfLines={1} style={[s.author, { color: tint }]}>{name}</Text>}
+        <Text numberOfLines={1} style={[s.note, outgoing && { color: color.onOutgoing }]}>
+          {photo ? photoReplyLabel(photo) : item ? messagePreview(item) : 'Original message unavailable'}
+        </Text>
+      </View>
     </View>
   );
 }
 
-export function QuotedMessage({ item, name, outgoing, jump, floating }: {
+export function QuotedMessage({ ref, item, name, outgoing, jump, floating }: {
+  ref?: Ref<() => void>;
   item?: Message; name: string; outgoing: boolean; jump?: () => void; floating?: boolean;
 }) {
   const { base, color, s } = useStyles();
+  const thumbnail = useRef<Thumbnail>(null);
+  const viewer = useContext(PhotoPresentation);
+  const photo = isReplyablePhoto(item) ? item : undefined;
   const style = floating ? [s.floating, { backgroundColor: outgoing ? color.outgoing : color.surface }] : s.excerpt;
+  function open() {
+    if (!photo || !viewer) return jump?.();
+    viewer.present({ message: photo, thumbnail, corners: photoQuoteCorners, fromQuote: true });
+  }
+  // The native bubble can be one accessibility element, hiding the inner Pressable.
+  useImperativeHandle(ref, () => open);
   if (!jump) return <View style={style}><Quote item={item} name={name} outgoing={outgoing} /></View>;
   return (
-    <Pressable disabled={!item} accessibilityRole="button" accessibilityHint="Go to original message"
-      onPress={jump} style={({ pressed }) => [style, pressed && base.pressed]}>
-      <Quote item={item} name={name} outgoing={outgoing} />
+    <Pressable disabled={!item} testID={photo ? 'photo-quote' : undefined} accessibilityRole="button"
+      accessibilityHint={photo ? 'Open original photo' : 'Go to original message'}
+      onPress={open} style={({ pressed }) => [style, pressed && base.pressed]}>
+      <Quote item={item} name={name} outgoing={outgoing} thumbnail={thumbnail} />
     </Pressable>
   );
 }
 
-export function ReplyBar({ ref, item, name, cancel }: {
+export function ReplyBar({ ref, item, name, cancel, thumbnail, openPhoto }: {
+  thumbnail: Ref<Thumbnail>;
+  openPhoto?: () => void;
   ref: Ref<React.ComponentRef<typeof View>>; item: Message; name: string; cancel: () => void;
 }) {
-  const { color, s } = useStyles();
+  const { base, color, s } = useStyles();
+  const quote = <Quote item={item} name={name} thumbnail={thumbnail} />;
   return (
     <View ref={ref} collapsable={false} style={s.reply}>
       <ControlSurface radius={20} fallback={color.panel} />
-      <View style={s.preview}><Quote item={item} name={name} /></View>
+      {openPhoto ? <Pressable testID="composer-photo-quote" accessibilityRole="button"
+        accessibilityLabel={`Open ${photoReplyLabel(item)} from ${name}`} onPress={openPhoto}
+        style={({ pressed }) => [s.preview, pressed && base.pressed]} hitSlop={4}>{quote}</Pressable>
+        : <View style={s.preview}>{quote}</View>}
       <IconButton label="Cancel reply" name="xmark" onPress={cancel} />
     </View>
   );
@@ -432,7 +473,11 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   reactor: { ...base.copy, color: color.text, paddingVertical: 4 },
   excerpt: { marginTop: 10, marginHorizontal: 13, marginBottom: 1 },
   floating: { borderRadius: 13, minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 7 },
-  quote: { borderLeftWidth: 3, paddingLeft: 8, gap: 1 },
+  quote: { borderLeftWidth: 3, paddingLeft: 8 },
+  quoteText: { gap: 1, flexShrink: 1 },
+  withPhoto: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quotePhoto: { width: 36, height: 36, borderRadius: photoQuoteCorners.top, overflow: 'hidden', backgroundColor: color.panel,
+    alignItems: 'center', justifyContent: 'center' },
   author: { fontWeight: '700', fontSize: 13 },
   reply: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, paddingLeft: 8, paddingVertical: 4,
     paddingRight: 4, gap: 10 },

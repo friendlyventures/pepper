@@ -80,10 +80,15 @@ GRADLE
 PEPPER_VERSION_CODE="$code" ./gradlew --init-script "$init/version.gradle" \
   --max-workers="$workers" "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=${metaspace_mb}m" \
   -PreactNativeArchitectures=arm64-v8a :app:assembleRelease :app:bundleRelease
+apk=app/build/outputs/apk/release/app-release-unsigned.apk
+"$tools/aapt" dump badging "$apk" > "$init/metadata"
+grep -F "package: name='com.friendlyventures.pepper' versionCode='$code'" "$init/metadata"
+# Check effective APK requirements, including features inferred from permissions.
+if grep -E "^[[:space:]]*uses-(implied-)?feature: name='android[.]hardware[.](screen[.](portrait|landscape)|camera([.][^']+)?|microphone)'" "$init/metadata"; then
+  echo 'The APK requires an orientation or capture hardware that may exclude tablets.' >&2
+  exit 1
+fi
 if [ "$#" = 2 ]; then
-  apk=app/build/outputs/apk/release/app-release-unsigned.apk
-  "$tools/aapt" dump badging "$apk" > "$init/metadata"
-  grep -F "package: name='com.friendlyventures.pepper' versionCode='$code'" "$init/metadata"
   unzip -p "$apk" assets/index.android.bundle > "$init/index.android.bundle"
   node ../../../scripts/check-mobile-bundle.mjs "$init/index.android.bundle"
   test -s app/build/outputs/bundle/release/app-release.aab

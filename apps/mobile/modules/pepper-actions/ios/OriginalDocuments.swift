@@ -3,7 +3,7 @@ import os
 
 // The URL from the picker is security scoped and short lived. Retain private,
 // non-backed-up copies until the outbox retires the corresponding messages.
-enum OriginalDocuments {
+public enum OriginalDocuments {
   static let inlineLimit = 4 * 1024 * 1024
   static let limit = 4 * 1024 * 1024 * 1024
   static let chunk = 1024 * 1024
@@ -84,6 +84,25 @@ enum OriginalDocuments {
       try? FileManager.default.removeItem(at: url)
       throw error
     }
+  }
+
+  // A share may be read again after a crash between outbox commit and
+  // acknowledgement. Reuse its immutable upload without replacing a queued file.
+  public static func stageShare(_ id: String, size: Int, copy: (URL) throws -> Void) throws {
+    guard size > inlineLimit, size <= limit else { throw CocoaError(.fileReadTooLarge) }
+    startup.withLock { $0 = false }
+    let target = try source(id)
+    if FileManager.default.fileExists(atPath: target.path) {
+      let info = try target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+      guard info.isRegularFile == true, info.isSymbolicLink == false, info.fileSize == size else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      return
+    }
+    let temporary = try source(UUID().uuidString.lowercased())
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try copy(temporary)
+    try FileManager.default.moveItem(at: temporary, to: target)
   }
 
   static func read(_ id: String, offset: Double, length: Double) throws -> String {

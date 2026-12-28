@@ -6,7 +6,7 @@ import { fileAuthor, posted, profileCategories, profilePage } from '../../shared
 import { useGroupConnection } from '../../shared/useGroupConnection';
 import { useChat } from '../../../mobile/chatContext';
 import { groupMemberProfile } from '../../../mobile/groups';
-import { galleryKey } from '../../../mobile/mediaGallery';
+import { canShowInChat, galleryKey } from '../../../mobile/mediaGallery';
 import type { Message, Person } from '../../../mobile/model';
 import { sharedLinkDetails, type SharedKind } from '../../../mobile/sharedMedia';
 import { useProfilePresence } from '../../../mobile/useProfilePresence';
@@ -14,7 +14,7 @@ import { botDescriptionLimit, botNameLimit, useBotProfileEditor } from '../../..
 import { useSharedMedia } from '../../../mobile/useSharedMedia';
 import { AttachmentRow } from './AttachmentRow';
 import { Avatar, OnlineDot } from './Avatar';
-import { BubblePhoto, ProfilePhoto, type PhotoSelection } from './chatPhotos';
+import { BubblePhoto, ProfilePhoto, type MediaMenu, type PhotoSelection } from './chatPhotos';
 import { BotProfile } from './Bots';
 import { Dialog } from './Dialog';
 import { Glass } from './Glass';
@@ -22,7 +22,7 @@ import { GroupMembers } from './Groups';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { Profile, type ProfileHandle } from './Profile';
 import { PhotoPicker } from './PhotoActions';
-import { openExternal } from './shell';
+import { openExternal, sharedMediaMenu } from './shell';
 import { useAction } from './useAction';
 import './peerProfile.css';
 
@@ -35,10 +35,12 @@ const icons = {
   </svg>,
 };
 
-function SharedLink({ message, url, open }: { message: Message; url: string; open: () => void }) {
+function SharedLink({ message, url, open, menu }: {
+  message: Message; url: string; open: () => void; menu?: MediaMenu;
+}) {
   const { title, host, subtitle, image, swatch, initial } = sharedLinkDetails(message, url);
   const date = posted.format(message.createdAt);
-  return <a href={url} title={url} onClick={e => { e.preventDefault(); open(); }}
+  return <a href={url} title={url} {...menu} onClick={e => { e.preventDefault(); open(); }}
     aria-label={[title, subtitle, url, date].filter(Boolean).join(', ')}>
     <span className="win-link-thumbnail" aria-hidden style={{ backgroundColor: 'var(--' + swatch + ')' }}>
       {initial}
@@ -114,7 +116,8 @@ export function ToolbarActions({ find, sidebar, disabled }: {
   </>;
 }
 
-export function PeerProfile({ peer, open, close, find, sidebar, member, groupId, messageMember }: {
+export function PeerProfile({ peer, open, close, find, sidebar, member, groupId, messageMember, showInChat }: {
+  showInChat?: (peer: string, message: Message) => void;
   sidebar?: SidebarAction;
   messageMember?: (id: string) => void;
   groupId?: string;
@@ -148,6 +151,29 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const [linkError, setLinkError] = useState(false);
   const { counts, items, more, loadMore, loading } = useSharedMedia(member === 'member' ? '' : peer.id, chat, kind);
   const rows = profileCategories(counts);
+  const currentJump = useRef(showInChat);
+  useLayoutEffect(() => { currentJump.current = showInChat; }, [showInChat]);
+  function menu(message: Message): MediaMenu | undefined {
+    if (!showInChat || !canShowInChat(message)) return;
+    async function present(row: HTMLElement, x: number, y: number) {
+      if (await sharedMediaMenu(Math.round(x), Math.round(y)) && row.isConnected) {
+        currentJump.current?.(peer.id, message);
+      }
+    }
+    return {
+      'aria-keyshortcuts': 'Shift+F10 ContextMenu',
+      onContextMenu(event) {
+        event.preventDefault();
+        void present(event.currentTarget, event.clientX, event.clientY);
+      },
+      onKeyDown(event) {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        void present(event.currentTarget, rect.left + rect.width / 2, rect.top + rect.height / 2);
+      },
+    };
+  }
   const photoControls = !kind && groups && peer.group?.photoVersion !== undefined &&
     peer.group.members.some(member => member.id === chat.account.id) &&
     <div className="win-buttons">
@@ -320,18 +346,18 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
           <div className={page.grid ? 'win-shared-grid' : 'win-shared-list'}>
             {items.map(({ message, ordinal, url }) => {
               const key = galleryKey(message) + ':' + ordinal;
-              if (url) return <SharedLink key={key} message={message} url={url} open={() => {
+              if (url) return <SharedLink key={key} menu={menu(message)} message={message} url={url} open={() => {
                 setLinkError(false);
                 void openExternal(url).catch(() => setLinkError(true));
               }}/>;
               if (message.attachment) {
                 const author = fileAuthor(peer, chat.account.id, message);
-                return <div key={key} className="win-profile-file">
+                return <div key={key} className="win-profile-file" {...menu(message)}>
                   <AttachmentRow message={message} loadAttachment={chat.loadAttachment}/>
                   <span>{author && <bdi className="win-truncate">{author}</bdi>}<time>{posted.format(message.createdAt)}</time></span>
                 </div>;
               }
-              return message.image && <BubblePhoto key={key} message={message}
+              return message.image && <BubblePhoto key={key} message={message} menu={menu(message)}
                 open={selection => open({ ...selection, profilePeer: peer.id })}/>;
             })}
           </div>
@@ -346,6 +372,6 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
       onClick={closeMember}><Glass/><ChevronLeft size={20}/></button></header>
     <Profile ref={selfProfile}/>
   </section> : <PeerProfile key={target.kind} member={target.kind} groupId={peer.id} peer={target.person}
-      open={open} close={closeMember} messageMember={messageMember}/>)}
+      open={open} close={closeMember} messageMember={messageMember} showInChat={showInChat}/>)}
   </>;
 }

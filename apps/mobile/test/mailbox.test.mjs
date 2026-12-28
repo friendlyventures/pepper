@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError } from '../model.ts';
 import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
 import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, listChats, reactionPills } from '../groups.ts';
-import { galleryItems, galleryKey } from '../mediaGallery.ts';
+import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
 import { readWindow } from '../readWindow.ts';
 import { readPendingMessages, withPushPreviews } from '../pushInbox.ts';
 
@@ -35,7 +35,7 @@ export const deleteItemAsync = async () => {};
 // Mount one sync loop with real SQLite and the production device requests.
 let largeFiles, api, mail, prepareAttachments, useMailbox, useConversationHistory, inboxReceipt, receiptFor, unmount, respond, selection, capabilities, sendNotificationReply;
 const published = [];
-let albums, shareTargets, shareScope, routeShare, demoSharedMedia, exportSelection, createMessageSelection;
+let albums, shareTargets, shareScope, routeShare, finishShare, demoSharedMedia, exportSelection, createMessageSelection;
 let pinnedPreview, splitPinned;
 let nativeTransfer, activeChat, useUpload, useDownload, setDebugMode, foregroundLease, useDesktopPresence;
 export const createContext = () => ({}), useContext = () => activeChat;
@@ -100,7 +100,7 @@ before(async () => {
     ({ exportSelection } = await import('../selectionExport.ts'));
     ({ createMessageSelection } = await import('../messageSelection.ts'));
     ({ demoSharedMedia } = await import('../sharedMedia.ts'));
-    ({ shareTargets, shareScope, routeShare } = await import('../shares.ts'));
+    ({ shareTargets, shareScope, routeShare, finishShare } = await import('../shares.ts'));
     ({ sendNotificationReply } = await import('../notificationReply.ts'));
     ({ prepareAttachments } = await import('../draftMedia.ts'));
     ({ inboxReceipt, receiptFor } = await import('../receipt.ts'));
@@ -3834,17 +3834,84 @@ test('Saved Messages leads sharing even when empty, stays private and requires t
 });
 
 test('file shares to Saved Messages reject mixed media and enqueue exactly once across redelivery', () => {
-  const file = { kind: 'file', name: 'note.txt', size: 3, jpeg: 'YWJj' };
+  const item = { id: 'saved-file-123456', accountId: shareScope(device), peer: account.id, confirmed: true,
+    file: { kind: 'file', name: 'note?.txt', size: 3, jpeg: 'YWJj' } };
   mail.applyPage(device, { ...page, canSaveMessages: true, canSendAttachments: true, canSendImages: true, messages: [] });
-  const send = photos => mail.enqueueShare(device, 'saved-file-123456', account.id, 'Note', photos, file);
+  const { contacts } = mail.snapshot();
+  assert.equal(routeShare(item, device, contacts, 'android').action, 'review');
+  assert.throws(() => routeShare({ ...item, media: [photo] }, device, contacts, 'ios'), /separately/);
+  assert.throws(() => routeShare({ ...item, file: { ...original, localFileId: '../bad' } }, device, contacts, 'android'));
+  const { peer, file } = routeShare({ ...item, text: 'Note' }, device, contacts, 'ios');
+  assert.equal(file.name, 'note_.txt');
+  const send = photos => mail.enqueueShare(device, item.id, peer, 'Note', photos, file);
   assert.throws(() => send([photo]), /separately/);
   assert.equal(mail.nextDraft(), undefined);
   send([]);
+  assert.equal(mail.nextDraft().body, 'Note');
   assert.deepEqual(mail.nextDraft().attachment, file);
   mail.accepted(device, { ...mail.nextDraft(), id: 'file', status: 'delivered', attachment: { kind: 'file', size: 3, name: file.name } });
   send([]);
   assert.equal(mail.nextDraft(), undefined);
   assert.equal(mail.sharedCounts(account.id).files, 1);
+});
+
+test('unknown and extensionless originals keep binary bytes and captions without forwarding provider metadata', async () => {
+  mail.applyPage(device, capability);
+  const bytes = Buffer.from([0, 255, 0, 128, 10]);
+  const item = { accountId: shareScope(device), peer: peer.id, confirmed: true, text: 'Field recording' };
+  for (const [index, name] of ['Session', 'Étude.waveform', 'audio.flac'].entries()) {
+    const file = { kind: 'file', name, size: bytes.length, jpeg: bytes.toString('base64') };
+    const share = { ...item, id: 'original-binary-' + index, file: { ...file, uri: 'content://example/private' } };
+    const route = routeShare(share, device, [peer], index ? 'android' : 'ios');
+    assert.deepEqual(route.file, file);
+    mail.enqueueShare(device, share.id, peer.id, share.text, [], route.file);
+    respond = ({ body }) => {
+      assert.deepEqual(body.image, file);
+      assert.equal(body.body, item.text);
+      const { jpeg, ...attachment } = file;
+      return { status: 200, body: { message: { ...mail.nextDraft(), attachment, id: 'accepted-' + index, status: 'sent' } } };
+    };
+    mail.accepted(device, (await api.submit(device, mail.nextDraft())).message);
+  }
+  assert.equal(mail.nextDraft(), undefined);
+});
+
+test('malformed provider data cannot turn into a file or send just the caption', () => {
+  const file = { kind: 'file', name: 'data', size: 1, jpeg: 'AA==' };
+  const item = { accountId: shareScope(device), peer: peer.id, confirmed: true, text: 'Caption' };
+  for (const change of [{ name: '../data' }, { name: 'file:///data' }, { name: 'content://example/data' },
+    { size: 0, jpeg: '' }, { size: 2 }, { localFileId: '/tmp/data' }]) {
+    assert.throws(() => routeShare({ ...item, file: { ...file, ...change } }, device, [peer], 'ios'));
+  }
+  assert.throws(() => routeShare({ ...item, media: [file] }, device, [peer], 'ios'));
+  assert.throws(() => routeShare({ ...item, file, media: {} }, device, [peer], 'android'));
+});
+
+test('closing a native file share releases canceled staging but protects queued and failed originals across replay', async () => {
+  const released = [];
+  largeFiles.registerLargeFiles({ async release(id) { released.push(id); } });
+  mail.applyPage(device, { ...capability, canSendLargeFiles: false });
+  const item = { id: original.localFileId, file: original };
+  const inbox = { async finishShare() {} };
+  await assert.rejects(finishShare(item, { async finishShare() { throw new Error('locked'); } }));
+  assert.deepEqual(released, []);
+  const { file } = routeShare(item, device, [peer], 'android');
+  const send = () => mail.enqueueShare(device, item.id, peer.id, '', [], file);
+  assert.throws(send, /over 4 MiB/);
+  assert.equal(mail.nextDraft(), undefined);
+  mail.applyPage(device, capability);
+  send();
+  await finishShare(item, inbox);
+  const draft = mail.nextDraft();
+  assert.deepEqual(draft.attachment, original);
+  mail.markFailed(draft.id, true);
+  send();
+  await finishShare(item, inbox);
+  assert.deepEqual(released, []);
+  assert.equal(mail.nextDraft(), undefined);
+  const canceled = 'be96bf42-549b-4360-b878-bd29561f30bb';
+  await finishShare({ id: canceled, file: { ...file, localFileId: canceled } }, inbox);
+  assert.deepEqual(released, [canceled]);
 });
 
 test('only a confirmed iOS share for the current account and an available chat can bypass review', () => {
@@ -3933,6 +4000,30 @@ test('deleting selected album slides preserves the cover and retries only unconf
   assert.deepEqual(slides(), [photos[0], photos[2]]);
   assert.equal(view().active, false);
   assert.deepEqual(requests, [1, 3, 3].map(i => ({ id: photos[i].id, sender: peer.id, scope: 'me' })));
+});
+
+test('Show in Chat locates the swiped album slide outside the current group window, with context', () => {
+  const post = { ...received, recipient: room.id };
+  const photos = [0, 1, 2].map(i => ({
+    ...post, id: '34567890-abcd-8a3' + i + '-a123-012345678901', image: { width: 4, height: 3 }, body: '',
+  }));
+  const later = Array.from({ length: 72 }, (_, i) => ({ ...post, id: 'next-' + i, body: 'After ' + i }));
+  mail.applyGroupPage(device, { ...groupPage, messages: [{ ...post, id: 'before' }, ...photos, ...later] });
+  const read = () => useConversationHistory(mail.snapshot(), room.id);
+  selection = {};
+  const tail = read();
+  assert.equal(tail.resolve(photos[1]), undefined);
+  const shared = mail.sharedPage(room.id, 'photos').items.find(item => item.message.id === photos[0].id);
+  const target = galleryWindow(tail.gallery(), galleryKey(shared.message)).next;
+  assert.deepEqual(target, photos[1]);
+  assert.equal(tail.jumpTo(target), true);
+  const landed = read();
+  const index = landed.rows.findIndex(row => albums.albumContains(row, target));
+  assert.equal(landed.rows[index - 1].id, 'before');
+  assert.equal(landed.rows[index + 1].id, 'next-0');
+  assert.deepEqual(landed.rows[index].album, photos);
+  mail.applyDeletion(device, target);
+  assert.equal(read().jumpTo(target), false);
 });
 
 test('received albums stay whole at both page boundaries and resolve each gallery and reply target', () => {

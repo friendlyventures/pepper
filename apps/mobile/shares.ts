@@ -1,14 +1,18 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+import { selectedFile } from './attachments';
 import type { DraftMedia } from './draftMedia';
 import { chatActivityAt, latestByChat } from './groups';
-import type { ChatsProps, Device, Person } from './model';
+import { discardFile, validFileId } from './largeFiles';
+import { hasQueuedUpload } from './mailbox';
+import type { ChatAttachment, ChatsProps, Device, Person } from './model';
 import { irohId } from './pairing';
 
 export type SharedItem = {
   id: string; accountId?: string; peer?: string; text?: string;
-  media?: DraftMedia[]; error?: string; confirmed?: boolean;
+  media?: DraftMedia[]; file?: Extract<ChatAttachment, { kind: 'file' }>;
+  error?: string; confirmed?: boolean;
 };
 
 type Target = { id: string; name: string; photo?: string; group: boolean; recent: boolean; saved?: boolean };
@@ -24,6 +28,20 @@ type ShareModule = {
 const moduleName = Platform.OS === 'ios' ? 'PepperShare' : Platform.OS === 'android' ? 'PepperActions' : null;
 const bridge = moduleName && requireOptionalNativeModule<ShareModule>(moduleName);
 export const shares = bridge && typeof bridge.pendingShare === 'function' ? bridge : null;
+
+export async function finishShare(item: SharedItem, inbox: Pick<ShareModule, 'finishShare'> | null = shares) {
+  if (!inbox) return;
+  await inbox.finishShare(item.id);
+  // Replays and failed sends can still refer to the same staged original,
+  // even if updating the UI threw just after the queue transaction committed.
+  const id = item.file?.localFileId;
+  if (!id || !validFileId(id)) return;
+  try {
+    if (!hasQueuedUpload(id)) await discardFile(id);
+  } catch {
+    // Let startup reconciliation retry if ownership or cleanup is uncertain.
+  }
+}
 
 export function shareScope(device: Device) {
   return irohId(device.url) + device.account.id;
@@ -42,14 +60,25 @@ export function routeShare(item: SharedItem, device: Device, contacts: Person[],
     throw new Error('Share this item again from your current account.');
   }
   if (peer && !contacts.some(p => p.id === peer && shareable(p, device.account.id))) throw new Error('This chat is no longer available.');
+  if ((item.text !== undefined && typeof item.text !== 'string') ||
+      (item.media !== undefined && (!Array.isArray(item.media) || item.media.some(m =>
+        !m || (m.kind !== undefined && m.kind !== 'gif' && m.kind !== 'video'))))) {
+    throw new Error('Couldn’t read this share. Please choose the items again.');
+  }
+  let file = item.file;
+  if (file !== undefined) {
+    if (item.media?.length) throw new Error('Share files separately from photos and videos.');
+    if (file?.kind !== 'file') throw new Error('Choose a valid file.');
+    file = selectedFile(file);
+  }
   if (platform === 'ios') {
     if (item.confirmed !== true || !peer) throw new Error('Please share this item again.');
-    return { action: 'send', peer } as const;
+    return { action: 'send', peer, ...(file && { file }) } as const;
   }
   // Android launcher shortcuts have a recipient but no payload. Any
   // content from another app requires review, regardless of intent extras.
-  if (peer && !item.text && !item.media?.length) return { action: 'open', peer } as const;
-  return { action: 'review' } as const;
+  if (peer && !file && !item.text && !item.media?.length) return { action: 'open', peer } as const;
+  return { action: 'review', ...(file && { file }) } as const;
 }
 
 // Saved Messages is a permanent destination, even without a first note.

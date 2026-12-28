@@ -343,6 +343,7 @@ export type ChatsProps = {
   reconnect?: () => void;
   // null means a successful sync with a node predating version reporting.
   nodeVersion?: string | null;
+  webAdmin?: ReturnType<typeof import('./adminSignIn').webAdmin>;
   nodeUpdates?: import('./nodeUpdates').NodeUpdates;
   // Returns once the draft is saved locally. Delivery runs independently.
   canReply?: boolean;

@@ -305,6 +305,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const c = useColors();
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
+    webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
   const { working, perform, feedback } = useAction();
@@ -370,6 +371,12 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
       <SettingGroup title={accountTitle}>
         {relayNote && <>
           <View style={{ marginLeft: 30, paddingVertical: 8 }}><Note>{relayNote}</Note></View>
+          <SettingDivider />
+        </>}
+        {webAdmin && <>
+          <SettingRow icon="server.rack" title={webAdmin.title} value={webAdmin.value}
+            expanded={adminExpanded} onPress={toggleAdmin} />
+          {adminExpanded && <View style={{ marginLeft: 30, marginBottom: 8 }}><Note>{webAdmin.detail}</Note></View>}
           <SettingDivider />
         </>}
         {nodeUpdates ? <>

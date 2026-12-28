@@ -2,14 +2,18 @@
 import { MAX_ATTACHMENT_BYTES, safeFileName } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatAttachment } from '../../../mobile/model';
 import { discardFile, MAX_LARGE_FILE_BYTES } from '../../../mobile/largeFiles';
-import { largeFiles, saveFile } from './shell';
+import { checkDocumentHeader } from '../../shared/documentDrop';
+import { isRegularFile, largeFiles, saveFile } from './shell';
 
 export function discardDraftFile(file?: ChatAttachment) {
   if (file?.localFileId) void discardFile(file.localFileId).catch(() => {});
 }
 
-export async function prepareFile(file: File, originals: boolean, active: () => boolean): Promise<ChatAttachment> {
-  if (!file.size || file.size > MAX_LARGE_FILE_BYTES) throw new Error('Choose a nonempty file up to 4 GB.');
+export async function prepareFile(file: File, originals: boolean, active: () => boolean, dropped = false): Promise<ChatAttachment> {
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_LARGE_FILE_BYTES) throw new Error('Choose a nonempty file up to 4 GB.');
+  if (!file.name || /[/\\\0]/.test(file.name) || !(await isRegularFile?.(file))) {
+    throw new Error('Choose a regular file on this computer.');
+  }
   if (file.size > MAX_ATTACHMENT_BYTES) {
     if (!originals) throw new Error('Update your node to send files over 4 MiB.');
     const name = safeFileName(file.name);
@@ -19,6 +23,8 @@ export async function prepareFile(file: File, originals: boolean, active: () => 
       for (let offset = 0; offset < file.size; offset += chunk) {
         if (!active()) throw new Error('Attachment canceled.');
         const data = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
+        if (data.length !== Math.min(chunk, file.size - offset)) throw new Error('Couldn’t read the whole file.');
+        if (dropped && !offset) checkDocumentHeader(data);
         await largeFiles.write(id, offset, data.toBase64());
       }
       await largeFiles.finish(id);
@@ -29,6 +35,8 @@ export async function prepareFile(file: File, originals: boolean, active: () => 
     }
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length !== file.size) throw new Error('Couldn’t read the whole file.');
+  if (dropped) checkDocumentHeader(bytes);
   return { kind: 'file', name: safeFileName(file.name), size: file.size, jpeg: bytes.toBase64() };
 }
 

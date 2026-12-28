@@ -7,6 +7,7 @@ import Animated, { Easing, FadeIn, type DerivedValue, useAnimatedStyle, useDeriv
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useChat } from '../chatContext';
+import { attachmentHeights } from '../conversationLayout';
 import { attachmentLimit, type DraftMedia, fullDraft, prepareAttachments } from '../draftMedia';
 import { mediaQualityFor, normalizeMediaQuality } from '../mediaQuality';
 import { releaseDraftSource } from '../mobileMediaExport';
@@ -25,9 +26,12 @@ type Input = RefObject<React.ComponentRef<typeof TextInput> | null>;
 
 // A first tap on + can precede the first keyboard measurement for this layout.
 function initialHeight(width: number, height: number, bottom: number, rail: boolean, fold: boolean) {
-  if (Platform.OS === 'android') return Math.min(336, Math.round(height * 0.37));
+  if (Platform.OS === 'android') return 0; // Inline tray follows the current window below.
   if (rail) return 304;
   if (fold) return width > height ? 264 : 350;
+  // On iPad the keyboard spans the window, even with a narrow chat pane.
+  // Allow for the native strip, actions and safe area before the first swap.
+  if (Platform.OS === 'ios' && Platform.isPad) return Math.min(320, Math.round(height * 0.48));
   if (width > height) return 208;
   if (!bottom) return 260;
   return width >= 420 ? 345 : 335;
@@ -65,7 +69,7 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
     renderSlots(next);
   }
   const sequence = useRef(0);
-  const [panel, setPanel] = useState<{ size: number; swap: boolean; editor?: number; session: number; camera: boolean }>();
+  const [panel, setPanel] = useState<{ size: number; layout: string; swap: boolean; editor?: number; session: number; camera: boolean }>();
   const [removed, setRemoved] = useState<string[]>([]);
   const [previewing, showPreview] = useState(false);
   const [returning, setReturning] = useState(false);
@@ -76,16 +80,19 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
   const { height: windowHeight, width } = useWindowDimensions();
   const { vertical, fold } = useScreen();
   const layout = `${width}x${windowHeight}`;
+  // Animate the position (closed, keyboard, expanded), not a pixel height
+  // from the original orientation. Resize without reopening the picker.
   const tray = useSharedValue(0);
-  const panelHeight = panel?.size ?? 0;
+  const { regular, expanded } = attachmentHeights(windowHeight, layout, panel);
+  const trayHeight = useDerivedValue(() => tray.value <= 1
+    ? bottom + (regular - bottom) * tray.value
+    : regular + (expanded - regular) * (tray.value - 1));
   // Keep the grid at least keyboard-sized during the editor handoff. Once
   // expanded, the system picker adds its own Photos and Albums header.
-  const gridStyle = useAnimatedStyle(() => ({ height: Math.max(panelHeight, tray.value) }));
-  const resizeGrid = useCallback((expanded: boolean) => {
-    if (!panelHeight || closing) return;
-    const target = expanded ? Math.max(panelHeight, Math.round(windowHeight * 0.60)) : panelHeight;
-    tray.set(withTiming(target, slide));
-  }, [closing, panelHeight, tray, windowHeight]);
+  const gridStyle = useAnimatedStyle(() => ({ height: Math.max(regular, trayHeight.value) }));
+  const resizeGrid = useCallback((open: boolean) => {
+    if (!closing) tray.set(withTiming(open ? 2 : 1, slide));
+  }, [closing, tray]);
   const rise = useSharedValue(-1);
   const held = useSharedValue(0);
   const restoreInput = useRef(false);
@@ -93,7 +100,7 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
   const height = useDerivedValue(() => {
     if (held.value > 0) return held.value;
     if (lifting && rise.value >= 0) return Math.max(bottom, rise.value);
-    return Math.max(bottom, -keyboard.value, tray.value);
+    return Math.max(bottom, -keyboard.value, trayHeight.value);
   });
 
   // The UIKit picker and the editor are both first responders. Keep the
@@ -210,7 +217,7 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
     if (editor === null) return;
     if (editor !== undefined && !swap) rise.set(bottom);
     setRemoved([]);
-    setPanel({ size, swap, editor, session: ++sequence.current, camera });
+    setPanel({ size, layout, swap, editor, session: ++sequence.current, camera });
     setReturning(false);
   }
 
@@ -223,16 +230,16 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
       return;
     }
     if (closing) {
-      if (tray.get() > panel.size) tray.set(withTiming(panel.size, slide));
+      if (tray.get() > 1) tray.set(withTiming(1, slide));
       return;
     }
-    if (panel.swap) tray.set(panel.size);
+    if (panel.swap) tray.set(1);
     else {
-      tray.set(bottom);
-      tray.set(withTiming(panel.size, slide));
+      tray.set(0);
+      tray.set(withTiming(1, slide));
     }
     if (panel.swap || input.current?.isFocused()) void KeyboardController.dismiss({ animated: false });
-  }, [panel, closing, input, bottom, tray]);
+  }, [panel, closing, input, tray]);
 
   const close = useCallback(() => {
     setReturning(true);
@@ -316,6 +323,21 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
     setSlots(staged.current.filter(item => item.id !== id));
   }
 
+  function failedPick(reason?: string) {
+    if (!onAttach || singlePhoto || staged.current.length) {
+      showAlert('Couldn’t add attachment', reason);
+      return;
+    }
+    // A failed conversion doesn't grant consent to send unprocessed bytes.
+    // Ask for a fresh selection and leave it in the composer for review.
+    const limit = canSendLargeFiles ? '4 GB' : '4 MiB';
+    showAlert('Couldn’t prepare this media',
+      `You can choose a file up to ${limit}. Originals can include location, sound and camera details.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Choose file', onPress: () => { if (live.current) onAttach('file'); } },
+      ]);
+  }
+
   function pick(event: PickEvent) {
     if (!panel || closing || !live.current || staged.current.some(slot => slot.image && slot.asFile)) {
       if (event.state === 'selected') releaseDraftSource(event.photo.source);
@@ -353,18 +375,11 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
       if (added.length) setSlots(updatePick(current, event.id, added[0]));
       else {
         remove(event.id);
-        showAlert('Couldn’t add attachment', warning);
+        failedPick(warning);
       }
     } else {
       if (id) remove(id);
-      if (event.state === 'videoError' && canSendLargeFiles && onAttach && !staged.current.length) {
-        showAlert('Couldn’t prepare this clip', 'You can send the original as a file up to 4 GB.', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Choose file', onPress: () => onAttach('file') },
-        ]);
-        return;
-      }
-      showAlert('Couldn’t add attachment', singlePhoto ? 'Try another photo.' : event.state === 'videoError' ?
+      failedPick(singlePhoto ? 'Try another photo.' : event.state === 'videoError' ?
         'Choose an H.264 MP4 up to 4 MB.' : 'Try another photo or video.');
     }
   }

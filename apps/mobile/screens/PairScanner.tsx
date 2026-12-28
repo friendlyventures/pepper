@@ -89,7 +89,7 @@ export function PairScanner(target: ScanTarget) {
           {denied ? 'Camera access is off' : 'Camera unavailable'}
         </Text>
         <Text style={[base.copy, s.center]}>
-          {desktop ? 'Use your phone’s Camera app to scan the code, or sign in directly on your computer with a passkey.'
+          {desktop ? 'Use the Camera app to scan the code, or sign in directly on your computer with a passkey.'
             : denied ? 'Allow camera access in Settings to scan a QR code, or paste your node link.'
             : 'Paste your node link to connect without a camera.'}
         </Text>

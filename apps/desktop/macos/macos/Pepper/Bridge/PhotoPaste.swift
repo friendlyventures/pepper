@@ -80,7 +80,7 @@ enum PhotoPaste {
 
     private static func file(_ item: NSPasteboardItem, anyType: Bool = false) -> URL? {
         guard let value = item.string(forType: .fileURL), let url = URL(string: value),
-              url.isFileURL, url.path.hasPrefix("/"), url.host?.isEmpty != false || url.host == "localhost",
+              AttachmentData.isLocalFile(url),
               anyType || acceptsType(UTType(filenameExtension: url.pathExtension)) else { return nil }
         return url
     }
@@ -105,7 +105,15 @@ enum PhotoPaste {
     // links or HTML as paths, and never resolve file promises on paste.
     @MainActor static func handle(_ board: NSPasteboard, composer: String, drop: Bool = false,
                                   emit: @escaping Emit) -> Bool {
-        let items = (board.pasteboardItems ?? []).filter { drop || file($0) != nil || $0.availableType(from: types) != nil }
+        let entries = board.pasteboardItems ?? []
+        // Reject the whole Finder selection before filtering out non-media items.
+        if !drop, entries.count > 1, entries.contains(where: { $0.types.contains(.fileURL) && file($0) == nil }) {
+            Batch(composer, emit).fail("Attach files one at a time, separately from photos and videos.")
+            return true
+        }
+        // A copied image may include a URL to its source document. Keep the image in that case.
+        let allowDocument = entries.count == 1 && (drop || entries[0].availableType(from: types) == nil)
+        let items = entries.filter { drop || file($0, anyType: allowDocument) != nil || $0.availableType(from: types) != nil }
         guard !items.isEmpty else { return false }
         let batch = Batch(composer, emit)
         if stillOnly(composer), items.count != 1 { batch.fail("Choose one still photo."); return !drop }
@@ -120,7 +128,7 @@ enum PhotoPaste {
         var remaining = MotionAttachment.inputLimit
         var sources: [Source] = []
         for item in items {
-            if let url = file(item, anyType: drop && items.count == 1) {
+            if let url = file(item, anyType: allowDocument) {
                 sources.append(.file(url, original: drop))
             } else {
                 guard let type = item.availableType(from: types),
@@ -137,7 +145,7 @@ enum PhotoPaste {
                 }
             }
         }
-        batch.convert(sources)
+        batch.convert(sources, allowDocument: allowDocument)
         return true
     }
 
@@ -169,7 +177,7 @@ enum PhotoPaste {
             results.removeAll()
         }
 
-        func convert(_ sources: [Source]) {
+        func convert(_ sources: [Source], allowDocument: Bool = false) {
             Task {
                 if stillOnly(composer) {
                     guard sources.count == 1, let image = await sources[0].encode(still: true)
@@ -179,7 +187,7 @@ enum PhotoPaste {
                 for (index, source) in sources.enumerated() {
                     // Share only the extension and an expiring handle. Both desktops
                     // check the same document policy before staging any bytes.
-                    if sources.count == 1, case .file(let url, _) = source,
+                    if allowDocument, sources.count == 1, case .file(let url, _) = source,
                        !acceptsType(UTType(filenameExtension: url.pathExtension)),
                        !acceptsType(try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) {
                         return finish(["fileTicket": PepperAttachments.offer(url), "fileExtension": url.pathExtension])

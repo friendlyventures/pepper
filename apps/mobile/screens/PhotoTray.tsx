@@ -1,8 +1,9 @@
 import { requireNativeView } from 'expo';
 import { useCallback, useMemo, useState } from 'react';
-import { type NativeSyntheticEvent, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { type NativeSyntheticEvent, PanResponder, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle, useEvent, withTiming } from 'react-native-reanimated';
 
+import { libraryLabel, maxColumn } from '../conversationLayout';
 import type { DraftMedia } from '../draftMedia';
 import { CameraTile } from './CameraTile';
 import { SymbolView } from './symbols';
@@ -49,11 +50,15 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
   const full = count >= limit;
   const hasMedia = count > 0;
   const label = videos ? 'Photos & videos' : 'Photos';
-  const { width } = useWindowDimensions();
+  // The sidebar can resize without a window change. Decide which labels fit
+  // from the tray's layout, keeping the icon targets intact at 320dp.
+  const [width, setWidth] = useState(0);
+  const [short, setShort] = useState(false);
   const [expand, setExpand] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [standalone, setStandalone] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const library = onAttach ? libraryLabel(width, expanded, gifEnabled, label) : label;
   const resize = useCallback((next: boolean) => {
     if (next === expanded || closing || (next && (standalone || libraryOpen || previewing))) return;
     setExpanded(next);
@@ -103,7 +108,8 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
     </Pressable>
   );
   return (
-    <View style={[s.panel, { paddingBottom: bottomInset + inset }]} testID="photo-tray" onAccessibilityEscape={onClose}>
+    <View style={[s.panel, { paddingBottom: bottomInset + inset }]} testID="photo-tray" onAccessibilityEscape={onClose}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       <View style={s.media}>
         <Animated.View style={tileStyle} {...(!standalone && drag.panHandlers)} pointerEvents={expanded ? 'none' : 'auto'}
           accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}>
@@ -111,7 +117,8 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
         </Animated.View>
         <Grid testID="photo-grid" style={standalone ? s.launcher : s.grid} expand={expand} videos={videos} gridExpanded={expanded}
           capacity={capacity} removed={removed} closing={closing} onPhoto={receive} />
-        {standalone && <View style={s.choices}>
+        {standalone && <View style={s.choices}
+          onLayout={event => setShort(event.nativeEvent.layout.height < 4 * 48 + 3 * 4)}>
           <View style={s.mediaChoices}>
             <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={full}
               style={({ pressed }) => [s.choice, (pressed || full) && base.pressed]} onPress={openLibrary}>
@@ -120,23 +127,23 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
             </Pressable>
             {gif}
           </View>
-          {onAttach && <>
+          {onAttach && <View style={short ? s.mediaChoices : s.otherChoices}>
             <Pressable accessibilityRole="button" accessibilityLabel="Attach file" disabled={hasMedia}
               style={({ pressed }) => [s.choice, (pressed || hasMedia) && base.pressed]} onPress={() => onAttach('file')}>
               <SymbolView name="doc" size={26} tintColor={color.primary} />
-              <Text style={s.label}>File</Text>
+              {!short && <Text style={s.label}>File</Text>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Record voice message" disabled={hasMedia}
               style={({ pressed }) => [s.choice, (pressed || hasMedia) && base.pressed]} onPress={() => onAttach('voice')}>
               <SymbolView name="mic" size={26} tintColor={color.primary} />
-              <Text style={s.label}>Voice</Text>
+              {!short && <Text style={s.label}>Voice</Text>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Share location" disabled={hasMedia}
               style={({ pressed }) => [s.choice, (pressed || hasMedia) && base.pressed]} onPress={() => onAttach('location')}>
               <SymbolView name="mappin.and.ellipse" size={26} tintColor={color.primary} />
-              <Text style={s.label}>Location</Text>
+              {!short && <Text style={s.label}>Location</Text>}
             </Pressable>
-          </>}
+          </View>}
         </View>}
       </View>
       {!standalone && <View style={[s.actions, !!onAttach && s.compact, expanded && gifEnabled && s.tight]}>
@@ -145,8 +152,7 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
           style={({ pressed }) => [s.action, !!onAttach && s.library, (pressed || full) && base.pressed]} onPress={openLibrary}>
           <ControlSurface radius={24} fallback={color.panel} />
           <SymbolView name="photo.on.rectangle" size={20} tintColor={color.text} />
-          {(!onAttach || width >= (expanded ? 390 : 340) + (gifEnabled ? 54 : 0)) &&
-            <Text style={s.label} numberOfLines={1}>{width < 460 && onAttach ? 'Photos' : label}</Text>}
+          {library && <Text style={s.label} numberOfLines={1}>{library}</Text>}
         </Pressable>
         {onAttach && <>
           {gif}
@@ -161,13 +167,14 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
 
 const inset = 8;
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
-  panel: { flex: 1, borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: 'hidden',
+  panel: { flex: 1, width: '100%', maxWidth: maxColumn, alignSelf: 'center', borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: 'hidden',
     backgroundColor: color.surface, paddingTop: inset, gap: 14, justifyContent: 'center' },
   media: { flex: 1, flexDirection: 'row', marginHorizontal: 16, gap: 3 },
   grid: { flex: 1 },
   launcher: { position: 'absolute', width: 1, height: 1 },
   choices: { flex: 1, gap: 4 },
   mediaChoices: { flex: 1, flexDirection: 'row', gap: 4 },
+  otherChoices: { flexGrow: 3, flexBasis: 8, gap: 4 },
   choice: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     borderRadius: 16, backgroundColor: color.panel, gap: 8 },
   actions: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, gap: 14 },

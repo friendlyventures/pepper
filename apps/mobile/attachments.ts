@@ -32,6 +32,20 @@ export function safeFileName(name: string) {
   return leaf || 'File';
 }
 
+// A document picker or share supplies original bytes or a private upload ID.
+// Keep provider metadata out of the draft, especially paths and source URLs.
+export function selectedFile({ name, size, jpeg, localFileId }: {
+  name: string; size: number; jpeg: string; localFileId?: string;
+}): Extract<ChatAttachment, { kind: 'file' }> {
+  if (typeof name !== 'string' || /[/\\]/.test(name) || name === '.' || name === '..') {
+    throw new Error('Choose a file with a valid name.');
+  }
+  const file = { kind: 'file' as const, name: safeFileName(name), size, jpeg,
+    ...(localFileId !== undefined && { localFileId }) };
+  attachmentInfo(file);
+  return file;
+}
+
 export function attachmentInfo(attachment: ChatAttachment): AttachmentInfo {
   const { kind, jpeg, size } = attachment;
   if (attachment.localFileId !== undefined) {

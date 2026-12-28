@@ -1,8 +1,9 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactEventHandler, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Ellipsis, Pause, Play, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Ellipsis, Image, Pause, Play, Reply, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { photoQuote, photoQuoteSize } from '../../shared/photoReply';
 import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
-import { galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
+import { canShowInChat, galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
 import type { ChatImage, Message } from '../../../mobile/model';
 import { galleryPages } from '../../shared/galleryPages';
 import { livePhotoVideoURI } from '../../shared/livePhoto';
@@ -11,7 +12,7 @@ import { deferredVideo } from '../../../mobile/receivedVideo';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
 import { saveVideo, videoBlob } from './receivedVideo';
 import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
-import { copyClip, copyPhoto, photoMenu, saveFile, savePhoto } from './shell';
+import { copyClip, copyPhoto, photoMenu, sharedMediaMenu, saveFile, savePhoto } from './shell';
 import { GifPosterContext, posterKey } from './gifPosters';
 import { Glass } from './Glass';
 import { PhotoDownload } from './TransferProgress';
@@ -48,7 +49,7 @@ function useMedia(message: Message, enabled: boolean | 'cached', initial?: strin
   return { uri, failed, retry, ...poster };
 }
 
-export type PhotoSelection = { message: Message; uri: string };
+export type PhotoSelection = { message: Message; uri?: string };
 
 // Only muted GIF loops are managed here. Explicit video and audio playback
 // stays under user control. A GIF opened in the gallery can play on demand
@@ -92,23 +93,39 @@ function MotionSymbol() {
   </svg>;
 }
 
-export function BubblePhoto({ message, open, children, showDownload = true }: {
-  message: Message; open: (selection: PhotoSelection) => void; children?: ReactNode; showDownload?: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
+function useNearPhoto<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
   const [near, setNear] = useState(false);
-  const deferred = deferredVideo(message);
-  const { uri, retry, failed, poster, onLoadStart } = useMedia(message, near && !deferred);
-  const [decoded, setDecoded] = useState(false);
-  if (!uri && decoded) setDecoded(false);
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '320px' });
     observer.observe(ref.current!);
     return () => observer.disconnect();
   }, []);
+  return { ref, near };
+}
+
+export function QuoteThumbnail({ message }: { message: Message }) {
+  const { ref, near } = useNearPhoto<HTMLSpanElement>();
+  const { source, failed } = useMediaSource(message, near);
+  return <span ref={ref} className="chat-quote-thumbnail" style={{ width: photoQuoteSize, height: photoQuoteSize }}>
+    {source ? <img src={source} onError={failed} alt="" draggable={false}/> : <Image size={16} aria-hidden/>}
+  </span>;
+}
+
+export type MediaMenu = Pick<React.HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'aria-keyshortcuts'>;
+
+export function BubblePhoto({ message, open, children, menu, showDownload = true }: {
+  message: Message; open: (selection: PhotoSelection) => void; children?: ReactNode; showDownload?: boolean;
+  menu?: MediaMenu;
+}) {
+  const { ref, near } = useNearPhoto<HTMLDivElement>();
+  const deferred = deferredVideo(message);
+  const { uri, retry, failed, poster, onLoadStart } = useMedia(message, near && !deferred);
+  const [decoded, setDecoded] = useState(false);
+  if (!uri && decoded) setDecoded(false);
   const { width, height, kind, motionSize } = message.image!;
   const loading = !deferred && (uri === undefined || (!!uri && !kind && !decoded));
-  return <div ref={ref} className="chat-photo" data-still={!kind || undefined} aria-busy={loading || undefined}
+  return <div ref={ref} className="chat-photo" {...menu} data-still={!kind || undefined} aria-busy={loading || undefined}
     data-png={uri?.startsWith('data:image/png;') || undefined} style={{ aspectRatio: width / height }}>
     {deferred ? <button className="chat-video-download" aria-label={'Play video, ' + mediaBytesLabel(message.image!.size!)}
       onClick={() => open({ message, uri: '' })}>
@@ -163,7 +180,7 @@ function MotionClip({ src, muted, finish }: {
 }
 
 type PageProps = {
-  message: Message; initial?: string; dismiss: () => void;
+  message: Message; initial?: string; dismiss: () => void; reply?: () => void; showInChat?: () => void;
   mode: ReturnType<typeof galleryPages>[number]['mode'];
   previousFrame?: string; presented: (uri: string) => void;
   navigate: (step: number) => void; position: number; total: number; onWheel: (dx: number) => void;
@@ -244,6 +261,9 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const { uri, dismiss, failed } = props;
   const page = 'message' in props ? props : undefined;
   const { message, initial, navigate, position = 0, total = 1, onWheel, retry, poster, onLoadStart } = page ?? {};
+  // A native menu can outlive a change to the chat's permissions.
+  const actions = useRef(page);
+  useLayoutEffect(() => { actions.current = page; }, [page]);
   const caption = 'caption' in props ? props.caption : props.message.body;
   const gif = message?.image?.kind === 'gif';
   const video = message?.image?.kind === 'video';
@@ -264,6 +284,8 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const thumbnail = !poster && opening && message?.notificationThumbnail;
   const preview = thumbnail ? 'data:image/jpeg;base64,' + thumbnail
     : !poster && opening && !waiting && page?.previousFrame;
+  const reply = preview ? undefined : page?.reply;
+  const canOpenMenu = !preview && (!!uri || !!page?.showInChat);
   const anchor = useRef<{ x: number; y: number; u: number; v: number } | undefined>(undefined);
   const dimensions = message?.image;
   const aspect = dimensions ? dimensions.width / dimensions.height : 1;
@@ -325,12 +347,16 @@ function MediaViewer(props: GalleryPage | Portrait) {
     } catch { setError(action === 'copy' ? 'Couldn’t copy media.' : 'Couldn’t save media.'); }
   };
   const menu = async (x: number, y: number) => {
-    if (!uri || preview || menuOpen.current) return;
+    if (!canOpenMenu || menuOpen.current) return;
     menuOpen.current = true;
     show();
     try {
-      const action = await photoMenu(Math.round(x), Math.round(y));
-      if (surface.current) await act(action);
+      const action = uri ? await photoMenu(Math.round(x), Math.round(y), !!reply, !!page?.showInChat)
+        : await sharedMediaMenu(Math.round(x), Math.round(y)) ? 'showInChat' : null;
+      if (!surface.current) return;
+      if (action === 'reply') actions.current?.reply?.();
+      else if (action === 'showInChat') actions.current?.showInChat?.();
+      else await act(action);
     } catch { setError('Couldn’t open the menu.'); }
     finally {
       menuOpen.current = false;
@@ -355,6 +381,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
     const command = event.ctrlKey || event.metaKey;
     if (event.key === 'ArrowLeft') navigate?.(-1);
     else if (event.key === 'ArrowRight') navigate?.(1);
+    else if (command && event.key.toLowerCase() === 'r' && reply) reply();
     else if (command && event.key.toLowerCase() === 's') void act('save');
     else if (command && event.key.toLowerCase() === 'c') void act('copy');
     else if (command && event.key.toLowerCase() === 'w') dismiss();
@@ -465,10 +492,11 @@ function MediaViewer(props: GalleryPage | Portrait) {
       </div>}
       <div data-glass="toolbar" role="group" aria-label={total > 1 ? 'Media ' + (position + 1) + ' of ' + total : 'Media'}>
         <Glass/>
+        {reply && <button aria-label="Reply" title="Reply (Ctrl+R)" aria-keyshortcuts="Control+R" onClick={reply}><Reply/></button>}
         {video && <button aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlayback}>
           {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}
         </button>}
-        <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!uri || !!preview}
+        <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!canOpenMenu}
           onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
             void menu(rect.left + rect.width / 2, rect.bottom + 6);
@@ -500,8 +528,9 @@ export function ProfilePhoto({ photo, name, dismiss }: { photo: string; name: st
   </MediaDialog>;
 }
 
-export function Gallery({ items, start, dismiss }: {
-  items: Message[]; start: PhotoSelection; dismiss: () => void;
+export function Gallery({ items, start, dismiss, reply, showInChat }: {
+  showInChat?: (message: Message) => void;
+  items: Message[]; start: PhotoSelection; dismiss: () => void; reply?: (key: string) => void;
 }) {
   const initialKey = galleryKey(start.message);
   const [key, setKey] = useState(initialKey);
@@ -537,6 +566,8 @@ export function Gallery({ items, start, dismiss }: {
   return <MediaDialog label="Media" dismiss={dismiss}>
     {pages.map(({ item, mode }) => <MediaPage key={galleryKey(item)} message={item} mode={mode}
       initial={galleryKey(item) === initialKey ? start.uri : undefined}
+      showInChat={mode === 'selected' && showInChat && canShowInChat(item) ? () => showInChat(item) : undefined}
+      reply={mode === 'selected' && reply && photoQuote(item) ? () => reply(galleryKey(item)) : undefined}
       previousFrame={frame?.key !== key ? frame?.uri : undefined}
       presented={uri => setFrame({ key, uri })}
       dismiss={dismiss} position={index} total={items.length} navigate={navigate} onWheel={onWheel}/>)}

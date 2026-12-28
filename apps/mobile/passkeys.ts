@@ -26,7 +26,7 @@ const messages = {
   wrongNode: 'This passkey belongs to another node. Choose a passkey for this node.',
   wrongAccount: 'This passkey belongs to another account. Choose the passkey for the account shown here.',
   invalid: 'The node sent an invalid passkey request. Check your invitation.',
-  unavailable: 'Couldn’t use a passkey. Check your phone’s passkey settings and try again.',
+  unavailable: 'Couldn’t use a passkey. Check your passkey settings and try again.',
   busy: 'Finish the current passkey request first.',
 };
 

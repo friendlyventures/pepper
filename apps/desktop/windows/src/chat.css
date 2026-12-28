@@ -112,7 +112,8 @@ button.chat-person:hover { background: var(--surface); }
 .chat-intent { padding: 8px 7px 0 var(--bubble-x); color: var(--primary); font-size: 12px; }
 .chat-intent > :first-child { min-width: 0; flex: 1; }
 .chat-intent button { width: 28px; height: 28px; color: var(--muted); }
-.chat-intent button svg { border-radius: 50%; padding: 3px; color: var(--panel); background: var(--muted); }
+.chat-intent button.chat-preview-photo { width: auto; height: auto; display: block; border-radius: 7px; }
+.chat-intent button > svg { border-radius: 50%; padding: 3px; color: var(--panel); background: var(--muted); }
 .chat-edit {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
@@ -365,6 +366,9 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
 .chat-row { --row-gap: 3px; display: flex; align-items: center; position: relative; padding-bottom: var(--row-gap); }
 /* Keep the departing text above the glass without covering the input's hit target. */
 .chat-row[data-sending] { z-index: 1; pointer-events: none; }
+/* The translated bubble's full layout box can extend below its moving
+   clip. Keep that invisible overflow out of scrollHeight during a send. */
+.chat-history:has(.chat-row[data-sending="photo"]) { overflow: clip; }
 .chat-row[data-sending] .chat-status { visibility: hidden; }
 .chat-pane:has(.chat-row[data-sending]) .chat-field textarea::placeholder { color: transparent; }
 .chat-row[data-end="true"] { --row-gap: 8px; }
@@ -534,7 +538,7 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
 /* Paint the full card before the observer starts the transfer. Keep this
    static so cached photos don't flash a spinner or start a second animation. */
 .chat-photo[data-still][aria-busy] {
-  background: linear-gradient(135deg, #80808029, #8080800d), var(--bubble);
+  background: var(--photo-poster, linear-gradient(135deg, #80808029, #8080800d)) center / cover, var(--bubble);
 }
 .chat-photo[aria-busy] > button > img { visibility: hidden; }
 .chat-photo > img, .chat-photo > button:not(.chat-transfer), .chat-photo > button > :is(img, video) {
@@ -700,6 +704,9 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-quote { display: grid; text-align: left; font-size: 12px; line-height: 16px; border-left: 2px solid var(--primary); padding-left: 7px; }
 .chat-quote strong { color: var(--primaryHover); }
 .chat-quote span { color: var(--muted); }
+.chat-quote:has(.chat-quote-thumbnail) { grid-template-columns: auto minmax(0, 1fr); column-gap: 7px; align-items: center; }
+.chat-quote-thumbnail { display: grid; place-items: center; grid-row: span 2; border-radius: 7px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.chat-quote-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .chat-card { position: relative; margin: 8px; max-width: calc(100% - 16px); }
 .chat-text + .chat-card { margin-top: 0; }
 .chat-card button:first-child {
@@ -792,6 +799,18 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-reactors > span { display: flex; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--pill); }
 .chat-reactors > span + span { margin-left: -7px; }
 .chat-reaction-count { font-size: 13px; font-weight: 600; padding-right: 6px; }
+.chat-reactions button.chat-photo-badge {
+  --pill: var(--background);
+  min-width: var(--photo-badge-width);
+  height: var(--photo-badge-height);
+  justify-content: center;
+  padding: 0 7px;
+  color: var(--text);
+  box-shadow: 0 1px 4px #0002, inset 0 0 0 1px #0001;
+}
+.chat-photo-badge .chat-emoji { font-size: var(--photo-badge-emoji); }
+.chat-photo-badge .chat-reaction-count { font-size: var(--photo-badge-count); padding: 0; }
+.chat-photo-badge[aria-pressed="true"] .chat-reaction-count { color: var(--primary); }
 /* Reserve the same line for the pending clock and its delivery receipt. */
 .chat-status { margin: 3px 5px 0; color: var(--muted); font-size: 11px; line-height: 14px; min-height: 1lh; }
 .chat-status.chat-saving { position: absolute; right: 100%; bottom: 3px; margin: 0; padding: 4px; }

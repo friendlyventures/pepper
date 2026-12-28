@@ -17,7 +17,7 @@ import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
 import { PairScreen } from '../../screens';
 import { ChatSearchProvider } from '../../screens/ChatSearch';
-import { useSidebarWidth } from '../../screens/ChatList';
+import { useChatPanes } from '../../screens/ChatSidebar';
 import { DesktopSignIn } from '../../screens/DesktopSignIn';
 import { PhotoLightboxProvider } from '../../screens/PhotoLightbox';
 import { ScreenProvider, useScreen } from '../../screens/Screen';
@@ -44,15 +44,15 @@ type Invitations = {
 
 function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
   const { base, color, navigation } = useTheme();
-  const sidebar = useSidebarWidth();
+  const sidebar = useChatPanes();
   const { vertical } = useScreen();
   return (
     <GestureHandlerRootView style={base.screen}>
       <KeyboardProvider>
         <ChatContext.Provider value={value}>
-          <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
-            <ThemeProvider value={navigation}>
-              <ChatSearchProvider key={value.account.id}>
+          <ChatSearchProvider key={value.account.id}>
+            <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
+              <ThemeProvider value={navigation}>
               <Stack screenOptions={{
                 // On a vertical bar UIKit keeps the items stationary during a
                 // push or interactive pop. The chat still lays out edge to edge.
@@ -73,9 +73,9 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 <Stack.Screen name="conversation" options={{ animation: sidebar ? 'none' : 'default' }} />
                 <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
               </Stack>
-              </ChatSearchProvider>
-            </ThemeProvider>
-          )}</PhotoLightboxProvider>
+              </ThemeProvider>
+            )}</PhotoLightboxProvider>
+          </ChatSearchProvider>
           {value.requests && invitations?.invitation?.type === 'contact' && (
             <AddContact link={invitations.invitation.value} requests={value.requests} notice={invitations.notice}
               change={value => invitations.setInvitation({ type: 'contact', value })}
@@ -116,7 +116,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
   }, [value.contacts, device.nodeId, invitations.invitation, path, router, value.connection]);
   if (value.connection === 'revoked') {
     return <SafeAreaView style={[base.screen, base.center]}>
-      <Text style={base.copy}>Couldn’t clear this phone’s local data.</Text>
+      <Text style={base.copy}>Couldn’t clear local data on this device.</Text>
       <Button title="Retry cleanup" onPress={() => void value.endSession('forget')} />
     </SafeAreaView>;
   }
@@ -230,7 +230,7 @@ export default function Layout() {
   const disconnect = useCallback((action: SessionAction) => {
     setReviewing(false);
     setLinks({ ...noInvitation, notice: action === 'delete' ? 'Account deleted. You can remove its passkey from your password manager.'
-      : action === 'forget' ? 'This phone’s local chat history was cleared.' : '' });
+      : action === 'forget' ? 'Chat history on this device was cleared.' : '' });
     setSharing(false);
     setBlockers(0);
     setPassive(0);

@@ -279,7 +279,7 @@ final class MessageMenu: NSObject {
                 if !secondary && id == "message-photo" {
                     return PhotoSurface.find(in: current)?.open() == true ? nil : event
                 }
-                if id.hasPrefix("message-menu:") || (secondary && (id.hasPrefix("chat-menu:") || id.hasPrefix("transcript:"))),
+                if id.hasPrefix("message-menu:") || (secondary && (id.hasPrefix("chat-menu:") || id.hasPrefix("transcript:") || id.hasPrefix("shared-media:"))),
                    let anchor = MessageAnchor.find(in: current),
                    let options = anchor.menuOptions, options["menuId"] as? String == id {
                     if secondary {
@@ -373,15 +373,18 @@ final class MessageMenu: NSObject {
                                            source: NSView?, resolve: @escaping RCTPromiseResolveBlock) {
         guard let screen = window.screen, window.isVisible, window.attachedSheet == nil else { resolve(nil); return }
         Self.dismiss()
-        if (options["menuId"] as? String)?.hasPrefix("transcript:") == true {
+        let id = options["menuId"] as? String ?? ""
+        let shared = id.hasPrefix("shared-media:")
+        if shared || id.hasPrefix("transcript:") {
             let showing = options["showingTimes"] as? Bool == true
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.allowsContextMenuPlugIns = false
-            let item = menu.addItem(withTitle: showing ? "Hide Times" : "Show Times", action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+            let title = shared ? "Show in Chat" : (showing ? "Hide Times" : "Show Times")
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: shared ? "bubble.left" : "clock", accessibilityDescription: nil)
             guard menu.popUp(positioning: nil, at: anchor, in: nil) else { resolve(nil); return }
-            resolve(showing ? "hideTimes" : "showTimes")
+            resolve(shared ? "showInChat" : (showing ? "hideTimes" : "showTimes"))
             return
         }
         if let pinned = options["pinned"] as? Bool {

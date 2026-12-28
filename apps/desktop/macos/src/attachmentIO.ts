@@ -1,4 +1,6 @@
 import { NativeModules } from 'react-native';
+import { toByteArray } from 'base64-js';
+import { checkDocumentHeader } from '../../shared/documentDrop';
 import { discardFile, registerLargeFiles } from '../../../mobile/largeFiles';
 import { safeFileName } from '../../../mobile/attachments';
 import { fileKind } from '../../../mobile/filePreview';
@@ -34,6 +36,15 @@ export function discardDraft(file?: ChatAttachment | null) {
 export async function pickFile(large: boolean, ticket?: string): Promise<ChatAttachment | null> {
   const file = await (ticket ? bridge.takeDrop(ticket, large) : large ? bridge.pickOriginal() : bridge.pickFile());
   if (!file) return null;
+  if (ticket) {
+    try {
+      const encoded = file.localFileId ? await bridge.readChunk(file.localFileId, 0, 1024 * 1024) : file.jpeg;
+      checkDocumentHeader(toByteArray(encoded.slice(0, 24)));
+    } catch (error) {
+      discardDraft(file);
+      throw error;
+    }
+  }
   return { kind: 'file', name: safeFileName(file.name), size: file.size, jpeg: file.jpeg,
     ...(file.localFileId && { localFileId: file.localFileId }) };
 }

@@ -1,7 +1,11 @@
 package com.friendlyventures.pepper.actions
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.provider.OpenableColumns
@@ -13,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import expo.modules.kotlin.AppContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
@@ -37,37 +42,68 @@ private suspend fun <I> document(context: AppContext, contract: ActivityResultCo
 
 internal suspend fun pickFile(context: AppContext, originals: Boolean = false) = withContext(Dispatchers.IO) {
   val uri = document(context, OpenDocument(), arrayOf("*/*")) ?: return@withContext null
+  grantedFileType(checkNotNull(context.reactContext), uri)
+  readDocument(context, uri, originals)
+}
+
+// Treat the grant as an opaque stream. Never resolve the URI or provider name
+// to a local path, even when the provider is backed by the filesystem.
+internal fun grantedFileType(context: Context, uri: Uri): String? {
+  require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
+  require(context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+    Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+  val type = context.contentResolver.getType(uri)
+  when (shareMime(type)) {
+    android.provider.DocumentsContract.Document.MIME_TYPE_DIR, "inode/directory", "inode/symlink" ->
+      throw IllegalArgumentException("Choose a file.")
+  }
+  return type
+}
+
+// Called on IO with a picker URI or an explicitly granted share stream.
+internal fun readDocument(context: AppContext, uri: Uri, originals: Boolean, active: () -> Boolean = { true }): Map<String, Any> {
   val resolver = checkNotNull(context.reactContext).contentResolver
   val cols = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
   val name = resolver.query(uri, cols, null, null, null)?.use {
     if (!it.moveToFirst()) return@use null
     val size = it.getColumnIndex(OpenableColumns.SIZE)
     if (size >= 0 && !it.isNull(size)) require(it.getLong(size) <= if (originals) MAX_ORIGINAL else LIMIT.toLong())
-    it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+    val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+    if (column >= 0) it.getString(column)?.substringAfterLast('/')?.substringAfterLast('\\') else null
   } ?: "File"
-  // Provider sizes are optional and can be stale. Always enforce limits on
-  // the bytes actually read and leave the picker with an independent copy.
-  checkNotNull(resolver.openInputStream(uri)).use { source ->
-    val small = ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (true) {
-      val count = source.read(buffer)
-      if (count < 0) break
-      require(count > 0)
-      if (small.size() + count <= LIMIT) {
-        small.write(buffer, 0, count)
-        continue
-      }
-      require(originals)
-      val file = newUpload(context)
-      val id = file.name
-      check(file.createNewFile())
-      try {
+  val source = checkNotNull(resolver.openInputStream(uri))
+  return copyDocument(source, name, originals, active) { newUpload(context) }
+}
+
+// Provider sizes can be missing or stale. Enforce limits while reading and
+// keep ownership of the private copy until both streams close successfully.
+internal fun copyDocument(
+  source: InputStream, name: String, originals: Boolean, active: () -> Boolean, newFile: () -> File
+): Map<String, Any> {
+  var staged: File? = null
+  try {
+    source.use {
+      val small = ByteArrayOutputStream()
+      val buffer = ByteArray(64 * 1024)
+      while (true) {
+        check(active())
+        val count = source.read(buffer)
+        if (count < 0) break
+        require(count > 0)
+        if (small.size() + count <= LIMIT) {
+          small.write(buffer, 0, count)
+          continue
+        }
+        require(originals)
+        val file = newFile()
+        check(file.createNewFile())
+        staged = file
         var total = (small.size() + count).toLong()
         file.outputStream().buffered().use { sink ->
           small.writeTo(sink)
           sink.write(buffer, 0, count)
           while (true) {
+            check(active())
             val length = source.read(buffer)
             if (length < 0) break
             total += length
@@ -75,14 +111,14 @@ internal suspend fun pickFile(context: AppContext, originals: Boolean = false) =
             sink.write(buffer, 0, length)
           }
         }
-        return@withContext mapOf("name" to name, "size" to total, "jpeg" to "", "localFileId" to id)
-      } catch (error: Throwable) {
-        file.delete()
-        throw error
+        return mapOf("name" to name, "size" to total, "jpeg" to "", "localFileId" to file.name)
       }
+      require(small.size() > 0)
+      return mapOf("name" to name, "size" to small.size(), "jpeg" to Base64.encodeToString(small.toByteArray(), Base64.NO_WRAP))
     }
-    require(small.size() > 0)
-    mapOf("name" to name, "size" to small.size(), "jpeg" to Base64.encodeToString(small.toByteArray(), Base64.NO_WRAP))
+  } catch (error: Throwable) {
+    staged?.delete()
+    throw error
   }
 }
 

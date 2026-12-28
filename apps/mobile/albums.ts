@@ -28,6 +28,11 @@ export function isAlbumPhoto(message: Message): boolean {
   return !!part(message);
 }
 
+export function photoReplyLabel(message: Message) {
+  const slot = part(message);
+  return slot ? `Photo ${slot.index + 1} of ${slot.count}` : 'Photo';
+}
+
 // One sealed preview can arrive before the rest of the album. Advertise its
 // original position without inventing messages or reviving deleted siblings.
 export function pendingAlbum(photos: readonly Message[]) {

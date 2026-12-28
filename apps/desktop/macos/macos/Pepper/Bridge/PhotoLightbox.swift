@@ -78,6 +78,11 @@ extension AppDelegate {
         PhotoSurface.find(in: root, gallery: gallery, key: key)?.open()
     }
 
+    // The original card may be offscreen or showing a different album item.
+    func showQuotedPhoto(_ gallery: String, key: String) {
+        _ = showPhoto(nil, gallery: gallery, key: key)
+    }
+
     private var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
 
     func showPhoto(_ item: LightboxItem?, gallery: String, key: String) -> Bool {
@@ -94,8 +99,16 @@ extension AppDelegate {
     }
 
     func galleryWindow(_ viewer: String, keys: [String]) {
+        galleryWindowWithReply(viewer, keys: keys, canReply: false)
+    }
+
+    func galleryWindowWithReply(_ viewer: String, keys: [String], canReply: Bool) {
+        galleryWindowWithActions(viewer, keys: keys, canReply: canReply, canShow: false)
+    }
+
+    func galleryWindowWithActions(_ viewer: String, keys: [String], canReply: Bool, canShow: Bool) {
         guard let panel = lightbox, panel.token == viewer else { return }
-        panel.select(keys)
+        panel.select(keys, canReply: canReply, canShow: canShow)
     }
 
     func galleryProgress(_ viewer: String, key: String, label: String, fraction: Double) {
@@ -607,10 +620,30 @@ final class PhotoLightbox: NSPanel {
         MacWindow.photoGallery(event.merging(["viewer": token, "gallery": gallery]) { _, value in value })
     }
 
+    private var allowsReply = false
+    private var canReply: Bool {
+        guard allowsReply, let key = keys.first, case .photo? = items[key] else { return false }
+        return true
+    }
+
+    fileprivate func showInChat(_ key: String) {
+        guard canvas?.actionableChatKey == key, keys.first == key, attachedSheet == nil, parent != nil else { return }
+        send(["showInChat": key])
+        close()
+    }
+
+    fileprivate func replyToPhoto() {
+        guard canReply, attachedSheet == nil, parent != nil, let key = keys.first else { return }
+        send(["reply": key])
+        close()
+    }
+
     // The first key is the cursor. Only keep that image and its two
     // neighbors, even through key repeat and in-flight full-size upgrades.
-    func select(_ next: [String]) {
+    func select(_ next: [String], canReply: Bool, canShow: Bool) {
         guard let key = next.first, next.count <= 3 else { return }
+        allowsReply = canReply
+        canvas?.chatKey = canShow ? key : nil
         let moved = key != keys.first
         let keepFrame = keys.first.map { next.contains($0) && items[$0] != nil } ?? false
         keys = next
@@ -627,6 +660,8 @@ final class PhotoLightbox: NSPanel {
         if moved {
             refresh(key, reset: true, keepFrame: keepFrame)
             canvas?.showControls()
+        } else {
+            canvas?.canReply = self.canReply
         }
     }
 
@@ -689,6 +724,7 @@ final class PhotoLightbox: NSPanel {
     }
 
     private func refresh(_ key: String, reset: Bool, keepFrame: Bool = false) {
+        canvas?.canReply = canReply
         switch items[key] {
         case let .photo(image, _, motion):
             title = motion == nil ? "Photo" : "Live Photo"
@@ -832,6 +868,9 @@ final class PhotoLightbox: NSPanel {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             switch event.charactersIgnoringModifiers {
             case "w": close(); return true
+            case "r" where canReply:
+                if !event.isARepeat { replyToPhoto() }
+                return true
             case "c":
                 if !event.isARepeat { copyMedia() }
                 return true
@@ -873,11 +912,27 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private var muted = true
     private let sound = NSButton()
     private let playback = NSButton()
+    private let replyButton = NSButton()
+    var chatKey: String? {
+        didSet { updateMore() }
+    }
+    var canReply = false {
+        didSet {
+            guard canReply != oldValue else { return }
+            replyButton.isHidden = !canReply
+            resizeControls()
+        }
+    }
     private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
     private let more = NSButton()
     // Visible pixels alone can be a thumbnail or the previous page.
     private var mediaReady = false {
-        didSet { more.isEnabled = mediaReady }
+        didSet { updateMore() }
+    }
+    // An unavailable message can still be located, but a held frame belongs to a different page.
+    var actionableChatKey: String? { mediaReady || photo.image == nil ? chatKey : nil }
+    private func updateMore() {
+        more.isEnabled = mediaReady || actionableChatKey != nil
     }
     private let dismiss = NSButton()
     private var idle: Timer?
@@ -922,14 +977,14 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             controls.layer?.cornerRadius = 22
             controls.layer?.backgroundColor = NSColor(white: 0.13, alpha: 0.94).cgColor
         }
+        addControl(replyButton, x: 3, symbol: "arrowshape.turn.up.left.fill", label: "Reply", shortcut: "⌘R", action: #selector(replyToPhoto))
+        replyButton.isHidden = true
         addControl(playback, x: 3, symbol: "pause.fill", label: "Pause", shortcut: "Space", action: #selector(togglePlayback))
         playback.isHidden = true
         addControl(sound, x: 45, symbol: "speaker.slash.fill", label: "Unmute", shortcut: "M", action: #selector(toggleSound))
         sound.isHidden = true
         addControl(more, x: 3, symbol: "ellipsis", label: "More actions", action: #selector(showMenu))
         addControl(dismiss, x: 45, symbol: "xmark", label: "Close viewer", shortcut: "Esc", action: #selector(closePhoto))
-        more.autoresizingMask = .minXMargin
-        dismiss.autoresizingMask = .minXMargin
         addSubview(controls)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved], owner: self))
         showControls()
@@ -950,6 +1005,16 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         controls.addSubview(button)
     }
 
+    private func resizeControls() {
+        let buttons = [replyButton, playback, sound, more, dismiss].filter { !$0.isHidden }
+        controls.setFrameSize(CGSize(width: CGFloat(buttons.count) * 42 + 4, height: 44))
+        for (index, button) in buttons.enumerated() {
+            button.setFrameOrigin(NSPoint(x: CGFloat(index) * 42 + 3, y: 2))
+        }
+        needsLayout = true
+    }
+
+    @objc private func replyToPhoto() { (window as? PhotoLightbox)?.replyToPhoto() }
     @objc private func closePhoto() { window?.close() }
     @objc private func copyMedia() { (window as? PhotoLightbox)?.copyMedia() }
     @objc private func savePhoto() { (window as? PhotoLightbox)?.savePhoto() }
@@ -1010,8 +1075,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             symbol = clip.playing ? "pause.fill" : "play.fill"
         }
         playback.isHidden = false
-        controls.setFrameSize(CGSize(width: sound.isHidden ? 130 : 172, height: 44))
-        needsLayout = true
+        resizeControls()
         playback.image = NSImage(systemSymbolName: symbol, accessibilityDescription: action)
         playback.setAccessibilityLabel(action)
         playback.toolTip = "\(action) (Space)"
@@ -1035,7 +1099,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
               !NSWorkspace.shared.isVoiceOverEnabled,
               !controls.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
               window.firstResponder !== more, window.firstResponder !== dismiss, window.firstResponder !== playback,
-              window.firstResponder !== sound else { return }
+              window.firstResponder !== sound, window.firstResponder !== replyButton else { return }
         setControlsVisible(false)
     }
 
@@ -1065,8 +1129,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         self.clip = nil
         clipSize = nil
         playback.isHidden = true
-        controls.setFrameSize(CGSize(width: 88, height: 44))
-        needsLayout = true
+        resizeControls()
     }
 
     func progress(_ label: String, fraction: Double) {
@@ -1100,6 +1163,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         mediaReady = false
         if failed {
             photo.image = nil
+            updateMore()
             status.stringValue = "Media unavailable. Press Return to retry."
             status.isHidden = false
             return
@@ -1113,12 +1177,13 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         } else if !keepFrame {
             photo.image = nil
         }
+        updateMore()
         let hasPreview = preview != nil
         loadingDelay = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled, let self else { return }
             loadingDelay = nil
-            if !hasPreview { photo.image = nil }
+            if !hasPreview { photo.image = nil; updateMore() }
             status.stringValue = "Loading…"
             status.isHidden = false
             if let (label, fraction) = pendingProgress { progress(label, fraction: fraction) }
@@ -1213,10 +1278,28 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: x, y: controls.frame.minY - 4), in: self)
     }
 
+    @objc private func showInChat(_ item: NSMenuItem) {
+        guard let key = item.representedObject as? String else { return }
+        (window as? PhotoLightbox)?.showInChat(key)
+    }
+
     private func mediaMenu() -> NSMenu {
         let menu = NSMenu()
         menu.delegate = self
         menu.allowsContextMenuPlugIns = false
+        if canReply {
+            let reply = menu.addItem(withTitle: "Reply", action: #selector(replyToPhoto), keyEquivalent: "r")
+            reply.target = self
+            reply.image = replyButton.image
+        }
+        if let chatKey = actionableChatKey {
+            let show = menu.addItem(withTitle: "Show in Chat", action: #selector(showInChat(_:)), keyEquivalent: "")
+            show.target = self
+            show.representedObject = chatKey
+            show.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
+        }
+        guard mediaReady else { return menu }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         let copy = menu.addItem(withTitle: "Copy", action: #selector(copyMedia), keyEquivalent: "c")
         copy.target = self
         copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)

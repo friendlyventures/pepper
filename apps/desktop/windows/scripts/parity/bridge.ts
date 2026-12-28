@@ -13,6 +13,7 @@ Object.assign(window, {
       passkeyProviders: async () => undefined,
     },
     shell: {
+      isRegularFile: async (file: File) => file instanceof File,
       shareBridge: null, largeFiles: null, onActivity: subscribe, onOpenURL: subscribe,
       pastedClip: () => null, setDark: async () => {}, openExternal: unavailable,
     },

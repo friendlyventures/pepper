@@ -2,17 +2,19 @@ import { botAudience, botMediaError, deliveryCaption } from '../../shared/botCon
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Clipboard, DeviceEventEmitter, Easing, FlatList, NativeModules, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
+import { Animated, Clipboard, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
 
 import type { CellRendererProps } from '@react-native-macos/virtualized-lists';
 import { albumCaption, albumKey, albumContains, albumReadIds, isAlbumPhoto, pendingAlbum, type AlbumRow } from '../../../mobile/albums';
 import { PhotoStack, stackSize, stackWidth } from './PhotoStack';
 import { RowCheck, Selection, SelectionBar, SelectionTitle, useChatSelection, useSelectionMotion } from './SelectionBar';
-import { galleryKey, inConversation } from '../../../mobile/mediaGallery';
+import { galleryKey, hasChatMessage, inConversation } from '../../../mobile/mediaGallery';
 import { canForward } from '../../../mobile/forwarding';
 import { groupRun, peerId, reactionPills } from '../../../mobile/groups';
 import { reactionPillHeight, ReactionPills } from '../../../mobile/ReactionPills';
 import { renderPhoto, usePhotoGallery } from './PhotoGallery';
+import { photoQuote, photoQuoteSize, photoReplyTarget } from '../../shared/photoReply';
+import { stillPhotoURI } from '../../shared/livePhoto';
 import { gifQuery, useInlineGif } from '../../../mobile/inlineGif';
 import { MediaInView, MessageClip } from './Clips';
 import { editMentions, insertMention, type MentionChoice } from '../../../mobile/mentions';
@@ -50,7 +52,7 @@ import { useConversationHistory } from '../../../mobile/useConversationHistory';
 import { useArrivalDivider } from '../../../mobile/useArrivalDivider';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { useComposerTyping } from '../../../mobile/useComposerTyping';
-import { MessagePhoto, photoSize } from '../../../mobile/MessagePhoto';
+import { MessagePhoto, photoSize, usePhotoSource } from '../../../mobile/MessagePhoto';
 import { TypingIndicator, typingBubbleHeight } from '../../../mobile/TypingBubble';
 import { contactOnline, contactTyping, defaultQuickReactions, deletionMode, type ChatAttachment, type ChatImage, type Mention, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { OnlineDot } from '../../../mobile/OnlineDot';
@@ -227,12 +229,31 @@ function useTimestamps(focused: boolean, reduce: boolean) {
   return useMemo(() => ({ ...times, id }), [id, times]);
 }
 
+function QuoteThumbnail({ item }: { item: Message }) {
+  const c = useColors();
+  const { source, failed, notificationThumbnail } = usePhotoSource(item);
+  const motionSize = item.image?.motionSize;
+  const uri = useMemo(() => {
+    if (source) {
+      try { return stillPhotoURI(source, motionSize); } catch { /* keep the fallback */ }
+    }
+    return notificationThumbnail && 'data:image/jpeg;base64,' + notificationThumbnail;
+  }, [source, motionSize, notificationThumbnail]);
+  return <View pointerEvents="none" accessibilityElementsHidden style={[s.center, { width: photoQuoteSize, height: photoQuoteSize,
+    borderRadius: 7, overflow: 'hidden', backgroundColor: c.line }]}>
+    {uri ? <Image accessible={false} source={{ uri }} resizeMode="cover" style={StyleSheet.absoluteFill} onError={source ? failed : undefined} />
+      : <Glyph name="photo" size={17} color={c.muted} />}
+  </View>;
+}
+
 function Quote({ message, peer }: { message?: Message; peer: Person }) {
   const c = useColors();
   const { account } = useChat();
   if (!message) return <Text numberOfLines={1} style={{ borderLeftColor: c.primary, borderLeftWidth: 2, paddingLeft: 7,
     fontSize: 12, color: c.muted }}>Message unavailable</Text>;
-  return <MessagePreview message={message} peer={peer} accountId={account.id} colors={c} />;
+  const photo = photoQuote(message);
+  return <MessagePreview message={message} peer={peer} accountId={account.id} colors={c}
+    label={photo?.label} thumbnail={photo && <QuoteThumbnail key={photo.key} item={message} />} />;
 }
 
 // Only reaction trays and floating quotes need numeric widths. Leave
@@ -404,8 +425,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const pills = useMemo(() => reactionPills(item, account, peer), [item, account, peer]);
   const captionPills = useMemo(() => separateCaption ? reactionPills(caption, account, peer, 'caption') : [],
     [separateCaption, caption, account, peer]);
-  const plainText = !point && !item.image && !item.attachment && !quote && !content.links.length && !content.codes.length && !caption.mentions?.length;
-  const hasHeader = !!quote || !!run?.first || !!item.forwardedFrom;
+  const plainText = !point && !item.image && !item.attachment && !row.replyTo && !content.links.length && !content.codes.length && !caption.mentions?.length;
+  const hasHeader = !!row.replyTo || !!run?.first || !!item.forwardedFrom;
   const expandPhoto = !!item.body || hasHeader;
   const size = album ? stackSize(row, photoWidth) : item.image && photoSize(item.image, photoWidth, expandPhoto);
   // On shallow videos keep a 40pt play target and its inset clear, even
@@ -537,7 +558,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     accessibilityActions: [{ name: 'Message actions' }],
     onAccessibilityAction: () => void showMenu(),
   };
-  const reactions = { messageKey: item.sender + ':' + item.id, pills, colors: c, reduceMotion,
+  const reactions = { messageKey: item.sender + ':' + item.id, pills, colors: c, reduceMotion, photoBadge: !!item.image && !item.image.kind,
     onReact: !picked && reactOnMessage ? setReaction : undefined };
   const captionReaction = !picked && reactOnCaption ? (emoji: string | null) => setReaction(emoji, 'caption') : undefined;
   const timedCaption = times.inline && !!size;
@@ -548,9 +569,11 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     mediaWidth={size && (timedCaption ? size.width - 2 * bubbleInsets.paddingHorizontal : size.width)}
     caption={size && !timedCaption ? textSurface.backgroundColor : undefined}
     timestamp={times.inline && !emoji ? item.createdAt : undefined} />;
-  const original = (quote || pair) && <MacPressable ref={moving?.emoji?.quote} disabled={!!picked || !quote}
-    accessibilityRole={quote ? 'button' : 'text'} accessibilityLabel={quote ? 'Show original message' : 'Message unavailable'}
-    onPress={() => quote && locate(quote)} style={[item.image && textSurface,
+  const quotedPhoto = gallery && NativeModules.MacWindow.showQuotedPhoto ? photoQuote(quote) : undefined;
+  const original = row.replyTo && <MacPressable ref={moving?.emoji?.quote} disabled={!!picked || !quote}
+    accessibilityRole={quote ? 'button' : 'text'} accessibilityLabel={quotedPhoto ? 'Open ' + quotedPhoto.label :
+      quote ? 'Show original message' : 'Message unavailable'}
+    focusable={!picked && !!quote} onPress={() => quote && locate(quote)} style={[quotedPhoto && !picked && { cursor: 'pointer' }, item.image && textSurface,
       pair && { ...emojiQuoteInsets, width: pair.width },
       album && !run?.first && { borderTopLeftRadius: 15, borderTopRightRadius: 15, overflow: 'hidden' }]}>
     {pair && <EmojiQuoteBackground />}
@@ -634,7 +657,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
           {!pair && original}
           {size && <View>
             {album ? <PhotoStack items={album} index={index} waiting={waiting} gallery={gallery} width={photoWidth}
-              reactions={photo => <ReactionPills {...reactions} messageKey={galleryKey(photo)}
+              reactions={photo => <ReactionPills {...reactions} messageKey={galleryKey(photo)} photoBadge={!!photo.image && !photo.image.kind}
                 pills={photo === item ? pills : reactionPills(photo, account, peer)}
                 media={{ ...size, width: size.width - (mediaTime ? mediaClockWidth : 0) }}
                 onReact={!picked && photo === item ? reactions.onReact : undefined} />}
@@ -899,7 +922,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   peer: Person; active: boolean; focused: boolean; drafts: Map<string, Draft>;
   initialPosition?: ReadingPosition;
   notificationVisit: number;
-  find: () => void; searchActive: boolean; jump?: { message: Message }; onJump: (found: boolean) => void;
+  find: () => void; searchActive: boolean; jump?: { message: Message; media?: boolean }; onJump: (found: boolean) => void;
   narrow: boolean; initialWidth: number; back?: () => void; details: () => void; sidebar?: SidebarAction; ref: React.Ref<ConversationHandle>;
 }) {
   const c = useColors();
@@ -925,10 +948,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   // if the position still exists, and always honor explicit search jumps.
   const returning = !jump && opening ? thread.find(row => albumContains(row, opening)) : undefined;
   const initial = jump?.message ?? returning;
-  const gallery = usePhotoGallery(peer.id, active, history.gallery);
-  useLayoutEffect(() => {
-    if (gallery) return () => NativeModules.MessageDust?.cancel(gallery);
-  }, [gallery, peer.id]);
   const { draft, update: setDraft, flush, media } = useDesktopDraft(chat, peer, drafts, focused);
   // Keep edits out of the outgoing draft. Replies, text and staged photos
   // remain intact and can't accidentally be submitted as an edit.
@@ -1132,7 +1151,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     return true;
   }, [center, hasNewer, jumpTo, replaceWindow, setReadingBack, setTarget, target, thread, selectPhoto, notificationVisit]);
   useLayoutEffect(() => {
-    if (jump) onJump(locate(jump.message));
+    if (!jump) return;
+    const found = locate(jump.message);
+    if (!found && jump.media) setError('Message no longer available.');
+    onJump(found);
   }, [jump, locate, onJump]);
 
   // Draw the divider with the incoming row, even before focus. Keep it
@@ -1345,6 +1367,26 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     update({ text: '', ...drafts.get(peer.id), reply: item });
     field.current?.focus();
   }, [drafts, peer.id, update]);
+  const allowPhotoReply = chat.canReply && !botError && !peer.deleted && !forwarding && !busy && !editing && !saving && !picked.active;
+  const gallery = usePhotoGallery(peer.id, active, history.gallery, item => {
+    if (!hasChatMessage(chat, peer.id, item)) return setError('Message no longer available.');
+    if (searchActive) closeSearch();
+    if (!locate(item)) setError('Message no longer available.');
+  }, allowPhotoReply ? item => {
+    if (chat.history && !chat.history.locate(peer.id, item)) return;
+    if (searchActive) closeSearch();
+    beginReply(item);
+  } : undefined);
+  useLayoutEffect(() => {
+    if (gallery) return () => NativeModules.MessageDust?.cancel(gallery);
+  }, [gallery, peer.id]);
+  const replyPhoto = editing ? undefined : photoQuote(draft.reply);
+  const openQuote = useCallback((item: Message) => {
+    const photo = photoQuote(item);
+    if (photo && gallery && NativeModules.MacWindow.showQuotedPhoto && photoReplyTarget(history.gallery(), photo.key)) {
+      NativeModules.MacWindow.showQuotedPhoto(gallery, photo.key);
+    } else locate(item);
+  }, [gallery, history.gallery, locate]);
   const startSelection = useCallback((message: Message, album?: readonly Message[]) => {
     if (inlineSearch) closeSearch();
     if (album) picked.startAlbum(album);
@@ -1374,10 +1416,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
       // A mixed batch places its date on the first row and flies the last.
       dateMotion={flight?.date && !startsNewDay(item.createdAt, flight.message.createdAt) ? flight.date : undefined}
       reserveHeight={flight && !flight.to && flight.previous?.key === albumKey(item) ? flight.previous.height : undefined}
-      quote={item.replyTo ? resolve(item.replyTo) : undefined} locate={locate}
+      quote={item.replyTo ? resolve(item.replyTo) : undefined} locate={openQuote}
       reply={editing || media.preparing ? undefined : beginReply} />,
     [c, account.id, active, boundary, slides, selectPhoto, gifs.active, highlight, searchMatch, motion.reduce, runs, after, before, beginEdit, beginReply, forward, editing, media.preparing, beginSelection,
-      flight, latest, latestOutgoing, hasNewer, motion.tail, motion.receipt, locate, resolve, narrow, gallery, peer, photoWidth, sentPhotoWidth, thread, times, slots]);
+      flight, latest, latestOutgoing, hasNewer, motion.tail, motion.receipt, openQuote, resolve, narrow, gallery, peer, photoWidth, sentPhotoWidth, thread, times, slots]);
 
   const completionCaret = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
@@ -1492,7 +1534,8 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         // full-size export here would stall the first frame on the UI thread.
         const preview = stack ? outgoing.images?.[0] : outgoing.images?.at(-1);
         const uri = preview && draftPoster(preview);
-        if (!image || uri) motion.launch(field.current, sent, { footerHeight, typingHeight, uri, stack });
+        if (!image || uri) motion.launch(field.current, sent, { footerHeight, typingHeight, uri, stack,
+          singlePhoto: prepared.images?.length === 1 && !prepared.images[0].kind && !sent.replyTo });
       }
       setResumedVisit(notificationVisit);
       setTarget(null);
@@ -1704,6 +1747,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
             {limitCaption && <MacPressable accessible={false} focusable={false} onPress={() => field.current?.focus()}
               style={{ position: 'absolute', left: captionWidth, right: 0, top: 0, bottom: 0 }} />}
             {context && <ComposerContext message={context} peer={peer} accountId={account.id} colors={c} previewRef={motion.reply}
+              label={replyPhoto?.label} thumbnail={replyPhoto && <QuoteThumbnail key={replyPhoto.key} item={context} />}
+              wrapPreview={replyPhoto && gallery ? preview => <MacPressable accessibilityRole="button" focusable
+                accessibilityLabel={'Open ' + replyPhoto.label} style={{ cursor: 'pointer' }}
+                onPress={() => openQuote(context)}>{preview}</MacPressable> : undefined}
               pencil={editing && <Glyph name="pencil" color={c.primary} size={16} />}>
               <Button label={editing ? 'Cancel edit' : 'Cancel reply'} disabled={saving || media.preparing}
                 onPress={editing ? endEdit : () => update({ ...draft, reply: undefined })}

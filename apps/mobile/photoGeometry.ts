@@ -2,6 +2,20 @@ import type { Message } from './model';
 
 type Dimensions = NonNullable<Message['image']>;
 
+export const photoBadgeWidth = 48;
+export const photoFlightDuration = 335;
+
+// Delay expansion slightly behind translation. The photo's top moves by the
+// arc alone. Its lower edge and caption travel together by the full lift.
+export function photoFlight(progress: number, widthDelta: number, heightDelta: number) {
+  'worklet';
+  const p = Math.max(0, Math.min(1, progress));
+  const lead = Math.min(0.65, 64 / Math.max(1, Math.abs(heightDelta)));
+  const lag = lead * p * (1 - p);
+  const arc = p === 1 ? 0 : Math.sin(Math.PI * p) * 3;
+  return { grow: p - lag, inset: widthDelta * lag * 0.65, arc, lift: arc + heightDelta * lag };
+}
+
 // Reserve the final bubble bounds before the first byte arrives. The send
 // animation uses the same geometry, including the cap for tall portraits.
 export function photoSize(image: Dimensions, width: number, fillWidth = false) {
