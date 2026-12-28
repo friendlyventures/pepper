@@ -1,9 +1,7 @@
-In a chat, open the second photo in an album and tap Reply. Tap the thumbnail before and after sending. Both times, the same photo should open. Choose … → Show in Chat to find the original message.
+With Pepper Node 1.1.0 or later, send a public X, Reddit or YouTube link to Saved Messages. If a preview appears, tap it to check that it opens the original link.
 
-In Files, share a document to Pepper and send it to Saved Messages. Check that it opens on another paired device.
+Press and hold the message and choose Remove preview. Reopen the chat and check that the link still works without the preview.
 
-On iPad, start a draft, tap the divider beside Chats and rotate the screen. Your draft should stay in place.
-
-With Pepper Node 0.76.6 or later, tap a notification for a contact request or group invitation. It should open Requests without accepting anything or changing your unread count.
+Try a link in a regular chat, too. Even if the site offers no preview, someone on an older node should still get the message and link.
 
 You can try messaging without an account. Tap Try a demo, open Echo and send a message.
