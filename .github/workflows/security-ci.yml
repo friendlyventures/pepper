@@ -49,6 +49,7 @@ jobs:
       - run: node ci/check-workflow-security.mjs
       - run: node --test ci/check-workflow-security.test.mjs
       - run: node --test ci/plan-security-ci.test.mjs
+      - run: node --test scripts/android-beta-profile.test.mjs
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
