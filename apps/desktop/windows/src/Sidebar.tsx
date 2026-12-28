@@ -39,7 +39,7 @@ import { ChatSearch, ClearSearch, SearchRow } from './ChatSearch';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { GifPosterContext, GifPosters } from './gifPosters';
 import { GroupPicker } from './Groups';
-import { onNotificationOpen } from './notifications';
+import { useNotificationOpen } from './notifications';
 import { Contacts, Profile, type ProfileHandle } from './Profile';
 import { InvitationSettings, Settings } from './Settings';
 import { InvitationCreated, useInvitationToast } from '../../shared/InvitationActions';
@@ -48,7 +48,7 @@ import { changePin } from './pinMotion';
 import { usePinReorder } from './pinReorder';
 import { setUpdateBusy } from './updates';
 
-type Panel = 'news' | AccountPanel | 'contacts' | 'newGroup' | null;
+type Panel = 'requests' | 'news' | AccountPanel | 'contacts' | 'newGroup' | null;
 
 function Badge({ count }: { count: number }) {
   return count > 0 ? <span className="win-badge">{count > 99 ? '99+' : count}</span> : null;
@@ -358,7 +358,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     navigatePane('inbox', push, update);
   }
   function closePanel() {
-    if (!profile.current?.cancelEdit()) open(parent);
+    if (page === 'requests') setPanel(null);
+    else if (!profile.current?.cancelEdit()) open(parent);
   }
   function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations') {
     profileTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -434,16 +435,22 @@ export function Inbox({ focused, invitation, dismiss }: {
     else open('contacts');
   }
 
-  useEffect(() => {
-    if (!demo) return onNotificationOpen(id => {
+  useNotificationOpen(chat, id => {
+    if (id === undefined) {
+      if (invitation) return;
       menu.current?.close();
       setSwitcher(undefined);
       stopSearch();
-      setPanel(null);
-      setSelected(id);
-      setVisit(previous => previous + 1);
-    });
-  }, [demo]);
+      setPanel('requests');
+      return;
+    }
+    menu.current?.close();
+    setSwitcher(undefined);
+    stopSearch();
+    setPanel(null);
+    setSelected(id);
+    setVisit(previous => previous + 1);
+  });
   useLayoutEffect(() => {
     if (scope && !scoped) stopSearch();
     else if (browsing || (showSearch && resultOpen)) search.current?.focus({ preventScroll: true });
@@ -620,11 +627,12 @@ export function Inbox({ focused, invitation, dismiss }: {
         <InvitationCreated.Provider value={inviteToast.show}>
         {parent ? <button key="back" className="win-icon win-close" style={{ left: 7, right: 'auto' }} autoFocus
           aria-label="Back" title="Back to Settings (Esc)" onClick={closePanel}><ChevronLeft size={17} /></button>
-          : <button className="win-icon win-close" aria-label="Close" title="Close (Esc)" onClick={closePanel}><X size={17} /></button>}
+          : <button className="win-icon win-close" autoFocus={page === 'requests'} aria-label="Close" title="Close (Esc)" onClick={closePanel}><X size={17} /></button>}
         {(page === 'settings' || parent) && <Settings visible={!parent} onProfile={() => openSettingsPage('settingsProfile')}
           onInvitations={() => openSettingsPage('contactInvitations')} onSaved={select} />}
         {(page === 'profile' || page === 'settingsProfile') && <Profile ref={profile} />}
         {page === 'contactInvitations' && <InvitationSettings />}
+        {page === 'requests' && <Contacts requestsOnly invitation={null} close={closePanel} select={select} />}
         {!retainChat && (page === 'newGroup' && groups ?
           <div className="win-center win-settings">
             <GroupPicker actions={groups} cancel={() => open(null)} done={select}/>

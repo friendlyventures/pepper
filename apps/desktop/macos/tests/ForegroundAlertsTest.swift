@@ -35,6 +35,24 @@ struct ForegroundAlertsTest {
       started.duration(to: .now) < .milliseconds(300)
     }
     precondition(read.isEmpty)
+    // A request is independent of transcript reads. Its tap can only open
+    // the pending list for the same subscription while the tag is active.
+    var request = message(first)
+    request["body"] = ["kind": "request"]
+    let banner = await fresh.presentation(request, reading: true) { true }
+    precondition(banner.contains([.banner, .list, .sound]) && !banner.contains(.badge))
+    let duplicate = await fresh.presentation(request, reading: false) { true }
+    precondition(duplicate.isEmpty)
+    let active = InboxSnapshot.from(request)
+    precondition(ForegroundAlerts.requestScope(request, current: active) == scope)
+    precondition(ForegroundAlerts.requestScope(message(first), current: active) == nil)
+    let other = InboxSnapshot(scope: second, revision: 1, active: [first], id: nil)
+    let resolved = InboxSnapshot(scope: scope, revision: 3, active: [], id: nil)
+    precondition(ForegroundAlerts.requestScope(request, current: other) == nil)
+    precondition(ForegroundAlerts.requestScope(request, current: resolved) == nil)
+    let stale = await ForegroundAlerts().presentation(request, reading: false) { false }
+    precondition(stale.isEmpty)
+
     let control = await fresh.presentation(["inbox": [:]], reading: false) { true }
     precondition(control.isEmpty)
   }

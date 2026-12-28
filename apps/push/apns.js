@@ -23,11 +23,12 @@ async function jwt(env) {
   return token;
 }
 
-export async function deliver(env, token, expires, challenge, { preview, badge, badgeOnly, inbox } = {}, send = fetch) {
+export async function deliver(env, token, expires, challenge, { preview, badge, badgeOnly, inbox, kind } = {}, send = fetch) {
   const authorization = await jwt(env);
   if (Date.now() >= expires) return 204;
   // Apple treats any badge change, including zero, as an alert push.
   // A silent control without a badge is a background push at priority 5.
+  const request = kind === 'request';
   const background = badgeOnly && badge === undefined;
   const response = await send('https://api.push.apple.com/3/device/' + token, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(4000),
@@ -44,8 +45,8 @@ export async function deliver(env, token, expires, challenge, { preview, badge, 
       ? { aps: { alert: 'Confirming notifications' }, body: { challenge } }
       : badgeOnly ? { aps: { badge, 'content-available': inbox ? 1 : undefined }, inbox }
       : preview || inbox ? {
-        aps: { alert: { title: 'Pepper', body: 'New message' }, sound: 'default', 'mutable-content': 1, badge },
-        body: { kind: 'message' }, preview, inbox,
+        aps: { alert: { title: 'Pepper', body: request ? 'New request or invitation' : 'New message' }, sound: 'default', 'mutable-content': 1, badge },
+        body: { kind: request ? 'request' : 'message' }, preview, inbox,
       } : { aps: { alert: 'New message', sound: 'default', badge }, body: { kind: 'message' } }),
   });
   if (response.ok) return 204;

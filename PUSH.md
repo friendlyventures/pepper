@@ -14,6 +14,12 @@ Long messages may appear shortened, and attachments may show a caption or label.
 
 Each device keeps its own encrypted previews for up to 16 active alerts. They expire one hour after arrival. Pepper never saves a preview to your message history.
 
+## Contact requests and group invitations
+
+Open an alert to review pending requests and invitations. Opening it leaves the decision to you. This works for requests from a contact link or a shared group. Windows needs Pepper running, including in the system tray.
+
+With previews on, the alert shows who asked and, for a group invitation, the group name when available. With previews off, it says **New request or invitation**. Neither adds to the unread message count. Answering on another device clears the alert when your devices sync.
+
 ## Reaction notifications
 
 You can get an alert when someone adds or changes a reaction to your message in a direct or group chat. The same notification settings apply. Previews show the person and emoji without quoting the message. Generic alerts keep those details private. Windows receives alerts while Pepper is running, including in the system tray.
@@ -36,7 +42,7 @@ Reading a message on any device cancels its pending alerts. The node also sends 
 
 **Background updates are best effort.** Apple may delay or skip silent delivery, especially after a force quit. A late Apple alert can still appear as a quiet **New message**. The next successful sync removes stale alerts. Older builds keep their existing notification format.
 
-Each push snapshot holds up to **16 alerts** across all conversations. Unread messages take priority, followed by the newest reactions that fit. Older alerts may drop out even while their messages remain unread. The account total and per-chat counts include all unread messages.
+Each push snapshot holds up to **16 alerts** across all conversations. One slot goes to the latest pending request or invitation if there is one. Unread messages take priority for the remaining slots, then other requests and reactions in order of arrival. Older alerts may drop out even while their messages remain unread. The account total and per-chat counts include all unread messages.
 
 ## Set up and troubleshoot a stock node
 
@@ -109,9 +115,11 @@ On nodes advertising `canSyncInbox`, the client requests `inbox: true` in its `s
 | Field | Meaning |
 | --- | --- |
 | `scope` | Opaque 32-character lowercase hex value bound to a subscription. Replacing the route rotates the scope. |
-| `revision` | Nonnegative safe integer that advances when a message or reaction alert enters or leaves the inbox. Compare revisions only within the same scope. |
+| `revision` | Nonnegative safe integer that advances when an alert enters or leaves the inbox. Compare revisions only within the same scope. |
 | `active` | Up to 16 distinct 32-character lowercase hex tags for active alerts in newest-first order. A new entry gets a new tag even after earlier entries are removed. |
 | `id` | The current alert’s tag, always in `active`. Absent from sync and silent refreshes. |
+
+The node queues a request alert only when a new incoming request or invitation becomes pending, and only for subscriptions with inbox sync. Existing requests stay quiet on upgrade. The gateway and providers see the same `kind: "request"` for both. APNs puts it in `body.kind` and FCM in `data.kind`. The encrypted preview contains only `sender` and `body`. There is no chat identifier or reply action. Deploy the gateway before enabling request alerts on nodes.
 
 Authenticated sync also returns up to 16 outstanding `reactionAlerts` in ascending entry order. Each contains `entry`, `peer`, `sender` and `emoji`. When a chat is in view, send `{ "action": "seenReactions", "entries": [123] }` to `/v1/push` with only the entries observed for that chat. A later replacement has a different entry. These details stay out of the gateway payload except for the encrypted preview.
 
@@ -144,6 +152,7 @@ The device removes its key and clears delivered alerts before requesting a downg
 
 ## Release checks
 
+- Enable previews on one device and generic alerts on another. Receive a contact request via a link, a request from a shared group and a group invitation. Check that opening each alert shows pending requests without accepting or sending a reply. Resolve each from the other device. Confirm that sync clears the alert and leaves unread counts alone.
 - Enable alerts on two devices for the same test account. Receive messages from two contacts with both apps in the background. Read one chat on one device. Check that the other chat’s alerts remain on the second device. Repeat with badges off and a missed silent push, then reopen the app to check reconciliation.
 - Test old and new subscriptions together, reordered refreshes, multiple alerts sharing a revision, replacement subscriptions and more than 16 unread messages. Verify counts still include older messages.
 - Check a cached sender photo and initials for a contact without a photo. Verify that generic mode omits both and that SiriKit receives no message body.

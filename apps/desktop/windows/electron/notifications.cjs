@@ -21,6 +21,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
   let reactions = new Map();
   const messages = new Map();
   const reactionToasts = new Map();
+  const requestToasts = new Map();
+  let requestSession;
   const displayed = new WeakSet();
   const replies = new Map();
 
@@ -41,7 +43,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     mode = 'off';
     unread.clear();
     reactions.clear();
-    for (const alerts of [messages, reactionToasts]) {
+    requestSession = undefined;
+    for (const alerts of [messages, reactionToasts, requestToasts]) {
       for (const peer of alerts.keys()) clear(alerts, peer);
     }
     if (!quitting && tray && !win.isDestroyed()) {
@@ -137,6 +140,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     for (const peer of reactionToasts.keys()) {
       if (preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);
     }
+    if (preference !== mode) clearRequests();
     mode = preference;
     unread = next;
     reactions = nextReactions;
@@ -145,6 +149,37 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     tray.setToolTip(text);
     tray.setImage(overlay ?? icon);
     win.setOverlayIcon(overlay, text);
+  });
+
+  function clearRequests() {
+    for (const peer of requestToasts.keys()) clear(requestToasts, peer);
+    requestSession = undefined;
+  }
+
+  handle('notifications:requests', snapshot => {
+    if (!snapshot) return clearRequests();
+    const { active, arrivals, session, preference } = snapshot;
+    if (typeof session !== 'string' || !/^[0-9a-f-]{36}$/.test(session) ||
+        !Array.isArray(active) || !active.every(validPeer) ||
+        !Array.isArray(arrivals) || arrivals.length > 16) throw new Error('Invalid requests');
+    if (session !== requestSession || preference !== mode) clearRequests();
+    if (preference !== mode || mode === 'off') return;
+    requestSession = session;
+    const pending = new Set(active);
+    for (const peer of requestToasts.keys()) {
+      if (!pending.has(peer)) clear(requestToasts, peer);
+    }
+    if ((win.isVisible() && win.isFocused() && !win.isMinimized()) || !Notification.isSupported()) return;
+    for (const { id, title, body } of arrivals) {
+      if (!pending.has(id) || requestToasts.has(id)) continue;
+      const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New request or invitation' };
+      if (mode === 'preview' && typeof title === 'string' && title.length <= 128 &&
+          typeof body === 'string' && body.length <= 240) {
+        options.title = title;
+        options.body = body;
+      }
+      present(requestToasts, id, options, { requestSession: session });
+    }
   });
 
   handle('notifications:show', message => {
@@ -170,6 +205,10 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
         options.replyPlaceholder = 'Message';
       }
     }
+    present(alerts, peer, options, peer, replySession);
+  });
+
+  function present(alerts, peer, options, destination, replySession) {
     // Keep the handle after the banner times out. Electron's Windows
     // close() removes its tagged entry from Action Center even then.
     if (alerts.size >= 16) clear(alerts, alerts.keys().next().value);
@@ -201,10 +240,10 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
       if (alerts.get(peer) !== toast || win.isDestroyed()) return;
       forget();
       open();
-      win.webContents.send('notifications:open', peer);
+      win.webContents.send('notifications:open', destination);
     });
     toast.show();
-  });
+  }
 }
 
 module.exports = { install };

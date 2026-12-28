@@ -17,7 +17,7 @@ import { PhotoPicker } from './PhotoActions';
 import { useAction } from './useAction';
 
 export function Invitations({ actions, select, create }: {
-  actions: GroupActions; select: (id: string) => void; create: () => void;
+  actions: GroupActions; select: (id: string) => void; create?: () => void;
 }) {
   const { working, perform, feedback } = useAction();
   const { contacts } = useChat();
@@ -26,7 +26,7 @@ export function Invitations({ actions, select, create }: {
     if (joining && contacts.some(p => p.id === joining)) select(joining);
   }, [joining, contacts, select]);
   return <>
-    <button className="win-action win-group-create" disabled={working} onClick={create}><UserRoundPlus size={16}/> New group</button>
+    {create && <button className="win-action win-group-create" disabled={working} onClick={create}><UserRoundPlus size={16}/> New group</button>}
     {actions.invitations.map(invite => <section key={invite.id} className="win-group-invitation">
       <div className="win-group-row">
         <Avatar person={invite.inviter} size={32}/>

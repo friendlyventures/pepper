@@ -33,7 +33,8 @@ class MessageService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val badge = message.data["badge"]?.toIntOrNull()?.takeIf { it >= 0 }
     when (message.data["kind"]) {
-      "message" -> MessagePreview.display(this, message.data["preview"], message.data["inbox"], foreground, badge)
+      "message", "request" -> MessagePreview.display(this, message.data["preview"], message.data["inbox"],
+        foreground, badge, request = message.data["kind"] == "request")
       "badge" -> {
         val inbox = message.data["inbox"]
         if (inbox != null) MessagePreview.reconcile(this, inbox, authenticated = false)
@@ -60,10 +61,13 @@ class PepperPushModule : Module() {
     if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     if (!intent.getBooleanExtra("pepper.openMessages", false) &&
         !(intent.getStringExtra("kind") == "message" && intent.hasExtra("google.message_id"))) return null
+    val scope = intent.getStringExtra("pepper.requestScope")
+    intent.removeExtra("pepper.requestScope")
     val tag = intent.getStringExtra("pepper.groupTag")
     intent.removeExtra("pepper.openMessages")
     intent.removeExtra("pepper.groupTag")
     intent.removeExtra("google.message_id")
+    if (scope != null) return mapOf("kind" to "request", "scope" to scope)
     return mapOf("groupTag" to tag?.takeIf { it.matches(Regex("[a-f0-9]{64}")) })
   }
 

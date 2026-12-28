@@ -70,14 +70,19 @@ export function onOpen(open: (target?: unknown) => void) {
     const { request } = response.notification;
     const data = request.content.data;
     if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER ||
-        data?.kind !== 'message' || handled === request.identifier) return;
+        (data?.kind !== 'message' && data?.kind !== 'request') || handled === request.identifier) return;
     handled = request.identifier;
     Notifications.clearLastNotificationResponse();
     // Alerts delivered before the extension included direct chats in body
     // already carry the same opaque destination in the native Reply metadata.
     const { trigger } = request;
-    const reply = trigger && 'type' in trigger && trigger.type === 'push' &&
-      request.content.categoryIdentifier === 'pepper.message.reply' ? trigger.payload?.reply : undefined;
+    const payload = trigger && 'type' in trigger && trigger.type === 'push' ? trigger.payload : undefined;
+    if (data.kind === 'request') {
+      const inbox = payload?.inbox;
+      if (inbox && typeof inbox === 'object' && 'scope' in inbox) open({ kind: 'request', scope: inbox.scope });
+      return;
+    }
+    const reply = request.content.categoryIdentifier === 'pepper.message.reply' ? payload?.reply : undefined;
     open(data.groupTag ?? (reply && typeof reply === 'object' && 'target' in reply ? reply.target : undefined));
   }
   const listener = Notifications.addNotificationResponseReceivedListener(receive);

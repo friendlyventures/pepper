@@ -14,14 +14,15 @@ final class NotificationService: UNNotificationServiceExtension {
     content.userInfo.removeValue(forKey: "reply")
     content.categoryIdentifier = ""
     content.title = ""
-    content.body = "New message"
+    let isRequest = (content.userInfo["body"] as? [String: Any])?["kind"] as? String == "request"
+    content.body = isRequest ? "New request or invitation" : "New message"
     Task {
       let snapshot = InboxSnapshot.from(content.userInfo)
       let key = encrypted == nil ? nil : PreviewKey.read()
       let preview = encrypted.flatMap { Preview.open($0, key: key) }
       var sealed: SealedMessage?
       let expiry = SealedMessage.now + SealedMessage.lifetime
-      if let snapshot, let id = snapshot.id, let encrypted,
+      if !isRequest, let snapshot, let id = snapshot.id, let encrypted,
          preview?.transcript(scope: snapshot.scope, tag: id, expiresAt: expiry) != nil {
         sealed = SealedMessage(blob: encrypted, expiresAt: expiry)
       }
@@ -38,6 +39,17 @@ final class NotificationService: UNNotificationServiceExtension {
         content.badge = nil
       }
       guard let key, let preview, PreviewKey.read() == key else {
+        contentHandler(content)
+        return
+      }
+      // A request has no conversation target. Never attach Reply or share
+      // with SiriKit, even if the envelope contains a malformed hint.
+      if isRequest {
+        if let snapshot, snapshot.id != nil, preview.senderId == nil, preview.groupId == nil,
+           preview.message == nil, preview.reaction != true {
+          content.title = preview.sender
+          content.body = preview.body
+        }
         contentHandler(content)
         return
       }

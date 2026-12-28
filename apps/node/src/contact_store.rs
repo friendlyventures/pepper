@@ -344,6 +344,9 @@ impl Store {
             "UPDATE OR IGNORE contact_invites SET peer=?,name=? WHERE digest=? AND peer IS NULL",
             params![id, name, key],
         )?;
+        if changed == 1 {
+            super::push::request(&tx, &id, time)?;
+        }
         tx.commit()?;
         if changed == 1 {
             self.notify_devices();

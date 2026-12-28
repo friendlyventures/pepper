@@ -37,6 +37,7 @@ function session() {
   const event = { sender: page, senderFrame: page.mainFrame };
   return {
     win, toasts, activate,
+    requests: snapshot => handlers['notifications:requests'](event, snapshot),
     sync: (counts, preference, replaced, reactions) => handlers['notifications:sync'](event, counts && {
       counts, preference, replaced, reactions, badge: new Uint8Array(32 * 32 * 4),
     }),
@@ -194,6 +195,56 @@ test('reaction toasts clear independently, protect previews and never contribute
   sync({}, 'preview', [], { [b]: 14 });
   arrive(b, pairing, 14);
   assert.equal(toasts.length, 4);
+});
+
+test('live request alerts baseline silently and retire without creating messages or reply routes', async () => {
+  const { reconcileRequests } = await import('../../shared/incoming.ts');
+  const { win, toasts, sync, requests } = session();
+  const group = 'group:' + b + ':' + crypto.randomUUID();
+  const invite = { id: group, name: 'Book club', inviter: { id: b, name: 'Jess' } };
+  const contact = { id: a, name: 'Ari', viaGroupName: 'Book club' };
+  let previous;
+  const update = (incoming, groups, preference = 'preview') => {
+    const result = reconcileRequests(previous, preference, incoming, groups);
+    if (!result) return;
+    previous = result.next;
+    requests({ active: [...previous.ids], preference, session: pairing, arrivals: result.arrivals });
+    return result.arrivals;
+  };
+  sync({}, 'preview');
+  update([contact], []);
+  update([], []);
+  assert.equal(toasts.length, 0);
+  update([contact], [invite]);
+  update([{ ...contact, name: 'Ariel' }], [invite]);
+  assert.equal(toasts.length, 2);
+  assert.equal(win.badge, null);
+  assert.deepEqual(toasts.map(t => [t.options.title, t.options.body, !!t.options.hasReply]), [
+    ['Ari', 'Sent you a contact request', false],
+    ['Jess', 'Invited you to Book club', false],
+  ]);
+  const opened = [];
+  win.webContents.on('notifications:open', destination => opened.push(destination));
+  toasts[0].emit('show');
+  update([], [invite]);
+  assert.equal(toasts[0].closed, true);
+  toasts[0].emit('click');
+  toasts[1].emit('click');
+  assert.deepEqual(opened, [{ requestSession: pairing }]);
+  update([contact], [invite]);
+  assert.equal(toasts.length, 2); // Focused.
+  win.hide();
+  sync({}, 'generic');
+  update([], [], 'generic');
+  assert.deepEqual(update([contact], [], 'generic'), [{ id: a }]);
+  assert.equal(toasts.at(-1).options.body, 'New request or invitation');
+  sync(null);
+  toasts.at(-1).emit('click');
+  assert.equal(opened.length, 1);
+  sync({}, 'off');
+  update([], [], 'off');
+  update([contact], [invite], 'off');
+  assert.equal(toasts.length, 3);
 });
 
 test('tray replies target the originating direct or group chat once without opening the window', () => {
