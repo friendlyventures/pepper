@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name = 'PepperPasskeys'
   s.version = '1.0.0'
   s.summary = 'Register and recover Pepper accounts with iOS passkeys.'
-  s.license = 'Proprietary'
+  s.license = 'Apache-2.0'
   s.author = 'Friendly Ventures LLC'
   s.homepage = 'https://github.com/friendlyventures/pepper'
   s.source = { :git => 'https://github.com/friendlyventures/pepper.git' }

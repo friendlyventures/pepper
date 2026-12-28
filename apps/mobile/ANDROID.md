@@ -17,9 +17,9 @@ Use the signed APK for local testing. A forwarded APK can be installed by others
 
 ### Testing tracks and the update button
 
-Leave the repository variable `PEPPER_PLAY_TEST_RELEASE` unset while only the internal test is active. Before admitting closed testers, publish the same version code on the default closed track and verify full availability in Play Console. Set the variable to `alpha:7` for closed testing of version code 7, or `beta:7` for open testing of that build. Use the actual published code on each promotion. The shared update feed checks Play and holds the previous offer if the release is missing or ambiguous. Keep internal testing at or ahead of the advertised build.
+Check the active version code in Play Console and install the update with a tester account before advertising it. Before adding closed testers, publish the same build on the closed track and confirm it is available there too. Keep the internal track at or ahead of the advertised build.
 
-To withdraw an offer, confirm the replacement has fully rolled out and set the variable to its lower version code on the same track. The feed reads both tracks twice and replaces the previous offer only if both readings agree and internal testers can still get that build or newer. This changes the update prompt. It does not downgrade installed apps.
+The hosted release feed does not read Play Console. Check the [public release index](https://updates.peppermessenger.com/releases) after a rollout or withdrawal. If the advertised build is unavailable, follow the [withdrawal procedure](../backend/README.md#emergency-withdrawal). Changing the offer affects the update prompt. It does not downgrade installed apps.
 
 Testers who joined the internal test must leave it and opt into the [closed test](https://support.google.com/googleplay/android-developer/answer/9845334) separately. Track eligibility in Play Console using the opted-in count, independent of email list size.
 

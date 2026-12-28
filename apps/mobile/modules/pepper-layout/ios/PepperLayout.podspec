@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name = 'PepperLayout'
   s.version = '1.0.0'
   s.summary = 'Report UIKit bar and reserved region geometry.'
-  s.license = 'Proprietary'
+  s.license = 'Apache-2.0'
   s.author = 'Friendly Ventures LLC'
   s.homepage = 'https://github.com/friendlyventures/pepper'
   s.source = { :git => 'https://github.com/friendlyventures/pepper.git' }

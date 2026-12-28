@@ -1,8 +1,8 @@
 # Release discovery and update routes
 
-Pepper's backend Worker serves the public release index, signed Mac updates and bot documentation. A private operations workflow checks TestFlight, Google Play and the signed Node release hourly after those channels are enabled. It verifies the latest signed Windows release separately. A maintainer can request an immediate check from the operations repository with the reviewed public main SHA. GitHub can delay scheduled jobs, so monitor the workflow and the public download page after a manual rollout.
+Pepper's backend Worker serves the public release index, signed Mac updates and bot documentation. The private `pepper-ops` release feed verifies the signed Node offer after successful publication and on its hourly schedule when releases are enabled. It can also verify the signed Windows update. Maintainers can request a check with the reviewed public `main` SHA. Verify [TestFlight](../../docs/mobile-releases.md#testflight) and [Google Play](../mobile/ANDROID.md) separately. The hosted feed preserves the existing mobile offers.
 
-TestFlight and signed Node releases warn within 14 days of expiry. Renew early and verify both the public feed and install link from an eligible device.
+The Node check warns within 14 days of expiry. Check TestFlight expiry in App Store Connect. Renew early and verify the public feed and install link from an eligible device.
 
 The [public release index](https://updates.peppermessenger.com/releases) is the single source of advertised mobile and node versions. iPhone and Android check on cold start and each return from the background. They retry failed checks after reconnecting. The index cannot change a download URL or install software.
 
@@ -12,7 +12,7 @@ The [public release index](https://updates.peppermessenger.com/releases) is the 
 | Google Play | The internal track has one published release with one active version code. A signed bundle or upload alone is insufficient. |
 | Node | The Cargo.toml version and latest have the same public registry digest with Linux amd64 and arm64 images. The public node manifest has the matching version and a valid Pepper signature and is in date. The publishing workflow checks each binary before pushing. This never upgrades a running node. |
 | macOS | The [release job](../desktop/macos/RELEASE.md) publishes the signed Sparkle feed and checks the public page, appcast, ZIPs and deltas against the verified package. |
-| Windows | The [publisher](../desktop/windows/README.md) verifies the signed public updater manifest and installer. The scheduled workflow independently checks the latest signed release. The reviewed site configuration controls the download link. |
+| Windows | The [publisher](../desktop/windows/README.md) verifies the signed manifest, installer and blockmap. When enabled, the Windows check independently verifies the latest public release. The reviewed site configuration controls the download link. |
 
 The optional `X-Pepper-TestFlight-Review` header records the latest pre-public build, upload time and last verification time in milliseconds. Its offer expires after 24 hours. `X-Pepper-TestFlight-History` retains up to 16 verified intervals, including overlapping reviews, solely to identify earlier internal installs. Both headers keep the public JSON compatible with older clients.
 
@@ -20,7 +20,7 @@ An internal-only build or evidence of installing or opening a build during its v
 
 ## Access and failures
 
-Set `PEPPER_REPOSITORY_ID` in the Worker build environment to one private publisher repository ID. The current production binding is the private `friendlyventures/pepper` ID; after the operations publisher passes its identity probe, change it to the private `friendlyventures/pepper-ops` ID. The Worker accepts exactly one ID at a time. A missing or unknown ID leaves promotion disabled. Seed `releases.json` in the `pepper-ota` bucket with an empty JSON object exactly once. A missing or corrupt index blocks writes to protect internal tester history.
+Set `PEPPER_REPOSITORY_ID` in the Worker build environment to the numeric ID of the private `friendlyventures/pepper-ops` repository. Only that publisher can advance the index. A missing or unknown ID leaves promotion disabled. On a new deployment, initialize `releases.json` in the `pepper-ota` bucket with `{}` only if the object is missing. A missing or corrupt index blocks writes to protect internal tester history.
 
 The Worker uses separate custom domains for updates, media, documentation and the public site. Its `/macos/` and bot guide routes read exact signed-release assets from the private `pepper-assets` R2 bucket.
 
@@ -38,7 +38,7 @@ Configure `PEPPER_APP_STORE_ID` and `PEPPER_TESTFLIGHT_LINK_ID` in the private `
 
 The Android workflow checks an unsigned build by default. Request `sign=true` to retain signed APK and AAB files. Both mobile release jobs require the Pepper signing certificate at `apps/mobile/certs/pepper.pem`, enabled updates and a `pepper-ios-X.Y.Z` or `pepper-android-X.Y.Z` runtime. Keep the private key outside the checkout and set `PEPPER_OTA_KEY_PATH` only on the OTA signing machine. Never reuse another app’s runtime or bucket.
 
-The hosted `android-play` job reconstructs a mode-600 service account file at `PEPPER_PLAY_READER_PATH` from its environment secret. Enable the Android Publisher API and grant the identity read-only app information access to Pepper only. Missing or invalid credentials fail the Play check and leave Android unchanged. See [Android distribution](../mobile/ANDROID.md) for APK limitations.
+Verify the Android build and track in Play Console. See [Android distribution](../mobile/ANDROID.md) for APK limitations and tester access.
 
 The Worker checks the short-lived GitHub identity against the configured private publisher's `release-feed.yml` workflow on `main`. It updates only the index in R2, preserves internal build history, rejects racing writes and ignores older versions during normal promotion. The job reads the public response back. A failed provider check leaves its channel alone while other checks proceed. [Signed mobile over-the-air updates](../../docs/mobile-releases.md#over-the-air-updates) use separate manifests and signing keys.
 
@@ -57,7 +57,7 @@ Follow [the Pepper News editorial guide](../../scripts/news/README.md) for post 
 1. Add the screenshot or video poster to `news-media/`. Optionally pair it with a silent H.264 MP4, same dimensions, fast start, up to 15 seconds and 3 MiB. Keep posters under 1 MiB. Supply useful alt text. Check each frame for personal data.
 2. Append to `news.json` with a higher integer ID and a UTC publication time. Never reuse IDs. Use plain text. Keep the most recent 60 posts in the served index.
 3. In `apps/backend` run `npm run news` with FFmpeg installed to validate the edition. Use `npm run news -- --local` to stage the index and files in local R2.
-4. After editorial approval and release verification, use one publisher at a time. Run `npm run news -- --publish` with a dedicated `pepper-ota` bucket-scoped R2 S3 key (`PEPPER_R2_ACCOUNT_ID`, `PEPPER_R2_ACCESS_KEY_ID`, `PEPPER_R2_SECRET_ACCESS_KEY`). The script uploads content-addressed media, reads it back, replaces the index last and checks the public response. Check the new card, playback and read state on a paired test account.
+4. Run `news.yml` in private `pepper-ops` with `source_repo=pepper`, the reviewed public `main` SHA and `publish=false`. After validation, editorial approval and release verification, run the same workflow for that commit with `publish=true`. The private publisher shares a queue with OTA updates. Check the live index, new card, playback and read state on a paired test account.
 
 ## Passkey associations
 
@@ -76,9 +76,9 @@ To remove URL authority, clear the scope and redeploy, leaving the package and c
 
 ## Confirmed withdrawals
 
-An expired public TestFlight build, its disabled public group link, or an expired signed node manifest can withdraw the matching version. If Play returns a lower published version, the job checks the track twice before replacing the old offer. A withdrawal names the exact previous version. A newer publication wins a race. The job verifies the public response after updating.
+A signed Node manifest that has expired can withdraw the matching offer. The withdrawal names the exact previous version so a newer publication wins a race. Check the public response after updating.
 
-Failed requests and ambiguous or empty store results preserve the existing offer. Investigate failed discovery, including a missing Play release or a TestFlight build without confirmed public eligibility. Check the actual tester group and the download page. Use the manual procedure if an unavailable version is still advertised.
+Check the actual tester group and download page when a TestFlight build expires, its public group link is disabled or a Play build becomes unavailable. If the old build is still advertised, use the manual procedure below.
 
 ## Emergency withdrawal
 

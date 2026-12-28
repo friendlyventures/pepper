@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name = 'PepperIroh'
   s.version = '0.1.0'
   s.summary = 'Authenticated Iroh transport for Pepper devices.'
-  s.license = 'Proprietary'
+  s.license = 'Apache-2.0'
   s.author = 'Friendly Ventures LLC'
   s.homepage = 'https://github.com/friendlyventures/pepper'
   s.source = { :git => 'https://github.com/friendlyventures/pepper.git' }
