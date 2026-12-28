@@ -230,6 +230,7 @@ public final class PepperActionsModule: Module {
       Events("onPinDrag", "onPinAction")
       Prop("group") { (view, value: Bool) in view.group = value }
       Prop("slot") { (view, value: Int) in view.slot = value }
+      Prop("liftHeight") { (view, value: Double) in view.liftHeight = value }
     }
     View(PhotoMenuView.self) {
       Events("onPhotoMenu")
