@@ -171,3 +171,13 @@ var route = content.userInfo["reply"] as! [String: String]
 route["target"] = group.groupTag(scope: scope)
 content.userInfo["reply"] = route
 precondition(destination() == nil)
+
+// A failed read or mismatched stored ID must not block a later reply.
+let reply = ["id": b, "target": group.groupTag(scope: scope), "text": "On my way"]
+let encodedReply = try PropertyListEncoder().encode(reply)
+let readable = ReplyRoute.pending(["locked", "broken", a, b]) { id in
+  if id == "locked" { throw CocoaError(.fileReadNoPermission) }
+  if id == "broken" { return Data() }
+  return encodedReply
+}
+precondition(readable == [reply])

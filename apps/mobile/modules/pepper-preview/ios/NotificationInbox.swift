@@ -205,6 +205,16 @@ enum ReplyRoute {
   static let category = "pepper.message.reply"
   static let action = "pepper.reply"
 
+  // Load each reply independently. A locked or malformed item stays in
+  // storage and must never authorize acknowledging a different reply.
+  static func pending(_ ids: [String], load: (String) throws -> Data) -> [[String: String]] {
+    ids.compactMap { id in
+      guard let reply = try? PropertyListDecoder().decode([String: String].self, from: load(id)),
+            reply["id"] == id, reply["target"]?.isEmpty == false, reply["text"]?.isEmpty == false else { return nil }
+      return reply
+    }
+  }
+
   private static func signature(_ target: String, scope: String, id: String, key: Data) -> String {
     let context = Data("pepper.reply.v1:\(scope):\(id):\(target)".utf8)
     return Data(HMAC<SHA256>.authenticationCode(for: context, using: SymmetricKey(data: key))).base64EncodedString()
