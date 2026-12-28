@@ -123,8 +123,9 @@ await check('friendlyventures/Pepper public source', () => {
   for (const name of ['pepper', 'pepper-source']) {
     try {
       candidates.push(github(name, '{id, full_name, owner:{id: .owner.id}, archived, visibility, default_branch}'));
-    } catch {
+    } catch (error) {
       // The old private slug can be inaccessible to public contributors.
+      if (!error.message.startsWith('GitHub 404')) throw error;
     }
   }
   requireThat(publicSourceRepository(candidates), 'clean public source repository ID 1514285265 is not available');
