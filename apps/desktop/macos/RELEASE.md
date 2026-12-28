@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.0.20
+
+This maintenance update moves signed Mac releases to the hosted publishing pipeline. Messaging behavior is unchanged.
+
 ## Pepper 1.0.19
 
 Back and Search stay in place when you open group details. Right-click a message marked Not sent to delete it. Settings now shows your node version.
