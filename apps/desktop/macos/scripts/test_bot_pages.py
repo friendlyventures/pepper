@@ -14,7 +14,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 from urllib.parse import urldefrag, urljoin
 
-from release import SITE, package_pages, restore_archives, verify_pages, write_pages_archive
+from release import SITE, package_bot_guides, package_pages, restore_archives, verify_pages, write_pages_archive
 
 
 class GuideLinks(HTMLParser):
@@ -37,6 +37,31 @@ class GuideLinks(HTMLParser):
 
 
 class BotGuideTests(unittest.TestCase):
+    def test_hosted_signer_uses_pre_rendered_guides_without_running_public_renderer(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            guides = root / "guides"
+            guides.mkdir()
+            site = root / "site"
+            site.mkdir()
+            for topic in ("start", "protocol", "examples", "changes"):
+                (guides / f"{topic}.html").write_text(f"<h1>{topic}</h1>")
+            with patch.dict(os.environ, {"PEPPER_RENDERED_BOT_GUIDES_DIR": str(guides)}), \
+                    patch("release.run", side_effect=AssertionError("renderer must not run")):
+                package_bot_guides(site, set())
+                self.assertEqual((site / "bots/v1/start.html").read_text(), "<h1>start</h1>")
+                (guides / "changes.html").unlink()
+                (guides / "changes.html").symlink_to(guides / "start.html")
+                with self.assertRaisesRegex(SystemExit, "Invalid pre-rendered bot guide"):
+                    package_bot_guides(site, set())
+
+    def test_ci_signer_rejects_missing_pre_rendered_guides(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), \
+                    patch("release.run", side_effect=AssertionError("renderer must not run")):
+                with self.assertRaisesRegex(SystemExit, "CI signing requires pre-rendered bot guides"):
+                    package_bot_guides(Path(scratch), set())
+
     def test_documented_frames_match_schema(self):
         try:
             from jsonschema import Draft202012Validator

@@ -340,6 +340,9 @@ def package_bot_guides(directory, files):
     # local credentials, build outputs and virtual environments.
     repo = ROOT.parents[2]
     docs = repo / "docs/bots"
+    rendered = os.environ.get("PEPPER_RENDERED_BOT_GUIDES_DIR")
+    require(rendered or os.environ.get("GITHUB_ACTIONS") != "true",
+            "CI signing requires pre-rendered bot guides")
     version = "bots/v1"
 
     def add(name, data):
@@ -351,7 +354,14 @@ def package_bot_guides(directory, files):
     add("llms.txt", (docs / "llms.txt").read_bytes())
     for topic in ("start", "protocol", "examples", "changes"):
         source = (docs / f"v1/{topic}.md").read_bytes()
-        html = run("node", ROOT / "scripts/bot-guide.mjs", topic, data=source, capture=True)
+        if rendered:
+            page = Path(rendered) / f"{topic}.html"
+            require(page.is_file() and not page.is_symlink() and page.stat().st_nlink == 1
+                    and page.stat().st_size <= 1_000_000,
+                    f"Invalid pre-rendered bot guide for {topic}")
+            html = page.read_bytes()
+        else:
+            html = run("node", ROOT / "scripts/bot-guide.mjs", topic, data=source, capture=True)
         add(f"{version}/{topic}.md", source)
         add(f"{version}/{topic}.html", html)
         if topic == "start":
