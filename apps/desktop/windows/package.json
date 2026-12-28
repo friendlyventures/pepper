@@ -19,10 +19,10 @@
   },
   "overrides": {
     "@electron/universal": {
-      "minimatch": "^11.0.8"
+      "minimatch": "11.0.28"
     },
     "app-builder-lib": {
-      "minimatch": "^11.0.8",
+      "minimatch": "11.0.28",
       "semver": "^7.8.6",
       "tar": "^8.0.2"
     },
