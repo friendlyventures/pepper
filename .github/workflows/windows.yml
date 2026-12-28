@@ -2,6 +2,10 @@ name: Windows
 on:
   workflow_dispatch:
     inputs:
+      gallery_only:
+        description: Only test gallery video playback and memory (overrides all other options)
+        type: boolean
+        default: false
       live_map:
         description: Check the deployed Apple Maps viewer with a synthetic location
         type: boolean
@@ -21,8 +25,26 @@ on:
 permissions:
   contents: read
 jobs:
+  playback:
+    if: ${{ inputs.gallery_only }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Exercise gallery playback, cancellation and account changes
+        run: node scripts/gallery/smoke.cjs
   gallery:
-    if: ${{ !inputs.transport_only }}
+    if: ${{ !inputs.gallery_only && !inputs.transport_only }}
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -53,6 +75,7 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/pepper-smoke-*/screenshots/**/*.png
   build:
+    if: ${{ !inputs.gallery_only }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
