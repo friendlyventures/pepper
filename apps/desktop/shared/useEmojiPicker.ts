@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { isEmoticon } from '../../mobile/emoticons';
 import type { MentionSelection } from '../../mobile/mentions';
 import { emojiKey, emojiMenu } from './emoji';
 
@@ -24,6 +25,9 @@ export function useEmojiPicker(text: string, peerId: string, enabled: boolean, q
     },
     key(key: string) {
       if (!menu) return;
+      // :p can still be a standalone face. Return sends it unless the user
+      // navigated the suggestions. Tab always accepts the highlighted choice.
+      if (key === 'Enter' && !active && isEmoticon(text.slice(menu.start, menu.end))) return;
       const result = emojiKey(key, selected, menu.choices.length);
       if (result === 'dismiss') setIndex();
       if (typeof result === 'number') setIndex(result);
