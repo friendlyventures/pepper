@@ -1,6 +1,24 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'ios-android-mac-windows-1-1-1', builds: { ios: '1.1.1 · Internal TestFlight build 20', android: '1.1.1 · Google Play internal build 10', mac: '1.1.1', windows: '1.1.1' },
+    changes: [
+      'You can send larger videos and play them in chat.',
+      'For videos over 64 MiB, everyone’s node must be online and running Pepper Node 1.1.1 or later when you send.',
+      'If the owner makes you an admin, you can check for and install node updates in Settings → Account & node.',
+      'Type :pray to find 🙏. For 😛, type :p and press Space. Backspace brings back :p.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'node-1-1-1', builds: { node: '1.1.1' },
+    changes: [
+      'Sign in to Manage node again after updating.',
+      'In People, the owner can give members permission to check for and install node updates or revoke that permission.',
+      'Only the owner can change the update schedule or see the registration link after setup.',
+      'To send a video over 64 MiB, use Pepper 1.1.1 or later and make sure everyone’s node is online and running Pepper Node 1.1.1 or later.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'apps-1-1-0', builds: { ios: '1.1.0 · Internal TestFlight build 19', android: '1.1.0 · Google Play internal build 9', mac: '1.1.0', windows: '1.1.0' },
     changes: [
       'Open Requests above your chats to review contact requests and group invitations in one place.',
