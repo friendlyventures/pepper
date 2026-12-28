@@ -1,4 +1,4 @@
-"""Package an existing universal Release build for GitHub Pages."""
+"""Package a universal Release build with signed Sparkle assets and bot guides."""
 
 import base64
 import datetime as dt
