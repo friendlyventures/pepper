@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.3 beta
+
+- Settings keeps the connection type visible while Pepper refreshes after a notification or when you return to the window.
+
 ## Pepper 1.1.1 beta
 
 - Send larger videos in chats and play them right in the conversation. For videos over 64 MiB, everyone’s node must be online and running Pepper Node 1.1.1 or later.
