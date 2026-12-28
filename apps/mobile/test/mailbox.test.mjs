@@ -4736,6 +4736,63 @@ test('only confirmed local sends produce fetches, including when sync recovers a
   assert.equal(mail.nextPreviewUpdate(), null);
 });
 
+test('Saved Messages previews follow this installation’s exact accepted text only and can be removed', () => {
+  const me = account.id;
+  const sync = { ...page, canSaveMessages: true, canLinkPreview: true, canSavedLinkPreview: true };
+  const restored = { ...received, sender: me, recipient: me, status: 'delivered', body: href, submissionId: 'other' };
+  mail.applyPage(device, { ...sync, messages: [restored] });
+  const draft = mail.enqueue(device, me, href);
+  assert.equal(mail.nextPreviewFetch(), null);
+  mail.accepted(device, { ...draft, id: 'different', status: 'delivered', body: href + 'other' });
+  assert.equal(mail.nextPreviewFetch(), null);
+
+  const sent = { ...mail.enqueue(device, me, href), id: 'saved-id', status: 'delivered' };
+  mail.accepted(device, sent);
+  const job = mail.nextPreviewFetch();
+  assert.deepEqual({ ...job }, { peer: me, sender: me, body: href, id: sent.id });
+  assert.equal(mail.finishPreviewFetch(job, preview), true);
+  assert.equal(mail.finishPreviewUpdate(mail.nextPreviewUpdate(), true), true);
+  const saved = () => mail.messageWindow(me, { before: 50, after: 0 }).messages.find(m => m.id === sent.id);
+  assert.deepEqual(saved().linkPreview, preview);
+  mail.removeLinkPreview(device, saved());
+  assert.equal(mail.nextPreviewUpdate().preview, null);
+  assert.equal(saved().linkPreview, undefined);
+
+  const retry = { ...mail.enqueue(device, me, href), id: 'lost-ack', status: 'delivered' };
+  mail.applyPage(device, { ...sync, cursor: 2, messages: [retry] });
+  const recovered = mail.nextPreviewFetch();
+  assert.equal(recovered.id, retry.id);
+  mail.finishPreviewFetch(recovered, null);
+  mail.applyPage(device, { ...sync, cursor: 3, messages: [retry] });
+  assert.equal(mail.nextPreviewFetch(), null);
+});
+
+test('reconnect drops unsupported saved and social cards before uploading an ordinary preview', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = { ...page, canSaveMessages: true, canLinkPreview: true, canRichLinkPreview: true, messages: [] };
+  mail.applyPage(device, { ...old, canSavedLinkPreview: true, canSocialLinkPreview: true });
+  for (const [recipient, body] of [[account.id, href], [peer.id, 'https://www.tiktok.com/@author/video/1234'],
+    [peer.id, 'https://x.com/author/status/1234?s=12'], [peer.id, href]]) {
+    const draft = mail.enqueue(device, recipient, body);
+    mail.accepted(device, { ...draft, status: 'delivered' });
+    mail.finishPreviewFetch(mail.nextPreviewFetch(), { href: body, title: 'Example' });
+  }
+  const actions = [];
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return { status: 200, body: old };
+    if (body?.linkPreview) actions.push([body.peer, body.linkPreview.preview]);
+    return { status: 200, body: { ok: true } };
+  };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  for (let i = 0; i < 4 && mail.nextPreviewUpdate(); i++) {
+    t.mock.timers.tick(0);
+    await setImmediate();
+  }
+  assert.deepEqual(actions, [[peer.id, preview]]);
+  assert.equal(mail.nextPreviewUpdate(), null);
+});
+
 test('offline preview removal wins over a pending upload, stale sync and delayed metadata', () => {
   mail.applyPage(device, { ...page, canLinkPreview: true, messages: [] });
   const draft = mail.enqueue(device, peer.id, href);

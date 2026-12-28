@@ -117,6 +117,66 @@ fn quick_reactions_balance_frequency_and_recency_without_repeating_defaults() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn saved_preview_wakes_another_device_without_peer_activity() -> Result<()> {
+    use crate::store::Shared;
+    use serde_json::{from_value, json, to_value};
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(&root.path().join("alice"), Some("Alice"))?;
+    let me = store.account.id;
+    let phone = store.test_device()?;
+    let desktop = store.test_device()?;
+    let href = "https://x.com/example/status/123456789?Ow=ab_C-d&s=12";
+    let id = store.submit(me, Uuid::new_v4(), href.into(), None)?.id;
+    let db = Shared::new(store);
+    let before = db.sync_device(desktop.clone(), 0, None).await?;
+    assert!(before.can_saved_link_preview && before.can_social_link_preview);
+    let card = json!({"href":href,"title":"Story"});
+    let publish = json!({"peer":me,"linkPreview":{"id":id,"preview":card}});
+    let write = |value| {
+        let token = phone.clone();
+        db.run(move |s| s.authorized_activity(&token, "/v1/activity", value))
+    };
+    assert!(
+        write(json!({"peer":me,"typing":true,"linkPreview":publish["linkPreview"]}))
+            .await
+            .is_err()
+    );
+    assert!(
+        write(json!({"peer":me,"receipts":[{"id":id,"read":true}]}))
+            .await
+            .is_err()
+    );
+    // The lookup omits share parameters. Only the exact saved URL can sync.
+    let lookup = pepper_relays::social_preview_url(href).unwrap();
+    assert_ne!(lookup, href);
+    let changed = json!({"href":lookup,"title":"Story"});
+    assert!(
+        write(json!({"peer":me,"linkPreview":{"id":id,"preview":changed}}))
+            .await
+            .is_err()
+    );
+    write(publish.clone()).await?;
+    let after = db.sync_device(desktop.clone(), before.cursor, None).await?;
+    assert!(after.wake_revision > before.wake_revision);
+    assert_eq!(after.messages.len(), 1);
+    assert_eq!(to_value(&after.messages[0])?["linkPreview"], card);
+    assert_eq!(after.unread_revision, before.unread_revision);
+    write(json!({"peer":me,"linkPreview":{"id":id,"preview":null}})).await?;
+    write(publish.clone()).await?;
+    let removed = db.sync_device(desktop, after.cursor, None).await?;
+    assert!(removed.messages[0].link_preview_removed && removed.messages[0].link_preview.is_none());
+    db.run(move |s| {
+        assert!(s.waiting()?.is_empty() && s.waiting_activity()?.is_empty());
+        assert!(s.waiting_previews()?.is_empty() && !s.trusted(me)?);
+        s.delete_message(from_value(json!({"sender":me,"id":id,"scope":"me"}))?)?;
+        Ok(())
+    })
+    .await?;
+    assert!(write(publish).await.is_err());
+    Ok(())
+}
+
 #[test]
 fn saved_messages_stay_out_of_peer_streams() -> Result<()> {
     use serde_json::{from_value, json};

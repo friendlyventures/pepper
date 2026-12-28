@@ -36,6 +36,8 @@ Draft text, mentions and the message you’re replying to sync through your home
 
 Type `@` and part of a name to mention someone. Mentions respect mute settings. Type `:` and an emoji name to see matching emoji. Use `**bold**`, `__italic__` or `~~strikethrough~~` in text and captions. Wrap code in backticks or triple backticks for multiple lines. Select formatted code to copy it. Links inside code stay literal.
 
+When you send a public link, including to **Saved Messages**, your device may ask the site for a title, description and thumbnail. The site and its image host can see your IP address. Your message keeps the original link. Opening a chat or syncing older messages won’t fetch previews.
+
 Press and hold a message or right-click it on desktop to open its menu.
 
 - **Reply or react.** Choose the same emoji again to remove your reaction or another to replace it. [Reaction alerts](../PUSH.md#reaction-notifications) leave unread counts unchanged.

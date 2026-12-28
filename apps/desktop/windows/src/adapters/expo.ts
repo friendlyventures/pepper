@@ -1,4 +1,5 @@
 import { runtime } from '../bridge';
+import { isSocialPost } from './socialPreview';
 
 // All nodes share a relying party. Reject another node's passkey before the
 // shared account client sends anything to the selected endpoint.
@@ -21,6 +22,7 @@ async function passkey(action: 'create' | 'get', nodeId: string, options: string
 // The transport independently enforces the full policy, including DNS checks.
 function canPreview(raw: string) {
   if (raw.length > 2048 || /[^\x21-\x7e]/.test(raw)) return false;
+  if (isSocialPost(raw)) return true;
   const query = raw.indexOf('?');
   if (query >= 0) {
     // Keep this in sync with pepper_relays::valid_preview_query.

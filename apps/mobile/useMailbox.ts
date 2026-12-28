@@ -28,7 +28,7 @@ import { validDisplayName } from './pairing';
 import { usePush, revokePush } from './push';
 import { readInbox, readReactionAlerts, withPushPreviews, type PushSnapshot } from './pushInbox';
 import { sendingReply, sendNotificationReply, type ReplyHandler } from './notificationReply';
-import { createLinkPreview } from './links/preview';
+import { createLinkPreview, supportsPreviewHref } from './links/preview';
 import * as mail from './mailbox';
 import { debugModeEnabled } from './debugMode';
 import { createTransfers, transferKey, type ObserveTransfer } from './transfers';
@@ -470,6 +470,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const bioWrites = writeBackoff();
     const actions = [reactions, reactionReads, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
     let richPreviews: boolean | undefined;
+    let savedPreviews = false;
+    let socialPreviews = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 1200;
     const hints = createTypingRoster(showTyping, device.account.id, showTypingMembers);
@@ -720,7 +722,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         while (active && open()) {
           const job = mail.nextPreviewFetch();
           if (!job) break;
-          const preview = await createLinkPreview(job.body, richPreviews === true);
+          const preview = job.peer === device.account.id && !savedPreviews
+            ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews);
           if (!open()) return;
           if (mail.finishPreviewFetch(job, preview)) {
             setData(mail.snapshot());
@@ -891,7 +894,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         const update = active && richPreviews !== undefined && previews.ready() && mail.nextPreviewUpdate();
         if (update) {
           const preview = update.preview === null ? null : JSON.parse(update.preview);
-          const incompatible = !richPreviews && (preview?.image || preview?.href.includes('?'));
+          const incompatible = (update.peer === device.account.id && !savedPreviews) ||
+            (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews)));
           const result = incompatible ? { accepted: false } : await previews.attempt(() => isGroupId(update.peer)
             ? changeGroup(device, update.peer, { action: 'preview', id: update.id, preview })
             : activity(device, update.peer, { linkPreview: { id: update.id, preview } }));
@@ -991,6 +995,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             captionWrites = supportsCaptions;
             if (richPreviews === undefined && mail.nextPreviewUpdate()) requested = true;
             richPreviews = page.canRichLinkPreview === true;
+            savedPreviews = !!page.canLinkPreview && !!page.canSaveMessages && page.canSavedLinkPreview === true;
+            socialPreviews = richPreviews && page.canSocialLinkPreview === true;
             if (page.canLinkPreview) void fetchPreviews().catch(() => {});
             const batch = mail.nextReceipts(page.canReadEditAlerts);
             if (active && batch.length) {

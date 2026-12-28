@@ -87,16 +87,7 @@ fn matches_body(href: &str, body: &str) -> bool {
         || url.scheme() != "https"
         || !domain.contains('.')
         || !href.is_ascii()
-        || url
-            .query()
-            .is_some_and(|q| !pepper_relays::valid_preview_query(q))
         || url.fragment().is_some()
-        || !href[8..]
-            .split('?')
-            .next()
-            .unwrap_or_default()
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b))
         || [
             ".local",
             ".localhost",
@@ -114,6 +105,21 @@ fn matches_body(href: &str, body: &str) -> bool {
         .any(|s| domain.ends_with(s))
     {
         return false;
+    }
+    // A public post may have a recognized share query or an @handle.
+    // Compare its complete, original URL below, never its lookup URL.
+    let social = pepper_relays::social_preview_url(href).is_some();
+    if !social {
+        let path = href[8..].split('?').next().unwrap_or_default();
+        if !path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b))
+            || url
+                .query()
+                .is_some_and(|q| !pepper_relays::valid_preview_query(q))
+        {
+            return false;
+        }
     }
     body.split(|c: char| c.is_whitespace() || "([{\"'“‘<".contains(c))
         .any(|part| {
@@ -139,10 +145,12 @@ fn matches_body(href: &str, body: &str) -> bool {
                 return false;
             }
             let (host, path) = target.split_once('/').unwrap_or((target, ""));
-            host.strip_suffix(":443")
-                .unwrap_or(host)
-                .eq_ignore_ascii_case(domain)
-                && path == &url.path()[1..]
+            let host = if social {
+                host
+            } else {
+                host.strip_suffix(":443").unwrap_or(host)
+            };
+            host.eq_ignore_ascii_case(domain) && path == &url.path()[1..]
         })
 }
 
@@ -185,15 +193,22 @@ impl Preview {
 }
 
 impl Change {
-    // Older peers do not accept queries or thumbnail fields. Never turn a
-    // skipped card into a removal (which cannot be undone).
-    pub(super) fn legacy(&self) -> Option<Self> {
+    // Pre-social peers reject @handles and all but the original query
+    // allowlist. Omit those cards entirely, never synthesize a removal.
+    pub(super) fn compatible(&self, rich: bool) -> Option<Self> {
         let mut change = self.clone();
         if let Some(card) = &mut change.preview {
-            if card.href.contains('?') {
+            if card.href.contains('@')
+                || card
+                    .href
+                    .split_once('?')
+                    .is_some_and(|(_, query)| !rich || !pepper_relays::valid_preview_query(query))
+            {
                 return None;
             }
-            card.image = None;
+            if !rich {
+                card.image = None;
+            }
         }
         Some(change)
     }
@@ -237,7 +252,7 @@ impl Change {
             params![sender,id,card.map(|p| &p.href),card.map(|p| &p.title),
                 card.and_then(|p| p.description.as_ref()),
                 card.and_then(|p| p.image.as_ref()).map(serde_json::to_string).transpose()?,
-                outgoing.then(||peer.to_string())],
+                (outgoing && peer != me).then(||peer.to_string())],
         )?;
         if changed > 0 {
             db.execute(
@@ -287,5 +302,38 @@ impl Store {
             });
         }
         Ok((!changes.is_empty()).then(|| Update::previews(changes)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn social_lookup_strips_share_parameters_but_card_still_requires_original_link() {
+        let cases: BTreeMap<String, Option<String>> = serde_json::from_str(include_str!(
+            "../../../packages/relay-routing/src/social-cases.json"
+        ))
+        .unwrap();
+        for (raw, expected) in cases {
+            assert_eq!(pepper_relays::social_preview_url(&raw), expected, "{raw}");
+            if expected.is_some() {
+                let href = Url::parse(&raw).unwrap().to_string();
+                assert!(matches_body(&href, &format!("Link: ({raw}).")), "{raw}");
+            }
+        }
+        let original = "https://x.com/sample/status/1234?s=12";
+        assert!(!matches_body("https://x.com/sample/status/1234", original));
+        assert!(!matches_body(
+            "https://x.com/sample/status/1234?s=20",
+            original
+        ));
+        assert!(!matches_body(
+            original,
+            "https://x.com:443/sample/status/1234?s=12"
+        ));
+        let arbitrary = "https://example.org/status/1234?s=12";
+        assert!(!matches_body(arbitrary, arbitrary));
     }
 }

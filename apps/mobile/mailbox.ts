@@ -152,6 +152,9 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
   `));
 }
 
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canSavedLinkPreview'")) {
+  db.execSync('ALTER TABLE device ADD COLUMN canSavedLinkPreview INTEGER NOT NULL DEFAULT 0');
+}
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canLinkPreview'")) {
   db.execSync('ALTER TABLE device ADD COLUMN canLinkPreview INTEGER NOT NULL DEFAULT 0');
 }
@@ -315,7 +318,7 @@ type Row = MediaQualityDefaults & {
   hideSender: number; forwardingSeq: number; forwardingPending: number;
   photoQualitySeq: number; videoQualitySeq: number;
   photoQualityPending: number; videoQualityPending: number;
-  supportsMentions: number; supportsCaptionReactions: number; canReactToBots: number; canReact: number; canReply: number; canLinkPreview: number; canSendImages: number; canSendPngPhotos: number; canSendVideos: number;
+  supportsMentions: number; supportsCaptionReactions: number; canReactToBots: number; canReact: number; canReply: number; canLinkPreview: number; canSavedLinkPreview: number; canSendImages: number; canSendPngPhotos: number; canSendVideos: number;
 };
 
 function current() {
@@ -1511,7 +1514,7 @@ function save(message: Message, localId: string, canLinkPreview: number, roster?
   } else if (message.linkPreview) {
     // A sync can acknowledge an upload, but must never undo a queued removal.
     db.runSync('DELETE FROM pending_previews WHERE sender=? AND id=? AND (body IS NOT NULL OR preview IS NOT NULL)', sender, id);
-  } else if (!bot && recipient !== localId && !message.image && !message.attachment && canLinkPreview && submissionId && message.status !== 'failed') {
+  } else if (!bot && !message.image && !message.attachment && canLinkPreview && submissionId && message.status !== 'failed') {
     // Only an exact match for a draft on this installation can start a fetch.
     // Never take a URL from restored history or another sender/device.
     db.runSync(`INSERT OR IGNORE INTO pending_previews (sender,id,peer,body)
@@ -1680,7 +1683,9 @@ function cachedImageSync(sender: string, cacheId: string) {
 export function accepted(device: Device, message: Message) {
   if (isGroupId(message.recipient) && !joined(message.recipient)) return;
   const bot = !isGroupId(message.recipient) && !!directContact(message.recipient)?.bot;
-  db.withTransactionSync(() => save(message, device.account.id, current()!.canLinkPreview, undefined, bot));
+  const row = current()!;
+  const previews = message.recipient === device.account.id ? row.canSavedLinkPreview : row.canLinkPreview;
+  db.withTransactionSync(() => save(message, device.account.id, previews, undefined, bot));
   releaseFiles();
 }
 
@@ -1938,6 +1943,7 @@ export function applyPage(device: Device, page: Page) {
   const supportsCaptionReactions = Number(canReact && page.supportsCaptionReactions === true);
   const canReply = Number(page.canReply === true);
   const canLinkPreview = Number(page.canLinkPreview === true);
+  const canSavedLinkPreview = Number(canLinkPreview && page.canSaveMessages === true && page.canSavedLinkPreview === true);
   const canSendImages = Number(page.canSendImages === true);
   const canSendPngPhotos = Number(page.canSendPngPhotos === true);
   const canSendVideos = Number(page.canSendVideos === true);
@@ -1955,7 +1961,7 @@ export function applyPage(device: Device, page: Page) {
   const syncMediaQuality = reconcileMediaQuality(page.mediaQuality, row);
   if (bios === row.bios && !bioConfirmed && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
       canReorderPins === row.canReorderPins && canReactToBots === row.canReactToBots && supportsMentions === row.supportsMentions && supportsCaptionReactions === row.supportsCaptionReactions &&
-      quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview &&
+      quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview && canSavedLinkPreview === row.canSavedLinkPreview &&
       canSendImages === row.canSendImages && canSendPngPhotos === row.canSendPngPhotos && canSendVideos === row.canSendVideos &&
       canSendExtendedMedia === row.canSendExtendedMedia && canSendMotionPhotos === row.canSendMotionPhotos && canSendHdrVideo === row.canSendHdrVideo &&
       canSendAttachments === row.canSendAttachments && canSendLargeFiles === row.canSendLargeFiles && canSaveMessages === row.canSaveMessages) return false;
@@ -1986,7 +1992,8 @@ export function applyPage(device: Device, page: Page) {
     const bots = new Set(page.contacts.filter(p => p.bot).map(p => p.id));
     for (const message of page.messages) {
       if (isGroupId(message.recipient)) throw new Error('Invalid direct message');
-      save(message, device.account.id, canLinkPreview, undefined, bots.has(peerId(message, device.account.id)));
+      const previews = message.recipient === device.account.id ? canSavedLinkPreview : canLinkPreview;
+      save(message, device.account.id, previews, undefined, bots.has(peerId(message, device.account.id)));
     }
     // A page can contain old messages from a deleted account. Keep our
     // history but cancel any outstanding work, including newly queued receipts.
@@ -2003,8 +2010,8 @@ export function applyPage(device: Device, page: Page) {
       db.runSync('DELETE FROM photos WHERE id=?', peer.id);
       db.runSync("DELETE FROM queue WHERE json_extract(message, '$.recipient')=?", peer.id);
     }
-    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMentions=?',
-      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMentions);
+    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSavedLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMentions=?',
+      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSavedLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMentions);
   });
   releaseFiles();
   return true;

@@ -91,6 +91,86 @@ async fn legacy_peer_can_receive_photo_reactions_while_caption_waits_for_upgrade
 }
 
 #[tokio::test]
+async fn older_peers_skip_social_previews_without_blocking_later_cards_or_history() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("a");
+    let mut author = Store::open(&home, Some("Author"))?;
+    let mut reader = Store::open(&root.path().join("b"), Some("Reader"))?;
+    let (a, b) = (author.account.id, reader.account.id);
+    author.peer(b, "Reader")?;
+    reader.peer(a, "Author")?;
+    // Seed the persisted queue independently of the current URL policy.
+    let db = rusqlite::Connection::open(home.join("node.sqlite"))?;
+    for href in [
+        "https://www.tiktok.com/@author/video/1234567890123456789",
+        "https://x.com/author/status/1234567890123456789?s=12",
+        "https://example.org/?s=",
+        "https://example.org/story",
+    ] {
+        let id = author.submit(b, Uuid::new_v4(), href.into(), None)?.id;
+        reader.receive(a, &author.pending(b)?.unwrap())?;
+        author.delivered(id)?;
+        db.execute(
+            "INSERT INTO link_previews(sender,id,href,title,pending_peer) VALUES(?,?,?,'Story',?)",
+            rusqlite::params![a.to_string(), id.to_string(), href, b.to_string()],
+        )?;
+    }
+    for rich in [false, true] {
+        let mut batch = author.repair_batch(b, None)?;
+        batch.downgrade_previews(rich);
+        let page = to_value(batch)?;
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        for (i, item) in items.iter().enumerate() {
+            assert_eq!(
+                item["metadata"]["preview"].is_object(),
+                i == 3 || (i == 2 && rich)
+            );
+        }
+    }
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new(([127, 0, 0, 1], 0)));
+    let server = Server::spawn(config).await?;
+    let relays = Relays::configured(vec![
+        format!("http://{}", server.http_addr().unwrap()).parse()?,
+    ])
+    .unwrap();
+    let src = bind(author.key.clone(), relays.clone(), false).await?;
+    let dst = bind(reader.key.clone(), relays.clone(), false).await?;
+    let author = Shared::new(author);
+    let reader = Shared::new(reader);
+    let task = tokio::spawn(listen(reader.clone(), dst.clone()));
+    timeout(Duration::from_secs(30), async {
+        tokio::join!(src.online(), dst.online());
+        dst.set_alpns(vec![RICH_ACTIVITY.to_vec(), ACTIVITY.to_vec()]);
+        for _ in 0..4 {
+            send_activity(
+                author.clone(),
+                src.clone(),
+                relays.clone(),
+                b,
+                ActivityQueue::Previews,
+            )
+            .await?;
+        }
+        assert!(author.run(|s| s.waiting_previews()).await?.is_empty());
+        let page = reader.run(|s| s.sync(0)).await?;
+        assert_eq!(page.messages.len(), 4);
+        for (i, message) in page.messages.iter().enumerate() {
+            assert_eq!(message.link_preview.is_some(), i >= 2);
+            assert!(!message.link_preview_removed);
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    task.abort();
+    src.close().await;
+    dst.close().await;
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn direct_mentions_negotiate_with_legacy_nodes_and_survive_edits_and_repair() -> Result<()> {
     direct_mentions(false).await
 }
