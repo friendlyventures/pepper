@@ -5,7 +5,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { FullWindowOverlay } from 'react-native-screens';
 
 import type { nodeIndicatorState } from '../nodeIndicator';
-import { actionSize, useTheme } from './theme';
+import { actionSize, cameraControl, useTheme } from './theme';
 import { IconButton } from './ui';
 
 type Geometry = {
@@ -102,10 +102,10 @@ export function NodeRouteMarker({ root = false }: { root?: boolean }) {
 }
 
 const indicator = StyleSheet.create({
-  rim: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: '#191B21',
-    borderWidth: 1, borderColor: 'white', alignItems: 'center', justifyContent: 'center' },
+  rim: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: cameraControl.backdrop,
+    borderWidth: 1, borderColor: cameraControl.ink, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  hole: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#191B21' },
+  hole: { width: 4, height: 4, borderRadius: 2, backgroundColor: cameraControl.backdrop },
 });
 
 type Props = {
