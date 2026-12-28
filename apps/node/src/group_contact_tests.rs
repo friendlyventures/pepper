@@ -88,6 +88,11 @@ fn grants_bind_pending_requests_but_do_not_revoke_accepted_contacts() -> Result<
     assert_eq!(b.claim_group_contact(alice, &claim)?, Rejected);
     a.finish_group_contact(bob, &poll, true)?;
     assert!(a.trusted(bob)? && b.trusted(alice)?);
+    for (store, peer) in [(&a, bob), (&b, alice)] {
+        let page = store.sync(0)?;
+        let contact = page.contacts.iter().find(|p| p.id == peer).unwrap();
+        assert!(contact.connected_at.is_some());
+    }
     Ok(())
 }
 
