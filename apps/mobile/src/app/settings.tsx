@@ -9,6 +9,7 @@ import { useChat } from '../../chatContext';
 import { usePepperNews } from '../../usePepperNews';
 import { relayDetail } from '../../useConnectionTitle';
 import { setDebugMode, useDebugMode } from '../../debugMode';
+import { setNodeIndicator, useNodeIndicator } from '../../nodeIndicator';
 import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
 import { chooseNotifications, notificationLabels, notificationMode } from '../../notificationChoice';
@@ -45,6 +46,7 @@ export default function Settings() {
   const [advanced, setAdvanced] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
   const debug = useDebugMode();
+  const showNodeRoute = useNodeIndicator();
 
   const mode = notificationMode(notifications);
   const issue = notifications?.issue;
@@ -158,7 +160,7 @@ export default function Settings() {
           <View style={s.section}>
             <View style={s.header}>
               <Text accessibilityRole="header" style={s.heading}>Account &amp; node</Text>
-              <Connection state={connection} />
+              <Connection state={connection} path={chat.nodePath} />
             </View>
             {relayed && <Text style={s.footer}>{relayDetail}</Text>}
             <View style={s.panel}>
@@ -206,6 +208,9 @@ export default function Settings() {
               <SymbolView name={advanced ? 'chevron.up' : 'chevron.down'} size={15} tintColor={color.muted} />
             </Pressable>
             {advanced && <>
+              {divider}
+              <SettingSwitchRow title="Show node route" detail="Green for direct, amber for relay, gray when unknown or offline."
+                icon={icon('antenna.radiowaves.left.and.right')} value={showNodeRoute} onValueChange={setNodeIndicator} />
               {divider}
               <SettingSwitchRow title="Debug mode" detail="Show route and latency during uploads and downloads."
                 icon={icon('waveform.path.ecg')} value={debug} onValueChange={setDebugMode} />

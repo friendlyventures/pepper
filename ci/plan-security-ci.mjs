@@ -2,54 +2,41 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ALL_BUILDS = Object.freeze({ node: true, windows: true });
+const full = Object.freeze({
+  javascript: true, node: true, windows: true, windowsNative: true, advisories: true,
+});
 
-// The two required native job contexts always exist. Only a verified PR diff can
-// omit their expensive steps; unknown paths and malformed names run everything.
-export function planBuildChecks(paths) {
-  if (!Array.isArray(paths) || paths.length === 0) return ALL_BUILDS;
-  const plan = { node: false, windows: false };
+// Narrow only known inputs. Unknown paths, workflow and release machinery,
+// dependency changes, shared Rust and media fixtures take the full path.
+export function planChecks(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return full;
+  const plan = { javascript: false, node: false, windows: false, windowsNative: false, advisories: false };
   for (const path of paths) {
-    if (typeof path !== 'string' || !path || path.includes('\\') ||
-        path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) {
-      return ALL_BUILDS;
-    }
-    // Both the Node suite and Windows video tests load these media files.
-    if (path.startsWith('apps/node/tests/fixtures/')) return ALL_BUILDS;
-    if (path.endsWith('.md') || path === 'LICENSE' || path === 'NOTICE') continue;
-    if (path.startsWith('apps/backend/')) {
-      const relative = path.slice('apps/backend/'.length);
-      if (relative.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part)) &&
-          /\.(?:js|mjs|cjs|ts|tsx|json)$/.test(relative)) continue;
-      return ALL_BUILDS;
-    }
-    if (path.startsWith('apps/node/')) {
+    if (typeof path !== 'string' || !/^[\w+./-]+$/.test(path) ||
+        path.split('/').some(part => !part || part.startsWith('.'))) return full;
+    if (/^(?:(?:AGENTS|ASSETS|CONTRIBUTING|README|SECURITY)\.md|LICENSE|NOTICE)$/.test(path) ||
+        /^docs\/.+\.md$/.test(path) || /^apps\/mobile\/(?:AGENTS|ANDROID)\.md$/.test(path)) continue;
+
+    if (/(?:release|updat)/i.test(path)) return full;
+    if (/^apps\/node\/(?:src|examples|tests\/node)\/.+\.(?:rs|sql)$/.test(path) ||
+        path === 'apps/node/tests/node.rs') {
       plan.node = true;
-    } else if (path.startsWith('apps/desktop/windows/')) {
-      plan.windows = true;
+    } else if (/^apps\/(?:backend\/(?:src|test)|push)\/.+\.(?:[cm]?js|tsx?)$/.test(path) ||
+               /^apps\/mobile\/(?:screens|src\/app)\/.+\.tsx?$/.test(path)) {
+      plan.javascript = true;
+    } else if (/^apps\/mobile\/(?:[\w+-]+\.tsx?|links\/.+\.tsx?|test\/.+\.mjs)$/.test(path) ||
+               /^apps\/desktop\/(?:shared|windows\/src)\/.+\.(?:[cm]?js|tsx?|css)$/.test(path)) {
+      // Windows imports the mobile models and builds its SQL catalog from them.
+      // Test the real renderer and native share add-on, but its Rust transport
+      // and Windows Hello executable have independent source trees.
+      plan.javascript = plan.windows = true;
+    } else if (/^apps\/desktop\/windows\/(?:transport\/src|passkeys|outgoing|electron|tests)\/.+\.(?:rs|cpp|h|cjs)$/.test(path)) {
+      plan.windows = plan.windowsNative = true;
     } else {
-      return ALL_BUILDS;
+      return full;
     }
   }
   return plan;
-}
-
-export function needsNativeChecks(paths) {
-  const plan = planBuildChecks(paths);
-  return plan.node || plan.windows;
-}
-
-// A weekly run covers newly disclosed advisories. Dependency and audit-policy
-// changes also scan every lockfile before merge; unrelated PRs keep fast CI.
-export function needsAdvisoryChecks(paths) {
-  return paths.length === 0 || paths.some(path =>
-    /(^|\/)Cargo\.(lock|toml)$/.test(path) ||
-    /(^|\/)rust-toolchain(\.toml)?$/.test(path) ||
-    path.startsWith('.cargo/') ||
-    path.startsWith('.github/workflows/') ||
-    path === '.github/dependabot.yml' ||
-    path.startsWith('ci/')
-  );
 }
 
 function changedPaths() {
@@ -69,8 +56,8 @@ function changedPaths() {
     try {
       const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
       // A multi-commit or force push is uncertain with a shallow checkout.
-      // Run the advisory gate rather than assuming the tip diff covers it.
-      if (event.before !== parentShas[0] || event.after !== head) return null;
+      // Never assume the tip diff covers it.
+      if (event.forced !== false || event.before !== parentShas[0] || event.after !== head) return null;
       base = event.before;
     } catch {
       return null;
@@ -83,7 +70,7 @@ function changedPaths() {
   const diff = spawnSync('git', ['diff', '--no-renames', '--name-only', '-z', base, head]);
   if (diff.status !== 0) return null;
   try {
-    const paths = new TextDecoder('utf-8', { fatal: true }).decode(diff.stdout).split('\0');
+    const paths = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(diff.stdout).split('\0');
     if (paths.at(-1) !== '') return null;
     paths.pop();
     return paths;
@@ -93,14 +80,16 @@ function changedPaths() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const paths = changedPaths();
-  const plan = process.env.GITHUB_EVENT_NAME === 'pull_request' && paths !== null
-    ? planBuildChecks(paths) : ALL_BUILDS;
-  const runNative = plan.node || plan.windows;
-  const runAdvisories = paths === null || needsAdvisoryChecks(paths);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
-    `run_native=${runNative}\nrun_node=${plan.node}\nrun_windows=${plan.windows}\n` +
-    `run_advisories=${runAdvisories}\n`);
-  console.log(`Native plan: node=${plan.node}, windows=${plan.windows}`);
-  console.log(runAdvisories ? 'Run Cargo advisory scan' : 'No Rust dependency or audit-policy changes');
+  const plan = planChecks(changedPaths());
+  const outputs = {
+    run_native: plan.node || plan.windows,
+    run_node: plan.node,
+    run_windows: plan.windows,
+    run_windows_native: plan.windowsNative,
+    run_advisories: plan.advisories,
+    run_javascript: plan.javascript,
+  };
+  const summary = Object.entries(outputs).map(([key, value]) => key + '=' + value).join('\n');
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, summary + '\n');
+  console.log(summary);
 }

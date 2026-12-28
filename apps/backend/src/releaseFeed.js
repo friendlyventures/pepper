@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { nodeUpdate, readReleases, reviewWindow } from '../../mobile/releases.ts';
+import { appStoreHeader, isStableStoreVersion, nodeUpdate, playStableHeader, readReleases, reviewWindow } from '../../mobile/releases.ts';
 
 const issuer = 'https://token.actions.githubusercontent.com';
 const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks'));
@@ -9,7 +9,7 @@ const publishers = new Map([
   ['1514332952', { name: 'friendlyventures/pepper-ops', visibility: ['private'], environment: 'feed' }],
 ]);
 
-// Only the ID configured on the Worker can advance the single index.
+// Only the ID configured on the Worker can advance the release offers.
 // No bucket token on the runner, and no write access to signed OTA bundles.
 async function authorized(request, repositoryId, keySet) {
   const publisher = publishers.get(repositoryId);
@@ -59,10 +59,53 @@ export function testFlightHistory(metadata, incoming, earlier = []) {
     .slice(0, 16).map(window => window.value).join(',');
 }
 
+// Keep store versions out of the strict build-number index and its TestFlight
+// metadata. A stable promotion must change the bytes protected by its own ETag.
+const storeKey = 'stable-releases.json';
+const storeHeaders = { iosStable: appStoreHeader, androidStable: playStableHeader };
+
+function validStores(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([key, version]) => Object.hasOwn(storeHeaders, key) && isStableStoreVersion(version));
+}
+
+export async function stableStoreHeaders(bucket) {
+  const object = await bucket.get(storeKey);
+  const stores = await object?.json();
+  if (!validStores(stores)) return {};
+  return Object.fromEntries(Object.entries(stores).map(([key, version]) => [storeHeaders[key], version]));
+}
+
+async function promoteStores(bucket, offers) {
+  if (!validStores(offers)) return new Response(null, { status: 400 });
+  const object = await bucket.get(storeKey);
+  const current = object ? await object.json().catch(() => null) : {};
+  if (!validStores(current)) return new Response(null, { status: 503 });
+  const changes = Object.entries(offers);
+  if (changes.some(([key, version]) => current[key] && version.localeCompare(current[key], 'en', { numeric: true }) < 0)) {
+    return new Response(null, { status: 409 });
+  }
+  if (changes.every(([key, version]) => current[key] === version)) return Response.json(current);
+  const next = { ...current, ...offers };
+  const saved = await bucket.put(storeKey, JSON.stringify(next), {
+    onlyIf: object ? { etagMatches: object.etag } : { etagDoesNotMatch: '*' },
+    httpMetadata: { contentType: 'application/json' },
+  });
+  if (!saved) return new Response(null, { status: 409 });
+  const live = await bucket.get(storeKey);
+  const stored = await live?.json().catch(() => null);
+  if (!validStores(stored)) return new Response(null, { status: 503 });
+  if (live.etag !== saved.etag || Object.keys(storeHeaders).some(key => stored[key] !== next[key])) {
+    return new Response(null, { status: 409 });
+  }
+  return Response.json(stored);
+}
+
 export async function promoteReleases(request, bucket, repositoryId, keySet = keys) {
   if (!await authorized(request, repositoryId, keySet)) return new Response(null, { status: 403 });
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return new Response(null, { status: 400 });
+  if (Object.keys(storeHeaders).some(key => Object.hasOwn(body, key))) return promoteStores(bucket, body);
   const { withdraw = {}, iosReview, iosEarlier = [], ...offers } = body;
   if (iosReview !== undefined && (typeof iosReview !== 'string' || !reviewWindow(iosReview))) return new Response(null, { status: 400 });
   if (!Array.isArray(iosEarlier) || iosEarlier.length > 15 ||

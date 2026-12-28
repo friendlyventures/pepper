@@ -297,7 +297,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     outgoing: pending.outgoing.map(person => describeRequest(person, data.contacts)),
   }), [pending, data.contacts]);
   const [connection, setConnection] = useState<ChatsProps['connection']>('connecting');
-  const [relayedDevice, setRelayedDevice] = useState<Device>();
+  const [transport, setTransport] = useState<{ device: Device; path?: ChatsProps['nodePath']; warn: boolean }>();
   const [syncPhase, setSyncPhase] = useState<'checking' | 'updating' | 'current'>('checking');
   const [retryingSend, setRetryingSend] = useState(false);
   const reconnectRef = useRef<() => void>(() => {});
@@ -360,7 +360,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const botWrites = useRef(new Set<string>());
   const botInvites = useRef(new Map<string, string>());
   const [canDelete, setCanDelete] = useState(false);
-  const wake = useRef<() => void>(() => {});
+  const wake = useRef<(mode?: 'ifWaiting') => void>(() => {});
+  const refreshNodePath = useCallback(() => wake.current('ifWaiting'), []);
   const windowRef = useRef<ReturnType<typeof sendWindow> | undefined>(undefined);
   const prepareSend = useCallback(() => windowRef.current?.prepare() ?? (() => {}), []);
   const queueSend = useCallback(<T,>(persist: () => T) => {
@@ -445,6 +446,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let lastEditRevision: number | undefined;
     let retryWaitAt = 0;
     let route = 0;
+    let pathEpoch = 0;
+    let sampledAt = -Infinity;
+    setTransport(undefined);
     let syncFailures = 0;
     const drafts = writeBackoff();
     const uploads = writeBackoff();
@@ -483,7 +487,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       clearTimeout(lastSeenExpiry);
     }
     function clearPresence() {
-      setRelayedDevice(undefined);
+      setTransport(undefined);
       hints.replace('groups', {});
       cancelPresenceTimers();
       lastSeen.replace([]);
@@ -510,6 +514,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
 
     function resume() {
       if (!open() || !active) return;
+      // Even coalesced network changes invalidate a sample already in flight.
+      pathEpoch++;
+      setTransport(undefined);
       // Focus, path change and a tap can arrive together. A single wake
       // is enough, even if the previous route still has a request in flight.
       const now = Date.now();
@@ -919,6 +926,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           const updateEpoch = updateRevision.current;
           const reads = readRevision.current;
           const epoch = foreground;
+          const sampling = pathEpoch;
           const known = unreadWindow;
           let page;
           try {
@@ -958,7 +966,13 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           if (active && epoch === foreground) {
             // The bridge samples the selected path for this node during sync.
             // Keep only the transition, never a ticking age or a stale route.
-            if (startedOn === route) setRelayedDevice((page.relayAgeMs ?? 0) >= relayWarningMs ? device : undefined);
+            if (startedOn === route && sampling === pathEpoch) {
+              sampledAt = Date.now();
+              const path = page.nodePath;
+              const warn = (page.relayAgeMs ?? 0) >= relayWarningMs;
+              setTransport(old => old?.device === device && old.path === path && old.warn === warn
+                ? old : { device, path, warn });
+            }
             // A valid page proves contact with the node. Only show catch-up
             // on launch or recovery, never during ordinary polls or writes.
             setSyncPhase(phase => phase === 'checking' ? 'updating' : phase);
@@ -1303,7 +1317,12 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       }
     }
 
-    wake.current = refresh;
+    wake.current = mode => {
+      // Opening desktop Settings can interrupt an idle seven-second wait.
+      // Reuse ordinary sync, without disturbing backoff or queuing another read.
+      if (mode === 'ifWaiting' && (!live || !waiting || running || Date.now() - sampledAt < 1200)) return;
+      void refresh();
+    };
     cancel.current = (owner, message) => {
       if (!open() || owner !== device || !mail.pendingDraft(message.id)) return;
       const key = transferKey('upload', message);
@@ -1807,11 +1826,14 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     },
   }), [device]);
 
+  const currentTransport = connection === 'online' && transport?.device === device ? transport : undefined;
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',
-    relayed: connection === 'online' && syncPhase === 'current' && relayedDevice === device,
+    nodePath: currentTransport?.path,
+    refreshNodePath: waitForChanges ? refreshNodePath : undefined,
+    relayed: syncPhase === 'current' && !!currentTransport?.warn,
     catchingUp: syncPhase === 'updating',
     typingMembers,
     sendShare(id, peer, text, media, file) {

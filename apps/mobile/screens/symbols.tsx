@@ -3,6 +3,7 @@ import { SymbolView as ExpoSymbol, type AndroidSymbol, type SFSymbol as AppleSym
 // Expo expects explicit Material Symbols for Android. Keep both names checked
 // together so adding an action cannot silently leave an empty button.
 const material = {
+  'antenna.radiowaves.left.and.right': 'settings_input_antenna',
   'arrow.clockwise': 'refresh',
   'arrow.triangle.2.circlepath.camera': 'cameraswitch',
   'arrow.down.circle.fill': 'download_for_offline',

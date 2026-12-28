@@ -373,6 +373,15 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
 
+// The gallery is a separate borderless panel. Its copy of the title-bar
+// indicator must leave the underlying photo's gestures alone.
+@interface PepperRouteDot : NSImageView
+@end
+
+@implementation PepperRouteDot
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
 @implementation MacWindow {
   nw_path_monitor_t _network;
   CGFloat _paneWidth;
@@ -390,6 +399,9 @@ RCT_EXPORT_MODULE()
 static __weak MacWindow *current;
 static __weak NSWindow *conversation;
 static __weak NSTextField *windowTitle;
+static NSInteger windowUnread;
+static __weak PepperRouteDot *windowRoute;
+static __weak PepperRouteDot *viewerRoute;
 static DesktopActivity *activity;
 static NSMutableArray<NSURL *> *pendingURLs;
 
@@ -601,16 +613,26 @@ RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width co
   [label setAccessibilityElement:NO]; // NSWindow already announces its title.
   label.translatesAutoresizingMaskIntoConstraints = NO;
   [title.view addSubview:label];
+  PepperRouteDot *route = [PepperRouteDot new];
+  route.hidden = YES;
+  route.translatesAutoresizingMaskIntoConstraints = NO;
+  [title.view addSubview:route];
+  windowRoute = route;
   [NSLayoutConstraint activateConstraints:@[
     [title.view.heightAnchor constraintEqualToConstant:window.frame.size.height - NSMaxY(window.contentLayoutRect)],
     [label.leadingAnchor constraintEqualToAnchor:title.view.leadingAnchor],
-    [label.trailingAnchor constraintEqualToAnchor:title.view.trailingAnchor],
+    [route.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:5],
+    [route.trailingAnchor constraintEqualToAnchor:title.view.trailingAnchor],
+    [route.widthAnchor constraintEqualToConstant:11],
+    [route.heightAnchor constraintEqualToConstant:11],
+    [route.centerYAnchor constraintEqualToAnchor:title.view.centerYAnchor],
     [label.centerYAnchor constraintEqualToAnchor:title.view.centerYAnchor]
   ]];
   windowTitle = label;
   [window addTitlebarAccessoryViewController:title];
   title.view.translatesAutoresizingMaskIntoConstraints = NO;
   activity = [[DesktopActivity alloc] initWithWindow:window];
+  [center addObserver:self selector:@selector(fitUnreadCount:) name:NSWindowDidResizeNotification object:window];
   for (NSString *name in @[NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
                            NSWindowDidChangeScreenNotification]) {
     [center addObserver:self selector:@selector(titleBarChanged:) name:name object:window];
@@ -626,12 +648,52 @@ RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width co
   [current sendEventWithName:@"PepperPhotoPaste" body:event];
 }
 
++ (void)fitUnreadCount:(NSNotification *)note {
+  // Reserve room for the widest updater pill and route dot. NSWindow
+  // keeps the exact count for accessibility and the Window menu.
+  BOOL narrow = !windowRoute.hidden && conversation.frame.size.width < 340;
+  NSString *title = narrow && windowUnread > 99 ? @"Pepper (99+)"
+    : windowUnread > 9999 ? @"Pepper (9999+)" : conversation.title;
+  if (![windowTitle.stringValue isEqualToString:title]) windowTitle.stringValue = title;
+}
+
 RCT_EXPORT_METHOD(setUnreadCount:(NSInteger)count) {
-  NSString *title = count > 0 ? [NSString stringWithFormat:@"Pepper (%ld)", (long)count] : @"Pepper";
-  conversation.title = title;
-  // Leave room for the updater at the minimum width. Keep the exact total
-  // in the accessible window title and the Window menu.
-  windowTitle.stringValue = count > 9999 ? @"Pepper (9999+)" : title;
+  windowUnread = count;
+  conversation.title = count > 0 ? [NSString stringWithFormat:@"Pepper (%ld)", (long)count] : @"Pepper";
+  [MacWindow fitUnreadCount:nil];
+}
+
++ (NSView *)makeViewerRoute {
+  PepperRouteDot *dot = [[PepperRouteDot alloc] initWithFrame:NSMakeRect(0, 0, 11, 11)];
+  viewerRoute = dot;
+  dot.image = windowRoute.image;
+  dot.hidden = !dot.image;
+  [dot setAccessibilityLabel:windowRoute.accessibilityLabel];
+  return dot;
+}
+
+RCT_EXPORT_METHOD(setNodeRoute:(NSString *)label color:(NSColor *)color ring:(BOOL)ring) {
+  NSImage *image = nil;
+  if (label.length && color) {
+    image = [NSImage imageWithSize:NSMakeSize(11, 11) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+      [[NSColor colorWithWhite:0 alpha:0.4] setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:rect] fill];
+      [color setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 1, 1)] fill];
+      if (ring) {
+        [[NSColor colorWithWhite:0.09 alpha:1] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 3, 3)] fill];
+      }
+      return YES;
+    }];
+  }
+  windowRoute.image = image;
+  windowRoute.hidden = !image;
+  [MacWindow fitUnreadCount:nil];
+  [windowRoute setAccessibilityLabel:label];
+  viewerRoute.image = image;
+  viewerRoute.hidden = !image;
+  [viewerRoute setAccessibilityLabel:label];
 }
 
 RCT_EXPORT_METHOD(setNodeUpdate:(NSString *)title ordering:(BOOL)ordering error:(NSString *)error) {

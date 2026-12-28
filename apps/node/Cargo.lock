@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "pepper-node"
-version = "0.76.6"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3055,6 +3055,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
+ "tokio-stream",
  "tower",
  "uuid",
 ]

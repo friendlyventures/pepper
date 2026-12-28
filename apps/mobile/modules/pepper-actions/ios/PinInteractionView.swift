@@ -11,6 +11,8 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
   var liftHeight: CGFloat = 0
   private var target = -1
   private var destination: Int?
+  private weak var activeSession: UIDragSession?
+  private let liftMask = CALayer()
   private var dragShade: UIView?
 
   required init(appContext: AppContext? = nil) {
@@ -39,14 +41,27 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
     }
   }
 
+  // The lifted snapshot stops above the caption. Its center has to return
+  // to that same rectangle, even when the destination is the original pin.
+  fileprivate var liftBounds: CGRect {
+    guard liftHeight > 0, liftHeight < bounds.height else { return bounds }
+    return CGRect(origin: bounds.origin, size: CGSize(width: bounds.width, height: liftHeight))
+  }
+
+  private func landingPreview(_ preview: UITargetedDragPreview) -> UITargetedDragPreview? {
+    guard window != nil else { return nil }
+    let center = CGPoint(x: liftBounds.midX, y: liftBounds.midY)
+    return preview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: center))
+  }
+
   private func pinPreview(lift: Bool = false) -> UITargetedDragPreview? {
     guard window != nil else { return nil }
     let parameters = UIDragPreviewParameters()
     parameters.backgroundColor = .clear
     // UIKit crossfades the menu and lift snapshots. Let only the menu
     // carry the caption so two names never overlap as the pin moves.
-    if lift && liftHeight > 0 && liftHeight < bounds.height {
-      parameters.visiblePath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: liftHeight))
+    if lift && liftBounds != bounds {
+      parameters.visiblePath = UIBezierPath(rect: liftBounds)
     }
     parameters.shadowPath = UIBezierPath()
     return UITargetedDragPreview(view: self, parameters: parameters)
@@ -80,21 +95,49 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
 
   func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem,
                        withDefault preview: UITargetedDragPreview) -> UITargetedDragPreview? {
-    guard window != nil else { return nil }
-    return preview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: CGPoint(x: bounds.midX, y: bounds.midY)))
+    landingPreview(preview)
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+    // UIKit has its snapshot now. Hide the source before React receives
+    // "begin", keeping this view hit-testable for drops in its own slot.
+    layer.mask = liftMask
+    activeSession = session
     destination = nil
     target = slot
     showDragShade()
     onPinDrag(["action": "begin", "slot": slot])
   }
 
+  func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession, willEndWith operation: UIDropOperation) {
+    // React now hides the content. UIKit must see an unmasked drop
+    // target, otherwise it fades the preview before returning it.
+    if activeSession === session { layer.mask = nil }
+  }
+
   func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) {
     hideDragShade(animated: true)
-    onPinDrag(["action": "end", "slot": operation == .move ? destination ?? -1 : -1])
+    // The drag session can end long before UIKit lands the preview.
+    // Leave the source hidden and the destination vacant until then.
+    if activeSession === session, destination == nil { finishDrag() }
+  }
+
+  private func finishDrag() {
+    if layer.mask === liftMask { layer.mask = nil }
+    activeSession = nil
+    let index = destination ?? -1
     destination = nil
+    onPinDrag(["action": "end", "slot": index])
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, item: UIDragItem,
+                       willAnimateCancelWith animator: UIDragAnimating) {
+    guard let session = activeSession else { return }
+    destination = -1
+    animator.addCompletion { [weak self] _ in
+      guard let self, self.activeSession === session else { return }
+      self.finishDrag()
+    }
   }
 
   // UIKit dims the whole scene while the menu is open, then lifts the
@@ -134,6 +177,7 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
   }
 
   @objc private func interruptDrag() {
+    if layer.mask === liftMask { layer.mask = nil }
     hideDragShade(animated: false)
   }
 
@@ -170,16 +214,24 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
     source(session)?.destination = slot
   }
 
+  func dropInteraction(_ interaction: UIDropInteraction, concludeDrop session: UIDropSession) {
+    guard let drag = session.localDragSession, let pin = drag.localContext as? PinInteractionView,
+          pin.activeSession === drag else { return }
+    pin.finishDrag()
+  }
+
   func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem,
                        withDefault preview: UITargetedDragPreview) -> UITargetedDragPreview? {
-    preview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: CGPoint(x: bounds.midX, y: bounds.midY)))
+    landingPreview(preview)
   }
 }
 
 // The pin cells handle reordering. The enclosing list accepts only local
 // drops below the entire grid, including when the last row isn't full.
 final class PinListDropView: ExpoView, UIDropInteractionDelegate {
+  let onPinDropFinished = EventDispatcher()
   var landing: [String: Double]?
+  private var drops: [ObjectIdentifier: String] = [:]
   private var destination: (center: CGPoint, transform: CGAffineTransform)?
 
   required init(appContext: AppContext? = nil) {
@@ -216,8 +268,19 @@ final class PinListDropView: ExpoView, UIDropInteractionDelegate {
     guard let pin = source(session), accepts(session), let landing,
           let x = landing["x"], let y = landing["y"], let scale = landing["scale"] else { return }
     // Capture before the React commit removes the tile and moves its neighbors.
-    destination = (CGPoint(x: x, y: y), CGAffineTransform(scaleX: scale, y: scale))
-    pin.onPinDrag(["action": "unpin", "slot": pin.slot])
+    // The list supplies the scaled center of the full tile.
+    let center = CGPoint(x: x, y: y + (pin.liftBounds.midY - pin.bounds.midY) * scale)
+    destination = (center, CGAffineTransform(scaleX: scale, y: scale))
+    let dropID = UUID().uuidString
+    drops[ObjectIdentifier(session)] = dropID
+    pin.onPinDrag(["action": "unpin", "slot": pin.slot, "dropID": dropID])
+  }
+
+  // Unpinning removes the source view. The list survives the move and
+  // can reveal the new row's avatar when UIKit relinquishes the preview.
+  func dropInteraction(_ interaction: UIDropInteraction, concludeDrop session: UIDropSession) {
+    guard let dropID = drops.removeValue(forKey: ObjectIdentifier(session)) else { return }
+    onPinDropFinished(["dropID": dropID])
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem,

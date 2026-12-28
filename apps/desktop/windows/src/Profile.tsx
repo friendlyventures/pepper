@@ -1,9 +1,10 @@
-import { requestNotice } from '../../shared/incoming';
+import { useRequestReplies } from '../../shared/useRequestReplies';
+import { pendingRequests, requestNotice } from '../../shared/incoming';
 import { contactInput, contactShareHint } from '../../shared/invitations';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { profileAudience } from '../../../mobile/profileBio';
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { Camera, Check, Copy, Pencil, X } from 'lucide-react';
+import { Camera, Check, Copy, Pencil, UserRoundPlus, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import type { Person } from '../../../mobile/model';
@@ -217,23 +218,52 @@ export function Contacts({ requestsOnly, invitation, close, select }: {
   const chat = useChat();
   const { account, requests, contacts, groups } = chat;
   const notice = requestsOnly && requestNotice(chat);
+  const pending = pendingRequests(chat) > 0;
   const [filter, setFilter] = useState('');
   const recipients = newChatContacts(contacts, filter);
   const [input, setInput] = useState('');
   const [review, setReview] = useState(invitation);
   const [creating, setCreating] = useState(false);
-  const { working, perform, feedback } = useAction();
+  const links = useAction();
+  const replies = useRequestReplies(chat, useAction());
+  const working = links.working || replies.working;
   const { contact, error } = contactInput(input, account.id);
   if (creating && groups) return <div className="win-center win-settings">
     <GroupPicker actions={groups} cancel={() => setCreating(false)} done={select} />
   </div>;
   if (!requests) return null;
-  return <div className="win-center win-settings win-account-pane"><div className="win-form win-contacts">
+  return <div className="win-center win-settings win-account-pane"><div className="win-form win-contacts" data-reviewing={requestsOnly || (pending && !review)}>
     <h1>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</h1>
-    {requestsOnly ? (notice ? <p role="status">{notice}</p> : groups && <fieldset disabled={working}>
-      <Invitations actions={groups} select={select} />
-    </fieldset>) : review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
-      working={working} perform={perform} select={select} close={() => {
+    {notice && <p role="status">{notice}</p>}
+    {!review && replies.feedback()}
+    {!notice && !review && requests.incoming.length > 0 && <>
+      <h2>Contact requests</h2>
+      {requests.incoming.map(person => <div className="win-request" key={person.id}>
+        <div className="win-person">
+          <Avatar person={person} size={36} />
+          <div>
+            <strong><bdi>{person.name}</bdi></strong>
+            {person.viaGroupName && <p>From <bdi>{person.viaGroupName}</bdi></p>}
+          </div>
+        </div>
+        <details>
+          <summary aria-label={'Verify account ID before approving ' + person.name}>Verify account ID before approving</summary>
+          <code>{person.id}</code>
+        </details>
+        <div className="win-buttons">
+          {(['approve', 'decline'] as const).map(action => <button key={action}
+            className={'win-action' + (action === 'approve' ? ' primary' : '')} disabled={working}
+            onClick={() => replies.perform(person.id, async () => {
+              await requests.change({ peer: person.id, action });
+              return action === 'approve' ? 'Contact added.' : 'Request declined.';
+            })}>{action === 'approve' ? 'Approve' : 'Decline'}</button>)}
+        </div>
+        {replies.feedback(person.id)}
+      </div>)}
+    </>}
+    {!notice && !review && groups && <Invitations actions={groups} select={select} working={working} replies={replies} />}
+    {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+      working={working} perform={links.perform} select={select} close={() => {
         if (invitation) close();
         else { setReview(null); setInput(''); }
       }}
@@ -246,10 +276,10 @@ export function Contacts({ requestsOnly, invitation, close, select }: {
       button={(label, onPress, primary, disabled) => <ContactButton label={label} primary={primary}
         disabled={working || !!disabled} onPress={onPress} />}
     /> : <>
-      <ContactLinkActions working={working} perform={perform} share={shareText} Button={ContactButton} />
+      <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={ContactButton} />
       <p>{contactShareHint}</p>
       {!!contacts.length && <>
-        <input className="win-field" placeholder="Find a chat" aria-label="Find a chat" autoFocus disabled={working}
+        <input className="win-field" placeholder="Find a chat" aria-label="Find a chat" autoFocus={!pending} disabled={working}
           value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && recipients.length === 1) select(recipients[0].id);
           }} />
@@ -261,34 +291,18 @@ export function Contacts({ requestsOnly, invitation, close, select }: {
           {!recipients.length && <p>No matching chats</p>}
         </div>
       </>}
-      {groups && <fieldset disabled={working}>
-        <Invitations actions={groups} select={select} create={() => setCreating(true)} />
-      </fieldset>}
+      {groups && <button className="win-action win-group-create" disabled={working} onClick={() => setCreating(true)}>
+        <UserRoundPlus size={16}/> New group
+      </button>}
       <form className="win-review" onSubmit={e => { e.preventDefault(); if (contact && !working) setReview(contact); }}>
         <p>Got a contact link? Paste it here.</p>
-        <input className="win-field" placeholder="Contact link" aria-label="Contact link" value={input} disabled={working} autoFocus={!contacts.length}
+        <input className="win-field" placeholder="Contact link" aria-label="Contact link" value={input} disabled={working} autoFocus={!contacts.length && !pending}
           autoComplete="off" spellCheck={false} onChange={e => setInput(e.target.value)} />
         {!!input.trim() && !contact && <p role="alert">{error}</p>}
         <button className={contact ? 'win-action primary' : 'win-action'} disabled={working || !contact}>Review contact</button>
       </form>
-    </>}
-    {feedback}
-    {!notice && !review && requests.incoming.length > 0 && <>
-      <h2>Contact requests</h2>
-      <p>Verify the account ID before approving a contact.</p>
-      {requests.incoming.map(person => <div className="win-request" key={person.id}>
-        <Identity person={person} />
-        {person.viaGroupName && <p>From <bdi>{person.viaGroupName}</bdi></p>}
-        <div className="win-buttons">
-          {(['approve', 'decline'] as const).map(action => <button key={action}
-            className={'win-action' + (action === 'approve' ? ' primary' : '')} disabled={working}
-            onClick={() => perform(async () => {
-              await requests.change({ peer: person.id, action });
-              return action === 'approve' ? 'Contact added.' : 'Request declined.';
-            })}>{action === 'approve' ? 'Approve' : 'Decline'}</button>)}
-        </div>
-      </div>)}
-    </>}
+    </>)}
+    {links.feedback}
     {!requestsOnly && !review && requests.outgoing.length > 0 && <>
       <h2>Awaiting approval</h2>
       {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}

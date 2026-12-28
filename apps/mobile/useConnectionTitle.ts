@@ -6,6 +6,16 @@ type Title = 'Connecting…' | 'Updating…' | 'Offline' | undefined;
 export const relayTitle = 'Online via relay';
 export const relayDetail = 'Messages still work through a relay. We’ll keep trying to connect directly.';
 
+export function nodeConnectionLabel(connection: ChatsProps['connection'], path?: ChatsProps['nodePath']) {
+  switch (connection) {
+    case 'online': return path === 'direct' ? 'Direct' : path === 'relay' ? 'Via relay' : 'Connected to node';
+    case 'demo': return 'Local demo';
+    case 'connecting': return 'Connecting…';
+    case 'offline': return 'Node offline';
+    case 'revoked': return 'Pairing revoked';
+  }
+}
+
 export function busyTitle(title?: string) {
   return title === 'Connecting…' || title === 'Updating…';
 }

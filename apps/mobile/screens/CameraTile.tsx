@@ -12,6 +12,7 @@ import type { DraftMedia } from '../draftMedia';
 import { releaseDraftSource, supportsDraftExport } from '../mobileMediaExport';
 import { showAlert } from '../showAlert';
 import type { PickEvent } from './PhotoTray';
+import { NodeRouteMarker } from './Screen';
 import { SymbolView } from './symbols';
 import { cameraControl, mediaControl, useTheme } from './theme';
 
@@ -296,6 +297,7 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
           </View>
         </>}
       </View>
+      <NodeRouteMarker />
     </Modal>
   );
 }

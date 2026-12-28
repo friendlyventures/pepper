@@ -12,6 +12,7 @@ import { avatarUri } from '../avatarUri';
 import { groupAvatarInitials, groupAvatarTiles } from '../groups';
 import type { ChatsProps, Person } from '../model';
 import { SendingClock as PendingClock } from '../SendingClock';
+import { nodeConnectionLabel } from '../useConnectionTitle';
 
 import { themedStyles } from './theme';
 
@@ -144,12 +145,9 @@ export function Avatar({ person, size = 52 }: { person: Person; size?: number })
   );
 }
 
-export function Connection({ state }: { state: ChatsProps['connection'] }) {
+export function Connection({ state, path }: { state: ChatsProps['connection']; path?: ChatsProps['nodePath'] }) {
   const { base, color, s } = useStyles();
-  const label = {
-    demo: 'Local demo',
-    online: 'Connected to node', offline: 'Node offline', revoked: 'Pairing revoked', connecting: 'Connecting…',
-  }[state];
+  const label = nodeConnectionLabel(state, path);
   return (
     <View style={s.status}>
       <View style={[s.dot, state === 'online' && s.online, { backgroundColor: state === 'demo' ? color.primary : state === 'online' ? color.online : color.warning }]} />

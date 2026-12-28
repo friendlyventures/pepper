@@ -3,8 +3,9 @@ import { useAppearance } from '../../mobile/appearance';
 import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
 import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
-import { relayDetail } from '../../mobile/useConnectionTitle';
+import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useDebugMode } from '../../mobile/debugMode';
+import { setNodeIndicator, useNodeIndicator } from '../../mobile/nodeIndicator';
 import type { NotificationControl, NotificationMode } from '../../mobile/model';
 
 export type SettingsProps = {
@@ -18,15 +19,25 @@ export function useDesktopSettings(visible: boolean) {
   const chat = useChat();
   const channel = usePepperNews();
   const debug = useDebugMode();
+  const showRoute = useNodeIndicator();
   const [confirm, setConfirm] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
   const { endPreview } = useAppearance();
   // A covered Settings pane stays mounted to preserve its scroll position.
   useEffect(() => visible ? endPreview : undefined, [visible, endPreview]);
+  const { refreshNodePath } = chat;
+  useEffect(() => {
+    if (visible) refreshNodePath?.();
+  }, [visible, refreshNodePath]);
   const demo = chat.connection === 'demo';
   return {
     ...chat, channel, debug, demo, confirm, setConfirm,
+    routeSwitch: {
+      title: 'Show node route',
+      detail: 'Green for direct, amber for relay, gray when unknown or offline.',
+      value: showRoute, onValueChange: setNodeIndicator,
+    },
     adminExpanded, toggleAdmin: () => setAdminExpanded(open => !open),
     displayedNodeVersion: demo ? undefined : chat.nodeVersion || chat.nodeUpdates?.current,
     pinLayout: chat.setPinsAsRows && {
@@ -37,6 +48,7 @@ export function useDesktopSettings(visible: boolean) {
     media: mediaQualitySettings(chat), mediaExpanded, toggleMedia: () => setMediaExpanded(open => !open),
     saved: chat.contacts.find(person => person.saved),
     accountTitle: demo ? 'Local demo' : 'Account & node',
+    nodeStatus: demo ? undefined : nodeConnectionLabel(chat.connection, chat.nodePath),
     relayNote: chat.relayed ? relayDetail : undefined,
     logoutLabel: demo ? 'Exit demo' : 'Log out…',
   };

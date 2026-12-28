@@ -1,4 +1,5 @@
-import { requestNotice } from '../../shared/incoming';
+import { useRequestReplies } from '../../shared/useRequestReplies';
+import { pendingRequests, requestNotice } from '../../shared/incoming';
 import { newChatContacts } from '../../shared/botContacts';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { joinAudience, profileAudience } from '../../../mobile/profileBio';
@@ -252,10 +253,13 @@ function SettingRow({ icon, title, value, hint, expanded, onPress, disabled, tes
   </MacPressable>;
 }
 
-function SettingGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+function SettingGroup({ title, status, children }: { title?: string; status?: string; children: React.ReactNode }) {
   const c = useColors();
   return <View style={{ gap: 6 }}>
-    {title && <Text accessibilityRole="header" style={[s.name, { color: c.text, marginLeft: 4 }]}>{title}</Text>}
+    {title && <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 4 }}>
+      <Text accessibilityRole="header" style={[s.name, { color: c.text }]}>{title}</Text>
+      {status && <View style={{ marginLeft: 'auto' }}><Note>{status}</Note></View>}
+    </View>}
     <View style={[settings.group, { backgroundColor: c.panel, borderColor: c.line }]}>{children}</View>
   </View>;
 }
@@ -306,7 +310,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
   const { working, perform, feedback } = useAction();
   const [advanced, setAdvanced] = useState(false);
@@ -368,7 +372,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
         </>}
       </SettingGroup>
       {!demo && notifications && <Notifications control={notifications} />}
-      <SettingGroup title={accountTitle}>
+      <SettingGroup title={accountTitle} status={nodeStatus}>
         {relayNote && <>
           <View style={{ marginLeft: 30, paddingVertical: 8 }}><Note>{relayNote}</Note></View>
           <SettingDivider />
@@ -401,6 +405,8 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
           <SettingRow testID="settings-advanced" title="Advanced" icon="slider.horizontal.3"
             expanded={advanced} onPress={() => setAdvanced(!advanced)} />
           {advanced && <View style={{ marginLeft: 30, paddingBottom: 8 }}>
+            <SettingSwitchRow desktop {...routeSwitch} />
+            <SettingDivider />
             <SettingSwitchRow desktop title="Debug mode" detail="Show route and latency during transfers."
               value={debug} onValueChange={setDebugMode} />
           </View>}
@@ -435,6 +441,27 @@ const settings = StyleSheet.create({
   link: { ...settingRows.desktop, padding: 8, marginHorizontal: -8, borderRadius: 9, cursor: 'pointer' },
 });
 
+function RequestIdentity({ person }: { person: Person }) {
+  const c = useColors();
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <View style={s.row}>
+      <Avatar person={person} size={36} />
+      <View style={s.fill}>
+        <Text style={[s.name, { color: c.text }]}>{person.name}</Text>
+        {!!person.viaGroupName && <Text style={[s.note, { color: c.muted }]}>From {person.viaGroupName}</Text>}
+      </View>
+    </View>
+    <MacPressable focusable accessibilityRole="button" accessibilityState={{ expanded }}
+      accessibilityLabel={'Verify account ID before approving ' + person.name} onPress={() => setExpanded(value => !value)}
+      highlight={c.surface} style={[s.row, { alignSelf: 'flex-start', minHeight: 24, cursor: 'pointer', borderRadius: 6 }]}>
+      <Glyph name={expanded ? 'chevron.down' : 'chevron.right'} color={c.primary} size={11} />
+      <Text style={[s.note, { color: c.primary, flexShrink: 1 }]}>Verify account ID before approving</Text>
+    </MacPressable>
+    {expanded && <Text selectable style={[s.tiny, { fontFamily: 'Menlo', color: c.muted }]}>{person.id}</Text>}
+  </>;
+}
+
 export function Contacts({ requestsOnly, invitation, close, newGroup, select }: {
   requestsOnly?: boolean; invitation: Invitation | null; close: () => void; newGroup: () => void; select: (id: string) => void;
 }) {
@@ -442,11 +469,14 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
   const chat = useChat();
   const { account, requests, contacts, groups } = chat;
   const notice = requestsOnly && requestNotice(chat);
+  const pending = pendingRequests(chat) > 0;
   const [input, setInput] = useState('');
   const [review, setReview] = useState(invitation);
   const [filter, setFilter] = useState('');
   const recipients = newChatContacts(contacts, filter);
-  const { working, perform, feedback } = useAction();
+  const links = useAction();
+  const replies = useRequestReplies(chat, useAction());
+  const working = links.working || replies.working;
   const { contact, error } = contactInput(input, account.id);
   if (!requests) return null;
   const invitations = groups?.invitations.map(invite => <View key={invite.id} style={{ gap: 6 }}>
@@ -460,17 +490,40 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
     <Note>{joinAudience}</Note>
     <View style={s.row}>
       {[true, false].map(accept => <Button key={String(accept)} primary={accept} disabled={working}
-        label={accept ? 'Join' : 'Decline'} onPress={() => perform(async () => {
+        label={accept ? 'Join' : 'Decline'} onPress={() => replies.perform(invite.id, async () => {
           await groups.respond(invite.id, accept);
           return accept ? 'Accepted. The group will appear in Chats when you join.' : 'Invitation declined.';
         })} />)}
     </View>
+    {replies.feedback(invite.id)}
   </View>);
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+  return <ScrollView keyboardShouldPersistTaps="handled"
+    contentContainerStyle={[s.page, (requestsOnly || (pending && !review)) && { justifyContent: 'flex-start' }]}>
     <View style={s.form}>
       <Text style={[s.title, { color: c.text }]}>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</Text>
-      {requestsOnly ? (notice ? <Note>{notice}</Note> : invitations) : review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
-        working={working} perform={perform} select={select} close={() => {
+      {!!notice && <Note>{notice}</Note>}
+      {!review && replies.feedback()}
+      {!notice && !review && requests.incoming.length > 0 && <>
+        <Text style={[s.name, { color: c.text }]}>Contact requests</Text>
+        {requests.incoming.map(person => <View key={person.id} style={{ gap: 6 }}>
+          <RequestIdentity person={person} />
+          <View style={[s.row, { flexWrap: 'wrap' }]}>
+            {(['approve', 'decline'] as const).map(action => <Button key={action}
+              label={action === 'approve' ? 'Approve' : 'Decline'} primary={action === 'approve'} disabled={working}
+              onPress={() => replies.perform(person.id, async () => {
+                await requests.change({ peer: person.id, action });
+                return action === 'approve' ? 'Contact added.' : 'Request declined.';
+              })} />)}
+          </View>
+          {replies.feedback(person.id)}
+        </View>)}
+      </>}
+      {!notice && !review && !!invitations?.length && <>
+        <Text style={[s.name, { color: c.text }]}>Group invitations</Text>
+        {invitations}
+      </>}
+      {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+        working={working} perform={links.perform} select={select} close={() => {
           if (invitation) close();
           else { setReview(null); setInput(''); }
         }}
@@ -481,7 +534,7 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
         button={(label, onPress, primary, disabled) =>
           <Button label={label} primary={primary} disabled={working || disabled} onPress={onPress} />}
       /> : <>
-        <ContactLinkActions working={working} perform={perform} share={shareText} Button={Button} />
+        <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={Button} />
         <Note>{contactShareHint}</Note>
         {!!contacts.length && <>
           <Field placeholder="Find a chat" value={filter} editable={!working} onChangeText={setFilter}
@@ -497,37 +550,18 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
             {!recipients.length && <Note>No matching chats</Note>}
           </ScrollView>
         </>}
-        {groups && <>
-          <Button label="New group" disabled={working} onPress={newGroup}
-            style={{ flexDirection: 'row', gap: 7, backgroundColor: c.selection, minHeight: 34 }}>
-            <Glyph name="person.2.badge.plus" color={c.primary} />
-            <Text style={[s.name, { color: c.primary }]}>New group</Text>
-          </Button>
-          {invitations}
-        </>}
+        {groups && <Button label="New group" disabled={working} onPress={newGroup}
+          style={{ flexDirection: 'row', gap: 7, backgroundColor: c.selection, minHeight: 34 }}>
+          <Glyph name="person.2.badge.plus" color={c.primary} />
+          <Text style={[s.name, { color: c.primary }]}>New group</Text>
+        </Button>}
         <Note>Got a contact link? Paste it here.</Note>
-        <Field autoFocus placeholder="Contact link" value={input} onChangeText={setInput}
+        <Field autoFocus={!pending} placeholder="Contact link" value={input} onChangeText={setInput}
           onSubmitEditing={() => { if (contact) setReview(contact); }} />
         {!!input.trim() && !contact && <Note error>{error}</Note>}
         <Button label="Review contact" primary={!!contact} disabled={working || !contact} onPress={() => setReview(contact)} />
-      </>}
-      {feedback}
-      {!notice && !review && requests.incoming.length > 0 && <>
-        <Text style={[s.name, { color: c.text }]}>Contact requests</Text>
-        <Note>Verify the account ID before approving a contact.</Note>
-        {requests.incoming.map(person => <View key={person.id} style={{ gap: 6 }}>
-          <Identity person={person} />
-          {!!person.viaGroupName && <Note>From {person.viaGroupName}</Note>}
-          <View style={s.row}>
-            {(['approve', 'decline'] as const).map(action => <Button key={action}
-              label={action === 'approve' ? 'Approve' : 'Decline'} primary={action === 'approve'} disabled={working}
-              onPress={() => perform(async () => {
-                await requests.change({ peer: person.id, action });
-                return action === 'approve' ? 'Contact added.' : 'Request declined.';
-              })} />)}
-          </View>
-        </View>)}
-      </>}
+      </>)}
+      {links.feedback}
       {!requestsOnly && !review && requests.outgoing.length > 0 && <>
         <Text style={[s.name, { color: c.text }]}>Awaiting approval</Text>
         {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}

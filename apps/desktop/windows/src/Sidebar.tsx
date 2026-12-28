@@ -1,3 +1,4 @@
+import { pendingRequests, requestRowHeight, requestRowKey, withRequests } from '../../shared/incoming';
 import { discardDraftFile } from './attachmentIO';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
@@ -7,7 +8,7 @@ import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Se
 import { SendingClock } from './SendingClock';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
-import { chatActivityAt, isGroupId } from '../../../mobile/groups';
+import { chatActivityAt, inboxActivityAt, isGroupId } from '../../../mobile/groups';
 import { chatBackLabel } from '../../../mobile/jumpToLatest';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message, Person } from '../../../mobile/model';
@@ -190,7 +191,7 @@ function subscribeResize(listener: () => void) {
 }
 
 function focusChat(list: HTMLDivElement, id: string) {
-  const selector = id === newsRowKey ? '[data-channel]' : `[data-peer="${CSS.escape(id)}"]`;
+  const selector = id === newsRowKey ? '[data-channel]' : id === requestRowKey ? '[data-requests]' : `[data-peer="${CSS.escape(id)}"]`;
   const row = list.querySelector<HTMLButtonElement>(selector);
   row?.focus({ preventScroll: true });
   row?.scrollIntoView({ block: 'nearest' });
@@ -279,8 +280,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [drafts]);
   const saved = contacts.find(p => p.saved);
   const current = contacts.find(p => p.id === selected);
-  const invites = groups?.invitations.length ?? 0;
-  const incoming = (requests?.incoming.length ?? 0) + invites;
+  const incoming = pendingRequests(chat);
   const page = invitation ? 'invite' : panel;
   const inviteToast = useInvitationToast(page, focused);
   useLayoutEffect(() => {
@@ -313,13 +313,14 @@ export function Inbox({ focused, invitation, dismiss }: {
     [contacts, messages, chat.pinned, account.id, chat.composerDrafts]);
   const inlinePins = rail || !!chat.pinsAsRows;
   const rows = useMemo(() => {
-    const chats = withNews(remaining, news.latest, person => chatActivityAt(latest.get(person.id)));
-    return inlinePins ? [...favorites, ...chats] : chats;
-  }, [inlinePins, remaining, news.latest, latest, favorites]);
+    const chats = withNews(remaining, news.latest, person => inboxActivityAt(person, latest));
+    const unpinned = withRequests(chats, incoming);
+    return inlinePins ? [...favorites, ...unpinned] : unpinned;
+  }, [inlinePins, remaining, news.latest, latest, favorites, incoming]);
   const showGrid = !inlinePins && !showSearch && favorites.length > 0;
   const chatIds = useMemo(() => [
     ...(showGrid ? favorites.map(person => person.id) : []),
-    ...rows.map(row => 'post' in row ? row.key : row.id),
+    ...rows.map(row => 'key' in row ? row.key : row.id),
   ], [showGrid, favorites, rows]);
   const pinAnnouncement = usePinReorder(list, favorites, !showSearch && layout !== 'detail' &&
     !(scoped && layout === 'split') ? chat.movePin : undefined);
@@ -351,7 +352,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     }
     menu.current?.close();
     if (layout === 'list' && list.current && !showSearch) listTop.current = list.current.scrollTop;
-    if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : current?.id;
+    if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : page === 'requests' ? requestRowKey : current?.id;
     const update = () => {
       if (hit) {
         setHighlight(hit.key);
@@ -364,7 +365,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       dismiss();
       setPanel(next);
       setSelected(id);
-      setVisit(previous => previous + 1);
+      // Reviewing a request only covers the chat. Preserve its current reading position.
+      if (next !== 'requests') setVisit(previous => previous + 1);
     };
     if ((page === 'settings' && accountNavigation(next).parent) || (parent && next === parent)) {
       return navigatePane('detail', !parent, update);
@@ -377,7 +379,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     navigatePane('inbox', push, update);
   }
   function closePanel() {
-    if (page === 'requests') setPanel(null);
+    if (page === 'requests' && current) setPanel(null);
     else if (!profile.current?.cancelEdit()) open(parent);
   }
   function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations') {
@@ -531,7 +533,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         // Only the empty Chats surface and its actual row buttons own these
         // keys. Keep text entry, selection, dialogs and pin reordering native.
         const row = e.target instanceof HTMLButtonElement && node.contains(e.target) ? e.target : undefined;
-        const cursor = row?.dataset.peer ?? row?.dataset.channel;
+        const cursor = row?.dataset.peer ?? row?.dataset.channel ?? row?.dataset.requests;
         if (!cursor && (e.target !== document.body || current)) return;
         if (node.querySelector('[data-pin-drag]') || document.querySelector('[data-switch-blocked="true"]')) return;
         const id = chatListTarget(chatIds, cursor, action);
@@ -547,7 +549,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   });
 
   const compose = <button className="win-icon win-compose" data-glass="control" aria-label="New chat" title="New chat (Ctrl+N)"
-    onClick={newChat}><Glass /><SquarePen size={18} /><Badge count={incoming} /></button>;
+    onClick={newChat}><Glass /><SquarePen size={18} /></button>;
 
   const menuButton = <>
     <button className="win-icon win-menu-trigger" aria-label="Main menu" aria-haspopup="dialog"
@@ -639,9 +641,6 @@ export function Inbox({ focused, invitation, dismiss }: {
       </>}
       {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
       {signIn.entryVisible && <SignInEntry show={signIn.show} dismiss={signIn.dismiss} rail={rail} />}
-      {!rail && !showSearch && invites > 0 && <button className="win-more" onClick={newChat}>
-        {invites === 1 ? 'Group invitation' : invites + ' group invitations'}
-      </button>}
       <div className="win-list" ref={list} data-testid="chat-list" onScroll={({ currentTarget: node }) => {
         if (showSearch && more && node.scrollHeight - node.scrollTop - node.clientHeight < 140) loadMore();
       }}>
@@ -649,12 +648,21 @@ export function Inbox({ focused, invitation, dismiss }: {
         <span className="win-sr-only" role="status">{pinAnnouncement}</span>
         <div className="win-list-content">{(!showSearch || recents) ? <>
           {showGrid && <PinnedChats favorites={favorites} latest={latest} active={active} select={select} split={layout === 'split'} />}
-          {(showSearch ? sorted : rows).map(person => 'post' in person ?
+          {(showSearch ? sorted : rows).map(person => 'requestCount' in person ?
+            <button key={person.key} className="win-chat-row win-requests-row" style={{ height: requestRowHeight }}
+              data-requests={person.key} aria-current={page === 'requests'} aria-label={person.label}
+              title={rail ? person.label : undefined} onClick={() => open('requests')}>
+              <UserRoundPlus size={21} />
+              {!rail && <strong>Requests</strong>}
+              <Badge count={person.requestCount} />
+              {!rail && <ChevronRight size={15} />}
+            </button>
+            : 'post' in person ?
             <ChannelRow key={person.key} post={person.post} unread={news.unread} rail={rail}
               active={page === 'news'} select={() => open('news')} />
             : <ChatRow key={person.id} person={person} last={latest.get(person.id)} searching={showSearch}
             active={person.id === active} rail={rail} select={() => select(person.id)} />)}
-          {!sorted.length && (showSearch || !news.latest) && !rail && connection !== 'connecting' && !chat.catchingUp && <p>No chats yet</p>}
+          {!sorted.length && (showSearch || (!news.latest && !incoming)) && !rail && connection !== 'connecting' && !chat.catchingUp && <p>No chats yet</p>}
         </> : <>
           {results.map((hit, index) => <Fragment key={hit.key}>
             {hit.message && index > 0 && !results[index - 1].message && <h3>Messages</h3>}

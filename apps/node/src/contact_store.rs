@@ -7,6 +7,16 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 pub(super) const SCHEMA: &str = "
+    -- Record the first confirmed connection on this home node for both sides
+    -- of link and group requests. Existing contacts have no known start time.
+    CREATE TABLE IF NOT EXISTS peer_connections (
+        peer TEXT PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        connected_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS peer_connected AFTER INSERT ON peers BEGIN
+        INSERT INTO peer_connections(peer,connected_at)
+        VALUES(NEW.id, CAST(round(unixepoch('subsec') * 1000) AS INTEGER));
+    END;
     CREATE TABLE IF NOT EXISTS contact_invites (
         digest BLOB PRIMARY KEY,
         expires INTEGER NOT NULL,
@@ -431,6 +441,57 @@ mod tests {
     use super::*;
     use ContactState::*;
     use iroh::SecretKey;
+
+    #[test]
+    fn connection_time_syncs_on_approval_without_messages_or_bumping_old_contacts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("owner");
+        let mut owner = Store::open(&path, Some("Alice"))?;
+        let (phone, desktop) = (owner.test_device()?, owner.test_device()?);
+        let mut requestor = Store::open(&dir.path().join("peer"), Some("Bob"))?;
+        let (alice, bob) = (owner.account.id, requestor.account.id);
+        let invite = owner.contact_invite()?;
+        requestor.request_contact(alice, &invite.code, "Alice")?;
+        let proof = requestor.contact_request(alice)?.unwrap().proof;
+        assert_eq!(owner.claim_contact(bob, proof, "Bob", None)?, Pending);
+        let before = owner.sync_device(&phone, 0)?;
+        assert!(before.contacts.is_empty() && requestor.sync(0)?.contacts.is_empty());
+
+        let approval = now();
+        owner.respond_contact(bob, true)?;
+        let page = owner.sync_device(&phone, before.cursor)?;
+        assert!(page.messages.is_empty() && page.unread_count == 0);
+        let connected = serde_json::to_value(&page.contacts[0])?["connectedAt"]
+            .as_i64()
+            .unwrap();
+        assert!((approval..=now()).contains(&connected));
+        owner.peer(bob, "Robert")?;
+        drop(owner);
+        let owner = Store::open(&path, None)?;
+        let resumed = owner.sync_device(&desktop, before.cursor)?;
+        assert_eq!(resumed.contacts[0].connected_at, Some(connected));
+
+        requestor.finish_contact(alice, proof, true)?;
+        let first = requestor.sync(0)?.contacts[0].connected_at.unwrap();
+        assert!(first >= approval);
+        requestor.finish_contact(alice, proof, true)?;
+        assert_eq!(requestor.sync(0)?.contacts[0].connected_at, Some(first));
+
+        // Upgrade an archive with no connection times. Never guess them at startup.
+        owner
+            .db
+            .execute_batch("DROP TRIGGER peer_connected; DROP TABLE peer_connections;")?;
+        drop(owner);
+        let upgraded = Store::open(&path, None)?;
+        let old = upgraded.sync_device(&phone, before.cursor)?;
+        assert_eq!(old.contacts[0].id, bob);
+        assert!(
+            serde_json::to_value(&old.contacts[0])?
+                .get("connectedAt")
+                .is_none()
+        );
+        Ok(())
+    }
 
     #[test]
     fn contact_pin_budget_survives_restart_and_only_blocks_one_invite() -> Result<()> {

@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import ts from 'typescript';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError } from '../model.ts';
 import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
-import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, listChats, reactionPills } from '../groups.ts';
+import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, inboxActivityAt, listChats, reactionPills } from '../groups.ts';
 import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
 import { readWindow } from '../readWindow.ts';
 import { readPendingMessages, withPushPreviews } from '../pushInbox.ts';
@@ -38,6 +38,7 @@ const published = [];
 let albums, shareTargets, shareScope, routeShare, finishShare, demoSharedMedia, exportSelection, createMessageSelection;
 let pinnedPreview, splitPinned;
 let nativeTransfer, activeChat, useUpload, useDownload, setDebugMode, foregroundLease, useDesktopPresence;
+let indicator;
 export const createContext = () => ({}), useContext = () => activeChat;
 export const useSyncExternalStore = (_, snapshot) => snapshot();
 let observeSync, useArrivalDivider;
@@ -108,6 +109,7 @@ before(async () => {
     ({ useDesktopPresence } = await import('../desktopPresence.ts'));
     ({ useUpload, useDownload } = await import('../useUpload.ts'));
     ({ setDebugMode } = await import('../debugMode.ts'));
+    indicator = await import('../nodeIndicator.ts');
     ({ useConversationHistory } = await import('../useConversationHistory.ts'));
     ({ useArrivalDivider } = await import('../useArrivalDivider.ts'));
   } finally { hooks.deregister(); }
@@ -135,6 +137,29 @@ afterEach(() => {
   unmount = undefined;
   published.length = 0;
   return mail.forget();
+});
+
+test('the device route indicator is opt-in, independent of transfer debug and only shows a current route', async t => {
+  const { useNodeIndicator, setNodeIndicator, nodeIndicatorState: state } = indicator;
+  t.after(() => { setDebugMode(false); setNodeIndicator(false); });
+  setDebugMode(true);
+  assert.equal(useNodeIndicator(), false);
+  setNodeIndicator(true);
+  setDebugMode(false);
+  assert.equal(useNodeIndicator(), true);
+  assert.equal(mail.readDebugMode(), false);
+  await mail.forget();
+  assert.equal(mail.readNodeIndicator(), true);
+  setNodeIndicator(false);
+  assert.equal(mail.readNodeIndicator(), false);
+
+  assert.equal(state('online', 'direct').kind, 'direct');
+  assert.equal(state('online', 'relay').kind, 'relay');
+  assert.equal(state('online').kind, 'unknown');
+  assert.equal(state('connecting', 'direct').kind, 'unknown');
+  assert.equal(state('offline', 'direct').kind, 'offline');
+  assert.equal(state('revoked', 'relay').kind, 'offline');
+  assert.equal(state('demo', 'direct'), undefined);
 });
 
 test('a guest recovers via the verified host even though their mailbox uses a separate endpoint', async () => {
@@ -665,34 +690,96 @@ test('a lost read retries promptly, then backs off, and a failed old path cannot
   assert.ok(!states.includes('offline'));
 });
 
-test('only a sustained relay on the current route warns, and direct recovery clears it during idle sync', async t => {
+test('Settings gets the selected mailbox route immediately but only a sustained relay warns', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   mail.ackReceipts(mail.nextReceipts());
   const transitions = [];
   observeSync = (value, previous) => {
-    if (value !== previous && (value === device || previous === device)) transitions.push(value === device);
+    if (value !== previous && (value?.device === device || previous?.device === device)) {
+      transitions.push([value?.path, !!value?.warn]);
+    }
   };
   // A server field cannot supply a route hint, even on an older native build.
-  const reply = age => ({ status: 200, nativeRelayAgeMs: age, body: { ...page, messages: [], relayAgeMs: 100_000 } });
+  const reply = (path, age) => ({ status: 200, nativeNodePath: path, nativeRelayAgeMs: age,
+    body: { ...page, messages: [], nodePath: 'direct', relayAgeMs: 100_000 } });
   const stale = Promise.withResolvers();
-  const replies = [reply(), reply(89_999), reply(90_000), reply(91_200), reply(null), stale.promise, reply(null)];
+  const replies = [reply(), reply(undefined, 90_000), reply('relay', 0), reply('relay', 89_999),
+    reply('relay', 90_000), reply('relay', 91_200), reply('direct', 95_000), stale.promise, reply(null)];
   respond = () => replies.shift();
   useMailbox(device, assert.fail, () => {}, {});
   await setImmediate();
-  for (const expected of [[], [true], [true], [true, false]]) {
+  for (const expected of [[undefined, true], ['relay', false], ['relay', false], ['relay', true], ['relay', true], ['direct', false]]) {
     t.mock.timers.tick(1200);
     await setImmediate();
-    assert.deepEqual(transitions, expected);
+    assert.deepEqual(transitions.at(-1), expected);
   }
+  assert.deepEqual(transitions, [[undefined, false], [undefined, true], ['relay', false], ['relay', true], ['direct', false]]);
   t.mock.timers.tick(1200);
   await setImmediate();
   connected();
-  stale.resolve(reply(95_000));
+  assert.deepEqual(transitions.at(-1), [undefined, false]);
+  transitions.length = 0;
+  stale.resolve(reply('relay', 95_000));
   await setImmediate();
   t.mock.timers.tick(0);
   await setImmediate();
   assert.equal(replies.length, 0);
-  assert.deepEqual(transitions, [true, false]);
+  assert.deepEqual(transitions, [[undefined, false]]);
+});
+
+test('a late route cannot survive backgrounding or a network change during a coalesced wake', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  let change, path;
+  t.mock.method(AppState, 'addEventListener', (_, fn) => { change = fn; return { remove() {} }; });
+  observeSync = (value, previous) => {
+    if (value?.device === device || previous?.device === device) path = value?.path;
+  };
+  const stale = Promise.withResolvers();
+  const reply = nativeNodePath => ({ status: 200, nativeNodePath, body: { ...page, messages: [] } });
+  const replies = [reply('direct'), stale.promise, reply('relay'), { status: 503 }];
+  respond = () => replies.shift();
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.equal(path, 'direct');
+  change('background');
+  assert.equal(path, undefined);
+  change('active');
+  await setImmediate();
+  connected();
+  stale.resolve(reply('direct'));
+  await setImmediate();
+  assert.equal(path, undefined);
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(path, 'relay');
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(path, undefined);
+});
+
+test('opening desktop Settings reuses an idle sync without stacking waits or restarting a fresh read', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const wait = Promise.withResolvers();
+  let waits = 0;
+  let reads = 0;
+  respond = () => ({ status: 200, nativeNodePath: ++reads > 2 ? 'direct' : 'relay',
+    body: { ...page, messages: [], wakeRevision: 1 } });
+  const chat = useMailbox(device, assert.fail, () => {}, {}, () => ++waits === 1 ? wait.promise : new Promise(() => {}), true);
+  await setImmediate();
+  wait.resolve(true);
+  await setImmediate();
+  chat.refreshNodePath();
+  assert.equal(reads, 2);
+  t.mock.timers.tick(2000);
+  chat.refreshNodePath();
+  chat.refreshNodePath();
+  await setImmediate();
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.equal(reads, 3);
+  assert.equal(waits, 2);
 });
 
 test('a late desktop wait failure does not suppress the new route for 30 seconds', async t => {
@@ -2959,6 +3046,36 @@ test('a visible read is sent ahead of delivery backlogs on both this and other c
     assert.equal(batch.length, 100);
     mail.ackReceipts(batch);
   }
+});
+
+test('a new connection ranks below pins until a newer chat takes its place, without a message or badge', async () => {
+  const hooks = installMocks();
+  try {
+    const { inboxChats } = await import('../../desktop/shared/chatOrder.ts');
+    const { withNews, newsRowKey } = await import('../../desktop/shared/news.ts');
+    const pins = ['two', 'one'];
+    const contacts = [peer, { id: 'one', name: 'A' }, { id: 'two', name: 'B' },
+      { id: 'new', name: 'Zoe', connectedAt: 10 }];
+    const sync = { ...page, contacts, messages: [] };
+    const unread = mail.unreadState().unreadCount;
+    mail.applyPage(device, sync);
+    mail.applyPage(device, sync);
+    const cached = await import('../mailbox.ts?new-connection');
+    const state = cached.snapshot();
+    const { rows, latest } = chatRecents(state.contacts, state.messages, account.id);
+    assert.deepEqual(rows.map(p => p.id), ['new', peer.id, 'one', 'two']);
+    assert.equal(latest.has('new'), false);
+    assert.equal(cached.unreadState().unreadCount, unread);
+    const desktop = inboxChats(state.contacts, state.messages, pins, account.id);
+    assert.deepEqual(desktop.sorted.map(p => p.id), [...pins, 'new', peer.id]);
+    const news = withNews(desktop.remaining, { publishedAt: 5 }, p => inboxActivityAt(p, latest));
+    assert.deepEqual(news.map(p => p.id ?? p.key), ['new', newsRowKey, peer.id]);
+
+    cached.applyPage(device, { ...sync, cursor: 2, messages: [{ ...received, id: '2', createdAt: 11 }] });
+    const next = cached.snapshot();
+    assert.deepEqual(inboxChats(next.contacts, next.messages, pins, account.id).sorted.map(p => p.id),
+      [...pins, peer.id, 'new']);
+  } finally { hooks.deregister(); }
 });
 
 for (const [clock, timestamps] of [

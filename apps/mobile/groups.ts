@@ -71,10 +71,16 @@ export function latestByChat(messages: readonly Message[], local: string) {
   return latest;
 }
 
+// Connections affect inbox order only. Previews, timestamps and unread
+// counts still come from real messages.
+export function inboxActivityAt(person: Person, latest: ReadonlyMap<string, Message>): number {
+  return Math.max(person.connectedAt ?? 0, chatActivityAt(latest.get(person.id)));
+}
+
 export function chatRecents(contacts: readonly Person[], messages: readonly Message[], local: string) {
   const latest = latestByChat(messages, local);
   const rows = [...contacts].sort((a, b) =>
-    chatActivityAt(latest.get(b.id)) - chatActivityAt(latest.get(a.id)) || a.name.localeCompare(b.name));
+    inboxActivityAt(b, latest) - inboxActivityAt(a, latest) || a.name.localeCompare(b.name));
   return { latest, rows };
 }
 

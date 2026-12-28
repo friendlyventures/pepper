@@ -195,7 +195,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -268,7 +268,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
       </section>
       {!demo && <Notifications />}
       <section>
-        <h2>{accountTitle}</h2>
+        <h2 className="win-account-heading">{accountTitle}{nodeStatus && <span>{nodeStatus}</span>}</h2>
         <div className="win-card">
           {relayNote && <p>{relayNote}</p>}
           {webAdmin && <>
@@ -301,6 +301,11 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
             <summary className="win-setting-row" data-testid="settings-advanced">
               <SlidersHorizontal />Advanced<ChevronRight />
             </summary>
+            <label className="win-setting-row win-setting-debug">
+              <span className="win-setting-detail">{routeSwitch.title}<small>{routeSwitch.detail}</small></span>
+              <input type="checkbox" role="switch" aria-label={routeSwitch.title} checked={routeSwitch.value}
+                onChange={e => routeSwitch.onValueChange(e.target.checked)} />
+            </label>
             <label className="win-setting-row win-setting-debug">
               <span className="win-setting-detail">Debug mode<small>Show route and latency during transfers.</small></span>
               <input type="checkbox" role="switch" aria-label="Debug mode" checked={debug}

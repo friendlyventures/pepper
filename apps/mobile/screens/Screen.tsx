@@ -2,8 +2,10 @@ import { requireNativeView } from 'expo';
 import { createContext, type ReactNode, use, useState } from 'react';
 import { Modal, type NativeSyntheticEvent, Platform, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
 
-import { actionSize, useTheme } from './theme';
+import type { nodeIndicatorState } from '../nodeIndicator';
+import { actionSize, cameraControl, useTheme } from './theme';
 import { IconButton } from './ui';
 
 type Geometry = {
@@ -75,6 +77,37 @@ export function useScreen() {
   return screen;
 }
 
+// The route belongs to this paired session. Opaque modal windows cover the
+// root marker, so they also render it using their own presentation's insets.
+export const NodeRouteContext = createContext<ReturnType<typeof nodeIndicatorState>>(undefined);
+
+export function NodeRouteMarker({ root = false }: { root?: boolean }) {
+  const route = use(NodeRouteContext);
+  const { paddingLeft, paddingTop, vertical } = useScreen();
+  if (!route) return null;
+
+  // On a vertical Duo the status bar moves to the side. Follow the
+  // leading gutter down past the rounded corner and clear of the title.
+  const position = { left: paddingLeft + 2, top: vertical ? Math.max(paddingTop + 1, 40) : paddingTop + 1 };
+  const marker = <View testID="node-route" pointerEvents="none" accessible accessibilityRole="image"
+    accessibilityLabel={route.label} style={[indicator.rim, position]}>
+    <View style={[indicator.dot, { backgroundColor: route.color }]}>
+      {route.kind === 'relay' && <View style={indicator.hole} />}
+    </View>
+  </View>;
+  if (root && Platform.OS === 'ios') {
+    return <FullWindowOverlay unstable_accessibilityContainerViewIsModal={false}>{marker}</FullWindowOverlay>;
+  }
+  return marker;
+}
+
+const indicator = StyleSheet.create({
+  rim: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: cameraControl.backdrop,
+    borderWidth: 1, borderColor: cameraControl.ink, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 8, height: 8, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
+  hole: { width: 4, height: 4, borderRadius: 2, backgroundColor: cameraControl.backdrop },
+});
+
 type Props = {
   children: ReactNode; title?: string; navigation?: ReactNode;
   extendBottom?: boolean; trailing?: boolean; extendTop?: boolean;
@@ -116,6 +149,7 @@ export function Sheet({ title, close, pending, children }: {
         <Screen title={title} trailing navigation={!pending && <IconButton name="xmark" label="Close" onPress={close} />}>
           {children}
         </Screen>
+        {Platform.OS === 'android' && <NodeRouteMarker />}
       </ScreenProvider>
     </Modal>
   );

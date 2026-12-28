@@ -905,6 +905,7 @@ final class PhotoLightbox: NSPanel {
 
 private final class PhotoCanvas: NSView, NSMenuDelegate {
     override var acceptsFirstResponder: Bool { true }
+    private let nodeRoute = MacWindow.makeViewerRoute()
     private let photo = NSImageView()
     private var clipSize: CGSize?
     private var clip: ClipSurface?
@@ -986,6 +987,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         addControl(more, x: 3, symbol: "ellipsis", label: "More actions", action: #selector(showMenu))
         addControl(dismiss, x: 45, symbol: "xmark", label: "Close viewer", shortcut: "Esc", action: #selector(closePhoto))
         addSubview(controls)
+        addSubview(nodeRoute)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved], owner: self))
         showControls()
     }
@@ -1232,6 +1234,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         indicator.frame = NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
         controls.setFrameOrigin(NSPoint(x: bounds.maxX - 16 - controls.frame.width,
                                         y: bounds.maxY - 16 - controls.frame.height - (window?.screen?.safeAreaInsets.top ?? 0)))
+        nodeRoute.setFrameOrigin(NSPoint(x: 16, y: controls.frame.midY - nodeRoute.bounds.midY))
         positionPhoto()
     }
 

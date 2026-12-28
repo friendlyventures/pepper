@@ -1,9 +1,9 @@
-In a chat, open the second photo in an album and tap Reply. Tap the thumbnail before and after sending. Both times, the same photo should open. Choose … → Show in Chat to find the original message.
+Open Requests above your chats to review contact requests and group invitations. With Pepper Node 1.1.0 or later, a new contact should appear just below your pins and any remaining requests.
 
-In Files, share a document to Pepper and send it to Saved Messages. Check that it opens on another paired device.
+Drag a pinned chat to a new spot. Check that you see one avatar as you let go.
 
-On iPad, start a draft, tap the divider beside Chats and rotate the screen. Your draft should stay in place.
+Turn on Show node route in Settings → Advanced. Green means direct, amber means relay, and gray means the route is unknown or offline.
 
-With Pepper Node 0.76.6 or later, tap a notification for a contact request or group invitation. It should open Requests without accepting anything or changing your unread count.
+Send a public X, Reddit or YouTube link to Saved Messages. If you see a preview, check that it opens the original link. Press and hold the message to remove the preview.
 
 You can try messaging without an account. Tap Try a demo, open Echo and send a message.

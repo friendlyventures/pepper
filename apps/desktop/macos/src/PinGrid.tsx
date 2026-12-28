@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, type GestureResponderEvent, View } from 'react-native';
 import type { ChatsProps, Person } from '../../../mobile/model';
 import { pinReorderTarget } from '../../../mobile/pins';
-import { pinNeighborSlot } from '../../shared/pinOrder';
+import { pinNeighborSlot, pinReturn, pinReturnMs } from '../../shared/pinOrder';
 
 export type PinMove = { index: number; count: number; columns: number; move: (index: number) => void };
 type Point = { x: number; y: number };
@@ -61,6 +61,8 @@ function PinSlot({ peer, grid, order, target, reorder, dragging, setDrag, reduce
 }) {
   const { x, y } = point(grid, target);
   const [position] = useState(() => new Animated.ValueXY({ x, y }));
+  const [scale] = useState(() => new Animated.Value(1));
+  const [raised, setRaised] = useState(false);
   const start = useRef<Point | null>(null);
   const destination = useRef(-1);
   const bounds = [grid.height, grid.columns, grid.stride, grid.count].join(':');
@@ -68,13 +70,28 @@ function PinSlot({ peer, grid, order, target, reorder, dragging, setDrag, reduce
   useLayoutEffect(() => {
     const resized = bounds !== previous.current;
     previous.current = bounds;
-    if (dragging) return;
-    if (reduced || resized) return position.setValue({ x, y });
-    const animation = Animated.timing(position, { toValue: { x, y }, duration: 175,
-      easing: Easing.out(Easing.cubic), useNativeDriver: false, isInteraction: false });
-    animation.start();
+    if (dragging) {
+      setRaised(true);
+      scale.setValue(reduced ? 1 : 1.05);
+      return;
+    }
+    if (reduced || resized) {
+      setRaised(false);
+      scale.setValue(1);
+      position.setValue({ x, y });
+      return;
+    }
+    // Keep the actual pressed view above its neighbors until it has landed.
+    const timing = { useNativeDriver: false, isInteraction: false };
+    const landing = { ...timing, duration: pinReturnMs, easing: pinReturn };
+    const animation = raised ? Animated.parallel([
+      Animated.timing(position, { ...landing, toValue: { x, y } }),
+      Animated.timing(scale, { ...landing, toValue: 1 }),
+    ]) : Animated.timing(position, { ...timing, toValue: { x, y }, duration: 175,
+      easing: Easing.out(Easing.cubic) });
+    animation.start(({ finished }) => { if (finished && raised) setRaised(false); });
     return () => animation.stop();
-  }, [position, x, y, reduced, dragging, bounds]);
+  }, [position, scale, x, y, reduced, dragging, bounds]);
 
   function stop() {
     start.current = null;
@@ -106,14 +123,23 @@ function PinSlot({ peer, grid, order, target, reorder, dragging, setDrag, reduce
   // translation would leave every pin's click target at the same origin.
   return <Animated.View style={{ position: 'absolute', left: grid.columns === 1 ? 0 : '50%', marginLeft: position.x,
     top: position.y, width: grid.columns === 1 ? '100%' : grid.stride,
-    zIndex: dragging ? 1 : 0, transform: [{ scale: dragging && !reduced ? 1.05 : 1 }] }}
+    zIndex: dragging ? 2 : raised ? 1 : 0, transform: [{ scale }] }}
     onStartShouldSetResponderCapture={({ nativeEvent }) => {
       start.current = enabled ? { x: nativeEvent.pageX, y: nativeEvent.pageY } : null;
       return false;
     }}
     onMoveShouldSetResponderCapture={({ nativeEvent }) => !!start.current &&
       Math.hypot(nativeEvent.pageX - start.current.x, nativeEvent.pageY - start.current.y) >= 5}
-    onResponderGrant={event => { destination.current = -2; track(event); }}
+    onResponderGrant={event => {
+      // Re-grabbing a returning pin starts from its visible position.
+      position.stopAnimation(current => {
+        if (!start.current) return;
+        start.current.x += x - current.x;
+        start.current.y += y - current.y;
+      });
+      destination.current = -2;
+      track(event);
+    }}
     onResponderMove={track}
     onResponderRelease={event => {
       if (!start.current) return;

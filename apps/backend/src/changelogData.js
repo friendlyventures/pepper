@@ -1,6 +1,56 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'windows-1-0-18', builds: { windows: '1.0.18' },
+    changes: [
+      'Keep Pepper running in the system tray to get alerts for contact requests and group invitations while the window is closed.',
+      'You can paste a file or drop it into a chat even if Pepper can’t preview it.',
+      'Use ↑ and ↓ or J and K to browse chats and pins without marking them as read, then press Enter to open one.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'ios-18', builds: { ios: '1.0.0 · Public TestFlight build 18' },
+    changes: [
+      'On iPad, drag the divider to resize the chat list or tap it to show just the avatars.',
+      'In Files, choose Share → Pepper, then select Saved Messages or a chat.',
+      'Pepper sends the document the next time you open the app.',
+      'Press and hold a message marked Not sent to delete it from this device.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'android-8', builds: { android: '1.0.0 · Google Play internal build 8' },
+    changes: [
+      'On a tablet, drag the divider to resize Chats beside your conversation or tap it to show just the avatars.',
+      'You can share a file from another app to Pepper and choose Saved Messages or a chat.',
+      'Press and hold a message marked Not sent to delete it from this device.',
+      'The gallery shows a video’s cached thumbnail as you first swipe to it.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'mac-1-0-21', builds: { mac: '1.0.21' },
+    changes: [
+      'In Finder, choose Share → Pepper → Save to add a file to Saved Messages.',
+      'Use ↑ and ↓ or J and K to browse chats and pins without marking them as read, then press Return to open one.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'apps-photo-replies', builds: { ios: '1.0.0 · Public TestFlight build 18', android: '1.0.0 · Google Play internal build 8', mac: '1.0.21', windows: '1.0.18' },
+    changes: [
+      'You can reply to an individual photo in an album and open that photo from the thumbnail in your reply.',
+      'In the photo viewer, choose Show in Chat to read the messages around the original photo.',
+      'Pepper keeps nearby photos ready as you move through the gallery.',
+      'With Pepper Node 0.76.6 or later, notifications for contact requests and group invitations open Requests.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'node-0-76-6', builds: { node: '0.76.6' },
+    changes: [
+      'If you use PEPPER_IROH_ADDR, keep the owner’s port fixed and publish each member’s assigned UDP port on your trusted LAN for direct connections.',
+      'Existing devices stay paired and can still use a relay.',
+      'If notifications are on, supported devices alert you to contact requests and group invitations without changing your unread count.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'mac-1-0-20', builds: { mac: '1.0.20' },
     changes: [
       'Pepper for Mac now signs updates separately from the app build. Choose Pepper → Check for Updates… to install this release.',

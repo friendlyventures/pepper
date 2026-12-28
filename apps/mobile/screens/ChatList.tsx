@@ -12,7 +12,7 @@ import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
 import { botSendError } from '../bots';
 import { draftPreview, messagePreview } from '../chatPreview';
-import { chatActivityAt, chatRecents, groupAuthor, listChats } from '../groups';
+import { chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
@@ -30,8 +30,8 @@ import { ChatsTitle, RailConnection } from './ChatsTitle';
 import { LiveLocationBanner } from './LocationSharing';
 import { SearchableContacts, useContactSearch } from './ContactSearch';
 import { contactShareHint } from '../invitationLink';
-import { ContactLinkNotice, ContactMenu, ContactTools, useContactShare } from './contacts';
-import { GroupEditor, GroupInvitation } from './Groups';
+import { ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
+import { GroupEditor } from './Groups';
 import { PinMenu } from './PinMenu';
 import { usePinMotion } from './PinMotion';
 import { PinListDrop, usePinDrag } from './PinDrag';
@@ -55,9 +55,30 @@ function pinLayout(width: number) {
   return { columns, stride, diameter: pinDiameter(available / columns) };
 }
 export const newsChannel = 'pepper-news';
-type Recent = Person | typeof newsChannel;
-type ChatItem = Recent | Person[];
-const recentKey = (item: Recent) => item === newsChannel ? newsChannel : item.id;
+type ListRow = Person | typeof newsChannel | 'requests';
+type ChatItem = ListRow | Person[];
+const recentKey = (item: ListRow) => typeof item === 'string' ? item : item.id;
+
+function RequestsRow({ count, rail, compact }: { count: number; rail: boolean; compact: boolean }) {
+  const router = useRouter();
+  const { base, color, s } = useStyles();
+  const badge = <View style={[s.unread, rail && s.railCount]}>
+    <Text style={s.count} maxFontSizeMultiplier={rail ? 1 : undefined}>{count > 99 ? '99+' : count}</Text>
+  </View>;
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Requests, ${count} pending`}
+    testID="open-requests" onPress={() => router.push('/requests')}
+    style={({ pressed }) => [rail ? s.avatar : [s.chat, compact && s.compact, s.requests], pressed && s.highlight]}>
+    <View style={s.requestIcon}>
+      <SymbolView name="person.badge.plus" size={22} tintColor={color.primary} />
+      {rail && badge}
+    </View>
+    {!rail && <>
+      <Text style={[base.title, s.name]}>Requests</Text>
+      {badge}
+      <SymbolView name="chevron.right" size={15} weight="semibold" tintColor={color.muted} />
+    </>}
+  </Pressable>;
+}
 
 function Preview({ person, last, draft, typing, reduced }: { person: Person; last?: Message; draft?: string; typing?: boolean; reduced: boolean }) {
   const { s, color } = useStyles();
@@ -150,20 +171,25 @@ export function ChatsFrame({ selected, children }: {
   const { favorites, remaining } = useMemo(() => splitPinned(chats, pinned), [chats, pinned]);
   const news = usePepperNews();
   const publishedAt = news.subscribed && news.latest?.publishedAt;
-  const withNews = useCallback((people: Person[]) => {
-    if (!publishedAt) return people;
-    const result: Recent[] = [...people];
-    const index = people.findIndex(person => chatActivityAt(latest.get(person.id)) < publishedAt);
-    result.splice(index < 0 ? result.length : index, 0, newsChannel);
+  const requestCount = connection === 'revoked' ? 0 : (requests?.incoming.length ?? 0) + (groups?.invitations.length ?? 0);
+  // Use the same order to lay out the list and measure where an unpinned chat lands.
+  const unpinnedRows = useCallback((people: Person[]): ListRow[] => {
+    if (!publishedAt && !requestCount) return people;
+    const result: ListRow[] = [...people];
+    if (publishedAt) {
+      const index = people.findIndex(person => inboxActivityAt(person, latest) < publishedAt);
+      result.splice(index < 0 ? result.length : index, 0, newsChannel);
+    }
+    if (requestCount) result.unshift('requests');
     return result;
-  }, [publishedAt, latest]);
-  const recents = useMemo(() => withNews(remaining), [withNews, remaining]);
+  }, [publishedAt, latest, requestCount]);
+  const recents = useMemo(() => unpinnedRows(remaining), [unpinnedRows, remaining]);
   const pinsAsRows = !!chat.pinsAsRows;
   const motion = usePinMotion(pinned, setPinned, pinsAsRows ? 0 : Math.ceil(favorites.length / columns));
   const drag = usePinDrag(favorites, chat.movePin, motion, {
     columns, diameter, narrow: !!width, pinsAsRows,
     neighbors(peer) {
-      const order = withNews(chats.filter(person => person.id === peer || !pinned?.includes(person.id))).map(recentKey);
+      const order = unpinnedRows(chats.filter(person => person.id === peer || !pinned?.includes(person.id))).map(recentKey);
       const index = order.indexOf(peer);
       return { previous: order[index - 1], next: order[index + 1] };
     },
@@ -178,13 +204,12 @@ export function ChatsFrame({ selected, children }: {
   }
   const reduced = motion.reduced;
   const items = useMemo(() => {
-    // Insert News among unpinned chats only, regardless of its publication time.
     if (pinsAsRows) return [...favorites, ...recents];
     const result: ChatItem[] = [];
     for (let i = 0; i < favorites.length; i += columns) result.push(favorites.slice(i, i + columns));
     return result.concat(recents);
   }, [favorites, recents, columns, pinsAsRows]);
-  const search = useContactSearch(items, 'Search chats and messages');
+  const search = useContactSearch(chats.length || publishedAt ? items : [], 'Search chats and messages');
   const global = useGlobalSearch();
   const jump = useSearchJump();
   const timestamp = useChatTimestamp();
@@ -202,8 +227,11 @@ export function ChatsFrame({ selected, children }: {
     else router.navigate(route);
   }
 
-  function renderRecent(item: Recent, rail = false) {
+  function renderRecent(item: ListRow, rail = false) {
     const cell = motion.cell(recentKey(item), rail || pinsAsRows);
+    if (item === 'requests') return <Animated.View {...cell}>
+      <RequestsRow count={requestCount} rail={rail} compact={!!width} />
+    </Animated.View>;
     if (item !== newsChannel) return <Animated.View {...cell}>
       {rail ? avatarButton(item, true) : renderRow({ item })}
     </Animated.View>;
@@ -338,8 +366,9 @@ export function ChatsFrame({ selected, children }: {
   // near the edges and can leave Search partially revealed on cancel.
   const scrollEnabled = !PinListDrop || !drag?.pickup;
   function listStage(list: ReactNode, compact = false) {
-    return <View ref={motion.stage} style={[base.screen, s.viewport]}>
-      {PinListDrop ? <PinListDrop style={base.screen} landing={drag?.pickup?.landing}>{list}</PinListDrop> : list}
+    return <View ref={motion.mountStage} style={[base.screen, s.viewport]}>
+      {PinListDrop ? <PinListDrop style={base.screen} landing={drag?.pickup?.landing}
+        onPinDropFinished={({ nativeEvent }) => motion.landed(nativeEvent.dropID)}>{list}</PinListDrop> : list}
       {motion.departing((id, tile) => {
         const person = contacts.find(contact => contact.id === id);
         if (!person) return null;
@@ -462,15 +491,10 @@ export function ChatsFrame({ selected, children }: {
                   <Text style={base.copy}>Not now</Text>
                 </Pressable>
               </View>}
-              {!chats.length && shareContact && <>
-                {!requests?.incoming.length && !requests?.outgoing.length && !groups?.invitations.length &&
-                  <View style={s.garden}><WelcomeArt /></View>}
+              {!chats.length && !requestCount && shareContact && <>
+                {!requests?.outgoing.length && <View style={s.garden}><WelcomeArt /></View>}
                 {shareContact}
               </>}
-              {groups?.invitations.map(invite => (
-                <GroupInvitation key={invite.id} invite={invite} actions={groups} />
-              ))}
-              {requests && connection !== 'revoked' && <ContactTools requests={requests} />}
             </>}
             data={items}
             onLayout={event => setPane(event.nativeEvent.layout.width)}
@@ -483,7 +507,11 @@ export function ChatsFrame({ selected, children }: {
                 </Animated.View>;
               })}</View>
               : renderRecent(item)}
-            ListEmptyComponent={!chats.length && (requests?.incoming.length || requests?.outgoing.length || groups?.invitations.length) ? undefined :
+            ListFooterComponent={<>
+              {!chats.length && requestCount > 0 && shareContact}
+              {requests && connection !== 'revoked' && <OutgoingRequests people={requests.outgoing} />}
+            </>}
+            ListEmptyComponent={!chats.length && requests?.outgoing.length ? undefined :
               <View style={s.empty}>
                 {(chats.length > 0 || !shareContact) && <>
                   <Mark />
@@ -585,6 +613,9 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   row: { flex: 1, paddingVertical: 18, paddingRight: 20, gap: 5,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   chat: { flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingVertical: 11 },
+  requests: { alignItems: 'center', paddingVertical: 6 },
+  requestIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.surface,
+    alignItems: 'center', justifyContent: 'center' },
   // As a row slides down, reveal the restored chat just behind its top edge.
   mask: { backgroundColor: color.background },
   pinnedRow: { backgroundColor: color.panel },

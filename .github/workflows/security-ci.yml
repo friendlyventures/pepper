@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      run_javascript: ${{ steps.plan.outputs.run_javascript }}
+      run_windows_native: ${{ steps.plan.outputs.run_windows_native }}
       run_native: ${{ steps.plan.outputs.run_native }}
       run_node: ${{ steps.plan.outputs.run_node }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
@@ -37,6 +39,8 @@ jobs:
         run: node ci/plan-security-ci.mjs
 
   javascript:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -48,14 +52,25 @@ jobs:
           node-version: 26
           cache: npm
       - run: node ci/check-workflow-security.mjs
+      - name: Validate release tracks
+        run: |
+          python3 -I scripts/release-track.py
+          python3 -I scripts/test-release-track.py
       - run: node --test ci/check-workflow-security.test.mjs
       - run: node --test ci/plan-security-ci.test.mjs
       - run: node --test scripts/android-beta-profile.test.mjs
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: node --test apps/backend/test/*.test.js apps/mobile/test/*.test.mjs
-      - run: npm test -w pepper-push
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: npm ci
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: npm run lint
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: npm run typecheck
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: node --test apps/backend/test/*.test.js apps/mobile/test/*.test.mjs
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: npm test -w pepper-push
+      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
+        run: node --test apps/desktop/shared/*.test.mjs
 
   node:
     needs: changes
@@ -63,13 +78,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: No Node-impacting changes
-        if: needs.changes.result == 'success' && needs.changes.outputs.run_node == 'false'
-        run: echo 'Node checks are unchanged by this verified pull request.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         with:
           persist-credentials: false
+      - name: Check Node image input coverage
+        run: python3 ci/test-node-docker-context.py
       - name: Identify hosted Rust toolchain
         if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         id: rust-toolchain
@@ -108,28 +121,32 @@ jobs:
   windows:
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: windows-2025
+    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/desktop/windows
     steps:
-      - name: No Windows-impacting changes
-        if: needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false'
-        working-directory: .
-        run: echo 'Windows checks are unchanged by this verified pull request.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: ${{ needs.changes.outputs.run_windows != 'false' && 'npm' || '' }}
+          package-manager-cache: false
+          cache-dependency-path: apps/desktop/windows/package-lock.json
+      - name: Test Windows shell boundaries without native dependencies
+        if: needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false'
+        run: node --test tests/shell.test.cjs tests/document-reader.test.cjs tests/movie-audio.test.cjs
       - name: Identify hosted Rust toolchain
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
         id: rust-toolchain
         run: |
           $version = (rustc --version).Split(' ')[1]
           "key=$version-$env:ImageVersion" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
         id: rust-cache
         with:
           path: |
@@ -138,18 +155,12 @@ jobs:
             apps/desktop/windows/transport/target
           key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
           restore-keys: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: apps/desktop/windows/package-lock.json
       - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm ci
       - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm run build
       - name: Build and self-test Windows Hello helper
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false'
+        if: needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false'
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
@@ -159,11 +170,11 @@ jobs:
         run: npm run typecheck
       - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm test
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
         run: cargo test --locked --manifest-path transport/Cargo.toml
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
-          (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false') &&
+          (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false') &&
           steps.rust-cache.outputs.cache-hit != 'true' &&
           github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265' &&
           github.ref == 'refs/heads/main' &&
@@ -181,13 +192,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: No Rust dependency or audit-policy changes
-        if: needs.changes.result == 'success' && needs.changes.outputs.run_advisories == 'false'
-        run: echo 'Weekly scans cover new advisories; this change does not affect Rust dependencies.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
         with:
           persist-credentials: false
+      - name: Check advisory scanner failure handling
+        run: python3 ci/test-audit-cargo.py
       - name: Install pinned auditor
         if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
         run: |
@@ -196,7 +205,6 @@ jobs:
       - name: Check all Rust lockfiles for advisories and yanked crates
         if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
         run: |
-          python3 ci/test-audit-cargo.py
           python3 ci/audit-cargo.py \
             apps/node/Cargo.lock \
             apps/desktop/windows/transport/Cargo.lock \

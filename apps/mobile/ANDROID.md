@@ -2,24 +2,24 @@
 
 The current build targets ARM64 Android phones and tablets. Android 9 or later with a compatible password manager is required for passkeys. The mobile app uses the same Iroh transport, accounts and message archive as iOS. Use [Google Play internal testing](https://support.google.com/googleplay/android-developer/answer/9845334) for private installs and native updates.
 
-Pepper verifies [over-the-air updates](../../docs/mobile-releases.md#over-the-air-updates) using the public certificate at `apps/mobile/certs/pepper.pem`. Keep the private signing key outside the repository. Publish compatible JS and assets with `npm run ota:android` from the repository root. For a native change, bump `expo.android.runtimeVersion` within the `pepper-android-X.Y.Z` namespace in `app.json` and ship a new Play build before publishing JS that depends on it.
+Pepper verifies [over-the-air updates](../../docs/mobile-releases.md#over-the-air-updates) using the public certificate at `apps/mobile/certs/pepper.pem`. Keep the private signing key outside the repository. Use the hosted OTA workflow for compatible JavaScript and assets. For a native change, bump `expo.android.runtimeVersion` within the `pepper-android-X.Y.Z` namespace in `app.json` and ship a new Play build before publishing JS that depends on it.
 
 ## Build and distribute
 
-In the private `pepper-ops` repository, choose **Actions → Android private beta → Run workflow** on main. Enter the exact reviewed public source repository and main SHA, an increasing version code, and select **Sign**. A hosted Ubuntu job builds the unsigned Android App Bundle (`.aab`) and companion APK with app-embedded client configuration. A separate hosted job receives only the upload signing key, checks the build artifact and signs both files. The private artifacts expire after seven days. The workflow does not upload to Play; release through Play Console separately.
+In the private `pepper-ops` repository, choose **Actions → Android private beta → Run workflow** on main. Enter the exact reviewed public source repository and main SHA, an increasing version code and the exact Play release notes. Select **Sign**. A hosted Ubuntu job builds the unsigned Android App Bundle (`.aab`) and companion APK with app-embedded client configuration. A separate hosted job receives only the upload signing key, checks the build artifact and signs both files. Save the release receipt, workflow run ID, exact notes and signed bundle digest. Download the signed outputs within seven days. Upload the verified bundle through Play Console.
 
 1. Open Pepper in the FriendlyVentures Play Console. Under **Testing → Internal testing**, create a draft release with the AAB. Confirm the package is `com.friendlyventures.pepper`.
 2. Under **App integrity → Play App Signing**, verify the app signing SHA-256 fingerprints. Google signs installs with [Play signing keys](https://developer.android.com/studio/publish/app-signing). The workflow signs uploads with a separate key.
 3. Register each Pepper device signing certificate with both the [Digital Asset Links](https://peppermessenger.com/.well-known/assetlinks.json) service and the node’s `OFFICIAL_ANDROID_ORIGINS` list in `apps/node/src/accounts.rs`. For each SHA-256 digest, use colon-separated hex for Android and `android:apk-key-hash:` followed by unpadded base64url of the 32 raw bytes for the node. Include the private APK signing certificate only if you distribute the APK. Keep debug certificates out of both lists. Verify both services before rollout.
-4. Select the approved testers by Google account email, release to **Internal testing**, then send the opt-in link to those testers. They join once and install from Play. Future internal releases update through Play. Test both an invitation and passkey recovery from that install.
+4. Select the approved testers by Google account email, release to **Internal testing**, then send the opt-in link to those testers. They join once and install from Play. Future internal releases update through Play. Optional device checks include accepting an invitation and recovering access with a passkey.
 
 Use the signed APK for local testing. A forwarded APK can be installed by others. If the Play signing key differs, moving from the APK to Play requires uninstalling the local build, which erases local data. Confirm passkey recovery and sync first.
 
 ### Testing tracks and the update button
 
-Check the active version code in Play Console and install the update with a tester account before advertising it. Before adding closed testers, publish the same build on the closed track and confirm it is available there too. Keep the internal track at or ahead of the advertised build.
+Verify the package, active version code, release notes and full rollout to the intended testers in Play Console before advertising an update. Before adding closed testers, publish the same build on the closed track and confirm it is available there too. Keep the internal track at or ahead of the advertised build.
 
-The hosted release feed does not read Play Console. Check the [public release index](https://updates.peppermessenger.com/releases) after a rollout or withdrawal. If the advertised build is unavailable, follow the [withdrawal procedure](../backend/README.md#emergency-withdrawal). Changing the offer affects the update prompt. It does not downgrade installed apps.
+Verify the in-app offer separately from the Play rollout. Check the [public release index](https://updates.peppermessenger.com/releases) after a rollout or withdrawal. If the advertised build is unavailable, follow the [withdrawal procedure](../backend/README.md#emergency-withdrawal). Changing the offer affects the update prompt. It does not downgrade installed apps.
 
 Testers who joined the internal test must leave it and opt into the [closed test](https://support.google.com/googleplay/android-developer/answer/9845334) separately. Track eligibility in Play Console using the opted-in count, independent of email list size.
 
@@ -46,6 +46,8 @@ The release runner reads the Maps SDK for Android key from `$PEPPER_ANDROID_KEYS
 Put the Firebase client configuration for package `com.friendlyventures.pepper` in project `fv-pepper-push` at `$PEPPER_ANDROID_KEYS/google-services.json` on the runner. The [local module](modules/pepper-push/android/build.gradle) reads only the app ID, sender ID, project ID and Android API key. Never use a service account file here. Local development builds without client configuration hide the **Notifications** row in Settings. Beta builds require it. See [gateway setup](../../PUSH.md).
 
 ## Test on a device
+
+These checks are optional. Use a test account.
 
 1. Install via Google Play internal testing on an approved account. Use the separately signed APK for local checks. Check light and dark mode, open **Try a demo**, send a message and leave the demo.
 2. Open a node invitation or scan a private QR. Create an account, save the passkey and send a message to an iPhone contact.

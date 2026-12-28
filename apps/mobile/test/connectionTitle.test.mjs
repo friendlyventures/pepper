@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createConnectionTitle } from '../useConnectionTitle.ts';
+import { createConnectionTitle, nodeConnectionLabel } from '../useConnectionTitle.ts';
+
+test('Settings names a known live path and does not infer one on an older client or while disconnected', () => {
+  assert.equal(nodeConnectionLabel('online', 'direct'), 'Direct');
+  assert.equal(nodeConnectionLabel('online', 'relay'), 'Via relay');
+  assert.equal(nodeConnectionLabel('online'), 'Connected to node');
+  assert.equal(nodeConnectionLabel('offline', 'direct'), 'Node offline');
+  assert.equal(nodeConnectionLabel('connecting', 'relay'), 'Connecting…');
+});
 
 function setup(t) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
