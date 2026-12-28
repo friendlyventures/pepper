@@ -1,5 +1,6 @@
 package com.friendlyventures.pepper.actions
 
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -47,5 +48,24 @@ class MovieTracksTest {
     assertThrows(IllegalArgumentException::class.java) { audio(movie(0, alternate = true)) }
     val movie = movie(1)
     assertThrows(IllegalArgumentException::class.java) { audio(movie.copyOf(movie.size - 1)) }
+  }
+
+  @Test fun readsAndSanitizesMovieHeadersBeyondSignedIntOffsets() {
+    // Leave a sparse mdat so the test exercises a real 64-bit seek without
+    // writing gigabytes. Keep the same moov as the small audible fixture.
+    val sample = movie(1)
+    val moov = sample.copyOfRange(20, sample.size)
+    val start = (1L shl 32) - moov.size
+    val file = folder.newFile()
+    RandomAccessFile(file, "rw").use {
+      it.writeInt(1)
+      it.writeBytes("mdat")
+      it.writeLong(start)
+      it.seek(start)
+      it.write(moov)
+    }
+    assertEquals(1L shl 32, file.length())
+    MovieTracks.clearContainerMetadata(file)
+    assertEquals(MovieTracks.Audio.AUDIBLE, MovieTracks.audio(file, true))
   }
 }

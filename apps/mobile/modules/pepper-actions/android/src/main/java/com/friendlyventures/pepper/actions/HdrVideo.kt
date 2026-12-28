@@ -33,7 +33,11 @@ internal object HdrVideo {
     if (Build.VERSION.SDK_INT < 33 || !plan.includeHDR) return null
     val duration = source.durationMs ?: return null
     if (duration !in 1..MAX_DURATION_US / 1000) return null
-    val remaining = plan.maxBytes - output.length() - HEADER
+    // An HDR pair still has the original, smaller wire limit. Never spend
+    // a second encode on a base movie which already fills that budget.
+    val limit = minOf(plan.maxBytes, 64L * 1024 * 1024)
+    val remaining = limit - output.length() - HEADER
+    if (remaining <= 0) return null
     val silent = source.audio != MovieTracks.Audio.AUDIBLE
     val bitrate = minOf(plan.videoBitrate, 4_000_000)
     val estimate = duration * (bitrate + if (silent) 0 else plan.audioBitrate) / 8000
@@ -50,13 +54,13 @@ internal object HdrVideo {
     try {
       val effect = Presentation.createForWidthAndHeight(plan.width, plan.height, Presentation.LAYOUT_SCALE_TO_FIT)
       if (!MovieAttachment.transform(context, Uri.fromFile(source.file), candidate, effect, bitrate,
-          plan.audioBitrate, remaining.toInt(), (duration * 4).coerceIn(90_000L, 900_000L), silent,
+          plan.audioBitrate, remaining, (duration * 4).coerceIn(90_000L, 900_000L), silent,
           keepHdr = true)) return null
       if (candidate.length() !in 1..remaining) return null
       MovieTracks.clearContainerMetadata(candidate)
       val companion = inspect(candidate, plan, silent, hdr = true)
       if (abs(primary - companion) > TOLERANCE_US) return null
-      return writeCompanion(output, candidate, plan.maxBytes)
+      return writeCompanion(output, candidate, limit.toInt())
     } finally {
       candidate.delete()
     }

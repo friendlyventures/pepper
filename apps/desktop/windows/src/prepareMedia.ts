@@ -1,6 +1,6 @@
 /// <reference lib="esnext.typedarrays" />
 import { stageDesktopMedia, type DesktopMediaSource } from '../../shared/desktopMedia';
-import { mediaRouteFor, planMediaExport, type MediaQualityDefaults } from '../../../mobile/mediaQuality';
+import { inlineMediaLimits, maxPairedVideoBytes, mediaRouteFor, planMediaExport, type MediaQualityDefaults } from '../../../mobile/mediaQuality';
 import type { ChatImage } from '../../../mobile/model';
 import { prepareFile } from './attachmentIO';
 import { animationClip } from './chatAnimation';
@@ -23,10 +23,10 @@ async function base64(blob: Blob) {
   return new Uint8Array(await blob.arrayBuffer()).toBase64();
 }
 
-async function preparedImage(blob: Blob, width: number, height: number, signal: AbortSignal, extended: boolean, video = false): Promise<ChatImage> {
+async function preparedImage(blob: Blob, width: number, height: number, signal: AbortSignal, extended: boolean, video = false, canSendLargeVideo = false): Promise<ChatImage> {
   signal.throwIfAborted();
   const route = mediaRouteFor({ width, height, bytes: blob.size, kind: video ? 'video' : 'photo' },
-    { canSendExtendedMedia: extended });
+    { canSendExtendedMedia: extended, canSendLargeVideo });
   if (route === 'unavailable') {
     throw new Error('This quality is too large for this chat. Choose a lower quality or a smaller item.');
   }
@@ -49,20 +49,28 @@ async function stageVideo(file: File, options: Options, original?: DesktopMediaS
   if (silent && /^Pepper-GIF-[0-9a-f-]{36}\.mp4$/i.test(file.name) &&
       Math.max(source.width, source.height) <= 640 && (source.durationMs ?? Infinity) <= 30_000) {
     const signal = options.signal ?? new AbortController().signal;
-    const data = await encodeVideo(file, source, 'standard', signal, false);
+    const encoded = await encodeVideo(file, source, 'standard', signal, inlineMediaLimits.video.maxBytes);
     const { width, height } = planMediaExport(source, 'standard');
-    return { kind: 'gif', width, height, jpeg: await base64(data) };
+    try {
+      return { kind: 'gif', width, height, jpeg: await base64(encoded.file) };
+    } finally {
+      await encoded.release();
+    }
   }
   const jpeg = await base64(poster);
   options.signal?.throwIfAborted();
   const url = URL.createObjectURL(file);
   const image = stageDesktopMedia({ width: source.width, height: source.height, jpeg }, {
     ...source, original,
-    async prepare(quality, signal, currentExtended) {
+    async prepare(quality, signal, currentExtended, _includeHDR, videoLimit) {
       const extended = options.extended !== false && currentExtended;
       const { width, height } = planMediaExport(source, quality);
-      const data = await encodeVideo(file, source, quality, signal, extended);
-      return preparedImage(data, width, height, signal, extended, true);
+      const encoded = await encodeVideo(file, source, quality, signal, extended ? videoLimit : inlineMediaLimits.video.maxBytes);
+      try {
+        return await preparedImage(encoded.file, width, height, signal, extended, true, videoLimit > maxPairedVideoBytes);
+      } finally {
+        await encoded.release();
+      }
     },
     release() {
       URL.revokeObjectURL(url);

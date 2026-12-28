@@ -40,7 +40,7 @@ internal object MotionPhoto {
           MovieAttachment.exportMotion(context, input, clip, plan, encoded)
         }
         currentCoroutineContext().ensureActive()
-        MotionContainer.write(still, encoded, output, plan.maxBytes)
+        MotionContainer.write(still, encoded, output, plan.maxBytes.toInt())
         fields + mapOf("motionSize" to encoded.length(), "size" to output.length())
       }
     }

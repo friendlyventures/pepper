@@ -15,7 +15,7 @@ interface Shell {
   savePhoto(uri: string): Promise<boolean>;
   saveFile(name: string, jpeg: string): Promise<void>;
   openDocumentWith(name: string, data: string): Promise<void>;
-  photoMenu(x: number, y: number, reply: boolean, showInChat: boolean): Promise<'reply' | 'showInChat' | 'copy' | 'save' | null>;
+  photoMenu(x: number, y: number, reply: boolean, showInChat: boolean, canCopy?: boolean): Promise<'reply' | 'showInChat' | 'copy' | 'save' | null>;
   sharedMediaMenu(x: number, y: number): Promise<boolean>;
   pinMenu(pinned: boolean, x: number, y: number): Promise<boolean>;
   timesMenu(visible: boolean, x: number, y: number): Promise<boolean>;

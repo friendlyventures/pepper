@@ -13,7 +13,7 @@ import { receiptFor } from '../../../mobile/receipt';
 import { categories, searchReactions } from '../../shared/reactionCatalog';
 import { copyClip, copyPhoto } from './shell';
 import { deferredVideo } from '../../../mobile/receivedVideo';
-import { videoBlob } from './receivedVideo';
+import { copyVideo, downloadVideo, videoCopyLimit } from './receivedVideo';
 import { inlineVideo, videoRenditions } from './videoRenditions';
 import { useAction } from './useAction';
 
@@ -147,7 +147,8 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
         {reply && <button onClick={() => { dismiss(); reply(); }}><Reply size={16}/> Reply</button>}
         {forward && <button onClick={() => { dismiss(); forward(); }}><Forward size={16}/> Forward</button>}
         {edit && <button onClick={() => { dismiss(); edit(); }}><Pencil size={16}/> Edit {message.image || message.attachment ? 'caption' : 'message'}</button>}
-        {!reactionTarget && message.image && loadImage && <button disabled={copy === 'loading'} onClick={async () => {
+        {!reactionTarget && message.image && loadImage && (message.image.size ?? 0) <= videoCopyLimit &&
+          <button disabled={copy === 'loading'} onClick={async () => {
           // Keep this action tied to the open menu. Dismissal, leaving the
           // conversation or deleting the message cancels a pending download.
           const active = () => !!dialog.current?.open;
@@ -155,12 +156,14 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
           setCopy('loading');
           try {
             if (message.image && (deferredVideo(message) || message.image.hdrSize !== undefined)) {
-              const blob = deferredVideo(message) ? await videoBlob(message, chat.loadVideo, active) :
-                inlineVideo(await loadImage(message, active));
-              const { sdr } = await videoRenditions(blob, message.image);
-              if (!active()) return;
-              const data = await sdr.arrayBuffer();
-              if (active()) await copyClip(data, 'video');
+              const download = deferredVideo(message) ? await downloadVideo(message, chat.loadVideo, active) : undefined;
+              try {
+                const blob = download?.file ?? inlineVideo(await loadImage(message, active));
+                const { sdr } = await videoRenditions(blob, message.image);
+                await copyVideo(sdr, active);
+              } finally {
+                await download?.release();
+              }
             } else {
               const uri = await loadImage(message, active);
               if (!active()) return;

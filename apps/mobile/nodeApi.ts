@@ -6,8 +6,8 @@ import type { ContactInvitation, NodePath } from './model';
 import type { PendingContact } from './groupContact';
 import type { NodeLink } from './nodeLink';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
-import { mediaExportLimits } from './mediaQuality';
-import { pairedRequest } from './mediaSupport';
+import { maxPairedVideoBytes, mediaExportLimits } from './mediaQuality';
+import { isLargeVideo, pairedRequest } from './mediaSupport';
 import { maxVideoBytes, outgoingMediaInfo } from './model';
 import type { Inbox, ReactionAlert } from './pushInbox';
 import { isGroupId } from './groups';
@@ -104,6 +104,7 @@ export type Page = {
   canSendExtendedMedia?: boolean;
   canSendMotionPhotos?: boolean;
   canSendHdrVideo?: boolean;
+  canSendLargeVideo?: boolean;
   canSaveMessages?: boolean;
   canForward?: boolean;
   canEdit?: boolean;
@@ -178,7 +179,7 @@ function normalizeVisual(image?: MediaInfo & { pairedSize?: number }) {
   const { pairedSize } = image;
   delete image.pairedSize;
   if (Number.isSafeInteger(pairedSize) && image.size && image.size > 0 && pairedSize > image.size &&
-      pairedSize <= mediaExportLimits[image.kind === 'video' ? 'video' : 'photo'].maxBytes &&
+      pairedSize <= (image.kind === 'video' ? maxPairedVideoBytes : mediaExportLimits.photo.maxBytes) &&
       pairedRequest({ ...image, size: pairedSize }).paired) {
     image.size = pairedSize;
   } else {
@@ -623,6 +624,14 @@ export async function submit(device: Device, draft: Message & { image?: ChatImag
   // are private, even when the composer supplied them on the same object.
   const metadata = visual && outgoingMediaInfo(visual, true);
   if (draft.accessRevision && (metadata?.motionSize !== undefined || metadata?.hdrSize !== undefined)) throw new NodeError(422);
+  // Recheck the current roster before moving gigabytes from a restored draft.
+  if (metadata && isLargeVideo(metadata)) {
+    if (draft.accessRevision) throw new NodeError(422);
+    const target = isGroupId(draft.recipient) ? { group: draft.recipient } : { peer: draft.recipient };
+    const probe = await request<{ supported?: boolean; largeVideo?: boolean }>(
+      device.url, '/v1/messages/image', device.token, { largeFile: { action: 'probe', largeVideo: true, ...target } });
+    if (probe.supported !== true || probe.largeVideo !== true) throw new NodeError(422);
+  }
   let image: object | undefined = visual ? { ...metadata, jpeg: visual.jpeg } : attachment;
   const staged = visual ?? attachment;
   if (staged?.localFileId !== undefined) {

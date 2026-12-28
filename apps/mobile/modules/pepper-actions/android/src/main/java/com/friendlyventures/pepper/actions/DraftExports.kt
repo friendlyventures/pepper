@@ -43,7 +43,11 @@ internal class ExportPlan(source: DraftSource, options: Map<String, Any?>) {
   val quality = options["quality"]
   val width = (options["width"] as Number).toInt()
   val height = (options["height"] as Number).toInt()
-  val maxBytes = (options["maxBytes"] as Number).toInt()
+  val maxBytes = (options["maxBytes"] as Number).let {
+    val bytes = it.toLong()
+    require(bytes.toDouble() == it.toDouble() && bytes in 1L..MAX_ORIGINAL)
+    bytes
+  }
   val jpegQuality = ((options["jpegQuality"] as Number).toDouble() * 100 + 0.5).toInt()
   val videoBitrate = (options["videoBitrate"] as Number).toInt()
   val audioBitrate = (options["audioBitrate"] as Number).toInt()
@@ -59,9 +63,9 @@ internal class ExportPlan(source: DraftSource, options: Map<String, Any?>) {
     }
     require(width in 1..source.width && height in 1..source.height)
     if (source.durationMs == null) {
-      require(maxOf(width, height) <= 2560 && jpegQuality in 1..100 && maxBytes in 1..8 * MIB)
+      require(maxOf(width, height) <= 2560 && jpegQuality in 1..100 && maxBytes <= 8L * MIB)
     } else {
-      require(maxOf(width, height) <= 1920 && minOf(width, height) <= 1080 && maxBytes in 1..64 * MIB)
+      require(maxOf(width, height) <= 1920 && minOf(width, height) <= 1080)
       require(videoBitrate in 1..6_000_000 && audioBitrate in 1..128_000)
     }
   }
@@ -98,7 +102,8 @@ internal object DraftExports {
   }
 
   // A cloud provider can return a one-shot pipe with no trustworthy length.
-  private suspend fun copy(input: InputStream, file: File) {
+  internal suspend fun copySnapshot(input: InputStream, file: File, limit: Long = MAX_ORIGINAL) {
+    require(limit in 1L..MAX_ORIGINAL)
     val buffer = ByteArray(128 * 1024)
     file.outputStream().buffered().use { output ->
       var total = 0L
@@ -112,7 +117,7 @@ internal object DraftExports {
           checkSpaceAt = total + 8L * MIB
         }
         total += length
-        require(length > 0 && total <= (1L shl 32))
+        require(length > 0 && total <= limit)
         output.write(buffer, 0, length)
       }
       require(total > 0)
@@ -122,7 +127,7 @@ internal object DraftExports {
   suspend fun sharedMovie(context: Context, input: InputStream, loop: Boolean): Map<String, Any>? {
     val file = File.createTempFile("shared-", ".mp4", directory(context))
     try {
-      copy(input, file)
+      copySnapshot(input, file)
       return MovieAttachment.prepare(context, file, loop)
     } finally { file.delete() }
   }
@@ -132,7 +137,7 @@ internal object DraftExports {
     val file = File(directory(context), id)
     check(file.createNewFile())
     try {
-      copy(input, file)
+      copySnapshot(input, file)
       val (source, preview) = PhotoJPEG.preview(file, library, allowClips) ?: run {
         require(allowClips)
         MovieAttachment.preview(file, library)
@@ -160,7 +165,7 @@ internal object DraftExports {
                 mapOf("kind" to "file", "name" to checkNotNull(source.filename))
               } else {
                 val plan = ExportPlan(source, options)
-                check(output.usableSpace > plan.maxBytes.toLong() + 32L * MIB)
+                if (source.durationMs == null) check(output.usableSpace > plan.maxBytes + 32L * MIB)
                 when {
                   plan.includeMotion -> MotionPhoto.export(app, source, plan, output)
                   source.durationMs == null -> PhotoJPEG.export(source, plan, output)
@@ -178,7 +183,7 @@ internal object DraftExports {
                 staged = target
                 if (options == null) {
                   check(output.usableSpace > size + 64L * MIB)
-                  output.inputStream().use { copy(it, target) }
+                  output.inputStream().use { copySnapshot(it, target, size) }
                 } else check(output.renameTo(target))
                 fields + mapOf("jpeg" to "", "localFileId" to target.name, "size" to size)
               }

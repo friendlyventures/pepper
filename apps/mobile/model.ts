@@ -159,7 +159,8 @@ export function mediaInfo({ width, height, kind, jpeg, size, motionSize, hdrSize
   const bytes = staged ? size : typeof jpeg === 'string'
     ? jpeg.length / 4 * 3 - (jpeg.endsWith('==') ? 2 : jpeg.endsWith('=') ? 1 : 0) : 0;
   const allowed = extended && kind !== 'gif';
-  const maxBytes = allowed ? (moving ? 64 : 8) * 1024 * 1024 : moving ? maxVideoBytes : 384 * 1024;
+  const videoLimit = staged && hdrSize === undefined ? 4 * 1024 ** 3 : 64 * 1024 ** 2;
+  const maxBytes = allowed ? (moving ? videoLimit : 8 * 1024 ** 2) : moving ? maxVideoBytes : 384 * 1024;
   if ((kind !== undefined && !moving) ||
       ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= (moving ? 1920 : allowed ? 2560 : 1600)) ||
       !bytes || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxBytes || (size !== undefined && size !== bytes) ||
@@ -360,6 +361,7 @@ export type ChatsProps = {
   canSendExtendedMedia?: boolean;
   canSendMotionPhotos?: boolean;
   canSendHdrVideo?: boolean;
+  canSendLargeVideo?: boolean;
   readCachedPhoto?: (message: Message, isActive?: () => boolean) => Promise<string | undefined>;
   loadImage?: (message: Message, isActive?: () => boolean, refresh?: boolean) => Promise<string>;
   loadVideo?: (message: Message, sink: import('./largeFiles').DownloadSink) => Promise<void>;

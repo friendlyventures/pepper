@@ -128,7 +128,13 @@ function command(op, endpoint, payload, sequence) {
       const part = frame?.body?.largeFile;
       const image = frame?.body?.image;
       if (part !== undefined) {
-        check(frame.path === '/v1/messages/image' && !image && ['put', 'status', 'get'].includes(part?.action));
+        check(frame.path === '/v1/messages/image' && !image);
+        if (part?.action === 'probe') {
+          // Only the metadata request may check the destination before upload.
+          const group = /^group:[0-9a-f]{64}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+          check(op === 'request' && part.largeVideo === true && Object.keys(part).length === 3 &&
+            Object.keys(frame.body).length === 1 && (matches(part.peer, idPattern) || matches(part.group, group)));
+        } else check(['put', 'status', 'get'].includes(part?.action));
         if (part.action === 'put') {
           const { size, offset, data } = part;
           check(Number.isSafeInteger(size) && size > 4 * chunk && size <= 4096 * chunk);
@@ -139,8 +145,9 @@ function command(op, endpoint, payload, sequence) {
         } else check(bounded(payload, maxMetadata));
       }
       if (op === 'transfer') {
+        const visualLimit = image?.kind === 'video' ? (image.hdrSize === undefined ? 4096 : 64) : 8;
         const stagedVisual = (image?.kind === 'video' || image?.kind === undefined) &&
-          Number.isSafeInteger(image?.size) && image.size > 4 * chunk && image.size <= (image.kind ? 64 : 8) * chunk;
+          Number.isSafeInteger(image?.size) && image.size > 4 * chunk && image.size <= visualLimit * chunk;
         const final = (image?.kind === 'file' || stagedVisual) && typeof image.uploadId === 'string' &&
           image.uploadId === frame.body.submissionId;
         check(part || (upload && (typeof image?.jpeg === 'string' || final)) || frame?.path === '/v1/image' ||

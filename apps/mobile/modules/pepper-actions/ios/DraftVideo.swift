@@ -5,6 +5,9 @@ import VideoToolbox
 // write only the selected picture and audio tracks for both renditions.
 // No camera metadata, auxiliary tracks or external references enter the MP4.
 enum DraftVideo {
+  static let movieLimit = 4 * 1024 * 1024 * 1024
+  static let pairLimit = 64 * 1024 * 1024
+
   static func asset(_ url: URL) -> AVURLAsset {
     AVURLAsset(url: url, options: [
       AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
@@ -110,7 +113,9 @@ enum DraftVideo {
                      audioBitrate: audioBitrate, maxBytes: maxBytes)
     guard includeHDR else { return nil }
     let baseBytes = try byteCount(destination)
-    let remaining = maxBytes - baseBytes - 24
+    // A large AVC movie is independently playable. Only append an HLG
+    // rendition if the complete pair fits the existing paired-media format.
+    let remaining = min(maxBytes, pairLimit) - baseBytes - 24
     guard baseBytes > 0, remaining > 0 else { return nil }
     let companion = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
     defer { try? FileManager.default.removeItem(at: companion) }
@@ -193,9 +198,11 @@ enum DraftVideo {
     guard source.isFileURL, destination.isFileURL,
           (2...1920).contains(width), (2...1920).contains(height), min(width, height) <= 1080,
           width % 2 == 0, height % 2 == 0, (1...6_000_000).contains(videoBitrate),
-          (1...128_000).contains(audioBitrate), (1...64 * 1024 * 1024).contains(maxBytes)
+          (1...128_000).contains(audioBitrate), (1...movieLimit).contains(maxBytes)
     else { throw CocoaError(.fileReadCorruptFile) }
     let input = asset(source)
+    let duration = try await input.load(.duration).seconds
+    guard duration > 0, duration <= 600 else { throw CocoaError(.fileReadTooLarge) }
     guard let video = try await enabledTrack(input, .video) else {
       throw CocoaError(.fileReadCorruptFile)
     }

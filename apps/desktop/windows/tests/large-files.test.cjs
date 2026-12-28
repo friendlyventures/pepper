@@ -126,11 +126,27 @@ test('file traffic only crosses the authenticated media route in bounded chunks'
   const message = { submissionId: id, image: { kind: 'file', uploadId: id, name: 'test.bin', size: limit } };
   assert.equal(post(message).op, 'upload');
   assert.equal(post({ ...message, action: 'send' }, '/v1/groups').op, 'upload');
+  const video = { kind: 'video', width: 1920, height: 1080, size: limit, uploadId: id };
+  assert.equal(post({ submissionId: id, image: video }).op, 'upload');
+  assert.equal(post({ action: 'send', submissionId: id, image: video }, '/v1/groups').op, 'upload');
+  for (const image of [{ ...video, size: limit + 1 }, { ...video, hdrSize: MiB }, { ...video, kind: 'gif' }]) {
+    assert.throws(() => post({ submissionId: id, image }));
+  }
   const probe = { largeFile: { action: 'probe', peer: 'b'.repeat(64) } };
   assert.throws(() => command('request', 'b'.repeat(64), JSON.stringify({
     body: probe, path: '/v1/messages/image', token: 'a'.repeat(43),
   })));
   assert.throws(() => post(probe));
+  const request = largeFile => command('request', 'b'.repeat(64), JSON.stringify({
+    body: { largeFile }, path: '/v1/messages/image', token: 'a'.repeat(43),
+  }));
+  const largeVideo = { action: 'probe', largeVideo: true, peer: 'c'.repeat(64) };
+  const group = 'group:' + 'b'.repeat(64) + ':' + id;
+  assert.equal(request(largeVideo).op, 'request');
+  assert.equal(request({ action: 'probe', largeVideo: true, group }).op, 'request');
+  assert.throws(() => post({ largeFile: largeVideo }));
+  assert.throws(() => request({ ...largeVideo, group }));
+  assert.throws(() => request({ ...largeVideo, data: 'AAAA' }));
   const jpeg = Buffer.alloc(MiB).toString('base64');
   assert.equal(post({ image: { jpeg, width: 2500, height: 1700, size: MiB } }).op, 'upload');
   assert.throws(() => post({ image: { jpeg, width: 2500, height: 1700, size: MiB + 1 } }));

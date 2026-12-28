@@ -82,7 +82,7 @@ internal object PhotoJPEG {
       // Motion uses a single SDR primary. A gain map would need another
       // directory entry and updated MPF offsets after inserting the APP1.
       if (plan.quality == "high" && !source.alpha && !plan.includeMotion) {
-        GainMapPhoto.encode(bitmap, width, height, plan.jpegQuality, plan.maxBytes, matrix)?.let {
+        GainMapPhoto.encode(bitmap, width, height, plan.jpegQuality, plan.maxBytes.toInt(), matrix)?.let {
           output.writeBytes(it)
           return fields
         }
@@ -102,7 +102,7 @@ internal object PhotoJPEG {
           check(image.compress(format, if (png) 100 else plan.jpegQuality, it))
         }
         // Never substitute a smaller rendition for a confirmed quality choice.
-        require(output.length() in 1..plan.maxBytes.toLong())
+        require(output.length() in 1L..plan.maxBytes)
         return fields
       } finally { image.recycle() }
     } finally { bitmap.recycle() }

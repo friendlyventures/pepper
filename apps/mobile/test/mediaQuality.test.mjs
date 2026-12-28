@@ -100,9 +100,14 @@ test('the exporter limits agree with what the mailbox accepts, without silently 
     const { width, height } = planMediaExport(source, 'high');
     const exported = { width, height, kind: source.kind, jpeg: '', size: maxBytes,
       localFileId: 'f575650f-9da1-4e57-9665-3e4d40a75e9a' };
-    const ready = { canSendExtendedMedia: true };
+    const ready = { canSendExtendedMedia: true, canSendLargeVideo: true };
     const measured = { kind, width, height, bytes: maxBytes };
     assert.equal(mediaRouteFor(measured, ready), 'chunked');
+    if (kind === 'video') {
+      const legacy = { canSendExtendedMedia: true };
+      assert.equal(mediaRouteFor(measured, legacy), 'unavailable');
+      assert.equal(mediaRouteFor({ ...measured, bytes: 64 * 1024 ** 2 }, legacy), 'chunked');
+    }
     assert.equal(mediaRouteFor(measured, { ...ready, bot: true }), 'unavailable');
     assert.equal(mediaRouteFor(measured), 'unavailable');
     assert.equal(mediaRouteFor({ ...measured, bytes: maxBytes + 1 }, ready), 'unavailable');

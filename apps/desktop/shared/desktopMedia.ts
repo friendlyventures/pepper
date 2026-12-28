@@ -1,7 +1,7 @@
 import { discardFile } from '../../mobile/largeFiles';
 import {
   applyMediaQuality, mediaBatchSize, mediaQualityChoices,
-  mediaQualityDetail, mediaQualityFor, mediaQualityLabel, mediaQualityScope, mediaResolutionLabel, supportsMediaQuality,
+  mediaQualityDetail, mediaQualityFor, mediaQualityLabel, mediaQualityScope, mediaResolutionLabel, supportsMediaQuality, videoExportLimit,
   type MediaQuality, type MediaQualityDefaults, type MediaQualityItem, type MediaQualitySource,
 } from '../../mobile/mediaQuality';
 import type { ChatAttachment, ChatImage, ChatsProps } from '../../mobile/model';
@@ -13,7 +13,7 @@ export const desktopQualityLayout = {
 };
 
 export type DesktopMediaSource = MediaQualitySource & {
-  prepare(quality: MediaQuality, signal: AbortSignal, extended: boolean, includeHDR?: boolean): Promise<ChatImage>;
+  prepare(quality: MediaQuality, signal: AbortSignal, extended: boolean, includeHDR: boolean, videoLimit: number): Promise<ChatImage>;
   release?(): void;
   original?(signal: AbortSignal): Promise<ChatAttachment>;
   discardOriginal?(file: ChatAttachment): void;
@@ -109,7 +109,7 @@ function discardOutput(file: { localFileId?: string }) {
 // handles only once it commits the entire batch. Everything before that
 // point must be reversible, even while the home node is unreachable.
 export async function prepareDesktopMedia(draft: Draft,
-  capabilities: Pick<ChatsProps, 'canSendExtendedMedia' | 'canSendHdrVideo'>,
+  capabilities: Pick<ChatsProps, 'canSendExtendedMedia' | 'canSendHdrVideo' | 'canSendLargeVideo'>,
   signal: AbortSignal, current: () => boolean): Promise<Draft | undefined> {
   const images: ChatImage[] = [];
   const staged: ChatImage[] = [];
@@ -129,7 +129,7 @@ export async function prepareDesktopMedia(draft: Draft,
       if (!supportsMediaQuality(source, quality)) throw new Error('Choose another quality for this item.');
       const includeHDR = extended && capabilities.canSendHdrVideo === true &&
         source.kind === 'video' && source.hdr === true && quality === 'high';
-      const image = await source.prepare(quality, signal, extended, includeHDR);
+      const image = await source.prepare(quality, signal, extended, includeHDR, videoExportLimit(capabilities));
       staged.push(image);
       if (image.motionSize !== undefined || (image.hdrSize !== undefined && (!includeHDR || image.kind !== 'video'))) {
         throw new Error('Couldn’t prepare this attachment. Choose it again.');

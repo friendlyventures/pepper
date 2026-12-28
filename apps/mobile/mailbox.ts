@@ -17,7 +17,7 @@ import { createUnreadStore } from './unreadStore';
 import { createSearchIndex } from './searchIndex';
 import { defaultQuickReactions, mayConvertPhoto, mediaInfo, mediaUri, outgoingMediaInfo, photoFormat } from './model';
 import { isMediaQuality, type MediaQuality, type MediaQualityDefaults } from './mediaQuality';
-import type { MediaFeatures } from './mediaSupport';
+import { isLargeVideo, type MediaFeatures } from './mediaSupport';
 import { stillPhotoBase64 } from './motionPhoto';
 import type { Deletion, DraftPage, DraftRequest, ForwardingChange, GroupPage, MediaQualityChange, NewsChange, Page, PinChange, PinLayoutChange, PinSnapshot } from './nodeApi';
 import type { NotificationReply } from './notificationReply';
@@ -208,6 +208,9 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canSendHdrVideo'")) {
   db.execSync('ALTER TABLE device ADD COLUMN canSendHdrVideo INTEGER NOT NULL DEFAULT 0');
 }
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canSendLargeVideo'")) {
+  db.execSync('ALTER TABLE device ADD COLUMN canSendLargeVideo INTEGER NOT NULL DEFAULT 0');
+}
 
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canSendAttachments'")) {
   db.execSync('ALTER TABLE device ADD COLUMN canSendAttachments INTEGER NOT NULL DEFAULT 0');
@@ -324,7 +327,7 @@ type Row = MediaQualityDefaults & {
   key: string; url: string; nodeId: string | null; account: string; contacts: string; cursor: number;
   bios: string | null; pendingBio: string | null;
   canSendAttachments: number; canSendLargeFiles: number; canSaveMessages: number;
-  canSendExtendedMedia: number; canSendMotionPhotos: number; canSendHdrVideo: number;
+  canSendExtendedMedia: number; canSendMotionPhotos: number; canSendHdrVideo: number; canSendLargeVideo: number;
   quickReactions: string | null; pinSeq: number; canReorderPins: number;
   pinsAsRows: number; pinLayoutSeq: number; pinLayoutPending: number;
   newsSubscribed: number | null; newsSeq: number; newsPending: number; newsReadThrough: number;
@@ -1091,6 +1094,7 @@ export function snapshot() {
     canSendExtendedMedia: !!row.canSendExtendedMedia,
     canSendMotionPhotos: !!row.canSendMotionPhotos,
     canSendHdrVideo: !!row.canSendHdrVideo,
+    canSendLargeVideo: !!row.canSendLargeVideo,
   };
 }
 
@@ -1148,7 +1152,8 @@ export function directContact(peer: string): Person | undefined {
 // composer saw. Bot contacts never receive the video or its audio.
 export function mediaAllowed(peer: string, features: MediaFeatures) {
   const row = current();
-  if (!row?.canSendExtendedMedia || (features.motion && !row.canSendMotionPhotos) || (features.hdr && !row.canSendHdrVideo)) return false;
+  if (!row?.canSendExtendedMedia || (features.motion && !row.canSendMotionPhotos) ||
+      (features.hdr && !row.canSendHdrVideo) || (features.largeVideo && !row.canSendLargeVideo)) return false;
   if (isGroupId(peer)) return !!joined(peer);
   if (peer === JSON.parse(row.account).id) return !!row.canSaveMessages;
   const person = directContact(peer);
@@ -1229,6 +1234,7 @@ export function enqueue(device: Device, peer: string, text: string, replyTo?: Me
         throw new Error('Choose a still photo or enable motion before sending.');
       }
       message.image = outgoingMediaInfo(media, !!row.canSendExtendedMedia && !accessRevision);
+      if (isLargeVideo(message.image) && !row.canSendLargeVideo) throw new Error('Update your node to send large videos.');
       localFileId = media.localFileId;
       if (localFileId !== undefined && (!validFileId(localFileId) || !largeFilesAvailable() || !row.canSendLargeFiles)) {
         throw new Error('Couldn’t stage this attachment. Try a lower quality or send as a file.');
@@ -1962,6 +1968,7 @@ export function applyPage(device: Device, page: Page) {
   const canSendVideos = Number(page.canSendVideos === true);
   const canSendExtendedMedia = Number(page.canSendExtendedMedia === true);
   const canSendMotionPhotos = Number(canSendImages && canSendExtendedMedia && page.canSendMotionPhotos === true);
+  const canSendLargeVideo = Number(canSendVideos && canSendExtendedMedia && page.canSendLargeVideo === true);
   const canSendHdrVideo = Number(canSendVideos && canSendExtendedMedia && page.canSendHdrVideo === true);
   const canSendAttachments = Number(page.canSendAttachments === true);
   const canSendLargeFiles = Number(page.canSendLargeFiles === true);
@@ -1977,6 +1984,7 @@ export function applyPage(device: Device, page: Page) {
       quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview && canSavedLinkPreview === row.canSavedLinkPreview &&
       canSendImages === row.canSendImages && canSendPngPhotos === row.canSendPngPhotos && canSendVideos === row.canSendVideos &&
       canSendExtendedMedia === row.canSendExtendedMedia && canSendMotionPhotos === row.canSendMotionPhotos && canSendHdrVideo === row.canSendHdrVideo &&
+      canSendLargeVideo === row.canSendLargeVideo &&
       canSendAttachments === row.canSendAttachments && canSendLargeFiles === row.canSendLargeFiles && canSaveMessages === row.canSaveMessages) return false;
 
   db.withTransactionSync(() => {
@@ -2023,8 +2031,8 @@ export function applyPage(device: Device, page: Page) {
       db.runSync('DELETE FROM photos WHERE id=?', peer.id);
       db.runSync("DELETE FROM queue WHERE json_extract(message, '$.recipient')=?", peer.id);
     }
-    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSavedLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMentions=?',
-      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSavedLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMentions);
+    db.runSync('UPDATE device SET contacts=?, cursor=?, canReact=?, canReactToBots=?, canReply=?, canLinkPreview=?, canSavedLinkPreview=?, canSendImages=?, canSendPngPhotos=?, canSendVideos=?, canSendExtendedMedia=?, canSendMotionPhotos=?, canSendHdrVideo=?, canSendLargeVideo=?, canSendAttachments=?, canSendLargeFiles=?, canSaveMessages=?, quickReactions=?, supportsCaptionReactions=?, supportsMentions=?',
+      contacts, page.cursor, canReact, canReactToBots, canReply, canLinkPreview, canSavedLinkPreview, canSendImages, canSendPngPhotos, canSendVideos, canSendExtendedMedia, canSendMotionPhotos, canSendHdrVideo, canSendLargeVideo, canSendAttachments, canSendLargeFiles, canSaveMessages, quickReactions, supportsCaptionReactions, supportsMentions);
   });
   releaseFiles();
   return true;
