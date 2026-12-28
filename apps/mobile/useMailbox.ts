@@ -512,11 +512,18 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       return endSession('forget');
     }
 
-    function resume() {
+    function networkChanged() {
       if (!open() || !active) return;
       // Even coalesced network changes invalidate a sample already in flight.
       pathEpoch++;
       setTransport(undefined);
+      resume();
+    }
+
+    function resume() {
+      if (!open() || !active) return;
+      // A notification, retry tap or window focus asks for fresh data. None
+      // invalidates a measured path. Background and disconnect clear it separately.
       // Focus, path change and a tap can arrive together. A single wake
       // is enough, even if the previous route still has a request in flight.
       const now = Date.now();
@@ -1333,7 +1340,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       }, () => mail.stopRetryingUpload(message));
     };
     reconnectRef.current = resume;
-    const unsubscribe = subscribeReconnect(resume);
+    const unsubscribe = subscribeReconnect(networkChanged);
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') setSignIn(undefined);
       if (!waitForChanges) presence.focus(state === 'active');

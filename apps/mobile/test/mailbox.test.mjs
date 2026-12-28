@@ -727,6 +727,27 @@ test('Settings gets the selected mailbox route immediately but only a sustained 
   assert.deepEqual(transitions, [[undefined, false]]);
 });
 
+test('a notification wake preserves the selected route until sync confirms a change', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const paths = [];
+  observeSync = (value, previous) => {
+    if (value !== previous && (value?.device === device || previous?.device === device)) paths.push(value?.path);
+  };
+  const reply = nativeNodePath => ({ status: 200, nativeNodePath, body: { ...page, messages: [] } });
+  const pending = Promise.withResolvers();
+  const replies = [reply('relay'), pending.promise];
+  respond = () => replies.shift();
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  chat.reconnect();
+  await setImmediate();
+  assert.deepEqual(paths, ['relay']);
+  pending.resolve(reply('direct'));
+  await setImmediate();
+  assert.deepEqual(paths, ['relay', 'direct']);
+});
+
 test('a late route cannot survive backgrounding or a network change during a coalesced wake', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   mail.ackReceipts(mail.nextReceipts());
