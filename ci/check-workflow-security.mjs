@@ -23,13 +23,12 @@ export function checkWorkflow(file, source) {
       const condition = /^        if: >-\n((?:          .+\n)+)/m.exec(step)?.[1] ?? '';
       const required = [
         "github.repository == 'friendlyventures/pepper'",
-        "github.repository == 'friendlyventures/pepper-source'",
+        "github.repository_id == '1514285265'",
         "github.ref == 'refs/heads/main'",
         "github.event_name == 'push'",
-        "github.event_name == 'schedule'",
       ];
       if (!required.every(part => condition.includes(part))) {
-        errors.push('security-ci.yml: native cache saves must be limited to trusted main push or schedule');
+        errors.push('security-ci.yml: native cache saves must be limited to trusted pushes to main');
       }
     }
   }

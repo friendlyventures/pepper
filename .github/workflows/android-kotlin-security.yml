@@ -2,13 +2,7 @@ name: Android Kotlin security patterns
 
 # Fast API guardrails on an ephemeral hosted runner; no Android build or secrets.
 on:
-  pull_request:
-    paths:
-      - 'apps/mobile/**/*.kt'
-      - '.semgrep/kotlin-security.yml'
-      - '.semgrep/kotlin-security.kt'
-      - 'scripts/security/check-kotlin-scan.py'
-      - '.github/workflows/android-kotlin-security.yml'
+  # The required guard scans all tracked native sources on every PR.
   push:
     branches: [main]
     paths:
@@ -65,7 +59,7 @@ jobs:
           test -s "$RUNNER_TEMP/kotlin-scan.json"
           python3 scripts/security/check-kotlin-scan.py "$RUNNER_TEMP/kotlin-scan.json"
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: ${{ always() && !github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ always() && !github.event.repository.private }}
         with:
           sarif_file: ${{ runner.temp }}/kotlin-scan.sarif
           category: kotlin-android-patterns

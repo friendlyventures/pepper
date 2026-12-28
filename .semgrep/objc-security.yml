@@ -1,0 +1,22 @@
+# Text checks for Apple bridges. Xcode runs the full analyzer during weekly or manual audits.
+rules:
+  - id: pepper.objc.trust-override
+    languages: [generic]
+    severity: ERROR
+    message: Keep certificate validation enabled and review any trust overrides.
+    pattern-regex: '\b(?:credentialForTrust\s*:|initWithTrust\s*:|SecTrustSetExceptions\s*\(|setAllowsAnyHTTPSCertificate\s*:)'
+  - id: pepper.objc.keychain-access
+    languages: [generic]
+    severity: ERROR
+    message: Use Keychain access controls that require device unlock.
+    pattern-regex: '\bkSecAttrAccessibleAlways(?:ThisDeviceOnly)?\b'
+  - id: pepper.objc.process-launch
+    languages: [generic]
+    severity: ERROR
+    message: Review process execution at the native bridge. Avoid invoking a shell.
+    pattern-regex: '\b(?:system|popen)\s*\('
+  - id: pepper.objc.unsafe-copy
+    languages: [generic]
+    severity: ERROR
+    message: Use a length-checked operation and verify the destination size.
+    pattern-regex: '\b(?:strcpy|strcat|sprintf|gets)\s*\('

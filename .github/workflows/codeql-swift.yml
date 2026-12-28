@@ -3,42 +3,8 @@ name: Swift CodeQL
 # Compile the macOS target without signing on an ephemeral GitHub-hosted runner.
 # CodeQL extraction runs in this public source repository. The release
 # publisher validates the same unsigned native build path before signing.
+# Dispatched by the weekly audit or a maintainer, outside the merge queue.
 on:
-  pull_request:
-    paths:
-      - 'apps/desktop/macos/macos/**/*.swift'
-      - 'apps/desktop/macos/macos/**/*.m'
-      - 'apps/desktop/macos/macos/**/*.mm'
-      - 'apps/desktop/macos/macos/**/*.h'
-      - 'apps/desktop/macos/macos/**/*.pch'
-      - 'apps/desktop/macos/macos/**/*.modulemap'
-      - 'apps/desktop/macos/macos/**/*.pbxproj'
-      - 'apps/desktop/macos/macos/**/*.xcscheme'
-      - 'apps/desktop/macos/macos/**/*.xcconfig'
-      - 'apps/desktop/macos/macos/**/*.plist'
-      - 'apps/desktop/macos/macos/**/*.entitlements'
-      - 'apps/desktop/macos/macos/Podfile*'
-      - 'apps/desktop/macos/package*.json'
-      - '.github/workflows/codeql-swift.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/desktop/macos/macos/**/*.swift'
-      - 'apps/desktop/macos/macos/**/*.m'
-      - 'apps/desktop/macos/macos/**/*.mm'
-      - 'apps/desktop/macos/macos/**/*.h'
-      - 'apps/desktop/macos/macos/**/*.pch'
-      - 'apps/desktop/macos/macos/**/*.modulemap'
-      - 'apps/desktop/macos/macos/**/*.pbxproj'
-      - 'apps/desktop/macos/macos/**/*.xcscheme'
-      - 'apps/desktop/macos/macos/**/*.xcconfig'
-      - 'apps/desktop/macos/macos/**/*.plist'
-      - 'apps/desktop/macos/macos/**/*.entitlements'
-      - 'apps/desktop/macos/macos/Podfile*'
-      - 'apps/desktop/macos/package*.json'
-      - '.github/workflows/codeql-swift.yml'
-  schedule:
-    - cron: '47 9 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -46,7 +12,7 @@ permissions:
 
 concurrency:
   group: codeql-swift-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:

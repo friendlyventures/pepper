@@ -1,4 +1,28 @@
-# Dependency security maintenance
+# Security maintenance
+
+## Checks before merge
+
+The required `guard` job checks every tracked Swift, Objective-C and Kotlin source file against local rules. It fails if a file is missed or a rule fails. These checks catch selected API patterns. They cannot verify that the app compiles or trace how data moves through it.
+
+The `rust-inputs` check validates Cargo manifests and Node Docker inputs. Rust CodeQL runs separately as part of the CodeQL matrix. Node authentication and federation tests, Windows Hello self-tests, JavaScript lint and type checks, and Cargo advisory checks run in Security CI. Only a verified PR diff can omit unrelated native tests.
+
+## Weekly audit and manual checks
+
+The weekly reviewer starts these public workflows on `main` and tracks each run to completion. To run one sooner, open **Actions**, select the workflow and choose **Run workflow**. Use this for sensitive native changes or to verify a fix.
+
+| Workflow | Additional checks on dispatch |
+| --- | --- |
+| Security CI | Full Rust CodeQL and Cargo audit |
+| Swift CodeQL | macOS build and Swift analysis |
+| Objective-C static analysis | Xcode Clang analyzer |
+| Windows C++ CodeQL | Analysis of the native helpers |
+| iOS native build | Unsigned device build |
+| Android native build | Unsigned APK and Play bundle |
+| Verify Node Docker context | Linux AMD64 image build |
+
+Record the commit and run links. Review **Security → Code scanning** even when a workflow succeeds. Track each unresolved finding privately with an owner and a next step. Link a focused fix and verify it with the affected workflow. Keep sensitive details out of public issues. Treat missed, failed or cancelled scans as incomplete coverage and arrange a retry. A problem detectable only by a weekly check can go unnoticed for up to a week, or longer if the audit is missed.
+
+## Dependencies
 
 GitHub Dependabot alerts and the security CI advisory jobs monitor known vulnerabilities. Security updates are not limited by the routine version policy in `.github/dependabot.yml`. Review a new alert promptly, apply the smallest safe fix, and verify the affected build and behavior before release. The weekly Cargo advisory job checks all four Rust lockfiles even when no pull request is open.
 

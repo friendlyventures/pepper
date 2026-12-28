@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   guard:
-    if: github.repository == 'friendlyventures/pepper-source' || github.repository == 'friendlyventures/pepper'
+    if: github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -24,11 +24,21 @@ jobs:
           node-version: 26
       - run: node --test ci/check-public-source.test.mjs ci/public-source-repository.test.mjs
       - run: node ci/check-public-source.mjs
+      - name: Install pinned Semgrep CE
+        run: |
+          python3 -m venv "$RUNNER_TEMP/native-semgrep"
+          "$RUNNER_TEMP/native-semgrep/bin/python" -m pip install --disable-pip-version-check --no-input semgrep==1.190.0
+      - name: Check Swift, Objective-C and Kotlin source
+        env:
+          SEMGREP_SEND_METRICS: 'off'
+          SEMGREP_ENABLE_VERSION_CHECK: 'false'
+        run: |
+          source "$RUNNER_TEMP/native-semgrep/bin/activate"
+          python scripts/security/check-native-source.py
 
-  # Keep this required context live through the repository rename. Replace it
-  # in the ruleset only after the new canonical check has run successfully.
+  # This separate integrity check is still required by the main branch ruleset.
   manifest-integrity:
-    if: github.repository == 'friendlyventures/pepper-source' || github.repository == 'friendlyventures/pepper'
+    if: github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
