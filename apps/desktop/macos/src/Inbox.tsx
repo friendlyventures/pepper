@@ -295,7 +295,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     setPreview(id);
   }, []);
   const [scope, setScope] = useState<string>();
-  const [jump, setJump] = useState<{ peer: string; message: Message }>();
+  const [jump, setJump] = useState<{ peer: string; message: Message; media?: boolean }>();
   const [stale, setStale] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -533,6 +533,11 @@ export function Inbox({ focused, invitation, dismiss }: {
     }
     setSelected(id);
     if (selected === id) conversation.current?.focus();
+  }
+  function showInChat(peer: string, message: Message) {
+    open(null);
+    setSelected(peer);
+    setJump({ peer, message, media: true });
   }
   function choose(row: SearchResult) {
     if (refreshing) return;
@@ -983,14 +988,14 @@ export function Inbox({ focused, invitation, dismiss }: {
       const target = groupMemberProfile(current, panel.member, chat);
       if (!target) return <Note>This member is no longer available.</Note>;
       if (target.kind === 'self') return <Profile ref={visible ? profile : null} />;
-      if (panel.kind && target.kind === 'contact') return <SharedMediaPage mode={mode} peer={target.person} kind={panel.kind}
+      if (panel.kind && target.kind === 'contact') return <SharedMediaPage mode={mode} peer={target.person} kind={panel.kind} showInChat={showInChat}
         active={visible} reduceMotion={reduceMotion} back={closePanel} />;
       return <ChatProfile mode={mode} key={target.person.id} peer={target.person} member={target.kind} groupId={current?.id} back={closePanel}
         message={select} open={kind => open({ ...panel, kind })} reduceMotion={reduceMotion} />;
     }
     if (panel === 'details' || isCategory(panel)) {
       if (!current) return <Note>This chat is no longer available.</Note>;
-      if (panel !== 'details') return <SharedMediaPage mode={mode} peer={current} kind={panel}
+      if (panel !== 'details') return <SharedMediaPage mode={mode} peer={current} kind={panel} showInChat={showInChat}
         active={visible} reduceMotion={reduceMotion} back={closePanel} />;
       return <ChatProfile mode={mode} sidebar={sidebarAction} key={current.id} peer={current} back={closePanel} open={open} reduceMotion={reduceMotion}
         search={() => find(current.id)}>
@@ -1032,7 +1037,12 @@ export function Inbox({ focused, invitation, dismiss }: {
           openQuality={setQuality}
           find={() => find(current.id)} searchActive={searching || (layout === 'split' && hasSearch)}
           jump={visible && jump?.peer === current.id ? jump : undefined}
-          onJump={found => { setJump(undefined); setStale(!found); if (!found) focusSearch(); }}
+          onJump={found => {
+            setJump(undefined);
+            if (jump?.media) return;
+            setStale(!found);
+            if (!found) focusSearch();
+          }}
           details={() => open('details')}
           drafts={drafts.current} initialPosition={positions.current.get(current.id)}
           narrow={mode !== 'wide'} initialWidth={layout === 'rail' ? width - railWidth : width}

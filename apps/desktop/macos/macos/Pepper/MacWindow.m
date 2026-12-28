@@ -678,12 +678,24 @@ RCT_EXPORT_METHOD(showPhoto:(NSString *)gallery key:(NSString *)key) {
   [(id<MacPhotoPicking>)conversation.delegate showPhoto:gallery key:key];
 }
 
+RCT_EXPORT_METHOD(showQuotedPhoto:(NSString *)gallery key:(NSString *)key) {
+  [(id<MacPhotoPicking>)conversation.delegate showQuotedPhoto:gallery key:key];
+}
+
 RCT_EXPORT_METHOD(dismissPhoto:(NSString *)gallery) {
   [(id<MacPhotoPicking>)conversation.delegate dismissPhoto:gallery];
 }
 
 RCT_EXPORT_METHOD(galleryWindow:(NSString *)viewer keys:(NSArray<NSString *> *)keys) {
   [(id<MacPhotoPicking>)conversation.delegate galleryWindow:viewer keys:keys];
+}
+
+RCT_EXPORT_METHOD(galleryWindowWithReply:(NSString *)viewer keys:(NSArray<NSString *> *)keys canReply:(BOOL)canReply) {
+  [(id<MacPhotoPicking>)conversation.delegate galleryWindowWithReply:viewer keys:keys canReply:canReply];
+}
+
+RCT_EXPORT_METHOD(galleryWindowWithActions:(NSString *)viewer keys:(NSArray<NSString *> *)keys canReply:(BOOL)canReply canShow:(BOOL)canShow) {
+  [(id<MacPhotoPicking>)conversation.delegate galleryWindowWithActions:viewer keys:keys canReply:canReply canShow:canShow];
 }
 
 RCT_EXPORT_METHOD(galleryProgress:(NSString *)viewer key:(NSString *)key label:(NSString *)label fraction:(double)fraction) {

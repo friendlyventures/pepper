@@ -20,11 +20,11 @@ function NodeSheet({ node }: { node: NodeUpdates }) {
       {node.error && <p role="alert">{node.error}</p>}
       {node.available && !node.installing && <button className="win-action primary" disabled={node.disabled} onClick={node.install}>Update</button>}
       {!node.unsupported && <>
-        <label className="win-setting-row">Automatic updates
+        {node.canConfigure && <label className="win-setting-row">Automatic updates
           <input type="checkbox" role="switch" checked={node.automatic} disabled={node.disabled}
             onChange={e => schedule.toggle(e.target.checked)} />
-        </label>
-        {node.automatic && <>
+        </label>}
+        {node.canConfigure && node.automatic && <>
           <p>Daily window · Local time</p>
           <div className="win-buttons" style={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
             <button className="win-action" disabled={node.disabled} onClick={schedule.earlier}>Earlier</button>

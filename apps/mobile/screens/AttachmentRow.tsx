@@ -14,6 +14,7 @@ import { useChat } from '../chatContext';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel } from '../attachments';
 import type { AttachmentInfo, ChatAttachment, ChatsProps, Message } from '../model';
 import { SymbolView } from './symbols';
+import { MediaButton } from './ShowInChat';
 import { actionSize, themedStyles } from './theme';
 
 export function clock(seconds: number) {
@@ -103,7 +104,8 @@ export function clearPlayback() {
   void stopPlayback().catch(() => {});
 }
 
-function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, visible }: {
+function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, visible, onShowInChat }: {
+  onShowInChat?: () => void;
   saveLarge?: () => Promise<void>;
   message?: Message; visible?: boolean;
   info: AttachmentInfo; load?: () => Promise<string>; outgoing?: boolean; progress?: string;
@@ -197,12 +199,12 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
   const action = voice ? playing ? 'Pause' : state === 'paused' ? 'Resume' : 'Play' : preview ? 'Preview' : 'Save';
   const label = { info, outgoing, progress, playing, loading, separateSave: preview, save: !voice && available && !preview };
   return <>
-    <Pressable accessibilityRole="button" {...mediaActions}
+    <MediaButton accessibilityRole="button" {...mediaActions} onShowInChat={onShowInChat}
       accessibilityLabel={action + ' ' + attachmentLabel(info) + ', ' + (progress ?? detail(info))}
       disabled={!available || loading} onPress={() => press(preview)} style={({ pressed }) => pressed && base.pressed}>
       {visible && message && preview
         ? <VisibleFileLabel {...label} message={message} /> : <AttachmentLabel {...label} />}
-    </Pressable>
+    </MediaButton>
     {preview && <Pressable accessibilityRole="button" accessibilityLabel={'Save ' + attachmentLabel(info)}
       disabled={loading} onPress={() => press()} style={({ pressed }) =>
         [s.save, info.kind === 'file' && fileKind(info.name) === 'pdf' && s.belowPage, (pressed || loading) && base.pressed]}>
@@ -211,7 +213,8 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
   </>;
 }
 
-export function AttachmentRow({ message, loadAttachment, outgoing, visible }: {
+export function AttachmentRow({ message, loadAttachment, outgoing, visible, onShowInChat }: {
+  onShowInChat?: () => void;
   message: Message; loadAttachment: ChatsProps['loadAttachment']; outgoing?: boolean; visible: boolean;
 }) {
   const { label, cancel } = useAttachmentProgress(message);
@@ -222,7 +225,7 @@ export function AttachmentRow({ message, loadAttachment, outgoing, visible }: {
   return <View style={[styles.actions, message.attachment.kind === 'file' && styles.document]}>
     <View style={styles.main}>
       <AttachmentButton key={message.attachment.kind === 'file' ? message.id : undefined}
-        message={message} visible={visible} info={message.attachment}
+        message={message} visible={visible} info={message.attachment} onShowInChat={onShowInChat}
         progress={label ?? (large && !saveLargeFile ? 'Update required' : undefined)}
         outgoing={outgoing} saveLarge={large && available && saveLargeFile ? () => saveLargeFile(message) : undefined}
         load={!large && loadAttachment ? () => loadAttachment(message) : undefined} />

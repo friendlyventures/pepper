@@ -20,12 +20,14 @@ export function useDesktopSettings(visible: boolean) {
   const debug = useDebugMode();
   const [confirm, setConfirm] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(false);
+  const [adminExpanded, setAdminExpanded] = useState(false);
   const { endPreview } = useAppearance();
   // A covered Settings pane stays mounted to preserve its scroll position.
   useEffect(() => visible ? endPreview : undefined, [visible, endPreview]);
   const demo = chat.connection === 'demo';
   return {
     ...chat, channel, debug, demo, confirm, setConfirm,
+    adminExpanded, toggleAdmin: () => setAdminExpanded(open => !open),
     displayedNodeVersion: demo ? undefined : chat.nodeVersion || chat.nodeUpdates?.current,
     pinLayout: chat.setPinsAsRows && {
       title: 'Show pins as chat rows',

@@ -14,6 +14,8 @@ class PhotoMenuView(context: Context, appContext: AppContext) : ExpoView(context
   private var popup: PopupMenu? = null
   private val pressPoint = View(context)
   var saved = false
+  var showInChat = false
+  var photoActions = true
   var menuButton = false
     set(value) {
       field = value
@@ -47,13 +49,21 @@ class PhotoMenuView(context: Context, appContext: AppContext) : ExpoView(context
   private fun open(anchor: View) {
     if (!isEnabled || popup != null || !isAttachedToWindow) return
     val options = PopupMenu(context, anchor, Gravity.END)
-    options.menu.add("Copy").setIcon(R.drawable.pepper_copy).setOnMenuItemClickListener {
-      emit("copy")
-      true
+    if (showInChat) {
+      options.menu.add("Show in Chat").setIcon(R.drawable.pepper_chat).setOnMenuItemClickListener {
+        emit("showInChat")
+        true
+      }
     }
-    options.menu.add("Save").setIcon(R.drawable.pepper_save).setEnabled(!saved).setOnMenuItemClickListener {
-      emit("save")
-      true
+    if (photoActions) {
+      options.menu.add("Copy").setIcon(R.drawable.pepper_copy).setOnMenuItemClickListener {
+        emit("copy")
+        true
+      }
+      options.menu.add("Save").setIcon(R.drawable.pepper_save).setEnabled(!saved).setOnMenuItemClickListener {
+        emit("save")
+        true
+      }
     }
     options.setForceShowIcon(true)
     options.setOnDismissListener {

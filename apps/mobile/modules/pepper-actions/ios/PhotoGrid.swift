@@ -79,6 +79,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   private var presented: UIViewController?
   private var closing = false
   private var restoringInput = false
+  private var pendingKeyboardHide = false
   // The library identifier is private to this picker. Reselecting an asset
   // allocates a new token so a stale load or removal can't affect it.
   private struct Choice {
@@ -160,16 +161,19 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
     let compact = options.attachments && keyboard.bounds.width < 440
     config.title = compact ? "Photos" : label
     let showGIF = options.attachments && options.gifEnabled
-    if showGIF || (compact && (keyboard.bounds.width < 340 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)) {
+    let tablet = traitCollection.userInterfaceIdiom == .pad
+    let iconRow = showGIF || (tablet && options.attachments)
+    if iconRow || (compact && (keyboard.bounds.width < 340 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)) {
       config.title = nil
       config.imagePadding = 0
     }
     photos.accessibilityLabel = label
     config.baseForegroundColor = options.foreground
-    config.contentInsets = showGIF ? .zero : .init(top: 12, leading: 18, bottom: 12, trailing: 18)
+    config.contentInsets = iconRow ? .zero : .init(top: 12, leading: 18, bottom: 12, trailing: 18)
     photos.configuration = config
     photos.addTarget(self, action: #selector(openLibrary), for: .touchUpInside)
     let actions = UIStackView(arrangedSubviews: [photos])
+    if iconRow { actions.distribution = .fillEqually }
     if options.attachments {
       config.title = nil
       config.imagePadding = 0
@@ -178,7 +182,6 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
                      (microphone, UIImage(systemName: "mic"), "Record voice message"),
                      (location, UIImage(systemName: "mappin.and.ellipse"), "Share location")]
       if showGIF {
-        actions.distribution = .fillEqually
         gif.accessibilityIdentifier = "attach-gif"
         buttons.insert((gif, Self.gifIcon, "Search GIFs"), at: 0)
       }
@@ -187,7 +190,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
         button.configuration = config
         button.accessibilityLabel = title
         button.addTarget(self, action: #selector(chooseAttachment(_:)), for: .touchUpInside)
-        if !showGIF {
+        if !iconRow {
           let width = button.widthAnchor.constraint(equalToConstant: 46)
           width.priority = .defaultHigh
           width.isActive = true
@@ -198,7 +201,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
     }
     actions.alignment = .center
     actions.spacing = 10
-    if !showGIF {
+    if !iconRow {
       photos.setContentHuggingPriority(.required, for: .horizontal)
       photos.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
@@ -207,6 +210,19 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
     stack.spacing = 16
     stack.translatesAutoresizingMaskIntoConstraints = false
     keyboard.addSubview(stack)
+    if tablet {
+      // Keep the photo strip full width. Center the controls below it and
+      // let the equal-width buttons shrink together in narrow windows.
+      stack.alignment = .center
+      strip.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+      actions.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+      if iconRow {
+        let count = CGFloat(actions.arrangedSubviews.count)
+        let preferred = actions.widthAnchor.constraint(equalToConstant: count * 84 + (count - 1) * actions.spacing)
+        preferred.priority = UILayoutPriority(999)
+        preferred.isActive = true
+      }
+    }
     let idealHeight = strip.heightAnchor.constraint(equalToConstant: 144)
     idealHeight.priority = .defaultHigh
     NSLayoutConstraint.activate([
@@ -289,6 +305,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   }
 
   @objc private func keyboardShown() {
+    pendingKeyboardHide = false
     if isFirstResponder {
       restoringInput = false
       updateActions()
@@ -296,6 +313,22 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   }
 
   @objc private func keyboardHidden() {
+    // When rotating an iPad, UIKit hides and re-presents the same custom
+    // keyboard in one layout pass. Let didShow cancel that transient hide
+    // before resigning the picker and discarding its selection.
+    if traitCollection.userInterfaceIdiom == .pad && isFirstResponder {
+      pendingKeyboardHide = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.pendingKeyboardHide else { return }
+        self.pendingKeyboardHide = false
+        self.finishKeyboardHide()
+      }
+    } else {
+      finishKeyboardHide()
+    }
+  }
+
+  private func finishKeyboardHide() {
     // A library or preview temporarily suspends input. Keep the remote
     // picker and its scroll position alive while another surface covers it.
     guard presented == nil, !requestingCamera, !requestingPhotos, !previewing, !restoringInput, !closing,
@@ -322,6 +355,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   }
 
   private func uninstall() {
+    pendingKeyboardHide = false
     camera.setSuspended(true)
     requestingCamera = false
     requestingPhotos = false

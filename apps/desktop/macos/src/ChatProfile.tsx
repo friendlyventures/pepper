@@ -10,7 +10,7 @@ import { ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { railWidth, sidebarWidth, type windowMode } from '../../shared/inboxLayout';
 import { useGroupConnection } from '../../shared/useGroupConnection';
 import { openLink } from '../../../mobile/links/MessageText';
-import { galleryKey } from '../../../mobile/mediaGallery';
+import { canShowInChat, galleryKey, hasChatMessage } from '../../../mobile/mediaGallery';
 import { usePhotoSource } from '../../../mobile/MessagePhoto';
 import { DownloadProgress } from '../../../mobile/TransferProgress';
 import type { Message, Person } from '../../../mobile/model';
@@ -26,7 +26,7 @@ import { Glass } from './Glass';
 import { useAction, usePhotoEditor } from './Panels';
 import { renderPhoto, usePhotoGallery } from './PhotoGallery';
 import { pickProfilePhoto, ProfileAvatar } from './ProfileAvatar';
-import { Avatar, Button, Field, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
+import { Avatar, Button, Field, Glyph, MacPressable, MenuAnchor, Note, s, TitleBarHeight, useColors } from './ui';
 
 const icons: Record<SharedKind, string> = {
   photos: 'photo', videos: 'video', files: 'doc', audio: 'headphones',
@@ -324,7 +324,8 @@ function LinkRow({ message, url, date }: { message: Message; url: string; date: 
   </MacPressable>;
 }
 
-export function SharedMediaPage({ peer, kind, active, back, reduceMotion, mode }: ProfileNav & {
+export function SharedMediaPage({ peer, kind, active, back, reduceMotion, mode, showInChat }: ProfileNav & {
+  showInChat: (peer: string, message: Message) => void;
   peer: Person; kind: SharedKind; active: boolean; back: () => void; reduceMotion: boolean;
 }) {
   const c = useColors();
@@ -341,9 +342,31 @@ export function SharedMediaPage({ peer, kind, active, back, reduceMotion, mode }
   // The grid is paged by category. The lightbox navigates the entire mixed
   // timeline and only materializes its message list when a tile is opened.
   const timeline = useGallery(chat, peer.id);
-  const gallery = usePhotoGallery(peer.id, active && grid, timeline);
+  const [missing, setMissing] = useState(false);
+  function jump(message: Message) {
+    if (!active) return;
+    if (!hasChatMessage(chat, peer.id, message)) return setMissing(true);
+    showInChat(peer.id, message);
+  }
+  const gallery = usePhotoGallery(peer.id, active && grid, timeline, jump);
   const edge = Math.floor((width - 2 * (gridInset + gap)) / 3);
   function render({ item }: { item: SharedItem }) {
+    const { message } = item;
+    if (!canShowInChat(message)) return content(item);
+    const menuId = 'shared-media:' + itemKey(item);
+    const menuOptions = { menuId };
+    return <View testID={menuId} keyDownEvents={[{ key: 'F10', shiftKey: true }]}
+      onKeyDown={async ({ nativeEvent }) => {
+        if (nativeEvent.shiftKey && nativeEvent.key === 'F10' &&
+            await NativeModules.MessageMenu.show(menuOptions) === 'showInChat') jump(message);
+      }}
+      accessibilityActions={[{ name: 'Show in Chat' }]} onAccessibilityAction={() => jump(message)}>
+      <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }} menuOptions={menuOptions}
+        onMessageAction={({ nativeEvent }) => { if (nativeEvent.action === 'showInChat') jump(message); }} />
+      {content(item)}
+    </View>;
+  }
+  function content(item: SharedItem) {
     const { message, url } = item;
     if (grid) {
       return <View style={{ width: edge, height: edge, backgroundColor: c.surface, borderRadius: 6, overflow: 'hidden' }}>
@@ -366,6 +389,7 @@ export function SharedMediaPage({ peer, kind, active, back, reduceMotion, mode }
   }
   return <View style={s.fill}>
     <Header mode={mode} peer={peer} page={page} back={back} />
+    {missing && <Note>Message no longer available.</Note>}
     <View style={[s.fill, styles.page, { paddingHorizontal: gridInset }]} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {loading ? <ActivityIndicator color={c.muted} /> : edge > 0 &&
         <FlatList data={items} renderItem={render} keyExtractor={itemKey}

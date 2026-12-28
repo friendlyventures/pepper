@@ -6,6 +6,7 @@ struct SavedShare {
     let account: String
     let text: String?
     let files: [URL]
+    let asFile: Bool?
     let invalid: Bool
 }
 
@@ -19,12 +20,16 @@ struct ShareInbox {
     struct Session: Codable, Equatable {
         let account: String
         let id: UUID
+        // Older session files omit this flag and retain the inline limit.
+        let largeFiles: Bool?
     }
 
     private struct Manifest: Codable {
         let id: UUID
         let text: String?
         let names: [String]
+        // Missing in older inboxes, where the host inferred this from the extension.
+        let asFile: Bool?
     }
 
     static func open() throws -> Self {
@@ -57,8 +62,15 @@ struct ShareInbox {
         root.appendingPathComponent(session.id.uuidString, isDirectory: true)
     }
 
-    func changeAccount(_ account: String?) throws {
-        if let account, try session()?.account == account { return }
+    func changeAccount(_ account: String?, largeFiles: Bool = false) throws {
+        if let account, let previous = try session(), previous.account == account {
+            if (previous.largeFiles == true) != largeFiles {
+                // A node upgrade must not invalidate queued shares.
+                let current = Session(account: account, id: previous.id, largeFiles: largeFiles)
+                try PropertyListEncoder().encode(current).write(to: sessionFile, options: .atomic)
+            }
+            return
+        }
         let manager = FileManager.default
         // Delete the session marker first so no partially-cleared inbox is readable.
         if manager.fileExists(atPath: sessionFile.path) { try manager.removeItem(at: sessionFile) }
@@ -67,16 +79,22 @@ struct ShareInbox {
             try manager.removeItem(at: item)
         }
         if let account {
-            let current = Session(account: account, id: UUID())
+            let current = Session(account: account, id: UUID(), largeFiles: largeFiles)
             try manager.createDirectory(at: directory(current), withIntermediateDirectories: false)
             try PropertyListEncoder().encode(current).write(to: sessionFile, options: .atomic)
         }
     }
 
-    func enqueue(_ expected: Session, text: String?, files: [URL]) throws {
+    static func validName(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
+    }
+
+    func enqueue(_ expected: Session, text: String?, files: [URL], asFile: Bool? = nil) throws {
         guard expected == (try session()), !(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty,
-              (text?.utf8.count ?? 0) <= 4000, files.count <= 6 else { throw CocoaError(.fileWriteUnknown) }
-        let manifest = Manifest(id: UUID(), text: text, names: files.map(\.lastPathComponent))
+              (text?.utf8.count ?? 0) <= 4000, files.count <= 6, asFile != true || files.count == 1
+        else { throw CocoaError(.fileWriteUnknown) }
+        let manifest = Manifest(id: UUID(), text: text, names: files.map(\.lastPathComponent), asFile: asFile)
         let manager = FileManager.default
         let parent = directory(expected)
         let staging = parent.appendingPathComponent("." + manifest.id.uuidString)
@@ -109,10 +127,10 @@ struct ShareInbox {
                 continue
             }
             do { return try read(folder, id: id, account: current.account) }
-            catch {
-                // Report a damaged item through the usual acknowledgement flow.
-                // Never silently send a partial batch or block later shares.
-                return SavedShare(id: id, account: current.account, text: nil, files: [], invalid: true)
+            catch let error as CocoaError where [.fileReadCorruptFile, .fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+                // Invalid items are acknowledged and removed. Propagate other I/O
+                // errors so a temporarily unreadable share stays in the queue.
+                return SavedShare(id: id, account: current.account, text: nil, files: [], asFile: nil, invalid: true)
             }
         }
         return nil
@@ -122,11 +140,14 @@ struct ShareInbox {
         let info = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard info.isDirectory == true && info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
         let payload = try Data(contentsOf: folder.appendingPathComponent("payload"))
-        let item = try PropertyListDecoder().decode(Manifest.self, from: payload)
+        guard let item = try? PropertyListDecoder().decode(Manifest.self, from: payload) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         guard item.id.uuidString == id, !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !item.names.isEmpty,
-              (item.text?.utf8.count ?? 0) <= 4000, item.names.count <= 6 else { throw CocoaError(.fileReadCorruptFile) }
+              (item.text?.utf8.count ?? 0) <= 4000, item.names.count <= 6, item.asFile != true || item.names.count == 1
+        else { throw CocoaError(.fileReadCorruptFile) }
         let files: [URL] = try item.names.enumerated().map { index, name in
-            guard !name.contains("/"), !["", ".", ".."].contains(name) else { throw CocoaError(.fileReadCorruptFile) }
+            guard Self.validName(name) else { throw CocoaError(.fileReadCorruptFile) }
             let directory = folder.appendingPathComponent(String(index))
             guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
             else { throw CocoaError(.fileReadCorruptFile) }
@@ -135,7 +156,7 @@ struct ShareInbox {
             guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
             return file
         }
-        return SavedShare(id: id, account: account, text: item.text, files: files, invalid: false)
+        return SavedShare(id: id, account: account, text: item.text, files: files, asFile: item.asFile, invalid: false)
     }
 
     func remove(_ id: String) throws {
@@ -145,7 +166,9 @@ struct ShareInbox {
         try FileManager.default.removeItem(at: folder)
     }
 
-    static func setAccount(_ account: String?) throws { try open().changeAccount(account) }
+    static func setAccount(_ account: String?, largeFiles: Bool) throws {
+        try open().changeAccount(account, largeFiles: largeFiles)
+    }
     static func pending() throws -> SavedShare? { try open().next() }
     static func finish(_ id: String) throws { try open().remove(id) }
 }

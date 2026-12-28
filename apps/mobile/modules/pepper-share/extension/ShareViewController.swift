@@ -22,6 +22,9 @@ private struct ShareSheet: View {
   @State private var search = ""
   @State private var text = ""
   @State private var media: [[String: Any]] = []
+  @State private var file: ShareInput.DraftFile?
+  @State private var original: ShareInput.FileSource?
+  @State private var attachOriginal = false
   @State private var error: String?
   @State private var ready = false
   @State private var saving = false
@@ -30,14 +33,31 @@ private struct ShareSheet: View {
     NavigationStack {
       Group {
         if let error {
-          Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+          VStack(spacing: 12) {
+            Text(error).foregroundStyle(.secondary)
+            if original != nil {
+              Text("The original file may include location and other metadata.").font(.subheadline)
+              Button("Attach as File") { attachOriginal = true }
+                .buttonStyle(.borderedProminent).disabled(attachOriginal)
+            }
+          }.multilineTextAlignment(.center).padding()
         } else if let directory {
           List {
             Section {
               if !ready {
                 ProgressView("Preparing…")
               } else {
-                if !media.isEmpty {
+                if let document = file?.document {
+                  Label {
+                    VStack(alignment: .leading) {
+                      Text(document.name).lineLimit(2).truncationMode(.middle)
+                      Text(document.size.formatted(.byteCount(style: .file)))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                  } icon: {
+                    Image(systemName: "doc").font(.title2)
+                  }
+                } else if !media.isEmpty {
                   ScrollView(.horizontal) {
                     HStack {
                       ForEach(media.indices, id: \.self) { index in
@@ -58,7 +78,7 @@ private struct ShareSheet: View {
                     }
                   }.scrollIndicators(.hidden)
                 }
-                TextField("Message", text: $text, axis: .vertical).lineLimit(1...6)
+                TextField(file == nil ? "Message" : "Caption", text: $text, axis: .vertical).lineLimit(1...6)
               }
             } footer: {
               if bodyText.utf8.count > 4000 {
@@ -97,7 +117,7 @@ private struct ShareSheet: View {
                   .accessibilityAddTraits(peer == target.id ? .isSelected : [])
               }
             }
-          }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+          }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively).disabled(saving)
         } else {
           ProgressView()
         }
@@ -105,16 +125,20 @@ private struct ShareSheet: View {
       .navigationTitle("Pepper").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { context.cancelRequest(withError: CocoaError(.userCancelled)) }.disabled(saving)
+          Button("Cancel") {
+            file = nil
+            context.cancelRequest(withError: CocoaError(.userCancelled))
+          }.disabled(saving)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Send", action: send)
-            .disabled(!ready || error != nil || saving || peer == nil || !search.isEmpty ||
-              (media.isEmpty && bodyText.isEmpty) || bodyText.utf8.count > 4000)
+          Button(action: send) {
+            if saving { ProgressView() } else { Text("Send") }
+          }.disabled(!ready || error != nil || saving || peer == nil || !search.isEmpty ||
+            (file == nil && media.isEmpty && bodyText.isEmpty) || bodyText.utf8.count > 4000)
         }
       }
-      .task { await prepare() }
     }
+    .task(id: attachOriginal) { await prepare() }
   }
 
   private var bodyText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -128,75 +152,100 @@ private struct ShareSheet: View {
   private func send() {
     guard let directory, let peer, !saving else { return }
     saving = true
-    do {
-      let inbox = try ShareInbox.open()
-      try inbox.enqueue(session: directory.session, peer: peer, text: bodyText, media: media)
-      Task {
+    Task {
+      do {
+        let inbox = try ShareInbox.open()
+        if let draft = file {
+          let caption = bodyText
+          try await Task.detached(priority: .userInitiated) {
+            try inbox.enqueue(session: directory.session, peer: peer, text: caption, media: [], file: draft.document)
+          }.value
+          file = nil
+        } else {
+          try inbox.enqueue(session: directory.session, peer: peer, text: bodyText, media: media)
+        }
         await inbox.remindIfPending()
         context.completeRequest(returningItems: nil)
+      } catch {
+        file = nil
+        self.error = "Couldn’t queue your message. Open Pepper and try again."
+        saving = false
       }
-    } catch {
-      self.error = "Couldn’t queue your message. Open Pepper and try again."
-      saving = false
     }
   }
 
   @MainActor
   private func prepare() async {
+    guard !ready else { return }
+    if attachOriginal {
+      guard let original else { return }
+      error = nil
+      self.original = nil
+      await prepareFile(original)
+      return
+    }
     guard let book = try? ShareInbox.open().read(), !book.targets.isEmpty else {
-      error = "Open Pepper and start a chat before sharing."
+      error = "Open Pepper to refresh your chats, then try sharing again."
       return
     }
     let intent = context.intent as? INSendMessageIntent
     peer = book.suggested(intent?.conversationIdentifier)?.id
     directory = book
-    var parts: [String] = []
     do {
-      for item in context.inputItems.compactMap({ $0 as? NSExtensionItem }) {
-        let providers = item.attachments ?? []
-        if providers.isEmpty, let value = item.attributedContentText?.string { parts.append(value) }
-        for provider in providers {
-          try Task.checkCancellation()
-          if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) &&
-            !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-             let url = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL, !url.isFileURL {
-            parts.append(url.absoluteString)
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) ||
-                      provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-            guard media.count < 6 else { throw CocoaError(.fileReadTooLarge) }
-            var attachment: [String: Any]? = await withCheckedContinuation { continuation in
-              _ = AppleMediaProvider.load(provider, fromPicker: true) { continuation.resume(returning: $0) }
-            }
-            // UIActivityViewController can pass an in-memory UIImage rather
-            // than a file. Never flatten a GIF or movie to its poster.
-            if attachment == nil && AppleMediaProvider.type(provider) == .image {
-              let value = try await provider.loadItem(forTypeIdentifier: UTType.image.identifier)
-              if let image = value as? UIImage, image.images == nil,
-                 let preview = await image.byPreparingThumbnail(ofSize: CGSize(width: 1600, height: 1600)),
-                 let data = preview.pngData() {
-                attachment = PhotoJPEG.encode(data: data)
-              } else if let data = value as? Data {
-                attachment = try await MotionAttachment.image(data)
-              } else if let url = value as? URL {
-                attachment = try await MotionAttachment.image(url)
-              }
-            }
-            guard let attachment else { throw CocoaError(.fileReadCorruptFile) }
-            media.append(attachment)
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            guard let value = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String
-            else { throw CocoaError(.fileReadUnsupportedScheme) }
-            parts.append(value)
-          } else {
-            throw CocoaError(.fileReadUnsupportedScheme)
+      let input = try await ShareInput.read(context.inputItems.compactMap { $0 as? NSExtensionItem })
+      text = input.text
+      if let source = input.file {
+        await prepareFile(source)
+        return
+      }
+      original = input.mediaAsFile
+      for provider in input.media {
+        try Task.checkCancellation()
+        var attachment: [String: Any]? = await withCheckedContinuation { continuation in
+          _ = AppleMediaProvider.load(provider, fromPicker: true) { continuation.resume(returning: $0) }
+        }
+        // UIActivityViewController can pass an in-memory UIImage rather
+        // than a file. Never flatten a GIF or movie to its poster.
+        if attachment == nil && AppleMediaProvider.type(provider) == .image {
+          let value = try await provider.loadItem(forTypeIdentifier: UTType.image.identifier)
+          if let image = value as? UIImage, image.images == nil,
+             let preview = await image.byPreparingThumbnail(ofSize: CGSize(width: 1600, height: 1600)),
+             let data = preview.pngData() {
+            attachment = PhotoJPEG.encode(data: data)
+          } else if let data = value as? Data {
+            attachment = try await MotionAttachment.image(data)
           }
         }
+        guard let attachment else { throw CocoaError(.fileReadCorruptFile) }
+        media.append(attachment)
       }
-      text = parts.joined(separator: "\n")
+      original = nil
       guard !text.isEmpty || !media.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
       ready = true
+    } catch ShareInput.InputError.mixedFiles {
+      error = "Share one file at a time, separately from photos and videos."
+    } catch ShareInput.InputError.tooManyMedia {
+      error = "Share up to six photos or videos at a time."
     } catch {
-      self.error = "Couldn’t prepare this share. Try text, a link, or up to six photos and short videos."
+      self.error = original == nil ? "Couldn’t prepare this share." : "Couldn’t prepare this photo or video."
+    }
+  }
+
+  @MainActor
+  private func prepareFile(_ source: ShareInput.FileSource) async {
+    do {
+      let draft = try await ShareInput.DraftFile.prepare(source)
+      try Task.checkCancellation()
+      file = draft
+      ready = true
+    } catch ShareInput.InputError.emptyFile {
+      error = "This file is empty."
+    } catch ShareInput.InputError.fileTooLarge {
+      error = "Choose a file up to 4 GB."
+    } catch CocoaError.fileWriteOutOfSpace {
+      error = "Free some space on this device and try again."
+    } catch {
+      self.error = "Couldn’t open this file."
     }
   }
 }

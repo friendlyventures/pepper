@@ -1,11 +1,11 @@
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useChat } from '../../chatContext';
 import { openLink } from '../../links/MessageText';
-import { galleryKey } from '../../mediaGallery';
+import { canShowInChat, galleryKey } from '../../mediaGallery';
 import { type MediaAnchor, PhotoPresentation, usePhotoSource } from '../../MessagePhoto';
 import { DownloadProgress } from '../../TransferProgress';
 import { mediaLabel, type Message } from '../../model';
@@ -13,6 +13,7 @@ import { AttachmentRow } from '../../screens/AttachmentRow';
 import { ClipThumbnail } from '../../screens/MessageClip';
 import { MotionBadge } from '../../screens/MotionBadge';
 import { Screen, useScreen } from '../../screens/Screen';
+import { MediaButton, useShowInChat } from '../../screens/ShowInChat';
 import { SymbolView } from '../../screens/symbols';
 import { mediaControl, themedStyles } from '../../screens/theme';
 import { IconButton, noScrollIndicators } from '../../screens/ui';
@@ -21,7 +22,7 @@ import { useSharedMedia } from '../../useSharedMedia';
 
 type Anchors = Map<string, MediaAnchor>;
 
-function Tile({ message, anchors, focused }: { message: Message; anchors: Anchors; focused: boolean }) {
+function Tile({ message, anchors, focused, jump }: { message: Message; anchors: Anchors; focused: boolean; jump?: () => void }) {
   const { base, s } = useStyles();
   const viewer = useContext(PhotoPresentation);
   const thumbnail = useRef<React.ComponentRef<typeof View>>(null);
@@ -38,42 +39,43 @@ function Tile({ message, anchors, focused }: { message: Message; anchors: Anchor
   return <View ref={thumbnail} collapsable={false}
     style={[StyleSheet.absoluteFill, { opacity: viewer?.active === key ? 0 : 1 }]}>
     {message.image?.kind ? (
-      <Pressable accessibilityRole="button" accessibilityLabel={'Open ' + mediaLabel(message.image)}
+      <MediaButton tile onShowInChat={jump} accessibilityRole="button" accessibilityLabel={'Open ' + mediaLabel(message.image)}
         onPress={() => open()} style={({ pressed }) => [base.center, s.fill, pressed && base.pressed]}>
         <ClipThumbnail message={message} focused={focused} viewing={!!viewer?.viewing} />
         <View style={s.play}>
           {message.image.kind === 'gif' ? <Text style={s.gif}>GIF</Text> :
             <SymbolView name="play.fill" size={12} tintColor={mediaControl.ink} />}
         </View>
-      </Pressable>
-    ) : <Photo message={message} open={open} />}
+      </MediaButton>
+    ) : <Photo message={message} open={open} jump={jump} />}
   </View>;
 }
 
-function Photo({ message, open }: { message: Message; open: (uri: string) => void }) {
+function Photo({ message, open, jump }: { message: Message; open: (uri: string) => void; jump?: () => void }) {
   const { base, s } = useStyles();
   const { source, failed, retry } = usePhotoSource(message);
-  if (source === undefined) return <View style={[s.fill, base.center]}><DownloadProgress message={message} /></View>;
-  return <Pressable accessibilityRole="button"
-    accessibilityLabel={source ? message.image?.motionSize ? 'Open Live Photo' : 'Open photo' : 'Retry loading photo'}
-    onPress={() => source ? open(source) : retry()}
+  const label = message.image?.motionSize ? 'Open Live Photo' : 'Open photo';
+  return <MediaButton tile onShowInChat={jump} accessibilityRole="button"
+    accessibilityLabel={source === undefined ? 'Loading photo' : source ? label : 'Retry loading photo'}
+    onPress={source === undefined ? undefined : () => source ? open(source) : retry()}
     style={({ pressed }) => [s.fill, base.center, pressed && base.pressed]}>
-    {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" onError={failed} />
+    {source === undefined ? <DownloadProgress message={message} /> : source ?
+      <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" onError={failed} />
       : <Text style={base.copy}>Retry</Text>}
     {!!source && !!message.image?.motionSize && <MotionBadge compact />}
-  </Pressable>;
+  </MediaButton>;
 }
 
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const thumbnailSize = 58;
 const linkGap = 12;
 
-function LinkRow({ url, message }: { url: string; message: Message }) {
+function LinkRow({ url, message, jump }: { url: string; message: Message; jump?: () => void }) {
   const { base, color, s } = useStyles();
   const { title, host, subtitle, image, initial, swatch } = sharedLinkDetails(message, url);
   const posted = date.format(message.createdAt);
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel={[title, subtitle, url, posted].filter(Boolean).join(', ')}
+    <MediaButton onShowInChat={jump} accessibilityRole="link" accessibilityLabel={[title, subtitle, url, posted].filter(Boolean).join(', ')}
       onPress={() => openLink({ href: url, host, text: url })}
       style={({ pressed }) => [s.link, pressed && base.pressed]}>
       <View style={[base.center, s.thumbnail, { backgroundColor: color[swatch] }]}>
@@ -89,7 +91,7 @@ function LinkRow({ url, message }: { url: string; message: Message }) {
           <Text style={base.note}>{posted}</Text>
         </View>
       </View>
-    </Pressable>
+    </MediaButton>
   );
 }
 
@@ -103,6 +105,7 @@ const itemKey = (item: SharedItem) => galleryKey(item.message) + ':' + item.ordi
 export default function SharedMedia() {
   const { peer, kind } = useLocalSearchParams<{ peer: string; kind: SharedKind }>();
   const router = useRouter();
+  const showInChat = useShowInChat();
   const chat = useChat();
   const contact = chat.contacts.find(person => person.id === peer);
   const allowed = contact && sharedKinds.includes(kind);
@@ -135,14 +138,16 @@ export default function SharedMedia() {
         ListEmptyComponent={loading ? <ActivityIndicator style={s.empty} color={color.primary} /> :
           <Text style={[base.copy, s.empty]}>{allowed ? 'No items left' : 'Chat unavailable'}</Text>}
         renderItem={({ item }) => {
+          const jump = canShowInChat(item.message) ? () => showInChat(peer, item.message) : undefined;
           if (grid) return (
             <View style={[s.tile, { width: (100 / columns) + '%' }]}>
-              {visible.has(itemKey(item)) && <Tile message={item.message} anchors={anchors} focused={focused} />}
+              {visible.has(itemKey(item)) && <Tile message={item.message} anchors={anchors} focused={focused} jump={jump} />}
             </View>
           );
-          if (item.url) return <LinkRow url={item.url} message={item.message} />;
+          if (item.url) return <LinkRow url={item.url} message={item.message} jump={jump} />;
           return <View style={s.file}>
-            <AttachmentRow message={item.message} loadAttachment={chat.loadAttachment} visible={focused && visible.has(itemKey(item))} />
+            <AttachmentRow onShowInChat={jump} message={item.message} loadAttachment={chat.loadAttachment}
+              visible={focused && visible.has(itemKey(item))} />
           </View>;
         }}
       />

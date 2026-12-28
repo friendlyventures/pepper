@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 ipcRenderer.on('runtime:resume', () => window.dispatchEvent(new Event('pepper-resume')));
 window.addEventListener('online', event => {
@@ -34,6 +34,12 @@ contextBridge.exposeInMainWorld('pepper', {
   notifications: require('./notifications-preload.cjs'),
   updater: require('./updater-preload.cjs'),
   shell: {
+    // Only Chromium's granted File can supply the path. Keep it inside the
+    // isolated preload and main process. In-memory files have no path.
+    async isRegularFile(file) {
+      const source = webUtils.getPathForFile(file);
+      return !source || ipcRenderer.invoke('shell:regular-file', source);
+    },
     shareBridge: {
       stage: (action, id, name, data, offset, size) =>
         ipcRenderer.invoke('shell:share-stage', { action, id, name, data, offset, size }),
@@ -68,7 +74,8 @@ contextBridge.exposeInMainWorld('pepper', {
     savePhoto: uri => ipcRenderer.invoke('shell:save-photo', uri),
     saveFile: (name, jpeg) => ipcRenderer.invoke('shell:save-file', { name, jpeg }),
     openDocumentWith: (name, data) => ipcRenderer.invoke('shell:open-document-with', { name, data }),
-    photoMenu: (x, y) => ipcRenderer.invoke('shell:photo-menu', { x, y }),
+    photoMenu: (x, y, reply, showInChat) => ipcRenderer.invoke('shell:photo-menu', { x, y, reply, showInChat }),
+    sharedMediaMenu: (x, y) => ipcRenderer.invoke('shell:shared-media-menu', { x, y }),
     pinMenu: (pinned, x, y) => ipcRenderer.invoke('shell:pin-menu', { pinned, x, y }),
     timesMenu: (visible, x, y) => ipcRenderer.invoke('shell:times-menu', { visible, x, y }),
     newsMenu: (x, y) => ipcRenderer.invoke('shell:news-menu', { x, y }),

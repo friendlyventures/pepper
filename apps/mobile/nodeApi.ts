@@ -51,6 +51,8 @@ export type Page = {
   /** Local duration on the selected mailbox relay, absent on older builds and direct paths. */
   relayAgeMs?: number;
   nodeUpdates?: import('./nodeUpdates').NodeUpdateStatus;
+  adminNodeUpdates?: import('./nodeUpdates').NodeUpdateStatus;
+  nodeRole?: import('./adminSignIn').NodeRole;
   adminSignIn?: import('./adminSignIn').AdminSignIn;
   nodeVersion?: string;
   contacts: Person[];

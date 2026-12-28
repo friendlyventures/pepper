@@ -36,7 +36,7 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Rules
 
-- Keep iOS and Android features and actions in sync. Share screen logic and adapt presentation to native controls, available space and platform conventions. For mobile UI changes, compare the same state side by side on Android, standard iPhone and the Duo rail layout. Check that each action remains reachable, including at narrow widths.
+- Keep iOS and Android features and actions in sync. Share screen logic and adapt presentation to native controls and available space. Compare the same state on iPhone, Duo, Android phones, iPad and Android tablets. For split layouts, rotate and resize the window with a conversation open. Check that all actions remain reachable with the chat list expanded, collapsed and hidden.
 - Hide scroll indicators on all mobile scrolling surfaces. Spread `{...noScrollIndicators}` from `screens/ui.tsx` on React Native scroll views and lists, and disable indicators in native controls. Keep scrolling and accessibility gestures enabled.
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.

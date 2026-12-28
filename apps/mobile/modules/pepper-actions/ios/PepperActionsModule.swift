@@ -236,6 +236,8 @@ public final class PepperActionsModule: Module {
       Events("onPhotoMenu")
       Prop("menuButton") { (view, value: Bool) in view.menuButton = value }
       Prop("canOpen") { (view, value: Bool) in view.canOpen = value }
+      Prop("showInChat") { (view, value: Bool) in view.showInChat = value }
+      Prop("photoActions") { (view, value: Bool) in view.photoActions = value }
       Prop("saved") { (view, value: Bool) in view.saved = value }
     }
     View(PhotoGrid.self) {

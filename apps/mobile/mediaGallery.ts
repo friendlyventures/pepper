@@ -1,4 +1,21 @@
-import type { Message } from './model';
+import type { ChatsProps, Message } from './model';
+
+export function canShowInChat(message?: Message) {
+  return !!message && !message.notificationPreview && message.status !== 'failed' && message.status !== 'queued';
+}
+
+// A menu can outlive its item. Check the archive again on selection, since
+// the original message may be outside the currently loaded transcript.
+export function hasChatMessage({ account, history, messages }: ChatsProps, peer: string, message: Message) {
+  if (!canShowInChat(message) || !inConversation(message, peer, account.id)) return false;
+  return history ? !!history.locate(peer, message) : messages.some(item =>
+    item.sender === message.sender && item.recipient === message.recipient && item.id === message.id && canShowInChat(item));
+}
+
+/** Only confirmed still photos are quote targets. The caller checks chat permissions. */
+export function isReplyablePhoto(message?: Message): boolean {
+  return !!message?.image && message.image.kind === undefined && canShowInChat(message);
+}
 
 export function inConversation(message: Message, peer: string, local: string) {
   if (peer === local) return message.sender === local && message.recipient === local;

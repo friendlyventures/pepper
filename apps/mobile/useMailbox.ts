@@ -2,7 +2,7 @@ import { requireNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { takeSignIn, type AdminSignIn } from './adminSignIn';
+import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
 import { createFilePreviewLoader } from './useFilePreview';
 import { showAlert } from './showAlert';
@@ -303,7 +303,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const reconnectRef = useRef<() => void>(() => {});
   const reconnect = useCallback(() => reconnectRef.current(), []);
   const [nodeVersion, setNodeVersion] = useState<string | null>();
-  const { controls: nodeUpdates, receive: receiveUpdates, revision: updateRevision } =
+  const { controls: nodeUpdates, receive: receiveUpdates, revision: updateRevision, role: nodeRole } =
     useNodeUpdates(device, connection, reconnect);
   const [typing, showTyping] = useState<string[]>([]);
   const [typingMembers, showTypingMembers] = useState<Record<string, string[]>>({});
@@ -935,6 +935,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           if (!page.more) rename.current.supported = page.canEditName === true;
           // A missing field revokes the previous request without a cursor change.
           const challenge = takeSignIn(page, device.account.id, Date.now());
+          const role = page.account.id === device.account.id ? page.nodeRole : 'member';
+          receiveUpdates(updateEpoch, role === 'admin' ? page.adminNodeUpdates : page.nodeUpdates, role);
           const request = active && epoch === foreground ? challenge : undefined;
           setSignIn(current => !request ? undefined
             : current?.device === device && current.request.id === request.id ? current : { device, request });
@@ -1202,7 +1204,6 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
               }
             }
             void refreshPortraits(botVersion).catch(() => {});
-            receiveUpdates(updateEpoch, page.nodeUpdates);
             setNodeVersion(page.nodeVersion === undefined ? null :
               typeof page.nodeVersion === 'string' ? page.nodeVersion : undefined);
             setCanEnablePush(page.canEnablePush === true);
@@ -1813,6 +1814,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     },
     adminSignIn: connection === 'online' && signIn?.device === device ? signIn.request : undefined,
     nodeVersion: connection === 'online' ? nodeVersion : undefined,
+    webAdmin: connection === 'online' ? webAdmin(nodeRole) : undefined,
     nodeUpdates,
     setPinned: connection === 'revoked' ? undefined : setPinned,
     setPinsAsRows: connection === 'revoked' ? undefined : setPinsAsRows,

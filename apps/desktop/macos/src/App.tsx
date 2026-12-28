@@ -6,7 +6,8 @@ import { AnimationVisible } from '../../../mobile/animationVisibility';
 import { ChatContext } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import { type DesktopActivity, useDesktopPresence } from '../../../mobile/desktopPresence';
-import { remember, restore } from '../../../mobile/mailbox';
+import { discardFile } from '../../../mobile/largeFiles';
+import { hasQueuedUpload, remember, restore } from '../../../mobile/mailbox';
 import type { Device } from '../../../mobile/model';
 import { irohId } from '../../../mobile/pairing';
 import { showAlert } from '../../../mobile/showAlert';
@@ -60,12 +61,13 @@ function Session({ device, disconnect, invitation, dismiss, focused, notify }: {
   useEffect(() => {
     if (!shares) return;
     if (!scope) {
-      void shares.setAccount(null).catch(noop);
+      void shares.setAccount(null, false).catch(noop);
       return;
     }
     const events = new NativeEventEmitter(shares);
-    return observeSavedShares(shares, scope, wake => events.addListener('PepperSavedShare', wake), enqueue, notify);
-  }, [scope, notify]);
+    return observeSavedShares(shares, scope, wake => events.addListener('PepperSavedShare', wake), enqueue, notify,
+      { largeFiles: !!chat.canSendLargeFiles, hasQueuedUpload, discardFile });
+  }, [scope, notify, chat.canSendLargeFiles]);
   const { orderError } = chat.nodeUpdates ?? {};
   const { updating, hint } = desktopNodeUpdate(chat.nodeUpdates);
   const orderClient = useEffectEvent((command: string) => {

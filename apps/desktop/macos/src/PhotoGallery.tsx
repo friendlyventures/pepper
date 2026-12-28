@@ -2,7 +2,8 @@ import React, { useEffectEvent, useId, useLayoutEffect, useMemo, useRef } from '
 import { DeviceEventEmitter, NativeModules, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native';
 
 import { useChat } from '../../../mobile/chatContext';
-import { galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
+import { canShowInChat, galleryKey, galleryWindow, inConversation } from '../../../mobile/mediaGallery';
+import { photoQuote, photoReplyTarget } from '../../shared/photoReply';
 import type { Message } from '../../../mobile/model';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { receiveClip } from './receivedVideo';
@@ -44,7 +45,7 @@ function Preview({ uri, motionSize, photoKey, thumbnail, ...props }: Surface & {
   </>;
 }
 
-type Request = { gallery: string; viewer: string; open?: string; deferred?: boolean; step?: number; closed?: boolean };
+type Request = { gallery: string; viewer: string; open?: string; deferred?: boolean; step?: number; closed?: boolean; reply?: string; showInChat?: string };
 type Reader = { phase: 'cache' | 'downloading' | 'missed' };
 type Session = {
   viewer: string;
@@ -62,7 +63,8 @@ function close(current: Session | null) {
 
 // The native panel opens synchronously from the thumbnail. Track its cursor
 // here, independent of the rows that FlatList happens to have mounted.
-export function usePhotoGallery(peer: string, active: boolean, loadGallery: () => Message[]) {
+export function usePhotoGallery(peer: string, active: boolean, loadGallery: () => Message[],
+  onShowInChat: (item: Message) => void, onReply?: (item: Message) => void) {
   const { account, loadImage, readCachedPhoto, loadVideo, transfers, prioritizeMedia, connection } = useChat();
   const revoked = connection === 'revoked';
   const gallery = useId();
@@ -101,7 +103,12 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
       current.clips.delete(key);
       pending.delete(key);
     }
-    NativeModules.MacWindow.galleryWindow(viewer, keys);
+    const canReply = !!onReply && !!photoQuote(cursor.current);
+    if (NativeModules.MacWindow.galleryWindowWithActions) {
+      NativeModules.MacWindow.galleryWindowWithActions(viewer, keys, canReply, canShowInChat(cursor.current));
+    } else if (NativeModules.MacWindow.galleryWindowWithReply) {
+      NativeModules.MacWindow.galleryWindowWithReply(viewer, keys, canReply);
+    } else NativeModules.MacWindow.galleryWindow(viewer, keys);
     for (const { item, mode } of pages) {
       const key = galleryKey(item);
       if (pending.has(key)) continue;
@@ -173,6 +180,16 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     }
   });
 
+  const showInChat = useEffectEvent((key: string) => {
+    if (!active || session.current?.key !== key) return;
+    const { current } = galleryWindow(session.current.items, key);
+    if (current) onShowInChat(current);
+  });
+  const reply = useEffectEvent((key: string) => {
+    if (!active || !onReply || session.current?.key !== key) return;
+    const item = photoReplyTarget(loadGallery(), key);
+    if (item && inConversation(item, peer, account.id)) onReply(item);
+  });
   useLayoutEffect(() => {
     if (!active || revoked) return;
     const sub = DeviceEventEmitter.addListener('PepperPhotoGallery', (event: Request) => {
@@ -186,7 +203,11 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
         session.current = { clips: new Map(), viewer: event.viewer, key: event.open, pending: new Map(load ? [] : [[event.open, null]]), items };
       }
       if (session.current?.viewer !== event.viewer) return;
-      if (event.closed) {
+      if (event.showInChat) {
+        showInChat(event.showInChat);
+      } else if (event.reply) {
+        reply(event.reply);
+      } else if (event.closed) {
         close(session.current);
         session.current = null;
       } else navigate(event.step);
@@ -204,6 +225,6 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     if (!session.current) return;
     session.current.items = loadGallery();
     navigate();
-  }, [loadGallery]);
+  }, [loadGallery, !!onReply]);
   return active && !revoked ? gallery : '';
 }

@@ -53,6 +53,12 @@ sh scripts/android-beta.sh 1 --unsigned
 
 For local development with an emulator or connected device, run `npm run android -w mobile`.
 
+### Tablet layouts
+
+Open a conversation on iPad or an Android tablet. Drag the divider to resize the chat list or tap it to switch between names and avatars. Rotate the device, then narrow the window until the list hides. Check that the same conversation and draft stay open and that Back returns to the list.
+
+The sidebar width stays on the device because it depends on the display. Pepper fits the saved width to the current window and restores it when space allows. A physical hinge fixes the split.
+
 ## Check your changes
 
 Choose checks for the areas you changed. Run these from the repository root. The desktop apps have separate lockfiles and checks in their build guides.

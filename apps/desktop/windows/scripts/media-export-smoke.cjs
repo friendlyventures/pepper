@@ -38,7 +38,7 @@ if (!process.versions.electron) {
     const page = win.webContents;
     await page.loadFile(path.join(profile, 'index.html'));
     // The file shell is injected before loading the module in the app.
-    await page.executeJavaScript('window.pepper={shell:{}}');
+    await page.executeJavaScript('window.pepper={shell:{isRegularFile: async file => file instanceof File}}; void 0');
     await page.executeJavaScript(fs.readFileSync(path.join(profile, 'media.js'), 'utf8'));
     const { motionPhotoFixture, still } = await import('../../../mobile/test/motionPhotoFixture.mjs');
     const live = motionPhotoFixture();

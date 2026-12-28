@@ -1,59 +1,84 @@
-import { type ReactNode, useState } from 'react';
+import Storage from 'expo-sqlite/kv-store';
+import { type ReactNode, useState, useSyncExternalStore } from 'react';
 import { I18nManager, Platform, Settings, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { avatarRail as avatars, chatPanes, sidebarPreference, sidebarWidth, type SidebarBounds } from '../chatPanes';
 import { useScreen } from './Screen';
 import { themedStyles } from './theme';
 
-const avatars = 72;
-const minimum = 244;
-const preferred = 280;
 const key = 'chatSidebarWidth';
+
+// This is a device layout preference. Share it between the list and
+// conversation routes, without syncing one display's measurements to another.
+const listeners = new Set<() => void>();
+let saved: ReturnType<typeof sidebarPreference> | undefined;
+function readPreference() {
+  if (saved === undefined) {
+    try {
+      const raw = Platform.OS === 'ios' ? Settings.get(key) : Storage.getItemSync(key);
+      saved = sidebarPreference(typeof raw === 'string' ? JSON.parse(raw) : raw);
+    } catch { saved = sidebarPreference(null); }
+  }
+  return saved;
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function remember(next: number, toggle: boolean) {
+  const collapsed = next === avatars;
+  saved = { collapsed, width: collapsed || toggle ? readPreference().width : next };
+  listeners.forEach(listener => listener());
+  const value = JSON.stringify(saved);
+  if (Platform.OS === 'ios') Settings.set({ [key]: value });
+  else void Storage.setItemAsync(key, value).catch(() => {});
+}
+
+export function useChatPanes() {
+  const tablet = Platform.OS === 'ios' ? Platform.isPad : Platform.OS === 'android';
+  return chatPanes(useWindowDimensions(), useScreen(), tablet);
+}
 
 type Content = { compact: ReactNode; children: ReactNode };
 
-export function ChatSidebar({ width, ...content }: Content & { width: number }) {
+export function ChatSidebar({ panes, ...content }: Content & { panes: ReturnType<typeof chatPanes> }) {
   const { base, s } = useStyles();
-  const { fold } = useScreen();
-  // Leave the outer phone screen and fixed physical divisions alone.
-  if (width && Platform.OS === 'ios' && !Platform.isPad && !fold) {
-    return <ResizableSidebar {...content} />;
-  }
+  if (panes && !panes.fixed) return <ResizableSidebar {...content} bounds={panes} />;
   return (
-    <View testID="chat-list" style={width ? [s.sidebar, { width, marginEnd: fold?.gap }] : base.screen}>
+    <View testID="chat-list" style={panes ? [s.sidebar, { width: panes.preferred, marginEnd: panes.gap }] : base.screen}>
       {content.children}
     </View>
   );
 }
 
-function ResizableSidebar({ children, compact }: Content) {
+function ResizableSidebar({ children, compact, bounds }: Content & { bounds: SidebarBounds }) {
   const { base, s } = useStyles();
-  const { paddingLeft, paddingRight } = useScreen();
-  const maximum = Math.min(340, useWindowDimensions().width - paddingLeft - paddingRight - 320);
-  const [saved, setSaved] = useState(() => {
-    const value = Settings.get(key);
-    return typeof value === 'number' && (value === avatars || value >= minimum) ? value : preferred;
-  });
-  const width = Math.min(maximum, saved);
-  const [showAvatars, setShowAvatars] = useState(saved === avatars);
-  const size = useSharedValue(saved);
+  const { minimum, maximum } = bounds;
+  const preference = useSyncExternalStore(subscribe, readPreference);
+  const expanded = sidebarWidth(bounds, preference.width);
+  const width = preference.collapsed ? avatars : expanded;
+  const [showAvatars, setShowAvatars] = useState(width === avatars);
+  const size = useSharedValue(width);
   const origin = useSharedValue(0);
-  const small = useSharedValue(saved === avatars);
+  const small = useSharedValue(width === avatars);
   const dragging = useSharedValue(false);
   const direction = I18nManager.isRTL ? -1 : 1;
 
-  function remember(next: number) {
-    setSaved(next);
-    Settings.set({ [key]: next });
-  }
+  useAnimatedReaction(() => width, (next, previous) => {
+    if (previous !== null && next !== previous && !dragging.value) {
+      small.value = next === avatars;
+      size.value = withTiming(next, { duration: 145 });
+    }
+  });
 
-  function resize(next: number) {
+  function resize(next: number, toggle = false) {
     'worklet';
     small.value = next === avatars;
     size.value = withTiming(next, { duration: 145 });
-    scheduleOnRN(remember, next);
+    scheduleOnRN(remember, next, toggle);
   }
 
   const pan = usePanGesture({
@@ -74,14 +99,17 @@ function ResizableSidebar({ children, compact }: Content) {
     onDeactivate: e => {
       'worklet';
       dragging.value = false;
-      resize(e.canceled ? width : small.value ? avatars : Math.max(minimum, Math.round(size.value)));
+      if (e.canceled) {
+        small.value = width === avatars;
+        size.value = withTiming(width, { duration: 145 });
+      } else resize(small.value ? avatars : Math.max(minimum, Math.round(size.value)));
     },
   });
   const tap = useTapGesture({
     maxDistance: 6,
     onActivate: () => {
       'worklet';
-      resize(small.value ? preferred : avatars);
+      resize(small.value ? expanded : avatars, true);
     },
   });
   const gestures = useCompetingGestures(pan, tap);
@@ -105,7 +133,7 @@ function ResizableSidebar({ children, compact }: Content) {
           accessibilityLabel="Chats width" accessibilityValue={{ text: showAvatars ? 'Avatars' : width + ' points' }}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-            if (actionName === 'increment') resize(showAvatars ? minimum : Math.min(width + 24, maximum));
+            if (actionName === 'increment') resize(showAvatars ? expanded : Math.min(width + 24, maximum), showAvatars);
             if (actionName === 'decrement') resize(width <= minimum ? avatars : Math.max(width - 24, minimum));
           }}>
           <Animated.View pointerEvents="none" style={[s.handle, handle]} />

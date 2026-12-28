@@ -11,7 +11,7 @@ module.exports = config => {
     name: 'PepperShare', root: '../modules/pepper-share', suffix: '.share',
     entitlements: 'Share.entitlements',
     sources: [
-      'extension/ShareViewController.swift', '../pepper-preview/ios/ShareInbox.swift',
+      'extension/ShareViewController.swift', 'extension/ShareInput.swift', '../pepper-preview/ios/ShareInbox.swift',
       '../pepper-actions/ios/ImagePaste.swift', '../pepper-actions/ios/PhotoJPEG.swift',
       '../pepper-actions/ios/MotionAttachment.swift',
     ],

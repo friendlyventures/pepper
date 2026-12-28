@@ -1,6 +1,6 @@
 # Android private beta
 
-The current build targets ARM64 Android phones. Android 9 or later with a compatible password manager is required for passkeys. The mobile app uses the same Iroh transport, accounts and message archive as iOS. Use [Google Play internal testing](https://support.google.com/googleplay/android-developer/answer/9845334) for private installs and native updates.
+The current build targets ARM64 Android phones and tablets. Android 9 or later with a compatible password manager is required for passkeys. The mobile app uses the same Iroh transport, accounts and message archive as iOS. Use [Google Play internal testing](https://support.google.com/googleplay/android-developer/answer/9845334) for private installs and native updates.
 
 Pepper verifies [over-the-air updates](../../docs/mobile-releases.md#over-the-air-updates) using the public certificate at `apps/mobile/certs/pepper.pem`. Keep the private signing key outside the repository. Publish compatible JS and assets with `npm run ota:android` from the repository root. For a native change, bump `expo.android.runtimeVersion` within the `pepper-android-X.Y.Z` namespace in `app.json` and ship a new Play build before publishing JS that depends on it.
 

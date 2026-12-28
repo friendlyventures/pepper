@@ -25,7 +25,7 @@ import { useChatTimestamp } from '../useChatTimestamp';
 import { useConnectionTitle } from '../useConnectionTitle';
 import { usePepperNews } from '../usePepperNews';
 import { SearchPanel, useGlobalSearch, useSearchJump } from './ChatSearch';
-import { ChatSidebar } from './ChatSidebar';
+import { ChatSidebar, useChatPanes } from './ChatSidebar';
 import { ChatsTitle, RailConnection } from './ChatsTitle';
 import { LiveLocationBanner } from './LocationSharing';
 import { SearchableContacts, useContactSearch } from './ContactSearch';
@@ -98,18 +98,6 @@ function Delivery({ status, label, doubleCheck, background }: ReceiptInfo & { ba
   );
 }
 
-// Use the usable window, including after a fold, rotation or Split View resize.
-export function useSidebarWidth() {
-  const { width, height, fontScale } = useWindowDimensions();
-  const screen = useScreen();
-  const usable = width - screen.paddingLeft - screen.paddingRight;
-  if (screen.fold && screen.fold.start >= 240 && usable - screen.fold.start - screen.fold.gap >= 260) {
-    return screen.fold.start;
-  }
-  const sidebar = Math.max(280, Math.min(340, Math.round(usable * 0.4)));
-  return usable - sidebar >= 320 && height >= 480 && fontScale <= 1.5 ? sidebar : 0;
-}
-
 export function useDetailRail(split: boolean) {
   const { rail, paddingLeft, paddingRight } = useScreen();
   return {
@@ -122,14 +110,16 @@ export function ChatsFrame({ selected, children }: {
   selected?: string; children: (split: boolean, vertical: boolean) => ReactNode;
 }) {
   const screen = useScreen();
-  const width = useSidebarWidth();
+  const panes = useChatPanes();
+  const width = panes?.preferred ?? 0;
   const window = useWindowDimensions();
   const android = Platform.OS === 'android';
   const headerWidth = width || window.width - screen.paddingLeft - screen.paddingRight;
   const compactHeader = !screen.vertical && (!!width || (android ? headerWidth : window.width) < 388 || window.fontScale > 1.1);
   // Android's three trailing actions leave room for a fourth 48dp target
   // on phones. Keep the full update notice in the list on narrower panes.
-  const compactUpdate = android && compactHeader && headerWidth >= 320;
+  const [pane, setPane] = useState(headerWidth);
+  const compactUpdate = android && compactHeader && (width ? pane : headerWidth) >= 320;
   const showList = !selected || width > 0;
   const { base, color, s } = useStyles();
   const router = useRouter();
@@ -150,7 +140,6 @@ export function ChatsFrame({ selected, children }: {
     return () => { listener.remove(); back.remove(); };
   }, [closeCode, signIn]);
   const { account, messages, contacts, groups, connection, requests, notifications, unreadByPeer, pinned, setPinned } = chat;
-  const [pane, setPane] = useState(headerWidth);
   const { columns, diameter, stride } = pinLayout(pane);
   const [compose, setCompose] = useState<'message' | 'group'>();
   const close = () => setCompose(undefined);
@@ -179,6 +168,8 @@ export function ChatsFrame({ selected, children }: {
       return { previous: order[index - 1], next: order[index + 1] };
     },
   });
+  // The collapsed sidebar renders avatars for both pin preferences. Keep that source through pickup.
+  const railDrag = drag && { ...drag, start: (peer: string) => drag.start(peer, true) };
   const held = drag?.pickup && favorites[drag.pickup.from];
   function viewPin(person: Person) {
     drag?.dismissMenu();
@@ -311,14 +302,14 @@ export function ChatsFrame({ selected, children }: {
     const unreadDot = unread > 0 && <View style={[s.unreadDot, compact && s.railDot]} />;
     return (
       <PinMenu person={person} pinned={favorite} setPinned={ghost || lifted ? undefined : motion.toggle}
-        drag={favorite && !ghost && !lifted ? drag : undefined}
+        drag={favorite && !ghost && !lifted ? (compact ? railDrag : drag) : undefined}
         liftHeight={compact ? 0 : tileInset + diameter + captionGap}
         viewProfile={favorite && !ghost && !lifted ? () => viewPin(person) : undefined}
         testID={ghost || lifted ? undefined : 'contact-' + person.name} accessibilityRole="button"
         accessibilityLabel={[person.name, person.bot && 'Bot', favorite && 'Pinned', unread > 0 && unread + ' unread', pin && pinnedPreviewLabel(pin)].filter(Boolean).join(', ')}
         accessibilityValue={present ? { text: 'Online' } : undefined}
         accessibilityState={{ selected: active }} onPress={() => open(person)}
-        style={({ pressed }) => compact ? [s.avatar, (pressed || active) && s.highlight] : [s.tile, android && pressed && base.pressed]}>
+        style={({ pressed }) => compact ? [s.avatar, !lifted && (pressed || active) && s.highlight] : [s.tile, android && pressed && base.pressed]}>
         <View style={!compact && {
           borderRadius: diameter / 2, backgroundColor: color.background,
           boxShadow: pinBoxShadow(diameter, isLightPalette(color), avatarTint(person, color)),
@@ -432,8 +423,8 @@ export function ChatsFrame({ selected, children }: {
       }} />
       <View style={[base.screen, { flexDirection: 'row' },
         !!selected && { marginLeft: -rail.left, marginRight: -rail.right }]}>
-        {showList && <ChatSidebar width={width} compact={avatars}>
-          <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && headerWidth < 320 && s.tight,
+        {showList && <ChatSidebar panes={panes} compact={avatars}>
+          <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && pane < 320 && s.tight,
             width ? { marginTop: screen.topBar?.marginTop } : screen.topBar]}>
             {!screen.vertical && !android && settings}
             <ChatsTitle status={status} reduced={reduced} {...search.titleProps} />
@@ -454,6 +445,7 @@ export function ChatsFrame({ selected, children }: {
               keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
               contentInset={{ bottom: screen.bottom }} contentContainerStyle={s.content} />
           </SearchPanel> : listStage(<SearchableContacts search={search} onOpenSearch={() => global.setOpen(true)}
+            persistent={panes && !panes.fixed && panes.tablet}
             scrollEnabled={scrollEnabled}
             automaticallyAdjustKeyboardInsets bottomClearance={android ? 0 : screen.bottom}
             contentContainerStyle={android ? s.content : { flexGrow: 1 }}
@@ -507,7 +499,8 @@ export function ChatsFrame({ selected, children }: {
       {/* Android lifts the pin over both panes in window coordinates. UIKit owns the iOS preview. */}
       {android && drag && <View style={s.pinLift} pointerEvents="none">
         {drag.pickup && <PinShade band={drag.pickup.band} reduced={reduced} />}
-        {drag.overlay(person => pinsAsRows ? renderRow({ item: person }, true) : avatarButton(person, false, false, true))}
+        {drag.overlay((person, compact) => !compact && pinsAsRows
+          ? renderRow({ item: person }, true) : avatarButton(person, compact, false, true))}
       </View>}
       {drag?.menuOpen && drag.pickup && held && <PinActions frame={drag.pickup.anchor} reduced={reduced}
         group={!!held.group} onDismiss={drag.dismissMenu} onProfile={() => viewPin(held)}

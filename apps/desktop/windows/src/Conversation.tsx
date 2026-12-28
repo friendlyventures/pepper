@@ -26,7 +26,8 @@ import { AlbumGrid, RowCheck, SelectionActions } from './chatSelection';
 import { ForwardDialog, ForwardLabel } from './ForwardDialog';
 import { PhotoStack } from './PhotoStack';
 import { PhotoUpload } from './TransferProgress';
-import { galleryKey } from '../../../mobile/mediaGallery';
+import { galleryKey, hasChatMessage } from '../../../mobile/mediaGallery';
+import { photoQuote, photoReplyTarget } from '../../shared/photoReply';
 import { useArrivalDivider } from '../../../mobile/useArrivalDivider';
 import { useConversationHistory, useGallery } from '../../../mobile/useConversationHistory';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
@@ -36,7 +37,7 @@ import { portraitRange } from '../../../mobile/portraitMotion';
 import { contactOnline, contactTyping, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { localTime } from '../../../mobile/localClock';
 import { dayTitle, startsNewDay } from '../../../mobile/transcriptDates';
-import { sendDateFadeStart } from '../../shared/sendMotion';
+import { photoFlightFrames, photoFlightDuration, sendDateFadeStart } from '../../shared/sendMotion';
 import { DatePin, dateStyle } from './DatePin';
 import { canDiscardFailed, readReceiptTime, receiptFor } from '../../../mobile/receipt';
 import { receiptPrefix, receiptRow } from '../../../mobile/receiptRow';
@@ -84,6 +85,28 @@ const selectionStyle = {
 };
 
 export type { Draft } from './chatComposer';
+
+// Move the real bubble and reveal its caption at the final line measure.
+// Lock its layout box so growing the photo never moves the rows above it.
+function flyPhoto(bubble: HTMLElement, photo: Element, from: DOMRect, to: DOMRect, timing: KeyframeAnimationOptions) {
+  const height = bubble.getBoundingClientRect().height;
+  const dw = to.width - from.width, dh = to.height - from.height;
+  const frames = photoFlightFrames(dw, dh).map(({ p, grow, inset, arc }) => {
+    const x = (from.left - to.left) * (1 - p) + inset;
+    const y = (from.top - to.top) * (1 - p) - arc;
+    const right = dw * (1 - grow);
+    const bottom = dh * (1 - grow) + (height - to.height) * (1 - p);
+    return {
+      image: { width: to.width - right + 'px', height: from.height + dh * grow + 'px' },
+      box: { transform: 'translate(' + x + 'px,' + y + 'px)', height: height + 'px', overflow: 'visible',
+        clipPath: 'inset(0 ' + right + 'px ' + bottom + 'px 0 round ' + (12 + 3 * p) + 'px)' },
+    };
+  });
+  photo.animate(frames.map(frame => frame.image), timing);
+  photo.querySelector('.chat-transfer')?.animate([{ opacity: 0 }, { opacity: 1 }],
+    { delay: photoFlightDuration * .65, duration: photoFlightDuration * .35, fill: 'backwards' });
+  return bubble.animate(frames.map(frame => frame.box), timing);
+}
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const stored = (message: Message, peer: Person, local: string) => !peer.deleted &&
@@ -282,7 +305,8 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     }
     // Start together on the document timeline. Add translations so that
     // rapid sends preserve the remaining movement of earlier rows.
-    const timing = { duration: 290, easing: text ? 'cubic-bezier(.28,0,.18,1)' : 'cubic-bezier(.24,.47,.23,1)' };
+    const singlePhoto = motion.singlePhoto && !stack && destination.matches('.chat-photo[data-still]');
+    const timing = { duration: singlePhoto ? photoFlightDuration : 290, easing: text ? 'cubic-bezier(.28,0,.18,1)' : 'cubic-bezier(.24,.47,.23,1)' };
     let moveTiming = timing;
     const quote = motion.reply && text && bubble.querySelector('.chat-ref .chat-quote');
     if (motion.reply && quote && emoji) {
@@ -319,7 +343,8 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
         quote.animate([{ width: start.width + 'px' }, { width: end.width + 'px' }], timing);
       }
     }
-    const move = (emoji ? destination : stack ?? bubble).animate([{ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' }, { transform: 'none' }],
+    const move = singlePhoto ? flyPhoto(bubble, destination, motion.source, to, timing) :
+      (emoji ? destination : stack ?? bubble).animate([{ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' }, { transform: 'none' }],
       moveTiming);
     if (motion.newDay) {
       // A mixed batch flies its last item, but the separator precedes the first.
@@ -338,14 +363,16 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     if (motion.poster) {
       const photo = stack ? destination.querySelector('.chat-slide:not([inert]) .chat-photo') : destination;
       if (photo?.matches('.chat-photo')) {
-        const poster = { backgroundImage: 'url("' + motion.poster + '")', backgroundPosition: 'center', backgroundSize: 'cover' };
+        // Paint the draft only until decoding finishes. A translucent PNG
+        // would otherwise show two different resolutions on top of each other.
+        const poster = { '--photo-poster': 'url("' + motion.poster + '")' };
         photo.animate([poster, poster], timing);
       }
     }
     for (const { cell, shift } of visible) cell.animate([{ translate: '0 ' + shift + 'px' }, { translate: 'none' }],
       { ...timing, composite: 'add' });
-    if (text) {
-      row.dataset.sending = '';
+    if (text || singlePhoto) {
+      row.dataset.sending = singlePhoto ? 'photo' : 'text';
       move.onfinish = move.oncancel = () => { delete row.dataset.sending; };
     }
     if (!emoji) bubble.animate([{ backgroundColor: 'transparent' }, { backgroundColor: color }],
@@ -614,19 +641,21 @@ function Reactions({ message, peer, report, target, inactive, timestamp }: {
   const pills = useMemo(() => reactionPills(message, account, peer, target), [message, account, peer, target]);
   const enabled = !inactive && stored(message, peer, account.id) && canReactToMessage(peer, message, chat, target);
   const label = target ? 'Caption · ' : isAlbumPhoto(message) ? 'Photo · ' : '';
+  const photo = !target && message.image && !message.image.kind;
   const strip = <ReactionStrip pills={pills}>
     {pills.map(({ emoji, mine, count, people }, index) => {
       const known = people.length === count;
       const names = known ? people.map(p => p.id === account.id ? 'You' : p.name).join(', ') :
         count + (count === 1 ? ' reaction' : ' reactions');
       const button = <button key={emoji} type="button" aria-pressed={mine} title={names}
+        className={photo ? 'chat-photo-badge' : undefined}
         aria-label={label + emoji + ' · ' + names} disabled={!enabled}
         onClick={() => {
           try { react(message, mine ? null : emoji, target); }
           catch { report('Couldn’t save this reaction.'); }
         }}>
         <span className="chat-emoji">{emoji}</span>
-        {known && count <= 3 ? <span className="chat-reactors">
+        {!photo && known && count <= 3 ? <span className="chat-reactors">
           {people.map((person, index) => <span key={person.id} data-reactor={person.id} style={{ zIndex: count - index }}>
             <Avatar person={person} size={22}/>
           </span>)}
@@ -662,7 +691,8 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   const { body, linkPreview, linkPreviewRemoved, mentions } = caption;
   const emoji = !album && largeEmoji(message);
   const reference = quote ? <button className="chat-ref" inert={!!selection} onClick={() => locate(quote)}>
-    <Quote message={quote} peer={peer}/></button> : undefined;
+    <Quote message={quote} peer={peer}/></button> :
+    message.replyTo ? <span className="chat-ref"><Quote peer={peer}/></span> : undefined;
   const glyph = emoji && <div className="chat-text chat-large-emoji">{emoji}</div>;
   const point = messageLocation(message);
   const { status, createdAt } = message;
@@ -735,7 +765,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
         {message.attachment && <AttachmentRow message={message} loadAttachment={loadAttachment}/>}
         {point ? <LocationCard point={point} message={message} /> : glyph ? (
           message.replyTo ? <div className="chat-emoji-reply">
-            {reference ?? <span className="chat-ref"><Quote peer={peer}/></span>}
+            {reference}
             {glyph}
           </div> : glyph
         ) : body && !card?.standalone && <div className="chat-text" inert={!!selection} dir="auto"
@@ -787,6 +817,7 @@ function TypingIndicator({ peer, accountId, ids }: { peer: Person; accountId: st
 
 type Props = {
   messageMember?: (id: string) => void;
+  showInChat?: (peer: string, message: Message) => void;
   peer: Person; drafts: Map<string, Draft>; positions: Map<string, ReadingPosition>; focused: boolean; covered: boolean;
   back?: { label: string; badge?: string; onClick: () => void };
   sidebar?: SidebarAction;
@@ -798,7 +829,7 @@ export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find, messageMember, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
+function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -913,10 +944,22 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
     setGallery(selection);
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {});
   }, []);
+  const openQuote = useCallback((item: Message) => {
+    const photo = photoQuote(item);
+    const message = photo && photoReplyTarget(loadGallery(), photo.key);
+    if (message) open({ message });
+    else timeline.locate(item);
+  }, [loadGallery, open, timeline.locate]);
   const dismiss = useCallback(() => {
     setGallery(undefined);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   }, []);
+  function jumpFromMedia(id: string, message: Message) {
+    if (gallery) dismiss();
+    if (!hasChatMessage(chat, id, message)) return notify('Message no longer available.');
+    setProfile(undefined);
+    showInChat?.(id, message);
+  }
   useEffect(() => {
     if (!gallery) return;
     const changed = () => { if (!document.fullscreenElement) setGallery(undefined); };
@@ -981,13 +1024,13 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
         <Bubble showMember={showMember} row={message} inlineTimes={inlineTimes} slide={timeline.slides.get(key)} selectPhoto={timeline.selectPhoto}
           match={match && albumKey(match) === key ? needle : undefined}
           selection={selecting ? selection : undefined}
-          peer={peer} quote={message.replyTo && resolve(message.replyTo)} locate={timeline.locate}
+          peer={peer} quote={message.replyTo && resolve(message.replyTo)} locate={openQuote}
           last={message === timeline.latestOutgoing} end={last} run={run} menu={setMenu} open={open} report={report}/>
       </div>);
       line++;
     }
     return cells;
-  }, [thread, peer, resolve, timeline.unread, timeline.latestOutgoing, timeline.locate, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
+  }, [thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
 
   const allowed = menu && stored(menu.message, peer, account.id);
   const sources = menu && (menu.album ?? [menu.message]);
@@ -1094,14 +1137,14 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
       </button>}
       {botError || peer.deleted ? <div className="chat-deleted chat-glass"><Glass/>{botError || 'This account has been deleted.'}</div> :
         <Composer drafts={drafts} peer={peer} focused={active && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
-          editLatest={hasNewer ? undefined : editAction(page.messages.at(-1))}
+          openQuote={openQuote} editLatest={hasNewer ? undefined : editAction(page.messages.at(-1))}
           end={end} fileDrop={drop} error={error} report={report} setPickerOpen={setPickerOpen}/>}
       {selecting && <SelectionActions peer={peer} selection={selection} forward={messages => setForwarding({ messages, selected: true })}/>}
     </footer>
     {hovering && <div className="chat-drop">{peer.bot ? 'Drop one photo here' : chat.sendAttachment ? 'Drop files here' :
       chat.canSendVideos ? 'Drop photos and videos here' : 'Drop photos here'}</div>}
     {details && <PeerProfile peer={portrait?.person ?? peer} member={portrait?.kind} groupId={portrait ? peer.id : undefined} open={open}
-      close={closeProfile} sidebar={portrait ? undefined : sidebar} find={portrait ? undefined : find} messageMember={messageMember}/>}
+      close={closeProfile} showInChat={showInChat && jumpFromMedia} sidebar={portrait ? undefined : sidebar} find={portrait ? undefined : find} messageMember={messageMember}/>}
     {member && <MentionProfile person={member} dismiss={() => showMember(undefined)}
       open={member.id !== account.id && groupMemberProfile(peer, member.id, chat)
         ? () => { showMember(undefined); openProfile(member.id); } : undefined}/>}
@@ -1127,7 +1170,15 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
     {notice && <div role="status" className="chat-copied">{notice}</div>}
     {deleting && <DeleteMessageDialog message={deleting} peer={peer} deleteMessage={deleteMessage}
       dismiss={() => setDeleting(current => current === deleting ? undefined : current)}/>}
-    {gallery && media && <Gallery items={media} start={gallery} dismiss={dismiss}/>}
+    {gallery && media && <Gallery items={media} start={gallery} dismiss={dismiss}
+      showInChat={showInChat && (item => jumpFromMedia(gallery.profilePeer ?? peer.id, item))}
+      reply={canReply && !peer.deleted && !botError && !editing && !selecting && !details && !gallery.profilePeer ? key => {
+        const item = photoReplyTarget(loadGallery(), key);
+        if (!item || !stored(item, peer, account.id) || !present(item)) return;
+        dismiss();
+        closeSearch?.();
+        setPending({ reply: item });
+      } : undefined}/>}
     {location.point && <LocationViewer point={location.point} close={location.close} />}
   </section>;
 }

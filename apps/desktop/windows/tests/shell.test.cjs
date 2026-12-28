@@ -20,6 +20,29 @@ test('privileged IPC requires the bundled document in this window’s top frame'
   assert.ok(!isTrusted(event, win));
 });
 
+test('only a local regular source file can be attached from disk', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'pepper-source-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'README');
+  await fs.writeFile(file, Buffer.from([0, 255]));
+  const page = { mainFrame: { url: appURL } };
+  const event = { sender: page, senderFrame: page.mainFrame };
+  let check;
+  install({ webContents: page, isDestroyed: () => false }, {
+    ipcMain: { handle(channel, action) { if (channel === 'shell:regular-file') check = action; } },
+  });
+  assert.throws(() => check({ ...event, senderFrame: null }, file), /Untrusted/);
+  assert.equal(await check(event, file), true);
+  for (const source of [undefined, 'README', folder, file + '\0', 'https://example.com/document']) {
+    assert.equal(await check(event, source), false);
+  }
+  if (process.platform !== 'win32') {
+    const link = path.join(folder, 'link');
+    await fs.symlink(file, link);
+    assert.equal(await check(event, link), false);
+  }
+});
+
 test('paste prefers raw GIF bytes to a flattened PNG and restricts native clipboard access', async () => {
   const page = { mainFrame: { url: appURL } };
   const win = { webContents: page, isDestroyed: () => false };
@@ -102,10 +125,11 @@ test('only the viewer window can request the fixed photo menu, with no renderer-
   const event = { sender: page, senderFrame: page.mainFrame };
   const handlers = {};
   let choice;
+  const labels = ['Copy', 'Save As…'];
   install(win, {
     ipcMain: { handle(channel, action) { handlers[channel] = action; } },
     Menu: { buildFromTemplate(items) {
-      assert.deepEqual(items.map(item => item.label), ['Copy', 'Save As…']);
+      assert.deepEqual(items.map(item => item.label), labels);
       return { popup(options) {
         assert.equal(options.window, win);
         assert.deepEqual({ x: options.x, y: options.y }, point);
@@ -123,6 +147,15 @@ test('only the viewer window can request the fixed photo menu, with no renderer-
   assert.equal(await open(event, point), 'copy');
   choice = 1;
   assert.equal(await open(event, point), 'save');
+  choice = 0;
+  labels.unshift('Reply');
+  assert.equal(await open(event, { ...point, reply: true }), 'reply');
+  labels.splice(1, 0, 'Show in Chat');
+  choice = 1;
+  assert.equal(await open(event, { ...point, reply: true, showInChat: true }), 'showInChat');
+  labels.shift();
+  choice = 0;
+  assert.equal(await open(event, { ...point, showInChat: true }), 'showInChat');
 });
 
 test('pin, timestamp and news menus require an explicit choice in a trusted, in-window menu', async () => {
@@ -161,7 +194,11 @@ test('pin, timestamp and news menus require an explicit choice in a trusted, in-
   assert.equal(await news(event, point), false);
   choose = true;
   assert.equal(await news(event, point), true);
-  assert.deepEqual(labels, ['Pin chat', 'Unpin chat', 'Show Times', 'Hide Times', 'Unsubscribe', 'Unsubscribe']);
+  const shared = handlers['shell:shared-media-menu'];
+  assert.equal(await shared(event, point), true);
+  choose = false;
+  assert.equal(await shared(event, point), false);
+  assert.deepEqual(labels, ['Pin chat', 'Unpin chat', 'Show Times', 'Hide Times', 'Unsubscribe', 'Unsubscribe', 'Show in Chat', 'Show in Chat']);
 });
 
 test('photo copy writes only a decoded, in-bounds image from the trusted frame', async () => {

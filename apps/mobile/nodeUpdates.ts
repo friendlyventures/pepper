@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { localTime } from './localClock';
+import type { NodeRole } from './adminSignIn';
 import type { ChatsProps, Device } from './model';
 import { manageNode } from './nodeApi';
 
@@ -103,6 +104,9 @@ const reconnectGrace = 45_000;
 const handoffLimit = 4 * 60_000;
 
 export function useNodeUpdates(device: Device, connection: ChatsProps['connection'], reconnect: () => void) {
+  const [access, setAccess] = useState<{ device: Device; role?: NodeRole }>();
+  const currentRole = useRef<NodeRole | undefined>(undefined);
+  const role = access?.device === device ? access.role : undefined;
   const [snapshot, setSnapshot] = useState<{ device: Device; status: NodeUpdateStatus }>();
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState<NodeUpdateRequest['action']>();
@@ -115,13 +119,25 @@ export function useNodeUpdates(device: Device, connection: ChatsProps['connectio
     const epoch = revision;
     return () => {
       epoch.current += epoch.current % 2 ? 1 : 2;
+      currentRole.current = undefined;
       install.current = undefined;
     };
   }, [device]);
-  const receive = useCallback((epoch: number, value?: NodeUpdateStatus) => {
-    // A sync started before a configuration change must not undo the reply.
-    if (revision.current !== epoch || epoch % 2) return;
-    if (!valid(value)) {
+  const receive = useCallback((epoch: number, value?: NodeUpdateStatus, nextRole?: NodeRole) => {
+    // Mailbox pages arrive serially. A change of authority takes precedence
+    // over a concurrent POST and invalidates its response and restart callback.
+    if (currentRole.current !== nextRole) {
+      currentRole.current = nextRole;
+      setAccess({ device, role: nextRole });
+      revision.current += revision.current % 2 ? 1 : 2;
+      setPending(undefined);
+      setVisible(false);
+      setError('');
+      install.current = undefined;
+      setOrder(undefined);
+    } else if (revision.current !== epoch || epoch % 2) return;
+    // Nodes predating roles only send update status to the owner.
+    if ((nextRole !== undefined && nextRole !== 'owner' && nextRole !== 'admin') || !valid(value)) {
       setSnapshot(undefined);
       setVisible(false);
       setError('');
@@ -189,7 +205,8 @@ export function useNodeUpdates(device: Device, connection: ChatsProps['connectio
     return () => { hint.current = undefined; };
   }, [canCheckForRelease, status]);
 
-  if (!status) return { revision, receive, controls: undefined };
+  if (!status) return { revision, receive, role, controls: undefined };
+  const canConfigure = role === undefined || role === 'owner';
   const { phase, current, automatic, hour } = status;
   const unsupported = phase === 'unsupported';
   const view = progress(status, online, pending, ordering && !!error && phase === 'idle', error);
@@ -211,7 +228,7 @@ export function useNodeUpdates(device: Device, connection: ChatsProps['connectio
   }
 
   async function perform(command: NodeUpdateRequest) {
-    if (disabled || revision.current % 2) return;
+    if (disabled || revision.current % 2 || currentRole.current !== role) return;
     const epoch = ++revision.current;
     setPending(command.action);
     setError('');
@@ -255,7 +272,8 @@ export function useNodeUpdates(device: Device, connection: ChatsProps['connectio
     void perform({ action: 'install', ...install.current });
   }
 
-  return { revision, receive, controls: {
+  return { revision, receive, role, controls: {
+    canConfigure,
     ...view, current, automatic, hour, disabled, unsupported, visible, error,
     ordering, orderError, canCheckForRelease, checkInBackground,
     orderClient(onSuccess: () => void) { start(onSuccess); },
@@ -263,7 +281,7 @@ export function useNodeUpdates(device: Device, connection: ChatsProps['connectio
     close() { setVisible(false); },
     check() { void perform({ action: 'check' }); },
     configure(enabled: boolean, start: number) {
-      if (!unsupported) void perform({ action: 'configure', automatic: enabled, hour: start });
+      if (canConfigure && !unsupported) void perform({ action: 'configure', automatic: enabled, hour: start });
     },
     install() { start(); },
   } };

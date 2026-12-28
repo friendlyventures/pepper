@@ -24,12 +24,24 @@ export function messageSummary(message: Message) {
 
 export type MediaCorners = { top: number; left: number; right: number };
 export type PhotoJoins = { joinTop?: boolean; joinBottom?: boolean };
+// Only the transcript's media overlay travels with its thumbnail. Captions,
+// quotes and profile tiles keep their own presentation.
+export const MediaReactionOverlay = createContext<React.ReactNode>(null);
 export type MediaAnchor = {
   thumbnail: React.RefObject<React.ComponentRef<typeof View> | null>;
   corners?: MediaCorners;
+  reactions?: React.ReactNode;
+};
+export const photoQuoteCorners = { top: 7, left: 7, right: 7 };
+export type PhotoReplyTarget = {
+  peer: string;
+  quotedKey?: string;
+  thumbnail: MediaAnchor['thumbnail'];
+  reply: (item: Message) => void;
 };
 export type PhotoRequest = MediaAnchor & {
   message: Message; uri?: string; startTime?: number;
+  fromQuote?: boolean;
   // A profile grid and the transcript underneath can contain the same post.
   anchors?: ReadonlyMap<string, MediaAnchor>;
 };
@@ -51,6 +63,7 @@ export class PreviewCache<T> {
 
 export const PhotoPresentation = createContext<{
   photos: PreviewCache<string>;
+  registerReply: (target: PhotoReplyTarget) => () => void;
   present: (photo: PhotoRequest) => void;
   register: (key: string, anchor: MediaAnchor) => () => void;
   origin?: MediaAnchor['thumbnail'];
@@ -60,11 +73,12 @@ export const PhotoPresentation = createContext<{
 
 export function useMediaAnchor(message: Message, corners?: MediaCorners) {
   const viewer = useContext(PhotoPresentation);
+  const reactions = useContext(MediaReactionOverlay);
   const thumbnail = useRef<React.ComponentRef<typeof View>>(null);
   const key = galleryKey(message);
   const register = message.notificationPreview ? undefined : viewer?.register;
   const { top = 0, left = 0, right = 0 } = corners ?? {};
-  const anchor = useMemo(() => ({ thumbnail, corners: { top, left, right } }), [top, left, right]);
+  const anchor = useMemo(() => ({ thumbnail, corners: { top, left, right }, reactions }), [top, left, right, reactions]);
   useLayoutEffect(() => register?.(key, anchor), [register, key, anchor]);
   return { viewer, thumbnail, hidden: viewer?.active === key };
 }

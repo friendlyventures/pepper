@@ -3,7 +3,7 @@ import { Image as AdaptiveImage } from 'expo-image';
 import type { VideoThumbnail } from 'expo-video';
 import { useGlobalSearchParams, usePathname } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, BackHandler, Image, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Image, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { showAlert } from '../showAlert';
 import {
   GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture,
@@ -13,10 +13,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoRequest, usePhotoSource } from '../MessagePhoto';
+import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarget, type PhotoRequest, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
 import { useChat } from '../chatContext';
 import { peerId } from '../groups';
-import { canPreloadPhoto, galleryKey, galleryWindow } from '../mediaGallery';
+import { canPreloadPhoto, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
 import { useMediaGallery } from '../useConversationHistory';
 import { DownloadProgress } from '../TransferProgress';
 import { ClipPosters, DraftClip, GalleryClip, MotionClip, type MotionPlayback } from './MessageClip';
@@ -24,6 +24,7 @@ import { mediaLabel, type MediaInfo, type Message } from '../model';
 import type { PreparedPick } from '../pickerSelection';
 import { copyMedia, savePhoto } from '../savePhoto';
 import { useScreen } from './Screen';
+import { PhotoMenu, type PhotoMenuProps, useShowInChat } from './ShowInChat';
 import { SymbolView } from './symbols';
 import { mediaControl, themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
@@ -38,12 +39,6 @@ export function frameOf(anchor?: MediaAnchor) {
 // selected message never changes its position under the finger.
 type Page = { key: string; slot: number };
 type PhotoAction = 'copy' | 'save';
-type PhotoMenuProps = {
-  canOpen: boolean;
-  saved: boolean;
-  onPhotoMenu: (event: NativeSyntheticEvent<{ action: PhotoAction | 'open' | 'dismiss' }>) => void;
-};
-const PhotoMenu = requireNativeView<ViewProps & PhotoMenuProps & { menuButton: boolean }>('PepperActions', 'PhotoMenuView');
 
 function PhotoOptions(props: PhotoMenuProps) {
   const { color, base } = useStyles();
@@ -81,7 +76,13 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
   const { account: { id: account }, loadImage } = useChat();
   const photos = useMemo(() => new PreviewCache<string>(12), [loadImage]);
   const posters = useMemo(() => new PreviewCache<VideoThumbnail>(32), [loadImage]);
-  const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean } | null>(null);
+  const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean; returning?: MediaAnchor } | null>(null);
+  // A gallery can outlive its source cell, or the chat's permission to reply.
+  const [composer, setComposer] = useState<PhotoReplyTarget>();
+  const registerReply = useCallback((target: PhotoReplyTarget) => {
+    setComposer(target);
+    return () => setComposer(current => current === target ? undefined : current);
+  }, []);
   const present = useCallback((photo: PhotoRequest) => setOpen(state => state ?? {
     photo, path, peer, account, ready: false, controls: true, page: { key: galleryKey(photo.message), slot: 0 },
   }), [path, peer, account]);
@@ -99,12 +100,25 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
     map.set(key, anchor);
     return () => { if (map.get(key) === anchor) map.delete(key); };
   }, []);
-  const destination = useCallback((key: string) => frameOf((photo?.anchors ?? anchors.current).get(key)), [photo]);
+  const destination = useCallback((key: string) => {
+    if (photo?.fromQuote) return key === galleryKey(photo.message) ? frameOf(photo) : null;
+    return frameOf((photo?.anchors ?? anchors.current).get(key));
+  }, [photo]);
+  const reactionsFor = useCallback((key: string) =>
+    photo?.fromQuote || photo?.anchors ? null : anchors.current.get(key)?.reactions, [photo]);
   const reveal = useCallback(() => setOpen(state =>
     state && state.photo === photo && !state.ready ? { ...state, ready: true } : state), [photo]);
-  const active = open?.ready ? open.page.key : undefined;
-  const viewer = useMemo(() => ({ present, register, photos, viewing: !!photo, origin: photo?.thumbnail, active }),
-    [present, register, photos, photo, active]);
+  function reply(item: Message) {
+    // Restore the album under the fading scrim. The animation ends at the composer, not the stack.
+    if (!composer) return;
+    const returning = { thumbnail: composer.thumbnail, corners: photoQuoteCorners };
+    setOpen(state => state && state.photo === photo ? { ...state, returning } : state);
+    composer.reply(item);
+  }
+  // A quote has its own anchor. Never hide or advance the original album behind it.
+  const active = open?.ready && !open.returning && !open.photo.fromQuote ? open.page.key : undefined;
+  const viewer = useMemo(() => ({ present, register, photos, registerReply, viewing: !!photo, origin: photo?.thumbnail, active }),
+    [present, register, photos, registerReply, photo, active]);
   return (
     <ClipPosters.Provider value={posters}>
       <PhotoPresentation.Provider value={viewer}>
@@ -113,7 +127,9 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
           {children(!!photo, !!open && !open.controls)}
         </View>
         {open && <PhotoLightbox destination={destination} ready={open.ready} revealMedia={reveal} photo={open.photo} page={open.page} select={select} finish={finish}
-          controls={open.controls} show={show} />}
+          controls={open.controls} show={show} returning={open.returning} reactionsFor={reactionsFor}
+          onReply={!open.photo.anchors && composer?.peer === peerId(open.photo.message, account) &&
+            composer.quotedKey !== open.page.key ? reply : undefined} />}
       </PhotoPresentation.Provider>
     </ClipPosters.Provider>
   );
@@ -230,17 +246,26 @@ function GalleryPage({ slot, position, step, current, children }: {
 type ViewerProps = {
   ready: boolean; revealMedia: () => void;
   destination: (key: string) => ReturnType<typeof frameOf>;
+  reactionsFor?: (key: string) => ReactNode;
   page: Page; select: (page: Page) => void; finish: () => void;
   controls: boolean; show: (visible: boolean) => void;
 };
 
-function PhotoLightbox({ photo, ...viewer }: ViewerProps & { photo: PhotoRequest }) {
+function PhotoLightbox({ photo, onReply, ...viewer }: ViewerProps & {
+  photo: PhotoRequest; onReply?: (item: Message) => void; returning?: MediaAnchor;
+}) {
   const chat = useChat();
   const { setBusy, account, prioritizeMedia } = chat;
   const peer = peerId(photo.message, account.id);
+  const showInChat = useShowInChat();
   const items = useMediaGallery(chat, peer);
   const { current, index, previous, next } = galleryWindow(items, viewer.page.key);
   const origin = galleryKey(photo.message);
+  useLayoutEffect(() => {
+    if (photo.fromQuote && viewer.page.key === origin && !current) {
+      showAlert('Photo unavailable', 'The original photo is no longer in this conversation.');
+    }
+  }, [photo.fromQuote, viewer.page.key, origin, current]);
   useLayoutEffect(() => prioritizeMedia?.(viewer.page.key), [prioritizeMedia, viewer.page.key]);
   useEffect(() => {
     setBusy(true, 'automatic');
@@ -252,6 +277,9 @@ function PhotoLightbox({ photo, ...viewer }: ViewerProps & { photo: PhotoRequest
     return { key, message, uri: key === origin ? photo.uri : undefined, startTime: key === origin ? photo.startTime : undefined };
   }
   return <MediaViewer {...viewer} count={items.length} index={index} image={current?.image ?? photo.message.image!}
+    onShowInChat={current && canShowInChat(current) && peerId(current, account.id) === peer
+      ? () => showInChat(peer, current, viewer.finish) : undefined}
+    onReply={onReply && current && isReplyablePhoto(current) && peerId(current, account.id) === peer ? () => onReply(current) : undefined}
     entries={[entry(previous), entry(current), entry(next)]} initialAnchor={photo} />;
 }
 
@@ -259,15 +287,18 @@ type ViewerEntry = { key: string } & ({ message: Message; uri?: string; startTim
 
 // Both the transcript and draft preview page through the same gesture surface.
 // Drafts never enter the message gallery, download/cache pipeline, or save menu.
-export function MediaViewer({ destination, ready, revealMedia, page, select, finish, controls, show,
-  count, index, image, entries, initialAnchor, draft }: ViewerProps & {
+export function MediaViewer({ destination, reactionsFor, ready, revealMedia, page, select, finish, controls, show,
+  count, index, image, entries, initialAnchor, draft, onReply, onShowInChat, returning }: ViewerProps & {
   count: number; index: number; image: MediaInfo; entries: (ViewerEntry | undefined)[];
   initialAnchor?: MediaAnchor;
+  onReply?: () => void;
+  onShowInChat?: () => void;
+  returning?: MediaAnchor;
   draft?: { requestClose: RefObject<(() => void) | null>; remove: (key: string) => void; restoreInput?: () => void;
     quality?: ReactNode; motion?: ReactNode; choosing?: boolean };
 }) {
   const { width, height } = useWindowDimensions();
-  const { s: styles } = useStyles();
+  const { base, color, s: styles } = useStyles();
   const { rail, paddingTop, paddingRight, paddingLeft, bottom } = useScreen();
   const fit = Math.min(width / image.width, height / image.height);
   const w = image.width * fit;
@@ -284,9 +315,13 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
   const reduced = useReducedMotion();
   const inDraft = !!draft;
   const [initial] = useState(() => draft ? destination(page.key) : frameOf(initialAnchor));
+  // Snapshot only at the two ends of the trip. The gallery may have paged
+  // or received reactions while open. Never pass React elements to a worklet.
+  const [reactions, setReactions] = useState(() => reduced ? null : reactionsFor?.(page.key));
   const frame = useSharedValue(initial);
   const progress = useSharedValue(reduced ? 1 : 0);
   const closing = useSharedValue(false);
+  const replying = useSharedValue(false);
   const zoom = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -354,7 +389,7 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
     return () => clearTimeout(timer);
   }, [result]);
   const menuProps: PhotoMenuProps = {
-    canOpen: available, saved,
+    canOpen: available || (!!onShowInChat && !pending), saved, showInChat: !!onShowInChat, photoActions: available,
     onPhotoMenu: ({ nativeEvent: { action } }) => {
       if (action === 'open') {
         stopMotion();
@@ -362,6 +397,8 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
         setMenu(true);
       } else if (action === 'dismiss') {
         setMenu(false);
+      } else if (action === 'showInChat') {
+        if (!busy.current && !closing.get() && !settling.get() && position.get() === slot) onShowInChat?.();
       } else {
         void perform(action);
       }
@@ -404,7 +441,8 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
     return () => clearTimeout(timeout);
   }, [closing, inDraft, progress, ready, revealMedia]);
   const restoreInput = draft?.restoreInput;
-  function close() {
+  function close() { dismiss(); }
+  function dismiss(reply?: MediaAnchor) {
     if (menu) return;
     if (closing.get()) return;
     closing.set(true);
@@ -413,13 +451,20 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
     restoreInput?.();
     // Virtualized or offscreen rows have no visible return target. Fade in place.
     if (settling.get()) cancelAnimation(position);
-    const target = position.get() === slot ? destination(page.key) : null;
+    const target = reply ? frameOf(reply) : position.get() === slot ? destination(page.key) : null;
+    setReactions(!reply && target ? reactionsFor?.(page.key) : null);
+    replying.set(!!reply);
     frame.set(target && target.y + target.h / 2 > 0 && target.y - target.h / 2 < height ? target : null);
-    progress.set(withTiming(0, { ...timing, duration: inDraft ? 225 : 160 }, done => {
+    progress.set(withTiming(0, reply ? { duration: 315, easing: Easing.bezier(0.32, 0, 0.2, 1) } : { ...timing, duration: inDraft ? 225 : 160 }, done => {
       'worklet';
       if (done) scheduleOnRN(finish);
     }));
   }
+  // Measure after React has committed the quote, while the keyboard is still down.
+  const returnToComposer = useEffectEvent(dismiss);
+  useLayoutEffect(() => {
+    if (returning) returnToComposer(returning);
+  }, [returning]);
   useImperativeHandle(draft?.requestClose, () => close);
   const onBack = useEffectEvent(() => { close(); return true; });
   useEffect(() => {
@@ -580,7 +625,12 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
   const dim = useAnimatedStyle(() => ({
     opacity: progress.value * (zoom.value > 1 ? 1 : Math.max(0.1, 1 - Math.abs(y.value) / (height / 2))),
   }));
-  const hud = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const hud = useAnimatedStyle(() => ({ opacity: opacity.value * (replying.value ? progress.value : 1) }));
+  // The mask tracks the cropped image. Keep badges at their transcript
+  // size and inset, independent of the underlying image's zoom transform.
+  const badge = useAnimatedStyle(() => ({
+    opacity: frame.value && !replying.value ? (1 - progress.value) ** 2 : 0,
+  }));
   // Clip the visible media, not its letterboxed page. Keep the page at
   // constant size and scale it uniformly inside the moving crop window.
   const clip = useAnimatedStyle(() => {
@@ -639,6 +689,8 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
                 </GalleryPage>;
               })}
             </Animated.View>
+            {reactions && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+              style={[StyleSheet.absoluteFill, badge]}>{reactions}</Animated.View>}
           </Animated.View>
         </View>
       </GestureDetector>
@@ -685,10 +737,20 @@ export function MediaViewer({ destination, ready, revealMedia, page, select, fin
               if (settling.get() || closing.get()) return;
               draft.remove(page.key);
               close();
-            }} /> : !image.kind && <PhotoOptions key={page.key} {...menuProps} />}
+            }} /> : (!image.kind || onShowInChat) && <PhotoOptions key={page.key} {...menuProps} />}
           </View>
           <View pointerEvents="box-none" style={[styles.footer, { bottom: bottom + 12,
             paddingHorizontal: Math.max(paddingLeft, paddingRight) }]}>
+            {onReply && <Pressable testID="photo-reply" accessibilityRole="button" accessibilityLabel="Reply to photo"
+              disabled={!!pending || !!returning}
+              onPress={() => {
+                if (settling.get() || closing.get() || menu || pending || returning) return;
+                onReply();
+              }} style={({ pressed }) => [styles.reply, { right: paddingRight + 14 }, pressed && base.pressed]}>
+              <ControlSurface radius={22} fallback={color.surface} />
+              <SymbolView name="arrowshape.turn.up.left.fill" size={16} tintColor={color.text} weight="semibold" />
+              <Text style={styles.replyText} maxFontSizeMultiplier={1.2}>Reply</Text>
+            </Pressable>}
             {(count > 1 || (!image.kind && !draft?.quality)) && <View pointerEvents="none" style={styles.counter}>
               <Text accessible={false} testID="photo-counter" style={styles.count}>
                 {pending === 'save' ? 'Saving…' : saved ? 'Saved' : result?.key === page.key ? 'Copied' : `${index + 1} / ${count}`}
@@ -707,7 +769,9 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   mask: { position: 'absolute', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   clip: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   controls: { position: 'absolute', alignItems: 'center', gap: 8 },
-  footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 6 },
+  footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
+  reply: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 16 },
+  replyText: { color: color.text, fontWeight: '600', fontSize: 16 },
   counter: { backgroundColor: color.panel + 'ee', borderRadius: 20,
     paddingHorizontal: 12, paddingVertical: 6 },
   count: { color: color.text, fontWeight: '600', fontSize: 13, fontVariant: ['tabular-nums'] },

@@ -133,7 +133,7 @@ export function PairScreen({ initialLink, connect, setReviewing, tryDemo, contac
               style={({ pressed }) => [s.button, pressed && base.pressed]}>
               <Text style={base.copy}>Dismiss contact link</Text>
             </Pressable> : <Pressable accessibilityRole="button" testID="try-demo" onPress={tryDemo}
-              accessibilityHint="Explore Pepper on this phone without a server."
+              accessibilityHint="Explore Pepper on this device without a server."
               style={({ pressed }) => [s.button, pressed && base.pressed]}>
               <Text style={base.copy}>Try a demo</Text>
             </Pressable>}

@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Intents
+import PepperActions
 import UIKit
 
 // Darwin notifications carry no user data or authorization. They only wake
@@ -45,7 +46,11 @@ public final class PepperShareModule: Module {
       try inbox.clear()
       if let old { self.remove(old, keeping: []) }
     }.runOnQueue(queue)
-    AsyncFunction("pendingShare") { try ShareInbox.open().pending() }.runOnQueue(queue)
+    AsyncFunction("pendingShare") {
+      try ShareInbox.open().pending { id, document in
+        try OriginalDocuments.stageShare(id, size: document.size, copy: document.copy)
+      }
+    }.runOnQueue(queue)
     AsyncFunction("finishShare") { (id: String) in try ShareInbox.open().finish(id) }.runOnQueue(queue)
   }
 

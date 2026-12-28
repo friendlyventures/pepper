@@ -5,9 +5,10 @@ import { showAlert } from '../showAlert';
 
 import { prepareAttachments } from '../draftMedia';
 import type { Device, Person } from '../model';
-import { clearShareTargets, routeShare, type SharedItem, shares, shareTargets, syncShareTargets } from '../shares';
+import { clearShareTargets, finishShare, routeShare, type SharedItem, shares, shareScope, shareTargets, syncShareTargets } from '../shares';
 import { deferAutomaticUpdate } from '../updateLifecycle';
 import type { useMailbox } from '../useMailbox';
+import { DraftAttachment } from './AttachmentRow';
 import { sendHaptic } from './haptics';
 import { Sheet } from './Screen';
 import { mediaControl, themedStyles } from './theme';
@@ -22,7 +23,10 @@ export function useUnpairedSharing(unpaired: boolean) {
     const discard = async () => {
       const item = await shares?.pendingShare().catch(() => null);
       if (!live) return;
-      if (item) showAlert('Sign in to Pepper', 'Once signed in, share the item again.');
+      if (item) {
+        showAlert('Sign in to Pepper', 'Once signed in, share the item again.');
+        void finishShare(item).catch(() => {});
+      }
       void clearShareTargets();
     };
     const subscription = shares.addListener('onShare', discard);
@@ -53,14 +57,15 @@ export function ShareSheet({ book, device }: { book: Mailbox; device: Device }) 
     }
     if (route.action === 'send') {
       try {
-        book.sendShare(item.id, route.peer, item.text ?? '', item.media ?? []);
+        book.sendShare(item.id, route.peer, item.text ?? '', item.media ?? [], route.file);
         return false;
       } catch {
         // Leave the confirmed item in native storage until retried or cancelled.
         showAlert('Couldn’t queue this share', 'Review the message and try sending again.');
       }
     }
-    setReview(item);
+    // A general Android share need not have a shortcut's account binding.
+    setReview({ ...item, accountId: shareScope(device), file: route.file });
     return true;
   });
 
@@ -85,11 +90,11 @@ export function ShareSheet({ book, device }: { book: Mailbox; device: Device }) 
             break;
           }
           try {
-            if (receive(item)) return;
+            if (receive(item)) { live = false; return; }
           } catch (error) {
             showAlert('Couldn’t share', error instanceof Error ? error.message : 'Please try again.');
           }
-          await shares.finishShare(item.id);
+          await finishShare(item);
         }
       } catch {
         // Native storage can be locked. Retry on the next foreground.
@@ -108,18 +113,24 @@ export function ShareSheet({ book, device }: { book: Mailbox; device: Device }) 
     return () => { live = false; subscription.remove(); foreground.remove(); };
   }, [review, device]);
 
-  if (!review) return null;
-  return <Review key={review.id} item={review} book={book} close={() => {
-    void shares?.finishShare(review.id).catch(() => {}).then(() => setReview(undefined));
-  }} />;
+  const scope = shareScope(device);
+  useEffect(() => {
+    if (review && review.accountId !== scope) {
+      void finishShare(review).catch(() => {}).then(() => setReview(undefined));
+    }
+  }, [review, scope]);
+
+  if (!review || review.accountId !== scope || book.account.id !== device.account.id) return null;
+  return <Review key={review.id} item={review} book={book} onClose={() => setReview(undefined)} />;
 }
 
-function Review({ item, book, close }: { item: SharedItem; book: Mailbox; close: () => void }) {
+function Review({ item, book, onClose }: { item: SharedItem; book: Mailbox; onClose: () => void }) {
   const { base, color, s } = useStyles();
   const [peer, select] = useState(item.peer);
   const [query, filter] = useState('');
   const [text, edit] = useState(item.text ?? '');
   const [done, finish] = useState(false);
+  const [closing, setClosing] = useState(false);
   const { contacts, messages, account, canSendVideos } = book;
   const peers = useMemo(() => {
     const byId = new Map(contacts.map(person => [person.id, person]));
@@ -127,13 +138,24 @@ function Review({ item, book, close }: { item: SharedItem; book: Mailbox; close:
   }, [contacts, messages, account]);
   const selected = peers.find(p => p.id === peer);
   const { added, warning } = useMemo(() => prepareAttachments(item.media ?? [], !!canSendVideos, 0), [item, canSendVideos]);
-  const error = warning || (added.length && !book.canSendImages ? 'Update your node to share photos.' : '');
-  const disabled = done || !!error || !selected || (!added.length && !text.trim());
+  const error = warning || (item.file && !book.sendAttachment ? 'Update your node to send files.'
+    : item.file?.localFileId && !book.canSendLargeFiles ? 'Update the app and your node to send files over 4 MiB.'
+    : added.length && !book.canSendImages ? 'Update your node to share photos.' : '');
+  const disabled = closing || done || !!error || !selected || (!item.file && !added.length && !text.trim());
+
+  function close() {
+    if (closing) return;
+    setClosing(true);
+    void finishShare(item).then(onClose).catch(() => {
+      setClosing(false);
+      showAlert('Couldn’t close this share', 'Please try closing it again.');
+    });
+  }
 
   function send() {
     if (disabled || !selected) return;
     try {
-      book.sendShare(item.id, selected.id, text, added.map(file => file.image));
+      book.sendShare(item.id, selected.id, text, added.map(file => file.image), item.file);
       if (Platform.OS === 'android') sendHaptic();
       finish(true);
       close();
@@ -150,10 +172,11 @@ function Review({ item, book, close }: { item: SharedItem; book: Mailbox; close:
     </Pressable>;
   }
 
-  return <Sheet title={selected ? 'Share' : 'Share with'} close={close}>
+  return <Sheet title={selected ? 'Share' : 'Share with'} close={close} pending={closing}>
     {selected ? <>
       {row(selected, () => select(undefined))}
       <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
+        {item.file && <DraftAttachment attachment={item.file} />}
         {!!added.length && <ScrollView horizontal {...noScrollIndicators} contentContainerStyle={s.images}>
           {added.map(({ image, uri }, index) => <View key={index}>
             <Image accessibilityLabel={image.kind === 'gif' ? 'GIF' : image.kind ? 'Video' : 'Photo'}

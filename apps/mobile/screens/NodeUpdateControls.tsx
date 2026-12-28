@@ -23,7 +23,7 @@ export function NodeUpdateControls({ updates, desktop, Button }: {
     </View>
     {!unsupported && <>
       {updates.available && !updates.installing && <Button label="Update" primary disabled={disabled} onPress={updates.install} />}
-      <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 8 }}>
+      {updates.canConfigure && <View style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 8 }}>
         <SettingSwitchRow desktop={desktop} title="Automatic updates" value={updates.automatic}
           disabled={disabled} onValueChange={schedule.toggle} />
         {updates.automatic && <View style={{ gap: 6 }}>
@@ -35,7 +35,7 @@ export function NodeUpdateControls({ updates, desktop, Button }: {
           </View>
           {schedule.changed && <Button label="Save time" disabled={disabled} onPress={schedule.apply} />}
         </View>}
-      </View>
+      </View>}
       {!desktop && updates.canBackground
         ? <Button label="Run in background" primary onPress={updates.close} />
         : <Button label={updates.checkLabel} disabled={disabled} onPress={updates.check} />}

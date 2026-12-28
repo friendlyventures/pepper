@@ -1328,6 +1328,12 @@ function insertPhotos(device: Device, peer: string, text: string, replyTo: Messa
   return photos.map((photo, i) => enqueue(device, peer, i ? '' : text, i ? undefined : replyTo, photo, i ? undefined : mentions, ids?.[i]));
 }
 
+// Failed and canceling drafts still own their upload until deletion commits.
+// A database error must propagate so callers retain the staged copy.
+export function hasQueuedUpload(localFileId: string): boolean {
+  return !!db.getFirstSync('SELECT 1 FROM queue WHERE localFileId=?', localFileId);
+}
+
 // A crash after this commit but before clearing the native share must not
 // enqueue a second copy, even if the first has already reached the node.
 export function enqueueShare(device: Device, id: string, peer: string, text: string, photos: ChatImage[], file?: ChatAttachment) {

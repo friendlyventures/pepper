@@ -30,10 +30,27 @@ import kotlinx.coroutines.withContext
 class PepperActionsModule : Module() {
   private val downloads = DocumentDownloads()
   private val voice = VoiceMessages()
-  private val shares = IncomingShare()
+  private val shares = IncomingShare
   private val selectionShare = SelectionShare()
   private val context get() = requireNotNull(appContext.reactContext)
   private val pastes = mutableMapOf<Int, ImagePaste>()
+
+  private fun showItemMenu(tag: Int, label: String, icon: Int, promise: Promise) {
+    val anchor = appContext.findView<android.view.View>(tag)
+    if (anchor == null || !anchor.isShown || !anchor.isAttachedToWindow) {
+      promise.resolve(false)
+      return
+    }
+    // Resolve after dismissal. The action can move or remove the anchor.
+    val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor, Gravity.CENTER_HORIZONTAL)
+    var selected = false
+    popup.menu.add(label).setIcon(icon)
+    popup.setForceShowIcon(true)
+    popup.setOnMenuItemClickListener { selected = true; true }
+    popup.setOnDismissListener { promise.resolve(selected) }
+    anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    popup.show()
+  }
 
   override fun definition() = ModuleDefinition {
     Name("PepperActions")
@@ -52,12 +69,11 @@ class PepperActionsModule : Module() {
       withContext(Dispatchers.Default) { canPlayHdrVideo(display, width, height) }
     }
     Events("onImagePaste", "onVoiceEnd", "onShare")
-    OnNewIntent { intent ->
-      if (shares.receive(context, intent)) sendEvent("onShare", emptyMap<String, Any>())
+    OnNewIntent { _ ->
+      if (shares.hasPending()) sendEvent("onShare", emptyMap<String, Any>())
     }
     AsyncFunction("pendingShare") Coroutine { ->
-      withContext(Dispatchers.Main) { shares.receive(context, appContext.currentActivity?.intent) }
-      shares.pending(context)
+      withContext(Dispatchers.Main) { shares.pending(appContext) }
     }
     AsyncFunction("finishShare") { id: String -> shares.finish(id) }.runOnQueue(Queues.MAIN)
     AsyncFunction("beginSelectionShare") Coroutine { ->
@@ -72,12 +88,13 @@ class PepperActionsModule : Module() {
     AsyncFunction("abortSelectionShare") Coroutine { id: String ->
       withContext(Dispatchers.IO) { selectionShare.abort(id) }
     }
-    AsyncFunction("syncShareTargets") { accountId: String, targets: List<ShareTarget> ->
-      ShareShortcuts.sync(context, accountId, targets)
+    AsyncFunction("syncShareTargets") Coroutine { accountId: String, targets: List<ShareTarget> ->
+      withContext(Dispatchers.Main) { shares.bind(accountId) }
+      withContext(Dispatchers.IO) { ShareShortcuts.sync(context, accountId, targets) }
     }
     AsyncFunction("donateShare") { accountId: String, peer: String -> ShareShortcuts.used(context, accountId, peer) }
     AsyncFunction("clearShareTargets") Coroutine { ->
-      withContext(Dispatchers.Main) { shares.finish(null) }
+      withContext(Dispatchers.Main) { shares.bind(null) }
       withContext(Dispatchers.IO) { ShareShortcuts.sync(context, null, emptyList()) }
     }
     AsyncFunction("prepareCameraCapture") Coroutine { uri: String, video: Boolean ->
@@ -133,21 +150,10 @@ class PepperActionsModule : Module() {
     AsyncFunction("copyMedia") Coroutine { base64: String, kind: String -> copyMedia(appContext, base64, kind) }
     AsyncFunction("savePhoto") Coroutine { jpeg: String -> savePhoto(appContext, jpeg) }
     AsyncFunction("showPinMenu") { tag: Int, pinned: Boolean, promise: Promise ->
-      val anchor = appContext.findView<android.view.View>(tag)
-      if (anchor == null || !anchor.isShown || !anchor.isAttachedToWindow) {
-        promise.resolve(false)
-        return@AsyncFunction
-      }
-      // Resolve only once the menu is gone. Pinning moves the anchor into a different list row.
-      val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor, Gravity.CENTER_HORIZONTAL)
-      var selected = false
-      popup.menu.add(if (pinned) "Unpin" else "Pin")
-        .setIcon(if (pinned) R.drawable.pepper_unpin else R.drawable.pepper_pin)
-      popup.setForceShowIcon(true)
-      popup.setOnMenuItemClickListener { selected = true; true }
-      popup.setOnDismissListener { promise.resolve(selected) }
-      anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-      popup.show()
+      showItemMenu(tag, if (pinned) "Unpin" else "Pin", if (pinned) R.drawable.pepper_unpin else R.drawable.pepper_pin, promise)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("showInChatMenu") { tag: Int, promise: Promise ->
+      showItemMenu(tag, "Show in Chat", R.drawable.pepper_chat, promise)
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("resumeComposer") { tag: Int ->
       val editor = appContext.findView<android.view.View>(tag) as? EditText ?: return@AsyncFunction false
@@ -208,6 +214,8 @@ class PepperActionsModule : Module() {
       Events("onPhotoMenu")
       Prop("menuButton") { view: PhotoMenuView, value: Boolean -> view.menuButton = value }
       Prop("canOpen") { view: PhotoMenuView, value: Boolean -> view.isEnabled = value }
+      Prop("showInChat") { view: PhotoMenuView, value: Boolean -> view.showInChat = value }
+      Prop("photoActions") { view: PhotoMenuView, value: Boolean -> view.photoActions = value }
       Prop("saved") { view: PhotoMenuView, value: Boolean -> view.saved = value }
     }
     View(PhotoGrid::class) {

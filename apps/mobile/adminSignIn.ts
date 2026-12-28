@@ -1,4 +1,15 @@
-// Only the authenticated owner sync can supply this. It is never a Contact,
+export type NodeRole = 'owner' | 'admin' | 'member';
+
+export function webAdmin(role?: NodeRole) {
+  if (role !== 'owner' && role !== 'admin') return;
+  return {
+    title: 'Web admin',
+    value: role === 'owner' ? 'Owner' : 'Admin',
+    detail: 'Open Manage node on your node’s setup page. Request a sign-in code, then find it in Chats.',
+  };
+}
+
+// Only the authenticated account sync can supply this. It is never a Contact,
 // Message, notification or deep link, even when an ordinary sender uses our name.
 export type AdminSignIn = {
   id: string;
@@ -13,10 +24,11 @@ export const signInSubtitle = 'View your code.';
 export const signInWarning = 'Only enter this code if you opened Manage node at this address. Never share it. If you didn’t request it, ignore this message.';
 
 // Consume separately from the archive, including rejected and stale requests.
-export function takeSignIn(page: { account: { id: string }; adminSignIn?: AdminSignIn }, account: string, now: number) {
+export function takeSignIn(page: { account: { id: string }; nodeRole?: NodeRole; adminSignIn?: AdminSignIn }, account: string, now: number) {
   const request = page.adminSignIn;
   delete page.adminSignIn;
   if (account !== page.account.id) return;
+  if (page.nodeRole !== undefined && page.nodeRole !== 'owner' && page.nodeRole !== 'admin') return;
   if (!request || typeof request.id !== 'string' || !request.id ||
       typeof request.code !== 'string' || !/^[0-9]{8}$/.test(request.code) ||
       typeof request.origin !== 'string' ||

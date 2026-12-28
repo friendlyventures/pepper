@@ -338,7 +338,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     setQuery('');
     setHighlight(null);
   }
-  function open(next: Panel, id: string | null = selected, hit?: SearchResult) {
+  function open(next: Panel, id: string | null = selected, hit?: SearchResult, media?: Message) {
     if (hit) {
       // An indexed hit may disappear during sync between rendering and activation.
       if (refreshing) return;
@@ -357,7 +357,10 @@ export function Inbox({ focused, invitation, dismiss }: {
         setHighlight(hit.key);
         setResultOpen(true);
         setTarget(hit.message);
-      } else stopSearch();
+      } else {
+        stopSearch();
+        if (media) setTarget(media);
+      }
       dismiss();
       setPanel(next);
       setSelected(id);
@@ -689,6 +692,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
           closeSearch={scoped && stopSearch} inlineSearch={!!scoped && layout !== 'split'}
+          showInChat={(peer, message) => open(null, peer, undefined, message)}
           target={target} handled={() => setTarget(undefined)}
           back={backTarget && { ...backTarget, onClick: back }} />
       </GifPosterContext.Provider>}

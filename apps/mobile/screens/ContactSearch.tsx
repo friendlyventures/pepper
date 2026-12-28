@@ -25,10 +25,11 @@ export function useContactSearch<Item>(rows: Item[], label = 'Search contacts') 
   return { enabled, query, setQuery, list, titleProps };
 }
 
-export function SearchableContacts<Item>({ search, onOpenSearch, contentContainerStyle, header, bottomClearance = 0, ...props }:
+export function SearchableContacts<Item>({ search, onOpenSearch, contentContainerStyle, header, bottomClearance = 0, persistent = false, ...props }:
   Omit<FlatListProps<Item>, 'ListHeaderComponent'> & {
     header: ReactNode;
     bottomClearance?: number;
+    persistent?: boolean;
     onOpenSearch?: () => void;
     search: ReturnType<typeof useContactSearch<Item>>;
   }) {
@@ -36,15 +37,16 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
   const { enabled, query, setQuery, list } = search;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const filtering = query.length > 0;
-  const [initialOffset] = useState(filtering ? undefined : collapsedOffset);
-  const [hidden, setHidden] = useState(!filtering);
+  const [initialOffset] = useState(filtering || persistent ? undefined : collapsedOffset);
+  const [hidden, setHidden] = useState(!filtering && !persistent);
   const positioned = useRef(false);
-  const collapsible = enabled && !filtering;
+  const collapsible = enabled && !filtering && !persistent;
   // Keep clearance out of the measured content. Otherwise a list that fits
   // by a few points can scroll past Search solely to reveal empty space.
   const [viewport, setViewport] = useState(0);
   const [content, setContent] = useState(0);
-  const overflows = viewport > 0 && content > viewport + (collapsible ? height : 0) + 0.5;
+  const available = viewport - (enabled && persistent ? height : 0);
+  const overflows = available > 0 && content > available + (collapsible ? height : 0) + 0.5;
   const offset = useSharedValue(initialOffset?.y ?? 0);
   useScrollOffset(list, offset);
   // Keep the field in the viewport's hit-test tree even when the first rows
@@ -55,7 +57,7 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
     transform: [{ translateY: -Math.min(filtering ? 0 : height, offset.value) }],
   }));
   useAnimatedReaction(
-    () => !filtering && offset.value >= height - 0.5,
+    () => collapsible && offset.value >= height - 0.5,
     (next, previous) => { if (next !== previous) scheduleOnRN(setHidden, next); },
   );
 
@@ -69,7 +71,8 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
 
   return (
     <View style={[base.screen, s.clip]} onLayout={bottomClearance ? event => setViewport(event.nativeEvent.layout.height) : undefined}>
-      {enabled && <Animated.View style={[s.row, pin]} pointerEvents={hidden ? 'none' : 'auto'}
+      {/* Keep tablet sidebar search outside the list's keyboard-adjusted scroll range. */}
+      {enabled && <Animated.View style={[s.row, persistent ? s.fixed : pin]} pointerEvents={hidden ? 'none' : 'auto'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
         {onOpenSearch ? <Pressable testID="open-chat-search" accessibilityRole="button" accessibilityLabel="Search"
           style={s.field} onPress={onOpenSearch}>
@@ -103,7 +106,7 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
         snapToOffsets={collapsible && !SearchSnap ? stops : undefined} snapToEnd={false}
         bounces alwaysBounceVertical overScrollMode="always" scrollEventThrottle={16}
         onScrollBeginDrag={() => input.current?.blur()}
-        contentContainerStyle={[contentContainerStyle, enabled && s.space, collapsible && s.scrollRange]}
+        contentContainerStyle={[contentContainerStyle, enabled && !persistent && s.space, collapsible && s.scrollRange]}
       />
     </View>
   );
@@ -114,6 +117,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   // layout pass as safe-area changes. Long lists retain their natural height.
   scrollRange: { flexGrow: 1, marginBottom: -height, ...Platform.select({ android: { paddingBottom: height } }) },
   clip: { overflow: 'hidden' },
+  fixed: { position: 'relative' },
   space: { paddingTop: height },
   row: { position: 'absolute', left: 0, right: 0, top: 0,
     height, paddingTop: 8, paddingBottom: 4, paddingHorizontal: 20, flexDirection: 'row',

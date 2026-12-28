@@ -4,10 +4,17 @@ import CoreServices
 enum AttachmentData {
   static let maxSize = 4 * 1024 * 1024
 
-  // Only read a regular file explicitly chosen through NSOpenPanel. Bound
+  static func isLocalFile(_ url: URL) -> Bool {
+    url.isFileURL && url.path.hasPrefix("/") && !url.path.hasPrefix("//") && !url.path.contains("\0") &&
+      (url.host?.isEmpty != false || url.host == "localhost") &&
+      url.user == nil && url.password == nil && url.port == nil && url.query == nil && url.fragment == nil &&
+      !url.pathComponents.contains("..") && !url.hasDirectoryPath
+  }
+
+  // Only read a regular file explicitly chosen, dropped or pasted. Bound
   // the read itself in case the file grows after the metadata check.
   static func withSource<T>(_ url: URL, _ work: (FileHandle, stat) throws -> T) throws -> T {
-    guard url.isFileURL, url.host?.isEmpty != false || url.host == "localhost" else {
+    guard isLocalFile(url) else {
       throw CocoaError(.fileReadUnsupportedScheme)
     }
     let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
@@ -60,7 +67,7 @@ enum AttachmentData {
   }
 }
 
-// Only the native picker and drag receiver supply source URLs. Pending messages
+// Only the native picker, paste and drag receivers supply source URLs. Pending messages
 // retain an opaque handle to an immutable copy across application restarts.
 actor LargeFileStore {
   static let shared = LargeFileStore()

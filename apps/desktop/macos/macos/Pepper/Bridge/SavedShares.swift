@@ -27,9 +27,9 @@ final class PepperSavedShares: RCTEventEmitter {
     sendEvent(withName: "PepperSavedShare", body: nil)
   }
 
-  @objc func setAccount(_ scope: String?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  @objc func setAccount(_ scope: String?, largeFiles: Bool, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
-      try ShareInbox.setAccount(scope)
+      try ShareInbox.setAccount(scope, largeFiles: largeFiles)
       resolve(true)
     } catch CocoaError.fileNoSuchFile {
       // Local ad hoc builds have no signed App Group.
@@ -52,10 +52,12 @@ final class PepperSavedShares: RCTEventEmitter {
         do {
           var media: [[String: Any]] = []
           for url in item.files {
-            let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
-            if type?.conforms(to: .movie) == true || type?.conforms(to: .image) == true {
+            if try Self.isMedia(url, asFile: item.asFile) {
               guard var image = await PhotoPaste.sharedMedia(url) else {
-                result["error"] = "Couldn’t save this media. Try a smaller photo or shorter clip."
+                // ImageIO can report a read denial as a failed decode. Let
+                // storage errors reach the retry path before discarding it.
+                try AttachmentData.withSource(url) { _, _ in }
+                result["error"] = "Couldn’t process this media. To keep the original, share one item and select Save as file."
                 return resolve(result)
               }
               image.removeValue(forKey: "poster")
@@ -65,16 +67,16 @@ final class PepperSavedShares: RCTEventEmitter {
                 result["error"] = "Share documents one at a time."
                 return resolve(result)
               }
-              let bytes = try AttachmentData.pick(url)
-              result["file"] = ["kind": "file", "name": url.lastPathComponent, "size": bytes.count,
-                                "jpeg": bytes.base64EncodedString()]
+              var file = try await LargeFileStore.shared.stage(url, large: true)
+              file["kind"] = "file"
+              result["file"] = file
             }
           }
           result["media"] = media
           resolve(result)
         } catch let failure as CocoaError where [.fileReadTooLarge, .fileReadUnsupportedScheme,
                                                  .fileReadCorruptFile, .fileReadNoSuchFile].contains(failure.code) {
-          result["error"] = "Couldn’t save this file. Share a nonempty file up to 4 MiB."
+          result["error"] = "Couldn’t save this file. Share a nonempty file up to 4 GiB."
           resolve(result)
         } catch {
           reject("share", "Couldn’t read the shared file.", error)
@@ -83,6 +85,13 @@ final class PepperSavedShares: RCTEventEmitter {
     } catch {
       reject("share", "Couldn’t open the share inbox.", error)
     }
+  }
+
+  private static func isMedia(_ url: URL, asFile: Bool?) throws -> Bool {
+    // Preserve the confirmed choice even for formats the host can't identify.
+    if let asFile { return !asFile }
+    let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
+    return type?.conforms(to: .movie) == true || type?.conforms(to: .image) == true
   }
 
   @objc func finish(_ id: String, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {

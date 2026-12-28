@@ -14,7 +14,8 @@ import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { avatarGutter, bubbleInsets, bubbleTimeGap, stackSpan, chatToolbar, compactChat, composerHeight, gifPanel, maxPhotoWidth, maxTextBubble, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
 import { gifQuery, useInlineGif, type GifItem } from '../../../mobile/inlineGif';
 import { useComposerTyping } from '../../../mobile/useComposerTyping';
-import { prepareAttachment } from './chatPhotos';
+import { prepareAttachment, QuoteThumbnail } from './chatPhotos';
+import { photoBadge, photoQuote } from '../../shared/photoReply';
 import { DraftQuality, DraftStrip } from './DraftQuality';
 import { AttachmentControl } from './AttachmentRow';
 import { MAX_ATTACHMENT_BYTES } from '../../../mobile/attachments';
@@ -39,6 +40,10 @@ export const desktopChatStyle = {
   '--bubble-y': bubbleInsets.paddingVertical + 'px',
   '--bubble-limit': maxTextBubble + 'px',
   '--photo-limit': maxPhotoWidth + 'px',
+  '--photo-badge-width': photoBadge.width + 'px',
+  '--photo-badge-height': photoBadge.height + 'px',
+  '--photo-badge-emoji': photoBadge.emoji + 'px',
+  '--photo-badge-count': photoBadge.count + 'px',
   '--composer-height': composerHeight + 'px',
   '--action-slot': sendSlot + 'px',
   '--chat-top': chatToolbar.top + 'px',
@@ -53,17 +58,20 @@ export const desktopChatStyle = {
   '--gif-height': gifPanel.height + 'px',
 };
 export type Action = { edit: Message } | { reply: Message };
-export type Launch = { sent: Message; source: DOMRect; reply?: DOMRect; image: boolean; poster?: string; offset: number };
+export type Launch = { sent: Message; source: DOMRect; reply?: DOMRect; image: boolean; singlePhoto?: boolean; poster?: string; offset: number };
 
 export function Quote({ message, peer }: { message?: Message; peer: Person }) {
   const { account } = useChat();
+  const photo = photoQuote(message);
   return <span className="chat-quote">
+    {photo && message && <QuoteThumbnail key={photo.key} message={message}/>}
     <strong>{!message ? 'Message unavailable' : message.sender === account.id ? 'You' : groupAuthor(peer, message.sender).name}</strong>
-    {message && <span>{messagePreview(message)}</span>}
+    {message && <span>{photo?.label ?? messagePreview(message)}</span>}
   </span>;
 }
 
-export function Composer({ drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest }: {
+export function Composer({ drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest, openQuote }: {
+  openQuote: (message: Message) => void;
   editLatest?: () => void;
   present: (message: Message) => boolean;
   drafts: Map<string, Draft>; peer: Person; focused: boolean; pending?: Action; launch: (motion: Launch) => void;
@@ -223,7 +231,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
     try {
       const active = () => !!input.current;
       const originals = !!chat.canSendLargeFiles;
-      const item = await (file ? prepareFile(file, originals, active) : pickFile(originals, active));
+      const item = await (file ? prepareFile(file, originals, active, true) : pickFile(originals, active));
       if (item && active()) update({ attachment: item });
       else if (item) discardDraftFile(item);
       input.current?.focus({ preventScroll: true });
@@ -239,7 +247,8 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
     if (peer.bot && (files.length > 1 || images?.length)) return report('Choose one still photo.');
     if (command) return report('Close GIF search before attaching a file.');
     if (editing || recording || attachment) return report('Attach files to a new message.');
-    if (source === 'drop' && files.length === 1 && isDocumentDrop(files[0].name, files[0].type)) {
+    if (source !== 'picker' && files.some(file => isDocumentDrop(file.name, file.type))) {
+      if (files.length > 1) return report('Attach files one at a time, separately from photos and videos.');
       return addFile(files[0]);
     }
     if (!supports) return report('Update your node to send photos.');
@@ -298,7 +307,8 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
     typingChanged(text);
   }
 
-  const reply = draft.reply && { sender: draft.reply.sender, id: draft.reply.id };
+  const replyingTo = draft.reply;
+  const reply = replyingTo && { sender: replyingTo.sender, id: replyingTo.id };
   function selectGif(item: GifItem, origin: DOMRect) {
     void gifs.choose(item, file => {
       const sent = send(peer.id, '', reply, file);
@@ -340,13 +350,15 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
       const first = stripView?.firstElementChild;
       // A stack always sends its cover, even when scrolled out of view.
       // Reuse only the bounded still rendered for the staged item.
-      const thumbnail = (stack ? first : stripView?.lastElementChild)?.querySelector<HTMLImageElement>('.draft-thumb-preview img');
+      const thumbnail = (stack ? first : stripView?.lastElementChild)?.querySelector('img');
       const poster = thumbnail?.naturalWidth && Math.max(thumbnail.naturalWidth, thumbnail.naturalHeight) <= 640
         ? thumbnail.currentSrc : undefined;
       const origin = stack && first && first.getBoundingClientRect().left >= stripView.getBoundingClientRect().left
         ? first : stripView?.lastElementChild ?? field;
       const reply = sent.replyTo && field.closest('.chat-field')?.querySelector('.chat-intent .chat-quote')?.getBoundingClientRect();
-      launch({ sent, source: origin.getBoundingClientRect(), reply, image: !!images?.length, poster, offset: attachment ? 0 : field.scrollTop });
+      const singlePhoto = images?.length === 1 && !images[0].kind && !sent.replyTo && !!stripView;
+      launch({ sent, source: origin.getBoundingClientRect(), reply, image: !!images?.length, singlePhoto, poster,
+        offset: attachment ? 0 : field.scrollTop });
       update({ text: '', mentions: undefined, reply: undefined, images: undefined, botPhotoRevision: undefined, attachment: undefined });
       stop();
     } catch (cause) {
@@ -400,7 +412,10 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
           <Pencil size={15} aria-hidden />
           <strong>{editLabel}</strong>
           <span dir="auto">{messagePreview(editing)}</span>
-        </div> :
+        </div> : replyingTo && photoQuote(replyingTo) ?
+          <button className="chat-preview-photo" onClick={() => openQuote(replyingTo)}>
+            <Quote message={replyingTo} peer={peer}/>
+          </button> :
           <Quote message={draft.reply} peer={peer}/>}
         <button aria-label={editing ? 'Cancel edit' : 'Cancel reply'} onClick={cancel} disabled={saving || preparing || gifs.sending}><X size={14} strokeWidth={3}/></button>
       </div>}

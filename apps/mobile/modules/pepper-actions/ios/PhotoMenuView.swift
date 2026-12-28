@@ -36,6 +36,12 @@ final class PhotoMenuView: ExpoView, UIContextMenuInteractionDelegate {
   var saved = false {
     didSet { button?.menu = menu() }
   }
+  var showInChat = false {
+    didSet { button?.menu = menu() }
+  }
+  var photoActions = true {
+    didSet { button?.menu = menu() }
+  }
   private lazy var hold = UIContextMenuInteraction(delegate: self)
   private var button: PhotoOptionsButton?
 
@@ -59,15 +65,22 @@ final class PhotoMenuView: ExpoView, UIContextMenuInteractionDelegate {
   }
 
   private func menu() -> UIMenu {
-    UIMenu(children: [
-      UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+    var actions: [UIAction] = []
+    if showInChat {
+      actions.append(UIAction(title: "Show in Chat", image: UIImage(systemName: "bubble.left")) { [weak self] _ in
+        self?.onPhotoMenu(["action": "showInChat"])
+      })
+    }
+    if photoActions {
+      actions.append(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
         self?.onPhotoMenu(["action": "copy"])
-      },
-      UIAction(title: "Save", image: UIImage(systemName: "square.and.arrow.down"),
-               attributes: saved ? .disabled : []) { [weak self] _ in
+      })
+      actions.append(UIAction(title: "Save", image: UIImage(systemName: "square.and.arrow.down"),
+                              attributes: saved ? .disabled : []) { [weak self] _ in
         self?.onPhotoMenu(["action": "save"])
-      },
-    ])
+      })
+    }
+    return UIMenu(children: actions)
   }
 
   func contextMenuInteraction(_ interaction: UIContextMenuInteraction,

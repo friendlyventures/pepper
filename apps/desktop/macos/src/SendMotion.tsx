@@ -8,7 +8,7 @@ import { photoJoinRadius, photoSize } from '../../../mobile/MessagePhoto';
 import type { Message } from '../../../mobile/model';
 import { glassDuration } from '../../../mobile/screens/glassFlight';
 import { startsNewDay } from '../../../mobile/transcriptDates';
-import { sendDateOpacity } from '../../shared/sendMotion';
+import { photoFlightDuration, photoFlightFrames, sendDateOpacity } from '../../shared/sendMotion';
 import { GlassText, makeGlassFlight } from './GlassText';
 import { useColors } from './ui';
 import { BubbleTime, fitsClock } from './BubbleTime';
@@ -50,7 +50,7 @@ type Destination = { row: React.RefObject<View | null>; bubble: React.RefObject<
 export type SendDateMotion = { opacity: Animated.Value; translateY: Animated.AnimatedInterpolation<number> };
 type Flight = {
   date?: SendDateMotion;
-  glass?: ReturnType<typeof makeGlassFlight>; stack: boolean;
+  glass?: ReturnType<typeof makeGlassFlight>; stack: boolean; singlePhoto: boolean;
   emoji?: { value: string; receipt: Animated.AnimatedInterpolation<number>; quote?: React.RefObject<View | null> };
   message: Message; stage: Box; from: Box; reply?: Box; thumbnail?: Box; uri?: string;
   previous?: { key: string; row: View; height: number };
@@ -89,8 +89,8 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
     return () => { live = false; sub.remove(); transparency.remove(); };
   }, []);
 
-  function launch(field: TextInput | null, message: Message, { footerHeight, typingHeight, uri, stack }: {
-    footerHeight: number; typingHeight: number; uri?: string; stack: boolean;
+  function launch(field: TextInput | null, message: Message, { footerHeight, typingHeight, uri, stack, singlePhoto }: {
+    footerHeight: number; typingHeight: number; uri?: string; stack: boolean; singlePhoto: boolean;
   }) {
     const bounds = stage.current?.getBoundingClientRect();
     const from = field?.getBoundingClientRect();
@@ -116,7 +116,7 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
       glass: liquid && !emoji &&
         !message.image && !message.attachment && !message.replyTo && message.body
         ? makeGlassFlight(progress, from.height) : undefined,
-      message, stage: bounds, from, offset: scroll.current, typingHeight, stack,
+      message, stage: bounds, from, offset: scroll.current, typingHeight, stack, singlePhoto,
       previous: latest && row ? { key: albumKey(latest), row, height: row.getBoundingClientRect().height } : undefined,
       retiringReceipt: latestOutgoing && height ? { key: albumKey(latestOutgoing), height: lift(height) } : undefined,
       footerHeight, remaining,
@@ -196,6 +196,7 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
   const c = useColors();
   const content = useMessageContent(message);
   const settle = React.useEffectEvent(finish);
+  const singlePhoto = flight.singlePhoto && !!thumbnail && !!uri;
 
   useLayoutEffect(() => {
     if (!to) return;
@@ -203,7 +204,8 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
     // composer. A slow list commit must not consume the first part of the flight.
     const text = !message.image && !message.attachment;
     const easing = text ? Easing.bezier(0.28, 0, 0.18, 1) : Easing.bezier(0.24, 0.47, 0.23, 1);
-    const duration = glass ? glassDuration : 290;
+    const travel = singlePhoto ? photoFlightDuration : 290;
+    const duration = glass ? glassDuration : travel;
     const distance = to.lift;
     let previous: number | undefined;
     let elapsed = 0;
@@ -212,7 +214,7 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
       // Anchor to a display tick. The first callback can itself be late.
       if (previous !== undefined) elapsed += Math.min(now - previous, elapsed === 0 ? 1000 / 60 : 32);
       previous = now;
-      const fraction = easing(Math.min(1, elapsed / 290));
+      const fraction = easing(Math.min(1, elapsed / travel));
       remaining.current = distance * (1 - fraction);
       progress.setValue(fraction);
       date?.opacity.setValue(sendDateOpacity(elapsed, duration));
@@ -222,7 +224,7 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
     }
     let frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [to, progress, remaining, message, glass, date]);
+  }, [to, progress, remaining, message, glass, date, singlePhoto]);
 
   const x = from.left - stage.left;
   const y = from.top - stage.top;
@@ -295,9 +297,21 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
   const shellHeight = photo ? (to.caption ? to.caption + dy + captionInset : 0) : to.height;
   const shellTop = to.top + to.height - shellHeight;
   const photoTop = shellTop - (photo?.height ?? 0);
-  // Give the image and its caption a common edge throughout the flight.
-  const left = move(origin ? origin.left - stage.left : x, to.left);
-  const shellWidth = move(origin?.width ?? to.width, to.width);
+  // Sample the same curve for every layer. The caption follows the bottom
+  // edge while the leading edge of the photo starts moving before it grows.
+  const samples = singlePhoto && origin && photo && photoFlightFrames(to.width - origin.width, photo.height - origin.height);
+  function travel(start: number, end: number, path: 'grow' | 'left' | 'top' | 'seam' | 'bottom') {
+    if (!samples) return move(start, end);
+    return progress.interpolate({
+      inputRange: samples.map(frame => frame.p),
+      outputRange: samples.map(({ p, grow, arc, inset, lift }) => {
+        const offset = path === 'left' ? inset : path === 'top' ? -arc : path === 'seam' ? -lift : path === 'bottom' ? lift : 0;
+        return start + (end - start) * (path === 'grow' ? grow : p) + offset;
+      }),
+    });
+  }
+  const left = travel(origin ? origin.left - stage.left : x, to.left, 'left');
+  const shellWidth = travel(origin?.width ?? to.width, to.width, 'grow');
   const width = to.width - 2 * dx;
   const fade = progress.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 0.92, 1] });
 
@@ -312,14 +326,14 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
       position: 'absolute', zIndex: 1, backgroundColor: c.outgoing,
       borderRadius: photo ? 0 : 15, borderBottomLeftRadius: 15, borderBottomRightRadius: move(15, 5),
       width: shellWidth, height: move(y + from.height - shellY, shellHeight), opacity: fade,
-      left, top: move(shellY, shellTop) }} />}
+      left, top: travel(shellY, shellTop, 'seam') }} />}
     <View accessibilityElementsHidden pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 3 }]}>
       {photo && thumbnail && uri && <Animated.View style={{
         position: 'absolute', overflow: 'hidden', backgroundColor: quote || to.caption ? c.outgoing : 'transparent',
         borderRadius: move(12, quote ? 0 : 15),
         borderBottomLeftRadius: move(12, to.caption ? 0 : 15), borderBottomRightRadius: move(12, to.caption ? 0 : 5),
-        width: shellWidth, height: move(thumbnail.height, photo.height),
-        left, top: move(thumbnail.top - stage.top, photoTop),
+        width: shellWidth, height: travel(thumbnail.height, photo.height, 'grow'),
+        left, top: travel(thumbnail.top - stage.top, photoTop, 'top'),
       }}>
         <View style={[StyleSheet.absoluteFill, {
           overflow: 'hidden',
@@ -346,7 +360,8 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
       </Animated.View>}
       {!!message.body && <Animated.View style={{
         position: 'absolute', overflow: 'hidden', width,
-        left: move(x + dx, to.left + dx), bottom: move(stage.height - y - from.height + 8, stage.height - to.top - to.height + captionInset),
+        left: travel(x + dx, to.left + dx, 'left'),
+        bottom: travel(stage.height - y - from.height + 8, stage.height - to.top - to.height + captionInset, 'bottom'),
         height: move(draftHeight, to.caption),
       }}>
         <Animated.View style={{ position: 'absolute', width, bottom: 0,
@@ -355,8 +370,8 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
         </Animated.View>
       </Animated.View>}
       {clockOpacity && (!photo || !!message.body) && <Animated.View style={{
-        position: 'absolute', width: to.width, left: move(x, to.left),
-        bottom: move(stage.height - y - from.height, stage.height - to.top - to.height),
+        position: 'absolute', width: to.width, left: travel(x, to.left, 'left'),
+        bottom: travel(stage.height - y - from.height, stage.height - to.top - to.height, 'bottom'),
         paddingHorizontal: dx, paddingBottom: dy, opacity: clockOpacity,
       }}><BubbleTime createdAt={message.createdAt} mine /></Animated.View>}
     </View>
