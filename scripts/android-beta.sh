@@ -2,6 +2,34 @@
 # Run from a clean checkout after npm ci. Keep the actual signing material out
 # of Gradle and Metro. Disable Expo's debug signing and sign both outputs after Gradle exits.
 set -eu
+
+# Defaults preserve local builds; the two-CPU hosted runner supplies a smaller
+# reviewed profile. Validate before any Expo, Gradle or credential access.
+profile_number() {
+  name=$1 value=$2 minimum=$3 maximum=$4
+  case "$value" in ''|0*|*[!0-9]*) echo "Invalid $name" >&2; exit 1;; esac
+  if [ "${#value}" -gt 5 ] || [ "$value" -lt "$minimum" ] || [ "$value" -gt "$maximum" ]; then
+    echo "Invalid $name" >&2
+    exit 1
+  fi
+}
+workers=${PEPPER_ANDROID_GRADLE_WORKERS-6}
+heap_mb=${PEPPER_ANDROID_GRADLE_HEAP_MB-6144}
+metaspace_mb=${PEPPER_ANDROID_GRADLE_METASPACE_MB-1024}
+profile_number PEPPER_ANDROID_GRADLE_WORKERS "$workers" 1 8
+profile_number PEPPER_ANDROID_GRADLE_HEAP_MB "$heap_mb" 1024 8192
+profile_number PEPPER_ANDROID_GRADLE_METASPACE_MB "$metaspace_mb" 256 2048
+if [ "$#" -eq 1 ] && [ "$1" = --print-profile ]; then
+  printf 'workers=%s heap_mb=%s metaspace_mb=%s\n' "$workers" "$heap_mb" "$metaspace_mb"
+  exit 0
+fi
+
+code=${1:?Pass an increasing Android version code}
+case "$code" in ''|0*|*[!0-9]*) echo "Expected a positive version code" >&2; exit 1;; esac
+if [ "${#code}" -gt 10 ] || [ "$code" -gt 2100000000 ]; then
+  echo 'Expected an Android version code at most 2100000000' >&2
+  exit 1
+fi
 cd "$(dirname "$0")/../apps/mobile"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -33,9 +61,6 @@ else
   echo 'Expected VERSION_CODE [--unsigned|--release-build]' >&2
   exit 1
 fi
-code=${1:?Pass an increasing Android version code}
-case "$code" in ''|0*|*[!0-9]*) echo "Expected a positive version code" >&2; exit 1;; esac
-
 # Expo generates android/ from app.json. Override the version for this build
 # without rewriting project configuration or committing generated files.
 npx --no-install expo prebuild --platform android --no-install
@@ -53,7 +78,7 @@ allprojects { project ->
 }
 GRADLE
 PEPPER_VERSION_CODE="$code" ./gradlew --init-script "$init/version.gradle" \
-  --max-workers=6 '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g' \
+  --max-workers="$workers" "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=${metaspace_mb}m" \
   -PreactNativeArchitectures=arm64-v8a :app:assembleRelease :app:bundleRelease
 if [ "$#" = 2 ]; then
   apk=app/build/outputs/apk/release/app-release-unsigned.apk
