@@ -28,6 +28,25 @@ test('known inputs select affected suites and mixed changes take their union', (
     { ...full, advisories: false });
 });
 
+test('desktop keyboard changes keep Windows coverage without building Pepper Node or the Cargo auditor', () => {
+  const inbox = 'apps/desktop/macos/src/Inbox.tsx';
+  const keyboard = [
+    inbox,
+    'apps/desktop/shared/chatListKeys.test.mjs',
+    'apps/desktop/shared/chatListKeys.ts',
+    'apps/desktop/windows/scripts/switcher-smoke.cjs',
+    'apps/desktop/windows/src/Sidebar.tsx',
+  ];
+  assert.deepEqual(planChecks([inbox]), { ...baseline, javascript: true });
+  assert.deepEqual(planChecks(keyboard), { ...full, node: false, advisories: false });
+  assert.deepEqual(planChecks([...keyboard, 'apps/node/src/main.rs']), { ...full, advisories: false });
+  for (const path of ['macos/src/crypto.ts', 'macos/src/secureStore.ts', 'macos/src/updateGuard.ts',
+    'macos/src/Unknown.tsx', 'macos/src/Inbox.swift', 'windows/scripts/sign-update.cjs',
+    'windows/scripts/verify-release.cjs', 'windows/scripts/unknown-smoke.cjs']) {
+    assert.deepEqual(planChecks([...keyboard, 'apps/desktop/' + path]), full, path);
+  }
+});
+
 test('CI, release, dependencies, shared fixtures, unknown and malformed inputs run everything', () => {
   for (const path of ['.github/workflows/security-ci.yml', '.github/dependabot.yml', 'ci/plan-security-ci.mjs',
     'apps/node/tests/fixtures/hdr.mp4', 'apps/mobile/modules/pepper-iroh/rust/src/lib.rs',

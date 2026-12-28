@@ -22,7 +22,8 @@ export function planChecks(paths) {
         path === 'apps/node/tests/node.rs') {
       plan.node = true;
     } else if (/^apps\/(?:backend\/(?:src|test)|push)\/.+\.(?:[cm]?js|tsx?)$/.test(path) ||
-               /^apps\/mobile\/(?:screens|src\/app)\/.+\.tsx?$/.test(path)) {
+               /^apps\/mobile\/(?:screens|src\/app)\/.+\.tsx?$/.test(path) ||
+               /^apps\/desktop\/macos\/src\/(?:Inbox|PinGrid|QuickSwitcher|SidebarMenu)\.tsx$/.test(path)) {
       plan.javascript = true;
     } else if (/^apps\/mobile\/(?:[\w+-]+\.tsx?|links\/.+\.tsx?|test\/.+\.mjs)$/.test(path) ||
                /^apps\/desktop\/(?:shared|windows\/src)\/.+\.(?:[cm]?js|tsx?|css)$/.test(path)) {
@@ -30,6 +31,9 @@ export function planChecks(paths) {
       // Test the real renderer and native share add-on, but its Rust transport
       // and Windows Hello executable have independent source trees.
       plan.javascript = plan.windows = true;
+    } else if (path === 'apps/desktop/windows/scripts/switcher-smoke.cjs') {
+      // The Electron host loads this smoke test. Other scripts include signing and installer checks.
+      plan.javascript = plan.windows = plan.windowsNative = true;
     } else if (/^apps\/desktop\/windows\/(?:transport\/src|passkeys|outgoing|electron|tests)\/.+\.(?:rs|cpp|h|cjs)$/.test(path)) {
       plan.windows = plan.windowsNative = true;
     } else {
