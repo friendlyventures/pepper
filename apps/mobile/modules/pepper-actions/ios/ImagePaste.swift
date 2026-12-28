@@ -1,3 +1,4 @@
+import Darwin
 import UIKit
 import UniformTypeIdentifiers
 
@@ -100,6 +101,10 @@ final class ImagePaste: NSObject, UITextPasteDelegate {
 // Ask explicitly for animation before generic image, which can offer only a
 // first-frame PNG. Keep the provider's temporary URL inside its callback.
 enum AppleMediaProvider {
+  // Keep these values local: the share extension links this file without the
+  // host app's OriginalDocuments implementation.
+  private static let originalMovieLimit = 4 * 1024 * 1024 * 1024
+  private static let copyChunk = 1024 * 1024
   // Pepper stores animated GIFs as MP4s. Other apps receive a normal movie.
   static let loopMarker = "org.friendlyventures.pepper.loop"
 
@@ -117,61 +122,83 @@ enum AppleMediaProvider {
     let type: UTType = preferred == .image && provider.hasItemConformingToTypeIdentifier(UTType.png.identifier)
       ? .png : preferred
     let progress = Progress(totalUnitCount: 1)
-    let request: Progress
-    if !fromPicker && type != .movie {
-      request = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
-        let task = Task { @MainActor in
-          guard !progress.isCancelled else { return }
-          guard let data else { return completion(nil) }
-          let image = try? await pastedImage(data, importer: type == .gif ? nil : importer)
-          if !progress.isCancelled { completion(image) }
-          else { importer?.discard(image) }
-        }
-        progress.cancellationHandler = { task.cancel() }
+    // A data representation materializes the entire provider value before our
+    // size check. File representations also work for data-backed providers and
+    // let us reject an oversized item before making an app-owned copy.
+    let loop = !fromPicker && type == .movie && provider.registeredTypeIdentifiers.contains(loopMarker)
+    let request = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+      guard !progress.isCancelled else { return }
+      guard let url, url.isFileURL else {
+        return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
       }
-    } else {
-      let loop = !fromPicker && type == .movie && provider.registeredTypeIdentifiers.contains(loopMarker)
-      request = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+      let copy = MotionAttachment.temporary(url.pathExtension)
+      // The explicit photo-picker path supports original movies up to 4 GiB.
+      // Clipboard/share conversions stay at the 128 MiB media input limit.
+      let limit = fromPicker && importer != nil && type == .movie
+        ? originalMovieLimit : MotionAttachment.inputLimit
+      do {
+        try copyBounded(url, to: copy, limit: limit)
+      } catch {
+        return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
+      }
+      let task = Task { @MainActor in
+        defer { try? FileManager.default.removeItem(at: copy) }
         guard !progress.isCancelled else { return }
-        guard let url, url.isFileURL else {
-          return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
+        var item: [String: Any]?
+        if loop {
+          // The private clipboard marker is a request, not proof that the
+          // MP4 is silent or free from auxiliary tracks.
+          item = try? await importer?.loop(copy)
+        } else if let importer, type != .gif {
+          item = try? await importer.load(copy, type == .movie)
+        } else {
+          item = try? await (type == .movie ? MotionAttachment.movie(copy) : MotionAttachment.image(copy))
         }
-        let copy = MotionAttachment.temporary(url.pathExtension)
-        do {
-          try FileManager.default.copyItem(at: url, to: copy)
-        } catch {
-          try? FileManager.default.removeItem(at: copy)
-          return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
-        }
-        let task = Task { @MainActor in
-          defer { try? FileManager.default.removeItem(at: copy) }
-          guard !progress.isCancelled else { return }
-          var item: [String: Any]?
-          if loop {
-            // The private clipboard marker is a request, not proof that the
-            // MP4 is silent or free from auxiliary tracks.
-            item = try? await importer?.loop(copy)
-          } else if let importer, type != .gif {
-            item = try? await importer.load(copy, type == .movie)
-          } else {
-            item = try? await (type == .movie ? MotionAttachment.movie(copy) : MotionAttachment.image(copy))
-          }
-          if !progress.isCancelled { completion(item) }
-          else { importer?.discard(item) }
-        }
-        progress.cancellationHandler = { task.cancel() }
+        if !progress.isCancelled { completion(item) }
+        else { importer?.discard(item) }
       }
+      progress.cancellationHandler = { task.cancel() }
     }
     progress.addChild(request, withPendingUnitCount: 1)
     return progress
   }
 
-  private static func pastedImage(_ data: Data, importer: AppleDraftImporter?) async throws -> [String: Any]? {
-    guard data.count <= MotionAttachment.inputLimit else { return nil }
-    guard let importer else { return try await MotionAttachment.image(data) }
-    let url = MotionAttachment.temporary("image")
-    defer { try? FileManager.default.removeItem(at: url) }
-    try data.write(to: url, options: .completeFileProtection)
-    return try await importer.load(url, false)
+  static func copyBounded(_ source: URL, to destination: URL, limit: Int) throws {
+    guard source.isFileURL, destination.isFileURL, (1...originalMovieLimit).contains(limit) else {
+      throw CocoaError(.fileReadUnsupportedScheme)
+    }
+    let properties = try source.resourceValues(forKeys: [.isSymbolicLinkKey])
+    guard properties.isSymbolicLink == false else { throw CocoaError(.fileReadNoPermission) }
+    let input = try FileHandle(forReadingFrom: source)
+    defer { try? input.close() }
+    var attributes = stat()
+    guard fstat(input.fileDescriptor, &attributes) == 0,
+          attributes.st_mode & S_IFMT == S_IFREG,
+          let expected = Int(exactly: attributes.st_size), (1...limit).contains(expected) else {
+      throw CocoaError(.fileReadTooLarge)
+    }
+    if let free = try destination.deletingLastPathComponent()
+      .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+      .volumeAvailableCapacityForImportantUsage, free < Int64(expected) + 8 * 1024 * 1024 {
+      throw CocoaError(.fileWriteOutOfSpace)
+    }
+    do {
+      try Data().write(to: destination, options: [.withoutOverwriting, .completeFileProtection])
+      let output = try FileHandle(forWritingTo: destination)
+      defer { try? output.close() }
+      var copied = 0
+      while true {
+        // Recheck while streaming in case the provider mutates its file.
+        let bytes = try input.read(upToCount: min(copyChunk, limit - copied + 1)) ?? Data()
+        if bytes.isEmpty { break }
+        guard bytes.count <= limit - copied else { throw CocoaError(.fileReadTooLarge) }
+        try output.write(contentsOf: bytes)
+        copied += bytes.count
+      }
+      guard copied == expected else { throw CocoaError(.fileReadCorruptFile) }
+    } catch {
+      try? FileManager.default.removeItem(at: destination)
+      throw error
+    }
   }
 }

@@ -183,8 +183,9 @@ private struct ShareSheet: View {
             }
             guard let attachment else { throw CocoaError(.fileReadCorruptFile) }
             media.append(attachment)
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                    let value = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
+          } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+            guard let value = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String
+            else { throw CocoaError(.fileReadUnsupportedScheme) }
             parts.append(value)
           } else {
             throw CocoaError(.fileReadUnsupportedScheme)

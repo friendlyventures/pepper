@@ -51,6 +51,9 @@ test('only the main release workflow can advance the index and a delayed run can
   const endpoint = 'https://updates.peppermessenger.com/releases';
   const ref = 'refs/heads/main';
   const repository = 'friendlyventures/pepper';
+  const oldRepositoryId = '1511855758';
+  const opsRepositoryId = '1514332952';
+  const opsRepository = 'friendlyventures/pepper-ops';
   let index = { ios: 149, iosInternal: [120], android: 94, node: '0.62.0' };
   let writes = 0, customMetadata;
   const bucket = {
@@ -63,8 +66,8 @@ test('only the main release workflow can advance the index and a delayed run can
       return index = JSON.parse(json);
     },
   };
-  async function promote(changes, overrides = {}, repositoryId = '123456789') {
-    const token = await new SignJWT({ repository, ref, repository_id: '123456789',
+  async function promote(changes, overrides = {}, repositoryId = oldRepositoryId) {
+    const token = await new SignJWT({ repository, ref, repository_id: oldRepositoryId,
       repository_owner_id: '159575147', repository_visibility: 'private', event_name: 'workflow_run',
       workflow_ref: repository + '/.github/workflows/release-feed.yml@' + ref, ...overrides })
       .setProtectedHeader({ alg: 'RS256' }).setIssuer('https://token.actions.githubusercontent.com')
@@ -74,13 +77,23 @@ test('only the main release workflow can advance the index and a delayed run can
   }
   assert.equal((await promote({ ios: 200 }, {}, '')).status, 403);
   assert.equal((await promote({})).status, 400);
-  assert.equal((await promote({}, { repository_visibility: 'public' })).status, 400);
+  assert.equal((await promote({}, { repository_visibility: 'public' })).status, 403);
   for (const claims of [{ repository_id: '123456788' }, { repository: 'friendlyventures/other' },
     { repository_owner_id: '159575148' }, { repository_visibility: 'internal' },
     { repository_visibility: undefined }, { ref: 'refs/heads/dev' },
     { workflow_ref: 'other' }, { event_name: 'pull_request' }]) {
     assert.equal((await promote({ ios: 200 }, claims)).status, 403);
   }
+  const opsClaims = { repository_id: opsRepositoryId, repository: opsRepository,
+    workflow_ref: opsRepository + '/.github/workflows/release-feed.yml@' + ref, environment: 'feed' };
+  assert.equal((await promote({}, opsClaims, oldRepositoryId)).status, 403);
+  assert.equal((await promote({}, {}, opsRepositoryId)).status, 403);
+  assert.equal((await promote({}, opsClaims, opsRepositoryId)).status, 400);
+  assert.equal((await promote({}, { ...opsClaims, environment: undefined }, opsRepositoryId)).status, 403);
+  assert.equal((await promote({}, { ...opsClaims, environment: 'node' }, opsRepositoryId)).status, 403);
+  assert.equal((await promote({}, { ...opsClaims, repository_visibility: 'public' }, opsRepositoryId)).status, 403);
+  assert.equal((await promote({}, { ...opsClaims, workflow_ref: 'other' }, opsRepositoryId)).status, 403);
+  assert.equal((await promote({}, opsClaims, '1514332953')).status, 403);
   assert.equal((await promote({ ios: 200, url: 'bad' })).status, 400);
   assert.equal((await promote({ ios: 148, android: 93, node: '0.9.0' })).status, 200);
   assert.equal(writes, 0);

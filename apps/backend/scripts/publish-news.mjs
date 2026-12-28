@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { newsLimit, newsOrigin, newsURL, parseNews } from '../../mobile/pepperNews.ts';
+import { createR2Publisher } from '../src/r2Publisher.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const types = { jpg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4' };
@@ -51,8 +52,16 @@ async function publish(mode) {
   const correction = /^--replace-poster=([1-9]\d*):([a-f0-9]{64})$/.exec(mode);
   if (mode !== '--local' && mode !== '--publish' && !correction) throw Error('Invalid news publication mode');
   const remote = mode !== '--local';
-  const put = (key, file, type) => execFileSync('cf', ['r2', 'objects', 'put', key, '--bucket-name', 'pepper-ota',
-    '--file', file, '--content-type', type, ...(remote ? [] : ['--local'])], { stdio: 'inherit' });
+  let publisher;
+  const put = async (key, file, type) => {
+    if (!remote) {
+      execFileSync('cf', ['r2', 'objects', 'put', key, '--bucket-name', 'pepper-ota',
+        '--file', file, '--content-type', type, '--local'], { stdio: 'inherit' });
+    } else {
+      publisher ??= createR2Publisher();
+      await publisher.putVerified(key, readFileSync(file), type);
+    }
+  };
   async function current() {
     const response = await fetch(newsURL, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw Error('Check the deployed news endpoint');
@@ -85,7 +94,7 @@ async function publish(mode) {
   for (const [key, { file, type }] of files) {
     const url = newsOrigin + '/' + key;
     if (live.some(p => p.media?.image === url || p.media?.video === url)) continue;
-    put(key, file, type);
+    await put(key, file, type);
     if (remote) {
       // The serving route may still be rolling out after a Worker deployment.
       for (let attempt = 0; ; attempt++) {
@@ -107,10 +116,11 @@ async function publish(mode) {
     const file = join(temp, 'news.json');
     writeFileSync(file, raw);
     if (remote && !same(live, await current())) throw Error('The published feed changed. Review and retry.');
-    put('news.json', file, 'application/json');
+    await put('news.json', file, 'application/json');
     if (remote && !same(next, await current())) throw Error('Check the published index before retrying');
   } finally {
     rmSync(temp, { recursive: true, force: true });
+    publisher?.close();
   }
 }
 

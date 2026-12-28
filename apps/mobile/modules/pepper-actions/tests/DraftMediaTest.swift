@@ -32,6 +32,12 @@ enum DraftMediaTest {
     fixture(image, transparent: false)
     let original = try Data(contentsOf: image)
     precondition(original.range(of: Data("PRIVATE-FIXTURE".utf8)) != nil)
+    let provider = NSItemProvider(item: original as NSData, typeIdentifier: UTType.jpeg.identifier)
+    let pasted = await withCheckedContinuation { continuation in
+      _ = AppleMediaProvider.load(provider) { continuation.resume(returning: $0) }
+    }
+    precondition(pasted?["jpeg"] as? String != nil, "A data-backed provider must load through a bounded file")
+    try await checkProviderBounds()
     let preview = try await store.preview(image, movie: false, original: "Photo.jpg")
     try FileManager.default.removeItem(at: image)
     let source = preview["source"] as! [String: Any]
@@ -96,6 +102,35 @@ enum DraftMediaTest {
         try await checkLivePhoto(URL(fileURLWithPath: clip), long: URL(fileURLWithPath: CommandLine.arguments[2]))
       }
     }
+  }
+
+  static func checkProviderBounds() async throws {
+    let source = MotionAttachment.temporary("bin")
+    let copy = MotionAttachment.temporary("bin")
+    let rejected = MotionAttachment.temporary("bin")
+    defer {
+      for url in [source, copy, rejected] { try? FileManager.default.removeItem(at: url) }
+    }
+    try Data([1, 2, 3]).write(to: source)
+    try AppleMediaProvider.copyBounded(source, to: copy, limit: 3)
+    let copied = try Data(contentsOf: copy)
+    precondition(copied == Data([1, 2, 3]))
+    do {
+      try AppleMediaProvider.copyBounded(source, to: rejected, limit: 2)
+      fatalError("An oversized provider file must be rejected before copying")
+    } catch CocoaError.fileReadTooLarge {
+      precondition(!FileManager.default.fileExists(atPath: rejected.path))
+    }
+
+    let large = MotionAttachment.temporary("mov")
+    defer { try? FileManager.default.removeItem(at: large) }
+    try Data().write(to: large)
+    let output = try FileHandle(forWritingTo: large)
+    try output.truncate(atOffset: UInt64(MotionAttachment.inputLimit + 1))
+    try output.close()
+    let movie = try await MotionAttachment.movie(large)
+    let image = try await MotionAttachment.image(large)
+    precondition(movie == nil && image == nil)
   }
 
   static func checkLivePhoto(_ clip: URL, long: URL) async throws {

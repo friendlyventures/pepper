@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID, sign, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -6,6 +5,7 @@ import mime from 'mime-types';
 import { checkMobileRelease } from '../../../ci/mobile-release.mjs';
 import { checkMobileBundle } from '../../../scripts/check-mobile-bundle.mjs';
 import { updateKey } from '../src/updateKey.js';
+import { createR2Publisher, publishAssetsThenPointers } from '../src/r2Publisher.js';
 
 const mobile = '../mobile';
 const { expo } = JSON.parse(readFileSync(`${mobile}/app.json`));
@@ -62,16 +62,13 @@ function prepare(os) {
   return { pointer, file, id };
 }
 
-function put(name, file, type) {
-  execFileSync('cf', ['r2', 'objects', 'put', name, '--bucket-name', 'pepper-ota',
-    '--file', file, '--content-type', type], { stdio: 'inherit' });
-}
-
 // Prepare every requested platform before publishing anything. Upload shared
 // assets once and change each signed pointer only after all assets are live.
 const releases = (platform ? [platform] : ['ios', 'android']).map(prepare);
-for (const [objectKey, { file, contentType }] of files) put(objectKey, file, contentType);
-for (const { pointer, file, id } of releases) {
-  put(pointer, file, 'application/json');
-  console.log(`Published ${id} to ${pointer}`);
+const publisher = createR2Publisher();
+try {
+  await publishAssetsThenPointers(files, releases, publisher.putVerified);
+  for (const { pointer, id } of releases) console.log(`Published ${id} to ${pointer}`);
+} finally {
+  publisher.close();
 }

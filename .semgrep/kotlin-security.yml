@@ -1,0 +1,62 @@
+rules:
+  # Semgrep CE checks selected API patterns, not cross-file dataflow.
+  - id: pepper.kotlin.trust-all-hostnames
+    languages: [kotlin]
+    severity: ERROR
+    message: Do not accept every TLS hostname; verify the peer identity.
+    pattern-either:
+      - pattern: 'HostnameVerifier { $HOST, $SESSION -> true }'
+      - pattern: 'HostnameVerifier { _, _ -> true }'
+
+  - id: pepper.kotlin.webview-native-bridge
+    languages: [kotlin]
+    severity: WARNING
+    message: Review this WebView native bridge; restrict trusted origins and validate every message.
+    pattern: '$VIEW.addJavascriptInterface($OBJECT, $NAME)'
+
+  - id: pepper.kotlin.webview-universal-file-access
+    languages: [kotlin]
+    severity: ERROR
+    message: Do not allow WebView file URLs to access other origins.
+    pattern-either:
+      - pattern: '$SETTINGS.allowUniversalAccessFromFileURLs = true'
+      - pattern: '$SETTINGS.allowFileAccessFromFileURLs = true'
+      - pattern: '$SETTINGS.setAllowUniversalAccessFromFileURLs(true)'
+      - pattern: '$SETTINGS.setAllowFileAccessFromFileURLs(true)'
+
+  - id: pepper.kotlin.weak-digest
+    languages: [kotlin]
+    severity: WARNING
+    message: Review MD5 or SHA-1 use; it must not protect passwords, signatures, or untrusted integrity checks.
+    patterns:
+      - pattern: 'MessageDigest.getInstance($ALGORITHM)'
+      - metavariable-regex:
+          metavariable: $ALGORITHM
+          regex: '(?i)^"(MD5|SHA-?1)"$'
+
+  - id: pepper.kotlin.ecb-cipher
+    languages: [kotlin]
+    severity: ERROR
+    message: ECB leaks plaintext patterns; use an authenticated cipher mode.
+    patterns:
+      - pattern: 'Cipher.getInstance($TRANSFORMATION)'
+      - metavariable-regex:
+          metavariable: $TRANSFORMATION
+          regex: '(?i)^"[^"]*/ECB(?:/[^"]*)?"$'
+
+  - id: pepper.kotlin.world-readable-storage
+    languages: [kotlin]
+    severity: ERROR
+    message: Do not use world-readable or world-writable app storage.
+    pattern-either:
+      - pattern: 'Context.MODE_WORLD_READABLE'
+      - pattern: 'Context.MODE_WORLD_WRITEABLE'
+
+  - id: pepper.kotlin.unsafe-pending-intent
+    languages: [kotlin]
+    severity: WARNING
+    message: Set explicit immutable or carefully scoped mutable flags on this PendingIntent.
+    pattern-either:
+      - pattern: 'PendingIntent.getActivity($CONTEXT, $REQUEST, $INTENT, 0)'
+      - pattern: 'PendingIntent.getService($CONTEXT, $REQUEST, $INTENT, 0)'
+      - pattern: 'PendingIntent.getBroadcast($CONTEXT, $REQUEST, $INTENT, 0)'
