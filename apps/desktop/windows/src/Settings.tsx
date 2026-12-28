@@ -195,7 +195,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -268,7 +268,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
       </section>
       {!demo && <Notifications />}
       <section>
-        <h2>{accountTitle}</h2>
+        <h2 className="win-account-heading">{accountTitle}{nodeStatus && <span>{nodeStatus}</span>}</h2>
         <div className="win-card">
           {relayNote && <p>{relayNote}</p>}
           {webAdmin && <>

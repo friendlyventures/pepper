@@ -665,34 +665,96 @@ test('a lost read retries promptly, then backs off, and a failed old path cannot
   assert.ok(!states.includes('offline'));
 });
 
-test('only a sustained relay on the current route warns, and direct recovery clears it during idle sync', async t => {
+test('Settings gets the selected mailbox route immediately but only a sustained relay warns', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   mail.ackReceipts(mail.nextReceipts());
   const transitions = [];
   observeSync = (value, previous) => {
-    if (value !== previous && (value === device || previous === device)) transitions.push(value === device);
+    if (value !== previous && (value?.device === device || previous?.device === device)) {
+      transitions.push([value?.path, !!value?.warn]);
+    }
   };
   // A server field cannot supply a route hint, even on an older native build.
-  const reply = age => ({ status: 200, nativeRelayAgeMs: age, body: { ...page, messages: [], relayAgeMs: 100_000 } });
+  const reply = (path, age) => ({ status: 200, nativeNodePath: path, nativeRelayAgeMs: age,
+    body: { ...page, messages: [], nodePath: 'direct', relayAgeMs: 100_000 } });
   const stale = Promise.withResolvers();
-  const replies = [reply(), reply(89_999), reply(90_000), reply(91_200), reply(null), stale.promise, reply(null)];
+  const replies = [reply(), reply(undefined, 90_000), reply('relay', 0), reply('relay', 89_999),
+    reply('relay', 90_000), reply('relay', 91_200), reply('direct', 95_000), stale.promise, reply(null)];
   respond = () => replies.shift();
   useMailbox(device, assert.fail, () => {}, {});
   await setImmediate();
-  for (const expected of [[], [true], [true], [true, false]]) {
+  for (const expected of [[undefined, true], ['relay', false], ['relay', false], ['relay', true], ['relay', true], ['direct', false]]) {
     t.mock.timers.tick(1200);
     await setImmediate();
-    assert.deepEqual(transitions, expected);
+    assert.deepEqual(transitions.at(-1), expected);
   }
+  assert.deepEqual(transitions, [[undefined, false], [undefined, true], ['relay', false], ['relay', true], ['direct', false]]);
   t.mock.timers.tick(1200);
   await setImmediate();
   connected();
-  stale.resolve(reply(95_000));
+  assert.deepEqual(transitions.at(-1), [undefined, false]);
+  transitions.length = 0;
+  stale.resolve(reply('relay', 95_000));
   await setImmediate();
   t.mock.timers.tick(0);
   await setImmediate();
   assert.equal(replies.length, 0);
-  assert.deepEqual(transitions, [true, false]);
+  assert.deepEqual(transitions, [[undefined, false]]);
+});
+
+test('a late route cannot survive backgrounding or a network change during a coalesced wake', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  let change, path;
+  t.mock.method(AppState, 'addEventListener', (_, fn) => { change = fn; return { remove() {} }; });
+  observeSync = (value, previous) => {
+    if (value?.device === device || previous?.device === device) path = value?.path;
+  };
+  const stale = Promise.withResolvers();
+  const reply = nativeNodePath => ({ status: 200, nativeNodePath, body: { ...page, messages: [] } });
+  const replies = [reply('direct'), stale.promise, reply('relay'), { status: 503 }];
+  respond = () => replies.shift();
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.equal(path, 'direct');
+  change('background');
+  assert.equal(path, undefined);
+  change('active');
+  await setImmediate();
+  connected();
+  stale.resolve(reply('direct'));
+  await setImmediate();
+  assert.equal(path, undefined);
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(path, 'relay');
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(path, undefined);
+});
+
+test('opening desktop Settings reuses an idle sync without stacking waits or restarting a fresh read', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const wait = Promise.withResolvers();
+  let waits = 0;
+  let reads = 0;
+  respond = () => ({ status: 200, nativeNodePath: ++reads > 2 ? 'direct' : 'relay',
+    body: { ...page, messages: [], wakeRevision: 1 } });
+  const chat = useMailbox(device, assert.fail, () => {}, {}, () => ++waits === 1 ? wait.promise : new Promise(() => {}), true);
+  await setImmediate();
+  wait.resolve(true);
+  await setImmediate();
+  chat.refreshNodePath();
+  assert.equal(reads, 2);
+  t.mock.timers.tick(2000);
+  chat.refreshNodePath();
+  chat.refreshNodePath();
+  await setImmediate();
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.equal(reads, 3);
+  assert.equal(waits, 2);
 });
 
 test('a late desktop wait failure does not suppress the new route for 30 seconds', async t => {

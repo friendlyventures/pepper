@@ -91,6 +91,8 @@
 .win-display-name p { grid-column: 1 / -1; font-weight: 400; }
 .win-form.win-preferences { gap: 16px; }
 .win-preferences section > h2 { line-height: 17px; margin: 0 4px 6px; }
+.win-account-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.win-account-heading span { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 400; }
 .win-preferences .win-buttons { justify-content: flex-end; }
 .win-preferences .win-buttons > button { flex: none; }
 .win-preferences .win-card {

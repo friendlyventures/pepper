@@ -2,7 +2,7 @@ import { requireNativeModule } from 'expo';
 import { toByteArray } from 'base64-js';
 
 import { contactLink } from './contactLink';
-import type { ContactInvitation } from './model';
+import type { ContactInvitation, NodePath } from './model';
 import type { PendingContact } from './groupContact';
 import type { NodeLink } from './nodeLink';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
@@ -48,6 +48,7 @@ export function manageNode(device: Device, command: import('./nodeUpdates').Node
 }
 
 export type Page = {
+  nodePath?: NodePath;
   /** Local duration on the selected mailbox relay, absent on older builds and direct paths. */
   relayAgeMs?: number;
   nodeUpdates?: import('./nodeUpdates').NodeUpdateStatus;
@@ -210,7 +211,7 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
   const { raw, cancelRequested } = observe || syncOrSend || invitation
     ? await exchange(client, id, json, watchdog, observe)
     : { raw: await client.request(id, json), cancelRequested: false };
-  let result: { status: number; body: T; nativeRelayAgeMs?: number | null };
+  let result: { status: number; body: T; nativeRelayAgeMs?: number | null; nativeNodePath?: NodePath | null };
   // JSON syntax errors may quote credentials from the response.
   try { result = JSON.parse(raw); } catch { throw new Error('Invalid node response'); }
   if (!Number.isInteger(result?.status)) throw new Error('Invalid node response');
@@ -228,7 +229,11 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     const page = result.body as Page;
     const age = result.nativeRelayAgeMs;
     // Only use transport metadata, never the page supplied by the node.
-    if (typeof age === 'number' && Number.isSafeInteger(age) && age >= 0) page.relayAgeMs = age;
+    const route = result.nativeNodePath;
+    if (route === 'direct' || route === 'relay') page.nodePath = route;
+    else delete page.nodePath;
+    // Older bridges report relay age alone. Never infer a direct route from its absence.
+    if ((route === 'relay' || route === undefined) && typeof age === 'number' && Number.isSafeInteger(age) && age >= 0) page.relayAgeMs = age;
     else delete page.relayAgeMs;
   }
   return result.body;

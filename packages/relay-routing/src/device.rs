@@ -13,6 +13,15 @@ use tokio::{
 };
 
 pub const DEVICE_PROTOCOL: &[u8] = b"pepper/device/1";
+
+/// The current request route. A newly selected relay can precede the
+/// monitor's first timestamp, so route and warning age are separate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodePath {
+    Direct,
+    Relay { age: Option<Duration> },
+}
+
 pub const MAX_DOWNLOADS: usize = 3;
 // One 4 MiB clip expands to 5.6 MB on the wire (~350s at 128 kbit/s).
 // Make the former total limit an inactivity bound, with a finite hard stop.
@@ -150,8 +159,15 @@ impl DeviceSessions {
 
     /// Only the selected request path counts. A standby relay, an independent
     /// transfer or a session for another account must never trigger the warning.
+    pub fn node_path(&self, peer: EndpointId) -> Option<NodePath> {
+        self.network.node_path(peer)
+    }
+
     pub fn relay_age(&self, peer: EndpointId) -> Option<Duration> {
-        self.network.age(peer)
+        match self.node_path(peer)? {
+            NodePath::Direct => None,
+            NodePath::Relay { age } => age,
+        }
     }
 
     pub fn wake_client(&self, protocol: &'static [u8]) -> Client {
@@ -395,33 +411,38 @@ impl Client {
         // A cancelled transfer is not evidence of a stale route. Keep the
         // QR scanner identity and the independent wake lane unchanged.
         let track = self.protocol == DEVICE_PROTOCOL && !self.scanning && progress.is_none();
-        if let Some((mut local, mut conn, mut monitor)) = self
+        let mut cached = self
             .connection
             .take()
-            .filter(|(_, conn, _)| conn.remote_id() == endpoint && conn.close_reason().is_none())
-            .filter(|(local, _, _)| {
-                // An idle media connection may still be cached for four
-                // seconds after control has proven a new direct path.
-                !(self.media
-                    && self.endpoint.try_lock().is_ok_and(|shared| {
-                        shared.as_ref().is_some_and(|e| {
-                            e.id() != local.id() && self.network.upgraded(e.id(), endpoint)
-                        })
-                    }))
-            })
+            .filter(|(_, conn, _)| conn.remote_id() == endpoint && conn.close_reason().is_none());
+        // Pick a proven path only between streams. Never delay the first
+        // bytes for a probe, interrupt an upload, or undo a route rotation.
+        if !self.scanning
+            && self.unconfirmed.is_none()
+            && cached
+                .as_ref()
+                .is_none_or(|(_, conn, _)| recovery::relayed(conn))
+            && let Ok(mut shared) = self.endpoint.try_lock()
+            && let Some(current) = shared.as_ref()
         {
-            if let Some((new_local, new_conn)) = monitor.as_ref().and_then(|m| m.take_direct(&conn))
+            if let Some((local, conn)) =
+                self.network
+                    .take_direct(current.id(), endpoint, self.protocol)
             {
-                // Other lanes keep their endpoint pinned until their own stream
-                // completes. Never undo a concurrent stale-route rotation.
-                if let Ok(mut shared) = self.endpoint.try_lock()
-                    && shared.as_ref().is_some_and(|e| e.id() == local.id())
-                {
-                    *shared = Some(new_local.clone());
-                }
-                local = new_local;
-                conn = new_conn;
-                monitor = Monitor::start(self, &local, &conn);
+                *shared = Some(local.clone());
+                let monitor = Monitor::start(self, &local, &conn);
+                cached = Some((local, conn, monitor));
+            } else if cached
+                .as_ref()
+                .is_some_and(|(local, _, _)| local.id() != current.id())
+                && self.network.upgraded(current.id(), endpoint)
+            {
+                cached = None;
+            }
+        }
+        if let Some((local, conn, monitor)) = cached {
+            if let Some(m) = &monitor {
+                m.requested();
             }
             connected(&conn);
             if track {
@@ -436,6 +457,9 @@ impl Client {
             match result {
                 Ok(reply) => {
                     self.unconfirmed = None;
+                    if let Some(m) = &monitor {
+                        m.completed();
+                    }
                     self.connection = Some((local, conn, monitor));
                     return Ok(reply);
                 }
@@ -449,6 +473,9 @@ impl Client {
         let monitor = Monitor::start(self, &local, &connection);
         connected(&connection);
         let reply = Self::transfer(&connection, json, progress).await?;
+        if let Some(m) = &monitor {
+            m.completed();
+        }
         self.unconfirmed = None;
         self.connection = Some((local, connection, monitor));
         Ok(reply)

@@ -22,6 +22,8 @@ pub(super) struct Network {
     last_probe: Lock<Option<Instant>>,
     changed: watch::Sender<Option<Instant>>,
     primary: Lock<Weak<Lock<State>>>,
+    // A weak entry per lane. Never keep an idle slot or a probe alive.
+    lanes: Lock<Vec<Weak<Lock<State>>>>,
 }
 
 impl Default for Network {
@@ -30,6 +32,7 @@ impl Default for Network {
             last_probe: Lock::default(),
             changed: watch::channel(None).0,
             primary: Lock::default(),
+            lanes: Lock::default(),
         }
     }
 }
@@ -43,13 +46,36 @@ fn claim(last: &mut Option<Instant>, now: Instant, gap: Duration) -> bool {
 }
 
 impl Network {
+    #[cfg(test)]
+    pub(super) fn has_candidate(&self) -> bool {
+        self.lanes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|lane| lane.lock().unwrap().ready.is_some())
+    }
+
+    pub(super) fn endpoints(&self, current: Option<Endpoint>) -> Vec<Endpoint> {
+        let mut active: Vec<_> = current.into_iter().collect();
+        for lane in self.lanes.lock().unwrap().iter().filter_map(Weak::upgrade) {
+            let state = lane.lock().unwrap();
+            if !active.iter().any(|e| e.id() == state.local.id()) {
+                active.push(state.local.clone());
+            }
+        }
+        active
+    }
+
     pub(super) async fn refresh(&self, endpoint: &Mutex<Option<Endpoint>>) {
         if self
             .changed
             .send_if_modified(|last| claim(last, Instant::now(), Duration::from_secs(2)))
         {
-            let local = endpoint.lock().await.clone();
-            if let Some(local) = local {
+            // Requests can rotate the shared endpoint while a transfer is
+            // still pinned to its old socket. Refresh both, once per socket.
+            let current = endpoint.lock().await.clone();
+            for local in self.endpoints(current) {
                 local.network_change().await;
             }
         }
@@ -58,9 +84,10 @@ impl Network {
 
 struct State {
     conn: WeakConnectionHandle,
-    local: EndpointId,
+    local: Endpoint,
+    protocol: &'static [u8],
     since: Option<Instant>,
-    last_request: Instant,
+    idle_since: Option<Instant>,
     demand: Arc<Notify>,
     ready: Option<(Instant, Endpoint, Connection)>,
 }
@@ -68,26 +95,85 @@ struct State {
 // A bridge query must not wait for a request lock or keep a retired session alive.
 impl Network {
     pub(super) fn upgraded(&self, local: EndpointId, peer: EndpointId) -> bool {
+        self.lanes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|state| {
+                let state = state.lock().unwrap();
+                state.local.id() == local
+                    && state
+                        .conn
+                        .upgrade()
+                        .is_some_and(|conn| conn.remote_id() == peer && direct(&conn))
+            })
+    }
+
+    // A verified probe is an unused connection. The next stream to this
+    // peer can take it, even if it belongs to another lane. Never share
+    // a connection that already has a request in flight.
+    pub(super) fn take_direct(
+        &self,
+        current: EndpointId,
+        peer: EndpointId,
+        protocol: &[u8],
+    ) -> Option<(Endpoint, Connection)> {
+        for lane in self.lanes.lock().unwrap().iter().filter_map(Weak::upgrade) {
+            let mut state = lane.lock().unwrap();
+            if state.local.id() != current
+                || state.protocol != protocol
+                || !state
+                    .ready
+                    .as_ref()
+                    .is_some_and(|(_, _, conn)| conn.remote_id() == peer)
+            {
+                continue;
+            }
+            let (at, local, conn) = state.ready.take()?;
+            if at.elapsed() < READY_LIMIT
+                && direct(&conn)
+                && state.conn.upgrade().is_some_and(|old| relayed(&old))
+            {
+                return Some((local, conn));
+            }
+        }
+        None
+    }
+
+    fn control_recovering(&self, peer: EndpointId) -> bool {
         self.primary.lock().unwrap().upgrade().is_some_and(|state| {
             let state = state.lock().unwrap();
-            state.local == local
+            state.idle_since.is_none_or(|at| at.elapsed() < IDLE)
                 && state
                     .conn
                     .upgrade()
-                    .is_some_and(|conn| conn.remote_id() == peer && direct(&conn))
+                    .is_some_and(|c| c.remote_id() == peer && relayed(&c))
         })
     }
 
-    pub(super) fn age(&self, peer: EndpointId) -> Option<Duration> {
+    pub(super) fn node_path(&self, peer: EndpointId) -> Option<NodePath> {
         let state = self.primary.lock().unwrap().upgrade()?;
         let state = state.lock().unwrap();
-        let since = state.since?;
         let conn = state.conn.upgrade()?;
-        (conn.remote_id() == peer && relayed(&conn)).then(|| since.elapsed())
+        if conn.remote_id() != peer || conn.close_reason().is_some() {
+            return None;
+        }
+        let paths = conn.paths();
+        let selected = paths.iter().find(|p| p.is_selected())?;
+        if selected.is_ip() {
+            Some(NodePath::Direct)
+        } else if selected.is_relay() {
+            Some(NodePath::Relay {
+                age: state.since.map(|since| since.elapsed()),
+            })
+        } else {
+            None
+        }
     }
 }
 
-fn relayed(conn: &Connection) -> bool {
+pub(super) fn relayed(conn: &Connection) -> bool {
     conn.close_reason().is_none() && conn.paths().iter().any(|p| p.is_selected() && p.is_relay())
 }
 
@@ -113,12 +199,18 @@ impl Monitor {
         }
         let state = Arc::new(Lock::new(State {
             conn: conn.weak_handle(),
-            local: local.id(),
+            local: local.clone(),
+            protocol: client.protocol,
             since: None,
-            last_request: Instant::now(),
+            idle_since: None,
             demand: Arc::default(),
             ready: None,
         }));
+        {
+            let mut lanes = client.network.lanes.lock().unwrap();
+            lanes.retain(|lane| lane.strong_count() != 0);
+            lanes.push(Arc::downgrade(&state));
+        }
         if !client.media {
             *client.network.primary.lock().unwrap() = Arc::downgrade(&state);
         }
@@ -138,16 +230,19 @@ impl Monitor {
         })
     }
 
-    // Called only between streams. Never replay a request, even if a
-    // candidate became ready halfway through a write.
-    pub(super) fn take_direct(&self, old: &Connection) -> Option<(Endpoint, Connection)> {
+    pub(super) fn requested(&self) {
         let mut state = self.state.lock().unwrap();
-        if state.last_request.elapsed() >= IDLE {
+        if state
+            .idle_since
+            .take()
+            .is_some_and(|at| at.elapsed() >= IDLE)
+        {
             state.demand.notify_one();
         }
-        state.last_request = Instant::now();
-        let (at, local, conn) = state.ready.take()?;
-        (at.elapsed() < READY_LIMIT && relayed(old) && direct(&conn)).then_some((local, conn))
+    }
+
+    pub(super) fn completed(&self) {
+        self.state.lock().unwrap().idle_since = Some(Instant::now());
     }
 }
 
@@ -208,22 +303,25 @@ impl Probe {
         loop {
             // No timer at all on a direct connection. A wake or network
             // change shortens a long backoff without creating a dial storm.
-            tokio::select! {
-                _ = sleep(delay) => {},
-                _ = changes.changed() => delay = FIRST,
-            }
-            // The server closes idle sessions after 30 seconds. Also suppress
-            // speculative work if a sleeping or signed-out client hasn't seen
-            // the close, and let the control lane own shared recovery.
+            let changed = tokio::select! {
+                _ = sleep(delay) => false,
+                _ = changes.changed() => { delay = FIRST; true },
+            };
+            // An unfinished stream is active even if its first byte was
+            // sent before the idle timeout. Sleep until the next request
+            // only when a lane has actually been unused.
             let idle = {
                 let state = self.state.lock().unwrap();
-                (state.last_request.elapsed() >= IDLE).then(|| state.demand.clone())
+                state
+                    .idle_since
+                    .is_some_and(|at| at.elapsed() >= IDLE)
+                    .then(|| state.demand.clone())
             };
             if let Some(demand) = idle {
                 demand.notified().await;
                 continue;
             }
-            if (self.media && self.network.age(self.conn.remote_id()).is_some())
+            if (self.media && self.network.control_recovering(self.conn.remote_id()))
                 || !claim(
                     &mut self.network.last_probe.lock().unwrap(),
                     Instant::now(),
@@ -234,7 +332,7 @@ impl Probe {
                 continue;
             }
             delay = next_delay(delay);
-            if let Ok(Some((local, conn))) = timeout(PROBE_LIMIT, self.candidate()).await {
+            if let Ok(Some((local, conn))) = timeout(PROBE_LIMIT, self.candidate(changed)).await {
                 self.state.lock().unwrap().ready = Some((Instant::now(), local, conn));
                 sleep(READY_LIMIT).await;
                 self.state.lock().unwrap().ready = None;
@@ -242,8 +340,10 @@ impl Probe {
         }
     }
 
-    async fn candidate(&self) -> Option<(Endpoint, Connection)> {
-        self.local.network_change().await;
+    async fn candidate(&self, changed: bool) -> Option<(Endpoint, Connection)> {
+        if !changed {
+            self.local.network_change().await;
+        }
         let peer = self.conn.remote_id();
         let local = crate::endpoint_builder()
             .relay_mode(iroh::RelayMode::custom(self.relays.urls().iter().cloned()))

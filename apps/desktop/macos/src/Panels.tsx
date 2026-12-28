@@ -252,10 +252,13 @@ function SettingRow({ icon, title, value, hint, expanded, onPress, disabled, tes
   </MacPressable>;
 }
 
-function SettingGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+function SettingGroup({ title, status, children }: { title?: string; status?: string; children: React.ReactNode }) {
   const c = useColors();
   return <View style={{ gap: 6 }}>
-    {title && <Text accessibilityRole="header" style={[s.name, { color: c.text, marginLeft: 4 }]}>{title}</Text>}
+    {title && <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 4 }}>
+      <Text accessibilityRole="header" style={[s.name, { color: c.text }]}>{title}</Text>
+      {status && <View style={{ marginLeft: 'auto' }}><Note>{status}</Note></View>}
+    </View>}
     <View style={[settings.group, { backgroundColor: c.panel, borderColor: c.line }]}>{children}</View>
   </View>;
 }
@@ -306,7 +309,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
   const { working, perform, feedback } = useAction();
   const [advanced, setAdvanced] = useState(false);
@@ -368,7 +371,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
         </>}
       </SettingGroup>
       {!demo && notifications && <Notifications control={notifications} />}
-      <SettingGroup title={accountTitle}>
+      <SettingGroup title={accountTitle} status={nodeStatus}>
         {relayNote && <>
           <View style={{ marginLeft: 30, paddingVertical: 8 }}><Note>{relayNote}</Note></View>
           <SettingDivider />
