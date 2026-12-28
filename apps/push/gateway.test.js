@@ -26,6 +26,13 @@ test('inbox accepts only bounded opaque tags and separates alerts from controls'
     route: key, event: proof, expires: Date.now() + 60_000, inbox, ...fields,
   }, token, env);
   assert.ok(await check(alert));
+  assert.equal((await check(alert, { kind: 'request' })).kind, 'request');
+  assert.equal(await check(alert, { kind: 'private' }), undefined);
+  assert.equal(await check(alert, { kind: 'request', sender: 'private' }), undefined);
+  assert.equal(await check(snapshot, { kind: 'request', badgeOnly: true }), undefined);
+  assert.equal(await validate('send', {
+    route: key, event: proof, expires: Date.now() + 60_000, kind: 'request',
+  }, token, env), undefined);
   assert.ok(await check({ ...snapshot, active: [] }, { badgeOnly: true }));
   assert.equal(await check(alert, { senderId: 'private' }), undefined);
   assert.equal(await check(alert, { badgeOnly: true }), undefined);

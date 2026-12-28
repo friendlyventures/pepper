@@ -776,6 +776,7 @@ impl Store {
                     "INSERT INTO group_members SELECT ?,id,name,0,0,?,? FROM peers WHERE id=?",
                     params![g, grant.to_string(), expires, peer.to_string()],
                 )?;
+                push::request(db, g, now())?;
             }
             Action::Respond { accept, name } => {
                 ensure!(creator == me && peer == *actor && valid_name(name));

@@ -20,6 +20,21 @@ fn grants_bind_pending_requests_but_do_not_revoke_accepted_contacts() -> Result<
     let root = tempfile::tempdir()?;
     let (mut owner, mut a, mut b, g) = group(root.path())?;
     let (alice, bob) = (a.account.id, b.account.id);
+    let device = b.test_device()?;
+    b.push(
+        &device,
+        push::Action::Subscribe {
+            route: "a".repeat(64),
+            trigger: "b".repeat(64),
+            preview_key: None,
+            badge: false,
+            inbox: true,
+        },
+    )?;
+    let pending = |store: &Store| -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(store.sync_device(&device, 0)?.inbox)?)
+    };
+    let before = pending(&b)?;
     assert!(a.request_group_contact(alice, &g).is_err());
     assert!(a.request_group_contact(owner.account.id, &g).is_err());
     a.request_group_contact(bob, &g)?;
@@ -37,13 +52,18 @@ fn grants_bind_pending_requests_but_do_not_revoke_accepted_contacts() -> Result<
     let expiry = std::mem::replace(&mut claim.expires, now() + 1_000);
     assert_eq!(b.claim_group_contact(alice, &claim)?, Rejected);
     claim.expires = expiry;
+    assert_eq!(pending(&b)?, before);
     assert_eq!(b.claim_group_contact(alice, &claim)?, Pending);
+    let first = pending(&b)?;
+    assert_eq!(first["active"].as_array().unwrap().len(), 1);
     assert_eq!(b.claim_group_contact(alice, &claim)?, Pending);
+    assert_eq!(pending(&b)?, first);
     assert!(b.contact_invites()?.is_empty());
     owner.remove_group(&g, alice)?;
     transfer_signal(&mut owner, &a, &g)?;
     transfer(&owner, &b, &g)?;
     assert!(b.sync(0)?.incoming.is_empty());
+    assert_eq!(pending(&b)?["active"], before["active"]);
     assert!(b.respond_contact(alice, true).is_err());
     owner.add_group(&g, &[alice])?;
     join(&mut owner, &mut a, &g)?;
@@ -56,7 +76,9 @@ fn grants_bind_pending_requests_but_do_not_revoke_accepted_contacts() -> Result<
     a.finish_group_contact(bob, &claim, true)?;
     assert!(!a.trusted(bob)?);
     assert_eq!(b.claim_group_contact(alice, &next)?, Pending);
+    assert_ne!(pending(&b)?["active"], first["active"]);
     b.respond_contact(alice, true)?;
+    assert_eq!(pending(&b)?["active"], before["active"]);
     owner.remove_group(&g, alice)?;
     transfer_signal(&mut owner, &a, &g)?;
     transfer(&owner, &b, &g)?;

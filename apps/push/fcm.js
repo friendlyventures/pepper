@@ -39,13 +39,13 @@ async function accessToken(env, send) {
   return token;
 }
 
-export async function deliver(env, fid, expires, challenge, { preview, badge, badgeOnly, inbox } = {}, send = fetch) {
+export async function deliver(env, fid, expires, challenge, { preview, badge, badgeOnly, inbox, kind } = {}, send = fetch) {
   const token = await accessToken(env, send);
   const remaining = expires - Date.now();
   if (remaining <= 0) return 204;
   const android = { priority: 'HIGH', ttl: Math.floor(remaining / 1000) + 's' };
   if (!inbox) android.collapse_key = 'messages';
-  const data = { kind: badgeOnly ? 'badge' : 'message' };
+  const data = { kind: badgeOnly ? 'badge' : kind === 'request' ? 'request' : 'message' };
   if (badge !== undefined) data.badge = String(badge);
   if (inbox) data.inbox = JSON.stringify(inbox);
   // Only upgraded subscriptions carry inbox. Their native service posts

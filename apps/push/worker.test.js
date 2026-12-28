@@ -42,12 +42,18 @@ async function verifyIsolation(t, fault) {
 for (const android of [false, true]) {
   for (const upgraded of [false, true]) {
     const mode = (android ? 'Android' : 'APNs') + (upgraded ? ' inbox' : ' legacy');
+    if (upgraded) {
+      for (const preview of [undefined, randomBytes(1528).toString('base64url')]) {
+        test(mode + (preview ? ' sealed' : ' generic') + ' request',
+          t => verifyDelivery(t, android, true, preview, 'request'));
+      }
+    }
     test(mode + ' generic alert and silent control', t => verifyDelivery(t, android, upgraded));
     test(mode + ' maximum sealed preview and badge', t => verifyDelivery(t, android, upgraded, randomBytes(1528).toString('base64url')));
   }
 }
 
-async function verifyDelivery(t, android, upgraded, preview) {
+async function verifyDelivery(t, android, upgraded, preview, kind) {
   const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const apple = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const { publicKey } = android ? google : apple;
@@ -151,14 +157,14 @@ async function verifyDelivery(t, android, upgraded, preview) {
       assert.deepEqual(clear, { aps, inbox: control });
     } else assert.deepEqual(clear, { aps: { badge: 0 } });
   }
-  const alert = { route, event, expires, preview, inbox, badge: 7 };
+  const alert = { route, event, expires, preview, inbox, badge: 7, kind };
   await post('send', alert, trigger, 204);
   await post('send', alert, trigger, 204);
   if (!android) assert.equal(appleHeaders[1].get('apns-collapse-id'), inbox?.id ?? 'messages');
   if ((preview || inbox) && android) {
     const { ttl } = sent[1].android;
     assert.match(ttl, /^\d+s$/);
-    const data = { kind: 'message', badge: '7' };
+    const data = { kind: kind ?? 'message', badge: '7' };
     if (preview) data.preview = preview;
     if (inbox) data.inbox = JSON.stringify(inbox);
     const config = { priority: 'HIGH', ttl };
@@ -166,8 +172,8 @@ async function verifyDelivery(t, android, upgraded, preview) {
     assert.deepEqual(sent[1], { fid: token, data, android: config });
   } else if (preview || inbox) {
     const payload = {
-      aps: { alert: { title: 'Pepper', body: 'New message' }, 'mutable-content': 1, sound: 'default', badge: 7 },
-      body: { kind: 'message' },
+      aps: { alert: { title: 'Pepper', body: kind ? 'New request or invitation' : 'New message' }, 'mutable-content': 1, sound: 'default', badge: 7 },
+      body: { kind: kind ?? 'message' },
     };
     if (preview) payload.preview = preview;
     if (inbox) payload.inbox = inbox;

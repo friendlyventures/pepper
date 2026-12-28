@@ -78,11 +78,15 @@ export async function validate(action, body, bearer, env) {
   const badge = action === 'send' && Object.hasOwn(body, 'badge');
   const badgeOnly = action === 'send' && Object.hasOwn(body, 'badgeOnly');
   const inbox = action === 'send' && Object.hasOwn(body, 'inbox');
+  // Request taps require the authenticated installation's opaque inbox scope.
+  // Never let a node choose provider copy or send plaintext routing metadata.
+  const kind = action === 'send' && Object.hasOwn(body, 'kind');
+  if (kind && (body.kind !== 'request' || !inbox || badgeOnly)) return;
   if (preview && !validPreview(body.preview)) return;
   if (badge && (!Number.isInteger(body.badge) || body.badge < 0 || body.badge > 2147483647)) return;
   if (inbox && !validInbox(body.inbox, badgeOnly)) return;
   if (badgeOnly && ((!badge && !inbox) || preview || body.badgeOnly !== true)) return;
-  if (Object.keys(body).length !== shapes[action].length + Number(preview) + Number(badge) + Number(badgeOnly) + Number(inbox) ||
+  if (Object.keys(body).length !== shapes[action].length + Number(preview) + Number(badge) + Number(badgeOnly) + Number(inbox) + Number(kind) ||
       !shapes[action].every(k => Object.hasOwn(body, k))) return;
   const credential = await hash(bearer);
   if (action === 'challenge' || action === 'challenge-android') {

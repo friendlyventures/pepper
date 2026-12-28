@@ -268,6 +268,7 @@ impl Store {
             "DELETE FROM group_contact_requests WHERE expires<=?",
             [time],
         )?;
+        super::push::request(&tx, &id, time)?;
         tx.commit()?;
         Ok(Pending)
     }

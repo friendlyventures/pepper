@@ -117,6 +117,37 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    // Only new inbound transitions create entries. Upgrading an archive
+    // must never notify the user about existing requests.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS request_alerts(
+           entry INTEGER PRIMARY KEY, target TEXT NOT NULL UNIQUE
+         ) STRICT;
+         CREATE TRIGGER IF NOT EXISTS request_alert_added AFTER INSERT ON request_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;
+         CREATE TRIGGER IF NOT EXISTS request_alert_removed AFTER DELETE ON request_alerts BEGIN
+           UPDATE unread_clock SET revision=revision+1;
+         END;
+         CREATE VIEW IF NOT EXISTS pending_push_requests(target,sender,body,expires) AS
+           SELECT peer,name,'Sent you a contact request',expires FROM contact_invites
+             WHERE peer IS NOT NULL AND peer NOT IN (SELECT id FROM peers)
+           UNION ALL
+           SELECT peer,name,'Sent you a contact request',expires FROM active_group_contacts
+             WHERE state='incoming'
+           UNION ALL
+           SELECT c.id,p.name,'Invited you to '||coalesce(c.title,'a group'),m.expires
+             FROM group_chats c JOIN group_members m ON m.group_id=c.id AND m.id=c.creator
+             JOIN peers p ON p.id=c.creator WHERE c.state='invited';",
+    )?;
+    if !db.column_exists(None, "push_jobs", "request_entry")? {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE push_jobs ADD COLUMN request_entry INTEGER REFERENCES request_alerts(entry) ON DELETE CASCADE;
+             CREATE INDEX pending_request_alerts ON push_jobs(request_entry);",
+        )?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -168,16 +199,23 @@ impl InboxTags {
 
 impl Inbox {
     fn snapshot(db: &Connection, secret: &[u8; 32], alert: Option<i64>) -> Result<Self> {
+        // Sync and subscription changes may precede the next dispatch tick.
+        if alert.is_none() {
+            reconcile_requests(db, now())?;
+        }
         let tags = InboxTags::new(secret);
         let revision = db.query_row("SELECT revision FROM unread_clock", [], |r| r.get(0))?;
         let mut stmt = db.prepare(
-            // Fill the bounded inbox with unread messages first.
+            // Reserve one slot for the latest request, even in a busy chat.
+            // Additional requests share spare slots with reactions.
             "WITH messages AS (
                  SELECT entry FROM unread UNION ALL SELECT entry FROM group_alerts
                  ORDER BY entry DESC LIMIT 16
              ), alerts AS (
                  SELECT entry,0 AS priority FROM messages
                  UNION ALL SELECT entry,1 FROM reaction_alerts
+                 UNION ALL SELECT entry,CASE WHEN entry=(SELECT max(entry) FROM request_alerts)
+                     THEN -1 ELSE 1 END FROM request_alerts
                  ORDER BY priority,entry DESC LIMIT 16
              ) SELECT entry FROM alerts ORDER BY entry DESC",
         )?;
@@ -928,12 +966,95 @@ fn queue_alert(
         });
         insert.execute(params![device, time, preview, direct, post, reaction])?;
     }
-    // Match the inbox window. Reactions never evict unread message jobs.
+    trim_jobs(db)
+}
+
+// The target is a local peer or group key. It never leaves the archive.
+// Call only on the first successful claim or invite, inside its transaction.
+pub(super) fn request(db: &Connection, target: &str, time: i64) -> Result<()> {
+    let pending: Option<(String, String, i64)> = db
+        .query_row(
+            "SELECT sender,body,min(expires,?2+60000) FROM pending_push_requests
+         WHERE target=?1 AND expires>?2
+           AND EXISTS(SELECT 1 FROM push_routes WHERE inbox_key IS NOT NULL)",
+            params![target, time],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((sender, body, expires)) = pending else {
+        return Ok(());
+    };
+    // A new grant can replace one revoked between dispatches.
+    db.execute("DELETE FROM request_alerts WHERE target=?", [target])?;
+    let entry: i64 = db.query_row(
+        "INSERT INTO request_alerts SELECT revision+1,? FROM unread_clock RETURNING entry",
+        [target],
+        |r| r.get(0),
+    )?;
+    db.execute(
+        "DELETE FROM request_alerts WHERE entry IN (
+            SELECT entry FROM request_alerts ORDER BY entry DESC LIMIT -1 OFFSET 16)",
+        [],
+    )?;
+    let mut routes =
+        db.prepare("SELECT device,preview_key FROM push_routes WHERE inbox_key IS NOT NULL")?;
+    let mut insert = db.prepare(
+        "INSERT INTO push_jobs(event,device,expires,due,preview,request_entry)
+         VALUES(lower(hex(randomblob(32))),?,?,?,?,?)",
+    )?;
+    let mut rows = routes.query([])?;
+    while let Some(row) = rows.next()? {
+        let device: String = row.get(0)?;
+        let key: Option<[u8; 32]> = row.get(1)?;
+        let preview = key
+            .and_then(|key| encrypt(&key, preview_json(&sender, None, None, &body, false, None)?));
+        insert.execute(params![device, expires, time, preview, entry])?;
+    }
+    db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
+    trim_jobs(db)
+}
+
+// The same bounded set is checked at sync and before sending/retrying.
+// This catches expiry, withdrawal and loss of group membership as well as
+// an explicit answer from any device. Cascades cancel all remaining jobs.
+fn reconcile_requests(db: &Connection, time: i64) -> Result<()> {
+    // Stay read-only on idle ticks. No new timer or scan of chat history.
+    let stale = db
+        .prepare_cached(
+            "SELECT entry FROM request_alerts AS a WHERE NOT EXISTS(
+            SELECT 1 FROM pending_push_requests p WHERE p.target=a.target AND p.expires>?)",
+        )?
+        .query_map([time], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if stale.is_empty() {
+        return Ok(());
+    }
+    // Sync may already be inside the subscription transaction.
+    let tx = db
+        .is_autocommit()
+        .then(|| db.unchecked_transaction())
+        .transpose()?;
+    db.execute(
+        "DELETE FROM request_alerts WHERE entry IN (SELECT value FROM json_each(?))",
+        [serde_json::to_string(&stale)?],
+    )?;
+    refresh_routes(db, time, false)?;
+    if let Some(tx) = tx {
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn trim_jobs(db: &Connection) -> Result<()> {
+    // Match the inbox priorities. Legacy routes never get request jobs.
     db.execute(
         "DELETE FROM push_jobs WHERE rowid IN (
            SELECT job FROM (SELECT j.rowid AS job,
              CASE WHEN inbox_key IS NULL THEN 8 ELSE 16 END AS capacity,
-             row_number() OVER (PARTITION BY device ORDER BY reaction_entry IS NOT NULL, j.rowid DESC) AS rank
+             row_number() OVER (PARTITION BY device ORDER BY
+               CASE WHEN request_entry=(SELECT max(entry) FROM request_alerts) THEN -1
+                    WHEN reaction_entry IS NOT NULL OR request_entry IS NOT NULL THEN 1 ELSE 0 END,
+               j.rowid DESC) AS rank
              FROM push_jobs j JOIN push_routes USING(device) WHERE badge_only=0) WHERE rank>capacity)",
         [],
     )?;
@@ -942,11 +1063,15 @@ fn queue_alert(
 
 // A batch of reads needs only one silent refresh per subscribed device.
 pub(super) fn queue_refresh(db: &Connection, time: i64) -> Result<()> {
+    refresh_routes(db, time, true)
+}
+
+fn refresh_routes(db: &Connection, time: i64, badge_changed: bool) -> Result<()> {
     db.execute(
         "INSERT OR REPLACE INTO push_jobs(event,device,expires,due,badge_only)
          SELECT lower(hex(randomblob(32))),device,?1+60000,?1,1 FROM push_routes
-         WHERE badge=1 OR inbox_key IS NOT NULL",
-        [time],
+         WHERE (badge=1 AND ?2) OR inbox_key IS NOT NULL",
+        params![time, badge_changed],
     )?;
     Ok(())
 }
@@ -960,10 +1085,12 @@ struct Job {
     preview: Option<String>,
     badge: Option<i64>,
     badge_only: bool,
+    request: bool,
     inbox: Option<Inbox>,
 }
 
 fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
+    reconcile_requests(db, time)?;
     db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
     // Look up the total at dispatch, including retries, so an older job cannot
     // restore the count from before a read or another incoming message. Keep
@@ -972,7 +1099,8 @@ fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
         .query_row(
             "SELECT event,route,credential,expires,attempt,preview,
                     CASE WHEN badge=1 THEN (SELECT count(*) FROM unread)+(SELECT count(*) FROM group_alerts) END,badge_only,
-                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry)
+                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry),
+                    request_entry IS NOT NULL
              FROM push_jobs j JOIN push_routes USING(device)
              WHERE due<=? AND (badge_only=1 OR NOT EXISTS (
                SELECT 1 FROM push_jobs prev WHERE prev.device=j.device
@@ -990,6 +1118,7 @@ fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
                         preview: r.get(5)?,
                         badge: r.get(6)?,
                         badge_only: r.get(7)?,
+                        request: r.get(10)?,
                         inbox: None,
                     },
                     r.get::<_, Option<[u8; 32]>>(8)?,
@@ -1051,6 +1180,9 @@ impl Job {
         if let Some(badge) = self.badge {
             body["badge"] = json!(badge);
         }
+        if self.request {
+            body["kind"] = json!("request");
+        }
         if self.badge_only {
             body["badgeOnly"] = json!(true);
         }
@@ -1110,6 +1242,19 @@ pub(super) mod tests {
         let job = next(db, now())?.unwrap();
         let request = job.body();
         assert_private_metadata(&request, &["photo", "thumbnail", "captioned"]);
+        let preview = open_preview(&request)?;
+        let message = &preview["message"];
+        assert_eq!(message["tag"], request["inbox"]["id"]);
+        let jpeg = message["photo"]["thumbnail"].as_str().unwrap();
+        assert!(jpeg.len() <= 1024);
+        let raw = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
+        let image = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg)?;
+        assert!(image.width().max(image.height()) <= 96);
+        finish(db, job, 204, now())?;
+        Ok(preview)
+    }
+
+    fn open_preview(request: &Value) -> Result<Value> {
         let mut sealed = URL_SAFE_NO_PAD.decode(request["preview"].as_str().unwrap())?;
         let key =
             aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &[0x3c; 32]).unwrap());
@@ -1121,16 +1266,7 @@ pub(super) mod tests {
             )
             .unwrap();
         assert!(bytes.len() <= 1500);
-        let preview: Value = serde_json::from_slice(bytes)?;
-        let message = &preview["message"];
-        assert_eq!(message["tag"], request["inbox"]["id"]);
-        let jpeg = message["photo"]["thumbnail"].as_str().unwrap();
-        assert!(jpeg.len() <= 1024);
-        let raw = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
-        let image = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg)?;
-        assert!(image.width().max(image.height()) <= 96);
-        finish(db, job, 204, now())?;
-        Ok(preview)
+        Ok(serde_json::from_slice(bytes)?)
     }
 
     // Random base64url ciphertext can contain short names like "Bob". Check
@@ -1271,11 +1407,19 @@ pub(super) mod tests {
         };
         bob.push(&phone, subscribe("a", false))?;
         let first = send(&mut bob)?;
-        // Start from a pre-inbox archive with an active route and a queued alert.
+        // Start from a pre-inbox archive with an active route, a pending
+        // contact request and a queued message. Only the message may alert.
+        let old_link = bob.contact_invite()?;
+        let mut visitor = Store::open(&dir.path().join("visitor"), Some("Visitor"))?;
+        visitor.request_contact(b, &old_link.code, "Bob")?;
+        let claim = visitor.contact_request(b)?.unwrap();
+        bob.claim_contact(visitor.account.id, claim.proof, &claim.name, None)?;
         bob.db.execute_batch(
             "DROP TRIGGER unread_added; DROP TRIGGER unread_removed;
             DROP TRIGGER group_alert_added; DROP TRIGGER group_alert_removed;
             DROP TRIGGER reaction_alert_added; DROP TRIGGER reaction_alert_removed;
+            DROP INDEX pending_request_alerts; ALTER TABLE push_jobs DROP COLUMN request_entry;
+            DROP TABLE request_alerts; DROP VIEW pending_push_requests;
             DROP TABLE unread_clock; ALTER TABLE push_routes DROP COLUMN inbox_key;",
         )?;
         drop(bob);
@@ -1292,6 +1436,7 @@ pub(super) mod tests {
         else {
             panic!()
         };
+        assert_eq!(bob.sync(0)?.incoming.len(), 1);
         assert_eq!(start.revision, 1);
         assert_eq!(start.active.len(), 1);
         let job = next(&bob.db, now())?.unwrap();
@@ -1837,6 +1982,126 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn incoming_requests_alert_once_per_scoped_device_and_clear_on_resolution() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bob");
+        let mut bob = Store::open(&path, Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        let preview = bob.test_device()?;
+        let generic = bob.test_device()?;
+        let legacy = bob.test_device()?;
+        for (device, route, inbox) in [
+            (&preview, "a", true),
+            (&generic, "b", true),
+            (&legacy, "c", false),
+        ] {
+            bob.push(
+                device,
+                Action::Subscribe {
+                    route: route.repeat(64),
+                    trigger: route.repeat(64),
+                    preview_key: (device == &preview).then(|| "3c".repeat(32)),
+                    badge: true,
+                    inbox,
+                },
+            )?;
+        }
+        let link = bob.protected_contact_invite()?;
+        alice.request_protected_contact(b, &link.code, "Bob", link.pin.as_ref().unwrap())?;
+        let claim = alice.contact_request(b)?.unwrap();
+        assert!(next(&bob.db, now())?.is_none());
+        for _ in 0..2 {
+            bob.claim_contact(a, claim.proof, &claim.name, claim.lookup)?;
+        }
+        drop(bob);
+        let mut bob = Store::open(&path, None)?;
+        let mut scopes = std::collections::HashSet::new();
+        let mut previews = 0;
+        for _ in 0..2 {
+            let job = next(&bob.db, now())?.unwrap();
+            let body = job.body();
+            let scope = job.inbox.as_ref().unwrap();
+            assert!(scopes.insert(scope.scope.clone()));
+            assert_eq!(scope.active, [scope.id.clone().unwrap()]);
+            assert_private_metadata(&body, &["Alice", &a.to_string(), &link.code]);
+            let mut expected = json!({"route":job.route, "event":job.event, "expires":job.expires,
+                "badge":0,"kind":"request","inbox":scope});
+            if job.route == "a".repeat(64) {
+                assert_eq!(
+                    open_preview(&body)?,
+                    json!({"sender":"Alice","body":"Sent you a contact request"})
+                );
+                expected["preview"] = body["preview"].clone();
+                previews += 1;
+            }
+            assert_eq!(body, expected);
+            finish(&bob.db, job, 204, now())?;
+        }
+        assert_eq!(previews, 1);
+        assert!(next(&bob.db, now())?.is_none());
+        bob.revoke_contact_invite(link.id.as_ref().unwrap())?;
+        assert!(
+            bob.sync_device(&generic, 0)?
+                .inbox
+                .unwrap()
+                .active
+                .is_empty()
+        );
+        for _ in 0..2 {
+            let job = next(&bob.db, now())?.unwrap();
+            assert!(job.badge_only);
+            let inbox = job.inbox.as_ref().unwrap();
+            assert!(scopes.remove(&inbox.scope));
+            assert!(inbox.active.is_empty());
+            finish(&bob.db, job, 204, now())?;
+        }
+        assert!(scopes.is_empty());
+        assert!(next(&bob.db, now())?.is_none());
+
+        // A signed invitation may be retried after losing an acknowledgement.
+        alice.peer(b, "Bob")?;
+        bob.peer(a, "Alice")?;
+        let group = alice.create_group(Some("Weekend"), &[b])?;
+        let hello = alice
+            .group_jobs()?
+            .into_iter()
+            .find(|j| j.hello.is_signal())
+            .unwrap()
+            .hello;
+        bob.group_summary(a, &hello)?;
+        bob.group_summary(a, &hello)?;
+        let page = bob.sync_device(&preview, 0)?;
+        assert_eq!(page.unread_count, 0);
+        assert_eq!(page.inbox.unwrap().active.len(), 1);
+        for _ in 0..2 {
+            let job = next(&bob.db, now())?.unwrap();
+            assert!(job.request);
+            assert_private_metadata(&job.body(), &["Alice", "Weekend", &group]);
+            if job.preview.is_some() {
+                assert_eq!(
+                    open_preview(&job.body())?,
+                    json!({"sender":"Alice","body":"Invited you to Weekend"})
+                );
+            }
+            finish(&bob.db, job, 503, now())?;
+        }
+        bob.respond_group(&group, true)?;
+        while let Some(job) = next(&bob.db, now() + 5000)? {
+            assert!(job.badge_only);
+            finish(&bob.db, job, 204, now())?;
+        }
+        assert!(
+            bob.sync_device(&preview, 0)?
+                .inbox
+                .unwrap()
+                .active
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn reactions_never_evict_unread_messages_from_full_inboxes() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut alice = Store::open(&dir.path().join("a"), Some("Alice"))?;
@@ -1882,6 +2147,16 @@ pub(super) mod tests {
             finish(&bob.db, job, 204, now())?;
         }
         assert!(next(&bob.db, now())?.is_none());
+        let mut visitor = Store::open(&dir.path().join("visitor"), Some("Visitor"))?;
+        let invite = bob.contact_invite()?;
+        visitor.request_contact(b, &invite.code, "Bob")?;
+        let claim = visitor.contact_request(b)?.unwrap();
+        bob.claim_contact(visitor.account.id, claim.proof, &claim.name, None)?;
+        let request = next(&bob.db, now())?.unwrap();
+        assert!(request.request);
+        assert_eq!(request.badge, Some(16));
+        let tags = request.inbox.unwrap().active;
+        assert_eq!(&tags[1..], &before[..15]);
         Ok(())
     }
 

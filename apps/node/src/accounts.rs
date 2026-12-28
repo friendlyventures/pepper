@@ -713,6 +713,7 @@ impl Store {
             "
           DELETE FROM receipts;
           DELETE FROM reaction_alerts;
+          DELETE FROM request_alerts;
           DELETE FROM messages;
           DELETE FROM forward_submissions;
           DELETE FROM peer_file_progress;
