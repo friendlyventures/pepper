@@ -1,8 +1,8 @@
 name: Swift CodeQL
 
 # Compile the macOS target without signing on an ephemeral GitHub-hosted runner.
-# CodeQL extraction runs in the public pepper-source snapshot, while the
-# private publisher validates the same unsigned native build path in advance.
+# CodeQL extraction runs in this public source repository. The release
+# publisher validates the same unsigned native build path before signing.
 on:
   pull_request:
     paths:

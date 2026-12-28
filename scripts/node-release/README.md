@@ -1,24 +1,14 @@
 # Signed node bundles
 
-After manual signing, the publisher starts a public availability check. It waits for the signed manifest and container tags to agree before advancing the app feed. If the release is public but the check failed, retry only the check with `gh workflow run release-feed.yml -R friendlyventures/pepper --ref main -f node_only=true`. Never republish a signed version.
+The private `pepper-ops` Node workflow checks the public image and signed release before requesting a release-feed check. If that check fails after publication, rerun the feed check from `pepper-ops` with the exact current public main SHA and `promote_verified=true`. Never republish a signed version.
 
-The node workflow builds and tests by default. Publication requires the trusted repository and release variables in the [release configuration](../../apps/backend/README.md), the `publish=true` workflow input, and `PEPPER_NODE_KEY_PATH` pointing to the matching local private key. Before uploading either image tag the job tests signing and checks for an existing or newer release. A repository without any releases requires a minimum equal to the current version.
+The private operations workflow builds and tests by default. Publication requires the reviewed public main SHA, `publish=true`, enabled release flags and the dedicated `node` environment. Its hosted signer reconstructs the node key in a temporary directory. Before uploading either image tag, it tests signing and checks for an existing or newer release. A repository without releases requires a minimum equal to the current version.
 
-For automatic bundle publication, set `PEPPER_NODE_RELEASE_TOKEN` to a token scoped to Contents write on `friendlyventures/pepper-node` only. Keep general operator credentials off Actions.
+The workflow obtains a short-lived GitHub App token with Contents write on `friendlyventures/pepper-node` only through workload federation. The private operations repository also needs Actions Write on the existing Node container package. Keep general operator credentials off Actions.
 
-For an operator-managed launch, leave that secret unset and explicitly choose `publish=true` and `manual_bundles=true`. The job checks the public release list with its built-in token, verifies signing and publishes the container. On the same trusted Mac, verify the workflow revision, both published architecture digests and the local image digest against the push log. From a clean checkout of that exact revision, run the publisher with the operator’s authenticated GitHub CLI in a temporary environment. Run `--check` first. Do not print tokens or enable shell tracing.
+The publisher script expects `PEPPER_NODE_KEY_PATH` and `GH_TOKEN` in its process environment. Running it directly signs and publishes a Node release, but does not advance the app feed. Use the reviewed operations workflow for publication and feed promotion.
 
-```fish
-begin
-    set -lx GH_TOKEN (gh auth token --hostname github.com)
-    set -lx PEPPER_NODE_KEY_PATH ~/.config/pepper/node-release.pem
-    set version (node -p "require('./scripts/node-release/compatibility.json').version")
-    node scripts/node-release/publish.mjs "$version" --check
-    and node scripts/node-release/publish.mjs "$version"
-end
-```
-
-Before dispatching the node workflow, update `compatibility.json` alongside Cargo. Set the minimum to the oldest version tested for both a direct upgrade and a binary downgrade on current data, including messages and grants created after activation. For a container-only change, set it equal to the new version. The trusted release Mac needs GitHub CLI write access to the public node repository and its dedicated local signing key. For automatic publication, after testing and publishing the Docker images, the workflow runs `node scripts/node-release/publish.mjs VERSION`. It extracts the same executables from the local multi-platform image, signs the bundles and verifies the draft downloads before promotion. If promotion is interrupted, inspect the draft and verify all three assets before continuing. Never reissue changed code under the same version.
+Before dispatching the Node workflow, update `compatibility.json` alongside Cargo. Set the minimum to the oldest version tested for both a direct upgrade and a binary downgrade on current data, including messages and grants created after activation. For a container-only change, set it equal to the new version. After testing and publishing the Docker images, the operations workflow runs `node scripts/node-release/publish.mjs VERSION`. It extracts the same executables from the tested multi-platform image, signs the bundles and verifies the draft downloads before promotion. If promotion is interrupted, inspect the draft and verify all three assets before continuing. Never reissue changed code under the same version.
 
 Generate a dedicated Ed25519 private key once on the signing machine, outside the checkout. Use Node 24 or newer.
 

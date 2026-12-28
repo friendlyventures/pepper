@@ -177,23 +177,27 @@ Build only the notification service (`Preview.appex`) with Mac Catalyst. On macO
 
 ## Publish a beta
 
-Review the changes on `main`. Set the marketing version in the desktop `package.json` and keep the corresponding lockfile in sync. The [macOS workflow](../../../.github/workflows/macos.yml) runs manually on main. To build without publishing, run
+Review the changes on public `main`. Set the marketing version in the desktop `package.json` and keep the corresponding lockfile in sync. The private `pepper-ops` macOS workflow accepts only the exact current public main commit. To build and verify the unsigned app without publishing, run
 
 ```sh
-gh workflow run macos.yml --ref main
+gh workflow run macos.yml -R friendlyventures/pepper-ops --ref main \
+  -f source_repository=pepper-source -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
+  -f publish=false
 ```
 
-To publish an approved build, run
+To sign, notarize and publish an approved build, run
 
 ```sh
-gh workflow run macos.yml --ref main -f publish=true
+gh workflow run macos.yml -R friendlyventures/pepper-ops --ref main \
+  -f source_repository=pepper-source -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
+  -f publish=true
 ```
 
-For the very first Pepper publication only, include `-f first_release=true` with `-f publish=true`. This requires an explicit HTTP 404 for the new appcast. Verify the update hostname, route and Pages origin first. Leave this option off for every subsequent build.
+After the public repository is renamed to `friendlyventures/pepper`, use `source_repository=pepper`. The workflow also verifies the public repository's immutable ID and current `main` tip. Its unsigned build, signing and R2 upload run in separate GitHub-hosted jobs with separate credentials.
 
 The workflow uses a sortable UTC build number and checks it against the previous signed feed. It builds both architectures and signs a copy of the app, its frameworks and its notification extension. The signing keychain is temporary. After Apple accepts the submission, the job staples and checks the ticket, validates the app with Gatekeeper and verifies the Sparkle signatures on the ZIP and appcast.
 
-GitHub Pages hosts the [signed appcast](https://updates.peppermessenger.com/macos/appcast.xml), latest universal ZIP, up to two preceding ZIPs and signed delta patches to the latest build. The private repository stays private. The workflow retrieves the preceding ZIPs from the signed feed and verifies each signature before Sparkle opens the archives. It generates LZFSE patches, applies each one to its source build, compares the reconstructed bundle with the release and checks its code signature and notarization ticket. Sparkle skips patches that would save too little space.
+The private `pepper-assets` R2 bucket holds the [signed appcast](https://updates.peppermessenger.com/macos/appcast.xml), latest universal ZIP, up to two preceding ZIPs and signed delta patches to the latest build. The Worker serves those bytes at the public update and documentation domains. The workflow retrieves the preceding ZIPs from the signed feed and verifies each signature before Sparkle opens the archives. It generates LZFSE patches, applies each one to its source build, compares the reconstructed bundle with the release and checks its code signature and notarization ticket. Sparkle skips patches that would save too little space. The uploader reads back every object and promotes the appcast last.
 
 To roll back, build the reverted source from main with a higher build number. Check the downloaded app with `spctl --assess --type execute /Applications/Pepper.app` and test **Check for Updates…** from a previous build.
 
@@ -201,11 +205,11 @@ To roll back, build the reverted source from main with a higher build number. Ch
 
 The [download page](https://peppermessenger.com/download) is managed separately and only links verified releases. The Mac archive contains a link back to that page, Sparkle files and the allowlisted [bot guides](https://docs.peppermessenger.com/bots/). It contains no enrollment, app association or setup pages. The update endpoint must preserve signed asset bytes, including for `/macos/` and the signed feed.
 
-Use `gh workflow run macos.yml --ref main -f pages_only=true -f publish=true` to deploy unchanged Mac downloads and updated documentation from the approved Pepper repository. Use `python3 -m unittest test_bot_pages.py` from `scripts` to check the archive locally without deploying. The workflow verifies the signed feed, every ZIP and every delta before republishing. No Mac build or version change is required.
+Use `python3 -m unittest test_bot_pages.py` from `scripts` to check the guides locally. The release script's `--pages-only` mode can package the existing signed feed and archives with updated guides for a trusted maintainer, but the hosted operations workflow does not yet have a documentation-only publish input. Bundle guide changes with the next signed Mac release until that path has its own reviewed workflow.
 
 ## Signing and renewal
 
-The table lists the environment variables used by the packaging script. In the private Pepper repository, prefix each GitHub Actions secret with `PEPPER_` (for example `PEPPER_MAC_SPARKLE_PUBLIC_KEY`). Keep private credentials out of source, build settings and logs.
+The table lists the environment variables used by the packaging script. The private `pepper-ops` environments provide each GitHub Actions secret with a `PEPPER_` prefix (for example `PEPPER_MAC_SPARKLE_PRIVATE_KEY`). Keep private credentials out of source, build settings and logs.
 
 | Packaging variable | Purpose |
 | --- | --- |
@@ -227,4 +231,4 @@ npm run build -- CODE_SIGNING_ALLOWED=NO ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=N
 python3 scripts/release.py
 ```
 
-Packaging submits the app to Apple for notarization and writes `dist/site` locally. Only the workflow deploys Pages.
+Packaging submits the app to Apple for notarization and writes `dist/site` locally. The hosted operations workflow uploads the verified `artifact.tar` to R2 and checks the live update and documentation routes.

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   guard:
-    if: github.repository == 'friendlyventures/pepper-source'
+    if: github.repository == 'friendlyventures/pepper-source' || github.repository == 'friendlyventures/pepper'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -22,13 +22,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: node --test scripts/open-source/check-snapshot.test.mjs
-      - run: node scripts/open-source/check-snapshot.mjs
+      - run: node --test ci/check-public-source.test.mjs ci/public-source-repository.test.mjs
+      - run: node ci/check-public-source.mjs
 
-  # Self-consistency only. Maintainers verify the exact private main export
-  # with verify-candidate.mjs before a public integration PR can merge.
+  # Keep this required context live through the repository rename. Replace it
+  # in the ruleset only after the new canonical check has run successfully.
   manifest-integrity:
-    if: github.repository == 'friendlyventures/pepper-source'
+    if: github.repository == 'friendlyventures/pepper-source' || github.repository == 'friendlyventures/pepper'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,4 +38,4 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26
-      - run: node scripts/open-source/check-snapshot.mjs --verify-manifest
+      - run: node ci/check-public-source.mjs

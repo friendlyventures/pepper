@@ -10,6 +10,7 @@ import { checkMobileRelease } from '../ci/mobile-release.mjs';
 import { releaseKey, installerName } from '../apps/desktop/windows/electron/update-manifest.cjs';
 import { discoverNode } from '../apps/backend/scripts/discover-node.mjs';
 import { androidFingerprints, downloads, composeRevision } from '../apps/backend/src/publicConfig.js';
+import { publicSourceRepository } from '../ci/public-source-repository.mjs';
 
 const args = process.argv.slice(2);
 if (args.some(a => a !== '--published')) {
@@ -36,7 +37,6 @@ const linkScope = env.PEPPER_CREDENTIAL_ANDROID_LINK_SCOPE;
 const allowCredentialLinks = !!credentialPackage && linkScope === credentialPackage + '@' + [...credentialCerts].sort().join(',');
 
 let failures = 0;
-let testFlightURL;
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -118,28 +118,27 @@ function github(path, jq) {
   }
 }
 
+await check('friendlyventures/Pepper public source', () => {
+  const candidates = [];
+  for (const name of ['pepper', 'pepper-source']) {
+    try {
+      candidates.push(github(name, '{id, full_name, owner:{id: .owner.id}, archived, visibility, default_branch}'));
+    } catch (error) {
+      // The old private slug can be inaccessible to public contributors.
+      if (!error.message.startsWith('GitHub 404')) throw error;
+    }
+  }
+  requireThat(publicSourceRepository(candidates), 'clean public source repository ID 1514285265 is not available');
+});
+
 for (const [name, visibility] of Object.entries({
-  pepper: 'private', 'pepper-node': 'public', 'pepper-windows': 'public',
-  'pepper-hermes': 'private', 'dot-pepper-bridge': 'private',
+  'pepper-node': 'public', 'pepper-windows': 'public',
+  'pepper-hermes': 'public', 'dot-pepper-bridge': 'public',
 })) {
   await check('friendlyventures/' + name + ' (' + visibility + ')', () => {
     const repo = github(name, '{id, full_name, archived, visibility, default_branch}');
     requireThat(repo.full_name === 'friendlyventures/' + name && !repo.archived && repo.visibility === visibility,
       'check direct repository name, archive state and visibility');
-    if (name !== 'pepper') return;
-    requireThat(repo.default_branch === 'main', 'check release workflow branch');
-    const vars = github('pepper/actions/variables?per_page=100',
-      '[.variables[] | select(.name | test("^PEPPER_(REPOSITORY_ID|RELEASES_ENABLED|APP_STORE_ID|TESTFLIGHT_LINK_ID|ANDROID_SIGNING_SHA256)$")) | {key: .name, value}] | from_entries');
-    requireThat(vars.PEPPER_REPOSITORY_ID === String(repo.id), 'PEPPER_REPOSITORY_ID mismatch');
-    requireThat(/^[1-9]\d+$/.test(vars.PEPPER_APP_STORE_ID), 'check PEPPER_APP_STORE_ID');
-    requireThat(/^[a-f0-9]{64}$/.test(vars.PEPPER_ANDROID_SIGNING_SHA256), 'check PEPPER_ANDROID_SIGNING_SHA256');
-    if (published) {
-      requireThat(vars.PEPPER_RELEASES_ENABLED === 'true', 'publishing disabled');
-      requireThat(/^[A-Za-z0-9]{8}$/.test(vars.PEPPER_TESTFLIGHT_LINK_ID ?? ''), 'check PEPPER_TESTFLIGHT_LINK_ID');
-      testFlightURL = 'https://testflight.apple.com/join/' + vars.PEPPER_TESTFLIGHT_LINK_ID;
-    } else if (vars.PEPPER_RELEASES_ENABLED === 'true') {
-      console.log('NOTE   Publishing is already enabled. Confirm rollout approval.');
-    }
   });
 }
 
@@ -214,9 +213,11 @@ await Promise.all([
     });
     if (published) for (const channel of ['iphone', 'android', 'mac', 'windows']) {
       await check('Public download ' + channel, async () => {
-        const target = channel === 'iphone' ? testFlightURL : downloads[channel]?.url;
-        requireThat(target?.startsWith('https://'), 'unverified release metadata');
         const page = await get(url + '/get/' + channel, 200, 'text/html');
+        const target = channel === 'iphone'
+          ? /href="(https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]{8})"/.exec(page.body)?.[1]
+          : downloads[channel]?.url;
+        requireThat(target?.startsWith('https://'), 'unverified release metadata');
         const link = 'href="' + target + '"';
         requireThat(downloadPage?.includes(link) && page.body.includes(link), 'missing approved download link');
       });

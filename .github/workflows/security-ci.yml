@@ -1,7 +1,7 @@
 name: Security CI
 
 # Pull requests use GitHub-hosted machines with no publisher secrets.
-# Persistent signing runners are reachable only from manually dispatched release workflows.
+# Signing and publishing run from the separate private operations repository.
 on:
   pull_request:
   push:
@@ -49,14 +49,6 @@ jobs:
       - run: node ci/check-workflow-security.mjs
       - run: node --test ci/check-workflow-security.test.mjs
       - run: node --test ci/plan-security-ci.test.mjs
-      - run: node --test scripts/open-source/*.test.mjs
-      - name: Verify the public source snapshot from this private commit
-        if: github.repository == 'friendlyventures/pepper'
-        run: |
-          snapshot=$(mktemp -d)
-          trap 'rm -rf "$snapshot"' EXIT
-          node scripts/open-source/export.mjs "$snapshot"
-          node scripts/open-source/check-snapshot.mjs --verify-manifest "$snapshot"
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
