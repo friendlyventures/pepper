@@ -1,3 +1,22 @@
+// Critically damped return for both the pin's center and its lift.
+// Sampled by Web Animations on Windows and Animated on macOS.
+export const pinReturnMs = 417;
+
+export function pinReturn(progress: number) {
+  const phase = progress * pinReturnMs / 1000 * 20;
+  return progress >= 1 ? 1 : 1 - (1 + phase) * Math.exp(-phase);
+}
+
+type Bounds = { left: number; top: number; width: number; height: number };
+
+// Match centers so a lifted pin can shrink back to its slot without drifting.
+export function pinOffset(drawn: Bounds, slot: Bounds) {
+  return {
+    x: drawn.left - slot.left + (drawn.width - slot.width) / 2,
+    y: drawn.top - slot.top + (drawn.height - slot.height) / 2,
+  };
+}
+
 // A drag opens one slot. Only the neighbors between the source and drop
 // point shift. The active pin follows the pointer on both desktops.
 export function pinNeighborSlot(index: number, source: number, target: number) {

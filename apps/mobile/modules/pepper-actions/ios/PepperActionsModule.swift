@@ -224,6 +224,7 @@ public final class PepperActionsModule: Module {
       Prop("distance") { (view, value: Double) in view.distance = value }
     }
     View(PinListDropView.self) {
+      Events("onPinDropFinished")
       Prop("landing") { (view, value: [String: Double]?) in view.landing = value }
     }
     View(PinInteractionView.self) {

@@ -20,9 +20,10 @@ type Pickup = {
 
 const pickupDelay = 300;
 const menuDelay = 520;
-type NativeDrag = { action: 'begin' | 'target' | 'end' | 'unpin'; slot: number };
+type NativeDrag = { action: 'begin' | 'target' | 'end' | 'unpin'; slot: number; dropID?: string };
 export const PinListDrop = Platform.OS === 'ios' ? requireNativeView<ViewProps & {
   landing?: Pickup['landing'];
+  onPinDropFinished: (event: NativeSyntheticEvent<{ dropID: string }>) => void;
 }>('PepperActions', 'PinListDropView') : null;
 export const PinInteraction = Platform.OS === 'ios' ? requireNativeView<ViewProps & {
   group: boolean; slot: number; liftHeight: number; onPinDrag: (event: NativeSyntheticEvent<NativeDrag>) => void;
@@ -39,8 +40,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [pickup, setPickup] = useState<Pickup | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const x = useSharedValue(0);
-  const y = useSharedValue(0);
+  const offset = useSharedValue({ x: 0, y: 0 });
   const scale = useSharedValue(1);
   const over = useSharedValue(-1);
   const targets = useSharedValue<{ slots: PinSlot[]; from: number; listTop: number } | null>(null);
@@ -122,13 +122,13 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     }, menuDelay - pickupDelay);
   }
 
-  function nativeDrag(peer: string, { action, slot }: NativeDrag) {
+  function nativeDrag(peer: string, { action, slot, dropID }: NativeDrag) {
     if (action === 'begin') return start(peer);
     const session = current.current;
     if (!session || session.peer !== peer) return;
     if (action === 'unpin') {
       clear();
-      motion.toggle?.(peer, false, 'native');
+      motion.toggle?.(peer, false, 'native', dropID);
     } else if (action === 'target') {
       over.set(slot);
       pinHaptic('slot');
@@ -169,27 +169,30 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     };
     if (reduced) complete();
     else {
-      x.set(withTiming(slot.x, { duration: 155 }));
-      y.set(withTiming(slot.y, { duration: 155 }));
-      scale.set(withTiming(1, { duration: 155 }, done => { if (done) scheduleOnRN(complete); }));
+      // A quick lift can still be at scale 1. End the pickup when both
+      // coordinates land, even if the scale animation finishes immediately.
+      scale.set(withTiming(1, { duration: 155 }));
+      offset.set(withTiming({ x: slot.x, y: slot.y }, { duration: 155 }, done => {
+        if (done) scheduleOnRN(complete);
+      }));
     }
   }
 
   function overlay(render: (person: Person, rail: boolean) => ReactNode) {
     if (PinInteraction) return null;
     const person = pickup && people.find(p => p.id === pickup.peer);
-    return pickup && person && <Lifted frame={pickup.anchor} x={x} y={y} scale={scale}>{render(person, pickup.rail)}</Lifted>;
+    return pickup && person && <Lifted frame={pickup.anchor} offset={offset} scale={scale}>{render(person, pickup.rail)}</Lifted>;
   }
 
-  return { ids, move, start, finish, nativeDrag, overlay, pickup, x, y, scale, over, targets, reduced, menuOpen, dismissMenu: clear, hideMenu };
+  return { ids, move, start, finish, nativeDrag, overlay, pickup, offset, scale, over, targets, reduced, menuOpen, dismissMenu: clear, hideMenu };
 }
 
 export type PinDrag = NonNullable<ReturnType<typeof usePinDrag>>;
 
-function Lifted({ frame, x, y, scale, children }: Pick<PinDrag, 'x' | 'y' | 'scale'> &
+function Lifted({ frame, offset, scale, children }: Pick<PinDrag, 'offset' | 'scale'> &
   { frame: Pickup['frame']; children: ReactNode }) {
   const style = useAnimatedStyle(() => ({
-    transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
+    transform: [{ translateX: offset.value.x }, { translateY: offset.value.y }, { scale: scale.value }],
   }));
   return <Animated.View style={[{ position: 'absolute', ...frame }, style]} pointerEvents="none"
     accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{children}</Animated.View>;
@@ -198,7 +201,7 @@ function Lifted({ frame, x, y, scale, children }: Pick<PinDrag, 'x' | 'y' | 'sca
 function PanPin({ peer, drag, children }: {
   peer: string; drag: PinDrag; children: ReactNode;
 }) {
-  const { x, y, scale, targets, over, start, finish, hideMenu } = drag;
+  const { offset, scale, targets, over, start, finish, hideMenu } = drag;
   const moved = useSharedValue(false);
   const lastTick = useSharedValue(0);
   const origin = useSharedValue({ x: 0, y: 0 });
@@ -211,8 +214,7 @@ function PanPin({ peer, drag, children }: {
     },
     onActivate: () => {
       'worklet';
-      x.set(0);
-      y.set(0);
+      offset.set({ x: 0, y: 0 });
       scale.set(1);
       over.set(-1);
       targets.set(null);
@@ -231,8 +233,7 @@ function PanPin({ peer, drag, children }: {
         scheduleOnRN(hideMenu);
       }
       if (!targets.value) return;
-      x.set(dx);
-      y.set(dy);
+      offset.set({ x: dx, y: dy });
       const { slots, from, listTop } = targets.value;
       const index = event.absoluteY >= listTop ? from : pinTarget(slots, dx, dy, over.value);
       if (index === over.value) return;
@@ -263,19 +264,22 @@ export function DragPin({ peer, drag, children }: {
   const home = pickup?.slots.find(s => s.index === index);
   const neighbor = pickup?.slots.find(s => s.index === index + Math.sign(from - index));
   const style = useAnimatedStyle(() => {
-    if (!home || !neighbor) return { opacity: 1, transform: [{ translateX: 0 }, { translateY: 0 }] };
+    if (!home || !neighbor || from === index) return { transform: [{ translateX: 0 }, { translateY: 0 }] };
     const shift = (index > from && index <= over.value) || (index < from && index >= over.value);
     const dx = shift ? neighbor.x - home.x : 0;
     const dy = shift ? neighbor.y - home.y : 0;
     return {
-      opacity: from === index ? 0 : 1,
       transform: [
         { translateX: reduced ? dx : withTiming(dx, { duration: 145 }) },
         { translateY: reduced ? dy : withTiming(dy, { duration: 145 }) },
       ],
     };
   });
-  const tile = <Animated.View collapsable={false} style={style}>{children}</Animated.View>;
+  // The lift lives above the clipped list. Hide its source in the same
+  // React commit that presents it, independent of the neighbor animations.
+  const tile = <Animated.View collapsable={false} style={[style, pickup?.peer === peer && { opacity: 0 }]}>
+    {children}
+  </Animated.View>;
   if (PinInteraction) return tile;
   return <PanPin peer={peer} drag={drag}>{tile}</PanPin>;
 }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { ChatsProps, Person } from '../../../mobile/model';
 import { pinReorderTarget } from '../../../mobile/pins';
-import { pinKeyTarget, pinNeighborSlot } from '../../shared/pinOrder';
+import { pinKeyTarget, pinNeighborSlot, pinOffset } from '../../shared/pinOrder';
 import { changePin } from './pinMotion';
 
 // Use the measured slots. The last flex line is centered, and the rail is
@@ -82,11 +82,13 @@ export function usePinReorder(list: RefObject<HTMLDivElement | null>, favorites:
       const origins = slots.map(slot => ({ left: slot.offsetLeft, top: slot.offsetTop }));
       const bottom = slots.at(-1)!.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom + top;
       let target = index;
+      let pickup = { x: 0, y: 0 };
       let x = start.clientX, y = start.clientY, frame = 0;
       button.setPointerCapture(start.pointerId);
 
       function draw() {
-        const dx = vertical ? 0 : x - start.clientX, dy = y - start.clientY + node.scrollTop - top;
+        const dx = vertical ? 0 : x - start.clientX + pickup.x;
+        const dy = y - start.clientY + node.scrollTop - top + pickup.y;
         button.style.translate = `${dx}px ${dy}px`;
         const next = nearest(origins, origins[index].left + dx, origins[index].top + dy);
         if (next === target) return;
@@ -153,6 +155,13 @@ export function usePinReorder(list: RefObject<HTMLDivElement | null>, favorites:
         if (!swiped) {
           if (Math.hypot(x - start.clientX, y - start.clientY) < 5) return;
           if (start.pointerType === 'touch' && event.timeStamp - start.timeStamp < 250) return cancel?.();
+          // If this pin is still landing, take over at its visible center.
+          const landing = button.getAnimations().find(animation => animation.id === 'pin');
+          if (landing) {
+            const current = button.getBoundingClientRect();
+            landing.cancel();
+            pickup = pinOffset(current, button.getBoundingClientRect());
+          }
           swiped = suppressClick.current = true;
           for (const slot of slots) slot.toggleAttribute(slot === button ? 'data-pin-drag' : 'data-pin-shift', true);
         }
