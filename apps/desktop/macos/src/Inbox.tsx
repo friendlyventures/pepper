@@ -46,6 +46,7 @@ import { ForwardSheet } from './ForwardSheet';
 import { Glass } from './Glass';
 import { GroupDetails, GroupPicker } from './GroupPanels';
 import { inboxChats, inboxRow } from '../../shared/inbox';
+import { chatListKey, chatListTarget } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Contacts, InvitationSettings, Profile, Settings, type ProfileHandle } from './Panels';
@@ -58,7 +59,7 @@ import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer'
 import { LocationViewer } from './Location';
 import { visitChat } from '../../shared/quickSwitcher';
 import { useQuickFade } from '../../shared/useQuickFade';
-import { Avatar, Button, Field, Glyph, MacPressable, Mark, MenuAnchor, Note, OverlayScroller, s, TitleBarHeight, useColors } from './ui';
+import { Avatar, Button, Field, focusMacControl, Glyph, MacPressable, Mark, MenuAnchor, Note, OverlayScroller, s, TitleBarHeight, useColors } from './ui';
 import { MenuButton, SidebarMenu, type MenuDestination, type MenuPanel } from './SidebarMenu';
 
 type MemberPanel = { member: string; parent: 'details' | null; kind?: SharedKind };
@@ -71,9 +72,11 @@ const headingHeight = 24;
 type InboxRow = NewsRow | SearchResult | { key: string; tiles: Person[] };
 // RN macOS treats unspecified modifiers as wildcards. Keep modified arrows
 // available to AppKit for text selection and previous/next chat shortcuts.
-const resultKeys = ['ArrowDown', 'ArrowUp'].map(key => ({
+const plainKeys = (keys: string[]) => keys.map(key => ({
   key, metaKey: false, altKey: false, ctrlKey: false, shiftKey: false,
 }));
+const resultKeys = plainKeys(['ArrowDown', 'ArrowUp']);
+const listKeys = [...resultKeys, ...plainKeys(['j', 'k', 'Enter'])];
 const pinKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map(key => ({
   key, metaKey: true, altKey: false, ctrlKey: false, shiftKey: true,
 }));
@@ -101,12 +104,12 @@ function Badge({ count, rail }: { count: number; rail?: boolean }) {
   </View>;
 }
 
-function ChannelRow({ post, unread, rail, active, select }: {
-  post: NewsPost; unread: number; rail: boolean; active: boolean; select: () => void;
+function ChannelRow({ post, unread, rail, active, select, onFocus }: {
+  post: NewsPost; unread: number; rail: boolean; active: boolean; select: () => void; onFocus?: () => void;
 }) {
   const c = useColors();
   const timestamp = useChatTimestamp();
-  return <MacPressable focusable accessibilityRole="button" accessibilityState={{ selected: active }}
+  return <MacPressable focusable onFocus={onFocus} accessibilityRole="button" accessibilityState={{ selected: active }}
     accessibilityLabel={newsLabel(post, unread)} onPress={select} highlight={active ? undefined : c.surface}
     style={[s.row, { backgroundColor: active ? c.selection : 'transparent', height: rowHeight,
       gap: 10, borderRadius: 10, paddingHorizontal: 6, cursor: 'pointer' }, rail && s.center]}>
@@ -127,9 +130,9 @@ function ChannelRow({ post, unread, rail, active, select }: {
   </MacPressable>;
 }
 
-function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift = 0, reorder, searching }: {
+function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift = 0, reorder, searching, onFocus }: {
   person: Person; last?: Message; active: boolean; rail: boolean; select: () => void;
-  tile?: ReturnType<typeof pinGrid>; gridShift?: number; reduced: boolean; reorder?: PinMove; searching?: boolean;
+  tile?: ReturnType<typeof pinGrid>; gridShift?: number; reduced: boolean; reorder?: PinMove; searching?: boolean; onFocus?: () => void;
 }) {
   const c = useColors();
   const chat = useChat();
@@ -150,7 +153,7 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
     <View style={[{ width: 11, height: 11, borderRadius: 5.5, backgroundColor: c.primary },
       rail && { position: 'absolute', bottom: 5, right: 5 }]} />;
   const pinEnabled = !!setPinned && !person.deleted;
-  return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }} focusable
+  return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }} focusable onFocus={onFocus}
     {...(pinEnabled && {
       testID: menuId,
       accessibilityHint: reorder && 'Use Command-Shift and an arrow key to move this pin.',
@@ -297,6 +300,13 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [searching, setSearching] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const listFocus = useRef<View>(null);
+  // Key repeats and Return can arrive together before React paints the next row.
+  const cursor = useRef<string | undefined>(undefined);
+  function markRow(id: string | undefined) {
+    cursor.current = id;
+    setHighlight(id ?? null);
+  }
   const search = useRef<TextInput>(null);
   const list = useRef<FlatList<InboxRow>>(null);
   const conversation = useRef<ConversationHandle>(null);
@@ -510,6 +520,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (!invitation && isMember(panel)) return open(panel.kind ? { ...panel, kind: undefined } : panel.parent);
     open(invitation ? null : panel === 'groupFromContacts' ? 'contacts' :
       panel === 'addMembers' || isCategory(panel) ? 'details' : null);
+    if (panel === 'news' && !current) markRow(newsRowKey);
   }
   function select(id: string, source?: 'notification') {
     open(null);
@@ -575,7 +586,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (hasSearch) return focusSearch();
     setSelected(null);
     stopSearch();
-    setHighlight(selected);
+    markRow(selected ?? undefined);
   }
   function toggleSidebar() {
     stopSearch();
@@ -592,8 +603,11 @@ export function Inbox({ focused, invitation, dismiss }: {
   useEffect(() => {
     if (searching && !invitation) search.current?.focus();
   }, [searching, invitation, layout, scope]);
+  const browse = !current && !panel && !invitation && !searching && !hasSearch && !searchFocused &&
+    !menu && !switching && !quality && !location.point && !preview && !forwarding &&
+    !chat.nodeUpdates?.visible && !signIn.message;
   const active = scope ? scoped.selectedKey : searching || hasSearch ? rows[highlighted]?.key :
-    page === 'news' ? newsRowKey : (panel || invitation) && !inProfile ? null : selected;
+    page === 'news' ? newsRowKey : (panel || invitation) && !inProfile ? null : browse ? highlight : selected;
   // Virtualize whole rows of pins. Search and keyboard shortcuts continue
   // to use the flat sequence, including every chat in each row.
   const split = layout === 'split';
@@ -615,6 +629,15 @@ export function Inbox({ focused, invitation, dismiss }: {
     const chats = withNews(recent.slice(favorites.length), news.latest, row => chatActivityAt(latest.get(row.key)));
     return favorites.length ? [{ key: 'pins', tiles: favorites }, ...chats] : chats;
   }, [favorites, recent, latest, news.latest]);
+  const order = useMemo(() => normal.flatMap(row => 'tiles' in row ? row.tiles.map(p => p.id) : row.key), [normal]);
+  // Focus the list itself, never a window-wide key monitor. AppKit keeps
+  // routing typing, composition and shortcuts to the actual first responder.
+  useLayoutEffect(() => {
+    if (browse) focusMacControl(listFocus.current);
+  }, [browse, layout]);
+  useLayoutEffect(() => {
+    if (browse) cursor.current = highlight ?? undefined;
+  }, [browse, highlight]);
   const showingRail = layout === 'rail' && !inline;
   const visibleRows = !showingRail && (searching || hasSearch) ? rows : normal;
   const target = showingRail && page !== 'news' ? selected : active ?? highlight;
@@ -879,6 +902,25 @@ export function Inbox({ focused, invitation, dismiss }: {
       </View>}
       {signIn.entryVisible && <SignInEntry {...signInEntry} rail={rail} />}
       {!rail && !showFilters && invites > 0 && <Button onPress={newChat} label={invites === 1 ? 'Group invitation' : `${invites} group invitations`} />}
+      <View style={s.fill} ref={visible ? listFocus : null} focusable={visible && browse} enableFocusRing={false}
+        keyDownEvents={visible && browse ? listKeys : []}
+        onKeyDown={event => {
+          const e = event.nativeEvent;
+          if (!visible || !browse || !focused || cancelPinDrag.current || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          const action = chatListKey(e.key);
+          if (!action) return;
+          const id = chatListTarget(order, cursor.current, action);
+          if (!id) return;
+          if (action === 'open') {
+            // A tab-focused Pressable handles its own Return.
+            if (event.target !== event.currentTarget) return;
+            if (id === newsRowKey) open('news');
+            else select(id);
+          } else {
+            if (event.target !== event.currentTarget) focusMacControl(listFocus.current);
+            markRow(id);
+          }
+        }}>
       <FlatList ref={visible ? attachList : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
         showsVerticalScrollIndicator={false}
         onLayout={visible ? ({ nativeEvent }) => {
@@ -894,15 +936,18 @@ export function Inbox({ focused, invitation, dismiss }: {
           <PinGrid people={item.tiles} columns={rail ? 1 : columns} stride={rail ? railWidth - 13 : tile.stride}
             height={rail ? rowHeight : tileHeight} reduced={reduced} movePin={visible ? chat.movePin : undefined} cancel={cancelPinDrag}>
             {(person, reorder) => <ChatRow person={person} rail={rail} tile={rail || chat.pinsAsRows ? undefined : tile} reduced={reduced}
+              onFocus={visible && browse ? () => markRow(person.id) : undefined}
               reorder={reorder} gridShift={!rail && !chat.pinsAsRows && favorites.length % columns === 1 ? tileHeight : 0}
               last={latest.get(person.id)} active={page !== 'news' && (rail ? selected : active) === person.id} select={() => select(person.id)} />}
           </PinGrid> : 'post' in item ?
-          <ChannelRow post={item.post} unread={news.unread} rail={rail} active={page === 'news'} select={() => open('news')} />
+          <ChannelRow post={item.post} unread={news.unread} rail={rail} active={active === newsRowKey}
+            onFocus={visible && browse ? () => markRow(newsRowKey) : undefined} select={() => open('news')} />
           : showResults ? <>
           {hasHeading && index === heading && <Text style={[s.note, { height: headingHeight, paddingLeft: 8,
             paddingTop: 5, fontWeight: '600', color: c.muted }]}>Messages</Text>}
           <SearchRow hit={item} active={active === item.key} select={() => choose(item)} />
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
+          onFocus={visible && browse ? () => markRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}
           active={page !== 'news' && (rail ? selected : active) === item.key} select={() => select(item.person.id)} />}
         onEndReached={showResults && more ? loadMore : undefined} onEndReachedThreshold={0.5}
@@ -912,6 +957,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         ListEmptyComponent={rail || !emptyLabel ? null : <View style={{ padding: 12 }}>
           <Note>{emptyLabel}</Note>
         </View>} />
+      </View>
       {floating ? null : rail ? compose : demo ? <View style={[s.row, { padding: 9 }]}>
         <Text style={[s.fill, s.note, { color: c.muted, marginLeft: 6 }]}>Local demo</Text>
         <Button label="Exit demo" onPress={() => void endSession('logout')} />

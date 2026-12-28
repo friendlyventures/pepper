@@ -77,6 +77,25 @@ async function verify(page, screenshots) {
       document.activeElement === ${composer}`;
     await wait(restored);
 
+    // Browsing Chats should not open rows, mark them read or edit a draft.
+    const row = 'document.activeElement.dataset.peer';
+    await key('j', 74);
+    await wait(restored);
+    await escape();
+    await wait(`!${composer} && ${row} === 'river'`);
+    await key('ArrowDown', 40);
+    await wait(`${row} === 'jo' && !${composer}`);
+    const unread = await evaluate('document.activeElement.querySelector(".win-badge")?.textContent');
+    await key('j', 74);
+    await wait(`${row} === 'milo' && !${composer}`);
+    await key('k', 75);
+    await wait(`${row} === 'jo' && !${composer}`);
+    assert.equal(await evaluate('document.activeElement.querySelector(".win-badge")?.textContent'), unread);
+    await key('ArrowUp', 38);
+    await wait(`${row} === 'river'`);
+    await enter();
+    await wait(restored);
+
     // No wait between shortcut, query and commit. A lost key here either
     // picks the wrong peer or edits/sends the previous chat's draft.
     await open();

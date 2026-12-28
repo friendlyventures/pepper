@@ -22,12 +22,13 @@ import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type Sear
 import { SignInEntry, SignInMessage } from './SignInMessage';
 import { useSignInMessage } from '../../../mobile/useSignInMessage';
 import { inboxChats, inboxRow } from '../../shared/inbox';
+import { chatListKey, chatListTarget } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, filterLayout, inboxLayout, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
 import { Conversation, type Draft, type ReadingPosition } from './Conversation';
 import { Glass } from './Glass';
 import { usePepperNews, type NewsPost } from '../../../mobile/usePepperNews';
-import { newsLabel, newsTitle, withNews } from '../../shared/news';
+import { newsLabel, newsRowKey, newsTitle, withNews } from '../../shared/news';
 import { News, NewsTitle } from './News';
 import { useSidebarStatus } from '../../shared/sidebarStatus';
 import { ConnectionHint } from './ConnectionHint';
@@ -91,7 +92,7 @@ function ChannelRow({ post, unread, rail, active, select }: {
   post: NewsPost; unread: number; rail: boolean; active: boolean; select: () => void;
 }) {
   const timestamp = useChatTimestamp();
-  return <button className="win-chat-row" aria-current={active} title={rail ? newsTitle : undefined}
+  return <button className="win-chat-row" data-channel={newsRowKey} aria-current={active} title={rail ? newsTitle : undefined}
     style={{ height: rowHeight }} aria-label={newsLabel(post, unread)} onClick={select}>
     <NewsAvatar size={44} />
     {rail ? <Badge count={unread} /> : <span className="win-row-main">
@@ -188,6 +189,13 @@ function subscribeResize(listener: () => void) {
   return () => window.removeEventListener('resize', listener);
 }
 
+function focusChat(list: HTMLDivElement, id: string) {
+  const selector = id === newsRowKey ? '[data-channel]' : `[data-peer="${CSS.escape(id)}"]`;
+  const row = list.querySelector<HTMLButtonElement>(selector);
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest' });
+}
+
 // Chromium reflows the transcript directly. Only the pin grid needs actual
 // pixels between navigation breakpoints, and only while it is on screen.
 function PinnedChats({ favorites, latest, active, select, split }: {
@@ -237,6 +245,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const search = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const listTop = useRef(0);
+  const returnRow = useRef<string | undefined>(undefined);
   const drafts = useRef(new Map<string, Draft>()).current;
   const positions = useRef(new Map<string, ReadingPosition>()).current;
   const visits = useRef<string[]>([]);
@@ -307,6 +317,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     return inlinePins ? [...favorites, ...chats] : chats;
   }, [inlinePins, remaining, news.latest, latest, favorites]);
   const showGrid = !inlinePins && !showSearch && favorites.length > 0;
+  const chatIds = useMemo(() => [
+    ...(showGrid ? favorites.map(person => person.id) : []),
+    ...rows.map(row => 'post' in row ? row.key : row.id),
+  ], [showGrid, favorites, rows]);
   const pinAnnouncement = usePinReorder(list, favorites, !showSearch && layout !== 'detail' &&
     !(scoped && layout === 'split') ? chat.movePin : undefined);
   const highlighted = Math.max(0, recents ? sorted.findIndex(p => p.id === highlight) :
@@ -336,6 +350,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       setStale(false);
     }
     menu.current?.close();
+    if (layout === 'list' && list.current && !showSearch) listTop.current = list.current.scrollTop;
+    if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : current?.id;
     const update = () => {
       if (hit) {
         setHighlight(hit.key);
@@ -459,8 +475,19 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (showSearch && list.current) list.current.scrollTop = 0;
   }, [query, filter, scope]);
   useLayoutEffect(() => {
-    list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    // Changing layouts can wrap the pins, moving the focused row out of view.
+    const node = list.current;
+    const row = node?.querySelector('.win-chat-row:focus-visible') ?? node?.querySelector('[aria-current="true"]');
+    row?.scrollIntoView({ block: 'nearest' });
   }, [active, layout, inlinePins]);
+  useLayoutEffect(() => {
+    if (!list.current || page || current || showSearch || !returnRow.current) return;
+    const id = returnRow.current;
+    returnRow.current = undefined;
+    if (document.activeElement !== document.body) return;
+    if (layout === 'list') list.current.scrollTop = listTop.current;
+    focusChat(list.current, id);
+  }, [current, page, showSearch, layout]);
 
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
@@ -493,7 +520,23 @@ export function Inbox({ focused, invitation, dismiss }: {
         const next = index < 0 ? (previous ? sorted.length - 1 : 0) :
           (index + (previous ? -1 : 1) + sorted.length) % sorted.length;
         if (sorted[next]) select(sorted[next].id);
-      } else return;
+      } else {
+        const action = chatListKey(e.key);
+        const node = list.current;
+        if (!action || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.keyCode === 229 ||
+            !node || page || scoped || searching || switcher || signIn.message) return;
+        // Only the empty Chats surface and its actual row buttons own these
+        // keys. Keep text entry, selection, dialogs and pin reordering native.
+        const row = e.target instanceof HTMLButtonElement && node.contains(e.target) ? e.target : undefined;
+        const cursor = row?.dataset.peer ?? row?.dataset.channel;
+        if (!cursor && (e.target !== document.body || current)) return;
+        if (node.querySelector('[data-pin-drag]') || document.querySelector('[data-switch-blocked="true"]')) return;
+        const id = chatListTarget(chatIds, cursor, action);
+        if (!id) return;
+        if (action === 'open') {
+          if (!e.repeat) row?.click();
+        } else focusChat(node, id);
+      }
       e.preventDefault();
     }
     window.addEventListener('keydown', keydown);
