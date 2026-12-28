@@ -875,6 +875,10 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private let playback = NSButton()
     private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
     private let more = NSButton()
+    // Visible pixels alone can be a thumbnail or the previous page.
+    private var mediaReady = false {
+        didSet { more.isEnabled = mediaReady }
+    }
     private let dismiss = NSButton()
     private var idle: Timer?
     private var controlsVisible = true
@@ -1093,7 +1097,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         zoom = 1
         offset = .zero
         photo.setAccessibilityLabel(nil)
-        more.isEnabled = false
+        mediaReady = false
         if failed {
             photo.image = nil
             status.stringValue = "Media unavailable. Press Return to retry."
@@ -1129,7 +1133,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         photo.setAccessibilityLabel(motion == nil ? "Message photo" : "Live Photo")
         hideProgress()
         photo.image = image
-        more.isEnabled = true
+        mediaReady = true
         positionPhoto()
     }
 
@@ -1141,7 +1145,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         clipSize = size
         photo.setAccessibilityLabel(loop ? "Message GIF" : "Message video")
         hideProgress()
-        more.isEnabled = true
+        mediaReady = true
         positionPhoto()
         let clip = ClipSurface(frame: photo.bounds, gravity: .resizeAspect)
         self.clip = clip
@@ -1181,6 +1185,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     private func zoom(to value: CGFloat, at point: CGPoint) {
+        guard mediaReady else { return }
         let next = max(1, min(8, value))
         let factor = 1 - next / zoom
         offset.x += (point.x - photo.frame.midX) * factor
@@ -1197,11 +1202,12 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard photo.image != nil || clipSize != nil, photo.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+        guard mediaReady, photo.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
         return mediaMenu()
     }
 
     @objc private func showMenu() {
+        guard more.isEnabled else { return }
         let menu = mediaMenu()
         let x = controls.frame.maxX - (userInterfaceLayoutDirection == .rightToLeft ? 0 : menu.size.width)
         menu.popUp(positioning: nil, at: NSPoint(x: x, y: controls.frame.minY - 4), in: self)
@@ -1230,9 +1236,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
             return
         }
-        let loaded = photo.image != nil || clipSize != nil
-        if loaded && !photo.frame.contains(point) { closePhoto(); return }
-        if event.clickCount == 2, loaded {
+        if mediaReady && !photo.frame.contains(point) { closePhoto(); return }
+        if event.clickCount == 2, mediaReady {
             // The first click already toggled the HUD. Double-click only zooms.
             if controlsBeforeClick { showControls() } else { setControlsVisible(false) }
             zoom(to: zoom > 1 ? 1 : 2, at: point)

@@ -47,15 +47,21 @@ struct ClipPlaybackTest {
         let still = views.compactMap { $0 as? NSImageView }.first!
         let status = views.compactMap { $0 as? NSTextField }.first!
         let progress = views.compactMap { $0 as? NSProgressIndicator }.first!
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown,
+            location: NSPoint(x: still.frame.midX, y: still.frame.midY), modifierFlags: [], timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        precondition(panel.contentView?.menu(for: rightClick) != nil)
         panel.select(["a", "b"])
         panel.load(full, key: "b")
         panel.select(["b", "a"])
         panel.progress("b", label: "Downloading", fraction: 0.25)
         precondition(still.image != nil && status.isHidden && progress.isHidden)
+        precondition(panel.contentView?.menu(for: rightClick) == nil)
         for _ in 0..<100 where still.image?.size.width != 64 {
             try await Task.sleep(for: .milliseconds(10))
         }
         precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
+        precondition(panel.contentView?.menu(for: rightClick) != nil)
         panel.select(["a", "b"])
         precondition(still.image?.size.width == 8)
         panel.select(["b", "a", "c"])
