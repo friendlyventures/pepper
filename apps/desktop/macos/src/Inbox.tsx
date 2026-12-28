@@ -23,7 +23,7 @@ import { discardDraft } from './attachmentIO';
 import { reportUpdateWork } from './updateGuard';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { DraftQuality, type QualityChoice, type QualityRequest } from './DraftQuality';
-import { chatActivityAt, groupMemberProfile, isGroupId } from '../../../mobile/groups';
+import { chatActivityAt, groupMemberProfile, inboxActivityAt, isGroupId } from '../../../mobile/groups';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import type { Message, Person } from '../../../mobile/model';
@@ -653,7 +653,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const cancelPinDrag = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { if (!focused) cancelPinDrag.current?.(); }, [focused]);
   const normal = useMemo(() => {
-    const chats = withNews(recent.slice(favorites.length), news.latest, row => chatActivityAt(latest.get(row.key)));
+    const chats = withNews(recent.slice(favorites.length), news.latest, row => inboxActivityAt(row.person, latest));
     const unpinned = withRequests(chats, incoming);
     return favorites.length ? [{ key: 'pins', tiles: favorites }, ...unpinned] : unpinned;
   }, [favorites, recent, latest, news.latest, incoming]);

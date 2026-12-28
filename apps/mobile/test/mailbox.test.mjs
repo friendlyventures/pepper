@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import ts from 'typescript';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError } from '../model.ts';
 import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
-import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, listChats, reactionPills } from '../groups.ts';
+import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, inboxActivityAt, listChats, reactionPills } from '../groups.ts';
 import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
 import { readWindow } from '../readWindow.ts';
 import { readPendingMessages, withPushPreviews } from '../pushInbox.ts';
@@ -2959,6 +2959,36 @@ test('a visible read is sent ahead of delivery backlogs on both this and other c
     assert.equal(batch.length, 100);
     mail.ackReceipts(batch);
   }
+});
+
+test('a new connection ranks below pins until a newer chat takes its place, without a message or badge', async () => {
+  const hooks = installMocks();
+  try {
+    const { inboxChats } = await import('../../desktop/shared/chatOrder.ts');
+    const { withNews, newsRowKey } = await import('../../desktop/shared/news.ts');
+    const pins = ['two', 'one'];
+    const contacts = [peer, { id: 'one', name: 'A' }, { id: 'two', name: 'B' },
+      { id: 'new', name: 'Zoe', connectedAt: 10 }];
+    const sync = { ...page, contacts, messages: [] };
+    const unread = mail.unreadState().unreadCount;
+    mail.applyPage(device, sync);
+    mail.applyPage(device, sync);
+    const cached = await import('../mailbox.ts?new-connection');
+    const state = cached.snapshot();
+    const { rows, latest } = chatRecents(state.contacts, state.messages, account.id);
+    assert.deepEqual(rows.map(p => p.id), ['new', peer.id, 'one', 'two']);
+    assert.equal(latest.has('new'), false);
+    assert.equal(cached.unreadState().unreadCount, unread);
+    const desktop = inboxChats(state.contacts, state.messages, pins, account.id);
+    assert.deepEqual(desktop.sorted.map(p => p.id), [...pins, 'new', peer.id]);
+    const news = withNews(desktop.remaining, { publishedAt: 5 }, p => inboxActivityAt(p, latest));
+    assert.deepEqual(news.map(p => p.id ?? p.key), ['new', newsRowKey, peer.id]);
+
+    cached.applyPage(device, { ...sync, cursor: 2, messages: [{ ...received, id: '2', createdAt: 11 }] });
+    const next = cached.snapshot();
+    assert.deepEqual(inboxChats(next.contacts, next.messages, pins, account.id).sorted.map(p => p.id),
+      [...pins, peer.id, 'new']);
+  } finally { hooks.deregister(); }
 });
 
 for (const [clock, timestamps] of [

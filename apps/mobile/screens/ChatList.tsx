@@ -12,7 +12,7 @@ import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
 import { botSendError } from '../bots';
 import { draftPreview, messagePreview } from '../chatPreview';
-import { chatActivityAt, chatRecents, groupAuthor, listChats } from '../groups';
+import { chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
@@ -177,7 +177,7 @@ export function ChatsFrame({ selected, children }: {
     if (!publishedAt && !requestCount) return people;
     const result: ListRow[] = [...people];
     if (publishedAt) {
-      const index = people.findIndex(person => chatActivityAt(latest.get(person.id)) < publishedAt);
+      const index = people.findIndex(person => inboxActivityAt(person, latest) < publishedAt);
       result.splice(index < 0 ? result.length : index, 0, newsChannel);
     }
     if (requestCount) result.unshift('requests');

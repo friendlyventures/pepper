@@ -132,6 +132,8 @@ pub struct Contact {
     pub id: EndpointId,
     pub name: String,
     pub deleted: bool,
+    #[serde(rename = "connectedAt", skip_serializing_if = "Option::is_none")]
+    pub connected_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<bot_messages::BotContact>,
 }
@@ -1541,8 +1543,8 @@ impl Store {
 
     fn contacts(&self) -> Result<Vec<Contact>> {
         let mut stmt = self.db.prepare(
-            "SELECT id,name,0 FROM peers
-             UNION ALL SELECT id,'Deleted account',1 FROM retired_peers WHERE was_contact
+            "SELECT id,name,0,connected_at FROM peers LEFT JOIN peer_connections ON peer=id
+             UNION ALL SELECT id,'Deleted account',1,NULL FROM retired_peers WHERE was_contact
              ORDER BY name,id",
         )?;
         let mut rows = stmt.query([])?;
@@ -1552,6 +1554,7 @@ impl Store {
                 id: row.get::<_, String>(0)?.parse()?,
                 name: row.get(1)?,
                 deleted: row.get(2)?,
+                connected_at: row.get(3)?,
                 bot: None,
             });
         }

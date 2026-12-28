@@ -8,7 +8,7 @@ import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Se
 import { SendingClock } from './SendingClock';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
-import { chatActivityAt, isGroupId } from '../../../mobile/groups';
+import { chatActivityAt, inboxActivityAt, isGroupId } from '../../../mobile/groups';
 import { chatBackLabel } from '../../../mobile/jumpToLatest';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message, Person } from '../../../mobile/model';
@@ -313,7 +313,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     [contacts, messages, chat.pinned, account.id, chat.composerDrafts]);
   const inlinePins = rail || !!chat.pinsAsRows;
   const rows = useMemo(() => {
-    const chats = withNews(remaining, news.latest, person => chatActivityAt(latest.get(person.id)));
+    const chats = withNews(remaining, news.latest, person => inboxActivityAt(person, latest));
     const unpinned = withRequests(chats, incoming);
     return inlinePins ? [...favorites, ...unpinned] : unpinned;
   }, [inlinePins, remaining, news.latest, latest, favorites, incoming]);

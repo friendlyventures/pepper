@@ -13,7 +13,7 @@ export type BotProfile = {
   accessRevision?: string;
   pilot?: boolean;
 };
-export type Person = { id: string; name: string; photo?: string; bio?: string; deleted?: boolean; group?: GroupInfo; saved?: boolean; bot?: BotProfile; viaGroupName?: string };
+export type Person = { id: string; name: string; connectedAt?: number; photo?: string; bio?: string; deleted?: boolean; group?: GroupInfo; saved?: boolean; bot?: BotProfile; viaGroupName?: string };
 export type BotProfileEdit = {
   profileVersion: number;
   name: string;

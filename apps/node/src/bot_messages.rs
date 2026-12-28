@@ -260,6 +260,7 @@ impl Store {
                 id,
                 name,
                 deleted: false,
+                connected_at: None,
                 bot: Some(BotContact {
                     operator: row.get(2)?,
                     description: row.get(3)?,
