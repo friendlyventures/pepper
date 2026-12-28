@@ -8,8 +8,8 @@ export const downloads = {
     requirements: resume,
   },
   mac: {
-    version: '1.0.20',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.0.20-20261228043431-universal.zip',
+    version: '1.0.21',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.0.21-20261228152939-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
