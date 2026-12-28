@@ -1,0 +1,73 @@
+rules:
+  # This is a small, reviewable set of Swift API guardrails. Semgrep CE does
+  # not provide cross-file dataflow analysis and is not a CodeQL replacement.
+  - id: pepper.swift.tls-trust-override
+    languages: [swift]
+    severity: ERROR
+    message: Review this TLS trust override; certificate validation must stay enabled or be pinned to an authenticated identity.
+    pattern-either:
+      - pattern: 'URLCredential(trust: $TRUST)'
+      - pattern: 'SecTrustSetExceptions(...)'
+
+  - id: pepper.swift.dynamic-webview-script
+    languages: [swift]
+    severity: WARNING
+    message: Review dynamic JavaScript execution in a web view; verify the page origin and keep untrusted content out of the script.
+    patterns:
+      - pattern-either:
+          - pattern: '$VIEW.evaluateJavaScript($SCRIPT)'
+          - pattern: '$VIEW.evaluateJavaScript($SCRIPT, ...)'
+      - metavariable-regex:
+          metavariable: $SCRIPT
+          # A quoted constant is safe from interpolation; a quoted Swift
+          # string containing \(expression) is still dynamic script text.
+          regex: '(?s)^(?!\s*"(?!.*\\\()).+'
+
+  - id: pepper.swift.webview-message-bridge
+    languages: [swift]
+    severity: WARNING
+    message: Review this native web-view message bridge; restrict trusted origins and validate each message before acting on it.
+    pattern-either:
+      - pattern: '$CONTROLLER.addScriptMessageHandler($HANDLER, name: $NAME)'
+      - pattern: '$CONTROLLER.add($HANDLER, name: $NAME)'
+
+  - id: pepper.swift.sensitive-userdefaults
+    languages: [swift]
+    severity: ERROR
+    message: Store credentials in Keychain, not UserDefaults.
+    patterns:
+      - pattern: 'UserDefaults.standard.set($VALUE, forKey: $KEY)'
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)^"[^"]*(token|secret|password|credential|private.?key|auth)[^"]*"$'
+
+  - id: pepper.swift.sensitive-logging
+    languages: [swift]
+    severity: WARNING
+    message: Review this log statement for credential or private-message disclosure.
+    patterns:
+      - pattern-either:
+          - pattern: 'print($VALUE)'
+          - pattern: 'NSLog($VALUE)'
+          - pattern: 'os_log($VALUE, ...)'
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '(?i)[\s\S]*(token|secret|password|credential|privateKey|messageBody|authorizationHeader)[\s\S]*'
+
+  - id: pepper.swift.weak-crypto
+    languages: [swift]
+    severity: WARNING
+    message: Review this MD5 or SHA-1 use; it must not protect passwords, signatures, or attacker-controlled integrity checks.
+    pattern-either:
+      - pattern: 'Insecure.MD5.hash(data: $DATA)'
+      - pattern: 'Insecure.SHA1.hash(data: $DATA)'
+      - pattern: 'CC_MD5(...)'
+      - pattern: 'CC_SHA1(...)'
+
+  - id: pepper.swift.always-accessible-keychain
+    languages: [swift]
+    severity: ERROR
+    message: Do not put Pepper secrets in an always-accessible Keychain item.
+    pattern-either:
+      - pattern: 'kSecAttrAccessibleAlways'
+      - pattern: 'kSecAttrAccessibleAlwaysThisDeviceOnly'

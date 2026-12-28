@@ -1,0 +1,9 @@
+{
+  "name": "pepper-assets-staging",
+  "main": "./staging-worker.mjs",
+  "compatibility_date": "2026-12-16",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "PEPPER_MAC_ASSETS_SOURCE": "r2" },
+  "r2_buckets": [{ "binding": "MAC_ASSETS", "bucket_name": "pepper-assets" }]
+}

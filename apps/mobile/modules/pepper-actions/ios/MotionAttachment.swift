@@ -21,8 +21,16 @@ enum MotionAttachment {
   }
 
   static func image(_ url: URL) async throws -> [String: Any]? {
-    guard url.isFileURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    guard allowedInput(url), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
     return try await image(source)
+  }
+
+  private static func allowedInput(_ url: URL) -> Bool {
+    guard url.isFileURL,
+          let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+          values.isRegularFile == true, values.isSymbolicLink == false,
+          let size = values.fileSize, (1...inputLimit).contains(size) else { return false }
+    return true
   }
 
   private static func image(_ source: CGImageSource) async throws -> [String: Any]? {
@@ -123,7 +131,7 @@ enum MotionAttachment {
   // Re-export movies from Photos and the clipboard, including HEVC and
   // QuickTime, to a self-contained MP4 with a share-safe metadata filter.
   static func movie(_ input: URL) async throws -> [String: Any]? {
-    guard input.isFileURL else { return nil }
+    guard allowedInput(input) else { return nil }
     let asset = AVURLAsset(url: input, options: [
       AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
     ])

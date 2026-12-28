@@ -47,10 +47,10 @@ export default {
       if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
       return gifs(request, url, env, ctx);
     }
-    if (url.origin === 'https://docs.peppermessenger.com') return macDownloads(request);
+    if (url.origin === 'https://docs.peppermessenger.com') return macDownloads(request, env);
     if (url.origin !== 'https://updates.peppermessenger.com') return new Response(null, { status: 404 });
     if (pathname === '/news.json' || pathname.startsWith('/news/')) return news(request, env.UPDATES, pathname);
-    if (pathname.startsWith('/macos/')) return macDownloads(request);
+    if (pathname.startsWith('/macos/')) return macDownloads(request, env);
     if (pathname === '/releases' && request.method === 'POST') return promoteReleases(request, env.UPDATES, env.PEPPER_REPOSITORY_ID);
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
     if (pathname === '/releases') {

@@ -3,13 +3,17 @@ import { nodeUpdate, readReleases, reviewWindow } from '../../mobile/releases.ts
 
 const issuer = 'https://token.actions.githubusercontent.com';
 const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks'));
-const repository = 'friendlyventures/pepper';
 const ref = 'refs/heads/main';
+const publishers = new Map([
+  ['1511855758', { name: 'friendlyventures/pepper', visibility: ['private'] }],
+  ['1514332952', { name: 'friendlyventures/pepper-ops', visibility: ['private'], environment: 'feed' }],
+]);
 
-// Only this repository's release workflow on main can advance the single index.
+// Only the ID configured on the Worker can advance the single index.
 // No bucket token on the runner, and no write access to signed OTA bundles.
 async function authorized(request, repositoryId, keySet) {
-  if (typeof repositoryId !== 'string' || !/^[1-9]\d*$/.test(repositoryId)) return false;
+  const publisher = publishers.get(repositoryId);
+  if (!publisher) return false;
   const token = request.headers.get('authorization')?.match(/^Bearer ([\w.-]+)$/)?.[1];
   if (!token) return false;
   try {
@@ -18,8 +22,9 @@ async function authorized(request, repositoryId, keySet) {
       requiredClaims: ['exp', 'iat'], maxTokenAge: '5 min',
     });
     return payload.repository_id === repositoryId && payload.repository_owner_id === '159575147' &&
-      payload.repository === repository && ['private', 'public'].includes(payload.repository_visibility) &&
-      payload.ref === ref && payload.workflow_ref === repository + '/.github/workflows/release-feed.yml@' + ref &&
+      payload.repository === publisher.name && publisher.visibility.includes(payload.repository_visibility) &&
+      (!publisher.environment || payload.environment === publisher.environment) &&
+      payload.ref === ref && payload.workflow_ref === publisher.name + '/.github/workflows/release-feed.yml@' + ref &&
       ['workflow_dispatch', 'workflow_run', 'schedule'].includes(payload.event_name);
   } catch {
     return false;

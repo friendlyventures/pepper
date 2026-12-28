@@ -6,7 +6,7 @@ Pepper verifies [over-the-air updates](../../docs/mobile-releases.md#over-the-ai
 
 ## Build and distribute
 
-On the private repository, choose **Actions → Android private beta → Run workflow** on main. Enter an increasing version code and select **Sign and retain private Pepper beta artifacts**. The Mac runner creates a signed Android App Bundle (`.aab`) and a companion APK. The private artifact expires after seven days. The workflow only builds and verifies the files. Release through Play Console separately.
+In the private `pepper-ops` repository, choose **Actions → Android private beta → Run workflow** on main. Enter the exact reviewed public source repository and main SHA, an increasing version code, and select **Sign**. A hosted Ubuntu job builds the unsigned Android App Bundle (`.aab`) and companion APK with app-embedded client configuration. A separate hosted job receives only the upload signing key, checks the build artifact and signs both files. The private artifacts expire after seven days. The workflow does not upload to Play; release through Play Console separately.
 
 1. Open Pepper in the FriendlyVentures Play Console. Under **Testing → Internal testing**, create a draft release with the AAB. Confirm the package is `com.friendlyventures.pepper`.
 2. Under **App integrity → Play App Signing**, verify the app signing SHA-256 fingerprints. Google signs installs with [Play signing keys](https://developer.android.com/studio/publish/app-signing). The workflow signs uploads with a separate key.
@@ -35,7 +35,7 @@ npm ci
 sh scripts/android-beta.sh 2
 ```
 
-Set `PEPPER_ANDROID_KEYS` to an absolute directory outside the checkout containing the Pepper PKCS#12 keystore `testers.p12` with alias `testers`, a one-line `password` file and the Maps and Firebase client files below. Set `PEPPER_ANDROID_SIGNING_SHA256` to the private APK certificate’s SHA-256 digest in lowercase hex without separators. Keep those files out of source control, artifacts and logs. Preserve the signing key to deliver in-place updates. The signed Android package is `com.friendlyventures.pepper`.
+For local builds, set `PEPPER_ANDROID_KEYS` to an absolute directory outside the checkout containing the Pepper PKCS#12 keystore `testers.p12` with alias `testers`, a one-line `password` file and the Maps and Firebase client files below. In `pepper-ops`, the client files belong only to the `android-build` environment; the keystore and password belong only to the separate `android` signing environment. Set `PEPPER_ANDROID_SIGNING_SHA256` to the private APK certificate’s SHA-256 digest in lowercase hex without separators. Keep those files out of source control, artifacts and logs. Preserve the signing key to deliver in-place updates. The signed Android package is `com.friendlyventures.pepper`.
 
 ## Maps
 

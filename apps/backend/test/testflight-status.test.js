@@ -1,15 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkBuild } from '../scripts/testflight-status.mjs';
-import { queue, nominate } from '../scripts/nominate-ios.mjs';
+import { queue, nominate, parseDownloadedMetadata, releaseMetadata, verifiedNotes } from '../scripts/nominate-ios.mjs';
+import { createHash } from 'node:crypto';
 
 test('only successful, signed uploads enter the queue, in order, once eligible', () => {
-  const runs = [15, 14, 13, 12, 9].map(number => ({ number, databaseId: number }));
+  const runs = [15, 14, 13, 12, 9].map(build => ({ number: build + 100, databaseId: build + 1000 }));
   const jobs = id => [{ conclusion: 'success', steps: [
-    { name: 'Sign and upload to TestFlight', conclusion: id === 14 ? 'skipped' : 'success' },
+    { name: 'Sign and upload to TestFlight', conclusion: id === 1014 ? 'skipped' : 'success' },
   ] }];
-  assert.deepEqual(queue(runs, 4, jobs), [13, 15]);
-  assert.deepEqual(queue(runs, 13, jobs), [15]);
+  const metadata = id => ({ schema: 1, source_repository_id: 1514285265,
+    source_repo: 'friendlyventures/pepper-source', source_sha: 'a'.repeat(40),
+    build_number: String(id - 1000), run_id: id, notes_sha256: 'b'.repeat(64) });
+  assert.deepEqual(queue(runs, 4, jobs, metadata).map(release => release.build), [13, 15]);
+  assert.deepEqual(queue(runs, 13, jobs, metadata).map(release => release.build), [15]);
+  assert.throws(() => queue(runs, 4, jobs, id => ({ ...metadata(id), run_id: id + 1 })),
+    /Invalid hosted iOS release metadata/);
+});
+
+test('hosted iOS metadata is parsed only within its byte limit', () => {
+  assert.deepEqual(parseDownloadedMetadata(Buffer.from('{"schema":1}')), { schema: 1 });
+  assert.throws(() => parseDownloadedMetadata(Buffer.alloc(4097)), /Oversized hosted iOS release metadata/);
+});
+
+test('hosted nomination uses an immutable public source commit and exact upload notes', () => {
+  const notes = 'Test a new conversation.\n';
+  const metadata = releaseMetadata({ schema: 1, source_repository_id: 1514285265,
+    source_repo: 'friendlyventures/pepper', source_sha: 'a'.repeat(40), build_number: '420',
+    run_id: 345, notes_sha256: createHash('sha256').update(notes).digest('hex') }, 345);
+  const repository = { id: 1514285265, owner: { id: 159575147 }, private: false,
+    default_branch: 'main', full_name: 'friendlyventures/pepper' };
+  assert.equal(metadata.build, 420);
+  assert.equal(verifiedNotes(metadata, repository, Buffer.from(notes).toString('base64')), notes);
+  assert.throws(() => verifiedNotes(metadata, repository, Buffer.from('different').toString('base64')),
+    /notes differ/);
+  assert.throws(() => verifiedNotes(metadata, { ...repository, id: 1 }, Buffer.from(notes).toString('base64')),
+    /source identity changed/);
 });
 
 test('yield the runner during processing and review, then skip a rejected build', async () => {

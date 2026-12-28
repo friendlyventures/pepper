@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cfCli } from '../scripts/cf-cli.mjs';
+import { deployBindings } from '../scripts/deploy-bindings.mjs';
 
 const required = [
   'PEPPER_REPOSITORY_ID',
@@ -39,6 +40,13 @@ test('backend deployment rejects absent bindings and an empty repository ID with
   const optional = { ...env };
   for (const name of required.slice(1)) optional[name] = '';
   assert.equal(spawnSync(process.execPath, [script], { env: optional }).status, 0);
+});
+
+test('Mac asset source defaults to Pages and accepts only an explicit R2 cutover', () => {
+  const env = Object.fromEntries(required.map(name => [name, 'test-value']));
+  assert.equal(deployBindings(env).PEPPER_MAC_ASSETS_SOURCE, 'pages');
+  assert.equal(deployBindings({ ...env, PEPPER_MAC_ASSETS_SOURCE: 'r2' }).PEPPER_MAC_ASSETS_SOURCE, 'r2');
+  assert.throws(() => deployBindings({ ...env, PEPPER_MAC_ASSETS_SOURCE: 'other' }), /PEPPER_MAC_ASSETS_SOURCE/);
 });
 
 test('direct Cloudflare dry run rejects absent bindings during config evaluation', () => {
