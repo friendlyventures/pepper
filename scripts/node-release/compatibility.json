@@ -1,5 +1,5 @@
 {
-  "version": "0.76.4",
+  "version": "0.76.5",
   "minimum": "0.66.0",
-  "notes": "Security: The optional registration password now uses salted Argon2id instead of a fast hash. Existing accounts, invitations and archives need no migration."
+  "notes": "Maintenance release for the hosted signing and publishing move. Messaging and archive formats are unchanged."
 }
