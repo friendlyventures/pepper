@@ -1562,7 +1562,6 @@ export async function readQueuedMedia(message: Message, sink: DownloadSink) {
   });
 }
 
-const selectImage = 'SELECT jpeg FROM message_images WHERE sender=? AND id=?';
 type CachedImage = { jpeg: string };
 
 function cachedBytes(cached: CachedImage | null, image: Message['image']) {
@@ -1589,8 +1588,8 @@ export async function readCachedPhoto(message: Message, active = () => true) {
     getFirstAsync?: (sql: string, sender: string, id: string) => Promise<CachedImage | null>;
   } = db;
   const row = reader.getFirstAsync
-    ? await reader.getFirstAsync(selectImage, sender, cacheId)
-    : db.getFirstSync<CachedImage>(selectImage, sender, cacheId);
+    ? await reader.getFirstAsync('SELECT jpeg FROM message_images WHERE sender=? AND id=?', sender, cacheId)
+    : cachedImageSync(sender, cacheId);
   const bytes = cachedBytes(row, image);
   if (bytes && available()) return mediaUri(image, bytes);
 }
@@ -1628,7 +1627,7 @@ async function loadBytes(message: Message, fetch: FetchBytes, refresh: boolean, 
   }
   const cacheId = mediaCacheId(id, image);
   if (!refresh) {
-    const bytes = cachedBytes(db.getFirstSync<CachedImage>(selectImage, sender, cacheId), image);
+    const bytes = cachedBytes(cachedImageSync(sender, cacheId), image);
     if (bytes) return bytes;
   }
   // Recheck after waiting in the queue, on retries and before caching a late response.
@@ -1665,6 +1664,11 @@ async function loadBytes(message: Message, fetch: FetchBytes, refresh: boolean, 
   } finally {
     if (reader.pending.get(identity)?.result === result) reader.pending.delete(identity);
   }
+}
+
+// The Windows preload builds its statement catalog from literal SQL at db calls.
+function cachedImageSync(sender: string, cacheId: string) {
+  return db.getFirstSync<CachedImage>('SELECT jpeg FROM message_images WHERE sender=? AND id=?', sender, cacheId);
 }
 
 export function accepted(device: Device, message: Message) {
