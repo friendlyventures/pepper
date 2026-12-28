@@ -15,7 +15,8 @@ const thumbnail = { jpeg: '/9j/2Q==', width: 114, height: 400 };
 export function requireNativeModule(name) {
   assert.equal(name, 'PepperIroh');
   return {
-    canPreview: href => href === social || href === tiktok || href === product || href.startsWith('https://peppermessenger.com') || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
+    canPreview: href => href === social || href === tiktok || href === product ||
+      /^https:\/\/peppermessenger\.com(?:\/|$)/.test(href) || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
     async preview(href) {
       requests.push(href);
       if (href === product || href.endsWith('/product')) {
