@@ -31,10 +31,12 @@ const publicMaterial = new Set([
 // Publisher workflows live in the private operations repository. Any new
 // public workflow needs an explicit policy review before it can run.
 const publicWorkflows = new Set([
+  'android-kotlin-security.yml',
   'clang-objc.yml',
-  'codeql-ios-swift.yml',
   'codeql-swift.yml',
   'codeql-windows-cpp.yml',
+  'ios-native-build.yml',
+  'ios-swift-security.yml',
   'node-docker-context.yml',
   'node-previews.yml',
   'public-source-guard.yml',
