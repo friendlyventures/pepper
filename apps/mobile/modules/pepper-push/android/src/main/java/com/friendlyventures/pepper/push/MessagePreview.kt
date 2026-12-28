@@ -217,17 +217,22 @@ internal object MessagePreview {
     }
   }
 
-  @Synchronized fun display(context: Context, value: String?, snapshot: String?, foreground: Boolean, badge: Int?) {
+  @Synchronized fun display(context: Context, value: String?, snapshot: String?, foreground: Boolean, badge: Int?, request: Boolean) {
     // Save before suppressing foreground banners. When the app is offline,
     // the push may arrive before its connection to the node recovers.
-    val preview = value?.let { decode(it) }
+    if (request && snapshot == null) return
+    val preview = value?.let { decode(it) }?.takeIf {
+      !request || (it.senderId == null && it.groupId == null && !it.reaction && !it.opened.has("message"))
+    }
     val update = if (snapshot != null) {
-      applySnapshot(context, snapshot, authenticated = false, message = true, ciphertext = value, preview = preview) ?: return
+      applySnapshot(context, snapshot, authenticated = false, message = true,
+        ciphertext = if (request) null else value, preview = preview) ?: return
     } else {
       if (value == null || inbox(context) != null) return
       null
     }
     val tag = if (update == null) CHANNEL else update.alertTag ?: return
+    if (request) MessageService.messagesChanged()
     if (foreground && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (!manager.areNotificationsEnabled()) return
@@ -243,18 +248,26 @@ internal object MessagePreview {
     val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
     launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     launch.putExtra("pepper.openMessages", true)
+    if (request) {
+      // PendingIntent identity ignores extras. Keep generic message taps
+      // and requests from different subscriptions independent.
+      val scope = requireNotNull(update).inbox.scope
+      launch.action = "pepper.openRequests.$scope"
+      launch.putExtra("pepper.requestScope", scope)
+    }
     val tap = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     @Suppress("DEPRECATION")
     fun builder() = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL) else Notification.Builder(context))
       .apply { if (badge != null && update == null) setNumber(badge) }
       .setSmallIcon(R.drawable.ic_stat_message)
-      .setCategory(Notification.CATEGORY_MESSAGE)
+      .setCategory(if (request) Notification.CATEGORY_SOCIAL else Notification.CATEGORY_MESSAGE)
       .setAutoCancel(true)
       .setContentIntent(tap)
-    val generic = builder().setContentTitle("Pepper").setContentText("New message").build()
+    val generic = builder().setContentTitle("Pepper")
+      .setContentText(if (request) "New request or invitation" else "New message").build()
     val alert = preview?.let {
       builder().setContentTitle(it.title).setContentText(it.body)
-        .setLargeIcon(NotificationAvatar.icon(context, update?.inbox?.scope, it.senderId, it.sender))
+        .apply { if (!request) setLargeIcon(NotificationAvatar.icon(context, update?.inbox?.scope, it.senderId, it.sender)) }
         .setStyle(Notification.BigTextStyle().bigText(it.body))
         .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(generic).build()
     } ?: generic

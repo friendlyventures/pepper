@@ -430,6 +430,20 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
       pendingTap.current = null;
       return;
     }
+    // Requests share one destination, including with previews disabled.
+    // Never use notification contents to identify or approve anyone.
+    if (tap.tag && typeof tap.tag === 'object' && 'kind' in tap.tag && tap.tag.kind === 'request') {
+      const pairing = await hash(device.token).catch(() => undefined);
+      if (pendingTap.current !== tap || (!mac && AppState.currentState !== 'active')) return;
+      pendingTap.current = null;
+      const current = read();
+      if (tap.revision !== revision || Date.now() >= tap.expires || !pairing ||
+          current?.pairing !== pairing || current.disabling || choice(device) === 'off' || !current.scope ||
+          !('scope' in tap.tag) || tap.tag.scope !== current.scope) return;
+      // A review screen keeps the chat and search intact, even in a collapsed sidebar.
+      router.navigate({ pathname: '/requests', params: { requestVisit: String(++visit.current) } });
+      return;
+    }
     if (!valid(tap.tag)) {
       // Generic notifications contain no address. Never guess a recipient.
       pendingTap.current = null;

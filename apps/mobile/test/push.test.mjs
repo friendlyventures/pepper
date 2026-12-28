@@ -462,6 +462,42 @@ test('Android taps open only current chats and keep a group distinct from its au
   assert.equal(navigate.mock.callCount(), 3);
 });
 
+test('request alerts open the live review list without a chat target, even with previews off', async t => {
+  const navigate = t.mock.method(router, 'navigate');
+  const foreground = t.mock.method(AppState, 'addEventListener');
+  t.after(() => { AppState.currentState = 'active'; });
+  for (const [platform, mount] of [['ios', useIosPush], ['android', usePush], ['macos', useMacPush]]) {
+    save(false, scope);
+    const subscription = { ...JSON.parse(getItem(key)), route: platform === 'android' ? route : hash('ios:fid') };
+    const update = change => setItem('pepper.push.' + platform, JSON.stringify({ ...subscription, ...change }));
+    update({});
+    launchTag = { kind: 'request', scope };
+    AppState.currentState = 'inactive';
+    mount(device, () => {}, true);
+    await setImmediate();
+    if (platform !== 'macos') assert.equal(navigate.mock.callCount(), 0);
+    AppState.currentState = 'active';
+    const resume = foreground.mock.calls.at(-1).arguments[1];
+    resume('active');
+    await setImmediate();
+    await tap({ kind: 'request', scope: 'b'.repeat(32) });
+    await tap({ kind: 'request' });
+    const stale = tap(launchTag);
+    update({ pairing: hash('different device') });
+    await stale;
+    update({ disabling: true });
+    await tap(launchTag);
+    update({});
+    setItem('pepper.preview.me', 'off');
+    await tap(launchTag);
+    stored.delete('pepper.preview.me');
+    assert.deepEqual(navigate.mock.calls.map(call => call.arguments[0]), [
+      { pathname: '/requests', params: { requestVisit: '1' } },
+    ]);
+    navigate.mock.resetCalls();
+  }
+});
+
 test('an iPhone launch tap opens the direct conversation once after activation and contact sync', async t => {
   const navigate = t.mock.method(router, 'navigate');
   const foreground = t.mock.method(AppState, 'addEventListener');

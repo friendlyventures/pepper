@@ -11,7 +11,7 @@ type Events = {
 declare class AndroidPush extends NativeModule<Events> {
   configured: boolean;
   takeLaunchGroup?(): string | null;
-  takeNotificationOpen?(): { groupTag?: string | null } | null;
+  takeNotificationOpen?(): { groupTag?: string | null; kind?: string; scope?: string } | null;
   setKey(value: string | null): Promise<void>;
   reconcileInbox(json: string): Promise<void>;
   pendingMessages?(scope: string): Promise<unknown[]>;
@@ -62,7 +62,7 @@ export function onOpen(open: (groupTag?: unknown) => void) {
   if (native.takeNotificationOpen) {
     function drain() {
       const tap = native.takeNotificationOpen?.();
-      if (tap) open(tap.groupTag);
+      if (tap) open(tap.kind === 'request' ? tap : tap.groupTag);
     }
     const listener = native.addListener('opened', drain);
     drain();
