@@ -36,9 +36,8 @@ test('canonical source guard requires Apache 2.0 and this repository’s advisor
     write('LICENSE', 'MIT License\n');
     assert.throws(() => auditPublicSource(root, 'friendlyventures/pepper'), /Apache 2.0/);
     write('LICENSE', readFileSync(new URL('../LICENSE', import.meta.url)));
-    write('SECURITY.md', 'https://github.com/friendlyventures/pepper-source/security/advisories/new\n');
+    write('SECURITY.md', 'https://github.com/friendlyventures/example/security/advisories/new\n');
     assert.throws(() => auditPublicSource(root, 'friendlyventures/pepper'), /advisory form/);
-    assert.equal(auditPublicSource(root, 'friendlyventures/pepper-source').files, 5);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

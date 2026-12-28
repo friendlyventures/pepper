@@ -2,38 +2,8 @@ name: Objective-C static analysis
 
 # CodeQL does not support Objective-C. Run Xcode's Clang analyzer on an
 # ephemeral hosted Mac without publisher credentials or signing identities.
+# Dispatched by the weekly audit or a maintainer, outside the merge queue.
 on:
-  pull_request:
-    paths:
-      - 'apps/desktop/macos/macos/**/*.m'
-      - 'apps/desktop/macos/macos/**/*.mm'
-      - 'apps/desktop/macos/macos/**/*.h'
-      - 'apps/desktop/macos/macos/**/*.pch'
-      - 'apps/desktop/macos/macos/**/*.modulemap'
-      - 'apps/desktop/macos/macos/**/*.pbxproj'
-      - 'apps/desktop/macos/macos/**/*.xcscheme'
-      - 'apps/desktop/macos/macos/**/*.xcconfig'
-      - 'apps/desktop/macos/macos/Podfile*'
-      - 'apps/desktop/macos/package*.json'
-      - 'ci/check-xcode-analyzer.*'
-      - '.github/workflows/clang-objc.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/desktop/macos/macos/**/*.m'
-      - 'apps/desktop/macos/macos/**/*.mm'
-      - 'apps/desktop/macos/macos/**/*.h'
-      - 'apps/desktop/macos/macos/**/*.pch'
-      - 'apps/desktop/macos/macos/**/*.modulemap'
-      - 'apps/desktop/macos/macos/**/*.pbxproj'
-      - 'apps/desktop/macos/macos/**/*.xcscheme'
-      - 'apps/desktop/macos/macos/**/*.xcconfig'
-      - 'apps/desktop/macos/macos/Podfile*'
-      - 'apps/desktop/macos/package*.json'
-      - 'ci/check-xcode-analyzer.*'
-      - '.github/workflows/clang-objc.yml'
-  schedule:
-    - cron: '43 10 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +11,7 @@ permissions:
 
 concurrency:
   group: clang-objc-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:

@@ -99,4 +99,4 @@ for event in ("pull_request", "push"):
     if missing:
         print(f"Node image inputs missing from {event} trigger: {', '.join(missing)}", file=sys.stderr)
         sys.exit(1)
-print("All Node Dockerfile inputs trigger the image build on PRs and main")
+print("All Node Dockerfile inputs trigger context checks on PRs and main")

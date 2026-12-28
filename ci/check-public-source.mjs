@@ -32,6 +32,7 @@ const publicMaterial = new Set([
 // public workflow needs an explicit policy review before it can run.
 const publicWorkflows = new Set([
   'android-kotlin-security.yml',
+  'android-native-build.yml',
   'clang-objc.yml',
   'codeql-swift.yml',
   'codeql-windows-cpp.yml',
@@ -112,7 +113,7 @@ export function auditPublicSource(directory = root, repository = process.env.GIT
     throw Error('LICENSE must contain Apache 2.0');
   }
   const security = readFileSync(join(base, 'SECURITY.md'), 'utf8');
-  if (repository === 'friendlyventures/pepper-source' || repository === 'friendlyventures/pepper') {
+  if (repository === 'friendlyventures/pepper') {
     if (!security.includes(`https://github.com/${repository}/security/advisories/new`)) {
       throw Error('SECURITY.md must link to this repository’s private advisory form');
     }

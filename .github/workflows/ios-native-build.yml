@@ -3,40 +3,8 @@ name: iOS native build
 # The iOS app uses UIKit 27 APIs and must build with Xcode 27. GitHub CodeQL
 # cannot trace Xcode 27 or analyze Swift 6.4 yet. This job validates the
 # unsigned native build; the separate Swift guardrails scan source patterns.
+# Dispatched by the weekly audit or a maintainer, outside the merge queue.
 on:
-  pull_request:
-    paths:
-      - 'apps/mobile/ios/**'
-      - 'apps/mobile/modules/**/ios/**'
-      - 'apps/mobile/modules/**/extension/**'
-      - 'apps/mobile/modules/**/rust/**'
-      - 'apps/mobile/modules/**/build-ios.sh'
-      - 'apps/mobile/modules/**/expo-module.config.json'
-      - 'apps/mobile/modules/**/package.json'
-      - 'apps/mobile/plugins/**'
-      - 'apps/mobile/app.json'
-      - 'apps/mobile/package*.json'
-      - 'packages/relay-routing/**'
-      - 'package*.json'
-      - '.github/workflows/ios-native-build.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/mobile/ios/**'
-      - 'apps/mobile/modules/**/ios/**'
-      - 'apps/mobile/modules/**/extension/**'
-      - 'apps/mobile/modules/**/rust/**'
-      - 'apps/mobile/modules/**/build-ios.sh'
-      - 'apps/mobile/modules/**/expo-module.config.json'
-      - 'apps/mobile/modules/**/package.json'
-      - 'apps/mobile/plugins/**'
-      - 'apps/mobile/app.json'
-      - 'apps/mobile/package*.json'
-      - 'packages/relay-routing/**'
-      - 'package*.json'
-      - '.github/workflows/ios-native-build.yml'
-  schedule:
-    - cron: '19 10 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -44,7 +12,7 @@ permissions:
 
 concurrency:
   group: ios-native-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

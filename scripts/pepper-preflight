@@ -119,16 +119,8 @@ function github(path, jq) {
 }
 
 await check('friendlyventures/Pepper public source', () => {
-  const candidates = [];
-  for (const name of ['pepper', 'pepper-source']) {
-    try {
-      candidates.push(github(name, '{id, full_name, owner:{id: .owner.id}, archived, visibility, default_branch}'));
-    } catch (error) {
-      // The old private slug can be inaccessible to public contributors.
-      if (!error.message.startsWith('GitHub 404')) throw error;
-    }
-  }
-  requireThat(publicSourceRepository(candidates), 'clean public source repository ID 1514285265 is not available');
+  const repo = github('pepper', '{id, full_name, owner:{id: .owner.id}, archived, visibility, default_branch}');
+  requireThat(publicSourceRepository([repo]), 'clean public source repository ID 1514285265 is not available');
 });
 
 for (const [name, visibility] of Object.entries({

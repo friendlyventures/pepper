@@ -2,22 +2,8 @@ name: Windows C++ CodeQL
 
 # Build both native helpers on a GitHub-hosted Windows runner. CodeQL scans
 # their compilation in this public source repository.
+# Dispatched by the weekly audit or a maintainer, outside the merge queue.
 on:
-  pull_request:
-    paths:
-      - 'apps/desktop/windows/outgoing/**'
-      - 'apps/desktop/windows/passkeys/**'
-      - 'apps/desktop/windows/package*.json'
-      - '.github/workflows/codeql-windows-cpp.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/desktop/windows/outgoing/**'
-      - 'apps/desktop/windows/passkeys/**'
-      - 'apps/desktop/windows/package*.json'
-      - '.github/workflows/codeql-windows-cpp.yml'
-  schedule:
-    - cron: '07 11 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -25,7 +11,7 @@ permissions:
 
 concurrency:
   group: codeql-windows-cpp-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:

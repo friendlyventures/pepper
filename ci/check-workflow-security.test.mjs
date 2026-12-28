@@ -15,8 +15,9 @@ test('public workflows never request a self-hosted runner', () => {
 test('native cache writes are limited to trusted main runs', () => {
   const action = `      - uses: actions/cache/save@${'a'.repeat(40)}\n`;
   assert.match(checkWorkflow('security-ci.yml', `${action}        if: github.event_name == 'pull_request'\n`)[0], /native cache saves/);
-  const trusted = `${action}        if: >-\n          (github.repository == 'friendlyventures/pepper' || github.repository == 'friendlyventures/pepper-source') &&\n          github.ref == 'refs/heads/main' &&\n          (github.event_name == 'push' || github.event_name == 'schedule')\n`;
+  const trusted = `${action}        if: >-\n          github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265' &&\n          github.ref == 'refs/heads/main' &&\n          github.event_name == 'push'\n`;
   assert.deepEqual(checkWorkflow('security-ci.yml', trusted), []);
+  assert.match(checkWorkflow('security-ci.yml', trusted.replace('1514285265', '1234'))[0], /native cache saves/);
 });
 
 test('untrusted CI cannot be granted broad cache write access', () => {

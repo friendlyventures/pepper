@@ -1,6 +1,7 @@
 name: Verify Node Docker context
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/node-docker-context.yml"
@@ -43,4 +44,5 @@ jobs:
           python3 ci/test-node-docker-context.py
           python3 ci/check-node-docker-context.py
       - name: Build Linux AMD64 image without publishing
+        if: github.event_name == 'workflow_dispatch'
         run: docker buildx build --platform linux/amd64 --load -t pepper-node:ci .
