@@ -5,12 +5,14 @@ use crate::{
     store::{Denied, NewAccount, Person, SessionFinish, Shared, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
-use pepper_relays::Relays;
 use iroh::EndpointId;
+use pepper_relays::Relays;
 use std::{
     collections::HashMap,
-    fs::{self, DirBuilder, File},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::Write,
+    net::SocketAddrV4,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -22,6 +24,81 @@ use uuid::Uuid;
 
 // Each identity has its own live endpoint and delivery workers.
 const MAX_PEOPLE: usize = 32;
+// Keep a slot for members awaiting retirement as well as active accounts.
+const MEMBER_PORT_SLOTS: u16 = (2 * MAX_PEOPLE) as u16;
+const MEMBER_PORT_FILE: &str = ".iroh-port";
+
+fn occupied_ports(
+    data: &Path,
+    primary: SocketAddrV4,
+) -> Result<(std::collections::HashSet<u16>, HashMap<EndpointId, u16>)> {
+    ensure!(
+        primary.port() <= u16::MAX - MEMBER_PORT_SLOTS,
+        "published Iroh port leaves no room for member accounts"
+    );
+    let mut used = std::collections::HashSet::new();
+    let mut assignments = HashMap::new();
+    for member in members(data)? {
+        let path = data
+            .join("people")
+            .join(member.to_string())
+            .join(MEMBER_PORT_FILE);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(metadata.is_file(), "invalid member Iroh port file");
+        let port: u16 = fs::read_to_string(path)?.trim().parse()?;
+        ensure!(
+            (primary.port() + 1..=primary.port() + MEMBER_PORT_SLOTS).contains(&port)
+                && used.insert(port),
+            "invalid or duplicate member Iroh port"
+        );
+        assignments.insert(member, port);
+    }
+    Ok((used, assignments))
+}
+
+fn member_addr(data: &Path, id: EndpointId, primary: SocketAddrV4) -> Result<SocketAddrV4> {
+    let (used, assignments) = occupied_ports(data, primary)?;
+    let port = match assignments.get(&id).copied() {
+        Some(port) => port,
+        None => {
+            let port = (primary.port() + 1..=primary.port() + MEMBER_PORT_SLOTS)
+                .find(|port| !used.contains(port))
+                .context("no published Iroh member ports available")?;
+            let dir = data.join("people").join(id.to_string());
+            ensure!(dir.is_dir(), "member account is missing");
+            // The node serializes startup and joins. Persist before binding so
+            // a restart cannot advertise a different port for this identity.
+            let tmp = dir.join(format!("{MEMBER_PORT_FILE}-{}", Uuid::new_v4()));
+            let result = (|| -> Result<()> {
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&tmp)?;
+                writeln!(file, "{port}")?;
+                file.sync_all()?;
+                fs::rename(&tmp, dir.join(MEMBER_PORT_FILE))?;
+                File::open(&dir)?.sync_all()?;
+                Ok(())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+            result?;
+            port
+        }
+    };
+    Ok(SocketAddrV4::new(*primary.ip(), port))
+}
+
+fn published_port_available(data: &Path, primary: SocketAddrV4) -> Result<bool> {
+    let (used, _) = occupied_ports(data, primary)?;
+    Ok(used.len() < usize::from(MEMBER_PORT_SLOTS))
+}
 
 pub fn account(data: &Path, id: Option<EndpointId>) -> Result<Store> {
     let Some(id) = id else {
@@ -166,6 +243,7 @@ pub struct Node {
     pub(crate) bots: crate::bots::Hub,
     data: PathBuf,
     relay: Relays,
+    external: Option<SocketAddrV4>,
     owner: Person,
     claimed: bool,
     owner_deleted: bool,
@@ -178,7 +256,15 @@ pub struct Node {
 }
 
 impl Node {
-    pub async fn open(data: PathBuf, relay: Relays, owner_db: Shared) -> Result<(Self, People)> {
+    pub async fn open(
+        data: PathBuf,
+        relay: Relays,
+        owner_db: Shared,
+        external: Option<SocketAddrV4>,
+    ) -> Result<(Self, People)> {
+        if let Some(primary) = external {
+            published_port_available(&data, primary)?;
+        }
         let (tx, requests) = mpsc::channel(32);
         let owner = owner_db.run(|s| Ok(s.account.clone())).await?;
         let urls = if relay.urls() == Relays::default().urls() {
@@ -192,6 +278,7 @@ impl Node {
             bots,
             data,
             relay,
+            external,
             owner,
             claimed: owner_db
                 .run(|s| Ok(s.has_passkey()? || s.is_deleted()?))
@@ -240,7 +327,11 @@ impl Node {
         .await??;
         store.set_inviter(self.owner.id, self.owner_db.clone());
         let relay = self.relay.clone();
-        let endpoint = federation::bind(store.key.clone(), relay.clone(), true).await?;
+        let external = self
+            .external
+            .map(|primary| member_addr(&self.data, id, primary))
+            .transpose()?;
+        let endpoint = federation::bind_member(store.key.clone(), relay.clone(), external).await?;
         let name = store.account.name.trim().to_lowercase();
         if !deleted {
             ensure!(
@@ -287,6 +378,12 @@ impl Node {
                 && self.accounts.len() < 2 * MAX_PEOPLE,
             Denied::Capacity
         );
+        if let Some(primary) = self.external {
+            ensure!(
+                published_port_available(&self.data, primary)?,
+                Denied::Capacity
+            );
+        }
         Ok(())
     }
 
@@ -438,5 +535,62 @@ async fn await_cleanup(db: Shared) -> Result<()> {
         if db.run(|s| s.reap_retirement()).await? {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+    use iroh::SecretKey;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn member_ports_survive_restart_and_retirement_without_moving_other_accounts() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let people = root.path().join("people");
+        DirBuilder::new().mode(0o700).create(&people)?;
+        let ids: Vec<_> = (0..3).map(|_| SecretKey::generate().public()).collect();
+        let primary = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8783);
+        for id in &ids[..2] {
+            DirBuilder::new()
+                .mode(0o700)
+                .create(people.join(id.to_string()))?;
+        }
+        let first = member_addr(root.path(), ids[0], primary)?;
+        let second = member_addr(root.path(), ids[1], primary)?;
+        assert_eq!(first.port(), 8784);
+        assert_eq!(second.port(), 8785);
+        assert_eq!(member_addr(root.path(), ids[1], primary)?, second);
+        assert_eq!(
+            fs::symlink_metadata(people.join(ids[0].to_string()).join(MEMBER_PORT_FILE))?
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        fs::remove_dir_all(people.join(ids[0].to_string()))?;
+        DirBuilder::new()
+            .mode(0o700)
+            .create(people.join(ids[2].to_string()))?;
+        assert_eq!(member_addr(root.path(), ids[2], primary)?.port(), 8784);
+        assert_eq!(member_addr(root.path(), ids[1], primary)?, second);
+        fs::write(
+            people.join(ids[2].to_string()).join(MEMBER_PORT_FILE),
+            "8785\n",
+        )?;
+        assert!(occupied_ports(root.path(), primary).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn published_port_range_must_fit_all_member_slots() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let primary = SocketAddrV4::new(
+            Ipv4Addr::new(192, 0, 2, 1),
+            u16::MAX - MEMBER_PORT_SLOTS + 1,
+        );
+        assert!(published_port_available(root.path(), primary).is_err());
+        Ok(())
     }
 }

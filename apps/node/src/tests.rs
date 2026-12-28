@@ -1127,11 +1127,13 @@ async fn device_streams_recheck_credentials_on_the_same_iroh_connection() -> Res
 }
 
 #[tokio::test]
-async fn published_udp_address_is_primary_only_and_requires_a_bound_port() -> Result<()> {
-    use crate::federation::{advertised_addr, bind, bind_primary};
+async fn published_udp_addresses_bind_distinct_owner_and_member_ports() -> Result<()> {
+    use crate::federation::{advertised_addr, bind_member, bind_primary};
+    use anyhow::Context;
+    use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, endpoint::presets};
     use iroh_relay::server::{RelayConfig, Server, ServerConfig};
     use pepper_relays::Relays;
-    use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
     use tokio::time::{Duration, timeout};
 
     for invalid in ["0.0.0.0:8783", "127.0.0.1:8783", "192.0.2.1:0", "bad"] {
@@ -1140,10 +1142,18 @@ async fn published_udp_address_is_primary_only_and_requires_a_bound_port() -> Re
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
     let relay = Server::spawn(config).await?;
-    let url = format!("http://{}", relay.http_addr().unwrap()).parse()?;
-    let urls = Relays::configured(vec![url]).unwrap();
-    let reserve = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    let port = reserve.local_addr()?.port();
+    let url: RelayUrl = format!("http://{}", relay.http_addr().unwrap()).parse()?;
+    let urls = Relays::configured(vec![url.clone()]).unwrap();
+    let (reserve, member_reserve, port) = loop {
+        let reserve = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let port = reserve.local_addr()?.port();
+        if port >= u16::MAX - 64 {
+            continue;
+        }
+        if let Ok(member_reserve) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port + 1)) {
+            break (reserve, member_reserve, port);
+        }
+    };
     let addr = advertised_addr(&format!("192.0.2.1:{port}"))?;
     let external = SocketAddr::V4(addr);
     let primary = || bind_primary(SecretKey::generate(), urls.clone(), true, Some(addr));
@@ -1162,7 +1172,46 @@ async fn published_udp_address_is_primary_only_and_requires_a_bound_port() -> Re
             .any(|s| s.is_ipv4() && s.port() == port)
     );
     assert!(owner.addr().ip_addrs().any(|a| *a == external));
-    let member = bind(SecretKey::generate(), urls.clone(), true).await?;
+    let member_v4 = SocketAddrV4::new(*addr.ip(), port + 1);
+    let member_addr = SocketAddr::V4(member_v4);
+    let member_key = SecretKey::generate();
+    let blocked = bind_member(member_key.clone(), urls.clone(), Some(member_v4)).await?;
+    timeout(Duration::from_secs(5), blocked.online()).await?;
+    assert!(!blocked.addr().ip_addrs().any(|a| *a == member_addr));
+    let relay_only = Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(RelayMode::custom([url.clone()]))
+        .bind()
+        .await?;
+    timeout(Duration::from_secs(5), relay_only.online()).await?;
+    let target = EndpointAddr::new(member_key.public()).with_relay_url(url);
+    let (outbound, inbound) = timeout(Duration::from_secs(10), async {
+        tokio::join!(relay_only.connect(target, crate::device::PROTOCOL), async {
+            let incoming = blocked.accept().await.context("member stopped accepting")?;
+            Ok::<_, anyhow::Error>(incoming.await?)
+        })
+    })
+    .await?;
+    let outbound = outbound?;
+    let inbound = inbound?;
+    assert_eq!(outbound.remote_id(), member_key.public());
+    let (mut send, _) = outbound.open_bi().await?;
+    send.write_all(b"relay fallback").await?;
+    send.finish()?;
+    let (_, mut receive) = timeout(Duration::from_secs(5), inbound.accept_bi()).await??;
+    let body = receive.read_to_end(1024).await?;
+    assert_eq!(body, b"relay fallback");
+    relay_only.close().await;
+    blocked.close().await;
+    drop(member_reserve);
+    let member = bind_member(member_key, urls.clone(), Some(member_v4)).await?;
+    assert!(
+        member
+            .bound_sockets()
+            .iter()
+            .any(|s| s.is_ipv4() && s.port() == port + 1)
+    );
+    assert!(member.addr().ip_addrs().any(|a| *a == member_addr));
     assert!(!member.addr().ip_addrs().any(|a| *a == external));
     tokio::join!(owner.close(), member.close());
     relay.shutdown().await?;

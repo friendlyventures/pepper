@@ -434,7 +434,9 @@ Iroh can start a connection through a relay and switch to direct UDP when it fin
 
 Docker Compose needs no change for automatic routing. Allow outbound UDP and reply traffic for direct connections, and keep outbound HTTPS available for relays. Docker, routers and firewalls can prevent a direct path even on the same Wi-Fi. Keep the setup page private. Publishing its TCP port on the internet will not improve the messaging connection.
 
-If peers can reach the Docker host over a LAN but cannot discover it, set `PEPPER_IROH_ADDR=192.168.1.20:8783` using your host’s LAN IPv4 address and publish `8783:8783/udp` in Compose. Use the same UDP port on both sides and allow it only from trusted networks. The primary account advertises this address to Iroh peers. Additional accounts keep automatic routing. Relay fallback stays enabled.
+If devices on a trusted LAN keep using a relay, set `PEPPER_IROH_ADDR=<LAN_IP>:8783`. Replace `<LAN_IP>` throughout with the Docker host’s stable LAN IPv4 address. Publish only the owner’s port and the assigned ports of active members who need direct access. Use the same port inside and outside the container. If your network driver ignores the host address, leave these mappings disabled.
+
+With the owner on `8783`, the node assigns each member a distinct port from `8784–8847`. The first member gets `8784`. For an owner and that member, the Compose mappings are `<LAN_IP>:8783:8783/udp` and `<LAN_IP>:8784:8784/udp`. Check each member’s saved `.iroh-port` in their archive before adding a mapping. Remove unused mappings when members leave. Keep the owner port fixed and include hidden files in backups. Relay fallback stays available.
 
 To troubleshoot, temporarily set `PEPPER_LOG_PATHS=1` on the node and inspect `docker compose logs node`. Look for `role=device` on device responses and `role=federation` on outgoing direct messages. The path is a snapshot at write time. A connected relay can stay available while traffic flows directly. These diagnostics omit addresses, account IDs and message contents.
 

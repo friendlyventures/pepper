@@ -1,5 +1,5 @@
 {
-  "version": "0.76.5",
+  "version": "0.76.6",
   "minimum": "0.66.0",
-  "notes": "Maintenance release for the hosted signing and publishing move. Messaging and archive formats are unchanged."
+  "notes": "Hosted accounts can now connect directly over a trusted LAN. If you use PEPPER_IROH_ADDR, keep the owner port fixed and publish each member’s assigned UDP port on the LAN. For example, if the owner uses 8783, the first member uses 8784. Relay fallback remains available and existing devices stay paired.\n\nThe node now sends alerts for new contact requests and group invitations to supported devices with notifications enabled. These alerts leave unread message counts unchanged."
 }
