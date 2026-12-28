@@ -92,6 +92,8 @@ export type Page = {
   canReply?: boolean;
   canLinkPreview?: boolean;
   canRichLinkPreview?: boolean;
+  canSavedLinkPreview?: boolean;
+  canSocialLinkPreview?: boolean;
   canSendImages?: boolean;
   canSendPngPhotos?: boolean;
   canSendVideos?: boolean;

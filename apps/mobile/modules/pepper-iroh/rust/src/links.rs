@@ -22,6 +22,8 @@ use std::{
 };
 use tokio::{net::lookup_host, sync::Semaphore, time::timeout};
 
+mod social;
+
 const HEAD_LIMIT: usize = 128 * 1024;
 const IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 const THUMBNAIL_LIMIT: usize = 12 * 1024;
@@ -191,22 +193,26 @@ fn image_url(page: &Url, raw: &str) -> Option<Url> {
     eligible(page.join(raw).ok()?.as_str())
 }
 
-async fn image_bytes(client: &Client, url: &Url) -> Option<Vec<u8>> {
-    let mut response = fetch(client, url, "image/jpeg, image/png, image/webp").await?;
+async fn bounded_bytes(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
     if response
         .content_length()
-        .is_some_and(|size| size > IMAGE_LIMIT as u64)
+        .is_some_and(|size| size > limit as u64)
     {
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > IMAGE_LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
     Some(bytes)
+}
+
+async fn image_bytes(client: &Client, url: &Url) -> Option<Vec<u8>> {
+    let response = fetch(client, url, "image/jpeg, image/png, image/webp").await?;
+    bounded_bytes(response, IMAGE_LIMIT).await
 }
 
 // A small encoded source can still expand to an enormous raster. Check both
@@ -343,16 +349,36 @@ fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)>
     Some((page, og_image.or(twitter_image)))
 }
 
-fn preview(url: Url) -> Option<CString> {
+// Social share parameters are only meaningful for pages. Image URLs must
+// still pass the original, stricter policy even when supplied by a provider.
+enum Page {
+    Standard(Url),
+    Social(Url),
+}
+
+fn page_url(raw: &str) -> Option<Page> {
+    match pepper_relays::social_preview_url(raw) {
+        Some(clean) => Some(Page::Social(Url::parse(&clean).ok()?)),
+        None => eligible(raw).map(Page::Standard),
+    }
+}
+
+async fn lookup(client: &Client, page: &Page) -> Option<(serde_json::Value, Option<Url>)> {
+    match page {
+        Page::Social(url) => social::lookup(client, url).await,
+        Page::Standard(url) => metadata(url, &page_head(client, url).await?),
+    }
+}
+
+fn preview(url: Page) -> Option<CString> {
     let _permit = SLOTS.try_acquire().ok()?;
     let runtime = super::RUNTIME.as_ref().ok()?;
     let client = preview_client()?;
-    let bytes = runtime.block_on(async {
-        timeout(Duration::from_secs(5), page_head(&client, &url))
+    let (mut page, candidate) = runtime.block_on(async {
+        timeout(Duration::from_secs(5), lookup(&client, &url))
             .await
             .ok()?
     })?;
-    let (mut page, candidate) = metadata(&url, &bytes)?;
     if let Some(image) = candidate
         && let Some(data) = runtime.block_on(async {
             timeout(Duration::from_secs(3), image_bytes(&client, &image))
@@ -367,7 +393,7 @@ fn preview(url: Url) -> Option<CString> {
 }
 
 pub fn link_preview(raw: &str) -> Option<CString> {
-    preview(eligible(raw)?)
+    preview(page_url(raw)?)
 }
 
 /// # Safety
@@ -379,7 +405,7 @@ pub unsafe extern "C" fn pepper_link_eligible(url: *const c_char) -> bool {
             unsafe { CStr::from_ptr(url) }
                 .to_str()
                 .ok()
-                .and_then(eligible)
+                .and_then(page_url)
                 .is_some()
         })
         .unwrap_or(false)

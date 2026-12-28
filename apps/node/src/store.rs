@@ -329,6 +329,10 @@ pub struct Page {
     pub can_link_preview: bool,
     #[serde(rename = "canRichLinkPreview")]
     pub can_rich_link_preview: bool,
+    #[serde(rename = "canSavedLinkPreview")]
+    pub can_saved_link_preview: bool,
+    #[serde(rename = "canSocialLinkPreview")]
+    pub can_social_link_preview: bool,
     #[serde(rename = "canSendImages")]
     pub can_send_images: bool,
     #[serde(rename = "canSendPngPhotos")]
@@ -1477,6 +1481,8 @@ impl Store {
             draft_revision: None,
             can_link_preview: true,
             can_rich_link_preview: true,
+            can_saved_link_preview: true,
+            can_social_link_preview: true,
             can_send_images: true,
             can_send_png_photos: true,
             can_read_edit_alerts: true,

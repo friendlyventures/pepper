@@ -1,6 +1,8 @@
 //! Keep the available rendezvous points identical for nodes and native clients.
 //! A peer may be listening on any of them, independently of our own choice.
 pub mod device;
+mod social;
+pub use social::social_preview_url;
 
 /// Shared wire policy for optional preview queries. Check the raw spelling
 /// without decoding or dropping parameters that could change the destination.

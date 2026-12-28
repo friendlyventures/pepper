@@ -9,14 +9,26 @@ type NativeLinks = {
   preview(href: string): Promise<string | null>;
 };
 
-function firstEligible(parts: ReturnType<typeof messageLinks>, rich = true) {
+// Keep in sync with pepper_relays::valid_preview_query for older nodes.
+const legacyQuery = /^(?:s=(?:&igrules=(?:true|false))?|igrules=(?:true|false)(?:&s=)?)$/;
+
+// Shared by the composer and pending-card replay. Native eligibility checks
+// the URL itself separately before any fetch.
+export function supportsPreviewHref(href: string, rich: boolean, social: boolean): boolean {
+  if (!href.startsWith('https://') || href.includes('#')) return false;
+  const query = href.indexOf('?');
+  if (rich && social) return true;
+  if (href.includes('@')) return false;
+  return query < 0 || (rich && legacyQuery.test(href.slice(query + 1)));
+}
+
+function firstEligible(parts: ReturnType<typeof messageLinks>, rich = true, social = true) {
   try {
     const native = requireNativeModule<NativeLinks>('PepperIroh');
     return parts.find((link): link is WebLink => {
       // Private links can carry an invitation or pairing grant in the fragment.
       // Never send those targets across the preview bridge.
-      if (!isLink(link) || !link.href.startsWith('https://') || link.href.includes('#')) return false;
-      if (!rich && link.href.includes('?')) return false;
+      if (!isLink(link) || !supportsPreviewHref(link.href, rich, social)) return false;
       // Check the spelling before URL normalization as well. Dot segments,
       // explicit ports and escapes must not disappear before policy runs.
       const source = link.destination ?? link.text;
@@ -58,9 +70,9 @@ function metadata(href: string, data: unknown, rich = true): LinkPreview | null 
 
 // Only the author's send path calls this. Rendering a transcript never
 // contacts the linked site, even for our own messages.
-export async function createLinkPreview(body: string, rich = true): Promise<LinkPreview | null> {
+export async function createLinkPreview(body: string, rich = true, social = false): Promise<LinkPreview | null> {
   try {
-    const link = firstEligible(messageLinks(body), rich);
+    const link = firstEligible(messageLinks(body), rich, social);
     if (!link) return null;
     const raw = await requireNativeModule<NativeLinks>('PepperIroh').preview(link.href);
     return raw ? metadata(link.href, JSON.parse(raw), rich) : null;
@@ -77,8 +89,14 @@ export function messageContent(body: string, preview: Message['linkPreview'], me
   // Message metadata is untrusted. Derive the card destination and displayed
   // domain from the original body and require an exact match.
   // Text-only cards created by legacy clients skipped every URL with a query.
-  const link = preview && typeof preview.href === 'string' &&
-    firstEligible(links, preview.href.includes('?') || !!preview.image);
+  // A previously stored card may follow a URL an older client skipped.
+  let link: WebLink | undefined;
+  if (preview && typeof preview.href === 'string') {
+    link = firstEligible(links);
+    if (link?.href !== preview.href) {
+      link = firstEligible(links, preview.href.includes('?') || !!preview.image, false);
+    }
+  }
   const page = link && link.href === preview?.href ? metadata(link.href, preview) : null;
   return { parts, text, codes, links, card: page && link ? { link, page } : null };
 }

@@ -229,13 +229,16 @@ impl Update {
         }
     }
 
-    pub(crate) fn legacy_preview_wire(&self) -> Result<Vec<u8>> {
-        let changes = self
+    pub(crate) fn compatible_preview_wire(&self, rich: bool) -> Result<Option<Vec<u8>>> {
+        let changes: Vec<_> = self
             .link_previews
             .iter()
-            .filter_map(|change| change.legacy())
+            .filter_map(|change| change.compatible(rich))
             .collect();
-        Ok(serde_json::to_vec(&Self::previews(changes))?)
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_vec(&Self::previews(changes))?))
     }
 
     pub(super) fn previews(link_previews: Vec<link_previews::Change>) -> Self {
@@ -551,13 +554,11 @@ impl Store {
                     return Ok(json!({"ok":true}));
                 }
                 if peer == self.account.id {
-                    // Only local reactions apply to Saved Messages. No
-                    // receipts, typing or link preview activity for self.
+                    // Saved Messages updates are local to this account.
                     ensure!(
-                        reaction.is_some()
+                        (reaction.is_some() || link_preview.is_some())
                             && typing.is_none()
-                            && receipts.is_empty()
-                            && link_preview.is_none(),
+                            && receipts.is_empty(),
                         Denied::Invalid
                     );
                 } else {

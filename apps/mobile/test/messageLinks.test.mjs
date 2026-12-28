@@ -9,11 +9,14 @@ import { linkCard } from '../links/linkCard.ts';
 // render is observable without contacting a real website.
 const requests = [];
 const product = 'https://www.totalwine.com/wine/red-wine/cabernet-sauvignon/girard-artistry-red-napa-valley/p/95060750?s=&igrules=true';
+const social = 'https://x.com/example/status/123456789?Ow=ab_C-d&s=12';
+const tiktok = 'https://www.tiktok.com/@example/video/123456789';
 const thumbnail = { jpeg: '/9j/2Q==', width: 114, height: 400 };
 export function requireNativeModule(name) {
   assert.equal(name, 'PepperIroh');
   return {
-    canPreview: href => href === product || href.startsWith('https://peppermessenger.com') || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
+    canPreview: href => href === social || href === tiktok || href === product ||
+      /^https:\/\/peppermessenger\.com(?:\/|$)/.test(href) || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
     async preview(href) {
       requests.push(href);
       if (href === product || href.endsWith('/product')) {
@@ -257,4 +260,20 @@ test('mentions use original UTF-16 positions alongside formatting and leave link
   assert.deepEqual(codes, ['Eric']);
   assert.equal(links[0].href, 'https://site.org/Eric');
   assert.deepEqual(messageContent(body, undefined, [null, ranges[0]]), messageContent(body));
+});
+
+test('social cards keep the original link and wait for node support without changing old cards', async () => {
+  for (const href of [social, tiktok]) {
+    const start = requests.length;
+    assert.equal(await createLinkPreview(href), null);
+    assert.equal(await createLinkPreview(href, false, true), null);
+    const body = 'Shared (' + href + ').';
+    const page = await createLinkPreview(body, true, true);
+    assert.equal(page.href, href);
+    assert.equal(messageContent(body, page).card.link.href, href);
+    assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
+    const oldCard = { href: product, title: 'Old card' };
+    assert.equal(messageContent(body + ' ' + product, oldCard).card.link.href, product);
+    assert.deepEqual(requests.slice(start), [href]);
+  }
 });
