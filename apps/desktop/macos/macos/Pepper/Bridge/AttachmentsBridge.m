@@ -1,5 +1,12 @@
 #import <React/RCTBridgeModule.h>
 
+@interface RCT_EXTERN_MODULE(PepperVideoBytes, NSObject)
+RCT_EXTERN_METHOD(begin:(double)size resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(write:(NSString *)token offset:(double)offset data:(NSString *)data
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(discard:(NSString *)token)
+@end
+
 @interface RCT_EXTERN_MODULE(PepperSelectionShare, NSObject)
 RCT_EXTERN_METHOD(begin:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(append:(NSString *)token name:(NSString *)name base64:(NSString *)base64

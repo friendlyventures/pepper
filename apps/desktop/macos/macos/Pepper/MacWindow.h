@@ -1,10 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <React/RCTEventEmitter.h>
 
-@interface PepperVideoBytes : NSObject <RCTBridgeModule>
-+ (NSData *_Nullable)take:(NSString *_Nonnull)token NS_SWIFT_NAME(take(_:));
-@end
-
 @protocol MacPhotoDeck
 - (void)dragAlbum:(CGFloat)distance NS_SWIFT_UI_ACTOR;
 - (void)endAlbumDrag:(BOOL)commit NS_SWIFT_UI_ACTOR;

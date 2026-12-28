@@ -2,7 +2,7 @@ import { requireNativeModule } from 'expo';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
 import { hdrHeaderSize, validHdrHeader } from './hdrVideo';
-import { mediaExportLimits } from './mediaQuality';
+import { maxPairedVideoBytes } from './mediaQuality';
 import type { Message } from './model';
 import { removeClip, temporaryClip } from './receivedVideoFile';
 
@@ -17,7 +17,7 @@ export async function hdrPlaybackClip(uri: string, image: Message['image'], acti
   const { width, height, hdrSize, size } = image;
   const offset = size - hdrSize;
   if (!Number.isSafeInteger(size) || !Number.isSafeInteger(hdrSize) || hdrSize < 16 ||
-      offset < hdrHeaderSize + 16 || size > mediaExportLimits.video.maxBytes) return;
+      offset < hdrHeaderSize + 16 || size > maxPairedVideoBytes) return;
   let file: File | undefined;
   let complete = false;
   try {

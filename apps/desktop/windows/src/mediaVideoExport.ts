@@ -1,6 +1,8 @@
-import { BlobSource, BufferTarget, CanvasSink, Conversion, Input, MP4, Mp4OutputFormat, Output, QTFF, Quality } from 'mediabunny';
-import { inlineMediaLimits, mediaExportLimits, planMediaExport, type MediaQuality, type MediaQualitySource } from '../../../mobile/mediaQuality';
-import { movieAudioEnabled } from './movieAudio';
+import { BlobSource, CanvasSink, Conversion, Input, MP4, Mp4OutputFormat, Output, QTFF, Quality, StreamTarget } from 'mediabunny';
+import { MAX_LARGE_FILE_BYTES } from '../../../mobile/largeFiles';
+import { temporaryVideo } from './videoStorage';
+import { mediaExportLimits, planMediaExport, type MediaQuality, type MediaQualitySource } from '../../../mobile/mediaQuality';
+import { checkMovieMetadata, movieAudioEnabled } from './movieAudio';
 
 const unsupported = 'Choose a playable video or attach it as a file.';
 const tooLarge = 'This video is too large at this quality. Choose a shorter video, reduce quality or attach it as a file.';
@@ -12,10 +14,11 @@ function open(file: File) {
 }
 
 export async function inspectVideo(file: File, signal?: AbortSignal) {
-  if (!file.size || file.size > 512 * 1024 * 1024) throw new Error('Choose a video up to 512 MB or attach it as a file.');
+  if (!file.size || file.size > MAX_LARGE_FILE_BYTES) throw new Error('Choose a nonempty video up to 4 GB.');
   const input = open(file);
   const tooLong = new Error('Choose a video up to 10 minutes long or attach it as a file.');
   try {
+    await checkMovieMetadata(file, signal);
     const track = await input.getPrimaryVideoTrack();
     if (!track || await track.canBeTransparent()) throw new Error();
     const width = await track.getDisplayWidth();
@@ -50,11 +53,17 @@ export async function inspectVideo(file: File, signal?: AbortSignal) {
   }
 }
 
-export async function encodeVideo(file: File, source: MediaQualitySource, quality: MediaQuality, signal: AbortSignal, extended: boolean) {
+export async function encodeVideo(file: File, source: MediaQualitySource, quality: MediaQuality, signal: AbortSignal, limit: number) {
+  if (!(limit > 0 && limit <= mediaExportLimits.video.maxBytes)) throw new Error(tooLarge);
+  return temporaryVideo(stream => transcode(file, source, quality, signal, limit, stream),
+    size => size > 0 && size <= limit && !signal.aborted);
+}
+
+async function transcode(file: File, source: MediaQualitySource, quality: MediaQuality, signal: AbortSignal,
+  limit: number, stream: FileSystemWritableFileStream) {
   signal.throwIfAborted();
   const input = open(file);
   const { width, height, videoBitrate, audioBitrate } = planMediaExport(source, quality);
-  const limit = (extended ? mediaExportLimits : inlineMediaLimits).video.maxBytes;
   let overflow = false;
   const unclearAudio = new Error('Couldn’t preserve this video’s audio settings. Choose another video or attach it as a file.');
   try {
@@ -62,9 +71,18 @@ export async function encodeVideo(file: File, source: MediaQualitySource, qualit
     if (tracks.length > 1) throw unclearAudio;
     const audible = tracks.length === 1 && await movieAudioEnabled(file, signal).catch(() => { throw unclearAudio; });
     signal.throwIfAborted();
-    const target = new BufferTarget();
-    // Write mdat progressively. In-memory fast start would retain the entire
-    // encoded stream before our byte-limit check could stop the encoder.
+    // Backpressure keeps the encoder behind disk writes. MP4 also seeks
+    // back to fill in box sizes, so preserve each write's absolute offset.
+    const target = new StreamTarget(new WritableStream({
+      write(chunk) {
+        signal.throwIfAborted();
+        if (chunk.position + chunk.data.byteLength > limit) {
+          overflow = true;
+          throw new Error(tooLarge);
+        }
+        return stream.write(chunk);
+      },
+    }), { chunked: true, chunkSize: 1024 ** 2 });
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target });
     // A same-size conversion normally forwards the decoded frame straight to
     // the encoder. HLG/PQ must pass through Chromium's SDR tone mapper even
@@ -111,8 +129,7 @@ export async function encodeVideo(file: File, source: MediaQualitySource, qualit
       signal.removeEventListener('abort', stop);
     }
     signal.throwIfAborted();
-    if (overflow || !target.buffer?.byteLength || target.buffer.byteLength > limit) throw new Error();
-    return new File([target.buffer], 'Video.mp4', { type: 'video/mp4' });
+    if (overflow) throw new Error(tooLarge);
   } catch (error) {
     signal.throwIfAborted();
     if (error === unclearAudio) throw error;

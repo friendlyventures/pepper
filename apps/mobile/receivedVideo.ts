@@ -1,6 +1,6 @@
 import { toByteArray } from 'base64-js';
 import type { DownloadSink } from './largeFiles';
-import { inlineMediaLimits, mediaExportLimits } from './mediaQuality';
+import { inlineMediaLimits, maxPairedVideoBytes, mediaExportLimits } from './mediaQuality';
 import type { ChatsProps, Message } from './model';
 
 // Large videos have no inline poster. Only the selected gallery page (or an
@@ -11,8 +11,9 @@ export function deferredVideo(message: Message): message is Message & { image: {
 
 export async function receiveVideo(message: Message, loadVideo: ChatsProps['loadVideo'], sink: DownloadSink) {
   const size = message.image?.size;
+  const limit = message.image?.hdrSize === undefined ? mediaExportLimits.video.maxBytes : maxPairedVideoBytes;
   if (!loadVideo || !deferredVideo(message) || !size || !Number.isSafeInteger(size) ||
-      size > mediaExportLimits.video.maxBytes || !sink.active()) throw new Error('Video unavailable.');
+      size > limit || !sink.active()) throw new Error('Video unavailable.');
   let written = 0;
   await loadVideo(message, {
     active: sink.active,

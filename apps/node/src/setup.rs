@@ -1,5 +1,5 @@
 //! Private setup HTTP service. The device API and Iroh never route here.
-//! Access to this listener gives access to the node registration link.
+//! Only initial setup and the owner console expose the registration link.
 use crate::{device, store::Shared};
 use anyhow::{Result, ensure};
 use axum::{
@@ -31,7 +31,7 @@ fn qr_svg(link: &str) -> Result<String, StatusCode> {
         .to_owned())
 }
 
-fn qr(mut payload: Value, claimed: bool) -> Result<Response, StatusCode> {
+pub(crate) fn qr(mut payload: Value, claimed: bool) -> Result<Response, StatusCode> {
     let id = payload["id"]
         .as_str()
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -79,7 +79,14 @@ async fn node(State(db): State<Shared>, _empty: Bytes) -> Result<Response, Statu
         .run(|s| Ok((s.setup_info(), s.has_passkey()? || s.is_deleted()?)))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    qr(info, claimed)
+    if claimed {
+        // Never publish the reusable registration secret on the shared listener.
+        return qr(
+            serde_json::json!({"id":info["id"],"password":info["password"]}),
+            true,
+        );
+    }
+    qr(info, false)
 }
 
 // This is a browser CSRF check, not authentication. The operator controls

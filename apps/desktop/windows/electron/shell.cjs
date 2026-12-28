@@ -307,7 +307,7 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       Menu.buildFromTemplate([
         ...(value.reply === true ? [{ label: 'Reply', accelerator: 'Ctrl+R', click: () => resolve('reply') }] : []),
         ...(value.showInChat === true ? [{ label: 'Show in Chat', click: () => resolve('showInChat') }] : []),
-        { label: 'Copy', icon: menuIcon(nativeImage, 'copy'), click: () => resolve('copy') },
+        { label: 'Copy', enabled: value.canCopy !== false, icon: menuIcon(nativeImage, 'copy'), click: () => resolve('copy') },
         { label: 'Save As…', icon: menuIcon(nativeImage, 'download'), accelerator: 'Ctrl+S', click: () => resolve('save') },
       ]).popup({ window: win, x, y, callback: () => resolve(null) });
     });

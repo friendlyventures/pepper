@@ -30,9 +30,12 @@ internal suspend fun copyMedia(context: AppContext, base64: String, kind: String
       val name = base64.removePrefix("pepper-video:")
       require(Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}[.]mp4").matches(name))
       val source = File(app.cacheDir.canonicalFile, "transcript-clips/$name")
-      require(source.canonicalFile == source && source.isFile && source.length() in 4194305L..67108864L)
-      source.inputStream().use { input -> file.outputStream().use { output -> input.copyTo(output) } }
-      require(file.length() == source.length())
+      require(source.canonicalFile == source && source.isFile)
+      val size = source.length()
+      require(size in 4194305L..MAX_ORIGINAL)
+      check(file.usableSpace > size + 64L * 1024 * 1024)
+      source.inputStream().use { input -> DraftExports.copySnapshot(input, file, size) }
+      check(file.length() == size)
     } else {
       val bytes = Base64.decode(base64, Base64.NO_WRAP)
       require(bytes.isNotEmpty())

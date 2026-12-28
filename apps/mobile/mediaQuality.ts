@@ -208,22 +208,31 @@ export const inlineMediaLimits = {
   photo: { maxLongEdge: 1600, maxBytes: 384 * 1024 },
   video: { maxLongEdge: 1920, maxBytes: 4 * MiB },
 } as const;
+export const maxPairedVideoBytes = 64 * MiB;
 export const mediaExportLimits = {
   photo: { maxLongEdge: 2560, maxBytes: 8 * MiB },
-  video: { maxLongEdge: 1920, maxBytes: 64 * MiB },
+  video: { maxLongEdge: 1920, maxBytes: 4096 * MiB },
 } as const;
+
+type VideoRoute = { canSendExtendedMedia?: boolean; canSendLargeVideo?: boolean; bot?: boolean };
+
+export function videoExportLimit(route: VideoRoute) {
+  if (!route.canSendExtendedMedia || route.bot) return inlineMediaLimits.video.maxBytes;
+  return route.canSendLargeVideo ? mediaExportLimits.video.maxBytes : maxPairedVideoBytes;
+}
 
 // The measured output and the paired node's last advertised limits decide
 // whether this export can enter the outbox, including while offline.
 export function mediaRouteFor(
   output: Pick<MediaQualitySource, 'kind' | 'width' | 'height'> & { bytes: number },
-  route: { canSendExtendedMedia?: boolean; bot?: boolean } = {},
+  route: VideoRoute = {},
 ): 'inline' | 'extended' | 'chunked' | 'unavailable' {
   const { kind = 'photo', width, height, bytes } = output;
   if ((kind !== 'photo' && kind !== 'video') || (route.bot && kind === 'video') ||
       !positiveInteger(width) || !positiveInteger(height) || !positiveInteger(bytes)) return 'unavailable';
   const fits = (limit: { maxLongEdge: number; maxBytes: number }) =>
     Math.max(width, height) <= limit.maxLongEdge && bytes <= limit.maxBytes;
+  if (kind === 'video' && bytes > videoExportLimit(route)) return 'unavailable';
   if (fits(inlineMediaLimits[kind])) return 'inline';
   if (!route.canSendExtendedMedia || route.bot || !fits(mediaExportLimits[kind])) return 'unavailable';
   return bytes > 4 * MiB ? 'chunked' : 'extended';

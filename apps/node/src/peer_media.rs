@@ -118,6 +118,11 @@ impl Shared {
         peers: Vec<EndpointId>,
         capability: Capability,
     ) -> Result<()> {
+        // An older node cannot replay this size. Do not put it into an
+        // immutable conversation until every current peer has opted in.
+        if capability == Capability::LargeVideo {
+            return self.require_capability(peers, capability).await;
+        }
         let remaining = if !peers.is_empty()
             && matches!(
                 capability,

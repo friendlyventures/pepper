@@ -282,6 +282,30 @@ test('projected sizes select full direct, group and chunk reads only for paired 
   assert.deepEqual(chunks, [0, 1, 2, 3, 4].map(i => ({ action: 'get', ...paired, group, offset: i * 1024 ** 2 })));
 });
 
+test('a staged large video checks home and current recipient support before reading bytes', async t => {
+  await mail.remember(device);
+  t.after(() => mail.forget());
+  const size = 4 * 1024 ** 3;
+  const image = { kind: 'video', size, width: 1920, height: 1080, jpeg: '',
+    localFileId: '23456789-0123-4567-8abc-0123456789ab' };
+  files.registerLargeFiles({ read: assert.fail, release: noop });
+  const legacy = { ...page, canSendVideos: true, canSendExtendedMedia: true, canSendLargeFiles: true };
+  mail.applyPage(device, legacy);
+  assert.throws(() => mail.enqueue(device, 'A', '', undefined, image), /Update your node/);
+  mail.applyPage(device, { ...legacy, canSendLargeVideo: true });
+  assert.throws(() => mail.enqueue(device, 'A', '', undefined, { ...image, hdrSize: 400 }));
+  const draft = mail.enqueue(device, 'A', '', undefined, image);
+  assert.equal(draft.image.size, size);
+  assert.ok(mail.mediaAllowed('A', { largeVideo: true }));
+  respond = ({ body }) => {
+    assert.deepEqual(body.largeFile, { action: 'probe', peer: 'A', largeVideo: true });
+    return { status: 200, body: { supported: true } };
+  };
+  await assert.rejects(api.submit(device, mail.nextDraft()), error => error.status === 422);
+  mail.applyPage(device, legacy);
+  assert.equal(mail.mediaAllowed('A', { largeVideo: true }), false);
+});
+
 test('a staged album cover preserves bytes, caption and resume position across a lost chunk acknowledgement', async t => {
   await mail.remember(device);
   t.after(() => mail.forget());

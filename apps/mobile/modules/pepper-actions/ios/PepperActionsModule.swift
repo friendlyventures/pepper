@@ -5,21 +5,6 @@ import UIKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-private func clipboardBytes(_ value: String, kind: String) -> Data? {
-  let prefix = "pepper-video:"
-  guard kind == "video", value.hasPrefix(prefix) else { return Data(base64Encoded: value) }
-  let name = String(value.dropFirst(prefix.count))
-  guard let id = UUID(uuidString: String(name.dropLast(4))),
-        id.uuidString.lowercased() + ".mp4" == name,
-        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-  let url = cache.resolvingSymlinksInPath().appendingPathComponent("transcript-clips").appendingPathComponent(name)
-  guard url.resolvingSymlinksInPath().path == url.path,
-        let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-        info.isRegularFile == true, let size = info.fileSize, (4_194_305...67_108_864).contains(size),
-        let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == size else { return nil }
-  return data
-}
-
 public final class PepperActionsModule: Module {
   private let downloads = DocumentDownloads()
   private let selectionShare = SelectionShare()
@@ -30,6 +15,7 @@ public final class PepperActionsModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("PepperActions")
+    Constant("maxPlayableVideoBytes") { Double(DraftVideo.movieLimit) }
     AsyncFunction("canPlayHdrVideo") { (_: Int, _: Int) -> Bool in
       // Recheck for every viewing. HDR eligibility follows the active display.
       AVPlayer.eligibleForHDRPlayback && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
@@ -139,7 +125,19 @@ public final class PepperActionsModule: Module {
       }
     }
     AsyncFunction("copyMedia") { (base64: String, kind: String, promise: Promise) in
-      guard let data = clipboardBytes(base64, kind: kind), !data.isEmpty else {
+      let prefix = "pepper-video:"
+      if kind == "video", base64.hasPrefix(prefix) {
+        guard let provider = ClipboardMovie.provider(name: String(base64.dropFirst(prefix.count))) else {
+          promise.reject("ERR_MEDIA", "Media unavailable")
+          return
+        }
+        DispatchQueue.main.async {
+          UIPasteboard.general.setItemProviders([provider], localOnly: true, expirationDate: nil)
+          promise.resolve(nil)
+        }
+        return
+      }
+      guard let data = Data(base64Encoded: base64), !data.isEmpty else {
         promise.reject("ERR_MEDIA", "Media unavailable")
         return
       }

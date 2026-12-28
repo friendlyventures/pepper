@@ -100,5 +100,40 @@ struct DraftMediaTest {
     precondition(first.hasPrefix("iVBORw0KGgo"))
     try await active.release(upload)
     precondition(!files.fileExists(atPath: uploads.appendingPathComponent(upload).path))
+
+    // A small video must still export inline when the node allows 4 GiB.
+    let clip = URL(fileURLWithPath: "../../node/tests/fixtures/clip.mp4")
+    let movie = try await drafts.stage(clip, movie: true, original: true)!
+    let movieID = (movie["draftMedia"] as! [String: Any])["id"] as! String
+    var plan: [String: NSNumber] = [
+      "maxBytes": 4_294_967_296, "width": 32, "height": 24,
+      "videoBitrate": 1_200_000, "audioBitrate": 128_000,
+    ]
+    let result = try await drafts.export(movieID, plan: plan)
+    precondition(result["kind"] as? String == "video" && result["localFileId"] == nil)
+    precondition(Data(base64Encoded: result["jpeg"] as! String)?.range(of: Data("avc1".utf8)) != nil)
+    plan["maxBytes"] = 4_294_967_297
+    let rejected = try? await drafts.export(movieID, plan: plan)
+    precondition(rejected == nil)
+    await drafts.release(movieID)
+
+    // Optional long, synthetic 720p H.264 fixture for the full encode/spool path.
+    if let path = ProcessInfo.processInfo.environment["PEPPER_TEST_MOVIE"] {
+      let large = try await drafts.stage(URL(fileURLWithPath: path), movie: true, original: true)!
+      let id = (large["draftMedia"] as! [String: Any])["id"] as! String
+      let encoded = try await drafts.export(id, plan: [
+        "maxBytes": 4_294_967_296, "width": 1280, "height": 720, "includeHDR": true,
+        "videoBitrate": 6_000_000, "audioBitrate": 128_000,
+      ])
+      await drafts.release(id)
+      let token = encoded["localFileId"] as! String
+      let length = encoded["size"] as! Int
+      precondition(length > 64 * LargeFileStore.chunk && encoded["hdrSize"] == nil)
+      let end = (length - 1) / LargeFileStore.chunk * LargeFileStore.chunk
+      let tail = try await active.read(token, offset: end, length: length - end)
+      precondition(Data(base64Encoded: tail)?.count == length - end)
+      try await active.release(token)
+      print("PASS large H.264 export and final upload chunk (\(length) bytes)")
+    }
   }
 }
