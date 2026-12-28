@@ -29,6 +29,7 @@ use tokio::{
 use uuid::Uuid;
 
 mod contact_limits;
+pub(crate) mod path_summary;
 
 // A successful authenticated handshake on this ALPN is a declaration
 // that this account's node can consume file and voice history.
@@ -316,12 +317,13 @@ async fn bind_endpoint(
     Ok(endpoint)
 }
 
+static LOG_PATHS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("PEPPER_LOG_PATHS").as_deref() == Ok("1"));
+
 // Sample the selected path at write time. A relay can remain open as a
 // backup throughout a direct transfer. Never log addresses or peer IDs.
 pub(crate) fn log_path(connection: &Connection) {
-    static ENABLED: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("PEPPER_LOG_PATHS").as_deref() == Ok("1"));
-    if !*ENABLED {
+    if !*LOG_PATHS {
         return;
     }
     let role = if connection.alpn() == device::PROTOCOL {
