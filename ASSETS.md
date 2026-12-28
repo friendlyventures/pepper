@@ -13,7 +13,7 @@ licenses them under the repository's Apache License 2.0:
 
 The four PNG icons under `apps/desktop/windows/electron/menu/` are derived
 from Lucide. They retain the separate ISC and Feather-derived MIT terms in
-`apps/desktop/windows/electron/menu/LICENSE`; the export preserves that file.
+`apps/desktop/windows/electron/menu/LICENSE`.
 
 The Liquid Glass component retains its separate MIT notice in
 `apps/desktop/windows/public/liquid-glass-LICENSE.txt`.

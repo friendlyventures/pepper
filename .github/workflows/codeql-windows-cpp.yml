@@ -1,7 +1,7 @@
 name: Windows C++ CodeQL
 
 # Build both native helpers on a GitHub-hosted Windows runner. CodeQL scans
-# their compilation in the public pepper-source snapshot.
+# their compilation in this public source repository.
 on:
   pull_request:
     paths:

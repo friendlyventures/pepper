@@ -4,8 +4,6 @@ Pepper is a self-hosted messenger for one-to-one conversations and small groups.
 
 [Download Pepper for iOS, Android, macOS or Windows](https://peppermessenger.com/download) · [Run a node with Docker Compose](https://github.com/friendlyventures/pepper-node) · [Build a bot](docs/bots/v1/start.md)
 
-[Public source and contributions](https://github.com/friendlyventures/pepper-source)
-
 ## How it works
 
 Your devices sync with your node. Each account has its own SQLite archive. One Docker volume holds the databases, keys and media, so you can include your conversations in your regular backups without requesting an export.
@@ -42,8 +40,12 @@ docker compose ps
 - The [node operator guide](apps/node/README.md) covers registration, connectivity, updates and recovery.
 - The [development guide](docs/development.md) covers running two nodes locally and building the clients.
 
+To try the source on macOS or Linux, install Node.js 26, stable Rust and a C
+compiler, then run `npm ci` and `npm run demo`. The development guide has
+platform build steps and checks for each area of the code.
+
 ## Contributing
 
-For a bug report, include the platform, app and node versions, and steps to reproduce with test data. For a pull request, describe the change and how you tested it. Keep private conversations, invitations and credentials out of reports and patches. See [CONTRIBUTING.md](CONTRIBUTING.md) for the public source review process.
+For a bug report, include the platform, app and node versions, and steps to reproduce with test data. For a pull request, describe the change and how you tested it. Keep private conversations, invitations and credentials out of reports and patches. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution guide.
 
 Pepper is licensed under the [Apache License 2.0](LICENSE). See [ASSETS.md](ASSETS.md) for bundled media and third-party notices.
