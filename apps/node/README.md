@@ -287,6 +287,12 @@ Sync reports `canSendVideos` for the local node only. An older remote node can b
 
 Each account has its own attachment archive. SQLite keeps small payloads and references to larger files [stored by content](#upgrading-and-backing-up-an-archive). Message sync includes attachment metadata. A signed-in device can fetch the file from its account’s archive even when the other node is offline. Deleting an account removes its attachments from that archive. Recipients keep their copies. The push service gets no media bytes.
 
+### Larger videos
+
+For a standard H.264 MP4 over 64 MiB and up to 4 GiB, check `canSendExtendedMedia` and `canSendLargeVideo` in sync. Before uploading, send `largeFile: {action: "probe", peer, largeVideo: true}` to `POST /v1/messages/image`. For groups, replace `peer` with `group`. Require both `supported: true` and `largeVideo: true` in the response. Retry the probe before resuming a draft because the group membership can change.
+
+Upload chunks as for [large originals](#large-originals). Publish with the same submission ID and `image: {kind: "video", width, height, size, uploadId}`. Every participating node must support larger videos, including new members replaying group history. Once your node accepts a larger video, use a compatible binary for archive recovery.
+
 ### Motion photos and HDR video
 
 Pair a JPEG with its short movie or an AVC video with its HDR rendition in one visual message. Each pair has one submission ID, caption, reaction target and delivery receipt. Check `canSendExtendedMedia` and `canSendMotionPhotos` or `canSendHdrVideo` in sync. Check the destination with a `largeFile` probe using `motion: true`, `hdr: true` or both for a mixed batch. The response must confirm the requested features. Bots cannot receive these pairs.

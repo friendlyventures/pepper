@@ -63,6 +63,8 @@ Choose **+**, paste media or drag it into a desktop chat. Review the thumbnails,
 
 **Quality.** In **Settings → Chats → Media quality**, choose **Data saver**, **Standard** or **High** separately for photos and video. Defaults sync across devices and apply to new selections. Open a draft item to change its quality or apply the choice to the set. Inline photos use JPEG or transparent PNG and strip camera and location metadata.
 
+**Longer videos.** To send or play a video over 64 MiB, use Pepper 1.1.1 or later. When you send it, everyone’s node needs to be online and running Pepper Node 1.1.1 or later. If someone can’t update yet, try **Data saver** or send the original as a file.
+
 **Motion and HDR.** Live Photos and supported Android Motion Photos start as stills. Tap the motion icon at the top left of the draft photo to include the clip and sound. Open the sent photo to play it. Copying the still leaves out motion and sound. High quality can preserve HDR on supported media. Playback depends on the display and decoder. Windows sends standard video.
 
 **Photo sets.** Send two to six still photos together. Swipe or use the desktop arrows to browse. The caption and quoted reply belong to the first photo. Reactions, replies and deletion apply to the selected photo.
