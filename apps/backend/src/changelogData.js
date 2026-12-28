@@ -1,6 +1,12 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'mac-1-1-2', builds: { mac: '1.1.2' },
+    changes: [
+      'Fixed a Mac issue that left :p as plain text after you pressed Space. It now turns into 😛.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'ios-android-mac-windows-1-1-1', builds: { ios: '1.1.1 · Internal TestFlight build 20', android: '1.1.1 · Google Play internal build 10', mac: '1.1.1', windows: '1.1.1' },
     changes: [
       'You can send larger videos and play them in chat.',
