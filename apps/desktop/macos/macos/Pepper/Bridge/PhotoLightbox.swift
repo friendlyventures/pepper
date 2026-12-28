@@ -125,6 +125,7 @@ extension AppDelegate {
 @MainActor private final class PhotoBitmap {
     private var requested = CGSize.zero
     private var image: CGImage?
+    private(set) var previewFrame: CGImage?
     private var decoding: Task<Void, Never>?
     let layer = CALayer()
     weak var host: NSView?
@@ -196,6 +197,7 @@ extension AppDelegate {
     }
 
     private func display(_ image: CGImage?) {
+        previewFrame = image
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.contents = image
@@ -264,14 +266,21 @@ final class PhotoSurface: NSView, LightboxSurface {
     }
 
     static func find(in view: NSView, gallery: String? = nil, key: String? = nil) -> LightboxSurface? {
+        first(in: view) { surface in
+            gallery == nil || (gallery == surface.gallery && key == surface.photoKey) ? surface : nil
+        }
+    }
+
+    static func first<T>(in view: NSView, matching match: (LightboxSurface) -> T?) -> T? {
         guard !view.isHidden else { return nil }
-        if let surface = view as? LightboxSurface, gallery == nil || (gallery == surface.gallery && key == surface.photoKey) { return surface }
+        if let surface = view as? LightboxSurface, let result = match(surface) { return result }
         for child in view.subviews {
-            if let surface = find(in: child, gallery: gallery, key: key) { return surface }
+            if let result = first(in: child, matching: match) { return result }
         }
         return nil
     }
 
+    var previewFrame: CGImage? { bitmap.previewFrame }
     func open() -> Bool { bitmap.open(gallery: gallery, key: photoKey) }
 }
 
@@ -315,6 +324,7 @@ final class PhotoDeck: NSView, LightboxSurface, MacPhotoDeck {
     private var dragging = false
     private(set) var gallery: String?
     var photoKey: String? { keys.indices.contains(index) ? keys[index] : nil }
+    func previewFrame(for key: String) -> CGImage? { cards[key]?.bitmap.previewFrame }
     func open() -> Bool {
         guard !dragging, let photoKey else { return false }
         return cards[photoKey]?.bitmap.open(gallery: gallery, key: photoKey) == true
@@ -559,6 +569,7 @@ final class PhotoLightbox: NSPanel {
     private var items: [String: LightboxItem] = [:]
     private var failed = Set<String>()
     private var decoding: [String: Task<Void, Never>] = [:]
+    private var posters: [String: Task<Void, Never>] = [:]
     private var canvas: PhotoCanvas? { contentView as? PhotoCanvas }
     fileprivate let canDisplayHDR: Bool
 
@@ -584,6 +595,7 @@ final class PhotoLightbox: NSPanel {
         contentView = canvas
         initialFirstResponder = canvas
         items[key] = item
+        preparePoster(key)
         refresh(key, reset: true)
         NotificationCenter.default.addObserver(self, selector: #selector(performClose(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -600,15 +612,20 @@ final class PhotoLightbox: NSPanel {
     func select(_ next: [String]) {
         guard let key = next.first, next.count <= 3 else { return }
         let moved = key != keys.first
+        let keepFrame = keys.first.map { next.contains($0) && items[$0] != nil } ?? false
         keys = next
         for (id, task) in decoding where !keys.contains(id) {
             task.cancel()
             decoding[id] = nil
         }
+        for (id, task) in posters where !keys.contains(id) {
+            task.cancel()
+            posters[id] = nil
+        }
         items = items.filter { keys.contains($0.key) }
         failed.formIntersection(keys)
         if moved {
-            refresh(key, reset: true)
+            refresh(key, reset: true, keepFrame: keepFrame)
             canvas?.showControls()
         }
     }
@@ -644,6 +661,7 @@ final class PhotoLightbox: NSPanel {
         decoding[key] = nil
         if let item {
             items[key] = item
+            preparePoster(key)
             failed.remove(key)
         } else if items[key] == nil {
             failed.insert(key)
@@ -651,7 +669,26 @@ final class PhotoLightbox: NSPanel {
         if key == keys.first { refresh(key, reset: false) }
     }
 
-    private func refresh(_ key: String, reset: Bool) {
+    private func preview(_ key: String) -> CGImage? {
+        // A mounted album can already have decoded the next card, even
+        // though keyboard activation belongs exclusively to its front card.
+        guard let root = parent?.contentView else { return nil }
+        return PhotoSurface.first(in: root) { surface in
+            guard surface.gallery == gallery else { return nil }
+            if let deck = surface as? PhotoDeck { return deck.previewFrame(for: key) }
+            guard surface.photoKey == key else { return nil }
+            return (surface as? PhotoSurface)?.previewFrame ?? (surface as? ClipSurface)?.previewFrame
+        }
+    }
+
+    private func preparePoster(_ key: String) {
+        posters[key]?.cancel()
+        guard case let .clip(source, _, _, _) = items[key], source.galleryPoster == nil else { return }
+        if let frame = preview(key) { source.galleryPoster = frame; return }
+        posters[key] = Task(priority: .utility) { await source.prepareGalleryPoster() }
+    }
+
+    private func refresh(_ key: String, reset: Bool, keepFrame: Bool = false) {
         switch items[key] {
         case let .photo(image, _, motion):
             title = motion == nil ? "Photo" : "Live Photo"
@@ -666,7 +703,7 @@ final class PhotoLightbox: NSPanel {
             }
         case nil:
             title = "Media"
-            canvas?.placeholder(failed: failed.contains(key))
+            canvas?.placeholder(failed: failed.contains(key), preview: preview(key), keepFrame: keepFrame)
         }
     }
 
@@ -816,6 +853,8 @@ final class PhotoLightbox: NSPanel {
         send(["closed": true])
         if let sheet = attachedSheet { endSheet(sheet, returnCode: .cancel) }
         for task in decoding.values { task.cancel() }
+        for task in posters.values { task.cancel() }
+        keys.removeAll()
         canvas?.stopClip()
         items.removeAll()
         chat.removeChildWindow(self)
@@ -843,6 +882,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private var controlsBeforeClick = true
     private let status = NSTextField(labelWithString: "")
     private let indicator = NSProgressIndicator()
+    private var loadingDelay: Task<Void, Never>?
+    private var pendingProgress: (String, Double)?
     private var swipe: CGFloat?
     private var zoom: CGFloat = 1
     private var offset = CGPoint.zero
@@ -1025,6 +1066,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     func progress(_ label: String, fraction: Double) {
+        if loadingDelay != nil { pendingProgress = (label, fraction); return }
         status.stringValue = label
         let spinning = fraction < 0
         if indicator.isHidden || indicator.isIndeterminate != spinning {
@@ -1037,21 +1079,46 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     private func hideProgress() {
+        loadingDelay?.cancel()
+        loadingDelay = nil
+        pendingProgress = nil
         indicator.stopAnimation(nil)
         indicator.isHidden = true
         status.isHidden = true
     }
 
-    func placeholder(failed: Bool) {
+    func placeholder(failed: Bool, preview: CGImage? = nil, keepFrame: Bool = false) {
         hideProgress()
         stopClip()
         zoom = 1
         offset = .zero
-        photo.image = nil
         photo.setAccessibilityLabel(nil)
         more.isEnabled = false
-        status.stringValue = failed ? "Media unavailable. Press Return to retry." : "Loading…"
-        status.isHidden = false
+        if failed {
+            photo.image = nil
+            status.stringValue = "Media unavailable. Press Return to retry."
+            status.isHidden = false
+            return
+        }
+        // A cached read may still need a bridge round trip and an ImageIO decode.
+        // Prefer the destination thumbnail. A previous still can bridge this
+        // short gap only while it remains in the window and actions are disabled.
+        if let preview {
+            photo.image = NSImage(cgImage: preview, size: .zero)
+            positionPhoto()
+        } else if !keepFrame {
+            photo.image = nil
+        }
+        let hasPreview = preview != nil
+        loadingDelay = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled, let self else { return }
+            loadingDelay = nil
+            if !hasPreview { photo.image = nil }
+            status.stringValue = "Loading…"
+            status.isHidden = false
+            if let (label, fraction) = pendingProgress { progress(label, fraction: fraction) }
+        }
     }
 
     func show(_ image: NSImage, reset: Bool = false, motion: PhotoMotion? = nil) {

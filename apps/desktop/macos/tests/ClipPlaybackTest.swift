@@ -39,6 +39,40 @@ struct ClipPlaybackTest {
             try await Task.sleep(for: .milliseconds(10))
         }
         precondition((layer.contents as! CGImage).width == 64)
+        // Exercise the real AppKit canvas without ordering the panel onscreen.
+        // A warm page swaps in synchronously, and a quick reversal cancels both
+        // the loading label and any early transfer progress.
+        let panel = PhotoLightbox(display: NSScreen.main!, item: .photo(preview, full), gallery: "test", key: "a")
+        let views = panel.contentView!.subviews
+        let still = views.compactMap { $0 as? NSImageView }.first!
+        let status = views.compactMap { $0 as? NSTextField }.first!
+        let progress = views.compactMap { $0 as? NSProgressIndicator }.first!
+        panel.select(["a", "b"])
+        panel.load(full, key: "b")
+        panel.select(["b", "a"])
+        panel.progress("b", label: "Downloading", fraction: 0.25)
+        precondition(still.image != nil && status.isHidden && progress.isHidden)
+        for _ in 0..<100 where still.image?.size.width != 64 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
+        panel.select(["a", "b"])
+        precondition(still.image?.size.width == 8)
+        panel.select(["b", "a", "c"])
+        precondition(still.image?.size.width == 64)
+        panel.select(["c", "b"])
+        panel.progress("c", label: "Downloading", fraction: 0.5)
+        panel.select(["b", "a", "c"])
+        try await Task.sleep(for: .milliseconds(210))
+        precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
+        panel.select(["c", "b"])
+        panel.progress("c", label: "Downloading", fraction: 0.75)
+        try await Task.sleep(for: .milliseconds(210))
+        precondition(still.image == nil && !progress.isHidden && progress.doubleValue == 0.75)
+        panel.select(["b"])
+        panel.load("invalid", key: "c")
+        precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
+
         deck.sources = [:]
         precondition(layer.contents == nil)
 
@@ -98,12 +132,15 @@ struct ClipPlaybackTest {
         precondition(rejected)
 
         // Reduce Motion plays just once, even for a previously looping clip.
+        await pair.prepareGalleryPoster()
+        precondition(pair.galleryPoster != nil)
         let preview = ClipSurface(frame: .zero, gravity: .resizeAspect)
         var ended = 0
         preview.muted = true
         preview.onPlaybackEnd = { _ in ended += 1 }
         preview.showClip(pair, loop: true)
         let player = (preview.layer as! AVPlayerLayer).player!
+        precondition(preview.layer?.sublayers?.contains { $0.contents != nil && !$0.isHidden } == true)
         precondition(player.isMuted)
         NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem!)
         precondition(ended == 0 && preview.playing)
