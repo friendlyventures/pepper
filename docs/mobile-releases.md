@@ -14,11 +14,11 @@ The private `pepper-ops` iOS workflow runs on request from main. Leave **TestFli
 
 ```sh
 gh workflow run ios.yml --repo friendlyventures/pepper-ops --ref main \
-  -f source_repo=pepper-source -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
+  -f source_repo=pepper -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
   -f build_number=NEXT_BUILD_NUMBER -f testflight=true
 ```
 
-After the public repository becomes `friendlyventures/pepper`, set `source_repo=pepper`. The workflow records the exact source SHA and chosen build number in a private release metadata artifact after a successful upload. The hosted signing job reconstructs its App Store Connect API key from the `ios` environment; no key is present in the unsigned build job. In App Store Connect, use the app record for `com.friendlyventures.pepper` and enable automatic distribution to the internal group.
+The workflow records the exact source SHA and chosen build number in a private release metadata artifact after a successful upload. The hosted signing job reconstructs its App Store Connect API key from the `ios` environment; no key is present in the unsigned build job. In App Store Connect, use the app record for `com.friendlyventures.pepper` and enable automatic distribution to the internal group.
 
 After processing, verify that internal testers can install the build. The private operations release feed nominates the build for Pepper Public review and enables tester notification. Scheduled checks retry if processing or a previous review delays submission. For a manual status check or explicit submission, run `testflight-status.yml` in `pepper-ops` with the same public source SHA and the exact build number.
 

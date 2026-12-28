@@ -185,7 +185,7 @@ Review the changes on public `main`. Set the marketing version in the desktop `p
 
 ```sh
 gh workflow run macos.yml -R friendlyventures/pepper-ops --ref main \
-  -f source_repository=pepper-source -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
+  -f source_repository=pepper -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
   -f publish=false
 ```
 
@@ -193,11 +193,11 @@ To sign, notarize and publish an approved build, run
 
 ```sh
 gh workflow run macos.yml -R friendlyventures/pepper-ops --ref main \
-  -f source_repository=pepper-source -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
+  -f source_repository=pepper -f source_sha=REVIEWED_PUBLIC_MAIN_SHA \
   -f publish=true
 ```
 
-After the public repository is renamed to `friendlyventures/pepper`, use `source_repository=pepper`. The workflow also verifies the public repository's immutable ID and current `main` tip. Its unsigned build, signing and R2 upload run in separate GitHub-hosted jobs with separate credentials.
+The workflow also verifies the public repository's immutable ID and current `main` tip. Its unsigned build, signing and R2 upload run in separate GitHub-hosted jobs with separate credentials.
 
 The workflow uses a sortable UTC build number and checks it against the previous signed feed. It builds both architectures and signs a copy of the app, its frameworks and its notification extension. The signing keychain is temporary. After Apple accepts the submission, the job staples and checks the ticket, validates the app with Gatekeeper and verifies the Sparkle signatures on the ZIP and appcast.
 
