@@ -23,7 +23,8 @@ import { ComposerContext, editTitle, MessagePreview } from '../../shared/native/
 import { useTranscriptTimes } from '../../shared/native/TranscriptTimes';
 import { useMentionPicker } from '../../shared/useMentionPicker';
 import { useEmojiPicker } from '../../shared/useEmojiPicker';
-import { emojiStripHeight, emoticonEdit, emoticonSend, insertEmoji, type EmoticonUndo } from '../../shared/emoji';
+import { emojiStripHeight, emoticonSend, insertEmoji } from '../../shared/emoji';
+import { selectionChanged, textChanged, type ComposerInput } from './composerEmoticons';
 import { EmojiStrip } from './EmojiStrip';
 import { editorText, mentionKeys, MentionProfile } from './Mentions';
 import { GifPanel } from './GifPanel';
@@ -989,7 +990,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     wasActive.current = active;
   }, [active, focused, searchActive, media.cancel, media.preparing]);
   const selection = useRef<{ start: number; end: number } | undefined>(undefined);
-  const emoticon = useRef<{ key?: string; raw?: string; undo?: EmoticonUndo }>({});
+  const emoticon = useRef<ComposerInput>({});
   const { inset, editorHeight } = narrow ? compactChat : wideChat;
   const latest = thread.at(-1);
   const latestOutgoing = receiptRow(thread, account.id, hasNewer);
@@ -1450,20 +1451,13 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     complete({ ...next, mentions: editMentions(value, next.text, mentions, emoji.menu) });
   }
   function changeText(text: string) {
-    // NSTextView only dispatches keyDown outside marked text. Require a
-    // matching keystroke so pasted text and IME commits stay literal.
-    const { key, undo } = emoticon.current;
-    emoticon.current = {};
-    const typed = (key?.length === 1 || key === 'Enter') && text.length === value.length + 1;
-    const backspace = key === 'Backspace' && text.length < value.length;
-    const next = !command && (typed || backspace) && selection.current?.start === selection.current?.end
-      ? emoticonEdit(value, text, undo) : undefined;
-    if (!next || next.text === text) {
-      emoticon.current.undo = next?.undo;
-      return edit(text);
-    }
-    complete({ ...next, mentions: editMentions(value, next.text, mentions) });
-    emoticon.current = { raw: text, undo: next.undo };
+    const change = textChanged(emoticon.current, value, text,
+      !command && selection.current?.start === selection.current?.end);
+    if (!change) return;
+    const next = change.replacement;
+    if (next) complete({ ...next, mentions: editMentions(value, next.text, mentions) });
+    else edit(text);
+    emoticon.current = change.input;
   }
   function edit(text: string, tokens = editMentions(value, text, mentions, selection.current)) {
     if (editing) {
@@ -1810,9 +1804,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
                   changeText(nativeEvent.text);
                   if (emoticon.current.raw !== undefined) return;
                 }
-                const { start, end } = nativeEvent.selection;
-                const { undo } = emoticon.current;
-                if (undo && (start !== end || end !== undo.start + undo.emoji.length)) emoticon.current = {};
+                emoticon.current = selectionChanged(emoticon.current, nativeEvent.selection);
                 // AppKit may deliver this before or after the matching text.
                 // Both menus use its absolute range, never a second edit delta.
                 picker.selection(nativeEvent.selection);
@@ -1821,7 +1813,8 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
               }}
               keyDownEvents={emoji.menu ? emojiKeys : picker.menu ? pickerKeys : editLast ? editKeys : submitKeys}
               onKeyDown={({ nativeEvent: e }) => {
-                emoticon.current.key = undefined;
+                // Only suppress duplicate callbacks from the same edit.
+                emoticon.current = { undo: emoticon.current.undo };
                 if (e.ctrlKey || e.metaKey || e.altKey) return;
                 emoticon.current.key = e.key;
                 if (emoji.menu && !e.shiftKey) {
