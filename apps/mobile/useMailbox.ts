@@ -1458,6 +1458,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   }, [device, transfers, downloads]);
 
+  const readCachedPhoto = useCallback((message: Message, active?: () => boolean) =>
+    mail.readCachedPhoto(message, () => session.current === 'open' && (!active || active())), []);
+
   const loadImage = useCallback(async (message: Message, isActive?: () => boolean, refresh = false) => {
     if (session.current !== 'open') throw new Error('Attachment unavailable.');
     return data.mediaCache.loadImage(message, fetchBytes(message), refresh, { pending: downloads.pending, active: isActive });
@@ -1798,7 +1801,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }), [device]);
 
   return {
-    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
+    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',
     relayed: connection === 'online' && syncPhase === 'current' && relayedDevice === device,

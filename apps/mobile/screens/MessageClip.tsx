@@ -3,8 +3,8 @@ import type { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import { createVideoPlayer, useVideoPlayer, VideoView, type VideoPlayer, type VideoThumbnail } from 'expo-video';
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../chatContext';
@@ -12,6 +12,7 @@ import { hdrPlaybackClip } from '../hdrPlayback';
 import { galleryKey } from '../mediaGallery';
 import { mediaBytesLabel } from '../mediaQuality';
 import { motionVideoBase64 } from '../motionPhoto';
+import { useMediaSource } from '../useMediaSource';
 import { deferredVideo } from '../receivedVideo';
 import { downloadClip, removeClip, temporaryClip } from '../receivedVideoFile';
 import { MediaCopyActions, type MediaCorners, MessagePhoto, type PhotoJoins, type PreviewCache, photoSize, useMediaAnchor } from '../MessagePhoto';
@@ -155,8 +156,8 @@ function DraftLoop({ data, fail, onReady }: { data: string; fail: () => void; on
   return uri ? <ClipSurface uri={uri} gif playing contentFit="cover" onEnd={() => {}} onReady={onReady} fail={fail} /> : null;
 }
 
-function Poster({ frame, blurred = false }: { frame: VideoThumbnail; blurred?: boolean }) {
-  return <Image source={frame} style={StyleSheet.absoluteFill} contentFit="cover"
+function Poster({ frame, blurred = false, contain }: { frame: VideoThumbnail; blurred?: boolean; contain?: boolean }) {
+  return <Image source={frame} style={StyleSheet.absoluteFill} contentFit={contain ? 'contain' : 'cover'}
     blurRadius={blurred ? 8 : 0} pointerEvents="none" />;
 }
 
@@ -242,11 +243,11 @@ function ExtractPoster({ uri, poster, onFrame }: {
 
 // Cache a native frame, never a running player. Keep the paused Android
 // poster sharp because TextureView can lose its frame during list updates.
-function usePoster(player: VideoPlayer, identity: string, ready: boolean, sharp: boolean) {
+function usePoster(player: VideoPlayer, identity: string | undefined, ready: boolean, sharp: boolean) {
   const cache = useContext(ClipPosters);
-  const [frame, setFrame] = useState(() => cache?.get(identity));
+  const [frame, setFrame] = useState(() => identity ? cache?.get(identity) : undefined);
   useEffect(() => {
-    if (!ready || frame || !cache) return;
+    if (!identity || !ready || frame || !cache) return;
     let active = true;
     // Some native shared-image paths skip blur transforms. A tiny frame
     // also gives a soft preview there, without another image conversion.
@@ -387,12 +388,14 @@ type ClipPage = { playing: boolean; onEnd: () => void; onReady: () => void };
 
 type SurfaceProps = ClipPage & {
   uri: string; gif: boolean; startTime?: number; previewMuted?: boolean; fail: (time?: number) => void;
-  contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean;
+  contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean; galleryMessage?: Message;
 };
 
-export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr }: SurfaceProps) {
+export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage }: SurfaceProps) {
   const player = useClipPlayer(uri, loop, startTime, previewMuted);
   const status = useClipStatus(player);
+  const [rendered, setRendered] = useState(false);
+  usePoster(player, galleryMessage && galleryKey(galleryMessage), status === 'readyToPlay' && playing, true);
   useEventListener(player, 'playToEnd', () => {
     if (!player.loop) {
       // eslint-disable-next-line react-hooks/immutability -- Expo's native seek setter.
@@ -404,9 +407,13 @@ export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, pla
     if (status === 'error') fail(player.currentTime);
   }, [status, fail, player]);
   useClipPlayback(player, playing);
-  return <VideoView onFirstFrameRender={onReady} style={StyleSheet.absoluteFill} player={player} nativeControls={false}
-    allowsVideoFrameAnalysis={false} pointerEvents="none" contentFit={contentFit}
-    surfaceType={hdr ? 'surfaceView' : 'textureView'} />;
+  return <>
+    <VideoView onFirstFrameRender={() => { setRendered(true); onReady(); }}
+      style={StyleSheet.absoluteFill} player={player} nativeControls={false}
+      allowsVideoFrameAnalysis={false} pointerEvents="none" contentFit={contentFit}
+      surfaceType={hdr ? 'surfaceView' : 'textureView'} />
+    {!rendered && galleryMessage && <ClipPlaceholder message={galleryMessage} />}
+  </>;
 }
 
 // The transcript, neighboring pages and older native builds use the AVC movie.
@@ -432,7 +439,7 @@ function PairedVideo({ image, ...props }: SurfaceProps & { image: Message['image
     const timer = setTimeout(() => setChoice({}), 4000);
     return () => clearTimeout(timer);
   }, [hdr, rendered, props.playing]);
-  if (!choice) return <ActivityIndicator color={mediaControl.ink} />;
+  if (!choice) return props.galleryMessage && <ClipPlaceholder message={props.galleryMessage} loading />;
   if (!hdr) return <ClipSurface {...props} startTime={choice.resume ?? props.startTime} />;
   return <ClipSurface key="hlg" {...props} hdr uri={hdr.uri}
     onReady={() => { setRendered(true); props.onReady(); }}
@@ -441,8 +448,8 @@ function PairedVideo({ image, ...props }: SurfaceProps & { image: Message['image
 
 function gallerySurface(message: Message, current: boolean, props: SurfaceProps) {
   return current && message.image?.kind === 'video' && message.image.hdrSize
-    ? <PairedVideo key={props.uri} image={message.image} {...props} />
-    : <ClipSurface {...props} />;
+    ? <PairedVideo key={props.uri} image={message.image} galleryMessage={message} {...props} />
+    : <ClipSurface galleryMessage={message} {...props} />;
 }
 
 // Borrow only the file. The transcript keeps its own paused surface so
@@ -459,30 +466,71 @@ export function GalleryClip({ message, uri, startTime, current = true, ...playba
     <Text style={{ color: color.primary }}>Retry</Text>
   </Pressable>;
   if (uri && !retry) return gallerySurface(message, current, { uri, startTime, ...props });
-  if (deferredVideo(message)) return current ? <SelectedVideo key={galleryKey(message)} message={message} {...props} /> : null;
-  return <LocalClip message={message} width={240} fail={props.fail}>
-    {uri => gallerySurface(message, current, { uri, ...props })}
-  </LocalClip>;
+  if (deferredVideo(message)) {
+    // Bound disk retention independently of the maximum supported transfer.
+    if (!current && message.image.size > 64 * 1024 * 1024) return <ClipPlaceholder message={message} />;
+    return <SelectedVideo current={current} message={message} {...props} />;
+  }
+  return <InlineVideo current={current} message={message} {...props} />;
 }
 
-// The pager mounts neighboring pages. Only the selected page owns a
-// download. Leaving it cancels the reader and removes its playback copy.
-function SelectedVideo({ message, ...props }: ClipPage & { message: Message; gif: boolean; fail: () => void }) {
+type GalleryVideoProps = Omit<SurfaceProps, 'uri'> & { message: Message; current: boolean };
+
+function ClipPlaceholder({ message, loading }: { message: Message; loading?: boolean }) {
+  const poster = useContext(ClipPosters)?.get(galleryKey(message));
+  const { width, height } = useWindowDimensions();
+  const image = message.image!;
+  const fit = Math.min(width / image.width, height / image.height);
+  return <>
+    {poster ? <Poster frame={poster} contain /> :
+      <View pointerEvents="none" style={{ position: 'absolute', width: image.width * fit, height: image.height * fit,
+        backgroundColor: mediaControl.fill }} />}
+    {loading && <DownloadProgress message={message} width={240} />}
+  </>;
+}
+
+// Inline movies may be several MiB even without explicit size metadata.
+// A neighbor may prepare an existing copy, but only selection may fetch one.
+function InlineVideo({ message, current, ...props }: GalleryVideoProps) {
+  const { source, retry } = useMediaSource(message, current ? true : 'cached');
+  const { color } = useTheme();
+  if (current && source === null) return <Pressable accessibilityRole="button" onPress={retry}>
+    <Text style={{ color: color.primary }}>Retry</Text>
+  </Pressable>;
+  if (!source) return <ClipPlaceholder message={message} loading={current} />;
+  return <InlineFile source={source} message={message} current={current} {...props} />;
+}
+
+function InlineFile({ source, message, current, ...props }: GalleryVideoProps & { source: string }) {
+  const uri = useTemporaryClip(() => source.slice(prefix.length), props.fail);
+  return uri ? gallerySurface(message, current, { uri, ...props }) : <ClipPlaceholder message={message} loading={current} />;
+}
+
+// Keep only completed files while their keyed pages are in the three-page
+// window. Losing selection immediately cancels an unfinished transfer.
+function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
   const { loadVideo } = useChat();
-  const [uri, setUri] = useState<string>();
+  const held = useRef<File | undefined>(undefined);
+  const [source, setSource] = useState<{ uri: string; loader: typeof loadVideo }>();
   const load = useEffectEvent((active: () => boolean) => downloadClip(message, loadVideo, active));
-  const fail = useEffectEvent(props.fail);
+  const fail = useEffectEvent(() => props.fail());
+  useEffect(() => () => {
+    removeClip(held.current);
+    held.current = undefined;
+  }, [loadVideo]);
   useEffect(() => {
+    if (!current || held.current?.exists) return;
     let active = true;
-    let file: File | undefined;
-    void load(() => active).then(result => {
-      if (!active) return removeClip(result);
-      file = result;
-      setUri(file.uri);
+    void load(() => active).then(file => {
+      if (!active) return removeClip(file);
+      held.current = file;
+      setSource({ uri: file.uri, loader: loadVideo });
     }).catch(() => { if (active) fail(); });
-    return () => { active = false; removeClip(file); };
-  }, []);
-  return uri ? gallerySurface(message, true, { uri, ...props }) : <DownloadProgress message={message} width={240} />;
+    return () => { active = false; };
+  }, [current, loadVideo]);
+  return current && source && source.loader === loadVideo
+    ? gallerySurface(message, true, { uri: source.uri, ...props })
+    : <ClipPlaceholder message={message} loading={current} />;
 }
 
 const s = StyleSheet.create({

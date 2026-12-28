@@ -69,15 +69,14 @@ export function useMediaAnchor(message: Message, corners?: MediaCorners) {
   return { viewer, thumbnail, hidden: viewer?.active === key };
 }
 
-export function usePhotoSource(message: Message, ready?: string, enabled = true) {
+export function usePhotoSource(message: Message, ready?: string, enabled: boolean | 'cached' = true) {
   const cache = useContext(PhotoPresentation)?.photos;
   // Extended photos can be 8 MiB before base64. Let the byte-budgeted
   // mailbox cache own them instead of pinning another dozen in the viewer.
-  return useMediaSource(message, enabled && !deferredVideo(message), ready, message.image?.size ? undefined : cache);
+  return useMediaSource(message, deferredVideo(message) ? false : enabled, ready, message.image?.size ? undefined : cache);
 }
 
-// Keep notification pixels out of the lightbox, copy and save paths. A
-// thumbnail is only a background for the transfer, never the photo itself.
+// A notification thumbnail is only a transfer background. Never copy or save it.
 export function PhotoLoading({ message, width, preview, pending }: {
   message: Message; width: number; preview?: string; pending?: boolean;
 }) {
