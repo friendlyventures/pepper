@@ -46,33 +46,15 @@ test('skips incompatible and previously applied updates', async () => {
   }
 });
 
-test('Sparkle downloads preserve ranges, isolate docs and never send caller credentials upstream', async () => {
-  const url = 'https://updates.peppermessenger.com/macos/';
-  const file = 'Pepper-1.0.0-123-universal.zip';
-  const response = await macDownloads(new Request(url + file + '?token=secret', {
-    headers: { authorization: 'private', cookie: 'user', range: 'bytes=0-2' },
-  }), {}, async (asset, { headers, redirect }) => {
-    assert.equal(asset.href, 'https://friendlyventures.github.io/pepper/' + file);
-    assert.deepEqual([...headers], [['range', 'bytes=0-2']]);
-    assert.equal(redirect, 'manual');
-    return new Response('abc', { status: 206, headers: { 'Content-Range': 'bytes 0-2/10' } });
-  });
-  assert.equal(response.status, 206);
-  assert.equal(response.headers.get('Content-Range'), 'bytes 0-2/10');
-  assert.equal(await response.text(), 'abc');
-  for (const path of [url + 'bots/index.html', 'https://docs.peppermessenger.com/appcast.xml']) {
-    assert.equal((await macDownloads(new Request(path), {}, assert.fail)).status, 404);
-  }
-});
-
-test('Pages fallback rejects upstream redirects and preserves an unsatisfiable range', async () => {
+test('Mac downloads fail closed without the verified R2 source', async () => {
   const path = 'https://updates.peppermessenger.com/macos/appcast.xml';
-  for (const [upstream, expected] of [[302, 502], [416, 416]]) {
-    const response = await macDownloads(new Request(path), {}, async () =>
-      new Response(null, { status: upstream, headers: { Location: 'https://example.org/' } }));
-    assert.equal(response.status, expected);
-    assert.equal(response.headers.get('location'), null);
+  for (const source of [undefined, 'pages', 'r2-typo']) {
+    const response = await macDownloads(new Request(path), { PEPPER_MAC_ASSETS_SOURCE: source });
+    assert.equal(response.status, 502);
+    assert.equal(response.body, null);
   }
+  assert.equal((await macDownloads(new Request('https://updates.peppermessenger.com/macos/bots/index.html'))).status, 404);
+  assert.equal((await macDownloads(new Request('https://docs.peppermessenger.com/appcast.xml'))).status, 404);
 });
 
 function assetBucket(contents) {
@@ -96,14 +78,13 @@ function assetBucket(contents) {
   };
 }
 
-test('opt-in R2 serves signed bytes, HEAD and a single Sparkle byte range', async () => {
+test('R2 serves signed bytes, HEAD and a single Sparkle byte range', async () => {
   const bucket = assetBucket('signed');
   const env = { PEPPER_MAC_ASSETS_SOURCE: 'r2', MAC_ASSETS: bucket };
   const path = 'https://updates.peppermessenger.com/macos/appcast.xml?token=private';
-  const noPages = () => assert.fail('R2 mode must not contact Pages');
   const full = await macDownloads(new Request(path, { headers: {
     authorization: 'private', cookie: 'private',
-  } }), env, noPages);
+  } }), env);
   assert.equal(full.status, 200);
   assert.equal(await full.text(), 'signed');
   assert.equal(full.headers.get('content-type'), 'application/xml');
@@ -113,13 +94,13 @@ test('opt-in R2 serves signed bytes, HEAD and a single Sparkle byte range', asyn
   assert.equal(full.headers.get('etag'), '"reviewed-copy"');
   assert.equal(full.headers.get('x-content-type-options'), 'nosniff');
 
-  const partial = await macDownloads(new Request(path, { headers: { range: 'bytes=1-3' } }), env, noPages);
+  const partial = await macDownloads(new Request(path, { headers: { range: 'bytes=1-3' } }), env);
   assert.equal(partial.status, 206);
   assert.equal(await partial.text(), 'ign');
   assert.equal(partial.headers.get('content-range'), 'bytes 1-3/6');
   assert.equal(partial.headers.get('content-length'), '3');
 
-  const head = await macDownloads(new Request(path, { method: 'HEAD', headers: { range: 'bytes=1-3' } }), env, noPages);
+  const head = await macDownloads(new Request(path, { method: 'HEAD', headers: { range: 'bytes=1-3' } }), env);
   assert.equal(head.status, 200);
   assert.equal(head.body, null);
   assert.equal(head.headers.get('content-length'), '6');
@@ -127,21 +108,20 @@ test('opt-in R2 serves signed bytes, HEAD and a single Sparkle byte range', asyn
   assert.deepEqual(bucket.calls[2][2], { range: { offset: 1, length: 3 } });
 });
 
-test('opt-in R2 rejects invalid paths, fails on missing assets and returns 416 for out-of-range reads', async () => {
+test('R2 rejects invalid paths, fails on missing assets and returns 416 for out-of-range reads', async () => {
   const bucket = assetBucket('signed');
   const env = { PEPPER_MAC_ASSETS_SOURCE: 'r2', MAC_ASSETS: bucket };
   const path = 'https://updates.peppermessenger.com/macos/appcast.xml';
-  const noPages = () => assert.fail('R2 mode must not contact Pages');
-  const range = await macDownloads(new Request(path, { headers: { range: 'bytes=8-' } }), env, noPages);
+  const range = await macDownloads(new Request(path, { headers: { range: 'bytes=8-' } }), env);
   assert.equal(range.status, 416);
   assert.equal(range.headers.get('content-range'), 'bytes */6');
-  const malformed = await macDownloads(new Request(path, { headers: { range: 'bytes=0-1,3-4' } }), env, noPages);
+  const malformed = await macDownloads(new Request(path, { headers: { range: 'bytes=0-1,3-4' } }), env);
   assert.equal(malformed.status, 200);
   assert.equal(await malformed.text(), 'signed');
-  assert.equal((await macDownloads(new Request('https://docs.peppermessenger.com/appcast.xml'), env, noPages)).status, 404);
-  assert.equal((await macDownloads(new Request('https://updates.peppermessenger.com/macos/missing.zip'), env, noPages)).status, 404);
-  assert.equal((await macDownloads(new Request(path), { PEPPER_MAC_ASSETS_SOURCE: 'r2' }, noPages)).status, 502);
-  assert.equal((await macDownloads(new Request(path, { method: 'POST' }), env, noPages)).status, 405);
+  assert.equal((await macDownloads(new Request('https://docs.peppermessenger.com/appcast.xml'), env)).status, 404);
+  assert.equal((await macDownloads(new Request('https://updates.peppermessenger.com/macos/missing.zip'), env)).status, 404);
+  assert.equal((await macDownloads(new Request(path), { PEPPER_MAC_ASSETS_SOURCE: 'r2' })).status, 502);
+  assert.equal((await macDownloads(new Request(path, { method: 'POST' }), env)).status, 405);
 });
 
 test('R2 range race reports the current object size rather than stale partial bytes', async () => {
@@ -152,7 +132,7 @@ test('R2 range race reports the current object size rather than stale partial by
   };
   const response = await macDownloads(new Request('https://updates.peppermessenger.com/macos/appcast.xml', {
     headers: { range: 'bytes=5-5' },
-  }), { PEPPER_MAC_ASSETS_SOURCE: 'r2', MAC_ASSETS: bucket }, assert.fail);
+  }), { PEPPER_MAC_ASSETS_SOURCE: 'r2', MAC_ASSETS: bucket });
   assert.equal(response.status, 416);
   assert.equal(response.headers.get('content-range'), 'bytes */4');
   assert.equal(reads, 2);
