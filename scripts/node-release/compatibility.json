@@ -1,5 +1,5 @@
 {
   "version": "1.1.0",
   "minimum": "0.66.0",
-  "notes": "Pepper Node 1.1.0 starts the beta release series. It has the same database format and messaging protocol as 0.76.6. Existing devices stay paired."
+  "notes": "Pepper Node 1.1.0 starts the beta series. With Pepper 1.1.0 or later, your node syncs previews for new links in Saved Messages and supports more social links in chats. The sending device requests the preview from the site. Opening older messages doesn’t trigger a preview request. Older nodes still receive the message and original link even when they don’t support the preview."
 }

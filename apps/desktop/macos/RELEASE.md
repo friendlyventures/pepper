@@ -2,6 +2,14 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.0 beta
+
+- With Pepper Node 1.1.0 or later, new links in Saved Messages can show previews that sync across your devices.
+- Public posts on X, Reddit, YouTube, TikTok and Instagram can show a preview when the site provides one.
+- Pepper finds descriptions and thumbnails on more web pages.
+- Your device requests previews from the site when you send a link, never when you open an old chat.
+- People on older nodes still get your message and the original link, even if the preview is missing.
+
 ## Pepper 1.0.21
 
 - With Pepper Node 0.76.6 or later, click a notification for a contact request or group invitation to review it in Requests.

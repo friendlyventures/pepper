@@ -1,9 +1,7 @@
 **Unsigned beta installer.** Windows may warn about an unknown publisher. A checksum from this same download location does not authenticate the publisher. The in-app updater requires Pepper's signed manifest and verifies the installer digest.
 
-- Keep Pepper running in the system tray to get alerts for contact requests and group invitations while the window is closed.
-- Open an alert to review the request or invitation in Requests.
-- Paste a file or drop it into a chat, even if Pepper can’t preview it.
-- Use ↑ and ↓ or J and K to highlight a chat or pin without marking it as read, then press Enter to open it.
-- Reply to one photo in an album and click the thumbnail in your reply to reopen that photo.
-- Choose Show in Chat in the photo viewer to read the messages around the original.
-- Pepper keeps nearby photos ready so you can page back and forth without waiting for them to reload.
+- With Pepper Node 1.1.0 or later, new links in Saved Messages can show previews that sync across your devices.
+- Public posts on X, Reddit, YouTube, TikTok and Instagram can show a preview when the site provides one.
+- Pepper finds descriptions and thumbnails on more web pages.
+- Your device requests previews from the site when you send a link, never when you open an old chat.
+- People on older nodes still get your message and the original link, even if the preview is missing.
