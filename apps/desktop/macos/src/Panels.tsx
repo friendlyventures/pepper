@@ -309,7 +309,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
     pinLayout, media, mediaExpanded, toggleMedia, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
   const { working, perform, feedback } = useAction();
   const [advanced, setAdvanced] = useState(false);
@@ -404,6 +404,8 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
           <SettingRow testID="settings-advanced" title="Advanced" icon="slider.horizontal.3"
             expanded={advanced} onPress={() => setAdvanced(!advanced)} />
           {advanced && <View style={{ marginLeft: 30, paddingBottom: 8 }}>
+            <SettingSwitchRow desktop {...routeSwitch} />
+            <SettingDivider />
             <SettingSwitchRow desktop title="Debug mode" detail="Show route and latency during transfers."
               value={debug} onValueChange={setDebugMode} />
           </View>}

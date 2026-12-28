@@ -5,6 +5,7 @@ import { useChat } from '../../mobile/chatContext';
 import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
 import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useDebugMode } from '../../mobile/debugMode';
+import { setNodeIndicator, useNodeIndicator } from '../../mobile/nodeIndicator';
 import type { NotificationControl, NotificationMode } from '../../mobile/model';
 
 export type SettingsProps = {
@@ -18,6 +19,7 @@ export function useDesktopSettings(visible: boolean) {
   const chat = useChat();
   const channel = usePepperNews();
   const debug = useDebugMode();
+  const showRoute = useNodeIndicator();
   const [confirm, setConfirm] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
@@ -31,6 +33,11 @@ export function useDesktopSettings(visible: boolean) {
   const demo = chat.connection === 'demo';
   return {
     ...chat, channel, debug, demo, confirm, setConfirm,
+    routeSwitch: {
+      title: 'Show node route',
+      detail: 'Green for direct, amber for relay, gray when unknown or offline.',
+      value: showRoute, onValueChange: setNodeIndicator,
+    },
     adminExpanded, toggleAdmin: () => setAdminExpanded(open => !open),
     displayedNodeVersion: demo ? undefined : chat.nodeVersion || chat.nodeUpdates?.current,
     pinLayout: chat.setPinsAsRows && {

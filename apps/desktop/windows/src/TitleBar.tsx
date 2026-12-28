@@ -5,6 +5,7 @@ import { type NodeUpdates, useUpdateWindow } from '../../../mobile/nodeUpdates';
 import { desktopNodeUpdate, showOrderedNodeUpdate } from '../../shared/nodeUpdate';
 import { Dialog } from './Dialog';
 import { Mark } from './Avatar';
+import { NodeRoute } from './NodeRoute';
 import { applyUpdate, setNodeUpdateGate, useAppUpdate } from './updates';
 
 function NodeSheet({ node }: { node: NodeUpdates }) {
@@ -93,7 +94,7 @@ export function TitleBar({ node }: { node?: NodeUpdates }) {
 
   return <>
     <header className="win-titlebar">
-      <Mark size={16} />Pepper
+      <Mark size={16} />Pepper<NodeRoute />
       {(app || info || updating) && <button className="win-update" title={hint} aria-label={hint}
         disabled={installing} onClick={update}>
         <Icon size={14} aria-hidden className={(updating || installing) && !node?.visible ? 'win-update-spinner' : undefined} />

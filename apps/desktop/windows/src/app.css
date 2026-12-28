@@ -37,6 +37,17 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   font-weight: 500;
   white-space: nowrap;
 }
+.win-node-route {
+  pointer-events: none;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #0006, 0 0 0 2px #fff4;
+}
+.win-node-route[data-kind="relay"] { border: 2px solid; background: #181818; }
+.chat-dialog > .win-node-route { position: absolute; top: 8px; left: 8px; }
 .win-update {
   -webkit-app-region: no-drag;
   display: inline-flex;

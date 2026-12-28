@@ -15,12 +15,13 @@ import { restorePendingInvitation, savePendingInvitation } from '../../pendingIn
 import { remember, restore } from '../../mailbox';
 import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
+import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
 import { ChatSearchProvider } from '../../screens/ChatSearch';
 import { useChatPanes } from '../../screens/ChatSidebar';
 import { DesktopSignIn } from '../../screens/DesktopSignIn';
 import { PhotoLightboxProvider } from '../../screens/PhotoLightbox';
-import { ScreenProvider, useScreen } from '../../screens/Screen';
+import { NodeRouteContext, NodeRouteMarker, ScreenProvider, useScreen } from '../../screens/Screen';
 import { ShareSheet, useUnpairedSharing } from '../../screens/ShareSheet';
 import { AddContact } from '../../screens/contacts';
 import { useTheme } from '../../screens/theme';
@@ -94,6 +95,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
   invitations: Invitations; deferAutomatic: boolean; hasWork: boolean;
 }) {
   const { base } = useTheme();
+  const showRoute = useNodeIndicator();
   const value = useMailbox(device, disconnect, setBusy, {
     add: () => invitations.setInvitation({ type: 'contact', value: '' }), setSharing: invitations.setSharing,
   });
@@ -121,7 +123,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
     </SafeAreaView>;
   }
   const linkDesktop = () => invitations.setInvitation({ type: 'desktop', value: '' });
-  return <>
+  return <NodeRouteContext.Provider value={showRoute ? nodeIndicatorState(value.connection, value.nodePath) : undefined}>
     <UpdateProvider nodeUpdates={value.nodeUpdates} deferAutomatic={deferAutomatic} hasWork={hasWork}>
       <LocationProvider book={value}>
         <ChatStack value={{ ...value, linkDesktop, nodeId: device.nodeId }} invitations={invitations} />
@@ -132,7 +134,8 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
       <DesktopSignIn notice={invitations.notice} device={device} account={value.account} endpoint={invitations.invitation.value}
         scanned={endpoint => invitations.setInvitation(current => current && showDesktop(current, endpoint))}
         close={() => invitations.setInvitation(null)} />}
-  </>;
+    <NodeRouteMarker root />
+  </NodeRouteContext.Provider>;
 }
 
 function Demo({ exit }: { exit: () => void }) {
