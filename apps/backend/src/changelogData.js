@@ -1,6 +1,12 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'connection-status', builds: { ios: 'App update', android: 'App update', mac: '1.1.3', windows: '1.1.2' },
+    changes: [
+      'Settings keeps showing whether you’re connected directly or through a relay when a notification refreshes your chats.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'mac-1-1-2', builds: { mac: '1.1.2' },
     changes: [
       'Fixed a Mac issue that left :p as plain text after you pressed Space. It now turns into 😛.',
