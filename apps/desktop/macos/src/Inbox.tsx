@@ -47,7 +47,7 @@ import { ForwardSheet } from './ForwardSheet';
 import { Glass } from './Glass';
 import { GroupDetails, GroupPicker } from './GroupPanels';
 import { inboxChats, inboxRow } from '../../shared/inbox';
-import { chatListKey, chatListTarget } from '../../shared/chatListKeys';
+import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Contacts, InvitationSettings, Profile, Settings, type ProfileHandle } from './Panels';
@@ -317,11 +317,13 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [searchFocused, setSearchFocused] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
   const listFocus = useRef<View>(null);
-  // Key repeats and Return can arrive together before React paints the next row.
-  const cursor = useRef<string | undefined>(undefined);
-  function markRow(id: string | undefined) {
-    cursor.current = id;
-    setHighlight(id ?? null);
+  // Keep the scroll anchor when the keyboard highlight expires.
+  const [keyboardRow, setKeyboardRow] = useState<string>();
+  const [cursor] = useState(() => createChatListCursor(() => setKeyboardRow(undefined)));
+  function focusRow(id: string) {
+    // Native Tab focus has its own styling and Return action.
+    cursor.clear();
+    setHighlight(id);
   }
   const search = useRef<TextInput>(null);
   const list = useRef<FlatList<InboxRow>>(null);
@@ -544,8 +546,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (!invitation && isMember(panel)) return open(panel.kind ? { ...panel, kind: undefined } : panel.parent);
     open(invitation ? null : panel === 'groupFromContacts' ? 'contacts' :
       panel === 'addMembers' || isCategory(panel) ? 'details' : null);
-    if (panel === 'news' && !current) markRow(newsRowKey);
-    if (panel === 'requests' && !current) markRow(incoming ? requestRowKey : undefined);
+    if (panel === 'news' && !current) setHighlight(newsRowKey);
+    if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
   }
   function select(id: string, source?: 'notification') {
     open(null);
@@ -612,7 +614,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (hasSearch) return focusSearch();
     setSelected(null);
     stopSearch();
-    markRow(selected ?? undefined);
+    setHighlight(selected);
   }
   function toggleSidebar() {
     stopSearch();
@@ -634,7 +636,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     !chat.nodeUpdates?.visible && !signIn.message;
   const active = scope ? scoped.selectedKey : searching || hasSearch ? rows[highlighted]?.key :
     page === 'news' ? newsRowKey : page === 'requests' ? requestRowKey :
-    (panel || invitation) && !inProfile ? null : browse ? highlight : selected;
+    (panel || invitation) && !inProfile ? null : browse ? keyboardRow : selected;
   // Virtualize whole rows of pins. Search and keyboard shortcuts continue
   // to use the flat sequence, including every chat in each row.
   const split = layout === 'split';
@@ -664,8 +666,9 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (browse) focusMacControl(listFocus.current);
   }, [browse, layout]);
   useLayoutEffect(() => {
-    if (browse) cursor.current = highlight ?? undefined;
-  }, [browse, highlight]);
+    if (!browse || !focused || (cursor.current && !order.includes(cursor.current))) cursor.clear();
+  }, [browse, focused, order, cursor]);
+  useLayoutEffect(() => cursor.clear, [cursor]);
   const showingRail = layout === 'rail' && !inline;
   const visibleRows = !showingRail && (searching || hasSearch) ? rows : normal;
   const target = showingRail && page !== 'news' && page !== 'requests' ? selected : active ?? highlight;
@@ -804,6 +807,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         if (panel || invitation) closePanel();
         else if (searching || (hasSearch && layout === 'split')) clearSearch();
         else if (current && !conversation.current?.dismissAction()) back();
+        else cursor.clear();
       }
     });
     return () => { sub.remove(); notification.remove(); };
@@ -930,13 +934,14 @@ export function Inbox({ focused, invitation, dismiss }: {
       </View>}
       {signIn.entryVisible && <SignInEntry {...signInEntry} rail={rail} />}
       <View style={s.fill} ref={visible ? listFocus : null} focusable={visible && browse} enableFocusRing={false}
+        onBlur={event => { if (visible && event.target === event.currentTarget) cursor.clear(); }}
         keyDownEvents={visible && browse ? listKeys : []}
         onKeyDown={event => {
           const e = event.nativeEvent;
           if (!visible || !browse || !focused || cancelPinDrag.current || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           const action = chatListKey(e.key);
           if (!action) return;
-          const id = chatListTarget(order, cursor.current, action);
+          const id = cursor.target(order, action, highlight);
           if (!id) return;
           if (action === 'open') {
             // A tab-focused Pressable handles its own Return.
@@ -946,11 +951,12 @@ export function Inbox({ focused, invitation, dismiss }: {
             else select(id);
           } else {
             if (event.target !== event.currentTarget) focusMacControl(listFocus.current);
-            markRow(id);
+            setHighlight(id);
+            setKeyboardRow(id);
           }
         }}>
       <FlatList ref={visible ? attachList : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator={false} onScrollBeginDrag={visible ? cursor.clear : undefined}
         onLayout={visible ? ({ nativeEvent }) => {
           const { height } = nativeEvent.layout;
           if (listHeight.current === height) return;
@@ -966,21 +972,21 @@ export function Inbox({ focused, invitation, dismiss }: {
           <PinGrid people={item.tiles} columns={rail ? 1 : columns} stride={rail ? railWidth - 13 : tile.stride}
             height={rail ? rowHeight : tileHeight} reduced={reduced} movePin={visible ? chat.movePin : undefined} cancel={cancelPinDrag}>
             {(person, reorder) => <ChatRow person={person} rail={rail} tile={rail || chat.pinsAsRows ? undefined : tile} reduced={reduced}
-              onFocus={visible && browse ? () => markRow(person.id) : undefined}
+              onFocus={visible && browse ? () => focusRow(person.id) : undefined}
               reorder={reorder} gridShift={!rail && !chat.pinsAsRows && favorites.length % columns === 1 ? tileHeight : 0}
               last={latest.get(person.id)} active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === person.id} select={() => select(person.id)} />}
           </PinGrid> : 'requestCount' in item ?
           <RequestsRow item={item} rail={rail} active={active === requestRowKey}
-            onFocus={visible && browse ? () => markRow(requestRowKey) : undefined} select={() => open('requests')} />
+            onFocus={visible && browse ? () => focusRow(requestRowKey) : undefined} select={() => open('requests')} />
           : 'post' in item ?
           <ChannelRow post={item.post} unread={news.unread} rail={rail} active={active === newsRowKey}
-            onFocus={visible && browse ? () => markRow(newsRowKey) : undefined} select={() => open('news')} />
+            onFocus={visible && browse ? () => focusRow(newsRowKey) : undefined} select={() => open('news')} />
           : showResults ? <>
           {hasHeading && index === heading && <Text style={[s.note, { height: headingHeight, paddingLeft: 8,
             paddingTop: 5, fontWeight: '600', color: c.muted }]}>Messages</Text>}
           <SearchRow hit={item} active={active === item.key} select={() => choose(item)} />
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
-          onFocus={visible && browse ? () => markRow(item.key) : undefined}
+          onFocus={visible && browse ? () => focusRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}
           active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === item.key} select={() => select(item.person.id)} />}
         onEndReached={showResults && more ? loadMore : undefined} onEndReachedThreshold={0.5}
@@ -1089,6 +1095,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
 
   return <View style={{ flex: 1, flexDirection: 'row' }}
+    onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
     onLayout={({ nativeEvent }) => {
       const next = nativeEvent.layout.width;
       const previous = measuredWidth.current;

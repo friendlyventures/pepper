@@ -82,15 +82,25 @@ async function verify(page, screenshots) {
     await key('j', 74);
     await wait(restored);
     await escape();
-    await wait(`!${composer} && ${row} === 'river'`);
+    await wait(`!${composer} && !${row}`);
+    await enter();
+    await wait(`!${composer} && !${row}`);
     await key('ArrowDown', 40);
     await wait(`${row} === 'jo' && !${composer}`);
+    // Tab takes native button focus away from the expiring arrow cursor.
+    await key('Tab', 9);
+    await wait(`${row} === 'milo' && document.activeElement.matches(':focus-visible')`);
+    await key('k', 75);
+    await wait(`${row} === 'jo'`);
     const unread = await evaluate('document.activeElement.querySelector(".win-badge")?.textContent');
     await key('j', 74);
     await wait(`${row} === 'milo' && !${composer}`);
     await key('k', 75);
     await wait(`${row} === 'jo' && !${composer}`);
     assert.equal(await evaluate('document.activeElement.querySelector(".win-badge")?.textContent'), unread);
+    await wait(`!${row}`);
+    await enter();
+    await wait(`!${composer} && !${row}`);
     await key('ArrowUp', 38);
     await wait(`${row} === 'river'`);
     await enter();
