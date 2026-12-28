@@ -2,7 +2,7 @@
   "expo": {
     "name": "Pepper",
     "slug": "pepper",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -34,7 +34,7 @@
       "icon": "./assets/Conversation.icon"
     },
     "android": {
-      "runtimeVersion": "pepper-android-1.0.5",
+      "runtimeVersion": "pepper-android-1.1.0",
       "allowBackup": false,
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "adaptiveIcon": {
@@ -82,7 +82,7 @@
       "favicon": "./assets/favicon.png"
     },
     "scheme": "pepper",
-    "runtimeVersion": "pepper-ios-1.0.7",
+    "runtimeVersion": "pepper-ios-1.1.0",
     "updates": {
       "checkAutomatically": "NEVER",
       "url": "https://updates.peppermessenger.com/updates",

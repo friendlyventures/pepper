@@ -85,7 +85,7 @@ The gateway sees provider addresses, opaque routes, IPs, timing and sizes. Apple
 
 [Signal offers similar display choices](https://support.signal.org/hc/en-us/articles/360043273491-In-App-Notification-Options). Its [APNs alert](https://github.com/signalapp/Signal-Server/blob/main/service/src/main/java/org/whispersystems/textsecuregcm/push/APNSender.java) prompts the [iOS extension](https://github.com/signalapp/Signal-iOS/blob/main/SignalNSE/NotificationService.swift) to fetch and process messages. [Signal Android](https://github.com/signalapp/Signal-Android/blob/main/app/src/main/java/org/thoughtcrime/securesms/gcm/FcmReceiveService.java) also schedules a fetch. Pepper can skip opening Iroh or reaching an intermittently available node during the notification deadline by including a small encrypted preview.
 
-Test live delivery on each Pepper target after provisioning. Use a physical iPhone, a signed Mac build and Android with Google Play services. Verify that replaying an encrypted payload after opt-out reveals no message body.
+After provisioning, verify that replaying an encrypted payload after opt-out reveals no message body. For optional live delivery checks, use an isolated test account on an iPhone, a signed Mac build or Android with Google Play services.
 
 ## Operating the gateway for official clients
 
@@ -151,6 +151,8 @@ The device removes its key and clears delivered alerts before requesting a downg
 | 3 · Other clients | Windows and Linux can start with local alerts while running. Consider [WNS](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/push-quickstart) for Windows and an optional [UnifiedPush distributor](https://unifiedpush.org/users/distributors/) on Linux or Android without Google services. |
 
 ## Release checks
+
+Run the relevant automated checks for push changes. Use the scenarios below to guide regression coverage. Live device trials are optional for every release. Record which scenarios ran and whether they exercised a real provider.
 
 - Enable previews on one device and generic alerts on another. Receive a contact request via a link, a request from a shared group and a group invitation. Check that opening each alert shows pending requests without accepting or sending a reply. Resolve each from the other device. Confirm that sync clears the alert and leaves unread counts alone.
 - Enable alerts on two devices for the same test account. Receive messages from two contacts with both apps in the background. Read one chat on one device. Check that the other chat’s alerts remain on the second device. Repeat with badges off and a missed silent push, then reopen the app to check reconciliation.

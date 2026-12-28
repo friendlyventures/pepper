@@ -29,14 +29,13 @@ Run lint and typecheck before declaring any task done.
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
 
-## Building with EAS
+## Shipping Pepper
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+Follow the [mobile release guide](../../docs/mobile-releases.md) for Pepper’s signed updates, TestFlight and Google Play builds. Check compatibility separately for iOS and Android. Keep each runtime fixed for JavaScript-only changes. Bump the affected runtime and ship its native build before distributing an update that depends on it.
 
 ## Rules
 
-- Keep iOS and Android features and actions in sync. Share screen logic and adapt presentation to native controls and available space. Compare the same state on iPhone, Duo, Android phones, iPad and Android tablets. For split layouts, rotate and resize the window with a conversation open. Check that all actions remain reachable with the chat list expanded, collapsed and hidden.
+- Keep iOS and Android features and actions in sync. Share screen logic and adapt presentation to native controls and available space. Use simulators and emulators to compare the same state on iPhone, Duo, Android phones, iPad and Android tablets. For split layouts, rotate and resize the window with a conversation open. Check that all actions remain reachable with the chat list expanded, collapsed and hidden.
 - Hide scroll indicators on all mobile scrolling surfaces. Spread `{...noScrollIndicators}` from `screens/ui.tsx` on React Native scroll views and lists, and disable indicators in native controls. Keep scrolling and accessibility gestures enabled.
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
