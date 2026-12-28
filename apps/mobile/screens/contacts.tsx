@@ -35,16 +35,25 @@ export function contactFailure(error: unknown, protectedLink = false) {
 }
 
 function Identity({ person }: { person: Person }) {
-  const { base, s } = useStyles();
+  const { base, color, s } = useStyles();
+  const [expanded, setExpanded] = useState(false);
   return (
     <>
-      <View style={s.row}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityHint={expanded ? 'Hide full account ID' : 'Show full account ID'}
+        onPress={() => setExpanded(value => !value)}
+        style={({ pressed }) => [s.row, pressed && base.pressed]}>
         <Avatar person={person} size={42} />
-        <Text style={[base.title, s.flex]}>{person.name}</Text>
-      </View>
-      {!!person.viaGroupName && <Text style={base.copy}>From {person.viaGroupName}</Text>}
-      <Text style={base.note}>Public account ID</Text>
-      <Text selectable style={s.id}>{person.id}</Text>
+        <View style={s.flex}>
+          <Text style={base.title}>{person.name}</Text>
+          {!!person.viaGroupName && <Text style={base.note}>From {person.viaGroupName}</Text>}
+          <View style={s.row}>
+            <Text style={[base.note, s.idLabel]}>Account ID</Text>
+            <SymbolView name={expanded ? 'chevron.up' : 'chevron.down'} size={12} tintColor={color.muted} />
+          </View>
+        </View>
+      </Pressable>
+      {expanded && <Text selectable style={s.id}>{person.id}</Text>}
     </>
   );
 }
@@ -268,26 +277,25 @@ export function GroupMemberAction({ groupId, person, state, requests }: {
   </Pressable>;
 }
 
-export function ContactTools({ requests }: { requests: ContactActions }) {
+export function IncomingRequests({ requests }: { requests: ContactActions }) {
+  const { base, s } = useStyles();
+  if (!requests.incoming.length) return null;
+  return <View style={s.tools}>
+    <Text accessibilityRole="header" style={s.label}>Contact requests</Text>
+    <Text style={base.note}>Verify each person’s account ID before accepting.</Text>
+    {requests.incoming.map(person => <IncomingRequest key={person.id} person={person} requests={requests} />)}
+  </View>;
+}
+
+export function OutgoingRequests({ people }: { people: Person[] }) {
   const { base, color, s } = useStyles();
-  if (!requests.incoming.length && !requests.outgoing.length) return null;
+  if (!people.length) return null;
 
   return (
     <View style={s.tools}>
-      {requests.incoming.length > 0 && (
-        <>
-          <Text accessibilityRole="header" style={s.label}>Contact requests</Text>
-          <Text style={base.note}>Verify each person’s account ID before approving them to chat.</Text>
-        </>
-      )}
-      {requests.incoming.map(person => <IncomingRequest key={person.id} person={person} requests={requests} />)}
-      {requests.outgoing.length > 0 && (
-        <>
-          <Text accessibilityRole="header" style={s.label}>Pending</Text>
-          <Text style={base.note}>You can chat once the other person approves your request.</Text>
-        </>
-      )}
-      {requests.outgoing.map(person => (
+      <Text accessibilityRole="header" style={s.label}>Pending</Text>
+      <Text style={base.note}>You can chat once the other person approves your request.</Text>
+      {people.map(person => (
         <View key={person.id} style={[s.card, s.row]}>
           <Avatar person={person} size={38} />
           <View style={s.flex}>
@@ -407,6 +415,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   action: { color: color.primary, fontWeight: '600', fontSize: 15, flexShrink: 1 },
   label: { ...base.title, marginTop: 10 },
   card: { backgroundColor: color.surface, borderRadius: 18, padding: 16, gap: 9 },
+  idLabel: { color: color.primary, flexShrink: 1 },
   id: { fontFamily: 'Menlo', fontSize: 14, lineHeight: 20, color: color.text },
   button: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 13, padding: 10 },
   primary: { backgroundColor: color.primary },
