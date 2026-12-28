@@ -388,14 +388,20 @@ type ClipPage = { playing: boolean; onEnd: () => void; onReady: () => void };
 
 type SurfaceProps = ClipPage & {
   uri: string; gif: boolean; startTime?: number; previewMuted?: boolean; fail: (time?: number) => void;
-  contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean; galleryMessage?: Message;
+  contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean; galleryMessage?: Message; current?: boolean;
 };
 
-export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage }: SurfaceProps) {
+export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true }: SurfaceProps) {
   const player = useClipPlayer(uri, loop, startTime, previewMuted);
   const status = useClipStatus(player);
   const [rendered, setRendered] = useState(false);
-  usePoster(player, galleryMessage && galleryKey(galleryMessage), status === 'readyToPlay' && playing, true);
+  const poster = usePoster(player, galleryMessage && galleryKey(galleryMessage), status === 'readyToPlay' && playing, true);
+  // A paused Android texture can report its first frame while still black offscreen.
+  // Keep the cached cover through the first swipe, never over a paused playback position.
+  const [awaitingSelection, setAwaitingSelection] = useState(
+    Platform.OS === 'android' && !current && !!poster && !gif && !startTime && !galleryMessage?.image?.hdrSize,
+  );
+  if (awaitingSelection && current) setAwaitingSelection(false);
   useEventListener(player, 'playToEnd', () => {
     if (!player.loop) {
       // eslint-disable-next-line react-hooks/immutability -- Expo's native seek setter.
@@ -412,7 +418,8 @@ export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, pla
       style={StyleSheet.absoluteFill} player={player} nativeControls={false}
       allowsVideoFrameAnalysis={false} pointerEvents="none" contentFit={contentFit}
       surfaceType={hdr ? 'surfaceView' : 'textureView'} />
-    {!rendered && galleryMessage && <ClipPlaceholder message={galleryMessage} />}
+    {awaitingSelection && poster ? <Poster frame={poster} contain /> :
+      !rendered && galleryMessage && <ClipPlaceholder message={galleryMessage} />}
   </>;
 }
 
@@ -449,7 +456,7 @@ function PairedVideo({ image, ...props }: SurfaceProps & { image: Message['image
 function gallerySurface(message: Message, current: boolean, props: SurfaceProps) {
   return current && message.image?.kind === 'video' && message.image.hdrSize
     ? <PairedVideo key={props.uri} image={message.image} galleryMessage={message} {...props} />
-    : <ClipSurface galleryMessage={message} {...props} />;
+    : <ClipSurface galleryMessage={message} current={current} {...props} />;
 }
 
 // Borrow only the file. The transcript keeps its own paused surface so
