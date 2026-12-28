@@ -70,6 +70,7 @@ export type ContactActions = {
   setSharing: (busy: boolean) => void;
 };
 export type Device = { token: string; account: Person; url: string; nodeId?: string };
+export type NodePath = 'direct' | 'relay';
 export type MessageRef = { sender: string; id: string };
 export type DeleteScope = 'me' | 'everyone';
 
@@ -337,7 +338,10 @@ export type ChatsProps = {
   // resumed session must not disable sending or reset its capabilities.
   checkingConnection?: boolean;
   catchingUp?: boolean;
-  // Local transport hint only. Relayed sessions are fully online.
+  // This device's mailbox route, independent of media transfers and other devices.
+  nodePath?: NodePath;
+  refreshNodePath?: () => void;
+  // The chat list warns only after a sustained relay. Both paths are online.
   relayed?: boolean;
   retryingSend?: boolean;
   reconnect?: () => void;

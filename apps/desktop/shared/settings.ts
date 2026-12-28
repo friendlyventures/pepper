@@ -3,7 +3,7 @@ import { useAppearance } from '../../mobile/appearance';
 import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
 import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
-import { relayDetail } from '../../mobile/useConnectionTitle';
+import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useDebugMode } from '../../mobile/debugMode';
 import type { NotificationControl, NotificationMode } from '../../mobile/model';
 
@@ -24,6 +24,10 @@ export function useDesktopSettings(visible: boolean) {
   const { endPreview } = useAppearance();
   // A covered Settings pane stays mounted to preserve its scroll position.
   useEffect(() => visible ? endPreview : undefined, [visible, endPreview]);
+  const { refreshNodePath } = chat;
+  useEffect(() => {
+    if (visible) refreshNodePath?.();
+  }, [visible, refreshNodePath]);
   const demo = chat.connection === 'demo';
   return {
     ...chat, channel, debug, demo, confirm, setConfirm,
@@ -37,6 +41,7 @@ export function useDesktopSettings(visible: boolean) {
     media: mediaQualitySettings(chat), mediaExpanded, toggleMedia: () => setMediaExpanded(open => !open),
     saved: chat.contacts.find(person => person.saved),
     accountTitle: demo ? 'Local demo' : 'Account & node',
+    nodeStatus: demo ? undefined : nodeConnectionLabel(chat.connection, chat.nodePath),
     relayNote: chat.relayed ? relayDetail : undefined,
     logoutLabel: demo ? 'Exit demo' : 'Log out…',
   };

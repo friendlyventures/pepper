@@ -15,7 +15,7 @@ use pepper_relays::device::DEVICE_PROTOCOL as ALPN;
 pub use pepper_relays::device::MAX_DOWNLOADS;
 use pepper_relays::{
     Relays,
-    device::{Client, DeviceSessions, MEDIA_LIMIT, Transfer},
+    device::{Client, DeviceSessions, MEDIA_LIMIT, NodePath, Transfer},
 };
 use std::{
     ffi::{CStr, CString, c_char},
@@ -353,7 +353,7 @@ fn only_direct_and_group_media_requests_get_transfer_progress() {
 // Append local metadata to the sync envelope only. Keep the potentially
 // large body verbatim, avoiding a second parse and re-encoding every sync.
 // Older JS consumes just status and body. Always override a wire field.
-fn annotate_sync(reply: &mut String, relay: Option<Duration>) -> Result<()> {
+fn annotate_sync(reply: &mut String, path: Option<NodePath>) -> Result<()> {
     use std::fmt::Write;
     let end = reply
         .trim_end()
@@ -361,10 +361,18 @@ fn annotate_sync(reply: &mut String, relay: Option<Duration>) -> Result<()> {
         .ok_or(BAD_RESPONSE)?
         .len();
     reply.truncate(end);
-    match relay {
-        Some(age) => write!(reply, r#","nativeRelayAgeMs":{}}}"#, age.as_millis())
-            .map_err(|_| BAD_RESPONSE)?,
-        None => reply.push_str(r#","nativeRelayAgeMs":null}"#),
+    reply.push_str(r#","nativeNodePath":"#);
+    reply.push_str(match path {
+        Some(NodePath::Direct) => r#""direct""#,
+        Some(NodePath::Relay { .. }) => r#""relay""#,
+        None => "null",
+    });
+    match path {
+        Some(NodePath::Relay { age: Some(age) }) => {
+            write!(reply, r#","nativeRelayAgeMs":{}}}"#, age.as_millis())
+                .map_err(|_| BAD_RESPONSE)?
+        }
+        _ => reply.push_str(r#","nativeRelayAgeMs":null}"#),
     }
     Ok(())
 }
@@ -375,12 +383,26 @@ fn sync_reports_only_local_relay_time_and_preserves_the_page() {
         request_options(r#"{"path":"/v1/sync?after=12&unreadRevision=3"}"#),
         Ok((_, Some(Direction::Sync)))
     ));
-    for age in [Some(Duration::from_millis(91_234)), None] {
-        let mut reply =
-            String::from(r#"{"nativeRelayAgeMs":1,"status":200,"body":{"text":"} 🍉"}} "#);
-        annotate_sync(&mut reply, age).unwrap();
+    let age = Some(Duration::from_millis(91_234));
+    for (path, name, millis) in [
+        (Some(NodePath::Relay { age }), Some("relay"), Some(91_234)),
+        (Some(NodePath::Relay { age: None }), Some("relay"), None),
+        (Some(NodePath::Direct), Some("direct"), None),
+        (None, None, None),
+    ] {
+        let mut reply = String::from(
+            r#"{"nativeNodePath":"spoof","nativeRelayAgeMs":1,"status":200,"body":{"text":"} 🍉"}} "#,
+        );
+        annotate_sync(&mut reply, path).unwrap();
         let envelope: serde_json::Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!(envelope["nativeRelayAgeMs"].as_u64(), age.map(|_| 91_234));
+        assert_eq!(
+            envelope.get("nativeNodePath"),
+            Some(&serde_json::json!(name))
+        );
+        assert_eq!(
+            envelope.get("nativeRelayAgeMs"),
+            Some(&serde_json::json!(millis))
+        );
         assert_eq!(envelope["body"], serde_json::json!({"text":"} 🍉"}));
         assert_eq!(envelope["status"], 200);
     }
@@ -466,7 +488,7 @@ fn request(channel: Channel<'_>, endpoint: &CStr, payload: &CStr) -> Result<CStr
             };
             let mut text = String::from_utf8(reply).map_err(|_| BAD_RESPONSE)?;
             if sync {
-                annotate_sync(&mut text, DEVICE.relay_age(id))?;
+                annotate_sync(&mut text, DEVICE.node_path(id))?;
             }
             CString::new(text).map_err(|_| BAD_RESPONSE)
         })

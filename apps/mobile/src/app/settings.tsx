@@ -158,7 +158,7 @@ export default function Settings() {
           <View style={s.section}>
             <View style={s.header}>
               <Text accessibilityRole="header" style={s.heading}>Account &amp; node</Text>
-              <Connection state={connection} />
+              <Connection state={connection} path={chat.nodePath} />
             </View>
             {relayed && <Text style={s.footer}>{relayDetail}</Text>}
             <View style={s.panel}>
