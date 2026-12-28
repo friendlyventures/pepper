@@ -430,7 +430,7 @@ mod tests {
             .collect();
         let signed = |version: &str| {
             let payload = serde_json::to_vec(&json!({
-                "format":"pepper-node-v1","version":version,"minimum":"1.0.1",
+                "format":"pepper-node-v1","version":version,"minimum":"0.66.0",
                 "issued":100,"expires":200,"arm64":files,"amd64":files
             }))
             .unwrap();
@@ -441,17 +441,19 @@ mod tests {
         };
         let archive = tempfile::tempdir()?;
         let dir = archive.path();
-        let metadata = signed("1.0.3");
+        let metadata = signed("1.1.0");
         let release = Release::decode(&metadata, &trust)?;
-        assert!(release.eligible("1.0.1")?);
-        assert!(!release.eligible("1.0.0")?);
-        assert!(!release.eligible("1.0.3")?);
+        assert!(release.eligible("0.66.0")?);
+        assert!(!release.eligible("0.65.9")?);
+        assert!(!release.eligible("1.1.0")?);
+        assert!(release.eligible("0.76.6")?);
+        assert!(!release.eligible("1.2.0")?);
         assert!(release.fresh(150).is_ok());
         assert!(release.fresh(200).is_err());
         assert!(Release::decode(&metadata, TRUST).is_err());
         release.observe(dir)?;
         assert!(
-            Release::decode(&signed("1.0.2"), &trust)?
+            Release::decode(&signed("0.76.6"), &trust)?
                 .observe(dir)
                 .is_err()
         );
@@ -461,12 +463,12 @@ mod tests {
         for name in FILES {
             fs::write(dir.join(name), name)?;
         }
-        verify_with_key(dir, "1.0.3", &trust)?;
+        verify_with_key(dir, "1.1.0", &trust)?;
         fs::write(dir.join("setup/admin.js"), "setup/admin.jS")?;
-        assert!(verify_with_key(dir, "1.0.3", &trust).is_err());
+        assert!(verify_with_key(dir, "1.1.0", &trust).is_err());
         fs::write(dir.join("setup/admin.js"), "setup/admin.js")?;
         fs::write(dir.join("pepper-node"), "pepper-NODE")?;
-        assert!(verify_with_key(dir, "1.0.3", &trust).is_err());
+        assert!(verify_with_key(dir, "1.1.0", &trust).is_err());
         Ok(())
     }
 }

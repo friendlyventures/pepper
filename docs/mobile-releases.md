@@ -4,7 +4,9 @@ These steps are for maintainers in the release repository. Run commands from the
 
 ## Choose a release path
 
-Use a signed over-the-air update for JavaScript and assets that work with an installed runtime. Changes to native modules, native configuration or the signing certificate need a new app build.
+Start on merge and follow the [beta delivery targets](launch.md). Record availability separately for each supported runtime and tester group. An upload receipt confirms submission only.
+
+For each platform, review every change since its last distributed revision. Use a signed over-the-air update for JavaScript and assets compatible with the installed runtime. Keep the runtime unchanged for these updates. Ship a new native build for changes to native modules, permissions, extensions, native configuration or the signing certificate. When compatibility is uncertain, choose a native build.
 
 Before a native change, increment the affected runtime in [app.json](../apps/mobile/app.json). Use `expo.runtimeVersion` for iOS (`pepper-ios-X.Y.Z`) and `expo.android.runtimeVersion` for Android (`pepper-android-X.Y.Z`). Bump both for shared native changes. Ship the new builds before publishing JavaScript that depends on them. Older builds continue to use the manifest for their runtime.
 
@@ -18,9 +20,9 @@ gh workflow run ios.yml --repo friendlyventures/pepper-ops --ref main \
   -f build_number=NEXT_BUILD_NUMBER -f testflight=true
 ```
 
-The upload records the source commit, build number and digest of the testing notes in a private artifact. Older artifacts can name the repository `friendlyventures/pepper-source`. The [metadata reader](../apps/backend/scripts/nominate-ios.mjs) accepts that historical name because the repository kept its numeric ID (`1514285265`) when it became `friendlyventures/pepper`. It checks the run ID and verifies the notes at the recorded commit against the upload digest. Use `pepper` for new builds.
+Save the upload receipt, workflow run ID, source commit, build number and SHA-256 of the original archive. Keep the publisher revision fixed through nomination. The submission uses the testing notes from the uploaded commit and verifies their digest against the receipt.
 
-Enable automatic distribution to the internal group in App Store Connect for `com.friendlyventures.pepper`. Once Apple finishes processing, verify that internal testers can install the build. Run `testflight-status.yml` in `pepper-ops` with `source_repo=pepper`, the reviewed public `main` SHA and the uploaded `build` number. Leave `submit_public` off to check availability. To request Pepper Public review, set `submit_public=true` and supply the approved testing notes for that build in `whats_new`. If processing or another review delays submission, check again and retry. The release feed does not submit builds.
+Enable automatic distribution to the internal group in App Store Connect for `com.friendlyventures.pepper`. When processing finishes, confirm internal availability and nominate the build for Pepper Public review immediately. Run `testflight-status.yml` with the reviewed public main commit and the original upload details saved above. Use `submit_public=true` for nomination or `false` to check status only. If processing or an earlier review delays submission, check again with the same upload receipt.
 
 Verify external approval and distribution before advertising the build to public testers. Check that the TestFlight link on the [download page](https://peppermessenger.com/download) opens Pepper and offers an approved build. A beta invitation gives access to the app. Joining a node requires a separate invitation or registration.
 
@@ -34,6 +36,6 @@ The private operations publisher uses a dedicated R2 S3 key with **Object Read &
 
 Dispatch `ota.yml` from private `pepper-ops` with `source_repo=pepper`, the reviewed public `main` SHA and `platform=both`, `ios` or `android`. One hosted runner exports the app without credentials. Another verifies the export and runs the private publisher in the `ota` environment. The publisher reads uploaded assets back before replacing each signed manifest. The operations workflows serialize OTA and News writes to the bucket.
 
-Verify each platform independently on an installed build. If publication stops partway through, check which manifests changed before retrying. To roll back, republish the last known good source for the same runtime.
+Fetch each platform’s published manifest for the target runtime. Verify the signature and asset digests against the release. If publication stops partway through, check which manifests changed before retrying. To roll back, restore the last known good code for the same runtime through a reviewed revert and publish again.
 
 See the [backend guide](../apps/backend/README.md) for release feeds and Worker deployment.

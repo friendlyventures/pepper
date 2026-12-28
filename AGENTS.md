@@ -16,7 +16,21 @@ Edit it only when that introduction needs to change or a claim, command or link 
 
 ## Release follow-through
 
-For implementation requests, own the work through integration, shipping and verification on each affected platform. Respect explicit holds and requests limited to research, design or review. The parent thread reviews and integrates forked work, checks the remote commit, follows builds through publication, and verifies what an installed client can actually download. Check the public download page too. Report any remaining blocker and which users it affects.
+Own bug fixes and features through review, merge, delivery and verification on every affected platform. Respect explicit holds and requests limited to research, design or review. The parent thread integrates forked work and verifies the remote commit. Keep branch protections and signing checks in place. Never require physical device testing to ship. Use CI, simulators, emulators and store or updater evidence.
+
+### Beta releases
+
+Starting at 1.1.0, odd minor versions are unstable betas. Start delivery on merge. Never wait for an hourly batch. Measure from each merge until the intended audience can get the update. The targets are **at most 2 minutes** for signed over-the-air updates and **under 10 minutes** for every other unstable release.
+
+- Compare the reviewed commit with the last version distributed on each platform. Test affected paths and run broader checks for shared or uncertain changes. Keep [weekly scans](docs/security-maintenance.md) running independently.
+- Build independent platforms in parallel. Ship a required Node update before clients depend on it. Keep the source and publisher revisions fixed through signing. If signing is in progress, prepare the next build immediately and preserve each merge’s original timestamp.
+- Follow the [mobile release guide](docs/mobile-releases.md). Use signed updates for compatible JavaScript and assets. Ship a native build first if compatibility is uncertain. Verify each audience separately, including internal and public TestFlight and the active Google Play tracks.
+- Publish a signed, notarized macOS build. For Windows betas, sign the updater manifest, verify the installer and blockmap, and keep the unsigned installer warning visible.
+- Confirm what the store or updater offers and check the public download page. Report upload, review and verified availability for each audience. Show provider delays separately, include them in elapsed time and flag every missed target. Retry only after checking what already shipped.
+
+### Stable releases
+
+Reserve even minors starting at 1.2.0 for deliberate stable releases. Draft a candidate from one reviewed commit. Verify the full CI suite, native builds, dependency and security scans, upgrade and rollback paths, and signing requirements. Missing or skipped required checks leave the candidate unverified. Repeat verification if the commit changes. Tag only the exact tested commit after approval. Keep beta updates out of stable channels. Stable distribution requires platform approval where applicable and a signed Windows installer.
 
 ## Release notes and changelog
 
@@ -24,7 +38,7 @@ The agent shipping a release updates the [changelog](docs/changelog.md) without 
 
 After confirming availability, update [the release history](apps/backend/src/changelogData.js) and run `npm run check:changelog`. Deploy the site and verify the live entry and RSS feed as part of the release. Respect publication holds. Follow up on pending platforms as they become available. Report the live entry link or the specific blocker. Keep release history out of the project README.
 
-Before a signed iOS release, refresh `apps/mobile/TESTFLIGHT.md` with short, accurate testing instructions. All signed TestFlight uploads go to the automatic internal group and enter the Pepper Public review queue. Leave validation builds unsigned.
+Before a signed iOS release, refresh `apps/mobile/TESTFLIGHT.md` with short, accurate testing instructions. Distribute every signed TestFlight upload to the automatic internal group and nominate it for Pepper Public review as soon as Apple allows. Leave validation builds unsigned.
 
 ## Pepper News
 
@@ -38,9 +52,11 @@ For each feature worth demonstrating, prepare one Pepper News post with a real s
 
 Publish once when publishing is authorized and the feature is available to the audience named in the post. Check the existing feed first, then verify the public post and media. Report what went live and any drafts still waiting on availability or approval. Never turn a release into an unsolicited direct message.
 
+## Synced state
+
 Treat conversation organization, including pins and their order, as account state by default. Before adding a setting or action, decide whether the user should have to repeat it on another device. Sync account state through the authenticated home node across iOS, Android, macOS and Windows. Keep hardware and OS preferences device-specific.
 
-For changes to synced state, verify that a second paired device sees the result without a new message. Check offline edits, retries and upgrades from older local data. Document any intentional device-only behavior.
+For changes to synced state, verify that a second paired client sees the result without a new message. Check offline edits, retries and upgrades from older local data. Document any intentional device-only behavior.
 
 ## Client parity
 

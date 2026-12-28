@@ -1,217 +1,130 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { needsAdvisoryChecks, needsNativeChecks, planBuildChecks } from './plan-security-ci.mjs';
+import { planChecks } from './plan-security-ci.mjs';
 
-test('documentation-only changes can omit native builds', () => {
-  assert.equal(needsNativeChecks(['README.md', 'docs/using-pepper.md', 'apps/mobile/ANDROID.md']), false);
-  assert.equal(needsNativeChecks(['LICENSE', 'NOTICE', 'AGENTS.md']), false);
-  assert.deepEqual(planBuildChecks(['README.md', 'apps/backend/src/contact.js']),
-    { node: false, windows: false });
-});
+const baseline = { javascript: false, node: false, windows: false, windowsNative: false, advisories: false };
+const full = { javascript: true, node: true, windows: true, windowsNative: true, advisories: true };
+const clip = 'apps/mobile/screens/MessageClip.tsx';
 
-test('component paths run only impacted native checks', () => {
-  assert.deepEqual(planBuildChecks(['apps/node/src/main.rs']),
-    { node: true, windows: false });
-  assert.deepEqual(planBuildChecks(['apps/desktop/windows/transport/src/lib.rs']),
-    { node: false, windows: true });
-  assert.deepEqual(planBuildChecks(['docs/setup.md', 'apps/node/Cargo.lock']),
-    { node: true, windows: false });
-  assert.deepEqual(planBuildChecks(['apps/backend/test/release.test.js', 'apps/desktop/windows/package.json']),
-    { node: false, windows: true });
-});
-
-test('workflows, shared code, unknown files and uncertain diffs run everything', () => {
-  assert.equal(needsNativeChecks([]), true);
-  for (const paths of [[], ['.github/workflows/security-ci.yml'], ['ci/plan-security-ci.mjs'],
-    ['apps/node/tests/fixtures/hdr.mp4'], ['package-lock.json'], ['apps/mobile/modules/pepper-iroh/rust/src/lib.rs'],
-    ['apps/backend/src/new.rs'], ['docs/example.md/../run.sh'], ['docs/../README.md']]) {
-    assert.deepEqual(planBuildChecks(paths), { node: true, windows: true });
+test('known inputs select affected suites and mixed changes take their union', () => {
+  assert.deepEqual(planChecks(['README.md', 'docs/using-pepper.md', 'apps/mobile/ANDROID.md',
+    'LICENSE', 'NOTICE', 'AGENTS.md']), baseline);
+  for (const path of [clip, 'apps/backend/src/contact.js', 'apps/push/src/index.ts']) {
+    assert.deepEqual(planChecks([path]), { ...baseline, javascript: true }, path);
   }
+  assert.deepEqual(planChecks(['apps/node/src/main.rs']), { ...baseline, node: true });
+  for (const path of ['apps/desktop/shared/chatOrder.ts', 'apps/mobile/mailbox.ts',
+    'apps/desktop/windows/src/renderer.tsx']) {
+    assert.deepEqual(planChecks([path]), { ...baseline, javascript: true, windows: true }, path);
+  }
+  assert.deepEqual(planChecks(['apps/desktop/windows/transport/src/lib.rs']),
+    { ...baseline, windows: true, windowsNative: true });
+  assert.deepEqual(planChecks([clip, 'apps/node/src/main.rs', 'apps/desktop/windows/electron/main.cjs']),
+    { ...full, advisories: false });
 });
 
-test('advisory gate selects dependency and audit-policy changes', () => {
-  assert.equal(needsAdvisoryChecks([]), true);
-  assert.equal(needsAdvisoryChecks(['README.md', 'apps/mobile/src/chat.tsx']), false);
-  assert.equal(needsAdvisoryChecks(['apps/node/Cargo.lock']), true);
-  assert.equal(needsAdvisoryChecks(['apps/desktop/windows/transport/Cargo.toml']), true);
-  assert.equal(needsAdvisoryChecks(['apps/node/rust-toolchain.toml']), true);
-  assert.equal(needsAdvisoryChecks(['.cargo/config.toml']), true);
-  assert.equal(needsAdvisoryChecks(['.github/workflows/security-ci.yml']), true);
-  assert.equal(needsAdvisoryChecks(['.github/dependabot.yml']), true);
-  assert.equal(needsAdvisoryChecks(['ci/plan-security-ci.mjs']), true);
+test('CI, release, dependencies, shared fixtures, unknown and malformed inputs run everything', () => {
+  for (const path of ['.github/workflows/security-ci.yml', '.github/dependabot.yml', 'ci/plan-security-ci.mjs',
+    'apps/node/tests/fixtures/hdr.mp4', 'apps/mobile/modules/pepper-iroh/rust/src/lib.rs',
+    'apps/node/Cargo.lock', 'apps/desktop/windows/transport/Cargo.toml', 'apps/node/rust-toolchain.toml',
+    '.cargo/config.toml', 'package-lock.json', 'apps/desktop/windows/package.json', 'apps/mobile/releases.ts',
+    'apps/backend/src/releaseFeed.js', 'apps/desktop/windows/electron/updater.cjs', 'scripts/release-track.py',
+    'apps/backend/src/new.rs', 'docs/example.md/../run.sh', 'docs/../README.md', 'docs//bad.md',
+    'docs/\n.md', '\uFEFFREADME.md', '/README.md', '', null]) {
+    assert.deepEqual(planChecks([clip, path]), full, String(path));
+  }
+  for (const paths of [[], null, undefined]) assert.deepEqual(planChecks(paths), full);
 });
 
-function prEvent(dir, output) {
-  return { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge',
-    GITHUB_SHA: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim(),
-    GITHUB_OUTPUT: output };
+// Exercise the planner as Actions runs it, including the diff and output file.
+function repository(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'pepper-ci-plan-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'CI test');
+  git('config', 'user.email', 'ci@example.invalid');
+  function commit(message) {
+    git('add', '-A');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  }
+  // Keep event and output files outside the working tree between commits.
+  const eventPath = join(cwd, '.git/event.json');
+  const output = join(cwd, '.git/output');
+  function check(expected, name, event = {}, sha = git('rev-parse', 'HEAD')) {
+    writeFileSync(eventPath, JSON.stringify(event));
+    writeFileSync(output, '');
+    execFileSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
+      cwd,
+      env: { ...process.env, GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REF: name === 'pull_request' ? 'refs/pull/1/merge' : 'refs/heads/main',
+        GITHUB_SHA: sha, GITHUB_OUTPUT: output },
+    });
+    const outputs = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(s => s.split('=')));
+    assert.deepEqual(outputs, {
+      run_native: String(expected.node || expected.windows),
+      run_javascript: String(expected.javascript),
+      run_node: String(expected.node),
+      run_windows: String(expected.windows),
+      run_windows_native: String(expected.windowsNative),
+      run_advisories: String(expected.advisories),
+    }, name + ' ' + JSON.stringify(event));
+  }
+  return { git, cwd, commit, check };
 }
 
-test('a source file renamed to Markdown still runs native checks', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pepper-ci-plan-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
-  try {
-    git('init', '-q', '-b', 'main');
-    git('config', 'user.name', 'CI test');
-    git('config', 'user.email', 'ci@example.invalid');
-    mkdirSync(join(dir, 'src'));
-    writeFileSync(join(dir, 'src/main.rs'), 'fn main() {}\n');
-    git('add', '.');
-    git('commit', '-qm', 'code');
-    git('checkout', '-qb', 'docs');
-    renameSync(join(dir, 'src/main.rs'), join(dir, 'README.md'));
-    git('add', '-A');
-    git('commit', '-qm', 'rename');
-    git('checkout', '-q', 'main');
-    git('merge', '-q', '--no-ff', 'docs');
-    const output = join(dir, 'output');
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: prEvent(dir, output),
-    });
-    assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=false\n');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('mobile PR and its single squash push take the fast route only at verified SHAs', t => {
+  const { git, cwd, commit, check } = repository(t);
+  mkdirSync(join(cwd, 'apps/mobile/screens'), { recursive: true });
+  writeFileSync(join(cwd, clip), 'before\n');
+  const before = commit('base');
+  git('checkout', '-qb', 'mobile');
+  writeFileSync(join(cwd, clip), 'after\n');
+  const after = commit('clip');
+  const event = { before, after, forced: false };
+  const mobile = { ...baseline, javascript: true };
+  check(mobile, 'push', event);
+  check(full, 'push', { ...event, forced: true });
+  check(full, 'push', { before, after });
+  check(full, 'push', { ...event, after: before });
+  check(full, 'push', event, before);
+  check(full, 'workflow_dispatch');
+  check(full, 'schedule');
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', 'mobile');
+  check(mobile, 'pull_request');
+  check(full, 'pull_request', {}, after);
+  check(full, 'push', { before, after: git('rev-parse', 'HEAD'), forced: false });
 });
 
-test('documentation-only pull request keeps the advisory job fast', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pepper-ci-docs-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
-  try {
-    git('init', '-q', '-b', 'main');
-    git('config', 'user.name', 'CI test');
-    git('config', 'user.email', 'ci@example.invalid');
-    writeFileSync(join(dir, 'README.md'), 'before\n');
-    git('add', '.');
-    git('commit', '-qm', 'baseline');
-    git('checkout', '-qb', 'docs');
-    writeFileSync(join(dir, 'README.md'), 'after\n');
-    git('add', '.');
-    git('commit', '-qm', 'docs');
-    git('checkout', '-q', 'main');
-    git('merge', '-q', '--no-ff', 'docs');
-    const output = join(dir, 'output');
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: prEvent(dir, output),
-    });
-    assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'),
-      'run_native=false\nrun_node=false\nrun_windows=false\nrun_advisories=false\n');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('a docs tip cannot hide a lockfile update in a multi-commit main push', t => {
+  const { cwd, commit, check } = repository(t);
+  mkdirSync(join(cwd, 'apps/node'), { recursive: true });
+  writeFileSync(join(cwd, 'README.md'), 'base\n');
+  const base = commit('base');
+  writeFileSync(join(cwd, 'apps/node/Cargo.lock'), 'lock\n');
+  const before = commit('dependency');
+  check(full, 'push', { before: base, after: before, forced: false });
+  writeFileSync(join(cwd, 'README.md'), 'docs\n');
+  const after = commit('docs');
+  check(baseline, 'push', { before, after, forced: false });
+  check(full, 'push', { before: base, after, forced: false });
 });
 
-test('backend-only pull request omits unrelated native build steps', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pepper-ci-backend-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
-  try {
-    git('init', '-q', '-b', 'main');
-    git('config', 'user.name', 'CI test');
-    git('config', 'user.email', 'ci@example.invalid');
-    mkdirSync(join(dir, 'apps/backend/src'), { recursive: true });
-    writeFileSync(join(dir, 'apps/backend/src/contact.js'), 'export const value = 1;\n');
-    git('add', '.');
-    git('commit', '-qm', 'baseline');
-    git('checkout', '-qb', 'backend');
-    writeFileSync(join(dir, 'apps/backend/src/contact.js'), 'export const value = 2;\n');
-    git('add', '.');
-    git('commit', '-qm', 'backend change');
-    git('checkout', '-q', 'main');
-    git('merge', '-q', '--no-ff', 'backend');
-    const stale = join(dir, 'stale');
-    execFileSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: { ...prEvent(dir, stale), GITHUB_SHA: 'f'.repeat(40) },
-    });
-    assert.equal(readFileSync(stale, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=true\n');
-    const output = join(dir, 'output');
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: prEvent(dir, output),
-    });
-    assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'),
-      'run_native=false\nrun_node=false\nrun_windows=false\nrun_advisories=false\n');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('Cargo lockfile change on main runs the full advisory gate', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pepper-ci-cargo-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-  try {
-    git('init', '-q', '-b', 'main');
-    git('config', 'user.name', 'CI test');
-    git('config', 'user.email', 'ci@example.invalid');
-    mkdirSync(join(dir, 'apps/node'), { recursive: true });
-    writeFileSync(join(dir, 'apps/node/Cargo.lock'), 'before\n');
-    git('add', '.');
-    git('commit', '-qm', 'baseline');
-    const before = git('rev-parse', 'HEAD');
-    writeFileSync(join(dir, 'apps/node/Cargo.lock'), 'after\n');
-    git('add', '.');
-    git('commit', '-qm', 'lock update');
-    const after = git('rev-parse', 'HEAD');
-    const event = join(dir, 'event.json');
-    writeFileSync(event, JSON.stringify({ before, after }));
-    const output = join(dir, 'output');
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main',
-        GITHUB_SHA: after, GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output },
-    });
-    assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=true\n');
-
-    writeFileSync(join(dir, 'README.md'), 'documentation only\n');
-    git('add', '.');
-    git('commit', '-qm', 'docs');
-    const docsHead = git('rev-parse', 'HEAD');
-    const docsEvent = join(dir, 'docs-event.json');
-    writeFileSync(docsEvent, JSON.stringify({ before: after, after: docsHead }));
-    const docsOutput = join(dir, 'docs-output');
-    const docsResult = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main',
-        GITHUB_SHA: docsHead, GITHUB_EVENT_PATH: docsEvent, GITHUB_OUTPUT: docsOutput },
-    });
-    assert.equal(docsResult.status, 0);
-    assert.equal(readFileSync(docsOutput, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=false\n');
-
-    const weeklyOutput = join(dir, 'weekly-output');
-    const weeklyResult = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: { ...process.env, GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main',
-        GITHUB_SHA: docsHead, GITHUB_OUTPUT: weeklyOutput },
-    });
-    assert.equal(weeklyResult.status, 0);
-    assert.equal(readFileSync(weeklyOutput, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=true\n');
-
-    const manualOutput = join(dir, 'manual-output');
-    const manualResult = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
-      cwd: dir,
-      env: { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-        GITHUB_SHA: docsHead, GITHUB_OUTPUT: manualOutput },
-    });
-    assert.equal(manualResult.status, 0);
-    assert.equal(readFileSync(manualOutput, 'utf8'),
-      'run_native=true\nrun_node=true\nrun_windows=true\nrun_advisories=true\n');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('a pull request moving source to Markdown still checks its deletion', t => {
+  const { git, cwd, commit, check } = repository(t);
+  writeFileSync(join(cwd, 'source.rs'), 'fn main() {}\n');
+  commit('base');
+  git('checkout', '-qb', 'docs');
+  renameSync(join(cwd, 'source.rs'), join(cwd, 'README.md'));
+  commit('rename');
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', 'docs');
+  check(full, 'pull_request');
 });

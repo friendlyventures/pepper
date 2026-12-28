@@ -6,7 +6,9 @@ The required `guard` job checks every tracked Swift, Objective-C and Kotlin sour
 
 The required `rust-inputs` check validates Cargo manifests and Node Docker inputs. Security CI runs CodeQL for Actions, JavaScript, TypeScript and Python on PRs and pushes to `main`. Weekly and manual dispatches add Rust CodeQL.
 
-Security CI also runs Node authentication and federation tests, Windows Hello self-tests, JavaScript lint and type checks, and Cargo advisory checks. Only a verified PR diff can omit unrelated native tests.
+Security CI uses a verified pull request diff or a verified single-commit push to `main` to choose the relevant checks. A mobile-only UI change can skip the Node authentication and federation tests and the Windows native build. JavaScript checks, shared desktop tests and CodeQL still run. If CI cannot establish the changed paths, it runs the broader suite.
+
+Run the full suite for a stable candidate, including the workflows below. Record results for that exact commit. A weekly scan of another revision cannot qualify the candidate.
 
 ## Weekly audit and manual checks
 
