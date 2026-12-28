@@ -20,10 +20,14 @@
     <div class="card">
       <h1>Manage node</h1>
       <p id="notice" role="status">Checking your session…</p>
-      <fieldset id="login" hidden aria-label="Owner sign-in">
+      <fieldset id="login" hidden aria-label="Node admin sign-in">
         <div id="app-login">
-          <p id="instructions">We’ll send a sign-in code to the node owner in Pepper.</p>
-          <button id="send-code" type="button" class="primary">Send code to Pepper</button>
+          <form id="request-code" method="post">
+            <label for="account">Pepper account name</label>
+            <input id="account" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="instructions">
+            <p id="instructions">Admins, enter your name on this node. The owner can leave it blank.</p>
+            <button id="send-code" class="primary">Send code to Pepper</button>
+          </form>
           <form id="verify" method="post">
             <div class="line between">
               <label for="code">Sign-in code</label>
@@ -38,7 +42,7 @@
           <summary><span>Use the node console instead</span><span>Back to Pepper sign-in</span></summary>
           <p>Run this inside your node’s container. For a standalone node, replace <code>/data</code> with its data directory.</p>
           <code class="value" id="console-command">pepper-node admin-code --data /data</code>
-          <p>This signs out the current admin session. The console code works once for 10 minutes.</p>
+          <p>This signs everyone out of web admin. The console code works once for 10 minutes.</p>
           <form method="post">
             <label for="console-code">Console code</label>
             <input id="console-code" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -54,13 +58,13 @@
     <nav aria-label="Node administration">
       <div class="line brand">
         <img src="./mark.svg" alt="Pepper" width="36" height="36">
-        <div><b id="node"></b><small>Node admin</small></div>
+        <div><b id="node"></b><small id="actor"></small></div>
       </div>
       <a href="#people" id="people">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m2 2q4 1 4 6"/></svg>
         People
       </a>
-      <a href="#bots" id="bots">
+      <a href="#bots" id="bots" hidden>
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="5"/><path d="M12 3v3m-4 6v2m8-2v2M1 12v2m22-2v2"/></svg>
         Bots
       </a>
@@ -68,7 +72,7 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7M12 16V8m-3 3 3-3 3 3"/></svg>
         Updates
       </a>
-      <a href="https://docs.peppermessenger.com/bots/" target="_blank" rel="noreferrer" id="guide">
+      <a href="https://docs.peppermessenger.com/bots/" target="_blank" rel="noreferrer" id="guide" hidden>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg>
         Bot guide
       </a>
@@ -76,7 +80,7 @@
     </nav>
     <main id="content" tabindex="-1"></main>
   </div>
-  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-note"></dialog>
   <div id="toast" role="status"></div>
 </body>
 </html>

@@ -1661,7 +1661,8 @@ async fn owner_sign_in_code_is_private_and_single_use() -> Result<()> {
         .await?;
     let desktop = pair(id, &relays, field(&approval, "grant")?, &"2a".repeat(32)).await?;
     let invite = owner.call(INVITE, json!({}), 200).await?;
-    let (guest, _) = public.enroll(&relay, &invite, "Guest").await?;
+    let (guest, guest_key) = public.enroll(&relay, &invite, "Guest").await?;
+    let second = public.recover(&relay, &guest_key, &guest).await?;
     let before = sync(&owner, false, 0).await?;
     let admin = disposable_admin(ui, &data, id).await?;
     let request = |action: &str, browser: &str, body: Value| {
@@ -1720,5 +1721,179 @@ async fn owner_sign_in_code_is_private_and_single_use() -> Result<()> {
                 && cleared["wakeRevision"] != phone["wakeRevision"]
         );
     }
+
+    // The CLI owner session and the paired owner session must coexist.
+    let guest_id = guest.link.remote_id();
+    let change = |role: &str| json!({"id":guest_id,"role":role});
+    ensure!(admin.call("registration", json!({})).await?["code"] == grant["code"]);
+    ensure!(
+        request("set-role", session, json!({"id":id,"role":"member"}))
+            .await?
+            .status()
+            == 400
+    );
+    ensure!(
+        request(
+            "set-role",
+            session,
+            json!({"id":iroh::SecretKey::generate().public(),"role":"admin"})
+        )
+        .await?
+        .status()
+            == 400
+    );
+    let member = sync(&guest, false, 0).await?;
+    ensure!(member["nodeRole"] == "member");
+    let named = json!({"name":"gUeSt"});
+    ensure!(request("request-code", "", named.clone()).await?.status() == 200);
+    ensure!(sync(&guest, false, 0).await?.get("adminSignIn").is_none());
+    let remote = EndpointAddr::new(guest_id).with_relay_url(relay.clone());
+    let watch = second._endpoint.connect(remote, b"pepper/wake/1").await?;
+    let idle = |revision: Value| {
+        let request = json!({"token":second.token,"revision":revision});
+        let watch = &watch;
+        async move {
+            let (mut tx, mut rx) = watch.open_bi().await?;
+            tx.write_all(&serde_json::to_vec(&request)?).await?;
+            tx.finish()?;
+            ensure!(rx.read_to_end(2).await? == b"ok");
+            Ok::<_, anyhow::Error>(())
+        }
+    };
+    let mut waiting = Box::pin(idle(sync(&second, false, 0).await?["wakeRevision"].clone()));
+    ensure!(
+        timeout(Duration::from_millis(100), &mut waiting)
+            .await
+            .is_err()
+    );
+    admin.call("set-role", change("admin")).await?;
+    timeout(Duration::from_secs(4), waiting).await??;
+    ensure!(sync(&second, false, 0).await?["nodeRole"] == "admin");
+    let elevated = sync(&guest, false, 0).await?;
+    ensure!(elevated["nodeRole"] == "admin" && elevated["wakeRevision"] != member["wakeRevision"]);
+    ensure!(elevated.get("nodeUpdates").is_none() && elevated.get("adminNodeUpdates").is_some());
+    let issued = request("request-code", "", named).await?;
+    let challenge = issued.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .context("browser")?;
+    let msg = sync(&guest, false, 0).await?;
+    let pin = field(&msg["adminSignIn"], "code")?;
+    ensure!(sync(&second, false, 0).await?["adminSignIn"] == msg["adminSignIn"]);
+    ensure!(sync(&owner, false, 0).await?.get("adminSignIn").is_none());
+    let login = json!({"code":pin});
+    ensure!(request("login", browser, login.clone()).await?.status() == 401);
+    let response = request("login", challenge, login).await?;
+    let delegated = response.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .context("delegated session")?;
+    let roster = request("list", delegated, json!({}))
+        .await?
+        .json::<Value>()
+        .await?;
+    ensure!(roster["role"] == "admin" && roster["actorId"] == guest_id.to_string());
+    ensure!(roster.get("bots").is_none() && roster.get("assignments").is_none());
+    ensure!(
+        rows(&roster, "people")?
+            .iter()
+            .all(|person| person.get("photo").is_none())
+    );
+    for (action, body) in [
+        ("registration", json!({})),
+        ("access-log", json!({})),
+        ("set-role", change("member")),
+        ("detail", json!({})),
+        ("groups", json!({})),
+        ("assign", json!({})),
+        ("bot-access", json!({})),
+        (
+            "updates",
+            json!({"action":"configure","hour":2,"automatic":true}),
+        ),
+    ] {
+        ensure!(
+            request(action, delegated, body).await?.status() == 403,
+            "allowed {action}"
+        );
+    }
+    ensure!(
+        request("updates", delegated, json!({"action":"status"}))
+            .await?
+            .status()
+            == 200
+    );
+    let mut waiting = Box::pin(idle(sync(&second, false, 0).await?["wakeRevision"].clone()));
+    ensure!(
+        timeout(Duration::from_millis(100), &mut waiting)
+            .await
+            .is_err()
+    );
+    ensure!(
+        request("set-role", session, change("member"))
+            .await?
+            .status()
+            == 200
+    );
+    timeout(Duration::from_secs(4), waiting).await??;
+    ensure!(sync(&second, false, 0).await?["nodeRole"] == "member");
+    let demoted = sync(&guest, false, 0).await?;
+    ensure!(demoted["nodeRole"] == "member" && demoted.get("adminNodeUpdates").is_none());
+    ensure!(request("list", delegated, json!({})).await?.status() == 401);
+    let log = admin.call("access-log", json!({})).await?;
+    let events = rows(&log, "entries")?;
+    ensure!(events.len() == 2 && events[0]["action"] == "revoke" && events[1]["action"] == "grant");
+    ensure!(events.iter().all(
+        |event| event["actorId"] == id.to_string() && event["targetId"] == guest_id.to_string()
+    ));
+    // Regrant must never resurrect an old session or an unredeemed code.
+    admin.call("set-role", change("admin")).await?;
+    ensure!(request("list", delegated, json!({})).await?.status() == 401);
+    let issued = request("request-code", "", json!({"name":"Guest"})).await?;
+    let challenge = issued.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .context("browser")?;
+    let msg = sync(&guest, false, 0).await?;
+    let pin = field(&msg["adminSignIn"], "code")?;
+    admin.call("set-role", change("member")).await?;
+    admin.call("set-role", change("admin")).await?;
+    ensure!(
+        request("login", challenge, json!({"code":pin}))
+            .await?
+            .status()
+            == 401
+    );
+    ensure!(sync(&guest, false, 0).await?.get("adminSignIn").is_none());
+    let token = second.token.clone();
+    drop(watch);
+    drop(second);
+    admin.call("set-role", change("member")).await?;
+    let connected = Phone::connect(&relay, &guest_id.to_string(), &token).await?;
+    ensure!(sync(&connected, false, 0).await?["nodeRole"] == "member");
+    admin.call("set-role", change("admin")).await?;
+    let issued = request("request-code", "", json!({"name":"Guest"})).await?;
+    let challenge = issued.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .context("browser")?;
+    let msg = sync(&guest, false, 0).await?;
+    let pin = field(&msg["adminSignIn"], "code")?;
+    let response = request("login", challenge, json!({"code":pin})).await?;
+    let delegated = response.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .context("session")?;
+    ensure!(request("list", delegated, json!({})).await?.status() == 200);
+    let recovered = disposable_admin(ui, &data, id).await?;
+    for cookie in [session, &admin.cookie, delegated] {
+        ensure!(request("list", cookie, json!({})).await?.status() == 401);
+    }
+    ensure!(recovered.call("list", json!({})).await?["role"] == "owner");
     Ok(())
 }

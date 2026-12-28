@@ -131,6 +131,27 @@ enum DraftMediaTest {
     let movie = try await MotionAttachment.movie(large)
     let image = try await MotionAttachment.image(large)
     precondition(movie == nil && image == nil)
+
+    // A file-backed copy must still work after JS removes the playback file.
+    let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+    let folder = cache.appendingPathComponent("transcript-clips")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let name = UUID().uuidString.lowercased() + ".mp4"
+    let clip = folder.appendingPathComponent(name)
+    defer { try? FileManager.default.removeItem(at: clip) }
+    try Data([0, 0, 0, 12] + Array("ftypisom".utf8)).write(to: clip, options: .withoutOverwriting)
+    let writer = try FileHandle(forWritingTo: clip)
+    try writer.truncate(atOffset: UInt64(DraftVideo.pairLimit + 1))
+    try writer.close()
+    precondition(ClipboardMovie.provider(name: "../" + name) == nil)
+    let provider = ClipboardMovie.provider(name: name)!
+    try FileManager.default.removeItem(at: clip)
+    let length: Int? = await withCheckedContinuation { continuation in
+      _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier) { url, _ in
+        continuation.resume(returning: try? url?.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+      }
+    }
+    precondition(length == DraftVideo.pairLimit + 1)
   }
 
   static func checkLivePhoto(_ clip: URL, long: URL) async throws {
@@ -321,7 +342,7 @@ enum DraftMediaTest {
     precondition(local.isFileURL && local != clip && FileManager.default.fileExists(atPath: local.path))
     precondition(draft["jpeg"] as? String == "" && (draft["poster"] as! String).hasPrefix("/9j/"))
     let options: [String: Any] = [
-      "maxBytes": 64 * 1024 * 1024,
+      "maxBytes": Double(4 * 1024 * 1024 * 1024),
       "width": 854.0, "height": 480.0, "videoBitrate": 1_200_000.0, "audioBitrate": 128_000.0,
     ]
     let video = try await store.export(id, options: options)

@@ -11,7 +11,7 @@ import { livePhotoVideoURI } from '../../shared/livePhoto';
 import { useMediaSource } from '../../../mobile/useMediaSource';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
-import { saveVideo, videoBlob } from './receivedVideo';
+import { copyVideo, downloadVideo, saveVideo, videoCopyLimit } from './receivedVideo';
 import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
 import { copyClip, copyPhoto, photoMenu, sharedMediaMenu, saveFile, savePhoto } from './shell';
 import { GifPosterContext, posterKey } from './gifPosters';
@@ -215,28 +215,38 @@ function warmStill(image: HTMLImageElement | null) {
 
 function VideoPage(props: PageProps & { inline?: string }) {
   const { loadVideo } = useChat();
-  const [attempt, setAttempt] = useState(0);
   const [clip, setClip] = useState<{ uri: string; blob: Blob; fallback?: string } | null>();
+  const unavailable = clip === null;
   const read = useEffectEvent(async (active: () => boolean) => {
-    const file = props.inline ? inlineVideo(props.inline) : await videoBlob(props.message, loadVideo, active);
-    const { sdr, hdr } = await videoRenditions(file, props.message.image!);
-    return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined };
+    const download = props.inline ? undefined : await downloadVideo(props.message, loadVideo, active);
+    try {
+      const file = download?.file ?? inlineVideo(props.inline!);
+      const { sdr, hdr } = await videoRenditions(file, props.message.image!);
+      return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined, release: download?.release };
+    } catch (error) {
+      await download?.release();
+      throw error;
+    }
   });
   const selected = props.mode === 'selected';
   const poster = usePoster(props.message, selected && clip !== null);
   // The keyed page owns its completed object URLs until eviction. Cancel
   // unfinished transfers immediately on navigation, including rapid reversal.
+  const cleanup = useRef<(() => Promise<void>) | undefined>(undefined);
   const urls = useRef<string[]>([]);
   useLayoutEffect(() => () => {
     urls.current.forEach(url => URL.revokeObjectURL(url));
     urls.current = [];
-  }, [attempt]);
+    void cleanup.current?.();
+    cleanup.current = undefined;
+  }, [unavailable]);
   useLayoutEffect(() => {
-    if (!selected || urls.current.length) return;
+    if (!selected || unavailable || urls.current.length) return;
     let active = true;
     setClip(undefined);
-    void read(() => active).then(({ sdr, hdr }) => {
-      if (!active) return;
+    void read(() => active).then(({ sdr, hdr, release }) => {
+      if (!active) return release?.();
+      cleanup.current = release;
       const base = URL.createObjectURL(sdr);
       urls.current.push(base);
       if (hdr) {
@@ -246,13 +256,13 @@ function VideoPage(props: PageProps & { inline?: string }) {
       } else setClip({ uri: base, blob: sdr });
     }).catch(() => { if (active) setClip(null); });
     return () => { active = false; };
-  }, [selected, loadVideo, attempt, props.inline]);
+  }, [selected, loadVideo, unavailable, props.inline]);
   if (!selected) return null;
   // A positive capability probe doesn't guarantee successful playback. Keep
   // the already downloaded base and fall back exactly once, without a retry.
   const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
   return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
-    retry={() => setAttempt(n => n + 1)} failed={failed} {...poster} />;
+    retry={() => setClip(undefined)} failed={failed} {...poster} />;
 }
 
 type Portrait = { uri: string; caption: string; dismiss: () => void; failed: () => void };
@@ -335,8 +345,11 @@ function MediaViewer(props: GalleryPage | Portrait) {
       setError('');
       const kind = message?.image?.kind;
       if (page?.blob) {
-        if (action === 'copy') await copyClip(await page.blob.arrayBuffer(), 'video');
-        else await saveVideo(page.blob);
+        const active = () => !!surface.current;
+        if (action === 'copy') {
+          if (page.blob.size > videoCopyLimit) return setError('This video is too large to copy. Use Save As instead.');
+          await copyVideo(page.blob, active);
+        } else await saveVideo(page.blob, active);
       } else if (action === 'copy') {
         if (kind) await copyClip(uri, kind);
         else await copyPhoto(uri, motionSize);
@@ -352,7 +365,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
     menuOpen.current = true;
     show();
     try {
-      const action = uri ? await photoMenu(Math.round(x), Math.round(y), !!reply, !!page?.showInChat)
+      const action = uri ? await photoMenu(Math.round(x), Math.round(y), !!reply, !!page?.showInChat, (page?.blob?.size ?? 0) <= videoCopyLimit)
         : await sharedMediaMenu(Math.round(x), Math.round(y)) ? 'showInChat' : null;
       if (!surface.current) return;
       if (action === 'reply') actions.current?.reply?.();

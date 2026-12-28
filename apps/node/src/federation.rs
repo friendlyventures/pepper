@@ -57,6 +57,7 @@ const GROUP_BOTS: &[u8] = b"pepper/group-bots/1";
 const GROUP_POSTS: &[u8] = b"pepper/group-bot-posts/1";
 const GROUP_CAPTIONS: &[u8] = b"pepper/group-captions/1";
 // Each capability here includes all preceding group post formats.
+const LARGE_VIDEO: &[u8] = b"pepper/large-video/1";
 const PAIRED_MEDIA: &[u8] = b"pepper/paired-media/1";
 const EXTENDED_MEDIA: &[u8] = b"pepper/extended-media/1";
 const PNG_PHOTOS: &[u8] = b"pepper/png-photos/1";
@@ -94,6 +95,7 @@ const PEER_PROTOCOLS: &[&[u8]] = &[
     PNG_PHOTOS,
     EXTENDED_MEDIA,
     PAIRED_MEDIA,
+    LARGE_VIDEO,
     // Prefer rich frames when both endpoints support them.
     RICH_REPAIR,
     CAPTION_ACTIVITY,
@@ -236,12 +238,13 @@ pub async fn bind_primary(
 }
 
 // A successful capability handshake lets another home enqueue a durable
-// message. Withhold both protocol aliases until we can safely receive it.
+// message. Withhold each media protocol until we can safely receive it.
 fn inbound_alpns(writes: MediaWrites, iroh_devices: bool, primary: bool) -> Vec<Vec<u8>> {
     let protocols: Vec<_> = PEER_PROTOCOLS
         .iter()
         .copied()
         .filter(|&protocol| match protocol {
+            LARGE_VIDEO => writes >= MediaWrites::LargeVideo,
             PAIRED_MEDIA => writes >= MediaWrites::Paired,
             EXTENDED_MEDIA => writes >= MediaWrites::Extended,
             _ => true,
@@ -299,7 +302,7 @@ async fn bind_endpoint(
             addr.port()
         );
     }
-    if initial != MediaWrites::Paired {
+    if initial != MediaWrites::LargeVideo {
         let endpoint = endpoint.clone();
         tokio::spawn(async move {
             loop {
@@ -308,7 +311,7 @@ async fn bind_endpoint(
                     Ok(()) = media.changed() => {
                         let writes = *media.borrow_and_update();
                         endpoint.set_alpns(inbound_alpns(writes, iroh_devices, primary));
-                        if writes == MediaWrites::Paired { break; }
+                        if writes == MediaWrites::LargeVideo { break; }
                     }
                 }
             }
@@ -354,6 +357,7 @@ pub(crate) enum Capability {
     PngPhotos,
     ExtendedMedia,
     PairedMedia,
+    LargeVideo,
     GroupBots,
     GroupBotPosts,
 }
@@ -363,7 +367,9 @@ impl Capability {
         use crate::store::Denied;
         match self {
             Self::Attachments | Self::LargeFiles => Denied::AttachmentsUnavailable,
-            Self::ExtendedMedia | Self::PairedMedia => Denied::ExtendedMediaUnavailable,
+            Self::ExtendedMedia | Self::PairedMedia | Self::LargeVideo => {
+                Denied::ExtendedMediaUnavailable
+            }
             Self::Forwards => Denied::ForwardsUnavailable,
             Self::GroupBots | Self::GroupBotPosts => Denied::GroupBotsUnavailable,
             Self::CaptionReactions => Denied::CaptionReactionsUnavailable,
@@ -406,6 +412,7 @@ impl CapabilityProbe {
             Capability::PngPhotos => PNG_PHOTOS,
             Capability::ExtendedMedia => EXTENDED_MEDIA,
             Capability::PairedMedia => PAIRED_MEDIA,
+            Capability::LargeVideo => LARGE_VIDEO,
         };
         let mut pending = JoinSet::new();
         for peer in peers {
@@ -580,7 +587,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     }
                 }
                 ATTACHMENTS | FORWARDS | LARGE_FILES | GROUP_CAPTIONS | GROUP_BOTS
-                | GROUP_POSTS | PNG_PHOTOS | EXTENDED_MEDIA | PAIRED_MEDIA => {
+                | GROUP_POSTS | PNG_PHOTOS | EXTENDED_MEDIA | PAIRED_MEDIA | LARGE_VIDEO => {
                     // Keep the server side alive until the client sees the handshake.
                     let _ = timeout(Duration::from_secs(5), connection.closed()).await;
                 }

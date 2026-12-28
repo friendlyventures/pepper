@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minimum": "0.66.0",
-  "notes": "Pepper Node 1.1.0 starts the beta series. With Pepper 1.1.0 or later, your node syncs previews for new links in Saved Messages and supports more social links in chats. The sending device requests the preview from the site. Opening older messages doesn’t trigger a preview request. Older nodes still receive the message and original link even when they don’t support the preview."
+  "notes": "Sign in to Manage node again after updating. In People, the owner can give members permission to check for and install updates. Only the owner can change the schedule or see the registration link after setup.\n\nWith Pepper 1.1.1 or later, you can send larger videos in chats. For videos over 64 MiB, every participating node needs to be online and running 1.1.1 or later."
 }

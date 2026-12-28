@@ -3,6 +3,7 @@
 use crate::{
     bots::{
         Access, Hub, profiles,
+        roles::Role,
         sign_in::{COOLDOWN, LIFETIME, RetryAfter},
     },
     store::{Denied, Shared, Store},
@@ -230,24 +231,29 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     matches.next().is_none().then_some(value)
 }
 
-async fn people(hub: &Hub) -> Result<(Vec<EndpointId>, Vec<Value>)> {
+async fn people(hub: &Hub, photos: bool) -> Result<(Vec<EndpointId>, Vec<Value>)> {
     let mut accounts = Vec::new();
     let mut list = Vec::new();
     let owner = hub.owner();
     for store in hub.stores() {
         if let Some((person, photo)) = store
-            .with_store(|s| {
+            .with_store(move |s| {
                 if s.is_deleted()? {
                     return Ok(None);
                 }
-                Ok(Some((s.account.clone(), s.admin_photo()?)))
+                Ok(Some((
+                    s.account.clone(),
+                    if photos { Some(s.admin_photo()?) } else { None },
+                )))
             })
             .await?
         {
             accounts.push(person.id);
-            list.push(
-                json!({"id":person.id,"name":person.name,"owner":person.id==owner,"photo":photo}),
-            );
+            let mut entry = json!({"id":person.id,"name":person.name,"owner":person.id==owner,"role":hub.role(person.id)?});
+            if let Some(photo) = photo {
+                entry["photo"] = json!(photo);
+            }
+            list.push(entry);
         }
     }
     list.sort_by_key(|p| {
@@ -273,6 +279,105 @@ fn login_error(error: anyhow::Error) -> Failure {
         ),
         None => denied(),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignIn {
+    name: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeRole {
+    id: EndpointId,
+    role: String,
+}
+
+async fn notify(store: Shared) {
+    let _ = store
+        .with_store(|s| {
+            s.notify_devices();
+            Ok(())
+        })
+        .await;
+}
+
+async fn request_code(
+    db: &Shared,
+    body: Value,
+    origin: String,
+    browser: String,
+) -> Result<String, Failure> {
+    let input: SignIn = serde_json::from_value(body).map_err(|_| invalid())?;
+    let named = input.name.is_some();
+    let (hub, people) = db
+        .with_store(move |s| {
+            let hub = owner_registry(s)?;
+            if named {
+                hub.admit_name_request()?;
+            }
+            Ok((hub, s.people.clone()))
+        })
+        .await
+        .map_err(login_error)?;
+    let actor = if let Some(name) = &input.name {
+        let name = name.trim();
+        if !crate::store::valid_name(name) {
+            return Err(invalid());
+        }
+        // Joins and renames use this same case-insensitive, unique local index.
+        people
+            .ok_or_else(unavailable)?
+            .by_name(name.to_owned())
+            .await
+            .map_err(|_| unavailable())?
+    } else {
+        Some(hub.owner())
+    };
+    // Named requests have the same response even for a non-existent account,
+    // a member, or a throttled request. Never send codes to the entire node.
+    let fake = || crate::bots::challenge_key().map_err(|_| unavailable());
+    let Some(actor) = actor else { return fake() };
+    let Some(target) = hub.store(actor) else {
+        return fake();
+    };
+    let registry = hub.clone();
+    let result = target
+        .with_store(move |s| {
+            if let Some(name) = input.name {
+                anyhow::ensure!(
+                    name.trim().to_lowercase() == s.account.name.trim().to_lowercase(),
+                    Denied::NodeOwner
+                );
+            }
+            anyhow::ensure!(s.node_role()? != Role::Member, Denied::NodeOwner);
+            let challenge = registry.request_code(actor, &origin, &browser)?;
+            s.notify_devices();
+            Ok(challenge)
+        })
+        .await;
+    let (key, id) = match result {
+        Ok(pair) => pair,
+        Err(_) if named => return fake(),
+        Err(e) => return Err(login_error(e)),
+    };
+    let weak = target.downgrade();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(LIFETIME)).await;
+        if let Some(db) = weak.upgrade() {
+            let _ = db
+                .with_store(move |s| {
+                    if let Some(hub) = &s.bots
+                        && hub.expire_code(actor, id)?
+                    {
+                        s.notify_devices();
+                    }
+                    Ok(())
+                })
+                .await;
+        }
+    });
+    Ok(key)
 }
 
 async fn handle(
@@ -321,31 +426,7 @@ async fn handle(
         .unwrap_or_default()
         .to_owned();
     if action == "request-code" {
-        if body != json!({}) {
-            return Err(invalid());
-        }
-        let (key, id) = db
-            .with_store(move |s| {
-                let challenge = owner_registry(s)?.request_code(&origin, &browser)?;
-                s.notify_devices();
-                Ok(challenge)
-            })
-            .await
-            .map_err(login_error)?;
-        let weak = db.downgrade();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(LIFETIME)).await;
-            if let Some(db) = weak.upgrade() {
-                let _ = db
-                    .with_store(move |s| {
-                        if owner_registry(s)?.expire_code(id)? {
-                            s.notify_devices();
-                        }
-                        Ok(())
-                    })
-                    .await;
-            }
-        });
+        let key = request_code(&db, body, origin, browser).await?;
         let value = format!(
             "{challenge_name}={key}; {flags}; HttpOnly; SameSite=Strict; Max-Age={LIFETIME}"
         );
@@ -363,32 +444,113 @@ async fn handle(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let (hub, key, remaining) = db
+    let (hub, key, auth, actor) = db
         .with_store(move |s| {
             let hub = owner_registry(s)?;
             if login {
-                let result = hub.login(&code, &origin, &browser);
-                if result.is_ok() || result.as_ref().is_err_and(|e| e.is::<RetryAfter>()) {
-                    s.notify_devices();
-                }
-                Ok((hub, result?, 28800))
+                let (key, actor) = hub.login(&code, &origin, &browser).inspect_err(|err| {
+                    // Consuming the last attempt also removes the transient message.
+                    if let Some(actor) = err.downcast_ref::<EndpointId>()
+                        && let Some(store) = hub.store(*actor)
+                    {
+                        tokio::spawn(notify(store));
+                    }
+                })?;
+                Ok((hub, key, None, actor))
             } else {
-                let remaining = hub.authorize_admin(&session, &origin, logout)?;
-                Ok((hub, String::new(), remaining))
+                let auth = hub.authorize_admin(&session, &origin, logout)?;
+                let actor = auth.actor;
+                Ok((hub, String::new(), Some(auth), actor))
             }
         })
         .await
         .map_err(login_error)?;
     if login || logout {
-        let seconds = if logout { 0 } else { remaining };
+        if login && let Some(account) = hub.store(actor) {
+            notify(account).await;
+        }
+        let seconds = if logout { 0 } else { 28800 };
         let value = format!("{name}={key}; {flags}; HttpOnly; SameSite=Strict; Max-Age={seconds}");
         return Ok(([(header::SET_COOKIE, value)], Json(json!({}))).into_response());
     }
+    let auth = auth.ok_or_else(denied)?;
+    let remaining = auth.remaining;
+    let owner = actor == hub.owner();
+    if !owner {
+        let account = hub.store(actor).ok_or_else(denied)?;
+        let active = account
+            .with_store(|s| Ok(s.node_role()? == Role::Admin))
+            .await
+            .map_err(|_| denied())?;
+        if !active {
+            return Err(denied());
+        }
+        if !matches!(action.as_str(), "list" | "updates") {
+            return Err((StatusCode::FORBIDDEN, Json(json!({"error":"forbidden"}))));
+        }
+    }
     match action.as_str() {
-        "updates" => {
-            let status = crate::device::updates::request(&db, body)
+        "set-role" => {
+            let change: ChangeRole = serde_json::from_value(body).map_err(|_| invalid())?;
+            let grant = match change.role.as_str() {
+                "admin" => true,
+                "member" => false,
+                _ => return Err(invalid()),
+            };
+            let target = hub.store(change.id).ok_or_else(invalid)?;
+            target
+                .with_store(move |s| hub.set_admin(&auth, s, grant))
                 .await
-                .map_err(|(code, message)| (code, Json(json!({"error":message}))))?;
+                .map_err(|_| invalid())?;
+            return Ok(Json(json!({"ok":true})).into_response());
+        }
+        "access-log" => {
+            if body != json!({}) {
+                return Err(invalid());
+            }
+            let log = db
+                .with_store(move |_| hub.access_log(&auth))
+                .await
+                .map_err(|_| denied())?;
+            return Ok(Json(log).into_response());
+        }
+        "registration" => {
+            if body != json!({}) {
+                return Err(invalid());
+            }
+            let info = db
+                .with_store(|s| Ok(s.setup_info()))
+                .await
+                .map_err(|_| unavailable())?;
+            return crate::setup::qr(info, true).map_err(|_| unavailable());
+        }
+        "list" => {
+            if body != json!({}) {
+                return Err(invalid());
+            }
+            let (_, people) = people(&hub, owner).await.map_err(|_| unavailable())?;
+            let mut result = if owner {
+                db.with_store(move |_| hub.admin("list", body, &[]))
+                    .await
+                    .map_err(|_| unavailable())?
+            } else {
+                json!({})
+            };
+            result["people"] = people.into();
+            result["role"] = if owner { "owner" } else { "admin" }.into();
+            result["actorId"] = json!(actor);
+            result["version"] = env!("CARGO_PKG_VERSION").into();
+            result["expiresIn"] = remaining.into();
+            return Ok(Json(result).into_response());
+        }
+        "updates" => {
+            let status = crate::device::updates::request(
+                &db,
+                body,
+                crate::device::updates::Caller::Web(auth),
+            )
+            .await
+            .map_err(|(code, message)| (code, Json(json!({"error":message}))))?;
             return Ok(Json(status).into_response());
         }
         "bot-access" | "set-bot-access" => {
@@ -531,10 +693,9 @@ async fn handle(
             .map_err(|_| invalid())?;
         return Ok(Json(result).into_response());
     }
-    let list = action == "list";
-    let read = list || action == "detail" || action == "status";
-    let (accounts, people) = if list || action == "assign" {
-        people(&hub).await.map_err(|_| unavailable())?
+    let read = action == "detail" || action == "status";
+    let accounts = if action == "assign" {
+        people(&hub, false).await.map_err(|_| unavailable())?.0
     } else {
         Default::default()
     };
@@ -543,9 +704,6 @@ async fn handle(
         .await
         .map_err(|_| unavailable())?
         .map_err(|_| invalid())?;
-    if list {
-        result["people"] = people.into();
-    }
     if read {
         result["expiresIn"] = remaining.into();
     } else {

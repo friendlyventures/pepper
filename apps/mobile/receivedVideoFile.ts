@@ -42,6 +42,7 @@ export async function downloadVideoCopy(message: Message, load: ChatsProps['load
 
 async function writeClip(size: number | undefined,
   download: (write: (offset: number, data: string) => Promise<void>) => Promise<void>) {
+  if (size && Paths.availableDiskSpace < size) throw new Error('Free up some space on your device and try again.');
   const file = temporaryClip();
   try {
     file.create();

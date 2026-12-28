@@ -68,7 +68,7 @@ internal object MovieAttachment {
     try {
       val effect = ScaleAndRotateTransformation.Builder().setScale(scale, scale).build()
       val success = transform(context, Uri.fromFile(file), output, effect,
-        minOf(3_000_000, 28_000_000 / seconds - 160_000), 128_000, LIMIT, 90_000, silent)
+        minOf(3_000_000, 28_000_000 / seconds - 160_000), 128_000, LIMIT.toLong(), 90_000, silent)
       if (!success) return null
       return remux(context, silent = silent) { it.setDataSource(output.path) }
     } finally { output.delete() }
@@ -76,7 +76,7 @@ internal object MovieAttachment {
 
   internal suspend fun transform(
     context: Context, uri: Uri, output: File, effect: Effect,
-    bitrate: Int, audioBitrate: Int, limit: Int, timeout: Long, silent: Boolean, keepHdr: Boolean = false,
+    bitrate: Int, audioBitrate: Int, limit: Long, timeout: Long, silent: Boolean, keepHdr: Boolean = false,
     codecToneMap: Boolean = false
   ): Boolean = withContext(Dispatchers.Main) {
     val done = CompletableDeferred<Boolean>()
@@ -120,7 +120,7 @@ internal object MovieAttachment {
           if (output.length() > limit) return@withTimeoutOrNull false
           delay(200)
         }
-        done.await()
+        done.await() && output.length() in 1L..limit
       } == true
     } finally { if (!done.isCompleted) transformer.cancel() }
     // Some GPUs lack GL_EXT_YUV_target. Ask the decoder for actual SDR
@@ -239,7 +239,7 @@ internal object MovieAttachment {
       short.toDouble() / minOf(clip.width, clip.height))
     fun fit(edge: Int) = maxOf(2, (edge * scale).toInt() / 2 * 2)
     transcode(context, file, clip.audio, fit(clip.width), fit(clip.height), plan,
-      MotionContainer.MAX_CLIP, 90_000L, output)
+      MotionContainer.MAX_CLIP.toLong(), 90_000L, output)
     // Validate the actual encoded tracks, including duration after AAC padding.
     val encoded = motionClip(output, 0)
     check((clip.audio == MovieTracks.Audio.AUDIBLE) == (encoded.audio == MovieTracks.Audio.AUDIBLE))
@@ -247,13 +247,16 @@ internal object MovieAttachment {
   }
 
   private suspend fun transcode(context: Context, file: File, audio: MovieTracks.Audio, width: Int, height: Int,
-                                plan: ExportPlan, limit: Int, timeout: Long, output: File): Map<String, Any> {
+                                plan: ExportPlan, maxBytes: Long, timeout: Long, output: File): Map<String, Any> {
     // Even AVC originals are re-encoded. This applies the requested bitrate,
     // tone maps HDR frames and avoids forwarding camera-specific bitstream data.
     val effect = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
     val temp = File.createTempFile("compressed-", ".mp4", output.parentFile)
     try {
-      check(temp.usableSpace > 2L * limit + 32L * 1024 * 1024)
+      // The temporary encode and the sanitized remux coexist. Budget for
+      // both without requiring 8 GiB free just to send a short clip.
+      val limit = minOf(maxBytes, (temp.usableSpace - 32L * 1024 * 1024) / 2)
+      check(limit > 0)
       val silent = audio != MovieTracks.Audio.AUDIBLE
       check(transform(context, Uri.fromFile(file), temp, effect, plan.videoBitrate,
         plan.audioBitrate, limit, timeout, silent))
@@ -261,7 +264,7 @@ internal object MovieAttachment {
     } finally { temp.delete() }
   }
 
-  private suspend fun remux(context: Context, destination: File? = null, limit: Int = LIMIT, silent: Boolean = false,
+  private suspend fun remux(context: Context, destination: File? = null, limit: Long = LIMIT.toLong(), silent: Boolean = false,
                              open: (MediaExtractor) -> Unit): Map<String, Any>? {
     return try {
       val file = destination ?: File.createTempFile("selected-", ".mp4", context.cacheDir)
@@ -291,7 +294,7 @@ internal object MovieAttachment {
           muxer.start()
           val buffer = ByteBuffer.allocateDirect(LIMIT)
           val info = MediaCodec.BufferInfo()
-          var size = 0
+          var size = 0L
           while (input.sampleTrackIndex >= 0) {
             currentCoroutineContext().ensureActive()
             val length = input.readSampleData(buffer, 0)
@@ -305,7 +308,7 @@ internal object MovieAttachment {
           }
           muxer.stop()
         } finally { muxer.release() }
-        if (file.length() !in 1..limit.toLong()) return null
+        if (file.length() !in 1L..limit) return null
         MovieTracks.clearContainerMetadata(file)
         val fields = mapOf("kind" to "video",
           "width" to if (swap) height else width, "height" to if (swap) width else height)

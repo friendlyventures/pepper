@@ -15,7 +15,7 @@ import {
   changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
-import { mediaFeatures, mediaUnavailable } from './mediaSupport';
+import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
 import { StagedFileUnavailable, type DownloadSink } from './largeFiles';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
@@ -830,7 +830,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           if (retrying && draft?.id !== retrying) clearRetry();
           if (!draft) break;
           // A retry can outlive a home capability or a recipient's bot grant.
-          if (draft.image && (draft.image.motionSize || draft.image.hdrSize) &&
+          if (draft.image && (draft.image.motionSize || draft.image.hdrSize || isLargeVideo(draft.image)) &&
               !mail.mediaAllowed(draft.recipient, mediaFeatures([draft.image]))) {
             mail.markFailed(draft.id, true);
             setData(mail.snapshot());

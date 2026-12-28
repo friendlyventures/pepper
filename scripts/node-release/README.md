@@ -27,7 +27,9 @@ node scripts/node-release/sign.mjs 0.63.1 0.63.0 $key /tmp/bundles /tmp/amd64-no
 
 Before signing a release that changes stored message formats, exercise the rollback window with two disposable nodes. While the candidate is checking its health, send ordinary text and try the new format in both directions. Roll back and verify that sync still works and that the text appears once. Repeat with a successful upgrade and retry the media without restarting either client.
 
-During this window the public status can already show the candidate version. The launcher journal records the last committed version. Pepper uses that version to decide which media formats it can advertise and store. Extended media requires 0.69.0 and paired media requires 0.71.0.
+During this window the public status can already show the candidate version. The launcher journal records the last committed version. Pepper uses that version to decide which media formats it can advertise and store. Extended media requires 0.69.0, paired media requires 0.71.0 and standard videos above 64 MiB require 1.1.1. Until the launcher commits 1.1.1, the node withholds both the device flag and the federation capability for larger videos.
+
+Upgrade all participating nodes before sending a larger clip. The sender checks every current recipient, including group members, before accepting it. Once a group has a large video in its history, new members need a compatible node to replay it. Keep a compatible node version for recovery.
 
 Upload all three files (`node-update.json`, `node-amd64.bin`, `node-arm64.bin`) to one GitHub release tagged `v0.63.1` in `friendlyventures/pepper-node`, then promote it to latest. Never reuse a version for different contents. Use an empty output directory each time. Check the target and rollback binaries on an archive fixture before signing. If the new archive format cannot be opened safely by older binaries, set the minimum equal to the release version so that existing installations cannot self-update to it.
 

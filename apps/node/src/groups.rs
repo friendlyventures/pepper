@@ -346,6 +346,14 @@ impl Store {
         }
         Ok(g)
     }
+    pub(crate) fn group_has_large_video(&self, group: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_large_video_history WHERE group_id=?)",
+            [group],
+            |r| r.get(0),
+        )?)
+    }
+
     pub(crate) fn group_has_paired_media(&self, group: &str) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM group_paired_media_history WHERE group_id=?)",
@@ -1183,6 +1191,12 @@ impl Store {
             let bytes = photo
                 .dimensions
                 .decode_with_thumbnail(&photo.jpeg, preview.then_some(&mut sample))?;
+            if photo.dimensions.is_large_video() {
+                db.execute(
+                    "INSERT OR IGNORE INTO group_large_video_history VALUES(?)",
+                    [g],
+                )?;
+            }
             if photo.dimensions.is_paired() {
                 db.execute(
                     "INSERT OR IGNORE INTO group_paired_media_history VALUES(?)",

@@ -23,7 +23,7 @@ import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type Sear
 import { SignInEntry, SignInMessage } from './SignInMessage';
 import { useSignInMessage } from '../../../mobile/useSignInMessage';
 import { inboxChats, inboxRow } from '../../shared/inbox';
-import { chatListKey, chatListTarget } from '../../shared/chatListKeys';
+import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, filterLayout, inboxLayout, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
 import { Conversation, type Draft, type ReadingPosition } from './Conversation';
@@ -190,11 +190,9 @@ function subscribeResize(listener: () => void) {
   return () => window.removeEventListener('resize', listener);
 }
 
-function focusChat(list: HTMLDivElement, id: string) {
+function chatButton(list: HTMLDivElement, id: string) {
   const selector = id === newsRowKey ? '[data-channel]' : id === requestRowKey ? '[data-requests]' : `[data-peer="${CSS.escape(id)}"]`;
-  const row = list.querySelector<HTMLButtonElement>(selector);
-  row?.focus({ preventScroll: true });
-  row?.scrollIntoView({ block: 'nearest' });
+  return list.querySelector<HTMLButtonElement>(selector);
 }
 
 // Chromium reflows the transcript directly. Only the pin grid needs actual
@@ -247,6 +245,11 @@ export function Inbox({ focused, invitation, dismiss }: {
   const menu = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listTop = useRef(0);
+  const anchor = useRef<string | undefined>(undefined);
+  const [cursor] = useState(() => createChatListCursor(id => {
+    const button = list.current && chatButton(list.current, id);
+    if (button && document.activeElement === button) button.blur();
+  }));
   const returnRow = useRef<string | undefined>(undefined);
   const drafts = useRef(new Map<string, Draft>()).current;
   const positions = useRef(new Map<string, ReadingPosition>()).current;
@@ -491,8 +494,27 @@ export function Inbox({ focused, invitation, dismiss }: {
     returnRow.current = undefined;
     if (document.activeElement !== document.body) return;
     if (layout === 'list') list.current.scrollTop = listTop.current;
-    focusChat(list.current, id);
+    // Restore the viewport without giving a button an invisible Enter action.
+    anchor.current = id;
+    chatButton(list.current, id)?.scrollIntoView({ block: 'nearest' });
   }, [current, page, showSearch, layout]);
+
+  useLayoutEffect(() => {
+    if (!focused || page || searching || switcher || signIn.message || (cursor.current && !chatIds.includes(cursor.current))) {
+      cursor.clear();
+    }
+  }, [focused, page, searching, switcher, signIn.message, chatIds, cursor]);
+  useLayoutEffect(() => cursor.clear, [cursor, selected]);
+  useEffect(() => {
+    window.addEventListener('pointerdown', cursor.clear, true);
+    window.addEventListener('wheel', cursor.clear, { passive: true });
+    window.addEventListener('blur', cursor.clear);
+    return () => {
+      window.removeEventListener('pointerdown', cursor.clear, true);
+      window.removeEventListener('wheel', cursor.clear);
+      window.removeEventListener('blur', cursor.clear);
+    };
+  }, [cursor]);
 
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
@@ -510,6 +532,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         } else if (resultOpen && layout !== 'split') back();
         else if (searching) clear();
         else if (current) back();
+        else if (cursor.current) cursor.clear();
         else return;
       } else if (e.ctrlKey && key === 'f') {
         find(!e.shiftKey && layout !== 'list' && !page && !current?.deleted ? current?.id : undefined);
@@ -533,14 +556,21 @@ export function Inbox({ focused, invitation, dismiss }: {
         // Only the empty Chats surface and its actual row buttons own these
         // keys. Keep text entry, selection, dialogs and pin reordering native.
         const row = e.target instanceof HTMLButtonElement && node.contains(e.target) ? e.target : undefined;
-        const cursor = row?.dataset.peer ?? row?.dataset.channel ?? row?.dataset.requests;
-        if (!cursor && (e.target !== document.body || current)) return;
+        const focusedId = row?.dataset.peer ?? row?.dataset.channel ?? row?.dataset.requests;
+        if (!focusedId && (e.target !== document.body || current)) return;
         if (node.querySelector('[data-pin-drag]') || document.querySelector('[data-switch-blocked="true"]')) return;
-        const id = chatListTarget(chatIds, cursor, action);
+        // Native Tab focus owns activation independently of the timed cursor.
+        if (action === 'open' && !cursor.current) return;
+        const id = cursor.target(chatIds, action, focusedId ?? anchor.current);
         if (!id) return;
         if (action === 'open') {
-          if (!e.repeat) row?.click();
-        } else focusChat(node, id);
+          if (!e.repeat && focusedId === id) row?.click();
+        } else {
+          anchor.current = id;
+          const button = chatButton(node, id);
+          button?.focus({ preventScroll: true });
+          button?.scrollIntoView({ block: 'nearest' });
+        }
       }
       e.preventDefault();
     }
@@ -641,7 +671,9 @@ export function Inbox({ focused, invitation, dismiss }: {
       </>}
       {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
       {signIn.entryVisible && <SignInEntry show={signIn.show} dismiss={signIn.dismiss} rail={rail} />}
-      <div className="win-list" ref={list} data-testid="chat-list" onScroll={({ currentTarget: node }) => {
+      <div className="win-list" ref={list} data-testid="chat-list" onBlur={event => {
+        if (cursor.current && chatButton(event.currentTarget, cursor.current)?.isSameNode(event.target)) cursor.clear();
+      }} onScroll={({ currentTarget: node }) => {
         if (showSearch && more && node.scrollHeight - node.scrollTop - node.clientHeight < 140) loadMore();
       }}>
         <OverlayScrollbar />

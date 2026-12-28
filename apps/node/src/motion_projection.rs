@@ -1,6 +1,6 @@
 //! Device reads without explicit paired-media support see just the base asset.
 //! Offsets are relative to that asset, even when the stored pair spans chunks.
-use super::{Denied, MAX_EXTENDED_STILL, MAX_EXTENDED_VIDEO, MAX_MEDIA};
+use super::{Denied, MAX_EXTENDED_STILL, MAX_MEDIA, MAX_PAIRED_VIDEO};
 use anyhow::{Result, ensure};
 
 pub(super) fn read(
@@ -23,7 +23,7 @@ pub(super) fn read(
     let Some(clip) = motion_size else {
         // The ordinary AVC movie ends immediately before the HDR uuid box.
         ensure!(
-            total <= MAX_EXTENDED_VIDEO && total.saturating_sub(base) > 24,
+            total <= MAX_PAIRED_VIDEO && total.saturating_sub(base) > 24,
             Denied::Invalid
         );
         return exact(offset, length);

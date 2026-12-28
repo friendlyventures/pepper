@@ -15,6 +15,8 @@ pub(super) use photo_fallback::FALLBACK_SCHEMA;
 
 #[path = "hdr.rs"]
 mod hdr;
+#[path = "large_video.rs"]
+mod large_video;
 #[path = "motion.rs"]
 mod motion;
 #[path = "motion_projection.rs"]
@@ -27,7 +29,8 @@ pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_SIDE: u16 = 1600;
 const MAX_EXTENDED_SIDE: u16 = 2560;
 const MAX_EXTENDED_STILL: usize = 8 * 1024 * 1024;
-pub(super) const MAX_EXTENDED_VIDEO: usize = 64 * 1024 * 1024;
+pub(super) const MAX_PAIRED_VIDEO: usize = 64 * 1024 * 1024;
+const MAX_EXTENDED_VIDEO: usize = large_files::MAX_FILE_BYTES as usize;
 pub(crate) const MAX_MEDIA: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_BASE64: usize = MAX_MEDIA.div_ceil(3) * 4;
 // Space for one maximum-sized clip plus message metadata in a JSON envelope.
@@ -277,6 +280,10 @@ impl Upload {
         }
     }
 
+    pub(super) fn is_large_video(&self) -> bool {
+        self.dimensions().is_large_video()
+    }
+
     pub(super) fn is_paired(&self) -> bool {
         self.dimensions().is_paired()
     }
@@ -385,7 +392,9 @@ impl Dimensions {
     pub(super) fn require_writable(&self) -> Result<()> {
         use crate::device::updates::MediaWrites;
         if self.is_extended() {
-            let required = if self.is_paired() {
+            let required = if self.is_large_video() {
+                MediaWrites::LargeVideo
+            } else if self.is_paired() {
                 MediaWrites::Paired
             } else {
                 MediaWrites::Extended
@@ -393,6 +402,10 @@ impl Dimensions {
             ensure!(MediaWrites::current() >= required, Denied::MediaUpdating);
         }
         Ok(())
+    }
+
+    pub(super) fn is_large_video(&self) -> bool {
+        matches!(self, Self::Visual(Visual {kind: Some(Kind::Video), size: Some(n), ..}) if *n > MAX_PAIRED_VIDEO)
     }
 
     pub(super) fn is_paired(&self) -> bool {
@@ -418,6 +431,9 @@ impl Dimensions {
         large_files::require_complete(db, manifest)?;
         if let Self::Visual(visual) = self {
             let size = visual.size.ok_or(Denied::Invalid)?;
+            if self.is_large_video() {
+                return large_video::validate(db, manifest, *visual);
+            }
             large_files::validate_visual(db, manifest, size, |data| {
                 visual.validate_with_thumbnail(data, thumbnail)
             })?;
@@ -571,6 +587,17 @@ fn voice_duration(bytes: &[u8]) -> Option<usize> {
     Some((data + 16) / 32)
 }
 
+fn sanitized_movie_header(header: &[u8]) -> bool {
+    ![
+        b"\xa9xyz".as_slice(),
+        b"com.apple.quicktime.location",
+        b"com.apple.quicktime.make",
+        b"com.apple.quicktime.model",
+    ]
+    .iter()
+    .any(|key| header.windows(key.len()).any(|w| w == *key))
+}
+
 // mp4io accepts repeated movie headers and ignores a short trailing
 // suffix. Require one complete movie and samples inside its media bytes.
 fn media_ranges(clip: &[u8]) -> Option<Vec<std::ops::Range<u64>>> {
@@ -596,15 +623,7 @@ fn media_ranges(clip: &[u8]) -> Option<Vec<std::ops::Range<u64>>> {
                 movie = true;
                 // Never accept camera or location tags from an unsanitized
                 // source. Inspect the header, not compressed frame data.
-                if [
-                    b"\xa9xyz".as_slice(),
-                    b"com.apple.quicktime.location",
-                    b"com.apple.quicktime.make",
-                    b"com.apple.quicktime.model",
-                ]
-                .iter()
-                .any(|key| data[..size].windows(key.len()).any(|w| w == *key))
-                {
+                if !sanitized_movie_header(&data[..size]) {
                     return None;
                 }
             }
@@ -652,8 +671,10 @@ impl Visual {
         if let Some(hdr) = self.hdr_size {
             ensure!(
                 self.kind == Some(Kind::Video)
-                    && (1..MAX_EXTENDED_VIDEO).contains(&hdr)
-                    && self.size.is_some_and(|total| total > hdr + 24),
+                    && (1..MAX_PAIRED_VIDEO).contains(&hdr)
+                    && self
+                        .size
+                        .is_some_and(|total| total <= MAX_PAIRED_VIDEO && total > hdr + 24),
                 Denied::Invalid
             );
         }
@@ -1020,6 +1041,8 @@ pub(crate) enum Transfer {
         motion: bool,
         #[serde(default)]
         hdr: bool,
+        #[serde(default, rename = "largeVideo")]
+        large_video: bool,
         peer: Option<EndpointId>,
         group: Option<String>,
     },
@@ -1113,6 +1136,7 @@ impl super::Shared {
         peer: Option<EndpointId>,
         group: Option<String>,
         paired: bool,
+        large_video: bool,
     ) -> Result<()> {
         let peers = self
             .with_store(move |store| {
@@ -1132,7 +1156,9 @@ impl super::Shared {
                 }
             })
             .await?;
-        let capability = if paired {
+        let capability = if large_video {
+            super::Capability::LargeVideo
+        } else if paired {
             super::Capability::PairedMedia
         } else {
             super::Capability::ExtendedMedia

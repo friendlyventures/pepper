@@ -20,9 +20,9 @@ For a private reverse proxy on a LAN host, Pepper can serve setup over a Unix so
 
 An image built without the dedicated Pepper release verification key reports node updates as unavailable. It runs the included binary and makes no release checks. Install an image built with the verified Pepper key to enable signed updates.
 
-On a provisioned image the owner can open **Settings → Account & node → Node updates** on any paired device or **Updates** in the private web admin. Check for a release, choose **Update**, or enable automatic installation during a two-hour daily window. Automatic installation defaults to off. The time is stored in UTC and displayed in local time, so it can shift with daylight saving. Everyone on the node reconnects briefly during installation. You may close the app once the node accepts the request.
+On a provisioned image the owner and admins can open **Settings → Account & node → Node updates** on any paired device or **Updates** in the private web admin. Check for a release and choose **Update**. Only the owner can enable automatic installation or change the two-hour daily window. Automatic installation defaults to off. The time is stored in UTC and displayed in local time, so it can shift with daylight saving. Everyone on the node reconnects briefly during installation. You may close the app once the node accepts the request.
 
-The launcher checks the public release index every two to three minutes. A new version prompts a signed GitHub release check. The launcher also checks GitHub directly on startup, roughly every six hours and before the installation window. A connected owner app can request an earlier check. After a failed check or download the launcher retries with backoff. Only the installation itself waits for the window when automatic updates are enabled. It keeps serving the installed release while checking and downloading. It verifies the signed manifest, architecture, compatibility, version, file sizes and hashes, then probes the staged executable before restarting. Allow execution on the persistent volume and at least 256 MiB free. The container needs no host daemon access, extra mounts, additional service or inbound port. The image includes the initial release. Both later release slots, web assets, configuration and recovery metadata live in `/data/.pepper-updates`. Keep this directory with the archive when moving or backing up the node.
+The launcher checks the public release index every two to three minutes. A new version prompts a signed GitHub release check. The launcher also checks GitHub directly on startup, roughly every six hours and before the installation window. An owner or admin can request an earlier check. After a failed check or download the launcher retries with backoff. Only the installation itself waits for the window when automatic updates are enabled. It keeps serving the installed release while checking and downloading. It verifies the signed manifest, architecture, compatibility, version, file sizes and hashes, then probes the staged executable before restarting. Allow execution on the persistent volume and at least 256 MiB free. The container needs no host daemon access, extra mounts, additional service or inbound port. The image includes the initial release. Both later release slots, web assets, configuration and recovery metadata live in `/data/.pepper-updates`. Keep this directory with the archive when moving or backing up the node.
 
 On a failed start, an interrupted trial or repeated local health failures during the first minute of validation, the launcher reverts to the previous compatible release on the current archive and quarantines the failed version. It never rewinds messages or credentials. Only releases explicitly signed for a compatible upgrade and rollback are offered. Incompatible changes, a new launcher, signing key rotation and base OS patches require a fresh container image. Continue keeping independent protected backups. Verify the running version with `docker compose exec node pepper-node --version` even if the container tag is unchanged.
 
@@ -47,7 +47,7 @@ With the public Compose file, set the registration variables in a private `.env`
 
 ## Share a node
 
-Open the setup page from a trusted computer. Let people scan the same QR code or use **Copy QR image** or **Copy registration link**. Each person chooses their name and registers a passkey. The owner and new member become contacts automatically. The owner can also share a separate, single-use 24-hour link through **Settings → Account & node → Invite to my node** and cancel it before redemption. For people who already have an account, choose **Share my contact** instead.
+Open the setup page from a trusted computer to claim the node. Once claimed, the setup page shows a sign-in QR. To share the reusable registration link when registration is open, sign in as the owner and open **People** in the [private console](#open-the-private-console). Each person chooses their name and registers a passkey. The owner and new member become contacts automatically. The owner can also share a separate, single-use 24-hour link through **Settings → Account & node → Invite to my node** and cancel it before redemption. For people who already have an account, choose **Share my contact** instead.
 
 Each node supports up to 32 people including its owner. Each member runs a separate endpoint and has a separate SQLite archive under `people/<id>`. Account names are unique on this node, ignoring case. Members can exchange contact requests with other accounts. Accounts are never listed in the public recovery flow.
 
@@ -69,15 +69,21 @@ Requests expire after 24 hours. Leaving the group invalidates pending requests. 
 
 To connect outside a group, share a single-use contact link. In **Settings → Invitations**, you can require a six-digit code and revoke unused links. Send the code separately. A contact link never grants access to an account on your node.
 
-## Manage bots
+## Manage the node
+
+The first account is the owner. Everyone else starts as a member. In **People**, select a local member and choose **Make admin**. Admins can see local names and roles, check the node version and install signed updates. The owner controls the update schedule, reusable registration link, access log, bots and admin access. Nobody can browse another member’s chats, files or passkeys in the console. Anyone with host access may still be able to read the underlying archives.
+
+Choose **Remove admin** to end that person’s web sessions and cancel pending codes. Their account and chats stay signed in. Paired devices refresh on reconnect. An installation already accepted by the launcher can finish. Deleting the owner retires administration and bot credentials. It never promotes another account.
+
+The [node access guide](ADMIN.md) covers upgrades, access records and device behavior.
 
 ### Open the private console
 
 Claim the node with the first human account and register its passkey. Update the node and clients before assigning bots. Keep the setup listener private. Visit [Manage node](http://127.0.0.1:8782/admin) on the Docker host or use `/admin` on your trusted private HTTPS origin. Plain HTTP works only on loopback.
 
-Choose **Send code to Pepper**. On a device signed in as the node owner, open **Chats** and select the temporary **Pepper** sign-in message. Check that the address matches the page you opened, then enter the eight digits in the same browser. Ignore unsolicited requests. The code gives access to the entire private console, including bot credentials.
+Enter your local account name if prompted and choose **Send code to Pepper**. On a device signed in to that account, open **Chats** and select the temporary **Pepper** sign-in message. Check that the address matches the page you opened, then enter the eight digits in the same browser. Ignore unsolicited requests. An owner code gives access to bot credentials.
 
-The message is available to all paired owner devices while connected. It stays out of chat history, backups and notification previews. A code works once, expires after five minutes and stops working after five incorrect attempts. Requesting a code leaves the active admin session in place. Signing in replaces it. The node limits requests to one per minute and six per hour. A restart clears pending app codes.
+The message is available to the requesting account’s paired devices while connected. It stays out of chat history, backups and notification previews. A code works once, expires after five minutes and stops working after five incorrect attempts. Browsers have independent sessions. The node limits requests per account to one per minute and six per hour. A restart clears pending app codes.
 
 If you cannot access the app, expand **Use the node console**. Run this in a private terminal on the host. Anyone with access to this command and the setup page can administer the node's bots and read their tokens.
 
@@ -85,7 +91,9 @@ If you cannot access the app, expand **Use the node console**. Run this in a pri
 docker compose exec node pepper-node admin-code --data /data
 ```
 
-Enter the result in **Console code**. It works once for ten minutes. The browser session lasts up to eight hours. **Sign out** when finished. Issuing a new console code invalidates previous codes and the current admin session, including one in a lost browser. Never paste a code, cookie or bot token into chat, issue reports, URLs or command arguments. Disable screen sharing and avoid recording setup requests or responses.
+Enter the result in **Console code**. It works once for ten minutes. The browser session lasts up to eight hours. **Sign out** when finished. Issuing a new console code invalidates previous codes and signs out every web session, including any in lost browsers. Never paste a code, cookie or bot token into chat, issue reports, URLs or command arguments. Disable screen sharing and avoid recording setup requests or responses.
+
+## Manage bots
 
 ### Connect a program
 
@@ -278,6 +286,12 @@ For one selection, generate one random UUID and use a distinct UUIDv8 submission
 Sync reports `canSendVideos` for the local node only. An older remote node can block delivery of the clip and later messages. The sender’s app searches through the Pepper GIF service, downloads the selected clip and submits its bytes. Recipients play the archived copy without contacting the search provider.
 
 Each account has its own attachment archive. SQLite keeps small payloads and references to larger files [stored by content](#upgrading-and-backing-up-an-archive). Message sync includes attachment metadata. A signed-in device can fetch the file from its account’s archive even when the other node is offline. Deleting an account removes its attachments from that archive. Recipients keep their copies. The push service gets no media bytes.
+
+### Larger videos
+
+For a standard H.264 MP4 over 64 MiB and up to 4 GiB, check `canSendExtendedMedia` and `canSendLargeVideo` in sync. Before uploading, send `largeFile: {action: "probe", peer, largeVideo: true}` to `POST /v1/messages/image`. For groups, replace `peer` with `group`. Require both `supported: true` and `largeVideo: true` in the response. Retry the probe before resuming a draft because the group membership can change.
+
+Upload chunks as for [large originals](#large-originals). Publish with the same submission ID and `image: {kind: "video", width, height, size, uploadId}`. Every participating node must support larger videos, including new members replaying group history. Once your node accepts a larger video, use a compatible binary for archive recovery.
 
 ### Motion photos and HDR video
 

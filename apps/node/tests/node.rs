@@ -677,7 +677,7 @@ async fn shared_node() -> Result<()> {
     public.call("/v1/photo", json!({"id":node_id}), 401).await?;
     let (mut owner, owner_key) = public.enroll(&relay, &root, "Alex").await?;
     assert_eq!(owner.link.remote_id().to_string(), node_id);
-    assert_eq!(setup(ui, 200).await?["code"], root["code"]);
+    assert!(setup(ui, 200).await?.get("code").is_none());
     // The owner may withdraw even after the recipient has opened a passkey prompt.
     let canceled = owner.call(INVITE, json!({}), 200).await?;
     let prompt = public
@@ -1192,7 +1192,14 @@ async fn shared_node() -> Result<()> {
     public
         .call(RECOVER, owner_key.assertion(&prompt, &owner_key), 401)
         .await?;
-    let (new_owner_name, _) = public.enroll(&relay, &setup, "Alex").await?;
+    assert!(setup.get("code").is_none());
+    // A previously shared registration link can still enroll a member,
+    // but the retired owner's console no longer publishes that link.
+    let (new_owner_name, _) = public.enroll(&relay, &root, "Alex").await?;
+    assert_eq!(
+        new_owner_name.call(SYNC, Value::Null, 200).await?["nodeRole"],
+        "member"
+    );
     assert_ne!(new_owner_name.link.remote_id().to_string(), node_id);
     new_owner_name.expect_contacts(&[]).await?;
     let kim = public.recover(&relay, &kim_key, &kim).await?;

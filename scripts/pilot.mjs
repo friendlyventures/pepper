@@ -44,12 +44,13 @@ export async function pilot(port, { third = false, initialBinary = binary, irohD
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
   process.once('exit', cleanup);
   const children = new Map();
-  function launch(key, program, ...args) {
+  function launch(key, program, args, updateStatus) {
     if (children.has(key)) throw new Error('Already started ' + key);
-    const process = spawn(program, args, { stdio: ['ignore', 'inherit', 'inherit'] });
-    children.set(key, process);
-    process.on('exit', () => children.delete(key));
-    return process;
+    const env = updateStatus ? { ...process.env, PEPPER_UPDATE_STATUS: updateStatus } : undefined;
+    const child = spawn(program, args, { stdio: ['ignore', 'inherit', 'inherit'], env });
+    children.set(key, child);
+    child.on('exit', () => children.delete(key));
+    return child;
   }
 
   const nodes = names.map((name, i) => {
@@ -71,9 +72,9 @@ export async function pilot(port, { third = false, initialBinary = binary, irohD
           db.close();
         }
       },
-      async start({ upgrade = false } = {}) {
-        const child = launch(key, upgrade ? binary : initialBinary, 'serve', '--data', data, '--web', web,
-          '--bind', address, '--relay', 'http://' + bind(port), ...(irohDevices ? ['--iroh-devices'] : []));
+      async start({ upgrade = false, updateStatus } = {}) {
+        const child = launch(key, upgrade ? binary : initialBinary, ['serve', '--data', data, '--web', web,
+          '--bind', address, '--relay', 'http://' + bind(port), ...(irohDevices ? ['--iroh-devices'] : [])], updateStatus);
         await until(async () => {
           if (child.exitCode !== null) throw new Error(name + ' failed to start');
           return fetch(url + '/healthz', { redirect: 'error' }).then(r => r.ok, () => false);
@@ -90,7 +91,7 @@ export async function pilot(port, { third = false, initialBinary = binary, irohD
   }
   return {
     shayne, alex, jo,
-    relay: () => launch('relay', binary, 'relay', '--bind', bind(port), ...nodes.flatMap(node => ['--allow', node.id])),
+    relay: () => launch('relay', binary, ['relay', '--bind', bind(port), ...nodes.flatMap(node => ['--allow', node.id])]),
     async stop() {
       await Promise.all([...children.values()].map(child => {
         const closed = once(child, 'exit');

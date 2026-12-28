@@ -5,10 +5,86 @@ import CryptoKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-// Serve only the attachment's own byte ranges. No file paths, remote manifests
-// or external media references are accepted by this player.
+// The bridge accepts bytes and an opaque token only. Ownership of the private
+// file moves from the download to a single viewer or explicit clipboard copy.
+final class DownloadedClip {
+    let url: URL
+    let size: Int
+    private var output: FileHandle?
+    var complete: Bool { output == nil }
+
+    fileprivate init(size: Int) throws {
+        self.size = size
+        let folder = try MacDraftMedia.privateFolder()
+        url = folder.appendingPathComponent("Video.mp4")
+        do {
+            let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+            if let free, free < size + 32 * 1024 * 1024 { throw CocoaError(.fileWriteOutOfSpace) }
+            let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    fileprivate func write(offset: Double, data: String) throws {
+        guard let output, let offset = Int(exactly: offset) else { throw CocoaError(.fileWriteUnknown) }
+        try LargeFileStore.writeChunk(data, to: output, offset: offset, size: size, movie: true)
+        if try output.offset() == UInt64(size) {
+            try output.close()
+            self.output = nil
+        }
+    }
+
+    deinit {
+        try? output?.close()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
+final class ClipDownloads {
+    private var pending: [String: DownloadedClip] = [:]
+    private let lock = NSLock()
+
+    func begin(_ size: Double) throws -> String {
+        try lock.withLock {
+            guard pending.count < 3, let size = Int(exactly: size),
+                  size > AttachmentData.maxSize, size <= LargeFileStore.limit else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let token = "pepper-video:" + UUID().uuidString
+            pending[token] = try DownloadedClip(size: size)
+            return token
+        }
+    }
+
+    func write(_ token: String, offset: Double, data: String) throws {
+        try lock.withLock {
+            guard let clip = pending[token] else { throw CocoaError(.fileWriteUnknown) }
+            do { try clip.write(offset: offset, data: data) }
+            catch {
+                pending[token] = nil
+                throw error
+            }
+        }
+    }
+
+    func take(_ token: String) -> DownloadedClip? {
+        lock.withLock {
+            guard let clip = pending.removeValue(forKey: token), clip.complete else { return nil }
+            return clip
+        }
+    }
+
+    func discard(_ token: String) { lock.withLock { pending[token] = nil } }
+}
+
 final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
-    let bytes: Data
+    let bytes: Data?
+    private let download: DownloadedClip?
+    var fileURL: URL? { download?.url }
     private let hdr: Data?
     private static let hdrBoxID = UUID(uuidString: "7b49453e-797b-4704-8918-4562ac3e31f0")!.uuid
     private static let limit = 4 * 1024 * 1024
@@ -19,7 +95,14 @@ final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
         self.init(data, maximum: Self.limit)
     }
 
+    private init(_ file: DownloadedClip) {
+        download = file
+        bytes = nil
+        hdr = nil
+    }
+
     private init?(_ data: Data?, maximum: Int, allowPair: Bool = true) {
+        download = nil
         guard let data, (12...maximum).contains(data.count),
               data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) else { return nil }
         // Keep both renditions as slices. Posters, copy and save only ever see
@@ -58,12 +141,16 @@ final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
 
     func hdrSource(expectedSize: Int) -> ClipSource? {
         guard let hdr, hdr.count == expectedSize else { return nil }
-        return ClipSource(hdr, maximum: 64 * 1024 * 1024, allowPair: false)
+        return ClipSource(hdr, maximum: DraftVideo.pairLimit, allowPair: false)
     }
 
     static func decode(_ uri: String) -> ClipSource? {
         if uri.hasPrefix("pepper-video:") {
-            return ClipSource(PepperVideoBytes.take(uri), maximum: 64 * 1024 * 1024)
+            guard let file = PepperVideoBytes.take(uri) else { return nil }
+            // Only the bounded legacy format can carry a second HDR movie.
+            if file.size > DraftVideo.pairLimit { return ClipSource(file) }
+            let data = try? Data(contentsOf: file.url, options: .alwaysMapped)
+            return ClipSource(data, maximum: DraftVideo.pairLimit)
         }
         let prefix = "data:video/mp4;base64,"
         guard uri.hasPrefix(prefix), uri.utf8.count <= prefix.utf8.count + ((limit + 2) / 3) * 4 else { return nil }
@@ -80,16 +167,30 @@ final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
     }
 
     func asset() -> AVURLAsset {
-        let asset = AVURLAsset(url: url, options: [
+        let asset = AVURLAsset(url: fileURL ?? url, options: [
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
         ])
-        asset.resourceLoader.setDelegate(self, queue: Self.queue)
+        if download == nil { asset.resourceLoader.setDelegate(self, queue: Self.queue) }
         return asset
+    }
+
+    func save(to destination: URL) throws {
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                   appropriateFor: destination, create: true)
+        defer { try? files.removeItem(at: folder) }
+        let temp = folder.appendingPathComponent("Video.mp4")
+        if let download {
+            try withExtendedLifetime(download) { try files.copyItem(at: download.url, to: temp) }
+        } else if let bytes {
+            try bytes.write(to: temp, options: .withoutOverwriting)
+        }
+        try AttachmentData.publish(temp, to: destination)
     }
 
     func resourceLoader(_ loader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
-        guard request.request.url == url else { return false }
+        guard let bytes, request.request.url == url else { return false }
         if let info = request.contentInformationRequest {
             info.contentType = UTType.mpeg4Movie.identifier
             info.contentLength = Int64(bytes.count)
@@ -503,6 +604,20 @@ final class ClipSurface: NSView, LightboxSurface {
         playing = true
         hdrSource = loop ? nil : source.hdrSource(expectedSize: hdrSize)
         install(source)
+    }
+
+    var playbackTime: (position: Double, duration: Double)? {
+        guard !loop, let item = video.player?.currentItem, item.status == .readyToPlay,
+              item.duration.isNumeric, item.duration.seconds > 0 else { return nil }
+        let position = item.currentTime().seconds
+        guard position.isFinite else { return nil }
+        return (position, item.duration.seconds)
+    }
+
+    func seek(to seconds: Double) {
+        guard seconds.isFinite, let time = playbackTime else { return }
+        let target = CMTime(seconds: min(time.duration, max(0, seconds)), preferredTimescale: 600)
+        video.player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func install(_ clip: ClipSource?) {

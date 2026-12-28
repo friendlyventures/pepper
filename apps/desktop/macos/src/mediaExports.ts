@@ -41,13 +41,13 @@ export function stageMacMedia(images: NativePreview[], defaults: Partial<MediaQu
     const originalAvailable = !!originalSize && (largeFiles || originalSize <= inlineMediaLimits.video.maxBytes);
     const staged = stageDesktopMedia(preview, {
       ...source, originalAvailable,
-      prepare(quality, signal, currentExtended = extended, includeHDR = false) {
+      prepare(quality, signal, currentExtended = extended, includeHDR = false, videoLimit) {
         const { width, height, maxLongEdge, jpegQuality, videoBitrate, audioBitrate } = planMediaExport(source, quality);
         const limits = currentExtended ? mediaExportLimits : inlineMediaLimits;
         return withCancellation<ChatImage>(id, signal, () =>
           bridge.exportDraftMedia(id, { width, height, maxLongEdge, jpegQuality, videoBitrate, audioBitrate,
             includeHDR: includeHDR && currentExtended && source.kind === 'video' && source.hdr === true && quality === 'high',
-            maxBytes: limits[source.kind ?? 'photo'].maxBytes }));
+            maxBytes: source.kind === 'video' ? videoLimit : limits.photo.maxBytes }));
       },
       release: () => bridge.releaseDraftMedia(id),
       original: originalAvailable ? async signal => {

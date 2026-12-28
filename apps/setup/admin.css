@@ -48,6 +48,7 @@ nav a, nav button, .brand { display: flex; align-items: center; gap: 10px; paddi
 nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 nav a[aria-current] { color: var(--primary); background: var(--selection) }
 #guide { margin-top: auto }
+#guide[hidden] + #logout { margin-top: auto }
 main { display: block; width: min(100%, 680px); margin: 0 auto; padding: clamp(20px, 4vw, 45px); outline: none }
 h1 { font-size: 1.8rem; line-height: 1.22; letter-spacing: -.035em }
 h2 { font-size: 1.13rem; letter-spacing: -.02em }
@@ -75,6 +76,15 @@ button, .primary, .secondary { min-height: 40px; padding: 8px 0; text-align: sta
 .item:last-child { border: none }
 .item::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-top: 2px solid var(--muted); transform: rotate(45deg); margin-inline: 6px }
 label.item::after { display: none }
+.person { border-bottom: 1px solid var(--line); padding-block: 12px; flex-wrap: wrap }
+.person .item { padding: 0; border: 0; flex: 1 1 145px; min-width: 0 }
+.person .item::after { display: none }
+.person .item b::after { content: "›"; color: var(--muted); margin-left: .45em }
+.person button { margin-left: auto; min-width: 8rem; text-align: center }
+.person + small { margin-top: 18px }
+.registration-qr { display: block; width: min(100%, 250px); margin: 0 auto 14px; border-radius: 12px }
+.history { padding: 0; list-style: none }
+.history li { padding: 12px 0; border-bottom: 1px solid var(--line) }
 .avatar { width: 42px; aspect-ratio: 1; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--avatarViolet); color: var(--onOutgoing); font-weight: 650; font-size: 17px; overflow: hidden }
 .avatar img { width: 100%; height: 100%; object-fit: cover }
 .avatar:has(img) { background: transparent }
@@ -142,6 +152,7 @@ dialog .controls { position: sticky; bottom: 0; background: var(--background); p
   .controls, .line { gap: 9px }
 }
 @media (max-width: 490px) {
+  .person button { font-size: .9rem; padding-inline: 10px; min-width: 6.8rem }
   nav svg { display: none }
   nav a, nav button { padding: 7px 4px }
   .credential { grid-template-columns: minmax(0, 1fr) }

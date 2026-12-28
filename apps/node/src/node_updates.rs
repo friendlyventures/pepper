@@ -1,6 +1,9 @@
-//! Private launcher protocol for the two authenticated owner entry points.
+//! Private launcher protocol for the two authenticated management entry points.
 //! Keep the status snapshot separate from the launcher's recovery journal.
-use crate::store::Shared;
+use crate::{
+    bots::roles::{Role, Session},
+    store::{Denied, Shared},
+};
 use anyhow::{Result, ensure};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -24,12 +27,13 @@ pub(crate) enum MediaWrites {
     Legacy,
     Extended,
     Paired,
+    LargeVideo,
 }
 
 impl MediaWrites {
     fn committed() -> Self {
         let Some(status) = env::var_os("PEPPER_UPDATE_STATUS") else {
-            return Self::Paired;
+            return Self::LargeVideo;
         };
         let journal = Path::new(&status).with_file_name("journal.json");
         Self::from_journal(&journal).unwrap_or(Self::Legacy)
@@ -57,7 +61,9 @@ impl MediaWrites {
         if parts.next().is_some() {
             return None;
         }
-        Some(if version >= [0, 71, 0] {
+        Some(if version >= [1, 1, 1] {
+            Self::LargeVideo
+        } else if version >= [0, 71, 0] {
             Self::Paired
         } else if version >= [0, 69, 0] {
             Self::Extended
@@ -79,7 +85,7 @@ static MEDIA: std::sync::LazyLock<tokio::sync::watch::Sender<MediaWrites>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::channel(MediaWrites::committed()).0);
 
 fn refresh_media() -> bool {
-    if MediaWrites::current() == MediaWrites::Paired {
+    if MediaWrites::current() == MediaWrites::LargeVideo {
         return false;
     }
     let committed = MediaWrites::committed();
@@ -167,8 +173,46 @@ fn snapshot(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-async fn exchange(path: &Path, command: Command) -> Result<Value> {
+#[derive(Clone)]
+pub(crate) enum Caller {
+    Web(Session),
+    Device(String),
+}
+
+impl Caller {
+    async fn authorize(&self, db: &Shared, action: &'static str, dispatch: bool) -> Result<()> {
+        let caller = self.clone();
+        db.with_store(move |s| {
+            let (actor, session) = match &caller {
+                Caller::Device(token) => {
+                    s.authorize(token)?;
+                    ensure!(s.node_role()? != Role::Member, Denied::NodeOwner);
+                    (s.account.id, None)
+                }
+                Caller::Web(session) => (session.actor, Some(session)),
+            };
+            let hub = s.bots.as_ref().ok_or(Denied::NodeOwner)?;
+            if dispatch {
+                hub.authorize_update(actor, session, action)
+            } else {
+                ensure!(hub.role(actor)?.can_update(action), Denied::NodeOwner);
+                Ok(())
+            }
+        })
+        .await
+    }
+}
+
+async fn exchange(
+    path: &Path,
+    command: Command,
+    db: &Shared,
+    caller: Caller,
+    action: &'static str,
+) -> Result<Value> {
     let mut socket = UnixStream::connect(path).await?;
+    // An actor may have lost access while waiting for the launcher.
+    caller.authorize(db, action, true).await?;
     let mut bytes = serde_json::to_vec(&command)?;
     bytes.push(b'\n');
     socket.write_all(&bytes).await?;
@@ -180,13 +224,29 @@ async fn exchange(path: &Path, command: Command) -> Result<Value> {
     status(&reply).ok_or_else(|| anyhow::anyhow!("invalid status"))
 }
 
-pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCode, &'static str)> {
+pub(crate) async fn request(
+    db: &Shared,
+    body: Value,
+    caller: Caller,
+) -> Result<Value, (StatusCode, &'static str)> {
     let invalid = (StatusCode::BAD_REQUEST, "Invalid update request");
     let unavailable = (StatusCode::SERVICE_UNAVAILABLE, "Node updater unavailable");
     let command: Command = serde_json::from_value(body).map_err(|_| invalid)?;
     if !command.valid() {
         return Err(invalid);
     }
+    let action = match command {
+        Command::Status {} => "status",
+        Command::Check {} => "check",
+        Command::Install { .. } => "install",
+        Command::Configure { .. } => "configure",
+    };
+    let denied = |e: anyhow::Error| match e.downcast_ref::<Denied>() {
+        Some(Denied::Auth) => (StatusCode::UNAUTHORIZED, "Device revoked"),
+        Some(_) => (StatusCode::FORBIDDEN, "Insufficient permission"),
+        None => unavailable,
+    };
+    caller.authorize(db, action, false).await.map_err(denied)?;
     let read = matches!(command, Command::Status {});
     let Some(path) = env::var_os("PEPPER_UPDATE_SOCKET") else {
         if read {
@@ -194,10 +254,13 @@ pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCo
         }
         return Err(unavailable);
     };
-    let reply = timeout(Duration::from_secs(6), exchange(Path::new(&path), command))
-        .await
-        .map_err(|_| unavailable)?
-        .map_err(|_| unavailable)?;
+    let reply = timeout(
+        Duration::from_secs(6),
+        exchange(Path::new(&path), command, db, caller, action),
+    )
+    .await
+    .map_err(|_| unavailable)?
+    .map_err(denied)?;
     if !read {
         wake(db).await;
     }
@@ -205,12 +268,18 @@ pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCo
 }
 
 async fn wake(db: &Shared) {
-    let _ = db
-        .with_store(|s| {
-            s.notify_devices();
-            Ok(())
-        })
-        .await;
+    if let Ok(Some(hub)) = db.with_store(|s| Ok(s.bots.clone())).await {
+        for account in hub.stores() {
+            let _ = account
+                .with_store(|s| {
+                    if s.node_role()? != Role::Member {
+                        s.notify_devices();
+                    }
+                    Ok(())
+                })
+                .await;
+        }
+    }
 }
 
 // Periodic checks and automatic installs can also change the atomically
@@ -242,4 +311,27 @@ pub(crate) fn watch(db: &Shared) {
             }
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn large_video_waits_for_the_committed_launcher_version() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = root.path().join("journal.json");
+    for (current, allowed) in [
+        ("1.1.0", false),
+        ("1.1.1-rc", false),
+        ("1.1.1", true),
+        ("1.1.2", true),
+    ] {
+        fs::write(
+            &journal,
+            json!({ "status": { "current": current } }).to_string(),
+        )?;
+        assert_eq!(
+            MediaWrites::from_journal(&journal) == Some(MediaWrites::LargeVideo),
+            allowed
+        );
+    }
+    Ok(())
 }

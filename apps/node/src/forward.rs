@@ -292,7 +292,8 @@ impl Forward {
                 cap @ (Capability::PngPhotos
                 | Capability::LargeFiles
                 | Capability::ExtendedMedia
-                | Capability::PairedMedia),
+                | Capability::PairedMedia
+                | Capability::LargeVideo),
             ) => Ok((peers, cap)),
             _ if copy.origin.is_some() => Ok((peers, Capability::Forwards)),
             Some(cap) => Ok((peers, cap)),

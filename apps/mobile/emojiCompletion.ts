@@ -1,4 +1,4 @@
-import { inCode, isEmoticon } from './emoticons';
+import { inCode } from './emoticons';
 import { defaultQuickReactions } from './model';
 import { searchReactions } from './reactionCatalog';
 
@@ -12,7 +12,7 @@ export function emojiMenu(text: string, selection: { start: number; end: number 
   if (end !== selection.start || !Number.isInteger(end) || end < 1 || end > text.length || /^@gif /i.test(text)) return;
   // Bound the hot path to a short suffix even when editing a long message.
   const match = /:(?:([a-zA-Z0-9][\w-]*|[+-]1?):?)?$/.exec(text.slice(Math.max(0, end - 66), end));
-  if (!match || isEmoticon(match[0])) return;
+  if (!match) return;
   const start = end - match[0].length;
   if (start && !/[\s([{"'“‘]/.test(text[start - 1])) return;
   if (/[\w+-]/.test(text[end] ?? '') || inCode(text, start)) return;
