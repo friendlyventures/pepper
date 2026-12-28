@@ -10,6 +10,7 @@ import { checkMobileRelease } from '../ci/mobile-release.mjs';
 import { releaseKey, installerName } from '../apps/desktop/windows/electron/update-manifest.cjs';
 import { discoverNode } from '../apps/backend/scripts/discover-node.mjs';
 import { androidFingerprints, downloads, composeRevision } from '../apps/backend/src/publicConfig.js';
+import { publicSourceRepository } from '../ci/public-source-repository.mjs';
 
 const args = process.argv.slice(2);
 if (args.some(a => a !== '--published')) {
@@ -117,15 +118,26 @@ function github(path, jq) {
   }
 }
 
+await check('friendlyventures/Pepper public source', () => {
+  const candidates = [];
+  for (const name of ['pepper', 'pepper-source']) {
+    try {
+      candidates.push(github(name, '{id, full_name, owner:{id: .owner.id}, archived, visibility, default_branch}'));
+    } catch {
+      // The old private slug can be inaccessible to public contributors.
+    }
+  }
+  requireThat(publicSourceRepository(candidates), 'clean public source repository ID 1514285265 is not available');
+});
+
 for (const [name, visibility] of Object.entries({
-  pepper: 'public', 'pepper-node': 'public', 'pepper-windows': 'public',
+  'pepper-node': 'public', 'pepper-windows': 'public',
   'pepper-hermes': 'public', 'dot-pepper-bridge': 'public',
 })) {
   await check('friendlyventures/' + name + ' (' + visibility + ')', () => {
     const repo = github(name, '{id, full_name, archived, visibility, default_branch}');
     requireThat(repo.full_name === 'friendlyventures/' + name && !repo.archived && repo.visibility === visibility,
       'check direct repository name, archive state and visibility');
-    if (name === 'pepper') requireThat(repo.default_branch === 'main', 'check public source branch');
   });
 }
 
