@@ -5,19 +5,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { needsAdvisoryChecks, needsNativeChecks } from './plan-security-ci.mjs';
+import { needsAdvisoryChecks, needsNativeChecks, planBuildChecks } from './plan-security-ci.mjs';
 
 test('documentation-only changes can omit native builds', () => {
   assert.equal(needsNativeChecks(['README.md', 'docs/using-pepper.md', 'apps/mobile/ANDROID.md']), false);
   assert.equal(needsNativeChecks(['LICENSE', 'NOTICE', 'AGENTS.md']), false);
+  assert.deepEqual(planBuildChecks(['README.md', 'apps/backend/src/contact.js']),
+    { node: false, windows: false, rustCodeql: false });
 });
 
-test('code, workflows, lockfiles and unknown changes keep native builds', () => {
+test('component paths run only impacted native checks and Rust CodeQL', () => {
+  assert.deepEqual(planBuildChecks(['apps/node/src/main.rs']),
+    { node: true, windows: false, rustCodeql: true });
+  assert.deepEqual(planBuildChecks(['apps/desktop/windows/transport/src/lib.rs']),
+    { node: false, windows: true, rustCodeql: true });
+  assert.deepEqual(planBuildChecks(['docs/setup.md', 'apps/node/Cargo.lock']),
+    { node: true, windows: false, rustCodeql: true });
+  assert.deepEqual(planBuildChecks(['apps/backend/test/release.test.js', 'apps/desktop/windows/package.json']),
+    { node: false, windows: true, rustCodeql: true });
+});
+
+test('workflows, shared code, unknown files and uncertain diffs run everything', () => {
   assert.equal(needsNativeChecks([]), true);
-  assert.equal(needsNativeChecks(['README.md', 'apps/node/src/main.rs']), true);
-  assert.equal(needsNativeChecks(['.github/workflows/security-ci.yml']), true);
-  assert.equal(needsNativeChecks(['apps/node/Cargo.lock']), true);
-  assert.equal(needsNativeChecks(['docs/example.md/../run.sh']), true);
+  for (const paths of [[], ['.github/workflows/security-ci.yml'], ['ci/plan-security-ci.mjs'],
+    ['package-lock.json'], ['apps/mobile/modules/pepper-iroh/rust/src/lib.rs'],
+    ['apps/backend/src/new.rs'], ['docs/example.md/../run.sh'], ['docs/../README.md']]) {
+    assert.deepEqual(planBuildChecks(paths), { node: true, windows: true, rustCodeql: true });
+  }
 });
 
 test('advisory gate selects dependency and audit-policy changes', () => {
@@ -55,7 +69,8 @@ test('a source file renamed to Markdown still runs native checks', () => {
       env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge', GITHUB_OUTPUT: output },
     });
     assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'), 'run_native=true\nrun_advisories=false\n');
+    assert.equal(readFileSync(output, 'utf8'),
+      'run_native=true\nrun_node=true\nrun_windows=true\nrun_rust_codeql=true\nrun_advisories=false\n');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -83,7 +98,38 @@ test('documentation-only pull request keeps the advisory job fast', () => {
       env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge', GITHUB_OUTPUT: output },
     });
     assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'), 'run_native=false\nrun_advisories=false\n');
+    assert.equal(readFileSync(output, 'utf8'),
+      'run_native=false\nrun_node=false\nrun_windows=false\nrun_rust_codeql=false\nrun_advisories=false\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('backend-only pull request omits unrelated native and Rust scan steps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pepper-ci-backend-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'CI test');
+    git('config', 'user.email', 'ci@example.invalid');
+    mkdirSync(join(dir, 'apps/backend/src'), { recursive: true });
+    writeFileSync(join(dir, 'apps/backend/src/contact.js'), 'export const value = 1;\n');
+    git('add', '.');
+    git('commit', '-qm', 'baseline');
+    git('checkout', '-qb', 'backend');
+    writeFileSync(join(dir, 'apps/backend/src/contact.js'), 'export const value = 2;\n');
+    git('add', '.');
+    git('commit', '-qm', 'backend change');
+    git('checkout', '-q', 'main');
+    git('merge', '-q', '--no-ff', 'backend');
+    const output = join(dir, 'output');
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge', GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0);
+    assert.equal(readFileSync(output, 'utf8'),
+      'run_native=false\nrun_node=false\nrun_windows=false\nrun_rust_codeql=false\nrun_advisories=false\n');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -114,7 +160,8 @@ test('Cargo lockfile change on main runs the full advisory gate', () => {
         GITHUB_SHA: after, GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output },
     });
     assert.equal(result.status, 0);
-    assert.equal(readFileSync(output, 'utf8'), 'run_native=true\nrun_advisories=true\n');
+    assert.equal(readFileSync(output, 'utf8'),
+      'run_native=true\nrun_node=true\nrun_windows=true\nrun_rust_codeql=true\nrun_advisories=true\n');
 
     writeFileSync(join(dir, 'README.md'), 'documentation only\n');
     git('add', '.');
@@ -129,7 +176,8 @@ test('Cargo lockfile change on main runs the full advisory gate', () => {
         GITHUB_SHA: docsHead, GITHUB_EVENT_PATH: docsEvent, GITHUB_OUTPUT: docsOutput },
     });
     assert.equal(docsResult.status, 0);
-    assert.equal(readFileSync(docsOutput, 'utf8'), 'run_native=true\nrun_advisories=false\n');
+    assert.equal(readFileSync(docsOutput, 'utf8'),
+      'run_native=true\nrun_node=true\nrun_windows=true\nrun_rust_codeql=true\nrun_advisories=false\n');
 
     const weeklyOutput = join(dir, 'weekly-output');
     const weeklyResult = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
@@ -138,7 +186,18 @@ test('Cargo lockfile change on main runs the full advisory gate', () => {
         GITHUB_SHA: docsHead, GITHUB_OUTPUT: weeklyOutput },
     });
     assert.equal(weeklyResult.status, 0);
-    assert.equal(readFileSync(weeklyOutput, 'utf8'), 'run_native=true\nrun_advisories=true\n');
+    assert.equal(readFileSync(weeklyOutput, 'utf8'),
+      'run_native=true\nrun_node=true\nrun_windows=true\nrun_rust_codeql=true\nrun_advisories=true\n');
+
+    const manualOutput = join(dir, 'manual-output');
+    const manualResult = spawnSync(process.execPath, [fileURLToPath(new URL('./plan-security-ci.mjs', import.meta.url))], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: docsHead, GITHUB_OUTPUT: manualOutput },
+    });
+    assert.equal(manualResult.status, 0);
+    assert.equal(readFileSync(manualOutput, 'utf8'),
+      'run_native=true\nrun_node=true\nrun_windows=true\nrun_rust_codeql=true\nrun_advisories=true\n');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

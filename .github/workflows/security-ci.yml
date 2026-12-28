@@ -23,6 +23,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_native: ${{ steps.plan.outputs.run_native }}
+      run_node: ${{ steps.plan.outputs.run_node }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      run_rust_codeql: ${{ steps.plan.outputs.run_rust_codeql }}
       run_advisories: ${{ steps.plan.outputs.run_advisories }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,20 +65,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Documentation-only pull request
-        if: needs.changes.outputs.run_native == 'false'
-        run: echo 'Native node checks are unchanged by this documentation-only pull request.'
+      - name: No Node-impacting changes
+        if: needs.changes.result == 'success' && needs.changes.outputs.run_node == 'false'
+        run: echo 'Node checks are unchanged by this verified pull request.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         with:
           persist-credentials: false
       - name: Identify hosted Rust toolchain
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         id: rust-toolchain
         run: |
           printf 'key=%s-%s\n' "$(rustc --version | cut -d ' ' -f 2)" "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         id: rust-cache
         with:
           path: |
@@ -85,14 +88,14 @@ jobs:
           key: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/node/Cargo.lock') }}
           restore-keys: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
       - name: Install build dependencies
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
       - name: Test node authentication and federation
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
         run: cargo test --locked --manifest-path apps/node/Cargo.toml
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
-          needs.changes.outputs.run_native != 'false' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false') &&
           steps.rust-cache.outputs.cache-hit != 'true' &&
           (github.repository == 'friendlyventures/pepper' || github.repository == 'friendlyventures/pepper-source') &&
           github.ref == 'refs/heads/main' &&
@@ -113,22 +116,22 @@ jobs:
       run:
         working-directory: apps/desktop/windows
     steps:
-      - name: Documentation-only pull request
-        if: needs.changes.outputs.run_native == 'false'
+      - name: No Windows-impacting changes
+        if: needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false'
         working-directory: .
-        run: echo 'Native Windows checks are unchanged by this documentation-only pull request.'
+        run: echo 'Windows checks are unchanged by this verified pull request.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         with:
           persist-credentials: false
       - name: Identify hosted Rust toolchain
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         id: rust-toolchain
         run: |
           $version = (rustc --version).Split(' ')[1]
           "key=$version-$env:ImageVersion" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         id: rust-cache
         with:
           path: |
@@ -138,24 +141,24 @@ jobs:
           key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
           restore-keys: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.changes.outputs.run_native != 'false'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: apps/desktop/windows/package-lock.json
-      - if: needs.changes.outputs.run_native != 'false'
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm ci
-      - if: needs.changes.outputs.run_native != 'false'
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm run build
-      - if: needs.changes.outputs.run_native != 'false'
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm run typecheck
-      - if: needs.changes.outputs.run_native != 'false'
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: npm test
-      - if: needs.changes.outputs.run_native != 'false'
+      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
         run: cargo test --locked --manifest-path transport/Cargo.toml
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
-          needs.changes.outputs.run_native != 'false' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false') &&
           steps.rust-cache.outputs.cache-hit != 'true' &&
           (github.repository == 'friendlyventures/pepper' || github.repository == 'friendlyventures/pepper-source') &&
           github.ref == 'refs/heads/main' &&
@@ -195,7 +198,8 @@ jobs:
           cargo audit --no-fetch --file examples/bots/rust/Cargo.lock
 
   codeql:
-    if: github.event.repository.private == false
+    needs: changes
+    if: ${{ !cancelled() && github.event.repository.private == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -210,10 +214,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: ${{ matrix.language != 'rust' || needs.changes.result != 'success' || needs.changes.outputs.run_rust_codeql != 'false' }}
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: ${{ matrix.language != 'rust' || needs.changes.result != 'success' || needs.changes.outputs.run_rust_codeql != 'false' }}
         with:
           category: /language:${{ matrix.language }}
+      - name: No Rust source or scan-policy changes
+        if: ${{ matrix.language == 'rust' && needs.changes.result == 'success' && needs.changes.outputs.run_rust_codeql == 'false' }}
+        run: echo 'The required Rust CodeQL context remains; a verified PR diff has no Rust-impacting paths.'

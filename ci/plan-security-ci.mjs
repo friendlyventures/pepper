@@ -2,12 +2,41 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// Keep the expensive native checks on every uncertain change. Documentation-only
-// PRs still run the required job names, but their native build steps are omitted.
+const ALL_BUILDS = Object.freeze({ node: true, windows: true, rustCodeql: true });
+
+// The three required job contexts always exist. Only a verified PR diff can
+// omit their expensive steps; unknown paths and malformed names run everything.
+export function planBuildChecks(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return ALL_BUILDS;
+  const plan = { node: false, windows: false, rustCodeql: false };
+  for (const path of paths) {
+    if (typeof path !== 'string' || !path || path.includes('\\') ||
+        path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) {
+      return ALL_BUILDS;
+    }
+    if (path.endsWith('.md') || path === 'LICENSE' || path === 'NOTICE') continue;
+    if (path.startsWith('apps/backend/')) {
+      const relative = path.slice('apps/backend/'.length);
+      if (relative.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part)) &&
+          /\.(?:js|mjs|cjs|ts|tsx|json)$/.test(relative)) continue;
+      return ALL_BUILDS;
+    }
+    if (path.startsWith('apps/node/')) {
+      plan.node = true;
+      plan.rustCodeql = true;
+    } else if (path.startsWith('apps/desktop/windows/')) {
+      plan.windows = true;
+      plan.rustCodeql = true;
+    } else {
+      return ALL_BUILDS;
+    }
+  }
+  return plan;
+}
+
 export function needsNativeChecks(paths) {
-  return paths.length === 0 || paths.some(path =>
-    !(/\.md$/.test(path) || path === 'LICENSE' || path === 'NOTICE')
-  );
+  const plan = planBuildChecks(paths);
+  return plan.node || plan.windows;
 }
 
 // A weekly run covers newly disclosed advisories. Dependency and audit-policy
@@ -65,11 +94,13 @@ function changedPaths() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const paths = changedPaths();
-  const runNative = process.env.GITHUB_EVENT_NAME !== 'pull_request' ||
-    paths === null || needsNativeChecks(paths);
+  const plan = process.env.GITHUB_EVENT_NAME === 'pull_request' && paths !== null
+    ? planBuildChecks(paths) : ALL_BUILDS;
+  const runNative = plan.node || plan.windows;
   const runAdvisories = paths === null || needsAdvisoryChecks(paths);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
-    `run_native=${runNative}\nrun_advisories=${runAdvisories}\n`);
-  console.log(runNative ? 'Run native checks' : 'Documentation-only PR: native build steps omitted');
+    `run_native=${runNative}\nrun_node=${plan.node}\nrun_windows=${plan.windows}\n` +
+    `run_rust_codeql=${plan.rustCodeql}\nrun_advisories=${runAdvisories}\n`);
+  console.log(`Native/CodeQL plan: node=${plan.node}, windows=${plan.windows}, rust=${plan.rustCodeql}`);
   console.log(runAdvisories ? 'Run Cargo advisory scan' : 'No Rust dependency or audit-policy changes');
 }
