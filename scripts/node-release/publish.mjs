@@ -1,4 +1,4 @@
-// Only run from the trusted release Mac. Its node key is separate from client OTA signing.
+// Run only in the guarded Pepper operations publisher with its dedicated node key.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,12 +52,6 @@ try {
     }
     gh('edit',tag,'--draft=false','--latest');
     console.log('Published signed node release '+version);
-    // The publisher workflow dispatches verification after automatic signing.
-    // Manual signing outside Actions dispatches only after this release is public.
-    if (!process.env.GITHUB_ACTIONS) {
-      console.log(run('gh', 'workflow', 'run', 'release-feed.yml', '-R',
-        'friendlyventures/pepper', '--ref', 'main', '-f', 'node_only=true').toString().trim());
-    }
   }
 } finally {
   rmSync(dir, {recursive:true,force:true});
