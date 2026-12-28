@@ -189,6 +189,7 @@ class PepperActionsModule : Module() {
       Prop("menuColors") { view: MessageActionsView, value: Map<String, String> -> view.menuColors = value }
       Events("onAction")
     }
+    Constant("maxPlayableVideoBytes") { MAX_ORIGINAL.toDouble() }
     Constant("hasMessageDust") { true }
     Constant("hasMessageSelection") { true }
     Constant("hasGalleryPhoto") { android.os.Build.VERSION.SDK_INT >= 34 }

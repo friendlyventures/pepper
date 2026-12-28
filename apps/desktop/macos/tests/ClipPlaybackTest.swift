@@ -1,18 +1,18 @@
 // From apps/desktop/macos:
-// xcrun swiftc macos/Pepper/Bridge/{ClipSurface,PhotoLightbox}.swift \
+// xcrun swiftc macos/Pepper/Bridge/{ClipSurface,PhotoLightbox,AttachmentData,MacDraftMedia}.swift \
+//   ../../mobile/modules/pepper-actions/ios/{DraftVideo,DraftPhoto,MotionAttachment,PhotoJPEG}.swift \
 //   tests/ClipPlaybackTest.swift -o /tmp/pepper-clip-test && /tmp/pepper-clip-test
 import AppKit
 import AVFoundation
 
 // The harness uses the real player and loader without a React Native host.
-enum PepperVideoBytes { static func take(_ id: String) -> Data? { nil } }
+enum PepperVideoBytes {
+    static let downloads = ClipDownloads()
+    static func take(_ id: String) -> DownloadedClip? { downloads.take(id) }
+}
 enum MacWindow { static func photoGallery(_ event: [String: Any]) {} }
 @MainActor final class AppDelegate: NSObject, NSWindowDelegate { let chats = NSWindow() }
 protocol MacPhotoDeck {}
-actor MacDraftMedia {
-    static let shared = MacDraftMedia()
-    func videoAsset(_ id: String) -> AVURLAsset? { nil }
-}
 
 @main
 struct ClipPlaybackTest {
@@ -64,8 +64,93 @@ struct ClipPlaybackTest {
         precondition(frame.width == 160 && frame.height == 96)
     }
 
+    @MainActor static func downloadAndSeek() async throws {
+        let downloads = PepperVideoBytes.downloads
+        let files = FileManager.default
+        let folder = try MacDraftMedia.privateFolder()
+        defer { try? files.removeItem(at: folder) }
+        let chunk = LargeFileStore.chunk
+        for invalid in [Double(4 * chunk), 4_294_967_297, .nan, 5_242_880.5] {
+            precondition((try? downloads.begin(invalid)) == nil)
+        }
+        do {
+            let canceled = try downloads.begin(4_294_967_296)
+            downloads.discard(canceled)
+            precondition(downloads.take(canceled) == nil)
+        } catch CocoaError.fileWriteOutOfSpace { /* small CI volume */ }
+        let invalid = try downloads.begin(Double(5 * chunk))
+        precondition((try? downloads.write(invalid, offset: 0, data: Data(count: chunk).base64EncodedString())) == nil)
+
+        // Optionally exercise a full synthetic movie. The default fixture uses
+        // a sparse MP4 free box to cross the legacy limit without a large repo asset.
+        let input: URL
+        if let path = ProcessInfo.processInfo.environment["PEPPER_TEST_MOVIE"] {
+            input = URL(fileURLWithPath: path)
+        } else {
+            input = folder.appendingPathComponent("padded.mp4")
+            try files.copyItem(at: URL(fileURLWithPath: "../../node/tests/fixtures/clip.mp4"), to: input)
+            let writer = try FileHandle(forWritingTo: input)
+            let end = try writer.seekToEnd()
+            try writer.write(contentsOf: Data([4, 0, 0, 0]) + Data("free".utf8))
+            try writer.truncate(atOffset: end + 64 * 1024 * 1024)
+            try writer.close()
+        }
+        let size = try input.resourceValues(forKeys: [.fileSizeKey]).fileSize!
+        let reader = try FileHandle(forReadingFrom: input)
+        defer { try? reader.close() }
+        let token = try downloads.begin(Double(size))
+        for offset in stride(from: 0, to: size, by: chunk) {
+            try autoreleasepool {
+                let encoded = try reader.read(upToCount: chunk)!.base64EncodedString()
+                if offset == 0 {
+                    let early = try downloads.begin(Double(size))
+                    try downloads.write(early, offset: 0, data: encoded)
+                    precondition(downloads.take(early) == nil)
+                    let gap = try downloads.begin(Double(size))
+                    precondition((try? downloads.write(gap, offset: Double(chunk), data: encoded)) == nil)
+                }
+                try downloads.write(token, offset: Double(offset), data: encoded)
+            }
+        }
+        let privateURL: URL
+        do {
+            let source = ClipSource.decode(token)!
+            privateURL = source.fileURL!
+            precondition(source.bytes == nil && ClipSource.decode(token) == nil)
+            let output = folder.appendingPathComponent("saved.mp4")
+            try source.save(to: output)
+            let saved = try output.resourceValues(forKeys: [.fileSizeKey, .quarantinePropertiesKey])
+            precondition(saved.fileSize == size && saved.quarantineProperties != nil)
+            let board = NSPasteboard.withUniqueName()
+            defer { board.clearContents(); board.releaseGlobally() }
+            precondition(MediaClipboard.clip(source, loop: false).write(to: board))
+            let copy = URL(string: board.string(forType: .fileURL)!)!
+            let copied = try copy.resourceValues(forKeys: [.fileSizeKey])
+            precondition(copy != privateURL && copied.fileSize == size)
+            let surface = ClipSurface(frame: .zero, gravity: .resizeAspect)
+            surface.showClip(source, loop: false)
+            surface.playing = false
+            for _ in 0..<200 where surface.playbackTime == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let target = surface.playbackTime!.duration * 0.75
+            surface.seek(to: target)
+            for _ in 0..<200 where abs(surface.playbackTime!.position - target) > 0.08 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            precondition(!surface.playing && abs(surface.playbackTime!.position - target) <= 0.08)
+            print("PASS file-backed playback, seek, save and copy (\(size) bytes)")
+        }
+        for _ in 0..<100 where files.fileExists(atPath: privateURL.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(!files.fileExists(atPath: privateURL.path))
+    }
+
     @MainActor static func main() async throws {
         _ = NSApplication.shared
+        defer { MacDraftMedia.close() }
+        try await downloadAndSeek()
         try await photoHandoff()
         let movie = try Data(contentsOf: URL(fileURLWithPath: "../../node/tests/fixtures/hdr.mp4"))
         let pair = ClipSource(movie)!
@@ -74,7 +159,7 @@ struct ClipPlaybackTest {
         precondition(pair.hdrSource(expectedSize: size + 1) == nil)
         precondition(ClipSource(pair.bytes)?.hdrSource(expectedSize: size) == nil)
         precondition(ClipSource(movie.dropLast())?.bytes == pair.bytes)
-        precondition(ClipSource(movie + movie.dropFirst(pair.bytes.count))?.hdrSource(expectedSize: size) == nil)
+        precondition(ClipSource(movie + movie.dropFirst(pair.bytes!.count))?.hdrSource(expectedSize: size) == nil)
         try await decode(pair, codec: kCMVideoCodecType_H264)
         let hdr = pair.hdrSource(expectedSize: size)!
         if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) {
@@ -141,7 +226,7 @@ struct ClipPlaybackTest {
         // are playable. Damage the companion movie only.
         var corrupt = movie
         let moov = corrupt.range(of: Data("moov".utf8), options: .backwards)!
-        precondition(moov.lowerBound > pair.bytes.count)
+        precondition(moov.lowerBound > pair.bytes!.count)
         corrupt.replaceSubrange(moov, with: Data("bad!".utf8))
         let broken = ClipSurface(frame: .zero, gravity: .resizeAspect)
         broken.onDecodeError = { _ in fatalError("Expected SDR fallback") }

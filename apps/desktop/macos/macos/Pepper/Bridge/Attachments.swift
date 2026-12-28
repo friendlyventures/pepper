@@ -3,6 +3,38 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
+@objc(PepperVideoBytes)
+final class PepperVideoBytes: NSObject {
+  @objc static func requiresMainQueueSetup() -> Bool { false }
+  private static weak var current: PepperVideoBytes?
+  private static let lock = NSLock()
+  private let clips = ClipDownloads()
+
+  override init() {
+    super.init()
+    Self.lock.withLock { Self.current = self }
+  }
+
+  static func take(_ token: String) -> DownloadedClip? {
+    lock.withLock { current }?.clips.take(token)
+  }
+
+  @objc func begin(_ size: Double, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do { resolve(try clips.begin(size)) }
+    catch { reject("E_VIDEO", "Couldn’t start the video download.", nil) }
+  }
+
+  @objc func write(_ token: String, offset: Double, data: String,
+                   resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      try clips.write(token, offset: offset, data: data)
+      resolve(nil)
+    } catch { reject("E_VIDEO", "Couldn’t write the video chunk.", nil) }
+  }
+
+  @objc func discard(_ token: String) { clips.discard(token) }
+}
+
 @objc(PepperAttachments)
 @MainActor final class PepperAttachments: NSObject, AVAudioPlayerDelegate {
   @objc nonisolated static func requiresMainQueueSetup() -> Bool { true }

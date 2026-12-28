@@ -4,13 +4,14 @@ import { Paths } from 'expo-file-system';
 import { attachmentInfo, safeFileName } from './attachments';
 import { attachmentLimit, fullDraft, type DraftMediaSource } from './draftMedia';
 import { discardFile, validFileId } from './largeFiles';
-import { inlineMediaLimits, mediaExportLimits, mediaQualityLabel, planMediaExport, supportsMediaQuality,
+import { inlineMediaLimits, mediaExportLimits, mediaQualityLabel, planMediaExport, supportsMediaQuality, videoExportLimit,
   type MediaQuality } from './mediaQuality';
 import { type ChatAttachment, type ChatImage, mediaInfo, outgoingMediaInfo, photoFormat } from './model';
 import { motionPhotoInfo, stillPhotoBase64 } from './motionPhoto';
 
 type ExportOptions = ReturnType<typeof planMediaExport> & { maxBytes: number; includeMotion: boolean; includeHDR: boolean };
 type NativeExports = {
+  maxPlayableVideoBytes?: number;
   exportDraftMedia?(id: string, options: ExportOptions): Promise<ChatImage>;
   releaseDraftMedia?(id: string): Promise<void>;
   cancelDraftExport?(id: string): Promise<void>;
@@ -29,6 +30,7 @@ type DraftPick = {
 type SendOptions = {
   canSendExtendedMedia?: boolean; canSendMotionPhotos?: boolean;
   canSendHdrVideo?: boolean;
+  canSendLargeVideo?: boolean;
   bot?: boolean; signal?: AbortSignal;
 };
 
@@ -87,6 +89,11 @@ async function prepareOne(item: DraftPick, options: SendOptions): Promise<ChatIm
   const extended = !!options.canSendExtendedMedia && !bot;
   const includeHDR = extended && !!options.canSendHdrVideo && highHdrVideo(item);
   const limit = (extended ? mediaExportLimits : inlineMediaLimits)[kind];
+  // Older native builds accept only a 32-bit export limit, even for small clips.
+  const maxBytes = kind === 'video' ? videoExportLimit({
+    canSendExtendedMedia: extended,
+    canSendLargeVideo: options.canSendLargeVideo && (actions.maxPlayableVideoBytes ?? 0) >= limit.maxBytes,
+  }) : limit.maxBytes;
   const plan = planMediaExport({ ...source, kind }, quality);
   const suggestion = quality === 'dataSaver' ? 'Try a smaller attachment'
     : quality === 'high' ? 'Choose Standard' : 'Choose Data saver';
@@ -99,13 +106,13 @@ async function prepareOne(item: DraftPick, options: SendOptions): Promise<ChatIm
 
   // Allow for a temporary encode and its private staging copy. Native encoders
   // must still handle a disk filling up or an output larger than the estimate.
-  const required = 2 * (includeMotion ? limit.maxBytes : Math.min(plan.estimatedBytes ?? limit.maxBytes, limit.maxBytes));
+  const required = 2 * (includeMotion ? maxBytes : Math.min(plan.estimatedBytes ?? maxBytes, maxBytes));
   if (Paths.availableDiskSpace < required) throw new Error('Free up some space on your device and try again.');
 
   const stopWatching = watchCancel(source.id, signal);
   let result: ChatImage | undefined;
   try {
-    result = await actions.exportDraftMedia(source.id, { ...plan, maxBytes: limit.maxBytes, includeMotion, includeHDR });
+    result = await actions.exportDraftMedia(source.id, { ...plan, maxBytes, includeMotion, includeHDR });
     check(signal);
     const info = outgoingMediaInfo(result, extended);
     // Allow codec alignment, but never silently substitute a lower preset,

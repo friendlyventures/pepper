@@ -17,10 +17,11 @@ if (!process.versions.electron) {
       alias: { 'base64-js': require.resolve('base64-js') },
       stdin: {
         contents: 'export * from "./src/prepareMedia";export * from "../shared/desktopMedia";export { copyPhoto, savePhoto } from "./src/shell";' +
+          'export * from "./src/receivedVideo";export { videoDirectory } from "./src/videoStorage";' +
           'export { BlobSource, CanvasSink, Input, MP4 } from "mediabunny";',
         resolveDir: path.join(__dirname, '..'),
       },
-      bundle: true, globalName: 'media', outfile: path.join(profile, 'media.js'),
+      bundle: true, loader: { '.css': 'empty' }, globalName: 'media', outfile: path.join(profile, 'media.js'),
     });
     fs.writeFileSync(path.join(profile, 'index.html'),
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'self\' blob:">');
@@ -29,16 +30,20 @@ if (!process.versions.electron) {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 4 });
   }
 } else {
-  const { app, BrowserWindow } = require('electron');
+  const { app, BrowserWindow, protocol } = require('electron');
+  const content = require('../electron/content.cjs');
+  content.register();
   const profile = process.argv[2];
   app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
   app.dock?.hide();
   app.whenReady().then(async () => {
+    protocol.handle('pepper-app', request => content.serve(request, profile));
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, nodeIntegration: false } });
     const page = win.webContents;
-    await page.loadFile(path.join(profile, 'index.html'));
+    await page.loadURL('pepper-app://local/index.html');
     // The file shell is injected before loading the module in the app.
-    await page.executeJavaScript('window.pepper={shell:{}}');
+    await page.executeJavaScript('window.pepper={shell:{largeFiles:{}}}');
     await page.executeJavaScript(fs.readFileSync(path.join(profile, 'media.js'), 'utf8'));
     const { motionPhotoFixture, still } = await import('../../../mobile/test/motionPhotoFixture.mjs');
     const live = motionPhotoFixture();
@@ -81,8 +86,78 @@ if (!process.versions.electron) {
     assert.equal(result.originalAvailable, false);
     assert.equal(result.cancelled, true);
     console.log('Verified PNG alpha, sizing, cancellation and original-file permissions.');
+    await page.executeJavaScript('(' + checkDownload.toString() + ')(' +
+      JSON.stringify(clip.toString('base64')) + ',' + !!result.video + ')');
+    console.log('Verified large video download, copy guard, streamed save and cancellation cleanup.');
     app.exit(0);
   }).catch(error => { console.error(error); app.exit(1); });
+}
+
+async function checkDownload(clip, playable) {
+  const chunk = 1024 ** 2;
+  const size = 151 * chunk + 13;
+  const message = { image: { kind: 'video', size } };
+  // Pad a real movie with a single free box, without allocating a movie-sized buffer.
+  const first = new Uint8Array(chunk);
+  const bytes = Uint8Array.fromBase64(clip);
+  first.set(bytes);
+  new DataView(first.buffer).setUint32(bytes.length, size - bytes.length);
+  first.set(new TextEncoder().encode('free'), bytes.length + 4);
+  const start = first.toBase64();
+  const middle = new Uint8Array(chunk).toBase64();
+  const end = new Uint8Array(size % chunk).fill(42).toBase64();
+  const part = offset => !offset ? start : offset + chunk > size ? end : middle;
+  const clean = async () => {
+    const directory = await media.videoDirectory();
+    if (!(await directory.keys().next()).done) throw new Error('Video scratch file leaked.');
+  };
+  let active = true;
+  const cancelled = await media.downloadVideo(message, async (_, sink) => {
+    await sink.write(0, start);
+    active = false;
+  }, () => active).then(() => false, () => true);
+  if (!cancelled) throw new Error('Kept a cancelled video.');
+  await clean();
+  const download = await media.downloadVideo(message, async (_, sink) => {
+    for (let i = 0; i < size; i += chunk) await sink.write(i, part(i));
+  }, () => true);
+  const file = download.file;
+  if (playable) {
+    const player = document.createElement('video');
+    player.src = URL.createObjectURL(file);
+    try {
+      await new Promise((resolve, reject) => {
+        player.onerror = () => reject(new Error('Cannot play downloaded file.'));
+        player.onloadedmetadata = () => { player.currentTime = player.duration / 2; };
+        player.onseeked = resolve;
+      });
+    } finally {
+      URL.revokeObjectURL(player.src);
+    }
+  }
+  const rejected = await media.copyVideo({
+    size: file.size, arrayBuffer() { throw new Error('Read oversized clipboard data.'); },
+  }, () => true).then(() => false, error => error.message === 'Video too large to copy.');
+  if (!rejected) throw new Error('Oversized video passed the clipboard guard.');
+  let written = 0;
+  let finished = false;
+  let aborted = false;
+  Object.assign(window.pepper.shell.largeFiles, {
+    begin: () => 'save',
+    write(id, offset, data) {
+      if (offset !== written || data !== part(offset)) throw new Error('Incorrect save chunk.');
+      written += Math.min(chunk, size - offset);
+    },
+    async abort() { aborted = true; },
+    finish() { finished = true; },
+  });
+  await media.saveVideo(file, () => !written).catch(() => {});
+  if (finished || !aborted || written !== chunk) throw new Error('Did not abort the partial save.');
+  written = 0;
+  await media.saveVideo(file, () => true);
+  if (!finished || written !== size) throw new Error('Incomplete save.');
+  await download.release();
+  await clean();
 }
 
 async function check(clip) {
@@ -139,7 +214,7 @@ async function checkHdr(hlg) {
     return null;
   }
   const draft = { text: '', images: [source] };
-  const result = await media.prepareDesktopMedia(draft, { canSendExtendedMedia: true }, new AbortController().signal, () => true);
+  const result = await media.prepareDesktopMedia(draft, { canSendExtendedMedia: true, canSendLargeVideo: true }, new AbortController().signal, () => true);
   media.discardDesktopMedia([source]);
   const video = result.images[0];
   if (video.kind !== 'video' || video.hdrSize) throw new Error('Expected a standalone SDR clip.');

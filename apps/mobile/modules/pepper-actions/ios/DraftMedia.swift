@@ -3,6 +3,45 @@ import Foundation
 import UIKit
 import UniformTypeIdentifiers
 
+// The caller deletes its playback cache entry as soon as copy resolves.
+// A private snapshot belongs to the provider until the pasteboard lets go.
+final class ClipboardMovie {
+  private let url: URL
+
+  private init(_ url: URL) { self.url = url }
+  deinit { try? FileManager.default.removeItem(at: url) }
+
+  static func provider(name: String) -> NSItemProvider? {
+    let files = FileManager.default
+    guard let id = UUID(uuidString: String(name.dropLast(4))),
+          id.uuidString.lowercased() + ".mp4" == name,
+          let cache = files.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+    let folder = cache.resolvingSymlinksInPath().appendingPathComponent("transcript-clips")
+    let source = folder.appendingPathComponent(name)
+    guard source.resolvingSymlinksInPath().path == source.path,
+          let info = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+          info.isRegularFile == true, let size = info.fileSize,
+          size > OriginalDocuments.inlineLimit, size <= DraftVideo.movieLimit else { return nil }
+    let copy = folder.appendingPathComponent("clipboard-\(UUID().uuidString).mp4")
+    guard clonefile(source.path, copy.path, UInt32(CLONE_NOFOLLOW)) == 0 else { return nil }
+    let snapshot = ClipboardMovie(copy)
+    guard (try? files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)) != nil,
+          let input = try? FileHandle(forReadingFrom: copy) else { return nil }
+    defer { try? input.close() }
+    guard let header = try? input.read(upToCount: 12),
+          header.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8), (try? input.seekToEnd()) == UInt64(size)
+    else { return nil }
+    let provider = NSItemProvider()
+    provider.suggestedName = "Video.mp4"
+    provider.registerFileRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier, fileOptions: [],
+                                        visibility: .all) { completion in
+      completion(snapshot.url, false, nil)
+      return nil
+    }
+    return provider
+  }
+}
+
 /// Only user-selected items get a local handle. Exports never take paths
 /// from JavaScript. The outbox owns a separate snapshot after preparation.
 actor DraftMedia {
@@ -173,12 +212,13 @@ actor DraftMedia {
     }
     let includeMotion = try flag("includeMotion")
     guard !includeMotion || source.live != nil, let maxBytes = integer("maxBytes"),
-          (1...(source.video ? 64 : 8) * 1024 * 1024).contains(maxBytes) else {
+          (1...(source.video ? DraftVideo.movieLimit : 8 * 1024 * 1024)).contains(maxBytes) else {
       throw CocoaError(.fileWriteUnsupportedScheme)
     }
     let output = MotionAttachment.temporary(source.video ? "mp4" : "image")
     defer { try? FileManager.default.removeItem(at: output) }
-    try checkSpace(maxBytes * 2, in: output.deletingLastPathComponent())
+    // Budget for starting the encode, then for the measured staging copy.
+    try checkSpace(min(maxBytes, DraftVideo.pairLimit) * 2, in: output.deletingLastPathComponent())
     if source.video {
       guard let width = integer("width"), let height = integer("height"),
             let video = integer("videoBitrate"), let audio = integer("audioBitrate"),
@@ -246,6 +286,7 @@ actor DraftMedia {
     try Task.checkCancellation()
     var result: [String: Any]
     if size > OriginalDocuments.inlineLimit {
+      try checkSpace(size, in: url.deletingLastPathComponent())
       let input = try FileHandle(forReadingFrom: url)
       defer { try? input.close() }
       result = try OriginalDocuments.stage(input, name: name, size: size)

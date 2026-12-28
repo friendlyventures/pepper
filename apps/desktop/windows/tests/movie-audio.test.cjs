@@ -22,6 +22,17 @@ function movie({ version, flags = 3, volume = 256, globalVolume = 256, duplicate
     box('moov', box('mvhd', header), audio, ...(duplicate ? [audio] : []))]);
 }
 
+test('movie inspection skips large media payloads but bounds the tables read by the demuxer', async () => {
+  const { checkMovieMetadata } = await import('../src/movieAudio.ts');
+  const block = new Blob([Buffer.alloc(1024 ** 2)]);
+  const padding = new Blob(Array(17).fill(block));
+  const movieWithBox = name => new Blob([movie({}), Buffer.from([0, 0, 0, 0]), name, padding]);
+  await checkMovieMetadata(movieWithBox('mdat'));
+  await assert.rejects(checkMovieMetadata(movieWithBox('moof')), /metadata too large/);
+  await assert.rejects(checkMovieMetadata(new Blob([movie({}), movie({})])));
+  await assert.rejects(checkMovieMetadata(movie({}), AbortSignal.abort()), { name: 'AbortError' });
+});
+
 test('edited movies never re-enable disabled or muted sound', async () => {
   const { movieAudioEnabled } = await import('../src/movieAudio.ts');
   const signal = new AbortController().signal;

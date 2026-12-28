@@ -151,7 +151,7 @@ export type DownloadSink = {
 // bounded, ordered reads as uploads and never open a user save dialog.
 export async function readStagedMedia(id: string, size: number, sink: DownloadSink) {
   const files = adapter;
-  if (!files || !validFileId(id) || !Number.isSafeInteger(size) || size <= 4 * chunkBytes || size > 64 * chunkBytes) {
+  if (!files || !validFileId(id) || !Number.isSafeInteger(size) || size <= 4 * chunkBytes || size > MAX_LARGE_FILE_BYTES) {
     throw new StagedFileUnavailable();
   }
   for (let offset = 0; offset < size; offset += chunkBytes) {

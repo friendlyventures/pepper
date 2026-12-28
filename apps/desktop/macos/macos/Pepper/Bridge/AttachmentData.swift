@@ -233,14 +233,20 @@ actor LargeFileStore {
   }
 
   func write(_ id: String, offset: Int, data: String) throws {
-    guard let sink = downloads[id], (0..<sink.size).contains(offset), offset % Self.chunk == 0,
-          try sink.file.offset() == UInt64(offset) else { throw CocoaError(.fileWriteUnknown) }
-    let count = min(Self.chunk, sink.size - offset)
+    guard let sink = downloads[id] else { throw CocoaError(.fileWriteUnknown) }
+    try Self.writeChunk(data, to: sink.file, offset: offset, size: sink.size)
+  }
+
+  static func writeChunk(_ data: String, to file: FileHandle, offset: Int, size: Int, movie: Bool = false) throws {
+    guard (0..<size).contains(offset), offset % chunk == 0,
+          try file.offset() == UInt64(offset) else { throw CocoaError(.fileWriteUnknown) }
+    let count = min(chunk, size - offset)
     guard data.utf8.count == (count + 2) / 3 * 4,
-          let bytes = Data(base64Encoded: data), bytes.count == count else {
+          let bytes = Data(base64Encoded: data), bytes.count == count,
+          !movie || offset != 0 || bytes.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) else {
       throw CocoaError(.fileReadCorruptFile)
     }
-    try sink.file.write(contentsOf: bytes)
+    try file.write(contentsOf: bytes)
   }
 
   func finish(_ id: String) throws {

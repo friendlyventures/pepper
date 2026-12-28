@@ -51,11 +51,38 @@ enum MediaClipboard {
                 item.setData(tiff, forType: .tiff)
             }
         case let .clip(source, loop):
-            guard item.setData(source.bytes, forType: .init(UTType.mpeg4Movie.identifier)),
+            if let url = source.fileURL {
+                return withExtendedLifetime(source) { Self.copyMovie(url, to: board) }
+            }
+            guard let bytes = source.bytes, item.setData(bytes, forType: .init(UTType.mpeg4Movie.identifier)),
                   item.setString(loop ? "gif" : "video", forType: Self.clipKind) else { return false }
         }
         board.clearContents()
         return board.writeObjects([item])
+    }
+
+    // Hand other apps a separate, quarantined copy, never the player's file.
+    // On volumes without instant clones, Save As remains available.
+    @MainActor private static func copyMovie(_ url: URL, to board: NSPasteboard) -> Bool {
+        guard let folder = try? MacDraftMedia.privateFolder() else { return false }
+        let temp = folder.appendingPathComponent("attachment")
+        let copy = folder.appendingPathComponent("Video.mp4")
+        guard clonefile(url.path, temp.path, UInt32(CLONE_NOFOLLOW)) == 0,
+              (try? AttachmentData.publish(temp, to: copy)) != nil else {
+            try? FileManager.default.removeItem(at: folder)
+            return false
+        }
+        board.clearContents()
+        guard board.writeObjects([copy as NSURL]) else {
+            try? FileManager.default.removeItem(at: folder)
+            return false
+        }
+        let count = board.changeCount
+        Task {
+            while board.changeCount == count { try? await Task.sleep(for: .seconds(2)) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return true
     }
 }
 
@@ -754,14 +781,12 @@ final class PhotoLightbox: NSPanel {
             Task { [weak self] in
                 do {
                     try await Task.detached(priority: .userInitiated) {
-                        let bytes: Data
                         switch item {
                         case let .photo(_, uri, _):
                             guard let data = Self.photoData(uri) else { throw CocoaError(.fileReadCorruptFile) }
-                            bytes = data
-                        case let .clip(source, _, _, _): bytes = source.bytes
+                            try data.write(to: url, options: .atomic)
+                        case let .clip(source, _, _, _): try source.save(to: url)
                         }
-                        try bytes.write(to: url, options: .atomic)
                     }.value
                 } catch {
                     guard let self, self.parent != nil else { return }
@@ -833,6 +858,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private var motion: PhotoMotion?
     private var muted = true
     private let sound = NSButton()
+    private let timeline = NSSlider()
+    private var progressTimer: Timer?
     private let playback = NSButton()
     private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
     private let more = NSButton()
@@ -881,6 +908,12 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         playback.isHidden = true
         addControl(sound, x: 45, symbol: "speaker.slash.fill", label: "Unmute", shortcut: "M", action: #selector(toggleSound))
         sound.isHidden = true
+        timeline.isHidden = true
+        timeline.isContinuous = false
+        timeline.target = self
+        timeline.action = #selector(seek)
+        timeline.setAccessibilityLabel("Video position in seconds")
+        controls.addSubview(timeline)
         addControl(more, x: 3, symbol: "ellipsis", label: "More actions", action: #selector(showMenu))
         addControl(dismiss, x: 45, symbol: "xmark", label: "Close viewer", shortcut: "Esc", action: #selector(closePhoto))
         more.autoresizingMask = .minXMargin
@@ -948,6 +981,22 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         updatePlayback()
     }
 
+    @objc private func seek() {
+        clip?.seek(to: timeline.doubleValue)
+        showControls()
+    }
+
+    private func updateTimeline() {
+        guard controlsVisible, timeline.cell?.isHighlighted != true else { return }
+        guard let time = clip?.playbackTime else {
+            timeline.isEnabled = false
+            return
+        }
+        timeline.isEnabled = true
+        timeline.maxValue = time.duration
+        timeline.doubleValue = time.position
+    }
+
     private func updatePlayback() {
         let action: String
         let symbol: String
@@ -990,7 +1039,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
               !NSWorkspace.shared.isVoiceOverEnabled,
               !controls.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
               window.firstResponder !== more, window.firstResponder !== dismiss, window.firstResponder !== playback,
-              window.firstResponder !== sound else { return }
+              window.firstResponder !== sound, window.firstResponder !== timeline else { return }
         setControlsVisible(false)
     }
 
@@ -1012,6 +1061,10 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
 
     func stopClip() {
         guard clip != nil || motion != nil else { return }
+        progressTimer?.invalidate()
+        progressTimer = nil
+        timeline.isHidden = true
+        timeline.doubleValue = 0
         motion = nil
         muted = true
         sound.isHidden = true
@@ -1086,7 +1139,14 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         clip.showClip(source, loop: loop, hdrSize: hdrSize > 0 && clip.canPlayHDR ? hdrSize : 0)
         if !loop {
             clip.onClipEnd = { [weak self] in self?.updatePlayback() }
+            progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
+                    self.updateTimeline()
+                }
+            }
             updatePlayback()
+            updateTimeline()
         }
     }
 
@@ -1094,6 +1154,12 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         super.layout()
         status.frame = NSRect(x: 0, y: bounds.midY - 12, width: bounds.width, height: 24)
         indicator.frame = NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
+        if let clip, !clip.loop, motion == nil {
+            let width = min(220, bounds.width - 174)
+            timeline.isHidden = width < 60
+            if !timeline.isHidden { timeline.frame = NSRect(x: 48, y: 11, width: width, height: 22) }
+            controls.setFrameSize(CGSize(width: timeline.isHidden ? 130 : 142 + width, height: 44))
+        }
         controls.setFrameOrigin(NSPoint(x: bounds.maxX - 16 - controls.frame.width,
                                         y: bounds.maxY - 16 - controls.frame.height - (window?.screen?.safeAreaInsets.top ?? 0)))
         positionPhoto()

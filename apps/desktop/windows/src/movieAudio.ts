@@ -1,14 +1,13 @@
-// WebCodecs sees audio packets, not the movie editor's playback intent.
-// Read only the ISO BMFF box headers needed to honor it. Avoid guessing
-// which track to send for alternate-language or otherwise ambiguous edits.
-export async function movieAudioEnabled(file: Blob, signal: AbortSignal) {
-  const invalid = new Error('Couldn’t verify the audio in this video.');
+// Walk ISO BMFF boxes by reading only their headers. Blob slices retain
+// the original file backing even when mdat spans several GiB.
+function boxReader(signal?: AbortSignal) {
+  const invalid = new Error('Invalid video.');
   let budget = 256;
-  async function children(parent: Blob) {
+  return async function children(parent: Blob) {
     const boxes = new Map<string, Blob[]>();
     for (let offset = 0; offset < parent.size;) {
-      signal.throwIfAborted();
-      if (--budget < 0) throw invalid;
+      signal?.throwIfAborted();
+      if (--budget < 0 || parent.size - offset < 8) throw invalid;
       const header = new DataView(await parent.slice(offset, offset + 16).arrayBuffer());
       const type = String.fromCharCode(...new Uint8Array(header.buffer, 4, 4));
       const size = header.getUint32(0);
@@ -21,7 +20,28 @@ export async function movieAudioEnabled(file: Blob, signal: AbortSignal) {
       offset += length;
     }
     return boxes;
+  };
+}
+
+// The demuxer's read cache does not bound individual metadata requests.
+// Check the movie and fragment tables before asking for even one frame.
+export async function checkMovieMetadata(file: Blob, signal?: AbortSignal) {
+  const boxes = await boxReader(signal)(file);
+  let remaining = 16 * 1024 ** 2;
+  if (boxes.get('moov')?.length !== 1) throw new Error('Invalid video.');
+  for (const type of ['moov', 'moof', 'mfra', 'sidx']) {
+    for (const box of boxes.get(type) ?? []) {
+      remaining -= box.size;
+      if (remaining < 0) throw new Error('Video metadata too large.');
+    }
   }
+}
+
+// WebCodecs sees audio packets, not the movie editor's playback intent.
+// Avoid guessing which track to send for alternate-language or otherwise ambiguous edits.
+export async function movieAudioEnabled(file: Blob, signal: AbortSignal) {
+  const invalid = new Error('Couldn’t verify the audio in this video.');
+  const children = boxReader(signal);
   function one(boxes: Map<string, Blob[]>, type: string) {
     const all = boxes.get(type);
     if (all?.length !== 1) throw invalid;

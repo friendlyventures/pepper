@@ -297,7 +297,7 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
         x < 0 || x > width || y < 0 || y > height) throw new Error('Unexpected menu arguments');
     return new Promise(resolve => {
       Menu.buildFromTemplate([
-        { label: 'Copy', icon: menuIcon(nativeImage, 'copy'), click: () => resolve('copy') },
+        { label: 'Copy', enabled: value.canCopy !== false, icon: menuIcon(nativeImage, 'copy'), click: () => resolve('copy') },
         { label: 'Save As…', icon: menuIcon(nativeImage, 'download'), accelerator: 'Ctrl+S', click: () => resolve('save') },
       ]).popup({ window: win, x, y, callback: () => resolve(null) });
     });

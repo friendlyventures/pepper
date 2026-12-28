@@ -8,7 +8,7 @@ import { livePhotoVideoURI } from '../../shared/livePhoto';
 import { useMediaSource } from '../../../mobile/useMediaSource';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
-import { saveVideo, videoBlob } from './receivedVideo';
+import { copyVideo, downloadVideo, saveVideo, videoCopyLimit } from './receivedVideo';
 import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
 import { copyClip, copyPhoto, photoMenu, saveFile, savePhoto } from './shell';
 import { GifPosterContext, posterKey } from './gifPosters';
@@ -174,19 +174,29 @@ function MediaPage(props: PageProps) {
 
 function VideoPage(props: PageProps & { inline?: string }) {
   const { loadVideo } = useChat();
-  const [attempt, setAttempt] = useState(0);
   const [clip, setClip] = useState<{ uri: string; blob: Blob; fallback?: string } | null>();
+  const unavailable = clip === null;
   const read = useEffectEvent(async (active: () => boolean) => {
-    const file = props.inline ? inlineVideo(props.inline) : await videoBlob(props.message, loadVideo, active);
-    const { sdr, hdr } = await videoRenditions(file, props.message.image!);
-    return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined };
+    const download = props.inline ? undefined : await downloadVideo(props.message, loadVideo, active);
+    try {
+      const file = download?.file ?? inlineVideo(props.inline!);
+      const { sdr, hdr } = await videoRenditions(file, props.message.image!);
+      return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined, release: download?.release };
+    } catch (error) {
+      await download?.release();
+      throw error;
+    }
   });
   useEffect(() => {
+    // Release the file on decoder failure, even if the retry page stays open.
+    if (unavailable) return;
     let active = true;
     const urls: string[] = [];
+    let cleanup: (() => Promise<void>) | undefined;
     setClip(undefined);
-    void read(() => active).then(({ sdr, hdr }) => {
-      if (!active) return;
+    void read(() => active).then(({ sdr, hdr, release }) => {
+      if (!active) return release?.();
+      cleanup = release;
       const base = URL.createObjectURL(sdr);
       urls.push(base);
       if (hdr) {
@@ -198,13 +208,14 @@ function VideoPage(props: PageProps & { inline?: string }) {
     return () => {
       active = false;
       urls.forEach(url => URL.revokeObjectURL(url));
+      void cleanup?.();
     };
-  }, [loadVideo, attempt, props.inline]);
+  }, [loadVideo, unavailable, props.inline]);
   // A positive capability probe doesn't guarantee successful playback. Keep
   // the already downloaded base and fall back exactly once, without a retry.
   const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
   return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
-    retry={() => setAttempt(n => n + 1)} failed={failed} poster={null} onLoadStart={undefined} />;
+    retry={() => setClip(undefined)} failed={failed} poster={null} onLoadStart={undefined} />;
 }
 
 type Portrait = { uri: string; caption: string; dismiss: () => void; failed: () => void };
@@ -271,8 +282,11 @@ function MediaViewer(props: GalleryPage | Portrait) {
       setError('');
       const kind = message?.image?.kind;
       if (page?.blob) {
-        if (action === 'copy') await copyClip(await page.blob.arrayBuffer(), 'video');
-        else await saveVideo(page.blob);
+        const active = () => !!surface.current;
+        if (action === 'copy') {
+          if (page.blob.size > videoCopyLimit) return setError('This video is too large to copy. Use Save As instead.');
+          await copyVideo(page.blob, active);
+        } else await saveVideo(page.blob, active);
       } else if (action === 'copy') {
         if (kind) await copyClip(uri, kind);
         else await copyPhoto(uri, motionSize);
@@ -288,7 +302,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
     menuOpen.current = true;
     show();
     try {
-      const action = await photoMenu(Math.round(x), Math.round(y));
+      const action = await photoMenu(Math.round(x), Math.round(y), (page?.blob?.size ?? 0) <= videoCopyLimit);
       if (surface.current) await act(action);
     } catch { setError('Couldn’t open the menu.'); }
     finally {

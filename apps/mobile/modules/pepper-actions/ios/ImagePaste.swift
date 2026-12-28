@@ -132,12 +132,12 @@ enum AppleMediaProvider {
         return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
       }
       let copy = MotionAttachment.temporary(url.pathExtension)
-      // The explicit photo-picker path supports original movies up to 4 GiB.
-      // Clipboard/share conversions stay at the 128 MiB media input limit.
-      let limit = fromPicker && importer != nil && type == .movie
+      // Only file-backed composer imports support large movies. The inline
+      // share extension and animated loops keep their smaller input bound.
+      let limit = importer != nil && type == .movie && !loop
         ? originalMovieLimit : MotionAttachment.inputLimit
       do {
-        try copyBounded(url, to: copy, limit: limit)
+        try copyBounded(url, to: copy, limit: limit, progress: progress)
       } catch {
         return DispatchQueue.main.async { if !progress.isCancelled { completion(nil) } }
       }
@@ -163,7 +163,7 @@ enum AppleMediaProvider {
     return progress
   }
 
-  static func copyBounded(_ source: URL, to destination: URL, limit: Int) throws {
+  static func copyBounded(_ source: URL, to destination: URL, limit: Int, progress: Progress? = nil) throws {
     guard source.isFileURL, destination.isFileURL, (1...originalMovieLimit).contains(limit) else {
       throw CocoaError(.fileReadUnsupportedScheme)
     }
@@ -188,8 +188,9 @@ enum AppleMediaProvider {
       defer { try? output.close() }
       var copied = 0
       while true {
+        if progress?.isCancelled == true { throw CancellationError() }
         // Recheck while streaming in case the provider mutates its file.
-        let bytes = try input.read(upToCount: min(copyChunk, limit - copied + 1)) ?? Data()
+        let bytes = try autoreleasepool { try input.read(upToCount: min(copyChunk, limit - copied + 1)) ?? Data() }
         if bytes.isEmpty { break }
         guard bytes.count <= limit - copied else { throw CocoaError(.fileReadTooLarge) }
         try output.write(contentsOf: bytes)

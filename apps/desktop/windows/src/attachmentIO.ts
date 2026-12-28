@@ -19,8 +19,10 @@ export async function prepareFile(file: File, originals: boolean, active: () => 
       for (let offset = 0; offset < file.size; offset += chunk) {
         if (!active()) throw new Error('Attachment canceled.');
         const data = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
+        if (!active()) throw new Error('Attachment canceled.');
         await largeFiles.write(id, offset, data.toBase64());
       }
+      if (!active()) throw new Error('Attachment canceled.');
       await largeFiles.finish(id);
       return { kind: 'file', name, size: file.size, jpeg: '', localFileId: id };
     } catch (error) {

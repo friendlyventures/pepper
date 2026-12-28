@@ -1335,7 +1335,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   // unfinished export. It must never send a stale caption or a subset.
   useLayoutEffect(() => () => {
     exportTask.current?.abort();
-  }, [composer, slots, allowPhotos, stalePhoto, canSendOriginal, canSendMotionPhotos, chat.canSendExtendedMedia, chat.canSendHdrVideo, draft.previewing, account.id, peer]);
+  }, [composer, slots, allowPhotos, stalePhoto, canSendOriginal, canSendMotionPhotos, chat.canSendExtendedMedia, chat.canSendHdrVideo, chat.canSendLargeVideo, draft.previewing, account.id, peer]);
   // A group caption can mention or reply to a bot. Reconfirm the audience
   // if the grant changes before this draft reaches the durable queue.
   useLayoutEffect(() => {
@@ -1634,7 +1634,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         } else {
           prepared = await prepareDraftSend(photos, {
             canSendExtendedMedia: chat.canSendExtendedMedia, canSendMotionPhotos, bot: !!contact?.bot, signal,
-            canSendHdrVideo: chat.canSendHdrVideo,
+            canSendHdrVideo: chat.canSendHdrVideo, canSendLargeVideo: chat.canSendLargeVideo,
           });
         }
         if (signal.aborted || !draft.canSubmit()) return;

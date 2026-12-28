@@ -28,6 +28,14 @@ actor MacDraftMedia {
 
   static func close() { try? FileManager.default.removeItem(at: root) }
 
+  static func privateFolder() throws -> URL {
+    let files = FileManager.default
+    try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    return folder
+  }
+
   private final class Snapshot {
     let folder: URL
     let url: URL
@@ -36,12 +44,9 @@ actor MacDraftMedia {
     var claimed = false
 
     init(movie: Bool, originalName: String?) throws {
-      let files = FileManager.default
       self.movie = movie
       self.originalName = originalName
-      try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+      folder = try MacDraftMedia.privateFolder()
       url = folder.appendingPathComponent(movie ? "source.mov" : "source.image")
     }
 
@@ -172,12 +177,14 @@ actor MacDraftMedia {
   }
 
   func export(_ id: String, plan: [String: NSNumber]) async throws -> [String: Any] {
-    guard let source = sources[id], let limit = plan["maxBytes"]?.intValue,
-          (1...64 * 1024 * 1024).contains(limit) else { throw CocoaError(.fileReadNoSuchFile) }
+    guard let source = sources[id], let requested = plan["maxBytes"],
+          let limit = Int(exactly: requested.doubleValue),
+          (1...(source.movie ? DraftVideo.movieLimit : 8 * 1024 * 1024)).contains(limit)
+    else { throw CocoaError(.fileReadNoSuchFile) }
     defer { withExtendedLifetime(source) {} }
     let output = source.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.movie ? "mp4" : "image")
     defer { try? FileManager.default.removeItem(at: output) }
-    try source.checkSpace(limit * 2)
+    try source.checkSpace(min(limit, DraftVideo.pairLimit) * 2)
     try Task.checkCancellation()
     let width: Int, height: Int
     var hdrSize: Int?
@@ -205,6 +212,9 @@ actor MacDraftMedia {
       try photo.data.write(to: output, options: .withoutOverwriting)
     }
     try Task.checkCancellation()
+    let size = try FileManager.default.attributesOfItem(atPath: output.path)[.size] as? Int
+    guard let size, (1...limit).contains(size) else { throw CocoaError(.fileReadTooLarge) }
+    try source.checkSpace(size)
     var result = try await spool.stage(output, large: true)
     result.removeValue(forKey: "name")
     if let hdrSize { result["hdrSize"] = hdrSize }

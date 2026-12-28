@@ -81,7 +81,7 @@ function useDesktopMedia(chat: ChatsProps, person: Person, drafts: Map<string, D
   // A caption can address a bot even in a group. A change of audience
   // during encoding invalidates the original consent.
   useLayoutEffect(() => cancel, [cancel, chat.account.id, peer, person.bot?.accessRevision,
-    person.group?.botAccessRevision, person.deleted, extended, chat.canSendHdrVideo, allowFile]);
+    person.group?.botAccessRevision, person.deleted, extended, chat.canSendHdrVideo, chat.canSendLargeVideo, allowFile]);
 
   const select = useCallback((quality: MediaQuality, id?: string) => {
     const current = drafts.get(peer);

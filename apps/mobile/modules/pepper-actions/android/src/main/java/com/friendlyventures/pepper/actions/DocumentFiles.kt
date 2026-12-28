@@ -95,7 +95,7 @@ internal suspend fun saveAttachment(context: AppContext, name: String, jpeg: Str
 }
 
 private const val CHUNK = 1024 * 1024
-private const val MAX_ORIGINAL = 1L shl 32
+internal const val MAX_ORIGINAL = 1L shl 32
 
 // Only an opaque UUID crosses the bridge. Upload snapshots survive relaunch
 // and must never be evicted as cache or included in an Android backup.
