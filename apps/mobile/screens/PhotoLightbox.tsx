@@ -165,6 +165,13 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
 }) {
   const mode = current || canPreloadPhoto(message) ? true : 'cached';
   const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, mode);
+  // Each keyed page gets one promotion. Keep an in-flight preload, but if
+  // it failed, give selection its own attempt before showing manual Retry.
+  const [promoting, setPromoting] = useState(!current && mode === true);
+  if (promoting && current && source !== undefined) {
+    setPromoting(false);
+    if (source === null) retry();
+  }
   const { width, height } = useWindowDimensions();
   const { s: styles } = useStyles();
   const [decoded, setDecoded] = useState<string>();
