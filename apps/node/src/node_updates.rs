@@ -24,12 +24,13 @@ pub(crate) enum MediaWrites {
     Legacy,
     Extended,
     Paired,
+    LargeVideo,
 }
 
 impl MediaWrites {
     fn committed() -> Self {
         let Some(status) = env::var_os("PEPPER_UPDATE_STATUS") else {
-            return Self::Paired;
+            return Self::LargeVideo;
         };
         let journal = Path::new(&status).with_file_name("journal.json");
         Self::from_journal(&journal).unwrap_or(Self::Legacy)
@@ -57,7 +58,9 @@ impl MediaWrites {
         if parts.next().is_some() {
             return None;
         }
-        Some(if version >= [0, 71, 0] {
+        Some(if version >= [0, 77, 0] {
+            Self::LargeVideo
+        } else if version >= [0, 71, 0] {
             Self::Paired
         } else if version >= [0, 69, 0] {
             Self::Extended
@@ -79,7 +82,7 @@ static MEDIA: std::sync::LazyLock<tokio::sync::watch::Sender<MediaWrites>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::channel(MediaWrites::committed()).0);
 
 fn refresh_media() -> bool {
-    if MediaWrites::current() == MediaWrites::Paired {
+    if MediaWrites::current() == MediaWrites::LargeVideo {
         return false;
     }
     let committed = MediaWrites::committed();
@@ -242,4 +245,27 @@ pub(crate) fn watch(db: &Shared) {
             }
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn large_video_waits_for_the_committed_launcher_version() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = root.path().join("journal.json");
+    for (current, allowed) in [
+        ("0.76.5", false),
+        ("0.77.0-rc", false),
+        ("0.77.0", true),
+        ("0.78.0", true),
+    ] {
+        fs::write(
+            &journal,
+            json!({ "status": { "current": current } }).to_string(),
+        )?;
+        assert_eq!(
+            MediaWrites::from_journal(&journal) == Some(MediaWrites::LargeVideo),
+            allowed
+        );
+    }
+    Ok(())
 }

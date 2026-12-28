@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { clip, motionPhotoFixture, still } from '../apps/mobile/test/motionPhotoFixture.mjs';
@@ -32,13 +32,15 @@ function device(home) {
   };
 }
 
-async function start(t, initialBinary) {
-  const demo = await pilot(Number(process.env.MEDIA_TEST_PORT || 18960), { initialBinary });
+async function start(t, initialBinary, third = false) {
+  const demo = await pilot(Number(process.env.MEDIA_TEST_PORT || 18960), { initialBinary, third });
   t.after(() => demo.stop());
   const sender = device(demo.shayne);
   const second = device(demo.shayne);
   const recipient = device(demo.alex);
+  const late = third ? device(demo.jo) : undefined;
   demo.relay();
+  if (third) await demo.jo.start();
   const [, receiver] = await Promise.all([demo.shayne.start({ upgrade: true }), demo.alex.start()]);
   assert.equal((await sender.sync()).canSendExtendedMedia, true);
   async function restartRecipient() {
@@ -47,7 +49,7 @@ async function start(t, initialBinary) {
     await exited;
     await demo.alex.start();
   }
-  return { sender, second, recipient, restartRecipient };
+  return { sender, second, recipient, restartRecipient, late };
 }
 
 async function join(owner, member) {
@@ -75,7 +77,7 @@ async function receive(recipient, target, image, caption) {
     messages = (await recipient.sync(target.group)).messages.filter(m =>
       m.sender === target.sender && m.id === target.id);
     return messages.length > 0;
-  });
+  }, image.size > 64 * chunk ? 180_000 : undefined);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].body, caption);
   assert.deepEqual(messages[0].image, image);
@@ -177,7 +179,8 @@ test('one offline group member never holds up the others, even across a sender r
 });
 
 async function probe(sender, target, image, status = 200) {
-  const feature = image.motionSize ? { motion: true } : image.hdrSize ? { hdr: true } : {};
+  const feature = image.motionSize ? { motion: true } : image.hdrSize ? { hdr: true } :
+    image.kind === 'video' && image.size > 64 * chunk ? { largeVideo: true } : {};
   const result = await sender.transfer({ action: 'probe', ...target, ...feature }, status);
   if (status === 200) assert.deepEqual(result, { supported: true, ...feature });
 }
@@ -198,14 +201,24 @@ async function verifyDownload(device, target, image, bytes) {
       assert.equal(digest(Buffer.from(response.jpeg, 'base64')), digest(expected));
       return;
     }
+    // Seek backwards from the last (often partial) page before reading sequentially.
+    if (expected.length > 64 * chunk) {
+      for (const offset of [Math.floor((expected.length - 1) / chunk), Math.floor(expected.length / (2 * chunk))]) {
+        const pos = offset * chunk;
+        const { data } = await device.transfer({ action: 'get', ...reference, offset: pos });
+        assert.equal(digest(Buffer.from(data, 'base64')), digest(expected.subarray(pos, pos + chunk)));
+      }
+    }
+    const source = createHash('sha256');
     const hash = createHash('sha256');
     for (let offset = 0; offset < expected.length; offset += chunk) {
       const { data } = await device.transfer({ action: 'get', ...reference, offset });
       const part = Buffer.from(data, 'base64');
       assert.equal(part.length, Math.min(chunk, expected.length - offset));
+      source.update(expected.subarray(offset, offset + chunk));
       hash.update(part);
     }
-    assert.equal(hash.digest('hex'), digest(expected));
+    assert.equal(hash.digest('hex'), source.digest('hex'));
     if (!paired && image.hdrSize) {
       await device.transfer({ action: 'get', ...target, offset: expected.length }, 400);
     }
@@ -222,14 +235,14 @@ async function verifyDownload(device, target, image, bytes) {
   await read(bytes, legacy.pairedSize ? true : undefined);
 }
 
-async function deliverChunks(sender, second, recipient, bytes, media, group) {
+async function deliverChunks(sender, second, recipient, bytes, media, group, late) {
   const seed = randomUUID();
   // Exercise both ordinary submissions and a chunked first member of a photo set.
-  const id = group ? seed.slice(0, 14) + '8a20' + seed.slice(18) : seed;
+  const id = group && !media.kind ? seed.slice(0, 14) + '8a20' + seed.slice(18) : seed;
   const size = bytes.length;
   const target = group ? { group } : { peer: recipient.id };
-  await probe(sender, target, media);
   const image = { ...media, size };
+  await probe(sender, target, image);
   const body = 'Keep this caption';
   const send = (client, dimensions, status) => {
     const draft = { ...target, body, submissionId: id, image: { ...dimensions, uploadId: id } };
@@ -262,7 +275,15 @@ async function deliverChunks(sender, second, recipient, bytes, media, group) {
   await read(1, 400);
   await read(Math.ceil(size / chunk) * chunk, 400);
   await verifyDownload(recipient, reference, image, bytes);
-  if (group) {
+  if (late) {
+    // The new member joins after the original upload and must replay history.
+    await sender.groups({ action: 'add', group, members: [late.id] });
+    await until(async () => (await late.sync(group)).invitations.some(i => i.id === group));
+    await late.groups({ action: 'respond', group, accept: true });
+    await receive(late, reference, synced, body);
+    await verifyDownload(late, reference, image, bytes);
+  }
+  if (group && !media.kind) {
     assert.equal(message.id.slice(14, 18), '8a20');
     const photo = await jpeg();
     const { message: sibling } = await sender.groups({
@@ -271,12 +292,15 @@ async function deliverChunks(sender, second, recipient, bytes, media, group) {
     assert.equal(sibling.id, message.id.replace('-8a20-', '-8a21-'));
     await receive(recipient, { ...reference, id: sibling.id },
       { width: photo.width, height: photo.height, size: photo.size }, '');
+  }
+  if (group) {
     await recipient.transfer({ action: 'get', sender: sender.id, id: message.id, offset: 0 }, 404);
     await recipient.request('forward', {
       source: group, message: { sender: sender.id, id: message.id }, recipient: sender.id,
       id: randomUUID(), expectedEditedAt: 0, hideSender: true, hideCaption: false, paired,
     });
-    await until(async () => (await sender.sync()).messages.some(m => m.sender === recipient.id));
+    await until(async () => (await sender.sync()).messages.some(m => m.sender === recipient.id),
+      size > 64 * chunk ? 180_000 : undefined);
     await sender.groups({ action: 'delete', ...reference, scope: 'everyone' });
   } else {
     await recipient.request('image', { ...reference, paired }, 404);
@@ -292,6 +316,52 @@ async function deliverChunks(sender, second, recipient, bytes, media, group) {
     await verifyDownload(sender, { sender: copy.sender, id: copy.id }, image, bytes);
   }
 }
+
+test('large video support waits for launcher commitment on both sides of a conversation', async t => {
+  const demo = await pilot(Number(process.env.MEDIA_TEST_PORT || 18960));
+  t.after(() => demo.stop());
+  const [sender, recipient] = [demo.shayne, demo.alex].map(device);
+  const status = demo.alex.data + '/status.json';
+  const commit = current => writeFileSync(demo.alex.data + '/journal.json', JSON.stringify({ status: { current } }));
+  writeFileSync(status, JSON.stringify({ current: '0.77.0', phase: 'checking', automatic: false, hour: 0 }));
+  commit('0.76.5');
+  demo.relay();
+  await Promise.all([demo.shayne.start(), demo.alex.start({ updateStatus: status })]);
+  const small = { kind: 'video', size: 64 * chunk };
+  const large = { ...small, size: small.size + 1 };
+  assert.equal((await recipient.sync()).canSendLargeVideo, false);
+  await probe(sender, { peer: recipient.id }, small);
+  await probe(sender, { peer: recipient.id }, large, 422);
+  await probe(recipient, { peer: sender.id }, large, 503);
+
+  commit('0.77.0');
+  await until(async () => (await recipient.sync()).canSendLargeVideo);
+  await probe(sender, { peer: recipient.id }, large);
+  await probe(recipient, { peer: sender.id }, large);
+});
+
+// Opt in with a generated progressive 1920x1080 H.264 MP4. Keep the fixture
+// on disk, including when checking a second copy after the original is deleted.
+test('large playable video crosses homes in a group and forwards independently', {
+  skip: !process.env.PEPPER_TEST_VIDEO,
+}, async t => {
+  const fd = openSync(process.env.PEPPER_TEST_VIDEO, 'r');
+  t.after(() => closeSync(fd));
+  const length = fstatSync(fd).size;
+  assert.ok(length > 150 * chunk && length <= 4096 * chunk);
+  const bytes = {
+    length,
+    subarray(start, end) {
+      const part = Buffer.alloc(Math.min(end, length) - start);
+      assert.equal(readSync(fd, part, 0, part.length, start), part.length);
+      return part;
+    },
+  };
+  const { sender, second, recipient, late } = await start(t, undefined, true);
+  assert.equal((await sender.sync()).canSendLargeVideo, true);
+  await deliverChunks(sender, second, recipient, bytes,
+    { kind: 'video', width: 1920, height: 1080 }, await join(sender, recipient), late);
+});
 
 // A trailing ISO BMFF free box exercises the chunk boundary without changing
 // sample offsets or needing a video encoder on the test host.
