@@ -20,10 +20,10 @@ async function output(name, value) {
 }
 
 async function main(mode) {
-  if (!['--latest', '--draft', '--public'].includes(mode)) throw new Error('Unknown verification mode');
+  if (!['--latest', '--public'].includes(mode)) throw new Error('Unknown verification mode');
   const key = await releaseKey();
   const readLatest = () => checkUpdate({ current: '0.0.0', key, signal: AbortSignal.timeout(30000) });
-  let latest = mode === '--draft' ? null : await readLatest();
+  let latest = await readLatest();
   // CI verifies the public feed independently of an unreleased version in source.
   const version = mode === '--latest' ? latest?.version : require('../package.json').version;
   if (!version) throw new Error('Missing Windows release');
@@ -42,16 +42,12 @@ async function main(mode) {
   const dir = await mkdtemp(path.join(tmpdir(), 'pepper-verify-'));
   const file = name => path.join(dir, name);
   try {
-    if (mode === '--draft') {
-      execFileSync('gh', ['release', 'download', tag, '-R', repository, '-D', dir], { stdio: 'inherit' });
-    } else {
-      // Exercise the same anonymous latest URL and signature check as installed apps.
-      if (latest?.version !== version) throw new Error('Latest update does not point to ' + tag);
-      for (const [name, limit] of [['windows.json', 4096], ['SHA256SUMS', 4096],
-        [installer + '.blockmap', 4 * 1024 * 1024], [installer, latest.size]]) {
-        execFileSync('curl', ['-fsSL', '--proto', '=https', '--max-time', '300', '--max-filesize', String(limit),
-          '-o', file(name), `${releases}/download/${tag}/${name}`], { stdio: 'inherit' });
-      }
+    // Exercise the same anonymous latest URL and signature check as installed apps.
+    if (latest?.version !== version) throw new Error('Latest update does not point to ' + tag);
+    for (const [name, limit] of [['windows.json', 4096], ['SHA256SUMS', 4096],
+      [installer + '.blockmap', 4 * 1024 * 1024], [installer, latest.size]]) {
+      execFileSync('curl', ['-fsSL', '--proto', '=https', '--max-time', '300', '--max-filesize', String(limit),
+        '-o', file(name), `${releases}/download/${tag}/${name}`], { stdio: 'inherit' });
     }
     const manifest = verifyManifest(JSON.parse(await readFile(file('windows.json'), 'utf8')), key);
     if (manifest.version !== version) throw new Error('Unexpected version in signed manifest');
