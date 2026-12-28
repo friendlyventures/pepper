@@ -20,7 +20,7 @@ Exit 1 means a check failed. A GitHub 404 can also mean insufficient access. Com
 ## Provisioning
 
 - Verify name availability, support contacts, privacy disclosures and approved beta audiences. Check domain renewal, registrar lock, DNS and TLS ownership.
-- Confirm the public source repositories `friendlyventures/pepper-source`, `pepper-node`, `pepper-windows`, `pepper-hermes` and `dot-pepper-bridge`. Release maintainers also need access to the private `pepper-ops` publisher. Verify each checkout's remote before publishing.
+- Confirm the public source repositories `friendlyventures/pepper`, `pepper-node`, `pepper-windows`, `pepper-hermes` and `dot-pepper-bridge`. Release maintainers also need access to the private `pepper-ops` publisher. Verify each checkout's remote before publishing.
 - Register the app identities and profiles. Review the scope of developer credentials. Use distinct signing material for Pepper OTA, Sparkle, Windows updates and node bundles. Protect and test recovery of keys outside the source tree.
 
 ### Hosting and release isolation
