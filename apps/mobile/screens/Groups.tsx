@@ -92,19 +92,21 @@ export function GroupInvitation({ invite, actions }: { invite: GroupInvite; acti
   return (
     <View style={s.card}>
       <View style={s.row}>
-        <Avatar person={invite.inviter} size={40} />
+        <Avatar person={invite.inviter} size={42} />
         <View style={s.flex}>
           <Text style={base.title}>{invite.name}</Text>
-          <Text style={base.copy}>{invite.inviter.name} invited you to join</Text>
+          <Text style={base.note}>Invited by {invite.inviter.name}</Text>
         </View>
       </View>
       <Text style={base.note}>{joinAudience}</Text>
       <View style={s.row}>
-        <Pressable accessibilityRole="button" disabled={pending} style={s.secondary}
+        <Pressable accessibilityRole="button" disabled={pending}
+          style={({ pressed }) => [s.secondary, s.flex, (pending || pressed) && base.pressed]}
           onPress={() => run(() => actions.respond(invite.id, false))}>
           <Text style={s.link}>Decline</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" disabled={pending} style={s.primary}
+        <Pressable accessibilityRole="button" disabled={pending}
+          style={({ pressed }) => [s.primary, s.flex, (pending || pressed) && base.pressed]}
           onPress={() => run(() => actions.respond(invite.id, true))}>
           <Text style={s.confirm}>Join</Text>
         </Pressable>
@@ -311,7 +313,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   compactPortrait: { paddingRight: 7, paddingVertical: 7 },
   compactCamera: { bottom: 0, right: 0, width: 21, height: 21 },
   content: { padding: 18, paddingBottom: 36 },
-  card: { backgroundColor: color.panel, padding: 14, borderRadius: 20, marginHorizontal: 16, marginVertical: 6, gap: 12 },
+  card: { backgroundColor: color.surface, padding: 16, borderRadius: 18, marginHorizontal: 20, marginVertical: 5, gap: 9 },
   header: { gap: 12, marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, minHeight: 60 },
