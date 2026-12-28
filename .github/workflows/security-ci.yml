@@ -193,14 +193,15 @@ jobs:
         run: |
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 install cargo-audit --version 0.22.2 --locked
-      - name: Check all Rust lockfiles against current advisories
+      - name: Check all Rust lockfiles for advisories and yanked crates
         if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
         run: |
-          set -euo pipefail
-          cargo audit --file apps/node/Cargo.lock
-          cargo audit --no-fetch --file apps/desktop/windows/transport/Cargo.lock
-          cargo audit --no-fetch --file apps/mobile/modules/pepper-iroh/rust/Cargo.lock
-          cargo audit --no-fetch --file examples/bots/rust/Cargo.lock
+          python3 ci/test-audit-cargo.py
+          python3 ci/audit-cargo.py \
+            apps/node/Cargo.lock \
+            apps/desktop/windows/transport/Cargo.lock \
+            apps/mobile/modules/pepper-iroh/rust/Cargo.lock \
+            examples/bots/rust/Cargo.lock
 
   rust-inputs:
     runs-on: ubuntu-24.04
