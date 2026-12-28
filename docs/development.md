@@ -73,4 +73,21 @@ npm run test:nodes
 
 The last command runs disposable nodes and tests exchange, recovery and media delivery across restarts. For shared UI changes, compare [client behavior](client-parity.md) across all four platforms.
 
+### Test large videos
+
+The regular tests use small fixtures and simulated file offsets. To check a real transfer, build the node and generate a minute of synthetic 1080p footage with FFmpeg. Run these commands in a shell with FFmpeg and libx264 available. Allow about 1 GiB of free disk space.
+
+```sh
+cargo build --locked --manifest-path apps/node/Cargo.toml --bin pepper-node
+ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=1920x1080:rate=30 \
+  -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 -t 60 -map_metadata -1 \
+  -c:v libx264 -preset ultrafast -threads 4 -pix_fmt yuv420p -b:v 22M -minrate 22M \
+  -maxrate 22M -bufsize 11M -x264-params nal-hrd=cbr -c:a aac -b:a 128k pepper-test.mp4
+env PEPPER_TEST_VIDEO=pepper-test.mp4 node --test --test-name-pattern='large playable video' scripts/media.test.mjs
+```
+
+The test starts three temporary nodes, restarts the sender during upload and restarts the recipient before download. It reads chunks out of order, replays history for a late joiner and checks the forwarded copy after deletion. It compares each download with the source. Delete `pepper-test.mp4` afterwards. For a client check, open the clip, wait for the download, seek near the end and save a copy. Also close the viewer mid-download and check that the temporary file disappears.
+
+To check compatibility, set `PEPPER_VIDEO_PREVIOUS_BIN` to the path of a 1.1.0 node binary and run `node --test --test-name-pattern="an older node accepts" scripts/media.test.mjs`. The test checks the 64 MiB boundary for direct and group sends and delivers a smaller video.
+
 See [publishing mobile releases](mobile-releases.md) for TestFlight, Google Play and signed over-the-air updates.

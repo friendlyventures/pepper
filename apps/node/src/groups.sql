@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS group_avatars(
 CREATE TABLE IF NOT EXISTS group_attachment_history(
  group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE
 ) STRICT;
+CREATE TABLE IF NOT EXISTS group_large_video_history(
+ group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE
+) STRICT;
 CREATE TABLE IF NOT EXISTS group_paired_media_history(
  group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE
 ) STRICT;

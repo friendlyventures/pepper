@@ -31,6 +31,8 @@ pub(crate) struct Hello {
     #[serde(default)]
     pub(super) paired_media: bool,
     #[serde(default)]
+    pub(super) large_video: bool,
+    #[serde(default)]
     pub(super) bots: bool,
     #[serde(default)]
     pub(super) bot_posts: bool,
@@ -61,6 +63,8 @@ pub(crate) enum Summary {
         extended_media: bool,
         #[serde(default)]
         paired_media: bool,
+        #[serde(default)]
+        large_video: bool,
         #[serde(default)]
         bot_profiles: Option<Vec<(Uuid, i64)>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +246,7 @@ impl Store {
                 png_photos: true,
                 extended_media: writes >= MediaWrites::Extended,
                 paired_media: writes >= MediaWrites::Paired,
+                large_video: writes >= MediaWrites::LargeVideo,
                 bots: true,
                 bot_posts: true,
                 bot_edits: true,
@@ -285,6 +290,10 @@ impl Store {
             let tx = self.db.unchecked_transaction()?;
             // A pending invite may predate the first file in this chat.
             if matches!(signal.data.action, Action::Respond { accept: true, .. }) {
+                ensure!(
+                    hello.large_video || !self.group_has_large_video(g)?,
+                    Denied::ExtendedMediaUnavailable
+                );
                 ensure!(
                     hello.paired_media || !self.group_has_paired_media(g)?,
                     Denied::ExtendedMediaUnavailable
@@ -363,6 +372,7 @@ impl Store {
             png_photos: true,
             extended_media: writes >= MediaWrites::Extended,
             paired_media: writes >= MediaWrites::Paired,
+            large_video: writes >= MediaWrites::LargeVideo,
             png_avatars: Some(
                 profiles
                     .iter()
@@ -412,6 +422,7 @@ impl Store {
             png_photos,
             extended_media,
             paired_media,
+            large_video,
             member_profile,
             bot_profiles,
             png_avatars,
@@ -448,6 +459,10 @@ impl Store {
         );
         // A peer can restore an older binary or join concurrently
         // with a first forward on another member's node.
+        ensure!(
+            large_video || !self.group_has_large_video(g)?,
+            Denied::ExtendedMediaUnavailable
+        );
         ensure!(
             paired_media || !self.group_has_paired_media(g)?,
             Denied::ExtendedMediaUnavailable

@@ -575,7 +575,7 @@ pub(super) fn validate_visual(
     size: usize,
     inspect: impl FnOnce(&[u8]) -> Result<()>,
 ) -> Result<()> {
-    ensure!(size <= super::images::MAX_EXTENDED_VIDEO, Denied::Invalid);
+    ensure!(size <= super::images::MAX_PAIRED_VIDEO, Denied::Invalid);
     validate(manifest, size as u64)?;
     let mut bytes = Vec::with_capacity(size);
     while bytes.len() < size {

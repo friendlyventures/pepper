@@ -43,6 +43,7 @@ fn transfer(from: &Store, to: &Store, g: &str) -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -219,6 +220,7 @@ fn group_avatars_converge_without_requiring_a_new_post_format() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -410,6 +412,7 @@ fn group_typing_ends_only_for_the_new_messages_author() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -461,6 +464,7 @@ fn deleted_payloads_stay_gone_on_replay_and_offline_forwarding() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -667,6 +671,7 @@ async fn album_caption_reactions_keep_signed_group_history_compatible() -> Resul
             png_photos: true,
             extended_media: true,
             paired_media: true,
+            large_video: true,
             bots: true,
             bot_posts: true,
             bot_edits: true,
@@ -700,6 +705,69 @@ async fn album_caption_reactions_keep_signed_group_history_compatible() -> Resul
     transfer(&a, &b, &g)?;
     assert!(b.group_source(&g, target).is_err());
     assert!(a.sync_device(&phone, 0)?.reaction_alerts.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn large_video_requires_support_for_pending_invites_and_history_replay() -> Result<()> {
+    use crate::store::large_files::{CHUNK_BYTES, put};
+    use serde_json::{from_value, json};
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("a");
+    let mut a = Store::open(&path, Some("A"))?;
+    let mut b = Store::open(&root.path().join("b"), Some("B"))?;
+    pair(&a, &b)?;
+    let (me, peer) = (a.account.id, b.account.id);
+    let phone = a.test_device()?;
+    let db = Shared::new(Store::open(&path, None)?);
+    let g = a.create_group(None, &[peer])?;
+    transfer_signal(&mut a, &b, &g)?;
+    b.respond_group(&g, true)?;
+
+    // The invitation is already in flight. Publish the first large movie
+    // while the group still contains only the owner. Reuse one padding page.
+    let id = Uuid::new_v4();
+    let size = 65 * CHUNK_BYTES;
+    let clip = include_bytes!("../tests/fixtures/clip.mp4");
+    let mut page = vec![0; CHUNK_BYTES as usize];
+    page[..clip.len()].copy_from_slice(clip);
+    page[clip.len() + 4..clip.len() + 8].copy_from_slice(b"free");
+    for offset in (0..size).step_by(page.len()) {
+        put(&a.db, id, size, offset, &page)?;
+        if offset == 0 {
+            page.fill(0);
+        }
+    }
+    db.group_action(
+        phone.clone(),
+        from_value(json!({
+            "action":"send", "group":g, "submissionId":id, "body":"",
+            "image":{"kind":"video","width":32,"height":24,"size":size,"uploadId":id}
+        }))?,
+    )
+    .await?;
+    assert!(a.group_has_large_video(&g)?);
+    let mut hello = b
+        .group_jobs()?
+        .into_iter()
+        .find(|job| job.hello.group == g && job.hello.is_signal())
+        .unwrap()
+        .hello;
+    hello.large_video = false;
+    assert!(a.group_summary(peer, &hello).is_err());
+    transfer_signal(&mut b, &a, &g)?;
+    hello.signal = None;
+    let mut old = b.group_summary(me, &hello)?;
+    if let Summary::Progress { large_video, .. } = &mut old {
+        *large_video = false;
+    }
+    assert!(a.group_batch(&g, peer, old).is_err());
+    // A disconnected member cannot silently fall back to the smaller format.
+    assert!(
+        db.probe_extended_media(phone, None, Some(g), false, true)
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
@@ -765,11 +833,11 @@ async fn check_photo_history(paired: bool) -> Result<()> {
     assert_eq!(b.group_has_paired_media(&g)?, paired);
     // A member can go offline with or without a recent capability snapshot.
     // Group admission and actual delivery still enforce the format.
-    db.probe_extended_media(phone.clone(), None, Some(g.clone()), paired)
+    db.probe_extended_media(phone.clone(), None, Some(g.clone()), paired, false)
         .await?;
     db.group_action(phone.clone(), send()?).await?;
     a.observe_media(peer, None)?;
-    db.probe_extended_media(phone.clone(), None, Some(g.clone()), paired)
+    db.probe_extended_media(phone.clone(), None, Some(g.clone()), paired, false)
         .await?;
     db.group_action(phone, send()?).await?;
     assert_eq!(count(&a, &g)?, 3);
@@ -1181,6 +1249,7 @@ fn group_media_migration_preserves_hidden_replay_and_collects_last_copy() -> Res
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -1301,6 +1370,7 @@ fn clips_survive_direct_repair_and_group_catchup() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -1484,6 +1554,7 @@ fn bounded_history_is_atomic_and_replay_safe() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -1571,6 +1642,7 @@ fn delivery_recovers_from_peer_prefix_and_respects_original_grants() -> Result<(
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -1867,6 +1939,7 @@ fn rich_group_cards_keep_the_post_chain_compatible_and_bind_images_to_the_author
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -2009,6 +2082,7 @@ fn group_interactions_are_author_scoped_and_order_independent() -> Result<()> {
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -2283,6 +2357,7 @@ async fn group_mentions_bind_the_signed_caption_and_follow_edits_and_redaction()
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,
@@ -2450,6 +2525,7 @@ fn jpeg_only_peer_still_gets_activity_and_group_posts_then_upgrades() -> Result<
         png_photos: true,
         extended_media: true,
         paired_media: true,
+        large_video: true,
         bots: true,
         bot_posts: true,
         bot_edits: true,

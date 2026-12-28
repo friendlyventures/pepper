@@ -475,6 +475,10 @@ impl Shared {
                 MediaWrites::current() >= MediaWrites::Extended,
                 Denied::MediaUpdating
             ),
+            Capability::LargeVideo => ensure!(
+                MediaWrites::current() >= MediaWrites::LargeVideo,
+                Denied::MediaUpdating
+            ),
             Capability::PairedMedia => ensure!(
                 MediaWrites::current() >= MediaWrites::Paired,
                 Denied::MediaUpdating
@@ -1107,7 +1111,9 @@ impl Store {
     // Resolve references against the same visible bytes as submission. A
     // photo's dimensions alone cannot distinguish PNG from legacy JPEG.
     fn upload_capability(&self, upload: &images::Upload) -> Result<Option<Capability>> {
-        Ok(if upload.is_paired() {
+        Ok(if upload.is_large_video() {
+            Some(Capability::LargeVideo)
+        } else if upload.is_paired() {
             Some(Capability::PairedMedia)
         } else if upload.is_extended() {
             Some(Capability::ExtendedMedia)

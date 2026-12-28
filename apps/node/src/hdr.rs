@@ -1,6 +1,6 @@
 //! A normal, independently playable AVC movie followed by one declared
 //! top-level uuid box. Offsets in either movie are relative to its own start.
-use super::{Denied, Kind, MAX_EXTENDED_VIDEO, MAX_MEDIA, Visual, media_ranges};
+use super::{Denied, Kind, MAX_MEDIA, MAX_PAIRED_VIDEO, Visual, media_ranges};
 use anyhow::{Result, ensure};
 use mp4io::{Codec, CodecConfig, ColourInfo, Limits, Mp4, SampleEntry, Strictness, TrackKind};
 
@@ -11,7 +11,7 @@ const TOLERANCE: f64 = 0.100; // Encoder priming, edit rounding and the final pa
 
 pub(super) fn validate(bytes: &[u8], hdr_size: usize, width: u16, height: u16) -> Result<()> {
     ensure!(
-        bytes.len() <= MAX_EXTENDED_VIDEO
+        bytes.len() <= MAX_PAIRED_VIDEO
             && hdr_size > 0
             && hdr_size < bytes.len().saturating_sub(HEADER),
         Denied::Invalid

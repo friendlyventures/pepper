@@ -568,11 +568,15 @@ async fn submit(
                 group,
                 motion,
                 hdr,
+                large_video,
             } = large_file
             {
-                db.probe_extended_media(token, peer, group, motion || hdr)
+                db.probe_extended_media(token, peer, group, motion || hdr, large_video)
                     .await?;
                 let mut result = json!({"supported":true});
+                if large_video {
+                    result["largeVideo"] = json!(true);
+                }
                 if motion {
                     result["motion"] = json!(true);
                 }
@@ -731,6 +735,8 @@ struct SyncResponse {
     file_previews: bool,
     #[serde(rename = "canSendExtendedMedia")]
     extended_media: bool,
+    #[serde(rename = "canSendLargeVideo")]
+    large_video: bool,
     #[serde(rename = "canSendMotionPhotos")]
     motion_photos: bool,
     #[serde(rename = "canSendHdrVideo")]
@@ -763,6 +769,7 @@ async fn sync(
         large_files: true,
         file_previews: true,
         extended_media: writes >= updates::MediaWrites::Extended,
+        large_video: writes >= updates::MediaWrites::LargeVideo,
         motion_photos: writes >= updates::MediaWrites::Paired,
         hdr_video: writes >= updates::MediaWrites::Paired,
     }))

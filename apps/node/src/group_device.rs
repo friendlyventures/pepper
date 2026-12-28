@@ -459,7 +459,9 @@ impl Store {
             }
             Action::Add { group, members } => {
                 self.owner(group)?;
-                let capability = if self.group_has_paired_media(group)? {
+                let capability = if self.group_has_large_video(group)? {
+                    Capability::LargeVideo
+                } else if self.group_has_paired_media(group)? {
                     Capability::PairedMedia
                 } else if self.group_has_extended_media(group)? {
                     Capability::ExtendedMedia

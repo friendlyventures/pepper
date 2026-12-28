@@ -61,7 +61,9 @@ impl Wait {
 
 impl Store {
     pub(crate) fn bot_invitation_capability(&self, group: &str) -> Result<Capability> {
-        Ok(if self.group_has_paired_media(group)? {
+        Ok(if self.group_has_large_video(group)? {
+            Capability::LargeVideo
+        } else if self.group_has_paired_media(group)? {
             Capability::PairedMedia
         } else if self.group_has_extended_media(group)? {
             Capability::ExtendedMedia
