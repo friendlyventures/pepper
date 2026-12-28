@@ -3474,6 +3474,8 @@ test('a member can reuse a DM ID in a group without mixing inbox, replies, image
   const dmUri = await mail.loadImage(dm, async () => photo);
   const groupUri = await mail.loadImage(post, async () => ({ jpeg: '/9j/AAAA' }));
   assert.notEqual(dmUri, groupUri);
+  assert.equal(await mail.readCachedPhoto(dm), dmUri);
+  assert.equal(await mail.readCachedPhoto(post), groupUri);
   assert.equal(await mail.loadImage(dm, offline), dmUri);
   const draft = mail.enqueue(device, room.id, 'Reply', post, photo);
   const sent = { ...draft, status: 'sent', createdAt: 48 };
@@ -4576,16 +4578,44 @@ test('a photo deleted during backoff is not requested again', async t => {
   assert.equal(requests, 1);
 });
 
+test('gallery reads reuse inline movies without reading deferred videos or partial paired media', async () => {
+  const image = { kind: 'video', width: 320, height: 640 };
+  const movie = { ...received, image };
+  const uri = await mail.loadImage(movie, async () => ({ jpeg: 'AAAAIGZ0eXBpc29t' }));
+  assert.equal(await mail.readCachedPhoto(movie), uri);
+  assert.equal(await mail.readCachedPhoto({ ...movie, image: { ...image, size: 5 * 1024 ** 2 } }), undefined);
+  assert.equal(await mail.readCachedPhoto({ ...movie, image: { ...image, size: 4096, hdrSize: 2048 } }), undefined);
+});
+
+test('gallery reads skip misses, staged files, departed pages and deleted photos', async () => {
+  const message = { ...received, image: { width: 12, height: 8 } };
+  mail.applyPage(device, { ...page, messages: [message] });
+  assert.equal(await mail.readCachedPhoto(message), undefined);
+  const uri = await mail.loadImage(message, async () => photo);
+  assert.equal(await mail.readCachedPhoto(message), uri);
+  assert.equal(await mail.readCachedPhoto({ ...message, status: 'queued' }), undefined);
+  let active = true;
+  const departed = mail.readCachedPhoto(message, () => active);
+  active = false;
+  assert.equal(await departed, undefined);
+  const pending = mail.readCachedPhoto(message);
+  mail.applyDeletion(device, message);
+  assert.equal(await pending, undefined);
+  assert.equal(await mail.readCachedPhoto(message), undefined);
+});
+
 test('photo downloads are scoped to the pairing, including a late response after signing in again', async () => {
   const message = { ...received, image: { width: 12, height: 8 } };
   const uri = await mail.loadImage(message, async () => ({ jpeg: photo.jpeg }));
   assert.equal(await mail.loadImage(message, offline), uri);
+  const cached = mail.readCachedPhoto(message);
   const pending = mail.loadImage({ ...message, id: 'late' }, async () => {
     await mail.forget();
     await mail.remember(device);
     return { jpeg: photo.jpeg };
   });
   await assert.rejects(pending, /Pairing changed/);
+  assert.equal(await cached, undefined);
   assert.equal(db.prepare('SELECT count(*) AS n FROM message_images').get().n, 0);
 });
 

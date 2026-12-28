@@ -61,12 +61,14 @@ export function loadPreview(
   };
 }
 
-export function useMediaSource(message: Message, requested: boolean, ready?: string, cache?: Cache) {
-  const { loadImage, connection } = useChat();
-  const enabled = requested && !message.notificationPreview;
+export function useMediaSource(message: Message, requested: boolean | 'cached', ready?: string, cache?: Cache) {
+  const { loadImage, readCachedPhoto, connection } = useChat();
+  const cachedOnly = requested === 'cached';
+  const enabled = !!requested && !message.notificationPreview;
   const key = galleryKey(message);
   const local = (message.status === 'queued' || message.status === 'failed') && mayConvertPhoto(message);
-  const request = useMemo(() => ({ key, enabled, loadImage, ready, cache, local }), [key, enabled, loadImage, ready, cache, local]);
+  const request = useMemo(() => ({ key, enabled, loadImage, ready, cache, local, cachedOnly }),
+    [key, enabled, loadImage, ready, cache, local, cachedOnly]);
   type State = {
     request: typeof request;
     thumbnail?: string;
@@ -97,7 +99,7 @@ export function useMediaSource(message: Message, requested: boolean, ready?: str
   // media. Use the latest message, including a pending send's permanent ID.
   const fetch = useEffectEvent(async (active: () => boolean, refresh: boolean) => {
     if (message.notificationPreview) return null;
-    const data = await loadImage?.(message, active, refresh);
+    const data = cachedOnly ? await readCachedPhoto?.(message, active) : await loadImage?.(message, active, refresh);
     return message.image && data && matchesMediaUri(message.image, data) ? data : null;
   });
   const download = useRef<ReturnType<typeof loadPreview> | undefined>(undefined);
@@ -139,7 +141,7 @@ export function useMediaSource(message: Message, requested: boolean, ready?: str
       // Ignore late or duplicate decoder callbacks. Never replace a queued
       // original or automatically re-download a video for a player error.
       const refresh = !message.image?.kind && message.status !== 'queued' && message.status !== 'failed';
-      const pending = refresh && !state.refresh ? { refresh } : undefined;
+      const pending = refresh && !cachedOnly && !state.refresh ? { refresh } : undefined;
       setState(current => current !== state ? current : {
         ...state, source: pending ? undefined : null, pending, refresh,
       });

@@ -16,7 +16,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoRequest, usePhotoSource } from '../MessagePhoto';
 import { useChat } from '../chatContext';
 import { peerId } from '../groups';
-import { galleryKey, galleryWindow } from '../mediaGallery';
+import { canPreloadPhoto, galleryKey, galleryWindow } from '../mediaGallery';
 import { useMediaGallery } from '../useConversationHistory';
 import { DownloadProgress } from '../TransferProgress';
 import { ClipPosters, DraftClip, GalleryClip, MotionClip, type MotionPlayback } from './MessageClip';
@@ -25,7 +25,7 @@ import type { PreparedPick } from '../pickerSelection';
 import { copyMedia, savePhoto } from '../savePhoto';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
-import { themedStyles } from './theme';
+import { mediaControl, themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
 
 export function frameOf(anchor?: MediaAnchor) {
@@ -163,7 +163,15 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   message: Message; ready?: string; current: boolean;
   onReady: (uri: string | undefined) => void;
 }) {
-  const { source, failed, retry } = usePhotoSource(message, ready, current || !message.image?.size);
+  const mode = current || canPreloadPhoto(message) ? true : 'cached';
+  const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, mode);
+  // Each keyed page gets one promotion. Keep an in-flight preload, but if
+  // it failed, give selection its own attempt before showing manual Retry.
+  const [promoting, setPromoting] = useState(!current && mode === true);
+  if (promoting && current && source !== undefined) {
+    setPromoting(false);
+    if (source === null) retry();
+  }
   const { width, height } = useWindowDimensions();
   const { s: styles } = useStyles();
   const [decoded, setDecoded] = useState<string>();
@@ -173,10 +181,7 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   useLayoutEffect(() => {
     if (current) onReady(source && source === decoded ? source : undefined);
   }, [current, decoded, onReady, source]);
-  if (source === undefined) {
-    return current && <DownloadProgress message={message} width={width} />;
-  }
-  if (!source) {
+  if (current && source === null) {
     return <Pressable accessibilityRole="button" accessibilityLabel="Retry loading photo"
       testID="retry-photo" onPress={retry} style={styles.retry}>
       <Text style={styles.retryText}>Retry</Text>
@@ -188,15 +193,22 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   const fit = Math.min(width / iw, height / ih);
   const size = { width: iw * fit, height: ih * fit };
   const image = <>
-    {current && motion && !!message.image?.motionSize &&
+    {/* A preview is display-only. Save, copy and motion still require the decoded source. */}
+    {!source && !notificationThumbnail && <View pointerEvents="none"
+      style={[size, { position: 'absolute', backgroundColor: mediaControl.fill }]} />}
+    {notificationThumbnail && !decoded && <Image source={{ uri: 'data:image/jpeg;base64,' + notificationThumbnail }}
+      style={StyleSheet.absoluteFill} resizeMode="contain" fadeDuration={0} accessible={false} />}
+    {source && current && motion && !!message.image?.motionSize &&
       <View pointerEvents="none" style={[size, { position: 'absolute' }]}>
         <MotionClip source={source} length={message.image.motionSize} playback={motion} onFrame={() => setPlaying(true)} />
       </View>}
     {/* Let TextureView draw at full opacity behind the decoded still until
         the first frame is ready. A transparent player can start black. */}
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, playing && { opacity: 0 }]}>
+    {source ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, playing && { opacity: 0 }]}>
       <GalleryImage source={source} current={current} onLoad={() => setDecoded(source)} onError={failed} />
-    </View>
+    </View> : current && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+      <DownloadProgress message={message} width={width} />
+    </View>}
   </>;
   if (Platform.OS === 'ios') {
     return <PhotoMenu {...menu} menuButton={false} style={size}>{image}</PhotoMenu>;

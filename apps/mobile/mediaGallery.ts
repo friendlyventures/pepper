@@ -17,6 +17,12 @@ export function galleryKey(m: Message): string {
   return m.recipient + ':' + m.sender + ':' + (m.submissionId ?? m.id);
 }
 
+// Legacy stills are capped at 384 KiB. Extended sizes include any embedded movie.
+export function canPreloadPhoto(message: Message): boolean {
+  const { image } = message;
+  return !!image && !image.kind && !message.notificationPreview && (image.size ?? 0) <= 1024 * 1024;
+}
+
 /** Anchor by message identity so new arrivals and acknowledgements can't move the selection. */
 export function galleryWindow(items: readonly Message[], key: string) {
   const index = items.findIndex(item => galleryKey(item) === key);

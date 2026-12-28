@@ -17,6 +17,25 @@ registerHooks({
 const { registerLargeFiles } = await import('../../mobile/largeFiles.ts');
 const { isDocumentDrop } = await import('./documentDrop.ts');
 
+const { galleryPages } = await import('./galleryPages.ts');
+const { galleryKey, galleryWindow } = await import('../../mobile/mediaGallery.ts');
+
+test('the active desktop lightbox retains only its immediate neighbors and never warms a large download', () => {
+  const MB = 1024 ** 2;
+  const items = [{}, { size: 900000 }, { size: 8 * MB, motionSize: MB },
+    { kind: 'video', size: 64 * MB }, { kind: 'video', size: 65 * MB },
+    { kind: 'gif' }, { kind: 'video', size: 3 * MB }]
+    .map((image, id) => ({ id: String(id), sender: 'a', recipient: 'b', image }));
+  const window = (id, list = items) => galleryPages(galleryWindow(list, galleryKey(items[id])))
+    .map(({ item, mode }) => [Number(item.id), mode]);
+  assert.deepEqual(window(1), [[1, 'selected'], [0, 'preload'], [2, 'cached']]);
+  assert.deepEqual(window(2), [[2, 'selected'], [1, 'preload'], [3, 'retain']]);
+  assert.deepEqual(window(3), [[3, 'selected'], [2, 'cached']]);
+  assert.deepEqual(window(4), [[4, 'selected'], [3, 'retain'], [5, 'cached']]);
+  assert.deepEqual(window(5), [[5, 'selected'], [6, 'cached']]);
+  assert.deepEqual(window(2, items.filter(item => item !== items[2])), []);
+});
+
 test('Finder and Explorer book drops attach the original without treating visual media as files', () => {
   assert.equal(isDocumentDrop('.epub'), true);
   assert.equal(isDocumentDrop('Low Tide.EPUB', 'application/epub+zip'), true);

@@ -70,6 +70,15 @@ final class ClipSource: NSObject, AVAssetResourceLoaderDelegate {
         return ClipSource(Data(base64Encoded: String(uri.dropFirst(prefix.count))))
     }
 
+    // A lightweight first frame travels with the viewer's bounded clip window.
+    @MainActor var galleryPoster: CGImage?
+
+    @MainActor func prepareGalleryPoster() async {
+        guard galleryPoster == nil, !Task.isCancelled else { return }
+        let frame = await ClipPosters.firstFrame(asset())
+        if !Task.isCancelled { galleryPoster = frame }
+    }
+
     func asset() -> AVURLAsset {
         let asset = AVURLAsset(url: url, options: [
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
@@ -404,7 +413,7 @@ final class ClipSurface: NSView, LightboxSurface {
     }
 
     private func bindPoster() {
-        guard let posterAccount, let photoKey else {
+        guard let posterAccount, photoKey != nil else {
             posters = nil
             poster.removeFromSuperlayer()
             poster.contents = nil
@@ -414,13 +423,21 @@ final class ClipSurface: NSView, LightboxSurface {
             ClipPosters.current = ClipPosters(account: posterAccount)
         }
         posters = ClipPosters.current
+        installPoster(previewFrame, gravity: .resizeAspectFill)
+    }
+
+    var previewFrame: CGImage? {
+        photoKey.flatMap { posters?.frames.object(forKey: $0 as NSString) }
+    }
+
+    private func installPoster(_ frame: CGImage?, gravity: CALayerContentsGravity) {
         wantsLayer = true
-        poster.contentsGravity = .resizeAspectFill
+        poster.contentsGravity = gravity
         poster.masksToBounds = true
         poster.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         poster.frame = video.bounds
         video.addSublayer(poster)
-        poster.contents = posters?.frames.object(forKey: photoKey as NSString)
+        poster.contents = frame
         updatePlaceholder()
     }
 
@@ -447,13 +464,13 @@ final class ClipSurface: NSView, LightboxSurface {
     }
 
     private func preparePoster(_ item: AVPlayerItem) {
-        guard let posters, let photoKey else { return }
+        guard posters != nil || poster.contents != nil else { return }
         ready = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak item] _, _ in
             DispatchQueue.main.async {
                 if let item, self?.video.player?.currentItem === item { self?.updatePlaceholder() }
             }
         }
-        guard poster.contents == nil else { return }
+        guard poster.contents == nil, let posters, let photoKey else { return }
         snapshot = Task(priority: .utility) { [weak self, weak posters] in
             guard let frame = await ClipPosters.firstFrame(item.asset), !Task.isCancelled,
                   let posters, let self, self.posters === posters, self.photoKey == photoKey else { return }
@@ -468,6 +485,7 @@ final class ClipSurface: NSView, LightboxSurface {
         if deferred { return app.showPhoto(nil, gallery: gallery, key: photoKey) }
         guard let source else { return false }
         let size = video.player?.currentItem?.presentationSize ?? .zero
+        if let previewFrame { source.galleryPoster = previewFrame }
         return app.showPhoto(.clip(source, size.width > 0 && size.height > 0 ? size : bounds.size, loop: loop, hdrSize: hdrSize),
                              gallery: gallery, key: photoKey)
     }
@@ -480,6 +498,7 @@ final class ClipSurface: NSView, LightboxSurface {
     }
 
     func showClip(_ source: ClipSource, loop: Bool, hdrSize: Int = 0) {
+        if let frame = source.galleryPoster { installPoster(frame, gravity: .resizeAspect) }
         self.loop = loop
         playing = true
         hdrSource = loop ? nil : source.hdrSource(expectedSize: hdrSize)

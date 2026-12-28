@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
+import { canPreloadPhoto, galleryItems, galleryKey, galleryWindow } from '../mediaGallery.ts';
 
 test('the gallery stays within one chat, preserving both directions and transcript order', () => {
   const first = { id: '1', sender: 'me', recipient: 'a', image: { width: 20, height: 30 }, createdAt: 1 };
@@ -23,4 +23,14 @@ test('the gallery stays within one chat, preserving both directions and transcri
   assert.notEqual(galleryKey(first), galleryKey(reply));
   assert.equal(galleryKey(first), galleryKey({ ...first, status: 'read' }));
   assert.equal(galleryKey(first), galleryKey({ ...first, id: 'server', submissionId: first.id }));
+});
+
+test('neighbor downloads are restricted to small stills including any embedded motion', () => {
+  const fits = image => canPreloadPhoto({ image });
+  assert.ok(fits({ width: 120, height: 80 }));
+  assert.ok(fits({ size: 1024 ** 2 }));
+  assert.equal(fits({ size: 1024 ** 2 + 1, motionSize: 800000 }), false);
+  assert.equal(fits({ kind: 'video' }), false);
+  assert.equal(fits({ kind: 'gif' }), false);
+  assert.equal(canPreloadPhoto({ image: {}, notificationPreview: true }), false);
 });

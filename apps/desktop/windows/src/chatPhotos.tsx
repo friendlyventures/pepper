@@ -4,6 +4,7 @@ import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
 import { galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
 import type { ChatImage, Message } from '../../../mobile/model';
+import { galleryPages } from '../../shared/galleryPages';
 import { livePhotoVideoURI } from '../../shared/livePhoto';
 import { useMediaSource } from '../../../mobile/useMediaSource';
 import { deferredVideo } from '../../../mobile/receivedVideo';
@@ -18,30 +19,33 @@ import './album.css';
 
 export { prepareAttachment, previewVideoUrl } from './prepareMedia';
 
-function useMedia(message: Message, enabled: boolean, initial?: string) {
-  const { source: uri, failed, retry } = useMediaSource(message, enabled, initial);
+function usePoster(message: Message, visible: boolean) {
   const posters = useContext(GifPosterContext)?.messages;
-  const gifKey = message.image?.kind === 'gif' ? posterKey(message) : undefined;
+  const key = message.image?.kind ? posterKey(message) : undefined;
   const [decoded, setDecoded] = useState(false);
-  const frame = gifKey && !decoded && uri !== null && posters?.get(gifKey);
-  const onLoadStart: ReactEventHandler<HTMLVideoElement> | undefined = gifKey ? e => {
+  const frame = key && !decoded && visible && posters?.get(key);
+  const onLoadStart: ReactEventHandler<HTMLVideoElement> | undefined = key ? e => {
     const player = e.currentTarget;
     // Chromium can still give canvas a black frame during loadeddata.
     // Capture only once the first frame has reached the compositor.
     player.requestVideoFrameCallback(() => {
       if (!player.isConnected) return;
-      posters?.capture(gifKey, player);
+      posters?.capture(key, player);
       setDecoded(true);
     });
   } : undefined;
-  useEffect(() => { if (!enabled) setDecoded(false); }, [enabled]);
+  useLayoutEffect(() => { if (!visible) setDecoded(false); }, [visible]);
   return {
-    uri,
     onLoadStart,
+    frameReady: decoded,
     poster: frame ? <img className="chat-gif-poster" src={frame} alt="" draggable={false}/> : null,
-    failed: () => { failed(); setDecoded(false); },
-    retry,
   };
+}
+
+function useMedia(message: Message, enabled: boolean | 'cached', initial?: string, selected = true) {
+  const { source: uri, failed, retry } = useMediaSource(message, enabled, initial);
+  const poster = usePoster(message, !!enabled && selected && uri !== null);
+  return { uri, failed, retry, ...poster };
 }
 
 export type PhotoSelection = { message: Message; uri: string };
@@ -160,16 +164,35 @@ function MotionClip({ src, muted, finish }: {
 
 type PageProps = {
   message: Message; initial?: string; dismiss: () => void;
+  mode: ReturnType<typeof galleryPages>[number]['mode'];
+  previousFrame?: string; presented: (uri: string) => void;
   navigate: (step: number) => void; position: number; total: number; onWheel: (dx: number) => void;
 };
 
 function MediaPage(props: PageProps) {
   const deferred = deferredVideo(props.message);
-  const media = useMedia(props.message, !deferred, props.initial);
+  const selected = props.mode === 'selected';
+  const media = useMedia(props.message, deferred ? false : props.mode === 'cached' ? 'cached' : true,
+    props.initial, selected);
+  // A failed background fetch shouldn't force Retry on the first visit.
+  const wasSelected = useRef(selected);
+  useLayoutEffect(() => {
+    if (selected && !wasSelected.current && media.uri === null) media.retry();
+    wasSelected.current = selected;
+  }, [selected, media.uri, media.retry]);
   if (!deferred && props.message.image?.hdrSize !== undefined && media.uri) {
     return <VideoPage {...props} inline={media.uri}/>;
   }
-  return deferred ? <VideoPage {...props}/> : <MediaViewer {...props} {...media} />;
+  if (deferred) return <VideoPage {...props}/>;
+  if (selected) return <MediaViewer {...props} {...media}/>;
+  // Decode only stills. Hidden players would continue to own decoders and
+  // audio sessions. Keep the reader mounted when a neighbor becomes active.
+  return media.uri && !props.message.image?.kind
+    ? <img hidden alt="" src={media.uri} ref={warmStill}/> : null;
+}
+
+function warmStill(image: HTMLImageElement | null) {
+  if (image) void image.decode().catch(() => { /* Surface errors on selection. */ });
 }
 
 function VideoPage(props: PageProps & { inline?: string }) {
@@ -181,30 +204,37 @@ function VideoPage(props: PageProps & { inline?: string }) {
     const { sdr, hdr } = await videoRenditions(file, props.message.image!);
     return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined };
   });
-  useEffect(() => {
+  const selected = props.mode === 'selected';
+  const poster = usePoster(props.message, selected && clip !== null);
+  // The keyed page owns its completed object URLs until eviction. Cancel
+  // unfinished transfers immediately on navigation, including rapid reversal.
+  const urls = useRef<string[]>([]);
+  useLayoutEffect(() => () => {
+    urls.current.forEach(url => URL.revokeObjectURL(url));
+    urls.current = [];
+  }, [attempt]);
+  useLayoutEffect(() => {
+    if (!selected || urls.current.length) return;
     let active = true;
-    const urls: string[] = [];
     setClip(undefined);
     void read(() => active).then(({ sdr, hdr }) => {
       if (!active) return;
       const base = URL.createObjectURL(sdr);
-      urls.push(base);
+      urls.current.push(base);
       if (hdr) {
         const uri = URL.createObjectURL(hdr);
-        urls.push(uri);
+        urls.current.push(uri);
         setClip({ uri, blob: sdr, fallback: base });
       } else setClip({ uri: base, blob: sdr });
     }).catch(() => { if (active) setClip(null); });
-    return () => {
-      active = false;
-      urls.forEach(url => URL.revokeObjectURL(url));
-    };
-  }, [loadVideo, attempt, props.inline]);
+    return () => { active = false; };
+  }, [selected, loadVideo, attempt, props.inline]);
+  if (!selected) return null;
   // A positive capability probe doesn't guarantee successful playback. Keep
   // the already downloaded base and fall back exactly once, without a retry.
   const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
   return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
-    retry={() => setAttempt(n => n + 1)} failed={failed} poster={null} onLoadStart={undefined} />;
+    retry={() => setAttempt(n => n + 1)} failed={failed} {...poster} />;
 }
 
 type Portrait = { uri: string; caption: string; dismiss: () => void; failed: () => void };
@@ -223,6 +253,17 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const [visible, setVisible] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [playing, setPlaying] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [decoded, setDecoded] = useState<string>();
+  const opening = uri === undefined || (!!uri && (video || gif ? !page?.frameReady : decoded !== uri));
+  useLayoutEffect(() => {
+    if (!opening) { setWaiting(false); return; }
+    const timer = window.setTimeout(() => setWaiting(true), 160);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
+  const thumbnail = !poster && opening && message?.notificationThumbnail;
+  const preview = thumbnail ? 'data:image/jpeg;base64,' + thumbnail
+    : !poster && opening && !waiting && page?.previousFrame;
   const anchor = useRef<{ x: number; y: number; u: number; v: number } | undefined>(undefined);
   const dimensions = message?.image;
   const aspect = dimensions ? dimensions.width / dimensions.height : 1;
@@ -266,7 +307,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
     else player.pause();
   };
   const act = async (action: 'copy' | 'save' | null) => {
-    if (!uri || !action) return;
+    if (!uri || !action || preview) return;
     try {
       setError('');
       const kind = message?.image?.kind;
@@ -284,7 +325,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
     } catch { setError(action === 'copy' ? 'Couldn’t copy media.' : 'Couldn’t save media.'); }
   };
   const menu = async (x: number, y: number) => {
-    if (!uri || menuOpen.current) return;
+    if (!uri || preview || menuOpen.current) return;
     menuOpen.current = true;
     show();
     try {
@@ -403,10 +444,12 @@ function MediaViewer(props: GalleryPage | Portrait) {
         : gif || video ? <video ref={stopOnDetach} aria-label={caption || (gif ? 'GIF' : 'Video')} src={uri}
           autoPlay={video && initial !== undefined} controls={video && zoom === 1} muted={gif} loop={gif} playsInline disablePictureInPicture
           controlsList="nofullscreen nodownload noremoteplayback" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={failed} onLoadStart={onLoadStart}/>
-        : <img alt={caption || 'Photo'} src={uri} onError={failed} draggable={false}/>}
+        : <img alt={caption || 'Photo'} src={uri} onLoad={() => { setDecoded(uri); page?.presented(uri); }}
+          onError={failed} draggable={false}/>}
+      {preview && <img alt="" src={preview} draggable={false} style={{ pointerEvents: 'none' }}/>}
       {uri && !!motionSize && motion && <MotionClip src={motion} muted={muted} finish={finishMotion}/>}
       {poster}
-      {message && uri === undefined && <PhotoDownload message={message}/>}
+      {message && uri === undefined && waiting && <PhotoDownload message={message}/>}
     </div>
     <div className="chat-hud" ref={controls}>
       {uri && !!motionSize && <div className="chat-motion-controls" data-glass="toolbar" role="group" aria-label="Live Photo">
@@ -425,7 +468,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
         {video && <button aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlayback}>
           {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}
         </button>}
-        <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!uri}
+        <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!uri || !!preview}
           onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
             void menu(rect.left + rect.width / 2, rect.bottom + 6);
@@ -462,8 +505,13 @@ export function Gallery({ items, start, dismiss }: {
 }) {
   const initialKey = galleryKey(start.message);
   const [key, setKey] = useState(initialKey);
-  const { index, current, previous, next } = galleryWindow(items, key);
-  const { prioritizeMedia } = useChat();
+  const cursor = galleryWindow(items, key);
+  const { index, previous, next } = cursor;
+  const { account, connection, prioritizeMedia } = useChat();
+  const [owner] = useState(account.id);
+  const [frame, setFrame] = useState<{ key: string; uri: string }>();
+  const pages = owner === account.id && connection !== 'revoked' ? galleryPages(cursor) : [];
+  if (frame && !pages.some(({ item }) => galleryKey(item) === frame.key)) setFrame(undefined);
   useLayoutEffect(() => prioritizeMedia?.(key), [prioritizeMedia, key]);
   const navigate = (step: number) => {
     const neighbor = step < 0 ? previous : next;
@@ -485,9 +533,12 @@ export function Gallery({ items, start, dismiss }: {
       navigate(Math.sign(gesture.delta));
     }
   }
-  useLayoutEffect(() => { if (!current) dismiss(); }, [current, dismiss]);
+  useLayoutEffect(() => { if (!pages.length) dismiss(); }, [pages.length, dismiss]);
   return <MediaDialog label="Media" dismiss={dismiss}>
-    {current && <MediaPage key={key} message={current} initial={key === initialKey ? start.uri : undefined}
-      dismiss={dismiss} position={index} total={items.length} navigate={navigate} onWheel={onWheel}/>}
+    {pages.map(({ item, mode }) => <MediaPage key={galleryKey(item)} message={item} mode={mode}
+      initial={galleryKey(item) === initialKey ? start.uri : undefined}
+      previousFrame={frame?.key !== key ? frame?.uri : undefined}
+      presented={uri => setFrame({ key, uri })}
+      dismiss={dismiss} position={index} total={items.length} navigate={navigate} onWheel={onWheel}/>)}
   </MediaDialog>;
 }

@@ -6,6 +6,7 @@ import { galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { receiveClip } from './receivedVideo';
+import { galleryPages } from '../../shared/galleryPages';
 import { livePhotoURIs, stillPhotoURI } from '../../shared/livePhoto';
 import { Glyph } from './ui';
 import { transferKey } from '../../../mobile/transfers';
@@ -44,24 +45,26 @@ function Preview({ uri, motionSize, photoKey, thumbnail, ...props }: Surface & {
 }
 
 type Request = { gallery: string; viewer: string; open?: string; deferred?: boolean; step?: number; closed?: boolean };
+type Reader = { phase: 'cache' | 'downloading' | 'missed' };
 type Session = {
   viewer: string;
   key: string;
-  pending: Map<string, object | null>; // null once handed to the panel
+  pending: Map<string, Reader | null>; // null once handed to the panel
   items: Message[];
   unsubscribe?: () => void;
-  release?: () => void;
+  clips: Map<string, () => void>;
 };
 
 function close(current: Session | null) {
   current?.unsubscribe?.();
-  current?.release?.();
+  current?.clips.forEach(release => release());
 }
 
 // The native panel opens synchronously from the thumbnail. Track its cursor
 // here, independent of the rows that FlatList happens to have mounted.
 export function usePhotoGallery(peer: string, active: boolean, loadGallery: () => Message[]) {
-  const { account, loadImage, loadVideo, transfers, prioritizeMedia } = useChat();
+  const { account, loadImage, readCachedPhoto, loadVideo, transfers, prioritizeMedia, connection } = useChat();
+  const revoked = connection === 'revoked';
   const gallery = useId();
   const session = useRef<Session | null>(null);
 
@@ -79,28 +82,30 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     if (step) {
       const target = step < 0 ? cursor.previous : cursor.next;
       if (!target) return;
-      close(current);
-      current.release = undefined;
+      current.unsubscribe?.();
       current.unsubscribe = undefined;
       current.key = galleryKey(target);
       cursor = galleryWindow(items, current.key);
     }
-    // Preload inline neighbors only. Drop stale download tokens as soon as
-    // the user switches away, even if the old message is still adjacent.
-    const window = [cursor.current, cursor.previous, cursor.next].filter((item, i): item is Message =>
-      !!item && (i === 0 || !item.image?.size));
-    const keys = window.map(galleryKey);
-    if (step === 0) {
-      current.release?.();
-      current.release = undefined;
-      pending.delete(current.key);
+    // The panel owns decoded bytes once handed off. Keep completed clips
+    // adjacent, cancel partial transfers, and drop tokens on retry or eviction.
+    const pages = galleryPages(cursor).filter(({ item, mode }) =>
+      mode !== 'retain' || current.clips.has(galleryKey(item)));
+    const keys = pages.map(({ item }) => galleryKey(item));
+    for (const key of pending.keys()) {
+      const mode = pages.find(page => galleryKey(page.item) === key)?.mode;
+      const phase = pending.get(key)?.phase;
+      const cancel = (mode === 'cached' && phase === 'downloading') || (mode === 'selected' && phase === 'missed');
+      if (mode && !cancel && !(step === 0 && key === current.key)) continue;
+      current.clips.get(key)?.();
+      current.clips.delete(key);
+      pending.delete(key);
     }
-    for (const key of pending.keys()) if (!keys.includes(key)) pending.delete(key);
     NativeModules.MacWindow.galleryWindow(viewer, keys);
-    for (const item of window) {
+    for (const { item, mode } of pages) {
       const key = galleryKey(item);
       if (pending.has(key)) continue;
-      const token = {};
+      const token: Reader = { phase: 'cache' };
       pending.set(key, token);
       const live = () => session.current === current && pending.get(key) === token;
       void (async () => {
@@ -110,10 +115,20 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
           if (deferredVideo(item)) {
             const clip = await receiveClip(item, loadVideo, live);
             if (!live()) return clip.release();
-            current.release = clip.release;
+            current.clips.set(key, clip.release);
             uri = clip.uri;
           } else {
-            const source = await loadImage?.(item, live);
+            // A cache lookup can become the selected page in flight. Promote
+            // that same request on a miss instead of launching a second reader.
+            const cached = mode === 'cached' ? await readCachedPhoto?.(item, live).catch(() => undefined) : undefined;
+            if (!live()) return;
+            if (!cached && mode === 'cached' && current.key !== key) {
+              // Don't re-read absent files for every unrelated mailbox update.
+              token.phase = 'missed';
+              return;
+            }
+            if (!cached) token.phase = 'downloading';
+            const source = cached ?? await loadImage?.(item, live);
             if (!live()) return;
             if (source && item.image?.motionSize) {
               const photo = livePhotoURIs(source, item.image.motionSize);
@@ -125,6 +140,10 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
           }
         } catch { /* keep navigation available */ }
         if (!live()) return;
+        if (!uri && current.key !== key) {
+          token.phase = 'missed';
+          return;
+        }
         pending.set(key, null);
         if (current.key === key) {
           current.unsubscribe?.();
@@ -142,7 +161,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     // Share its live counter and leave all offscreen prefetches silent.
     const key = current.key;
     if (transfers && pending.get(key) && !current.unsubscribe) {
-      const download = transferKey('download', window[0]);
+      const download = transferKey('download', pages[0].item);
       const update = () => {
         const state = downloadState(transfers.get(download));
         if (state) NativeModules.MacWindow.galleryProgress(viewer, key, transferDescription(state), state.fraction ?? -1);
@@ -155,7 +174,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
   });
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || revoked) return;
     const sub = DeviceEventEmitter.addListener('PepperPhotoGallery', (event: Request) => {
       if (event.gallery !== gallery) return;
       if (event.open) {
@@ -164,7 +183,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
         close(session.current);
         const items = currentGallery();
         const load = event.deferred || galleryWindow(items, event.open).current?.image?.motionSize;
-        session.current = { viewer: event.viewer, key: event.open, pending: new Map(load ? [] : [[event.open, null]]), items };
+        session.current = { clips: new Map(), viewer: event.viewer, key: event.open, pending: new Map(load ? [] : [[event.open, null]]), items };
       }
       if (session.current?.viewer !== event.viewer) return;
       if (event.closed) {
@@ -178,7 +197,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
       session.current = null;
       NativeModules.MacWindow.dismissPhoto(gallery);
     };
-  }, [active, gallery, peer, account.id]);
+  }, [active, gallery, peer, account.id, revoked]);
 
   const currentGallery = useEffectEvent(loadGallery);
   useLayoutEffect(() => {
@@ -186,5 +205,5 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     session.current.items = loadGallery();
     navigate();
   }, [loadGallery]);
-  return active ? gallery : '';
+  return active && !revoked ? gallery : '';
 }

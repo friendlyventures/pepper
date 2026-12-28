@@ -355,6 +355,7 @@ export type ChatsProps = {
   canSendExtendedMedia?: boolean;
   canSendMotionPhotos?: boolean;
   canSendHdrVideo?: boolean;
+  readCachedPhoto?: (message: Message, isActive?: () => boolean) => Promise<string | undefined>;
   loadImage?: (message: Message, isActive?: () => boolean, refresh?: boolean) => Promise<string>;
   loadVideo?: (message: Message, sink: import('./largeFiles').DownloadSink) => Promise<void>;
   prioritizeMedia?: (galleryKey: string) => () => void;

@@ -1562,6 +1562,38 @@ export async function readQueuedMedia(message: Message, sink: DownloadSink) {
   });
 }
 
+type CachedImage = { jpeg: string };
+
+function cachedBytes(cached: CachedImage | null, image: Message['image']) {
+  if (cached?.jpeg && (!(image?.motionSize || image?.hdrSize) ||
+      cached.jpeg.length === Math.ceil((image.size ?? 0) / 3) * 4)) return cached.jpeg;
+}
+
+// A speculative read never enters the download queue or touches staged files.
+// Yield first so the selected page can submit work before either neighbor.
+export async function readCachedPhoto(message: Message, active = () => true) {
+  const { sender, recipient, image } = message;
+  if (!image || (image.kind && (image.size ?? 0) > MAX_ATTACHMENT_BYTES) || message.notificationPreview || !active() ||
+      message.status === 'queued' || message.status === 'failed') return;
+  const id = storageId(recipient, message.id);
+  const key = current()?.key;
+  const available = () => active() && current()?.key === key && !deleted(sender, id) &&
+    (!isGroupId(recipient) || joined(recipient));
+  if (!key) return;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (!available()) return;
+  const cacheId = mediaCacheId(id, image);
+  // The desktop SQLite adapters only expose synchronous statements.
+  const reader: Pick<typeof db, 'getFirstSync'> & {
+    getFirstAsync?: (sql: string, sender: string, id: string) => Promise<CachedImage | null>;
+  } = db;
+  const row = reader.getFirstAsync
+    ? await reader.getFirstAsync('SELECT jpeg FROM message_images WHERE sender=? AND id=?', sender, cacheId)
+    : cachedImageSync(sender, cacheId);
+  const bytes = cachedBytes(row, image);
+  if (bytes && available()) return mediaUri(image, bytes);
+}
+
 export async function loadImage(message: Message, fetch: FetchBytes, refresh = false, reader?: Reader) {
   if (!message.image) throw new Error('Image unavailable.');
   if (message.image.kind && (message.image.size ?? 0) > MAX_ATTACHMENT_BYTES) {
@@ -1595,9 +1627,8 @@ async function loadBytes(message: Message, fetch: FetchBytes, refresh: boolean, 
   }
   const cacheId = mediaCacheId(id, image);
   if (!refresh) {
-    const cached = db.getFirstSync<{ jpeg: string }>('SELECT jpeg FROM message_images WHERE sender=? AND id=?', sender, cacheId);
-    if (cached?.jpeg && (!(image?.motionSize || image?.hdrSize) ||
-        cached.jpeg.length === Math.ceil((image.size ?? 0) / 3) * 4)) return cached.jpeg;
+    const bytes = cachedBytes(cachedImageSync(sender, cacheId), image);
+    if (bytes) return bytes;
   }
   // Recheck after waiting in the queue, on retries and before caching a late response.
   function checkAvailable() {
@@ -1633,6 +1664,11 @@ async function loadBytes(message: Message, fetch: FetchBytes, refresh: boolean, 
   } finally {
     if (reader.pending.get(identity)?.result === result) reader.pending.delete(identity);
   }
+}
+
+// The Windows preload builds its statement catalog from literal SQL at db calls.
+function cachedImageSync(sender: string, cacheId: string) {
+  return db.getFirstSync<CachedImage>('SELECT jpeg FROM message_images WHERE sender=? AND id=?', sender, cacheId);
 }
 
 export function accepted(device: Device, message: Message) {
