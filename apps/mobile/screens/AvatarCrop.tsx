@@ -3,7 +3,7 @@ import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { FullWindowOverlay } from 'react-native-screens';
 
 import { avatarCrop } from '../avatarPhoto';
-import { Screen, ScreenProvider } from './Screen';
+import { NodeRouteMarker, Screen, ScreenProvider } from './Screen';
 import { type CropRequest, pickAvatar } from './pickAvatar';
 import { useTheme } from './theme';
 import { noScrollIndicators } from './ui';
@@ -21,6 +21,7 @@ export function useAvatarPicker() {
         <Screen>
           <Editor request={request} finish={finish} />
         </Screen>
+        <NodeRouteMarker />
       </ScreenProvider>
     </FullWindowOverlay>,
   };

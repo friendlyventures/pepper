@@ -38,6 +38,7 @@ const published = [];
 let albums, shareTargets, shareScope, routeShare, finishShare, demoSharedMedia, exportSelection, createMessageSelection;
 let pinnedPreview, splitPinned;
 let nativeTransfer, activeChat, useUpload, useDownload, setDebugMode, foregroundLease, useDesktopPresence;
+let indicator;
 export const createContext = () => ({}), useContext = () => activeChat;
 export const useSyncExternalStore = (_, snapshot) => snapshot();
 let observeSync, useArrivalDivider;
@@ -108,6 +109,7 @@ before(async () => {
     ({ useDesktopPresence } = await import('../desktopPresence.ts'));
     ({ useUpload, useDownload } = await import('../useUpload.ts'));
     ({ setDebugMode } = await import('../debugMode.ts'));
+    indicator = await import('../nodeIndicator.ts');
     ({ useConversationHistory } = await import('../useConversationHistory.ts'));
     ({ useArrivalDivider } = await import('../useArrivalDivider.ts'));
   } finally { hooks.deregister(); }
@@ -135,6 +137,29 @@ afterEach(() => {
   unmount = undefined;
   published.length = 0;
   return mail.forget();
+});
+
+test('the device route indicator is opt-in, independent of transfer debug and only shows a current route', async t => {
+  const { useNodeIndicator, setNodeIndicator, nodeIndicatorState: state } = indicator;
+  t.after(() => { setDebugMode(false); setNodeIndicator(false); });
+  setDebugMode(true);
+  assert.equal(useNodeIndicator(), false);
+  setNodeIndicator(true);
+  setDebugMode(false);
+  assert.equal(useNodeIndicator(), true);
+  assert.equal(mail.readDebugMode(), false);
+  await mail.forget();
+  assert.equal(mail.readNodeIndicator(), true);
+  setNodeIndicator(false);
+  assert.equal(mail.readNodeIndicator(), false);
+
+  assert.equal(state('online', 'direct').kind, 'direct');
+  assert.equal(state('online', 'relay').kind, 'relay');
+  assert.equal(state('online').kind, 'unknown');
+  assert.equal(state('connecting', 'direct').kind, 'unknown');
+  assert.equal(state('offline', 'direct').kind, 'offline');
+  assert.equal(state('revoked', 'relay').kind, 'offline');
+  assert.equal(state('demo', 'direct'), undefined);
 });
 
 test('a guest recovers via the verified host even though their mailbox uses a separate endpoint', async () => {

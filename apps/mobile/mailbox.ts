@@ -31,6 +31,9 @@ db.execSync(`
   CREATE TABLE IF NOT EXISTS transfer_debug (
     slot INTEGER PRIMARY KEY CHECK(slot=1)
   );
+  CREATE TABLE IF NOT EXISTS device_flags (
+    name TEXT PRIMARY KEY
+  ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS device (
     slot INTEGER PRIMARY KEY CHECK(slot=1), key TEXT NOT NULL,
     url TEXT NOT NULL, account TEXT NOT NULL, contacts TEXT NOT NULL, cursor INTEGER NOT NULL
@@ -126,6 +129,16 @@ export function readDebugMode() {
 export function writeDebugMode(enabled: boolean) {
   if (enabled) db.runSync('INSERT OR IGNORE INTO transfer_debug (slot) VALUES (1)');
   else db.runSync('DELETE FROM transfer_debug');
+}
+
+// The route depends on this device's network. Persist only the opt-in.
+export function readNodeIndicator() {
+  return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='node_indicator'");
+}
+
+export function writeNodeIndicator(enabled: boolean) {
+  if (enabled) db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('node_indicator')");
+  else db.runSync("DELETE FROM device_flags WHERE name='node_indicator'");
 }
 
 // Old clients advanced past deletion events they didn't understand. Replay

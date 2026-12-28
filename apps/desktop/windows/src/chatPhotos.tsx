@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Ellipsis, Image, Pause, Play, Reply, Square,
 import { photoQuote, photoQuoteSize } from '../../shared/photoReply';
 import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
+import { NodeRoute } from './NodeRoute';
 import { canShowInChat, galleryKey, galleryWindow } from '../../../mobile/mediaGallery';
 import type { ChatImage, Message } from '../../../mobile/model';
 import { galleryPages } from '../../shared/galleryPages';
@@ -519,7 +520,7 @@ function MediaDialog({ label, dismiss, children }: { label: string; dismiss: () 
     return () => el.close();
   }, []);
   return <dialog ref={dialog} className="chat-dialog" aria-label={label}
-    onCancel={event => { event.stopPropagation(); dismiss(); }}>{children}</dialog>;
+    onCancel={event => { event.stopPropagation(); dismiss(); }}>{children}<NodeRoute /></dialog>;
 }
 
 export function ProfilePhoto({ photo, name, dismiss }: { photo: string; name: string; dismiss: () => void }) {

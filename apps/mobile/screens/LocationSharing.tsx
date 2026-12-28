@@ -12,7 +12,7 @@ import type { Person } from '../model';
 import { showAlert } from '../showAlert';
 import { MapMarker } from './InteractiveMap';
 import { MapPresentation } from './MapPresentation';
-import { ScreenProvider } from './Screen';
+import { NodeRouteMarker, ScreenProvider } from './Screen';
 import { SymbolView, type SFSymbol } from './symbols';
 import { themedStyles } from './theme';
 import { Avatar, timeLabel } from './ui';
@@ -373,6 +373,7 @@ export function LocationSheet({ person, viewing, liveAllowed, close, sent }: Loc
             {shareRow}
           </>}
         </MapPresentation>
+        <NodeRouteMarker />
       </ScreenProvider>
     </Modal>
   );

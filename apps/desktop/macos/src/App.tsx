@@ -9,6 +9,7 @@ import { type DesktopActivity, useDesktopPresence } from '../../../mobile/deskto
 import { discardFile } from '../../../mobile/largeFiles';
 import { hasQueuedUpload, remember, restore } from '../../../mobile/mailbox';
 import type { Device } from '../../../mobile/model';
+import { nodeIndicatorState, useNodeIndicator } from '../../../mobile/nodeIndicator';
 import { irohId } from '../../../mobile/pairing';
 import { showAlert } from '../../../mobile/showAlert';
 import { useMailbox } from '../../../mobile/useMailbox';
@@ -47,6 +48,12 @@ function Session({ device, disconnect, invitation, dismiss, focused, notify }: {
   }, []);
   const present = useDesktopPresence(subscribe);
   const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, waitForChanges, present);
+  const route = useNodeIndicator() && chat.connection !== 'revoked'
+    ? nodeIndicatorState(chat.connection, chat.nodePath) : undefined;
+  useEffect(() => {
+    NativeModules.MacWindow.setNodeRoute?.(route?.label ?? '', processColor(route?.color ?? 'transparent'), route?.kind === 'relay');
+  }, [route]);
+  useEffect(() => () => NativeModules.MacWindow.setNodeRoute?.('', processColor('transparent'), false), []);
   const releases = useReleaseUpdates(chat.nodeUpdates?.current, chat.nodeUpdates && !chat.nodeUpdates.unsupported ? undefined : false);
   useNodeReleaseHint(chat.nodeUpdates, releases.node);
   const nodeID = irohId(device.url);
