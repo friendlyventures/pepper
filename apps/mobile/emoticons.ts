@@ -72,7 +72,7 @@ export function restoreEmoticon(text: string, caret: number, undo?: EmoticonUndo
   return replace(text, undo.start, caret, undo.ascii);
 }
 
-// Send is a boundary too, but only for a heart just typed at the end.
+// Send is a boundary too, but only for a pending token just typed at the end.
 // A paste, a restored draft and an explicit undo must all stay literal.
 export function emoticonSend(text: string, undo?: EmoticonUndo): string {
   return undo?.pending && text.slice(undo.start) === undo.ascii
@@ -100,7 +100,7 @@ export function emoticonEdit(previous: string, next: string, undo?: EmoticonUndo
         const ascii = undo.ascii + next[end];
         const emoji = faces.get(ascii);
         if (emoji) return { ...replace(next, undo.start, end + 1, emoji), undo: { start: undo.start, ascii, emoji } };
-        // Let a short face grow into a shortcode (":party").
+        // Restore other short faces when they turn out to be part of a word.
         if (/[\w+:-]/.test(next[end])) return replace(next, undo.start, end + 1, ascii);
       }
     }
@@ -123,8 +123,9 @@ export function emoticonEdit(previous: string, next: string, undo?: EmoticonUndo
     const ascii = next.slice(start, caret);
     const emoji = faces.get(ascii);
     if (!emoji || inCode(next, start)) continue;
-    // Keep comparisons like <30 literal throughout typing, without a flash.
-    if (ascii === '<3' || ascii === '</3') {
+    // A face like :p can still become :pray, just as <3 can become <30.
+    // Wait for a boundary instead of rewriting the editor mid-query.
+    if (ascii === '<3' || ascii === '</3' || /^:[a-z0-9]/i.test(ascii)) {
       return { text: next, caret, undo: { start, ascii, emoji: ascii, pending: emoji } };
     }
     return { ...replace(next, start, caret, emoji), undo: { start, ascii, emoji } };

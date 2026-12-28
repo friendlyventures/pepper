@@ -25,7 +25,7 @@ function type(text) {
 }
 
 test('Backspace restores the exact spelling once', () => {
-  for (const token of [':)', ':-)', ':-P', ':p', ':3', ':D', 'xD', ':((', ":'(", ':’(', ';-)', 'O:)', 'T_T']) {
+  for (const token of [':)', ':-)', ':-P', 'xD', ':((', ":'(", ':’(', ';-)', 'O:)', 'T_T']) {
     const input = '🎂 ' + token;
     const result = type(input);
     assert.ok(result.undo, token);
@@ -40,13 +40,15 @@ test('Backspace restores the exact spelling once', () => {
   }
 });
 
-test('hearts wait for space or send, and undo stays literal even on send', () => {
-  for (const [token, emoji] of [['<3', '❤️'], ['</3', '💔']]) {
+test('hearts and shortcode prefixes wait for space or send, and undo stays literal even on send', () => {
+  for (const [token, emoji] of [['<3', '❤️'], ['</3', '💔'], [':p', '😛'], [':P', '😛'], [':D', '😃'],
+    [':o', '😮'], [':O', '😮'], [':X', '😶'], [':3', '😻']]) {
     const raw = 'ok ' + token;
     const pending = type(raw);
     assert.equal(pending.text, raw);
     assert.equal(emoticonSend(raw, pending.undo), 'ok ' + emoji);
     assert.equal(emoticonSend(raw), raw);
+    assert.equal(emoticonEdit('', raw), undefined);
     const spaced = type(raw + ' ');
     assert.equal(spaced.text, 'ok ' + emoji + ' ');
     assert.equal(type(raw + ' hello').text, 'ok ' + emoji + ' hello');
@@ -59,6 +61,18 @@ test('hearts wait for space or send, and undo stays literal even on send', () =>
   assert.equal(type('x<3 ').text, 'x<3 ');
   assert.equal(type('a <3.5').text, 'a <3.5');
   assert.equal(emoticonEdit('<3', '<3 '), undefined);
+});
+
+test('typing a shortcode keeps the suggestion strip open through an ambiguous face', () => {
+  const prefix = 'Thank you ';
+  for (const query of [':', ':p', ':pr', ':pra', ':pray']) {
+    const { text, undo } = type(prefix + query);
+    assert.equal(text, prefix + query);
+    assert.equal(menu(text)?.query, query.slice(1));
+    if (query.length > 2) assert.equal(emoticonSend(text, undo), text);
+  }
+  const text = prefix + ':pray';
+  assert.equal(insertEmoji(text, menu(text), '🙏').text, prefix + '🙏');
 });
 
 test('only the current insertion is replaced and ordinary typing stays intact', () => {
@@ -87,7 +101,7 @@ test('a standalone colon shows quick choices and narrows them in picker order', 
 });
 
 test('ordinary punctuation, links, commands, code and text selections do not start a search', () => {
-  for (const text of ['Time:','11:30', 'https:', 'https://site.com/:fire', '::1', 'hey :)', ':-)', ':D',
+  for (const text of ['Time:','11:30', 'https:', 'https://site.com/:fire', '::1', 'hey :)', ':-)',
     ':smile ', '@gif :smile', '`type :fire', '```js\nconst x = :fire', ':zzzzzz', 'a:b']) {
     assert.equal(menu(text), undefined, text);
   }

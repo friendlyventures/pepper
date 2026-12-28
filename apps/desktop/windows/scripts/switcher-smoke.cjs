@@ -215,9 +215,24 @@ async function verify(page, screenshots) {
     // A short face may also be the start of an emoji search.
     await type(':');
     await type('p');
-    await wait(`${composer}.value === '😛'`);
-    for (const char of 'arty') await type(char);
-    await wait(`${strip} && ${composer}.value === ':party'`);
+    await wait(`${strip} && ${composer}.value === ':p'`);
+    for (const char of 'ray') await type(char);
+    await wait(`${strip} && ${composer}.value === ':pray'`);
+    const prayer = await evaluate(result + '.textContent');
+    await enter();
+    await wait(`!${strip} && ${composer}.value === '${prayer}'`);
+    await evaluate(composer + '.select()');
+    await type(':');
+    await type('p');
+    await type(' ');
+    await wait(`!${strip} && ${composer}.value === '😛 '`);
+    await key('Backspace', 8);
+    await wait(`${strip} && ${composer}.value === ':p'`);
+    await key('ArrowRight', 39);
+    await wait(`${result}?.id.endsWith('-1')`);
+    const picked = await evaluate(result + '.textContent');
+    await enter();
+    await wait(`!${strip} && ${composer}.value === '${picked}'`);
     await evaluate(composer + '.select()');
     await key('Backspace', 8);
     await wait(composer + "?.value === ''");
@@ -257,14 +272,16 @@ async function verify(page, screenshots) {
   await type('Last');
   await enter();
   await wait(`${composer}.value === '' && ${log}.textContent.includes('First\\n\\nLast')`);
-  // Sending completes a just-typed heart, including after focus moves to
-  // the Send button. A deliberate undo stays literal on submission.
-  for (const mode of ['enter', 'button', 'undo']) {
+  // Return sends a pending face even with suggestions open until navigation.
+  // A deliberate undo stays literal on submission.
+  for (const [mode, token, sent] of [
+    ['enter', '<3', '❤️'], ['button', '<3', '❤️'], ['undo', '<3', '<3'],
+    ['face', ':p', '😛'], ['literal', ':p', ':p'],
+  ]) {
     await type(mode + ' ');
-    await type('<');
-    await type('3');
-    await wait(`${composer}.value === '${mode} <3'`);
-    if (mode === 'undo') {
+    for (const char of token) await type(char);
+    await wait(`${composer}.value === '${mode} ${token}'`);
+    if (token === sent) {
       await type(' ');
       await key('Backspace', 8);
     }
@@ -272,7 +289,7 @@ async function verify(page, screenshots) {
       const send = query('button[aria-label="Send"]');
       await evaluate(`${send}.focus(); ${send}.click()`);
     } else await enter();
-    const expected = mode + (mode === 'undo' ? ' <3' : ' ❤️');
+    const expected = mode + ' ' + sent;
     await wait(`${composer}.value === '' && ${log}.textContent.includes('${expected}')`);
   }
   assert.equal(errors.length, 0, errors.join('\n'));
