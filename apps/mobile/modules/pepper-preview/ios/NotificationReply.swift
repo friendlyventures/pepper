@@ -88,15 +88,15 @@ enum NotificationReply {
       try check(status)
       guard let rows = result as? [[CFString: Any]] else { throw CocoaError(.coderReadCorrupt) }
       func date(_ row: [CFString: Any]) -> Date { row[kSecAttrCreationDate] as? Date ?? .distantPast }
-      return try rows.sorted { date($0) < date($1) }.map { row in
+      let ids = rows.sorted { date($0) < date($1) }.compactMap { $0[kSecAttrAccount] as? String }
+      return ReplyRoute.pending(ids) { id in
         // Keychain forbids returning all generic-password values in one call.
-        guard let id = row[kSecAttrAccount] as? String else { throw CocoaError(.coderReadCorrupt) }
         var item = query(id)
         item[kSecReturnData] = true
         var value: CFTypeRef?
         try check(SecItemCopyMatching(item as CFDictionary, &value))
         guard let data = value as? Data else { throw CocoaError(.coderReadCorrupt) }
-        return try PropertyListDecoder().decode([String: String].self, from: data)
+        return data
       }
     }
   }

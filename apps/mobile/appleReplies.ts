@@ -18,21 +18,40 @@ export function observeReplies(
   let live = true;
   let draining = false;
   let requested = false;
+  // A failed keychain delete must retry the original acknowledgement,
+  // including a rejection, without submitting the same reply again.
+  const awaitingCleanup = new Map<string, boolean>();
   async function drain() {
+    if (!live) return;
     requested = true;
     if (draining) return;
     draining = true;
     try {
       while (live && requested) {
         requested = false;
-        for (const reply of await native.pendingReplies()) {
+        let pending: NativeReply[];
+        try {
+          pending = await native.pendingReplies();
+        } catch {
+          // Only a wake received during this read can request another pass.
+          continue;
+        }
+        if (!live) return;
+        // A partial read can omit a locked item. Only successful cleanup
+        // or stopping this observer retires its acknowledgement.
+        for (const reply of pending) {
           if (!live) return;
-          const accepted = await handler(reply);
-          await native.finishReply(reply.id, accepted);
+          try {
+            const accepted = awaitingCleanup.get(reply.id) ?? await handler(reply);
+            if (!live) return;
+            awaitingCleanup.set(reply.id, accepted);
+            await native.finishReply(reply.id, accepted);
+            awaitingCleanup.delete(reply.id);
+          } catch {
+            // Leave this reply for the next wake and finish the rest of the batch.
+          }
         }
       }
-    } catch {
-      // Leave unacknowledged entries in the keychain for the next wake.
     } finally {
       draining = false;
     }
@@ -40,5 +59,5 @@ export function observeReplies(
   const replies = subscribe(drain);
   const foreground = AppState.addEventListener('change', state => { if (state === 'active') void drain(); });
   void drain();
-  return { remove() { live = false; replies.remove(); foreground.remove(); } };
+  return { remove() { live = false; awaitingCleanup.clear(); replies.remove(); foreground.remove(); } };
 }
