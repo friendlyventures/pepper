@@ -209,7 +209,8 @@ async fn run() -> Result<()> {
             let setup_server =
                 setup::prepare(db.clone(), setup_ui, setup_socket, &setup_root).await?;
             let members = if iroh_devices {
-                let (members, people) = node::Node::open(data, relay.clone(), db.clone()).await?;
+                let (members, people) =
+                    node::Node::open(data, relay.clone(), db.clone(), external).await?;
                 db.run(move |owner| {
                     owner.people = Some(people);
                     Ok(())

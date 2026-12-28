@@ -188,8 +188,19 @@ pub async fn relay(
 }
 
 pub async fn bind(key: SecretKey, relay: Relays, iroh_devices: bool) -> Result<Endpoint> {
-    // Member accounts have independent endpoints and cannot share the published port.
     bind_endpoint(key, relay, iroh_devices, None, false).await
+}
+
+pub async fn bind_member(
+    key: SecretKey,
+    relay: Relays,
+    external: Option<SocketAddrV4>,
+) -> Result<Endpoint> {
+    // Each account has its own authenticated endpoint and UDP socket.
+    match external {
+        Some(addr) => bind_endpoint(key, relay, true, Some(addr), false).await,
+        None => bind(key, relay, true).await,
+    }
 }
 
 pub fn advertised_addr(value: &str) -> Result<SocketAddrV4> {
