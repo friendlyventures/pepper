@@ -273,8 +273,8 @@ fn plain(bytes: &[u8], limit: usize) -> Option<String> {
 }
 
 // Tokenize a bounded prefix without building a DOM or executing scripts.
-// An image candidate stays local until the sender has validated its URL.
-fn metadata(bytes: &[u8]) -> Option<(serde_json::Value, Option<String>)> {
+// Pick the first eligible image in each format, then fetch at most one.
+fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)> {
     let mut emitter = DefaultEmitter::default();
     emitter.naively_switch_states(true);
     let mut title = Vec::new();
@@ -283,6 +283,8 @@ fn metadata(bytes: &[u8]) -> Option<(serde_json::Value, Option<String>)> {
     let mut twitter_title = None;
     let mut og_image = None;
     let mut twitter_image = None;
+    let mut og_description = None;
+    let mut twitter_description = None;
     let mut description = None;
     for token in Tokenizer::new_with_emitter(bytes, emitter).flatten() {
         match token {
@@ -309,16 +311,24 @@ fn metadata(bytes: &[u8]) -> Option<(serde_json::Value, Option<String>)> {
                         || key.eq_ignore_ascii_case(b"og:image:url")
                         || key.eq_ignore_ascii_case(b"og:image:secure_url"))
                 {
-                    og_image = str::from_utf8(content).ok().map(str::to_owned);
+                    og_image = str::from_utf8(content)
+                        .ok()
+                        .and_then(|raw| image_url(url, raw));
                 } else if content.len() <= 2048
                     && twitter_image.is_none()
                     && (key.eq_ignore_ascii_case(b"twitter:image")
                         || key.eq_ignore_ascii_case(b"twitter:image:src"))
                 {
-                    twitter_image = str::from_utf8(content).ok().map(str::to_owned);
-                } else if key.eq_ignore_ascii_case(b"og:description")
-                    || (description.is_none() && key.eq_ignore_ascii_case(b"description"))
+                    twitter_image = str::from_utf8(content)
+                        .ok()
+                        .and_then(|raw| image_url(url, raw));
+                } else if key.eq_ignore_ascii_case(b"og:description") && og_description.is_none() {
+                    og_description = plain(content, 280);
+                } else if key.eq_ignore_ascii_case(b"twitter:description")
+                    && twitter_description.is_none()
                 {
+                    twitter_description = plain(content, 280);
+                } else if key.eq_ignore_ascii_case(b"description") && description.is_none() {
                     description = plain(content, 280);
                 }
             }
@@ -327,7 +337,7 @@ fn metadata(bytes: &[u8]) -> Option<(serde_json::Value, Option<String>)> {
     }
     let title = og_title.or(twitter_title).or_else(|| plain(&title, 160))?;
     let mut page = serde_json::json!({ "title": title });
-    if let Some(description) = description {
+    if let Some(description) = og_description.or(twitter_description).or(description) {
         page["description"] = description.into();
     }
     Some((page, og_image.or(twitter_image)))
@@ -342,8 +352,8 @@ fn preview(url: Url) -> Option<CString> {
             .await
             .ok()?
     })?;
-    let (mut page, candidate) = metadata(&bytes)?;
-    if let Some(image) = candidate.and_then(|raw| image_url(&url, &raw))
+    let (mut page, candidate) = metadata(&url, &bytes)?;
+    if let Some(image) = candidate
         && let Some(data) = runtime.block_on(async {
             timeout(Duration::from_secs(3), image_bytes(&client, &image))
                 .await
@@ -447,6 +457,7 @@ mod tests {
 
     #[test]
     fn reads_only_head_metadata() {
+        let page = eligible("https://example.com").unwrap();
         let html = r#"<title>Fallback</title>
             <meta name=description content="Page">
             <meta content="Cats &amp; Dogs 🐱" property="og:title">
@@ -454,16 +465,45 @@ mod tests {
             <script>document.write('<meta property="og:title" content="Fake">')</script>
             <body><meta property="og:title" content="Wrong">"#;
         assert_eq!(
-            metadata(html.as_bytes()).unwrap().0,
+            metadata(&page, html.as_bytes()).unwrap().0,
             serde_json::json!({
                 "title": "Cats & Dogs 🐱", "description": "One line"
             })
         );
         assert_eq!(
-            metadata(b"<TITLE>A &amp; B</TITLE>").unwrap().0,
+            metadata(&page, b"<TITLE>A &amp; B</TITLE>").unwrap().0,
             serde_json::json!({"title":"A & B"})
         );
-        assert!(metadata(b"<body><title>Wrong</title>").is_none());
+        assert!(metadata(&page, b"<body><title>Wrong</title>").is_none());
+    }
+
+    #[test]
+    fn reads_social_descriptions_in_preference_order() {
+        let page = eligible("https://example.com").unwrap();
+        let html = br#"<meta name="description" content="Page">
+            <meta name="twitter:title" content="Article">
+            <meta name="twitter:description" content=" One &amp;   two ">"#;
+        assert_eq!(
+            metadata(&page, html).unwrap().0,
+            serde_json::json!({"title":"Article", "description":"One & two"})
+        );
+
+        let html = br#"<title>Page</title>
+            <meta property="og:description" content="First">
+            <meta property="og:description" content="Second">
+            <meta name="twitter:description" content="Fallback">"#;
+        assert_eq!(metadata(&page, html).unwrap().0["description"], "First");
+    }
+
+    #[test]
+    fn reads_first_eligible_open_graph_image() {
+        let html = br#"<title>Page</title>
+            <meta property="og:image" content="http://example.com/a.jpg">
+            <meta property="og:image:secure_url" content="https://example.com/a.jpg">
+            <meta property="og:image" content="https://example.com/b.jpg">"#;
+        let page = eligible("https://example.com").unwrap();
+        let image = metadata(&page, html).unwrap().1.unwrap();
+        assert_eq!(image.as_str(), "https://example.com/a.jpg");
     }
 
     #[test]
@@ -472,6 +512,7 @@ mod tests {
         let page = eligible(raw).unwrap();
         assert_eq!(page.as_str(), raw);
         let (card, image) = metadata(
+            &page,
             br#"
             <meta name="twitter:title" content="Fallback">
             <meta property="og:title" content="Artistry">
@@ -482,7 +523,7 @@ mod tests {
         .unwrap();
         assert_eq!(card, serde_json::json!({"title":"Artistry"}));
         assert_eq!(
-            image_url(&page, &image.unwrap()).unwrap().as_str(),
+            image.unwrap().as_str(),
             "https://www.totalwine.com/images/product.png"
         );
         for target in [
