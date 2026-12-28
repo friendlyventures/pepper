@@ -46,7 +46,7 @@ test('promotion requires readback of the exact public replacement, including wit
   await assert.rejects(runPromotion({ ...env, PLAY: '{"withdraw":{"ios":151}}' }, request), /Invalid PLAY/);
 });
 
-test('only the main release workflow can advance the index and a delayed run cannot downgrade another platform', async () => {
+async function publisher(bucket) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const endpoint = 'https://updates.peppermessenger.com/releases';
   const ref = 'refs/heads/main';
@@ -54,6 +54,21 @@ test('only the main release workflow can advance the index and a delayed run can
   const oldRepositoryId = '1511855758';
   const opsRepositoryId = '1514332952';
   const opsRepository = 'friendlyventures/pepper-ops';
+  async function promote(changes, overrides = {}, repositoryId = oldRepositoryId) {
+    const token = await new SignJWT({ repository, ref, repository_id: oldRepositoryId,
+      repository_owner_id: '159575147', repository_visibility: 'private', event_name: 'workflow_run',
+      workflow_ref: repository + '/.github/workflows/release-feed.yml@' + ref, ...overrides })
+      .setProtectedHeader({ alg: 'RS256' }).setIssuer('https://token.actions.githubusercontent.com')
+      .setAudience(endpoint).setIssuedAt().setExpirationTime('1 min').sign(privateKey);
+    return promoteReleases(new Request(endpoint, { method: 'POST', body: JSON.stringify(changes),
+      headers: { authorization: 'Bearer ' + token } }), bucket, repositoryId, publicKey);
+  }
+  const opsClaims = { repository_id: opsRepositoryId, repository: opsRepository,
+    workflow_ref: opsRepository + '/.github/workflows/release-feed.yml@' + ref, environment: 'feed' };
+  return { promote, endpoint, opsClaims, opsRepositoryId, oldRepositoryId };
+}
+
+test('only the main release workflow can advance the index and a delayed run cannot downgrade another platform', async () => {
   let index = { ios: 149, iosInternal: [120], android: 94, node: '0.62.0' };
   let writes = 0, customMetadata;
   const bucket = {
@@ -66,15 +81,7 @@ test('only the main release workflow can advance the index and a delayed run can
       return index = JSON.parse(json);
     },
   };
-  async function promote(changes, overrides = {}, repositoryId = oldRepositoryId) {
-    const token = await new SignJWT({ repository, ref, repository_id: oldRepositoryId,
-      repository_owner_id: '159575147', repository_visibility: 'private', event_name: 'workflow_run',
-      workflow_ref: repository + '/.github/workflows/release-feed.yml@' + ref, ...overrides })
-      .setProtectedHeader({ alg: 'RS256' }).setIssuer('https://token.actions.githubusercontent.com')
-      .setAudience(endpoint).setIssuedAt().setExpirationTime('1 min').sign(privateKey);
-    return promoteReleases(new Request(endpoint, { method: 'POST', body: JSON.stringify(changes),
-      headers: { authorization: 'Bearer ' + token } }), bucket, repositoryId, publicKey);
-  }
+  const { promote, endpoint, opsClaims, opsRepositoryId, oldRepositoryId } = await publisher(bucket);
   assert.equal((await promote({ ios: 200 }, {}, '')).status, 403);
   assert.equal((await promote({})).status, 400);
   assert.equal((await promote({}, { repository_visibility: 'public' })).status, 403);
@@ -84,8 +91,6 @@ test('only the main release workflow can advance the index and a delayed run can
     { workflow_ref: 'other' }, { event_name: 'pull_request' }]) {
     assert.equal((await promote({ ios: 200 }, claims)).status, 403);
   }
-  const opsClaims = { repository_id: opsRepositoryId, repository: opsRepository,
-    workflow_ref: opsRepository + '/.github/workflows/release-feed.yml@' + ref, environment: 'feed' };
   assert.equal((await promote({}, opsClaims, oldRepositoryId)).status, 403);
   assert.equal((await promote({}, {}, opsRepositoryId)).status, 403);
   assert.equal((await promote({}, opsClaims, opsRepositoryId)).status, 400);
@@ -137,6 +142,57 @@ test('only the main release workflow can advance the index and a delayed run can
   assert.equal((await promote({ android: 96 })).status, 409);
 });
 
+test('store versions advance independently without changing the beta or Node response', async () => {
+  const beta = { ios: 17, iosInternal: [7, 8], android: 7, node: '0.76.6' };
+  const review = '18:1798202100000:1798212100000';
+  let stable = null, writes = 0;
+  const bucket = {
+    get: async key => key === 'releases.json' ? { json: async () => beta, customMetadata: { iosReview: review } } : stable,
+    async put(key, data, { onlyIf }) {
+      assert.equal(key, 'stable-releases.json');
+      assert.deepEqual(onlyIf, stable ? { etagMatches: stable.etag } : { etagDoesNotMatch: '*' });
+      return stable = { etag: String(++writes), json: async () => JSON.parse(data) };
+    },
+  };
+  const { promote: publish, endpoint, opsClaims, opsRepositoryId } = await publisher(bucket);
+  const promote = body => publish(body, opsClaims, opsRepositoryId);
+  async function checkStore(ios, android) {
+    const feed = await worker.fetch(new Request(endpoint), { UPDATES: bucket });
+    assert.deepEqual(await feed.json(), beta);
+    assert.equal(feed.headers.get('X-Pepper-TestFlight-Review'), review);
+    assert.equal(feed.headers.get('X-Pepper-TestFlight-History'), review);
+    assert.equal(feed.headers.get('X-Pepper-App-Store-Version'), ios);
+    assert.equal(feed.headers.get('X-Pepper-Play-Stable-Version'), android);
+  }
+
+  await checkStore(null, null);
+  assert.equal((await publish({ iosStable: '1.2.0' }, {}, opsRepositoryId)).status, 403);
+  for (const version of ['1.0.0', '1.3.1', '1.02.0', '1.2.0-rc', '1.2', '1.2.0.1', 18, null]) {
+    assert.equal((await promote({ iosStable: version })).status, 400);
+  }
+  for (const extra of [{ ios: 19 }, { url: 'https://example.com' }, { withdraw: {} }, { iosReview: review }]) {
+    assert.equal((await promote({ androidStable: '1.2.0', ...extra })).status, 400);
+  }
+  assert.equal(writes, 0);
+  assert.equal((await promote({ iosStable: '1.2.9' })).status, 200);
+  await checkStore('1.2.9', null);
+  assert.equal((await promote({ iosStable: '1.2.10', androidStable: '1.8.0' })).status, 200);
+  assert.equal((await promote({ androidStable: '1.10.0' })).status, 200);
+  assert.equal((await promote({ androidStable: '1.10.0' })).status, 200);
+  assert.equal((await promote({ iosStable: '1.2.9', androidStable: '1.12.0' })).status, 409);
+  await checkStore('1.2.10', '1.10.0');
+  assert.equal(writes, 3);
+  bucket.put = async () => null;
+  assert.equal((await promote({ iosStable: '1.4.0' })).status, 409);
+  bucket.put = async () => ({ etag: 'replaced' });
+  assert.equal((await promote({ iosStable: '1.4.0' })).status, 409);
+  stable = { json: async () => ({ iosStable: '1.3.0' }) };
+  await checkStore(null, null);
+  assert.equal((await promote({ iosStable: '1.4.0' })).status, 503);
+  stable = { json: async () => { throw Error('unavailable'); } };
+  await checkStore(null, null);
+});
+
 test('TestFlight history is bounded and never becomes an offer', async () => {
   const windows = Array.from({ length: 19 }, (_, i) => (i + 1) + ':1798202100000:1798212100000');
   const customMetadata = { iosHistory: [...windows, 'bad', '20:1798212100000:1798202100000',
@@ -184,6 +240,7 @@ test('the node offer waits for both architectures and matching public tags', asy
 
 async function check(data) {
   const env = { UPDATES: { get: async key => {
+    if (key === 'stable-releases.json') return null;
     assert.equal(key, 'releases.json');
     return data === undefined ? null : { json: async () => JSON.parse(data) };
   } } };

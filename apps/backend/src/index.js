@@ -4,7 +4,7 @@ import { gifs } from './gifs.js';
 import { news } from './news.js';
 import { updateKey } from './updateKey.js';
 import { readReleases, reviewWindow, testFlightHeader, testFlightHistoryHeader } from '../../mobile/releases.ts';
-import { promoteReleases, testFlightHistory } from './releaseFeed.js';
+import { promoteReleases, stableStoreHeaders, testFlightHistory } from './releaseFeed.js';
 
 const manifestHeaders = {
   'expo-protocol-version': '1',
@@ -54,11 +54,16 @@ export default {
     if (pathname === '/releases' && request.method === 'POST') return promoteReleases(request, env.UPDATES, env.PEPPER_REPOSITORY_ID);
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
     if (pathname === '/releases') {
-      const release = await env.UPDATES.get('releases.json');
+      // A missing or unavailable store index must not block Node or beta offers.
+      const [release, stores] = await Promise.all([
+        env.UPDATES.get('releases.json'),
+        stableStoreHeaders(env.UPDATES).catch(() => ({})),
+      ]);
       const index = release && readReleases(await release.json().catch(() => null));
       const review = release?.customMetadata?.iosReview;
       const history = index && testFlightHistory(release.customMetadata);
       return Response.json(index ?? {}, { headers: {
+        ...stores,
         ...(index && reviewWindow(review) ? { [testFlightHeader]: review } : {}),
         ...(history ? { [testFlightHistoryHeader]: history } : {}),
         'cache-control': 'no-store',

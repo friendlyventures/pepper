@@ -13,6 +13,17 @@ const build = (value: unknown): value is number =>
 const version = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(value);
 
+// Match the release track's canonical components. 1.0 was beta-only.
+export function storeLine(value: unknown): ReleaseLine | undefined {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,4}(?:\.(?:0|[1-9]\d{0,4})){2}$/.test(value)) return;
+  const [major, minor] = value.split('.').map(Number);
+  return (major === 1 && minor === 0) || minor % 2 === 1 ? 'beta' : 'stable';
+}
+
+export function isStableStoreVersion(value: unknown): value is string {
+  return storeLine(value) === 'stable';
+}
+
 export function readReleases(value: unknown): Releases | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !['node', 'ios', 'iosInternal', 'android'].includes(key))) return;
@@ -41,6 +52,8 @@ export function nodeUpdate({ node }: Releases, installed?: string | null) {
 }
 
 // Out of band so older clients can keep validating the exact JSON schema.
+export const appStoreHeader = 'X-Pepper-App-Store-Version';
+export const playStableHeader = 'X-Pepper-Play-Stable-Version';
 export const testFlightHeader = 'X-Pepper-TestFlight-Review';
 export const testFlightHistoryHeader = 'X-Pepper-TestFlight-History';
 
@@ -70,6 +83,8 @@ export function internalInstallation(index: Releases, installed: string, firstIn
   return !!previous && previous.length <= 16 && previous.some(value => matches(value.trim()));
 }
 
+const playUrl = 'https://play.google.com/store/apps/details?id=com.friendlyventures.pepper';
+
 export function binaryUpdate(releases: Releases, platform: string, installed?: string | null,
   internal = false, review?: string | null) {
   if ((platform !== 'ios' && platform !== 'android') || !installed || !/^[1-9]\d*$/.test(installed)) return;
@@ -83,6 +98,32 @@ export function binaryUpdate(releases: Releases, platform: string, installed?: s
   }
   if (latest <= current) return;
   const url = platform === 'ios' ? 'https://testflight.apple.com/v1/app/6852238584'
-    : 'https://play.google.com/store/apps/details?id=com.friendlyventures.pepper';
+    : playUrl;
   return { platform, current, latest, url } as const;
+}
+
+export type ReleaseLine = 'beta' | 'stable';
+
+export function appleReleaseLine(installed: string | null, environment: string | null, storeSigned: boolean) {
+  if (environment === 'production') return 'stable';
+  // TestFlight and App Review can both run the same store-signed sandbox
+  // build. Neither establishes eligibility for internal builds.
+  if (!storeSigned) return;
+  if (environment === 'sandbox' || (environment === null && storeLine(installed) === 'beta')) return 'beta';
+}
+
+export type MobileReleases = Releases & { internal?: boolean; review?: string | null; stable?: string | null };
+
+export function mobileUpdate(index: MobileReleases, platform: string, line: ReleaseLine | undefined,
+  installed: { version: string | null; build: string | null }) {
+  if (platform !== 'ios' && platform !== 'android') return;
+  if (line === 'stable') {
+    const current = installed.version;
+    if (!current || !storeLine(current) || !isStableStoreVersion(index.stable) || !newer(index.stable, current)) return;
+    return { platform, current, latest: index.stable, store: platform === 'ios' ? 'App Store' : 'Google Play',
+      url: platform === 'ios' ? 'https://apps.apple.com/app/id6852238584' : playUrl };
+  }
+  if (line !== 'beta') return;
+  const beta = binaryUpdate(index, platform, installed.build, index.internal, index.review);
+  if (beta) return { ...beta, store: platform === 'ios' ? 'TestFlight' : 'Google Play' };
 }

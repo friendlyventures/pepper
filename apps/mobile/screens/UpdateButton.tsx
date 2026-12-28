@@ -1,5 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
-import { getInstallationTimeAsync, nativeBuildVersion } from 'expo-application';
+import { ApplicationReleaseType, getAppleStoreEnvironmentAsync, getInstallationTimeAsync,
+  getIosApplicationReleaseTypeAsync, nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import Storage from 'expo-sqlite/kv-store';
 import { useNavigation } from 'expo-router';
 import * as Updates from 'expo-updates';
@@ -13,6 +14,7 @@ import { createUpdateLifecycle, deferAutomaticUpdate, type UpdateState } from '.
 import type { NodeUpdates } from '../nodeUpdates';
 import { useNodeReleaseHint } from '../useNodeReleaseHint';
 import { useReleaseUpdates } from '../useReleaseUpdates';
+import { appleReleaseLine, storeLine, type ReleaseLine } from '../releases';
 import { testFlightTester } from '../testFlight';
 import { SymbolView } from './symbols';
 import { actionSize, themedStyles, useTheme } from './theme';
@@ -22,8 +24,32 @@ const enabled = !__DEV__ && (Platform.OS === 'ios' || Platform.OS === 'android')
 
 // Distribution belongs to this installation, not to the chat account. Only
 // TestFlight decides whether the signed-in Apple ID can install a build.
-const isInternalTester = Platform.OS === 'ios' && !__DEV__ && nativeBuildVersion
-  ? testFlightTester(nativeBuildVersion, getInstallationTimeAsync, Storage) : undefined;
+async function detectLine() {
+  if (Platform.OS === 'android') return storeLine(nativeApplicationVersion);
+  if (Platform.OS !== 'ios') return;
+  const environment = await getAppleStoreEnvironmentAsync().catch(() => null);
+  const storeSigned = environment !== 'production' &&
+    await getIosApplicationReleaseTypeAsync() === ApplicationReleaseType.APP_STORE;
+  return appleReleaseLine(nativeApplicationVersion, environment, storeSigned);
+}
+
+// Recheck after an unverified transaction. Never persist a store choice across installs.
+let detection: Promise<ReleaseLine | undefined> | undefined;
+function resolveLine() {
+  return detection ??= detectLine().catch(() => undefined).then(line => {
+    if (!line) detection = undefined;
+    return line;
+  });
+}
+
+const installation = __DEV__ ? undefined : {
+  build: nativeBuildVersion,
+  version: nativeApplicationVersion,
+  resolveLine,
+  isInternalTester: Platform.OS === 'ios' && nativeBuildVersion
+    ? testFlightTester(nativeBuildVersion, getInstallationTimeAsync, Storage) : undefined,
+};
+
 // iOS grants limited background time only to a transfer begun while active.
 const iosUpdates = enabled && Platform.OS === 'ios'
   ? requireOptionalNativeModule<{ stage(): Promise<void> }>('PepperUpdates') : null;
@@ -69,7 +95,7 @@ const UpdateContext = createContext<{
 export function UpdateProvider({ nodeUpdates, deferAutomatic, hasWork, children }: {
   nodeUpdates?: NodeUpdates; deferAutomatic: boolean; hasWork: boolean; children: ReactNode;
 }) {
-  const { binary, node } = useReleaseUpdates(nodeUpdates?.current, undefined, nativeBuildVersion, isInternalTester);
+  const { binary, node } = useReleaseUpdates(nodeUpdates?.current, undefined, installation);
   useNodeReleaseHint(nodeUpdates, node);
   const ordering = !!nodeUpdates?.ordering;
   const updatingNode = ordering || !!nodeUpdates?.installing;
@@ -118,8 +144,8 @@ export function UpdateProvider({ nodeUpdates, deferAutomatic, hasWork, children 
     client.current = focused => {
       if (!focused() || AppState.currentState !== 'active') return;
       if (binary) {
-        void Linking.openURL(binary.url).catch(() => showAlert('Couldn’t open ' +
-          (binary.platform === 'ios' ? 'TestFlight' : 'Google Play'), 'Open it directly to update Pepper.'));
+        void Linking.openURL(binary.url).catch(() => showAlert('Couldn’t open ' + binary.store,
+          'Open it directly to update Pepper.'));
         return;
       }
       void ota.install(focused)
