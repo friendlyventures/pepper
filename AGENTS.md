@@ -2,6 +2,12 @@
 
 Prefer platform controls for standard interactions, including menus and their gestures. Use custom controls when an intentional Pepper design or an unsupported interaction requires them. Keep navigation and actions consistent across platforms.
 
+## Swift
+
+When Point-Free Way skills are available, read `pfw` and the skills relevant to the Swift change. For example, use `pfw-testing` and `pfw-dependencies` to make timing and side effects controllable in tests. Keep the skills in each developer’s personal installation. Contributors and builds must be able to work without them.
+
+Follow the existing native architecture. Prefer explicit dependencies and deterministic tests for observable behavior. Evaluate new libraries separately from the change that prompted the suggestion.
+
 ## Project README
 
 Write the root `README.md` for someone discovering Pepper today. Explain what it does, how the apps and nodes connect, who can read stored data, how to get started and where to contribute. Keep it short and use plain language.

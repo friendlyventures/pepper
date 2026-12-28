@@ -7,7 +7,8 @@ import UserNotifications
 @main
 struct ForegroundAlertsTest {
   @MainActor static func main() async {
-    let alerts = ForegroundAlerts()
+    var waits: [Duration] = []
+    let alerts = ForegroundAlerts { waits.append($0) }
     let first = String(repeating: "a", count: 32)
     let second = String(repeating: "b", count: 32)
     let scope = String(repeating: "c", count: 32)
@@ -22,19 +23,29 @@ struct ForegroundAlertsTest {
     precondition(!list.contains(.badge))
     let retry = await alerts.presentation(message(first), reading: false) { true }
     precondition(retry.isEmpty)
+    precondition(waits.isEmpty, "The chat list should alert immediately")
 
     // A different unread message sharing the same revision still alerts,
     // even when a transcript has focus.
-    let another = await alerts.presentation(message(second), reading: true) { true }
-    precondition(another.contains(.banner))
+    let another = await alerts.presentation(message(second), reading: true) {
+      precondition(waits == [.milliseconds(800)], "Reconcile after the read grace period")
+      return true
+    }
+    precondition(another.contains([.banner, .sound]))
 
     // A read during the foreground grace period retires that specific alert.
-    let fresh = ForegroundAlerts()
-    let started = ContinuousClock.now
-    let read = await fresh.presentation(message(first), reading: true) {
-      started.duration(to: .now) < .milliseconds(300)
+    var unread = true
+    var reconciliations = 0
+    let fresh = ForegroundAlerts { duration in
+      waits.append(duration)
+      unread = false
     }
-    precondition(read.isEmpty)
+    let read = await fresh.presentation(message(first), reading: true) {
+      reconciliations += 1
+      return unread
+    }
+    precondition(read.isEmpty && reconciliations == 1, "A read during the wait should suppress the alert")
+
     // A request is independent of transcript reads. Its tap can only open
     // the pending list for the same subscription while the tag is active.
     var request = message(first)
@@ -43,6 +54,7 @@ struct ForegroundAlertsTest {
     precondition(banner.contains([.banner, .list, .sound]) && !banner.contains(.badge))
     let duplicate = await fresh.presentation(request, reading: false) { true }
     precondition(duplicate.isEmpty)
+    precondition(waits.count == 2, "Request alerts must bypass the transcript read wait")
     let active = InboxSnapshot.from(request)
     precondition(ForegroundAlerts.requestScope(request, current: active) == scope)
     precondition(ForegroundAlerts.requestScope(message(first), current: active) == nil)
@@ -53,7 +65,11 @@ struct ForegroundAlertsTest {
     let stale = await ForegroundAlerts().presentation(request, reading: false) { false }
     precondition(stale.isEmpty)
 
-    let control = await fresh.presentation(["inbox": [:]], reading: false) { true }
-    precondition(control.isEmpty)
+    let control = await fresh.presentation(["inbox": [:]], reading: true) {
+      reconciliations += 1
+      return true
+    }
+    precondition(control.isEmpty && reconciliations == 2, "Silent inbox changes still need reconciliation")
+    precondition(waits.count == 2, "Silent changes should bypass the wait")
   }
 }

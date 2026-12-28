@@ -2,7 +2,12 @@ import UserNotifications
 
 @MainActor
 final class ForegroundAlerts {
+  private let sleep: @MainActor (Duration) async -> Void
   private var presented: [String] = []
+
+  init(sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+    self.sleep = sleep
+  }
 
   nonisolated static func requestScope(_ info: [AnyHashable: Any], current: InboxSnapshot?) -> String? {
     guard (info["body"] as? [String: Any])?["kind"] as? String == "request",
@@ -23,7 +28,7 @@ final class ForegroundAlerts {
     if kind == "message" && reading && snapshot?.id != nil {
       // Let the 300 ms visible-row timer and its sync round trip retire this
       // exact alert. A focused window alone says nothing about what was read.
-      try? await Task.sleep(for: .milliseconds(800))
+      await sleep(.milliseconds(800))
     }
     guard await reconcile() else { return [] }
     if let snapshot, let id = snapshot.id {
