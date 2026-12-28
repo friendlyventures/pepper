@@ -59,3 +59,18 @@ test('canonical source guard rejects private files and changed reviewed media', 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('canonical source guard accepts reviewed CI but rejects publisher and new workflows', () => {
+  const { root, write } = fixture();
+  try {
+    write('.github/workflows/security-ci.yml', 'name: Security CI\n');
+    assert.equal(auditPublicSource(root, 'friendlyventures/pepper-source').files, 6);
+    const publisher = write('.github/workflows/transfer-ops-secrets.yml', 'name: Transfer secrets\n');
+    assert.throws(() => auditPublicSource(root), /Unreviewed public workflow/);
+    rmSync(publisher);
+    write('.github/workflows/new-publisher.yml', 'name: New publisher\n');
+    assert.throws(() => auditPublicSource(root), /Unreviewed public workflow/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -28,6 +28,20 @@ const publicMaterial = new Set([
   'apps/mobile/certs/pepper.pem',
   'apps/node/src/bin/launcher/public.key',
 ]);
+// Publisher workflows live in the private operations repository. Any new
+// public workflow needs an explicit policy review before it can run.
+const publicWorkflows = new Set([
+  'clang-objc.yml',
+  'codeql-ios-swift.yml',
+  'codeql-swift.yml',
+  'codeql-windows-cpp.yml',
+  'node-docker-context.yml',
+  'node-previews.yml',
+  'public-source-guard.yml',
+  'security-ci.yml',
+  'windows-live.yml',
+  'windows.yml',
+]);
 const reviewedBinaries = new Map(Object.entries(JSON.parse(readFileSync(new URL('./reviewed-binaries.json', import.meta.url), 'utf8'))));
 const privateFile = /(?:^|\/)(?:private|state|secrets?)(?:\/|$)|(?:^|\/)(?:\.env(?:\..+)?|[^/]+\.(?:env|pem|key|p8|p12|pfx|jks|keystore|mobileprovision|sqlite|db)|known_hosts|id_ed25519)$/i;
 const credentialFile = /(?:^|\/)(?:\.npmrc|\.pypirc|\.netrc|id_rsa|id_ecdsa|kubeconfig|(?:google-services|GoogleService-Info|service[-_]?account|credentials?|auth[-_]?token|firebase[-_]?admin)(?:[.-][^/]*)?\.(?:json|plist|yaml|yml|toml))$/i;
@@ -85,6 +99,11 @@ export function auditPublicSource(directory = root, repository = process.env.GIT
   }
   if (paths.includes('apps/node/YEET.md')) throw Error('Private deployment guide in public source');
   if (paths.includes('.source-export.json')) throw Error('Obsolete private export manifest in public source');
+  for (const path of paths.filter(path => path.startsWith('.github/workflows/'))) {
+    if (!publicWorkflows.has(path.slice('.github/workflows/'.length))) {
+      throw Error(`Unreviewed public workflow: ${path}`);
+    }
+  }
   const license = readFileSync(join(base, 'LICENSE'), 'utf8');
   if (!/Apache License\s+Version 2\.0, January 2004/.test(license) ||
       !license.includes('TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION')) {
