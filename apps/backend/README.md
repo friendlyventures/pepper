@@ -9,7 +9,8 @@ The [public release index](https://updates.peppermessenger.com/releases) is the 
 | Channel | Evidence required to advance |
 | --- | --- |
 | TestFlight | Public offers require a valid, unexpired build approved and in testing for Pepper Public. Internal offers also include builds available to the automatic internal group before external submission or during review. |
-| Google Play | The internal track has one published release with one active version code. A signed bundle or upload alone is insufficient. |
+| Google Play internal | The internal track has one published release with one active version code. A signed bundle or upload alone is insufficient. |
+| App Store and Google Play production | Verify the public version in each store independently. Keep the corresponding header absent until the first stable release is available. |
 | Node | The Cargo.toml version and latest have the same public registry digest with Linux amd64 and arm64 images. The public node manifest has the matching version and a valid Pepper signature and is in date. The publishing workflow checks each binary before pushing. This never upgrades a running node. |
 | macOS | The [release job](../desktop/macos/RELEASE.md) publishes the signed Sparkle feed and checks the public page, appcast, ZIPs and deltas against the verified package. |
 | Windows | The [publisher](../desktop/windows/README.md) verifies the signed manifest, installer and blockmap. When enabled, the Windows check independently verifies the latest public release. The reviewed site configuration controls the download link. |
@@ -17,6 +18,8 @@ The [public release index](https://updates.peppermessenger.com/releases) is the 
 The optional `X-Pepper-TestFlight-Review` header records the latest pre-public build, upload time and last verification time in milliseconds. Its offer expires after 24 hours. `X-Pepper-TestFlight-History` retains up to 16 verified intervals, including overlapping reviews, solely to identify earlier internal installs. Both headers keep the public JSON compatible with older clients.
 
 An internal-only build or evidence of installing or opening a build during its verified interval lets Pepper remember internal access on that installation across upgrades and sign-outs. A shared build number alone is ambiguous. Unknown installations receive public offers only. No Apple identity or install date goes to the server. TestFlight controls actual access.
+
+Stable clients read `X-Pepper-App-Store-Version` or `X-Pepper-Play-Stable-Version`. The trusted publisher sends a separate POST to `/releases` with `iosStable`, `androidStable` or both. Each value is a store version with an even minor number starting at 1.2.0. The first promotion creates `stable-releases.json`. Check the matching headers on a fresh GET. On conflict, reread both stores and the live offers before retrying. The numeric build offers in the JSON response remain for beta testers.
 
 ## Access and failures
 

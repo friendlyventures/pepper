@@ -10,6 +10,20 @@ For each platform, review every change since its last distributed revision. Use 
 
 Before a native change, increment the affected runtime in [app.json](../apps/mobile/app.json). Use `expo.runtimeVersion` for iOS (`pepper-ios-X.Y.Z`) and `expo.android.runtimeVersion` for Android (`pepper-android-X.Y.Z`). Bump both for shared native changes. Ship the new builds before publishing JavaScript that depends on them. Older builds continue to use the manifest for their runtime.
 
+Both OTA runtimes must match the app’s major and minor versions. Patch numbers can differ by platform. Run `node ci/mobile-release.mjs` before signing.
+
+## Check iOS update offers
+
+The 1.0 beta is an exception. From 1.1 onward, odd minor versions are unstable (1.1) and even minor versions are stable (1.2). The feed should update each offer automatically as soon as its audience can install the release. Never edit it by hand.
+
+| Installed channel | When to offer an update | Open |
+| --- | --- | --- |
+| Internal TestFlight | The internal group can install the build | TestFlight |
+| Public TestFlight | The approved build is available through the Pepper Public group | TestFlight |
+| App Store | The stable version is live on the App Store | App Store |
+
+Check the live feed against store availability. Use client tests or a simulator to verify that an older installation sees the right update and opens the right destination before reporting delivery. An App Store installation must stay on the stable channel even if the user previously tested a beta. If internal eligibility is unclear on TestFlight, use the public offer. No physical device is required.
+
 ## TestFlight
 
 The private `pepper-ops` iOS workflow runs on request from main. Leave **TestFlight** unchecked for unsigned validation. For a release, update [What to Test](../apps/mobile/TESTFLIGHT.md), review export compliance if encryption changed, select an increasing build number, and run (replace the SHA with the exact reviewed public main commit):

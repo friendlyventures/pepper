@@ -34,6 +34,8 @@ Reserve even minors starting at 1.2.0 for deliberate stable releases. Draft a ca
 
 ## Release notes and changelog
 
+Verify the [iOS update offers](docs/mobile-releases.md#check-ios-update-offers) independently. The feed should advance automatically when internal testers can install a build, when Pepper Public can install it, and when a stable version goes live on the App Store. Never edit the feed by hand. Before reporting delivery, check the version and destination an older client sees in each affected channel. Use automated checks or a simulator without waiting for hardware.
+
 The agent shipping a release updates the [changelog](docs/changelog.md) without a separate request. This includes iOS, Android, macOS, Windows, signed over-the-air updates and Pepper Node. Compare each platform with its last available release. Draft short notes for the people using the app or running the node. Name the behavior, the conditions and any action they need to take.
 
 After confirming availability, update [the release history](apps/backend/src/changelogData.js) and run `npm run check:changelog`. Deploy the site and verify the live entry and RSS feed as part of the release. Respect publication holds. Follow up on pending platforms as they become available. Report the live entry link or the specific blocker. Keep release history out of the project README.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { binaryUpdate, nodeUpdate, readReleases, testFlightHeader, testFlightHistoryHeader, type Releases } from './releases';
+import { appStoreHeader, mobileUpdate, nodeUpdate, playStableHeader, readReleases, testFlightHeader,
+  testFlightHistoryHeader, type ReleaseLine, type Releases } from './releases';
 import { subscribeReconnect } from './subscribeReconnect';
 import { createUpdateRetry } from './updateLifecycle';
 
@@ -16,7 +17,8 @@ async function fetchReleases(controller: AbortController) {
     });
     if (!response.ok) return;
     return { value: await response.json(), review: response.headers.get(testFlightHeader),
-      history: response.headers.get(testFlightHistoryHeader) };
+      history: response.headers.get(testFlightHistoryHeader),
+      stable: response.headers.get(Platform.OS === 'ios' ? appStoreHeader : playStableHeader) };
   } finally {
     clearTimeout(timeout);
   }
@@ -27,38 +29,54 @@ async function fetchReleases(controller: AbortController) {
 export function useReleaseUpdates(
   installedNode?: string | null,
   load?: false | (() => Promise<unknown>),
-  installedBuild?: string | null,
-  isInternalTester?: (index: Releases, review?: string | null, history?: string | null) => Promise<boolean>,
+  app?: {
+    build: string | null;
+    version: string | null;
+    resolveLine: () => Promise<ReleaseLine | undefined>;
+    isInternalTester?: (index: Releases, review?: string | null, history?: string | null) => Promise<boolean>;
+  },
 ) {
-  const [releases, setReleases] = useState<Releases & { internal?: boolean; review?: string | null }>({});
+  const [releases, setReleases] = useState<Releases>({});
+  const [binary, setBinary] = useState<ReturnType<typeof mobileUpdate>>();
   const [retry] = useState(createUpdateRetry);
   const checked = useRef(0);
-  const pending = useRef<{ controller: AbortController; promise: Promise<void> } | undefined>(undefined);
+  const latest = useRef<{ controller: AbortController; pending?: Promise<void> } | undefined>(undefined);
   const refresh = useCallback(async function refresh() {
     if (load === false || AppState.currentState !== 'active') return;
-    if (!pending.current) {
+    if (!latest.current?.pending) {
       if (!mobile) checked.current = Date.now();
+      latest.current?.controller.abort();
       const controller = new AbortController();
-      const promise = (load ? load().then(value => ({ value, review: null, history: null })) : fetchReleases(controller)).then(async result => {
-        if (pending.current?.controller !== controller) return;
+      const line = app?.resolveLine().catch(() => undefined);
+      const request = load ? load().then(value => ({ value, review: null, history: null, stable: null }))
+        : fetchReleases(controller);
+      const pending = request.then(result => {
+        if (controller.signal.aborted) return;
         const next = readReleases(result?.value);
         if (!next) throw new Error('Invalid release index');
-        const internal = isInternalTester && await isInternalTester(next, result?.review, result?.history).catch(() => false);
-        if (pending.current?.controller !== controller) return;
         retry.succeeded(refresh);
-        setReleases({ ...next, internal, review: result?.review });
+        setReleases(next);
+        // StoreKit and local tester proof must not delay node discovery.
+        if (app && line) void line.then(async track => {
+          if (controller.signal.aborted) return;
+          const internal = track === 'beta' && await app.isInternalTester?.(next, result?.review, result?.history)
+            .catch(() => false);
+          if (!controller.signal.aborted) setBinary(mobileUpdate(
+            { ...next, internal, review: result?.review, stable: result?.stable }, Platform.OS, track, app));
+        });
       }).catch(() => {
-        if (pending.current?.controller !== controller) return;
+        if (latest.current?.controller !== controller) return;
         // A service outage does not block the chat or leave a withdrawn offer visible.
         setReleases({});
+        setBinary(undefined);
         retry.failed(refresh);
       }).finally(() => {
-        if (pending.current?.controller === controller) pending.current = undefined;
+        if (latest.current?.controller === controller) latest.current.pending = undefined;
       });
-      pending.current = { controller, promise };
+      latest.current = { controller, pending };
     }
-    return pending.current.promise;
-  }, [load, retry, isInternalTester]);
+    return latest.current.pending;
+  }, [load, retry, app]);
 
   useEffect(() => {
     if (load === false) return;
@@ -66,9 +84,9 @@ export function useReleaseUpdates(
     function leave() {
       due = true;
       // A suspended request may already have an old response waiting in the JS queue.
-      if (pending.current) checked.current = 0;
-      pending.current?.controller.abort();
-      pending.current = undefined;
+      if (latest.current?.pending) checked.current = 0;
+      latest.current?.controller.abort();
+      latest.current = undefined;
     }
     const change = (state: string) => {
       retry.setActive(state === 'active');
@@ -94,8 +112,8 @@ export function useReleaseUpdates(
   }, [load, refresh, retry]);
 
   return useMemo(() => ({
-    binary: load === false ? undefined : binaryUpdate(releases, Platform.OS, installedBuild, releases.internal, releases.review),
+    binary: load === false ? undefined : binary,
     node: load === false ? undefined : nodeUpdate(releases, installedNode),
     refresh,
-  }), [load, releases, installedNode, installedBuild, refresh]);
+  }), [load, releases, installedNode, binary, refresh]);
 }
