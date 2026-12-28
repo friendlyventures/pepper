@@ -1,6 +1,42 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-28', id: 'mac-1-0-20', builds: { mac: '1.0.20' },
+    changes: [
+      'Pepper for Mac now signs updates separately from the app build. Choose Pepper → Check for Updates… to install this release.',
+    ],
+  },
+  {
+    date: '2026-12-28', id: 'node-0-76-5', builds: { node: '0.76.5' },
+    changes: [
+      'Pepper Node now uses a separate service to sign updates. Your archive and Docker Compose settings stay the same.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-76-4', builds: { node: '0.76.4' },
+    changes: [
+      'Pepper Node uses salted Argon2id hashes for the optional registration password. Existing accounts and invitations keep working.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'desktop-delivery', builds: { mac: '1.0.19', windows: '1.0.17' },
+    changes: [
+      'Right-click a message marked Not sent to delete it.',
+      'The unread divider appears with the first new message even when Pepper is in the background.',
+      'Back and Search stay in place when you open group details.',
+      'The pointer changes to a hand over links in messages.',
+      'Settings shows the version of Pepper Node you’re connected to.',
+      'With Pepper Node 0.76.3, Sent means your node has saved the message. Delivered means every recipient’s node has it.',
+    ],
+  },
+  {
+    date: '2026-12-27', id: 'node-0-76-3', builds: { node: '0.76.3' },
+    changes: [
+      'Your node queues photos and videos while a recipient is offline.',
+      'Small PNG images keep their transparency when everyone can receive them. Otherwise, Pepper sends a JPEG.',
+    ],
+  },
+  {
     date: '2026-12-27', id: 'node-0-76-2', builds: { node: '0.76.2' },
     changes: [
       'Update your Docker Compose file to include the isolated preview service when upgrading to Pepper Node 0.76.2.',
