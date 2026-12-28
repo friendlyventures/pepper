@@ -287,6 +287,10 @@ impl Message {
 
 #[derive(Serialize)]
 pub struct Page {
+    #[serde(rename = "nodeRole")]
+    node_role: crate::bots::roles::Role,
+    #[serde(rename = "adminNodeUpdates", skip_serializing_if = "Option::is_none")]
+    admin_node_updates: Option<serde_json::Value>,
     #[serde(rename = "nodeUpdates", skip_serializing_if = "Option::is_none")]
     node_updates: Option<serde_json::Value>,
     #[serde(rename = "adminSignIn", skip_serializing_if = "Option::is_none")]
@@ -623,10 +627,19 @@ impl Shared {
         self.with_store(move |store| {
             let mut page = store.sync_device(&token, after)?;
             // Only this authenticated device route includes the temporary
-            // owner message. It never enters history, push or federation.
-            if let Some(hub) = store.owned_bot_registry()? {
-                page.admin_sign_in = hub.pending_code()?;
-                page.node_updates = crate::device::updates::update_status();
+            // sign-in message. It never enters history, push or federation.
+            use crate::bots::roles::Role;
+            page.node_role = store.node_role()?;
+            if page.node_role != Role::Member
+                && let Some(hub) = &store.bots
+            {
+                page.admin_sign_in = hub.pending_code(store.account.id)?;
+                let status = crate::device::updates::update_status();
+                if page.node_role == Role::Owner {
+                    page.node_updates = status;
+                } else {
+                    page.admin_node_updates = status;
+                }
             }
             // Don't repeat the unread window during catch-up or idle polling.
             if !page.more && unread_revision != Some(page.unread_revision) {
@@ -1461,6 +1474,8 @@ impl Store {
         let mut typing_remaining_ms = self.typing();
         self.append_bot_typing(&mut typing_remaining_ms, time)?;
         let mut page = Page {
+            node_role: crate::bots::roles::Role::Member,
+            admin_node_updates: None,
             node_updates: None,
             admin_sign_in: None,
             account: self.account.clone(),

@@ -170,13 +170,7 @@ async fn account_request(
     let result = match uri.path() {
         "/v1/node/updates" => {
             let token = bearer(&headers)?;
-            db.with_store(move |s| {
-                s.authorize(&token)?;
-                anyhow::ensure!(s.owned_bot_registry()?.is_some(), Denied::NodeOwner);
-                Ok(())
-            })
-            .await?;
-            updates::request(&db, body)
+            updates::request(&db, body, updates::Caller::Device(token))
                 .await
                 .map_err(|(code, message)| Failure(code, message.into()))?
         }
@@ -1258,7 +1252,7 @@ mod account_tests {
     }
 
     #[tokio::test]
-    async fn node_updates_are_owner_only_and_wake_other_devices() -> Result<()> {
+    async fn node_updates_respect_roles_and_wake_other_devices() -> Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::net::UnixListener;
         const API: &str = "/v1/node/updates";
@@ -1267,7 +1261,7 @@ mod account_tests {
         if std::env::var_os("CN_TEST_UPDATER").is_none() {
             let root = tempfile::tempdir_in("/tmp")?;
             let result = std::process::Command::new(std::env::current_exe()?)
-                .arg("node_updates_are_owner_only_and_wake_other_devices")
+                .arg("node_updates_respect_roles_and_wake_other_devices")
                 .env("CN_TEST_UPDATER", "1")
                 .env("PEPPER_UPDATE_SOCKET", root.path().join("control"))
                 .env("PEPPER_UPDATE_STATUS", root.path().join("status"))
@@ -1297,6 +1291,8 @@ mod account_tests {
         let laptop = owner.test_device()?;
         let mut wake = owner.subscribe(&laptop)?;
         let guest_phone = guest.test_device()?;
+        let guest_laptop = guest.test_device()?;
+        let mut guest_wake = guest.subscribe(&guest_laptop)?;
         let db = Shared::new(owner);
         let guest = Shared::new(guest);
         hub.attach(&db).await?;
@@ -1340,6 +1336,57 @@ mod account_tests {
             request(&guest, &guest_phone, SYNC, Value::Null).await?["body"]
                 .get("nodeUpdates")
                 .is_none()
+        );
+        let code = crate::bots::issue_code(&root.path().join("Owner"))?;
+        let origin = "https://node.example";
+        let (key, _) = hub.login(&code, origin, "")?;
+        let session = hub.authorize_admin(&key, origin, false)?;
+        let apply = |grant| {
+            let registry = hub.clone();
+            let auth = session.clone();
+            guest.with_store(move |s| registry.set_admin(&auth, s, grant))
+        };
+        guest_wake.borrow_and_update();
+        apply(true).await?;
+        assert!(guest_wake.has_changed()?);
+        for token in [&guest_phone, &guest_laptop] {
+            let page = request(&guest, token, SYNC, Value::Null).await?;
+            assert_eq!(page["body"]["nodeRole"], "admin");
+            assert_eq!(page["body"]["adminNodeUpdates"], status);
+            assert!(page["body"].get("nodeUpdates").is_none());
+        }
+        assert_eq!(
+            request(&guest, &guest_phone, API, edit).await?["status"],
+            403
+        );
+        for command in [
+            json!({"action":"check"}),
+            json!({"action":"install","version":"0.64.0","requestId":Uuid::new_v4()}),
+        ] {
+            let mock = async {
+                let (mut stream, _) = timeout(Duration::from_secs(5), listener.accept()).await??;
+                let mut line = String::new();
+                BufReader::new(&mut stream).read_line(&mut line).await?;
+                assert_eq!(serde_json::from_str::<Value>(&line)?, command);
+                stream.write_all(format!("{status}\n").as_bytes()).await?;
+                Ok::<_, anyhow::Error>(())
+            };
+            let (reply, ()) =
+                tokio::try_join!(request(&guest, &guest_phone, API, command.clone()), mock)?;
+            assert_eq!(reply["body"], status);
+        }
+        let log = hub.access_log(&session)?;
+        assert_eq!(log["entries"][0]["action"], "install");
+        assert_eq!(log["entries"][1]["action"], "check");
+        guest_wake.borrow_and_update();
+        apply(false).await?;
+        assert!(guest_wake.has_changed()?);
+        let page = request(&guest, &guest_laptop, SYNC, Value::Null).await?;
+        assert_eq!(page["body"]["nodeRole"], "member");
+        assert!(page["body"].get("adminNodeUpdates").is_none());
+        assert_eq!(
+            request(&guest, &guest_phone, API, json!({"action":"check"})).await?["status"],
+            403
         );
         Ok(())
     }

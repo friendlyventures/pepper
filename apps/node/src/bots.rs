@@ -5,7 +5,9 @@ pub(crate) use access::Access;
 mod admin;
 pub(crate) mod profiles;
 pub(crate) mod protocol;
+pub(crate) mod roles;
 mod secrets;
+pub(crate) use secrets::secret as challenge_key;
 pub(crate) mod sign_in;
 pub(crate) use admin::issue_code;
 
@@ -65,7 +67,8 @@ struct Consumer {
 }
 
 struct State {
-    sign_ins: sign_in::SignIns,
+    sign_ins: BTreeMap<EndpointId, sign_in::SignIns>,
+    name_requests: Vec<std::time::Instant>,
     db: Connection,
     operator: String,
     retired: bool,
@@ -113,6 +116,15 @@ fn connect(data: &Path) -> Result<Connection> {
         );
         CREATE TABLE IF NOT EXISTS admin_access (
             kind TEXT PRIMARY KEY, proof BLOB NOT NULL, expires INTEGER NOT NULL, origin TEXT
+        );
+        DELETE FROM admin_access WHERE kind='session';
+        CREATE TABLE IF NOT EXISTS node_admins (person TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS web_sessions (
+            proof BLOB PRIMARY KEY, person TEXT NOT NULL, expires INTEGER NOT NULL, origin TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS node_access_log (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, target TEXT,
+            at INTEGER NOT NULL, action TEXT NOT NULL
         );")?;
     profiles::initialize(&db)?;
     Ok(db)
@@ -200,6 +212,7 @@ impl Hub {
             remotes: Default::default(),
             state: Mutex::new(State {
                 sign_ins: Default::default(),
+                name_requests: Vec::new(),
                 db,
                 operator: operator.to_owned(),
                 retired,
@@ -375,14 +388,16 @@ impl Hub {
                 secrets::remove(&self.0.keys, bot.parse()?)?;
             }
             tx.execute_batch("INSERT OR IGNORE INTO bot_retirement VALUES(1);
-                 DELETE FROM admin_access; DELETE FROM assignments; DELETE FROM bot_policies;
+                 DELETE FROM admin_access; DELETE FROM web_sessions; DELETE FROM node_admins; DELETE FROM assignments; DELETE FROM bot_policies;
                  UPDATE bots SET removed=1,epoch=epoch+1,version=version+1,
                    verifier=NULL,key_id=NULL,sealed=NULL,photo=NULL,description='' WHERE NOT removed;")?;
             tx.commit()?;
         } else {
-            state
-                .db
-                .execute("DELETE FROM assignments WHERE person=?", [id.to_string()])?;
+            state.sign_ins.remove(&id);
+            let tx = state.db.transaction()?;
+            tx.execute("DELETE FROM assignments WHERE person=?", [id.to_string()])?;
+            roles::revoke(&tx, id)?;
+            tx.commit()?;
         }
         self.changed();
         Ok(())

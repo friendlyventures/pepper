@@ -24,6 +24,7 @@ function show(data, registration) {
   byId('password').hidden = !data.password;
   byId('returning').hidden = registration;
   open.hidden = registration;
+  byId('registration').hidden = registration || !!data.signInQr;
   if (registration) open.removeAttribute('href');
   else open.href = signIn;
   byId('privacy').textContent = returning ? 'This code cannot create a new account.' : data.password
@@ -49,7 +50,7 @@ let register = false;
 function clearCode() {
   nodeId = code = '';
   byId('register').onclick = byId('sign-in').onclick = null;
-  for (const id of ['mode', 'qr', 'remote', 'kind', 'steps', 'sharing', 'open']) byId(id).hidden = true;
+  for (const id of ['mode', 'qr', 'remote', 'kind', 'steps', 'sharing', 'open', 'registration']) byId(id).hidden = true;
   byId('mark').hidden = false;
   image.removeAttribute('src');
   byId('open').removeAttribute('href');

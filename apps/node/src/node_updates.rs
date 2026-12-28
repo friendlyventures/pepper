@@ -1,6 +1,9 @@
-//! Private launcher protocol for the two authenticated owner entry points.
+//! Private launcher protocol for the two authenticated management entry points.
 //! Keep the status snapshot separate from the launcher's recovery journal.
-use crate::store::Shared;
+use crate::{
+    bots::roles::{Role, Session},
+    store::{Denied, Shared},
+};
 use anyhow::{Result, ensure};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -167,8 +170,46 @@ fn snapshot(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-async fn exchange(path: &Path, command: Command) -> Result<Value> {
+#[derive(Clone)]
+pub(crate) enum Caller {
+    Web(Session),
+    Device(String),
+}
+
+impl Caller {
+    async fn authorize(&self, db: &Shared, action: &'static str, dispatch: bool) -> Result<()> {
+        let caller = self.clone();
+        db.with_store(move |s| {
+            let (actor, session) = match &caller {
+                Caller::Device(token) => {
+                    s.authorize(token)?;
+                    ensure!(s.node_role()? != Role::Member, Denied::NodeOwner);
+                    (s.account.id, None)
+                }
+                Caller::Web(session) => (session.actor, Some(session)),
+            };
+            let hub = s.bots.as_ref().ok_or(Denied::NodeOwner)?;
+            if dispatch {
+                hub.authorize_update(actor, session, action)
+            } else {
+                ensure!(hub.role(actor)?.can_update(action), Denied::NodeOwner);
+                Ok(())
+            }
+        })
+        .await
+    }
+}
+
+async fn exchange(
+    path: &Path,
+    command: Command,
+    db: &Shared,
+    caller: Caller,
+    action: &'static str,
+) -> Result<Value> {
     let mut socket = UnixStream::connect(path).await?;
+    // An actor may have lost access while waiting for the launcher.
+    caller.authorize(db, action, true).await?;
     let mut bytes = serde_json::to_vec(&command)?;
     bytes.push(b'\n');
     socket.write_all(&bytes).await?;
@@ -180,13 +221,29 @@ async fn exchange(path: &Path, command: Command) -> Result<Value> {
     status(&reply).ok_or_else(|| anyhow::anyhow!("invalid status"))
 }
 
-pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCode, &'static str)> {
+pub(crate) async fn request(
+    db: &Shared,
+    body: Value,
+    caller: Caller,
+) -> Result<Value, (StatusCode, &'static str)> {
     let invalid = (StatusCode::BAD_REQUEST, "Invalid update request");
     let unavailable = (StatusCode::SERVICE_UNAVAILABLE, "Node updater unavailable");
     let command: Command = serde_json::from_value(body).map_err(|_| invalid)?;
     if !command.valid() {
         return Err(invalid);
     }
+    let action = match command {
+        Command::Status {} => "status",
+        Command::Check {} => "check",
+        Command::Install { .. } => "install",
+        Command::Configure { .. } => "configure",
+    };
+    let denied = |e: anyhow::Error| match e.downcast_ref::<Denied>() {
+        Some(Denied::Auth) => (StatusCode::UNAUTHORIZED, "Device revoked"),
+        Some(_) => (StatusCode::FORBIDDEN, "Insufficient permission"),
+        None => unavailable,
+    };
+    caller.authorize(db, action, false).await.map_err(denied)?;
     let read = matches!(command, Command::Status {});
     let Some(path) = env::var_os("PEPPER_UPDATE_SOCKET") else {
         if read {
@@ -194,10 +251,13 @@ pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCo
         }
         return Err(unavailable);
     };
-    let reply = timeout(Duration::from_secs(6), exchange(Path::new(&path), command))
-        .await
-        .map_err(|_| unavailable)?
-        .map_err(|_| unavailable)?;
+    let reply = timeout(
+        Duration::from_secs(6),
+        exchange(Path::new(&path), command, db, caller, action),
+    )
+    .await
+    .map_err(|_| unavailable)?
+    .map_err(denied)?;
     if !read {
         wake(db).await;
     }
@@ -205,12 +265,18 @@ pub(crate) async fn request(db: &Shared, body: Value) -> Result<Value, (StatusCo
 }
 
 async fn wake(db: &Shared) {
-    let _ = db
-        .with_store(|s| {
-            s.notify_devices();
-            Ok(())
-        })
-        .await;
+    if let Ok(Some(hub)) = db.with_store(|s| Ok(s.bots.clone())).await {
+        for account in hub.stores() {
+            let _ = account
+                .with_store(|s| {
+                    if s.node_role()? != Role::Member {
+                        s.notify_devices();
+                    }
+                    Ok(())
+                })
+                .await;
+        }
+    }
 }
 
 // Periodic checks and automatic installs can also change the atomically

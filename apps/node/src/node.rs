@@ -156,12 +156,18 @@ pub fn list(data: &Path) -> Result<()> {
     if !owner.is_deleted()? {
         println!("{}\towner\t{}", owner.account.id, owner.account.name);
     }
+    let admins = crate::bots::roles::delegated_accounts(data)?;
     for id in members(data)? {
         let store = account(data, Some(id))?;
         if store.is_deleted()? {
             continue;
         }
-        println!("{id}\tmember\t{}", store.account.name);
+        let role = if admins.contains(&id.to_string()) {
+            "admin"
+        } else {
+            "member"
+        };
+        println!("{id}\t{role}\t{}", store.account.name);
     }
     Ok(())
 }
@@ -200,6 +206,7 @@ enum Request {
         oneshot::Sender<Result<()>>,
     ),
     Lookup(EndpointId, oneshot::Sender<Option<Shared>>),
+    LocalName(String, oneshot::Sender<Option<EndpointId>>),
 }
 
 #[derive(Clone)]
@@ -230,6 +237,12 @@ impl People {
             .send(Request::Delete(id, token, finish, send))
             .await?;
         recv.await?
+    }
+
+    pub(crate) async fn by_name(&self, name: String) -> Result<Option<EndpointId>> {
+        let (send, recv) = oneshot::channel();
+        self.0.send(Request::LocalName(name, send)).await?;
+        Ok(recv.await?)
     }
 
     pub async fn lookup(&self, id: EndpointId) -> Result<Option<Shared>> {
@@ -473,6 +486,16 @@ impl Node {
         if owner {
             self.owner_deleted = true;
             self.owner.name.clear();
+            // Retirement ends every delegated grant, including for members
+            // whose chats and bot assignments did not otherwise change.
+            for account in self.bots.stores() {
+                let _ = account
+                    .with_store(|s| {
+                        s.notify_devices();
+                        Ok(())
+                    })
+                    .await;
+            }
         } else {
             self.names.retain(|_, member| *member != id);
         }
@@ -518,6 +541,9 @@ impl Node {
                     }
                     Request::Join(account, reply) => {
                         let _ = reply.send(self.join(*account).await);
+                    }
+                    Request::LocalName(name, reply) => {
+                        let _ = reply.send(self.name_owner(&name));
                     }
                     Request::Lookup(id, reply) => {
                         let _ = reply.send(self.accounts.get(&id).cloned());

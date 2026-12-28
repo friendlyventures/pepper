@@ -54,7 +54,8 @@ async function admin(t) {
       groups[0].destinationId = body.enabled ? destinationId : null;
     }
     const result = {
-      list: { name: 'Untrusted node', bots: [bot], people: [{ name: 'Owner', owner: true, id: nodeId }], assignments },
+      list: { name: 'Untrusted node', bots: [bot], actorId: nodeId, role: 'owner', version: '1.0.0',
+        people: [{ name: 'Owner', owner: true, id: nodeId, role: 'owner' }], assignments },
       link: { link: 'https://example.org/bot' },
       detail: { nodeId, bot, token: 'cn_do_not_copy', relays },
       status: { bot }, groups: { groups }, 'create-group': { group: 'private' },

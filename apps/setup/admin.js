@@ -80,6 +80,8 @@ function signedOut(message) {
   clearTimeout(expiry);
   expiresAt = null;
   byId('node').textContent = '';
+  byId('actor').textContent = '';
+  byId('bots').hidden = byId('guide').hidden = true;
   byId('workspace').hidden = true;
   byId('entry').hidden = false;
   byId('notice').textContent = message;
@@ -103,14 +105,21 @@ async function request(action, body = {}, signal = view.signal) {
   });
   signal.throwIfAborted();
   if (response.status === 401 && action === 'request-code') {
-    throw new AdminError('Couldn’t send a code. Check that this node has an owner.');
+    throw new AdminError('Couldn’t send a code. Check your name and access with the node owner.');
   }
   if (response.status === 401 && action !== 'login') {
-    signedOut('');
+    signedOut(byId('workspace').hidden ? '' : 'Your session ended. Sign in again or check your access with the node owner.');
     throw new AdminError('Sign in again.');
   }
   if (!response.ok) {
-    if (response.status === 403) throw new AdminError('Use HTTPS or open this page on localhost.');
+    if (response.status === 403) {
+      const failure = await response.json().catch(() => null);
+      throw new AdminError(failure?.error === 'https_required'
+        ? 'Use HTTPS or open this page on localhost.' : 'You don’t have access to this action. Check with the node owner.');
+    }
+    if (response.status === 404 && ['registration', 'access-log', 'set-role'].includes(action)) {
+      throw new AdminError('Update Pepper Node to manage access, then reload this page.');
+    }
     if (response.status === 429) {
       const failure = await response.json().catch(() => null);
       const error = new AdminError('Too many requests. Wait a minute and try again.');
@@ -145,6 +154,7 @@ function reason(error) {
 }
 
 const sendCode = byId('send-code');
+const account = byId('account');
 const consoleCommand = byId('console-command');
 consoleCommand.after(copy('Copy command', consoleCommand));
 const pin = byId('code');
@@ -156,6 +166,7 @@ function resetLogin() {
   login.disabled = false;
   byId('console-login').open = false;
   byId('console-code').value = '';
+  account.value = '';
   pin.value = '';
   validUntil = resendAt = 0;
   renderCode();
@@ -194,18 +205,20 @@ async function authenticate(input) {
   try {
     if (input) {
       await request('login', { code: input.value.trim() });
+      tabs.postMessage('signed-in');
       login.hidden = true;
       openPage();
     } else {
       clearTimeout(countdown);
       sendCode.textContent = 'Sending…';
-      const data = await request('request-code');
+      const name = account.value.trim();
+      const data = await request('request-code', name ? { name } : {});
       validUntil = start + data.expiresIn * 1000;
       resendAt = Date.now() + data.retryAfter * 1000;
       pin.value = '';
       byId('console-login').open = false;
       login.disabled = false;
-      instructions.textContent = 'Open the sign-in notice above Chats in Pepper. Check the node address before entering the code here.';
+      instructions.textContent = 'Open the sign-in notice above Chats in Pepper. Check the node address before entering the code here. No notice? Check your name and access with the owner.';
       renderCode();
       pin.focus();
     }
@@ -232,10 +245,11 @@ async function authenticate(input) {
 byId('console-login').ontoggle = event => {
   if (!event.target.open) byId('console-code').value = '';
 };
-sendCode.onclick = () => authenticate();
 login.onsubmit = event => {
   event.preventDefault();
-  authenticate(event.target.querySelector('input'));
+  if (event.target.id === 'request-code') {
+    if (!sendCode.disabled) authenticate();
+  } else authenticate(event.target.querySelector('input'));
 };
 
 async function logout() {
@@ -263,31 +277,46 @@ async function openPage() {
   clearView();
   const signal = view.signal;
   byId('retry').hidden = true;
-  const [section, id] = location.hash.slice(1).split('/');
+  const [route, id] = location.hash.slice(1).split('/');
   try {
     const data = await request('list');
-    data.bots = data.bots.filter(bot => bot.status !== 'removed');
+    const owner = data.role === 'owner';
+    const actor = data.people.find(person => person.id === data.actorId);
+    if ((!owner && data.role !== 'admin') || !actor || actor.role !== data.role) {
+      signedOut(data.role ? 'You need owner or admin access to manage this node.'
+        : 'Update Pepper Node and reload this page to manage access.');
+      return;
+    }
+    // A bookmarked owner route must never fetch credentials for another account.
+    const section = route === 'updates' || (owner && ['bots', 'import', 'edit', 'new', 'access-log'].includes(route))
+      ? route : 'people';
+    if (owner) data.bots = data.bots.filter(bot => bot.status !== 'removed');
     const people = section === 'people';
-    const selected = (people ? data.people : data.bots).find(item => item.id === id);
-    byId('node').textContent = data.name;
-    const active = people ? 'people' : section === 'updates' ? 'updates' : 'bots';
+    const selected = owner && (people ? data.people : data.bots).find(item => item.id === id);
+    byId('node').textContent = data.name || 'Pepper Node';
+    byId('actor').textContent = actor.name + ' · ' + subtitle(actor);
+    byId('bots').hidden = byId('guide').hidden = !owner;
+    const active = people || section === 'access-log' ? 'people' : section === 'updates' ? 'updates' : 'bots';
     for (const nav of ['bots', 'people', 'updates']) {
       if (nav === active) byId(nav).setAttribute('aria-current', 'page');
       else byId(nav).removeAttribute('aria-current');
     }
     if (section === 'updates') {
-      updatesPage();
+      updatesPage(owner);
+    } else if (section === 'access-log') {
+      accessLog(data, await request('access-log'));
     } else if (section === 'import') {
       importPage();
     } else if (section === 'new' || (section === 'edit' && selected && !selected.external)) {
       editor(section === 'new' ? null : selected);
-    } else if (people && selected) {
-      personPage(data, selected);
+    } else if (people) {
+      if (selected) personPage(data, selected);
+      else peoplePage(data);
     } else if (section === 'bots' && selected) {
       if (selected.external) externalPage(data, selected);
       else botPage(data, await request('detail', { id }));
     } else {
-      directory(data, people);
+      botsPage(data);
     }
     byId('entry').hidden = true;
     byId('workspace').hidden = false;
@@ -299,12 +328,12 @@ async function openPage() {
       byId('notice').textContent = reason(error);
       retry(openPage);
     } else {
-      content.replaceChildren(link('All bots', 'bots'), el('p', 'error', reason(error)), button('Try again', openPage));
+      content.replaceChildren(link('People', 'people'), el('p', 'error', reason(error)), button('Try again', openPage));
     }
   }
 }
 
-function updatesPage() {
+function updatesPage(owner) {
   const signal = view.signal;
   const version = el('p', '');
   const title = el('h2', '', 'Checking your node…');
@@ -314,9 +343,18 @@ function updatesPage() {
   const error = el('p', 'error');
   error.role = 'alert';
   let current, pending;
-  const install = button('Update', () => run({
-    action: 'install', version: current.available, requestId: crypto.randomUUID(),
-  }), 'primary');
+  const install = button('Update', () => {
+    const version = current.available;
+    modal('Install Pepper Node ' + version + '?',
+      'Everyone on this node will briefly disconnect. The update will finish even if you close this page.',
+      'Install update', () => {
+        if (install.hidden || version !== current.available) {
+          throw new AdminError('The available update changed. Cancel and check again.');
+        }
+        dialog.close();
+        return run({ action: 'install', version, requestId: crypto.randomUUID() });
+      });
+  }, 'primary');
   const check = button('Check for updates', () => run({ action: current ? 'check' : 'status' }), 'secondary');
   const automatic = el('input', '');
   automatic.type = 'checkbox';
@@ -339,8 +377,8 @@ function updatesPage() {
   });
   install.hidden = settings.hidden = check.hidden = true;
   content.append(el('h1', '', 'Node updates'), version,
-    el('div', 'box update-panel', summary, el('div', 'line between', install, check), error),
-    settings);
+    el('div', 'box update-panel', summary, el('div', 'line between', install, check), error));
+  if (owner) content.append(settings);
 
   function render() {
     const { current: installed, phase, available } = current;
@@ -416,7 +454,7 @@ function status(bot) {
 }
 
 function subtitle(person) {
-  if ('owner' in person) return person.owner ? 'Owner' : 'Member';
+  if ('owner' in person) return person.owner ? 'Owner' : person.role === 'admin' ? 'Admin' : 'Member';
   return status(person) + (person.external ? ' · ' + person.operator : '');
 }
 
@@ -427,27 +465,134 @@ function identity(person, large = false) {
     el('div', 'grow', name, el('small', person.status || '', subtitle(person))));
 }
 
-function directory(data, people) {
-  const records = people ? data.people : data.bots;
-  const title = people ? 'People' : 'Bots';
-  content.append(el('div', 'line between', el('h1', '', title), link('New bot', 'new', 'primary')),
-    el('p', '', people ? 'Accounts on this node. Choose a person to manage their bot contacts.'
-      : 'Connect a program to your node and manage its access.'));
-  if (!people) content.append(link('Add from link', 'import'));
-  if (!records.length) {
-    content.append(el('div', 'box', people ? 'No accounts yet.' : 'Create your first bot to get its token and setup instructions.'));
+function botsPage(data) {
+  content.append(el('div', 'line between', el('h1', '', 'Bots'), link('New bot', 'new', 'primary')),
+    el('p', '', 'Connect a program to your node and manage its access.'), link('Add from link', 'import'));
+  if (!data.bots.length) {
+    content.append(el('div', 'box', 'Create your first bot to get its token and setup instructions.'));
     return;
   }
   const list = el('div', 'list');
-  for (const item of records) list.append(link(identity(item), (people ? 'people/' : 'bots/') + item.id, 'item'));
+  for (const item of data.bots) list.append(link(identity(item), 'bots/' + item.id, 'item'));
   content.append(list);
+}
+
+function peoplePage(data) {
+  const owner = data.role === 'owner';
+  content.append(el('div', 'line between', el('h1', '', 'People'), owner ? link('Access log', 'access-log') : ''),
+    el('p', '', 'Admins can see who uses this node and install signed updates. Only the owner can manage access, bots and update settings.'));
+  for (const person of data.people) {
+    const row = el('div', 'line person', owner ? link(identity(person), 'people/' + person.id, 'item') : identity(person));
+    if (owner) row.append(roleAction(person));
+    content.append(row);
+  }
+  if (owner) content.append(registrationPanel());
+  else {
+    // Revocations also sign out idle tabs. Refresh only visible, read-only rosters.
+    const signal = view.signal;
+    const recheck = async () => {
+      if (document.hidden) return;
+      try {
+        const next = await request('list', {}, signal);
+        if (next.actorId !== data.actorId || next.role !== data.role) signedOut('Your access changed. Sign in again.');
+        else if (next.version !== data.version || JSON.stringify(next.people) !== JSON.stringify(data.people)) openPage();
+      } catch {
+        // request() clears the view on session loss. Retry connection errors on the next check.
+      }
+    };
+    refresh = setInterval(recheck, 30000);
+    document.addEventListener('visibilitychange', recheck, { signal });
+  }
+  content.append(el('small', '', 'Pepper Node ' + data.version));
+}
+
+function roleAction(person) {
+  if (person.owner || !['member', 'admin'].includes(person.role)) return '';
+  const remove = person.role === 'admin';
+  const name = person.name;
+  const label = remove ? 'Remove admin' : 'Make admin';
+  const action = button(label, () => modal(
+    remove ? 'Remove ' + name + ' as admin?' : 'Make ' + name + ' an admin?',
+    remove ? name + ' will be signed out of web admin immediately. Chats and paired devices stay connected.'
+      : name + ' can see who uses this node and install signed updates. Only you can manage access, bots and update settings.',
+    label, async () => {
+      await request('set-role', { id: person.id, role: remove ? 'member' : 'admin' });
+      await openPage();
+      notify(name + (remove ? ' is now a member.' : ' is now an admin.'));
+    }, remove), remove ? 'danger' : 'secondary');
+  action.setAttribute('aria-label', label + ' · ' + name);
+  return action;
+}
+
+function registrationPanel() {
+  const panel = el('details', 'box', el('summary', '', 'Registration link'));
+  const body = el('div', '');
+  body.role = 'status';
+  panel.append(body);
+  let pending;
+  function clear() {
+    pending?.abort();
+    body.replaceChildren();
+  }
+  // Never fetch this reusable credential on page load or keep it in a closed panel.
+  panel.ontoggle = async () => {
+    clear();
+    if (!panel.open) return;
+    pending = new AbortController();
+    const signal = AbortSignal.any([pending.signal, view.signal]);
+    body.textContent = 'Loading…';
+    try {
+      const { id, code, password, qr } = await request('registration', {}, signal);
+      if (!code) {
+        body.textContent = 'Registration is disabled on this node.';
+        return;
+      }
+      if (!/^[0-9a-f]{64}$/.test(id) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code) ||
+          typeof qr !== 'string' || !qr.startsWith('<svg ')) throw new AdminError('Couldn’t verify this registration link.');
+      const image = el('img', 'registration-qr');
+      image.alt = 'Pepper registration QR code';
+      image.src = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(qr);
+      const url = el('code', 'value', 'https://peppermessenger.com/invite#node=' + id + '&invite=' + code);
+      body.replaceChildren(el('p', '', 'This reusable link creates member accounts. Share it privately.' +
+        (password ? ' Send the registration password separately.' : '')), image,
+        el('div', 'credential', url, copy('Copy registration link', url)));
+    } catch (error) {
+      if (!signal.aborted) body.textContent = reason(error);
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      panel.open = false;
+      clear();
+    }
+  }, { signal: view.signal });
+  return panel;
+}
+
+function accessLog(data, { entries }) {
+  const names = new Map(data.people.map(person => [person.id, person.name]));
+  const name = id => names.get(id) || 'Unknown account';
+  const list = el('ol', 'history');
+  content.append(link('‹ People', 'people', 'back'), el('h1', '', 'Access log'), list);
+  if (!entries.length) content.append(el('p', '', 'No role changes or update activity yet.'));
+  for (const entry of entries) {
+    const event = {
+      grant: 'made ' + name(entry.targetId) + ' an admin',
+      revoke: 'removed ' + name(entry.targetId) + ' as admin',
+      check: 'checked for updates',
+      install: 'requested an update',
+      configure: 'changed update settings',
+    }[entry.action] || 'managed the node';
+    list.append(el('li', '', name(entry.actorId) + ' ' + event,
+      el('small', '', new Date(entry.at).toLocaleString())));
+  }
 }
 
 function personPage(data, person) {
   const assigned = data.bots.filter(bot => data.assignments.some(a => a.person === person.id && a.bot === bot.id));
   const available = data.bots.filter(bot => !assigned.includes(bot));
   const add = button('Add bot', () => picker(person, available, true, true), 'secondary');
-  content.append(link('‹ People', 'people', 'back'), identity(person, true), el('hr', ''),
+  content.append(link('‹ People', 'people', 'back'), el('div', 'line between', identity(person, true), roleAction(person)), el('hr', ''),
     el('div', 'line between', el('h2', '', 'Bots added by this node'),
       available.length ? add : data.bots.length ? '' : link('New bot', 'new', 'secondary')));
   if (!assigned.length) content.append(el('p', '', 'No bots added yet.'));
@@ -494,7 +639,9 @@ function modal(title, note, confirm, action, danger = false, dismiss = 'Cancel')
       options.inert = false;
     }
   }, danger ? 'primary danger' : 'primary');
-  dialog.replaceChildren(heading, el('p', '', note), options, error, el('div', 'controls', cancel, submit));
+  const description = el('p', '', note);
+  description.id = 'dialog-note';
+  dialog.replaceChildren(heading, description, options, error, el('div', 'controls', cancel, submit));
   dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
   dialog.onclick = e => {
     const rect = dialog.getBoundingClientRect();
@@ -1099,6 +1246,11 @@ function editor(bot) {
 byId('logout').onclick = logout;
 tabs.onmessage = ({ data }) => {
   if (data === 'logout') signedOut('Signed out in another tab.');
+  else if (data === 'signed-in') {
+    signedOut('Another tab signed in. Reload this page to use that session.');
+    login.hidden = true;
+    retry(openPage);
+  }
   else if (location.hash === '#bots/' + data) openPage();
 };
 window.addEventListener('pagehide', () => signedOut('Checking your session…'));

@@ -69,6 +69,7 @@ test('private setup never copies a contact link and only registration carries a 
   await page.getByRole('button', { name: 'Copy sign-in link' }).click();
   assert.equal(await page.locator('#mode').isVisible(), false);
   assert.equal(await page.evaluate(() => window.copied), 'https://peppermessenger.com/connect#node=' + id);
+  assert.equal(await page.getByRole('link', { name: /Manage node → People/ }).getAttribute('href'), './admin#people');
   assert.equal(await page.locator('#create').isVisible(), false);
   code = 'invalid';
   await page.locator('#refresh').click();

@@ -28,6 +28,13 @@ pub(crate) fn issue_code(data: &Path) -> Result<String> {
     let tx = db.transaction()?;
     // Issuing a new code is also console recovery for a lost browser.
     tx.execute("DELETE FROM admin_access", [])?;
+    tx.execute("DELETE FROM web_sessions", [])?;
+    // Keep this generation after redemption so no outstanding app code
+    // can survive a reset just because the console code was already used.
+    tx.execute(
+        "INSERT INTO admin_access VALUES ('generation',randomblob(32),0,NULL)",
+        [],
+    )?;
     tx.execute(
         "INSERT INTO admin_access VALUES ('code',?,?,NULL)",
         params![digest(code.as_bytes()), now() + 600_000],
@@ -227,26 +234,6 @@ impl Hub {
         )?;
         self.changed();
         Ok(version)
-    }
-
-    pub(crate) fn authorize_admin(&self, session: &str, origin: &str, logout: bool) -> Result<i64> {
-        let state = self.state()?;
-        ensure!(!state.retired, "retired owner");
-        let proof = digest(session.as_bytes());
-        let expires: i64 = state.db.query_row(
-            "SELECT expires FROM admin_access WHERE kind='session' AND origin=? AND proof=?",
-            params![origin, proof],
-            |r| r.get(0),
-        )?;
-        let remaining = expires - now();
-        ensure!(remaining > 0, "expired session");
-        if logout {
-            state.db.execute(
-                "DELETE FROM admin_access WHERE kind='session' AND proof=?",
-                [proof],
-            )?;
-        }
-        Ok(remaining / 1000)
     }
 
     pub(crate) fn admin(
