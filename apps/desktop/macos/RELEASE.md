@@ -2,6 +2,15 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.0.21
+
+- With Pepper Node 0.76.6 or later, click a notification for a contact request or group invitation to review it in Requests.
+- In Finder, choose Share → Pepper → Save to send a file to Saved Messages.
+- Use ↑ and ↓ or J and K to highlight a chat or pin without marking it as read, then press Return to open it.
+- Reply to one photo in an album and click the thumbnail in your reply to reopen that photo.
+- Choose Show in Chat in the photo viewer to read the messages around the original.
+- Pepper keeps nearby photos ready so you can page back and forth without waiting for them to reload.
+
 ## Pepper 1.0.20
 
 This maintenance update moves signed Mac releases to the hosted publishing pipeline. Messaging behavior is unchanged.
