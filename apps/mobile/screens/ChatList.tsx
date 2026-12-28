@@ -43,6 +43,9 @@ import { WelcomeArt } from './WelcomeArt';
 import { UpdateButton } from './UpdateButton';
 import { Avatar, avatarTint, ControlSurface, IconButton, Mark, NewsAvatar, noScrollIndicators, SendingClock } from './ui';
 
+const tileInset = 11;
+const captionGap = 7;
+
 // Each row of favorites is a virtualized item in the same list as the regular chats.
 function pinLayout(width: number) {
   const available = width - 16;
@@ -309,12 +312,13 @@ export function ChatsFrame({ selected, children }: {
     return (
       <PinMenu person={person} pinned={favorite} setPinned={ghost || lifted ? undefined : motion.toggle}
         drag={favorite && !ghost && !lifted ? drag : undefined}
+        liftHeight={compact ? 0 : tileInset + diameter + captionGap}
         viewProfile={favorite && !ghost && !lifted ? () => viewPin(person) : undefined}
         testID={ghost || lifted ? undefined : 'contact-' + person.name} accessibilityRole="button"
         accessibilityLabel={[person.name, person.bot && 'Bot', favorite && 'Pinned', unread > 0 && unread + ' unread', pin && pinnedPreviewLabel(pin)].filter(Boolean).join(', ')}
         accessibilityValue={present ? { text: 'Online' } : undefined}
         accessibilityState={{ selected: active }} onPress={() => open(person)}
-        style={({ pressed }) => compact ? [s.avatar, (pressed || active) && s.highlight] : [s.tile, pressed && base.pressed]}>
+        style={({ pressed }) => compact ? [s.avatar, (pressed || active) && s.highlight] : [s.tile, android && pressed && base.pressed]}>
         <View style={!compact && {
           borderRadius: diameter / 2, backgroundColor: color.background,
           boxShadow: pinBoxShadow(diameter, isLightPalette(color), avatarTint(person, color)),
@@ -345,8 +349,6 @@ export function ChatsFrame({ selected, children }: {
   function listStage(list: ReactNode, compact = false) {
     return <View ref={motion.stage} style={[base.screen, s.viewport]}>
       {PinListDrop ? <PinListDrop style={base.screen} landing={drag?.pickup?.landing}>{list}</PinListDrop> : list}
-      {drag?.pickup && <PinShade band={drag.pickup.band} reduced={reduced} />}
-      {drag?.overlay(person => pinsAsRows && !compact ? renderRow({ item: person }, true) : avatarButton(person, compact, false, true))}
       {motion.departing((id, tile) => {
         const person = contacts.find(contact => contact.id === id);
         if (!person) return null;
@@ -502,6 +504,11 @@ export function ChatsFrame({ selected, children }: {
         </ChatSidebar>}
         {children(width > 0, screen.vertical)}
       </View>
+      {/* Android lifts the pin over both panes in window coordinates. UIKit owns the iOS preview. */}
+      {android && drag && <View style={s.pinLift} pointerEvents="none">
+        {drag.pickup && <PinShade band={drag.pickup.band} reduced={reduced} />}
+        {drag.overlay(person => pinsAsRows ? renderRow({ item: person }, true) : avatarButton(person, false, false, true))}
+      </View>}
       {drag?.menuOpen && drag.pickup && held && <PinActions frame={drag.pickup.anchor} reduced={reduced}
         group={!!held.group} onDismiss={drag.dismissMenu} onProfile={() => viewPin(held)}
         onUnpin={() => {
@@ -555,8 +562,9 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   avatar: { alignItems: 'center', paddingVertical: 9 },
   favorites: { flexDirection: 'row', justifyContent: 'center', paddingHorizontal: 8 },
   viewport: { overflow: 'hidden' },
+  pinLift: { ...StyleSheet.absoluteFill, zIndex: 2 },
   slot: { flex: 1, maxWidth: 121 },
-  tile: { paddingVertical: 11, alignItems: 'center', gap: 7 },
+  tile: { paddingVertical: tileInset, alignItems: 'center', gap: captionGap },
   caption: { maxWidth: '94%', flexDirection: 'row', gap: 4, alignItems: 'center' },
   unreadName: { fontWeight: '600' },
   unreadDot: { width: 11, height: 11, borderRadius: 5.5, backgroundColor: color.primary },

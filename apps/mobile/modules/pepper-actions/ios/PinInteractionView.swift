@@ -8,8 +8,10 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
   let onPinAction = EventDispatcher()
   var group = false
   var slot = -1
+  var liftHeight: CGFloat = 0
   private var target = -1
   private var destination: Int?
+  private var dragShade: UIView?
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -37,11 +39,15 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
     }
   }
 
-  private func pinPreview() -> UITargetedDragPreview? {
+  private func pinPreview(lift: Bool = false) -> UITargetedDragPreview? {
     guard window != nil else { return nil }
-    // Keep the avatar's own shadow and the caption outside its circle.
     let parameters = UIDragPreviewParameters()
     parameters.backgroundColor = .clear
+    // UIKit crossfades the menu and lift snapshots. Let only the menu
+    // carry the caption so two names never overlap as the pin moves.
+    if lift && liftHeight > 0 && liftHeight < bounds.height {
+      parameters.visiblePath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: liftHeight))
+    }
     parameters.shadowPath = UIBezierPath()
     return UITargetedDragPreview(view: self, parameters: parameters)
   }
@@ -69,7 +75,7 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
 
   func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
                        session: UIDragSession) -> UITargetedDragPreview? {
-    pinPreview()
+    pinPreview(lift: true)
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem,
@@ -81,12 +87,59 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
   func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
     destination = nil
     target = slot
+    showDragShade()
     onPinDrag(["action": "begin", "slot": slot])
   }
 
   func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) {
+    hideDragShade(animated: true)
     onPinDrag(["action": "end", "slot": operation == .move ? destination ?? -1 : -1])
     destination = nil
+  }
+
+  // UIKit dims the whole scene while the menu is open, then lifts the
+  // drag preview above the window. Continue the tint under that preview,
+  // including the navigation bar, status rail and any second pane.
+  private func showDragShade() {
+    guard let window, dragShade == nil else { return }
+    let shade = UIView(frame: window.bounds)
+    shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    shade.isUserInteractionEnabled = false
+    shade.accessibilityElementsHidden = true
+    shade.backgroundColor = .black
+    shade.alpha = 0
+    window.addSubview(shade)
+    dragShade = shade
+    NotificationCenter.default.addObserver(self, selector: #selector(interruptDrag),
+                                            name: UIScene.willDeactivateNotification, object: window.windowScene)
+    // Match the menu's dismissal fade. A faster entrance stacks both
+    // shades briefly, most noticeably on a long hold before a drag.
+    let opacity: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.45 : 0.20
+    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.24) {
+      shade.alpha = opacity
+    }
+  }
+
+  private func hideDragShade(animated: Bool) {
+    guard let shade = dragShade else { return }
+    dragShade = nil
+    NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
+    guard animated, !UIAccessibility.isReduceMotionEnabled else {
+      shade.removeFromSuperview()
+      return
+    }
+    UIView.animate(withDuration: 0.16, delay: 0, options: .beginFromCurrentState) {
+      shade.alpha = 0
+    } completion: { _ in shade.removeFromSuperview() }
+  }
+
+  @objc private func interruptDrag() {
+    hideDragShade(animated: false)
+  }
+
+  override func willMove(toWindow newWindow: UIWindow?) {
+    if newWindow !== window { interruptDrag() }
+    super.willMove(toWindow: newWindow)
   }
 
   private func source(_ session: UIDropSession) -> PinInteractionView? {

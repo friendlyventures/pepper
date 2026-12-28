@@ -9,7 +9,7 @@ import { DragPin, type PinDrag, PinInteraction } from './PinDrag';
 
 type Button = ComponentPropsWithRef<typeof Pressable>;
 type Props = Button & {
-  person: Person; pinned: boolean; setPinned: ChatsProps['setPinned']; drag?: PinDrag; viewProfile?: () => void;
+  person: Person; pinned: boolean; setPinned: ChatsProps['setPinned']; drag?: PinDrag; liftHeight?: number; viewProfile?: () => void;
 };
 
 // Keep the Pressable style callback out of Link.Trigger's style merging.
@@ -22,7 +22,7 @@ function Trigger({ button, onPress }: { button: Button; onPress?: Button['onPres
   }} />;
 }
 
-export function PinMenu({ person, pinned, setPinned, drag, viewProfile, ...button }: Props) {
+export function PinMenu({ person, pinned, setPinned, drag, liftHeight = 0, viewProfile, ...button }: Props) {
   const held = useRef(false);
   if (!setPinned || person.deleted) return <Pressable {...button} />;
   const label = pinned ? 'Unpin' : 'Pin';
@@ -48,7 +48,7 @@ export function PinMenu({ person, pinned, setPinned, drag, viewProfile, ...butto
   if (drag) {
     if (!PinInteraction) return <DragPin peer={person.id} drag={drag}><Pressable {...accessible} /></DragPin>;
     // Keep native drop targets stationary while the tiles inside slide.
-    return <PinInteraction group={!!person.group} slot={index}
+    return <PinInteraction group={!!person.group} slot={index} liftHeight={liftHeight}
       onPinDrag={({ nativeEvent }) => {
         if (nativeEvent.action === 'begin') held.current = true;
         drag.nativeDrag(person.id, nativeEvent);

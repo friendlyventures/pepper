@@ -25,7 +25,7 @@ export const PinListDrop = Platform.OS === 'ios' ? requireNativeView<ViewProps &
   landing?: Pickup['landing'];
 }>('PepperActions', 'PinListDropView') : null;
 export const PinInteraction = Platform.OS === 'ios' ? requireNativeView<ViewProps & {
-  group: boolean; slot: number; onPinDrag: (event: NativeSyntheticEvent<NativeDrag>) => void;
+  group: boolean; slot: number; liftHeight: number; onPinDrag: (event: NativeSyntheticEvent<NativeDrag>) => void;
   onPinAction: (event: NativeSyntheticEvent<{ action: 'hold' | 'profile' | 'unpin' }>) => void;
 }>('PepperActions', 'PinInteractionView') : null;
 
@@ -105,7 +105,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
     const landing = unpinLanding({ stage: bounds, gridBottom: bottom, tile: frame, count: ids.length,
       columns, diameter, narrow, rtl: I18nManager.isRTL, next: row(next), previous: row(previous), first: !previous });
     const session = { peer, pinsAsRows: layout.pinsAsRows, order: ids, slots, from: ids.indexOf(peer), canMove, stage: bounds, landing,
-      band: { top: top - bounds.top, left: left - bounds.left, width: right - left, height: bottom - top },
+      band: { top, left, width: right - left, height: bottom - top },
       anchor: { top: frame.top, left: frame.left, width: frame.width, height: frame.height },
       frame: { top: frame.top - bounds.top, left: frame.left - bounds.left, width: frame.width, height: frame.height } };
     hideMenu();
@@ -178,7 +178,7 @@ export function usePinDrag(people: Person[], move: ChatsProps['movePin'], motion
   function overlay(render: (person: Person) => ReactNode) {
     if (PinInteraction) return null;
     const person = pickup && people.find(p => p.id === pickup.peer);
-    return pickup && person && <Lifted frame={pickup.frame} x={x} y={y} scale={scale}>{render(person)}</Lifted>;
+    return pickup && person && <Lifted frame={pickup.anchor} x={x} y={y} scale={scale}>{render(person)}</Lifted>;
   }
 
   return { ids, move, start, finish, nativeDrag, overlay, pickup, x, y, scale, over, targets, reduced, menuOpen, dismissMenu: clear, hideMenu };
