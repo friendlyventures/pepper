@@ -313,6 +313,9 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   gap: 10px;
   text-align: left;
 }
+.win-requests-row > svg:first-child { width: 44px; color: var(--primary); }
+.win-requests-row > strong { flex: 1; font-weight: 600; }
+.win-requests-row > svg:last-child { color: var(--muted); }
 .win-chat-row[data-pin-row] { --row-bg: color-mix(in srgb, var(--text) 3.5%, var(--panel)); }
 .win-chat-row:hover { --row-bg: var(--surface); }
 .win-chat-row[aria-current=true] { --row-bg: var(--selection); }
@@ -493,13 +496,12 @@ button.win-pending:hover { color: var(--primary); }
   background: var(--primary);
   color: var(--onPrimary);
 }
-.win-compose .win-badge, .rail .win-chat-row .win-badge {
+.rail .win-chat-row .win-badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
+  bottom: 2px;
+  right: 3px;
   box-shadow: 0 0 0 2px var(--panel);
 }
-.rail .win-chat-row .win-badge { top: auto; bottom: 2px; right: 3px; }
 .rail .win-chat-row:has(.win-pin-preview:not([hidden]), .win-pin-speech) .win-rail-pin { right: auto; left: 2px; }
 .win-footer, .win-footer button {
   display: flex;

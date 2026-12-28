@@ -1,10 +1,11 @@
+import type { useRequestReplies } from '../../shared/useRequestReplies';
 import { groupChoices } from '../../shared/botContacts';
 import { joinAudience } from '../../../mobile/profileBio';
 import { BotBadge, BotReview } from './Bots';
 import { groupBotAccess } from '../../../mobile/bots';
 import { Dialog } from './Dialog';
 import { useEffect, useState } from 'react';
-import { Camera, Check, ChevronLeft, ChevronRight, Circle, UserRoundPlus, X } from 'lucide-react';
+import { Camera, Check, ChevronLeft, ChevronRight, Circle, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import { maxMembers, useGroupDetails } from '../../shared/useGroupDetails';
 import './groups.css';
@@ -16,39 +17,38 @@ import { Avatar } from './Avatar';
 import { PhotoPicker } from './PhotoActions';
 import { useAction } from './useAction';
 
-export function Invitations({ actions, select, create }: {
-  actions: GroupActions; select: (id: string) => void; create?: () => void;
+export function Invitations({ actions, select, working, replies }: {
+  actions: GroupActions; select: (id: string) => void; working: boolean; replies: ReturnType<typeof useRequestReplies>;
 }) {
-  const { working, perform, feedback } = useAction();
   const { contacts } = useChat();
   const [joining, setJoining] = useState<string>();
   useEffect(() => {
     if (joining && contacts.some(p => p.id === joining)) select(joining);
   }, [joining, contacts, select]);
   return <>
-    {create && <button className="win-action win-group-create" disabled={working} onClick={create}><UserRoundPlus size={16}/> New group</button>}
+    {actions.invitations.length > 0 && <h2>Group invitations</h2>}
     {actions.invitations.map(invite => <section key={invite.id} className="win-group-invitation">
       <div className="win-group-row">
         <Avatar person={invite.inviter} size={32}/>
         <div>
-          <h2><bdi>{invite.name}</bdi></h2>
+          <strong><bdi>{invite.name}</bdi></strong>
           <p>Invited by <bdi>{invite.inviter.name}</bdi></p>
         </div>
       </div>
       <p>{joinAudience}</p>
       <div className="win-group-row">
-        <button className="win-action primary" disabled={working} onClick={() => perform(async () => {
+        <button className="win-action primary" disabled={working} onClick={() => replies.perform(invite.id, async () => {
           await actions.respond(invite.id, true);
           setJoining(invite.id);
           return 'Accepted. The group will appear in Chats when you join.';
         })}>Join</button>
-        <button className="win-action" disabled={working} onClick={() => perform(async () => {
+        <button className="win-action" disabled={working} onClick={() => replies.perform(invite.id, async () => {
           await actions.respond(invite.id, false);
           return 'Invitation declined.';
         })}>Decline</button>
       </div>
+      {replies.feedback(invite.id)}
     </section>)}
-    {feedback}
   </>;
 }
 

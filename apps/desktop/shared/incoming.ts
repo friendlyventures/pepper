@@ -33,11 +33,26 @@ export function notificationContent(book: AddressBook, peer: string, label: type
   };
 }
 
+export const requestRowKey = 'inbox:requests';
+export const requestRowHeight = 44;
+
+export function pendingRequests(chat: Pick<ChatsProps, 'groups' | 'requests'>) {
+  return (chat.requests?.incoming.length ?? 0) + (chat.groups?.invitations.length ?? 0);
+}
+
+export type RequestRow = { key: typeof requestRowKey; requestCount: number; label: string };
+
+// Insert after pins and outside the activity sort. The row is never a recipient.
+export function withRequests<T>(chats: T[], count: number): (T | RequestRow)[] {
+  if (!count) return chats;
+  return [{ key: requestRowKey, requestCount: count, label: `Requests, ${count} pending` }, ...chats];
+}
+
 export function requestNotice(chat: Pick<ChatsProps,
   'connection' | 'checkingConnection' | 'catchingUp' | 'groups' | 'requests'>) {
   if (chat.connection === 'offline' || chat.connection === 'revoked') return 'Reconnect to check requests and invitations.';
   if (chat.connection === 'connecting' || chat.checkingConnection || chat.catchingUp) return 'Checking requests…';
-  if (!chat.requests?.incoming.length && !chat.groups?.invitations.length) return 'No pending requests or invitations.';
+  if (!pendingRequests(chat)) return 'No pending requests or invitations.';
 }
 
 export type RequestBaseline = { preference: NotificationMode; ids: Set<string> };
