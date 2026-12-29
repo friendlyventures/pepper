@@ -79,6 +79,7 @@ const GROUP: &[u8] = b"pepper/group/2";
 // Only peer protocols with identical framing and authorization may negotiate
 // both namespaces. Never include device, wake or worker sessions.
 const PEER_PROTOCOLS: &[&[u8]] = &[
+    crate::store::calls::peer::PROTOCOL,
     GROUP_BOTS,
     GROUP_POSTS,
     MENTION_DIRECT,
@@ -559,6 +560,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
     let profiles = Arc::new(Semaphore::new(16));
     let devices = Arc::new(Semaphore::new(16));
     let watchers = Arc::new(Semaphore::new(16));
+    let calls = Arc::new(Semaphore::new(6));
     let contacts = Arc::new(Semaphore::new(8));
     let repairs = Arc::new(Semaphore::new(4));
     let group_slots = Arc::new(Semaphore::new(10));
@@ -572,6 +574,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
         let profiles = profiles.clone();
         let devices = devices.clone();
         let watchers = watchers.clone();
+        let calls = calls.clone();
         let contacts = contacts.clone();
         let repairs = repairs.clone();
         let group_slots = group_slots.clone();
@@ -580,6 +583,20 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                 return;
             };
             match peer_protocol(connection.alpn()) {
+                crate::store::calls::peer::PROTOCOL => {
+                    drop(slot);
+                    let Ok(_call) = calls.try_acquire_owned() else {
+                        return;
+                    };
+                    let Ok(_inflight) = crate::runtime::admit() else {
+                        return;
+                    };
+                    let _ = timeout(
+                        Duration::from_secs(5),
+                        crate::store::calls::peer::accept(db, connection),
+                    )
+                    .await;
+                }
                 profiles::ALPN | profiles::PNG_ALPN => {
                     drop(slot);
                     if let Ok(_profile) = profiles.try_acquire_owned() {

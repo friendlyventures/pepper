@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use uuid::Uuid;
 
+#[path = "call_peer.rs"]
+pub(crate) mod peer;
+
 const RING_MS: i64 = 30_000;
 const LEASE_MS: i64 = 45_000;
 const PAGE: usize = 100;
@@ -20,6 +23,7 @@ type Device = [u8; 32];
 pub(crate) enum Request {
     Sync {
         after: Option<i64>,
+        probe: Option<EndpointId>,
     },
     Invite {
         peer: EndpointId,
@@ -51,6 +55,8 @@ struct Member {
     db: WeakShared,
     leases: HashMap<Device, i64>,
     attempts: Vec<i64>,
+    inbound: Vec<i64>,
+    probes: HashMap<EndpointId, peer::Capability>,
 }
 
 impl Member {
@@ -100,9 +106,16 @@ struct Call {
     started: i64,
     answered: Option<i64>,
     signals: [Option<(i64, String)>; 2],
+    remote: Option<peer::Session>,
 }
 
 impl Call {
+    fn local(&self, side: usize) -> bool {
+        self.remote
+            .as_ref()
+            .is_none_or(|remote| remote.local == side)
+    }
+
     fn side(&self, who: EndpointId) -> usize {
         usize::from(self.parties[1] == who)
     }
@@ -114,7 +127,17 @@ impl Call {
         }
         let expires = if self.answered.is_some() {
             (0..2)
-                .map(|i| hub.members[&self.parties[i]].leases[&self.devices[i].unwrap()])
+                .filter_map(|i| {
+                    if self.local(i) {
+                        hub.members
+                            .get(&self.parties[i])?
+                            .leases
+                            .get(&self.devices[i]?)
+                            .copied()
+                    } else {
+                        self.remote.as_ref().map(|r| r.until)
+                    }
+                })
                 .min()?
         } else {
             self.started + RING_MS
@@ -173,12 +196,17 @@ impl Store {
 
 impl Hub {
     fn position(&self, who: EndpointId) -> Option<usize> {
-        self.live.iter().position(|c| c.parties.contains(&who))
+        self.live
+            .iter()
+            .position(|c| c.parties.contains(&who) && c.local(c.side(who)))
     }
 
     fn complete(&mut self, index: usize, time: i64, outcome: &str) -> Result<()> {
         let call = &self.live[index];
-        for member in call.parties.iter().filter_map(|p| self.members.get(p)) {
+        for member in (0..2)
+            .filter(|&i| call.local(i))
+            .filter_map(|i| self.members.get(&call.parties[i]))
+        {
             if member.db.upgrade().is_none() {
                 continue;
             }
@@ -194,6 +222,9 @@ impl Hub {
                 Ok(())
             })?;
         }
+        if let Some(remote) = &call.remote {
+            remote.finish(call.id, outcome);
+        }
         self.live.swap_remove(index);
         Ok(())
     }
@@ -201,10 +232,15 @@ impl Hub {
     fn expire(&mut self, time: i64) -> Result<()> {
         for i in (0..self.live.len()).rev() {
             let call = &self.live[i];
-            if call.answered.is_none() && time >= call.started + RING_MS {
+            if call.remote.as_ref().is_some_and(|r| r.until <= time) {
+                self.complete(i, time, "interrupted")?;
+            } else if call.answered.is_none() && time >= call.started + RING_MS {
                 self.complete(i, call.started + RING_MS, "missed")?;
             } else {
                 for side in 0..2 {
+                    if !call.local(side) {
+                        continue;
+                    }
                     let m = &self.members[&call.parties[side]];
                     if m.db.upgrade().is_none()
                         || !m.eligible(call.parties[1 - side], call.devices[side], time)?
@@ -221,6 +257,7 @@ impl Hub {
 
     fn invite(
         &mut self,
+        home: &Shared,
         me: EndpointId,
         device: Device,
         peer: EndpointId,
@@ -240,14 +277,23 @@ impl Hub {
             Denied::CallUnavailable
         );
         ensure!(
-            self.members[&me].eligible(peer, Some(device), time)?
-                && self
-                    .members
-                    .get(&peer)
-                    .ok_or(Denied::CallUnavailable)?
-                    .eligible(me, None, time)?,
+            self.members[&me].eligible(peer, Some(device), time)?,
             Denied::CallUnavailable
         );
+        let local = self.members.get(&peer);
+        if let Some(m) = local {
+            ensure!(m.eligible(me, None, time)?, Denied::CallUnavailable);
+        } else {
+            ensure!(
+                home.probe.is_some()
+                    && self.members[&me]
+                        .probes
+                        .get(&peer)
+                        .is_some_and(|c| c.ready(time)),
+                Denied::CallUnavailable
+            );
+        }
+        let local = local.is_some();
         let caller = self.members.get_mut(&me).unwrap();
         caller.attempts.retain(|t| *t > time - 60_000);
         ensure!(caller.attempts.len() < 6, Denied::Capacity);
@@ -266,7 +312,7 @@ impl Hub {
             })
         };
         record(me, peer, "outgoing")?;
-        if let Err(err) = record(peer, me, "incoming") {
+        if local && let Err(err) = record(peer, me, "incoming") {
             self.members[&me].with(|s| {
                 s.db.execute(
                     "DELETE FROM call_history WHERE id=? AND ended IS NULL",
@@ -283,14 +329,18 @@ impl Hub {
             started: time,
             answered: None,
             signals: [None, None],
+            remote: (!local).then(|| peer::Session::new(home, peer, id, time, 0)),
         });
         self.members[&me].wake();
-        self.members[&peer].wake();
+        if local {
+            self.members[&peer].wake();
+        }
         Ok(())
     }
 
     fn apply(
         &mut self,
+        home: &Shared,
         me: EndpointId,
         device: Device,
         request: Request,
@@ -298,7 +348,7 @@ impl Hub {
     ) -> Result<Option<i64>> {
         use Request::*;
         let id = match request {
-            Sync { after } => {
+            Sync { after, .. } => {
                 ensure!(
                     after.is_none_or(|n| (0..=MAX_SEQ).contains(&n)),
                     Denied::Invalid
@@ -327,7 +377,7 @@ impl Hub {
                 return Ok(None);
             }
             Invite { peer, id } => {
-                self.invite(me, device, peer, id, time)?;
+                self.invite(home, me, device, peer, id, time)?;
                 return Ok(None);
             }
             Accept { id } | Decline { id } | Cancel { id } | End { id } | Signal { id, .. } => id,
@@ -354,7 +404,11 @@ impl Hub {
         match request {
             Accept { .. } if side == 1 => {
                 if call.answered.is_none() {
-                    for party in call.parties {
+                    for party in call
+                        .parties
+                        .into_iter()
+                        .filter(|&who| call.local(call.side(who)))
+                    {
                         self.members[&party].with(|s| {
                             let updated = s.db.execute(
                                 "UPDATE call_history SET answered=? WHERE id=? AND ended IS NULL",
@@ -367,6 +421,9 @@ impl Hub {
                     }
                     call.answered = Some(time);
                     call.devices[1] = Some(device);
+                    if let Some(remote) = &call.remote {
+                        remote.update(call);
+                    }
                 }
             }
             Signal {
@@ -383,7 +440,11 @@ impl Hub {
                     ensure!(generation > *seq, Denied::CallUnavailable);
                 }
                 call.signals[side] = Some((generation, data));
-                self.members[&call.parties[1 - side]].wake();
+                if let Some(remote) = &call.remote {
+                    remote.update(call);
+                } else {
+                    self.members[&call.parties[1 - side]].wake();
+                }
             }
             End { .. } if call.answered.is_some() => self.complete(i, time, "completed")?,
             Cancel { .. } if side == 0 && call.answered.is_none() => {
@@ -419,6 +480,8 @@ impl Hub {
             db: home.downgrade(),
             leases: HashMap::new(),
             attempts: Vec::new(),
+            inbound: Vec::new(),
+            probes: HashMap::new(),
         });
         member.leases.retain(|_, until| *until > time);
         let joining = member.leases.is_empty() && matches!(request, Request::Sync { .. });
@@ -427,7 +490,7 @@ impl Hub {
         {
             member.leases.insert(device, time + LEASE_MS);
         }
-        let after = self.apply(me, device, request, time)?;
+        let after = self.apply(home, me, device, request, time)?;
         let mut response = self.members[&me].with(|s| {
             s.authorize(token)?;
             s.history(after)
@@ -444,6 +507,14 @@ impl Hub {
                 }
             }
         }
+        for (&peer, cap) in &self.members[&me].probes {
+            if cap.ready(time)
+                && !self.members.contains_key(&peer)
+                && self.members[&me].eligible(peer, Some(device), time)?
+            {
+                peers.push(peer);
+            }
+        }
         response["peers"] = json!(peers);
         response["active"] = self
             .position(me)
@@ -455,13 +526,28 @@ impl Hub {
 
 impl Shared {
     pub(crate) async fn calls(&self, token: String, request: Request) -> Result<Value> {
+        if let Request::Sync {
+            probe: Some(peer), ..
+        } = &request
+        {
+            peer::probe(self, &token, *peer).await?;
+        }
+        let home = self.clone();
+        self.with_calls(move |hub| hub.handle(&home, &token, request, now()))
+            .await
+    }
+
+    async fn with_calls<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Hub) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let home = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut hub = home
                 .calls
                 .lock()
                 .map_err(|_| anyhow::anyhow!("call lock failed"))?;
-            let result = hub.handle(&home, &token, request, now());
+            let result = f(&mut hub);
             if !hub.live.is_empty() && !hub.ticking {
                 hub.ticking = true;
                 let weak = Arc::downgrade(&home.calls);
@@ -514,7 +600,10 @@ mod tests {
         b.set_inviter(alice, a.clone());
         let b = Shared::new(b);
         let mut hub = a.calls.lock().unwrap();
-        let sync = || Request::Sync { after: None };
+        let sync = || Request::Sync {
+            after: None,
+            probe: None,
+        };
         let now = now();
         hub.handle(&a, &phone, sync(), now)?;
         hub.handle(&b, &laptop, sync(), now)?;
@@ -553,11 +642,15 @@ mod tests {
         drop(a);
         drop(b);
         let b = Shared::new(Store::open(&path, None)?);
-        let page =
-            b.calls
-                .lock()
-                .unwrap()
-                .handle(&b, &sibling, Request::Sync { after: Some(1) }, t)?;
+        let page = b.calls.lock().unwrap().handle(
+            &b,
+            &sibling,
+            Request::Sync {
+                after: Some(1),
+                probe: None,
+            },
+            t,
+        )?;
         assert_eq!(page["seen"], 1);
         assert_eq!(page["history"].as_array().unwrap().len(), 2);
         assert_eq!(page["history"][0]["outcome"], "interrupted");

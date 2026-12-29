@@ -390,6 +390,15 @@ If a restored archive receives a cursor beyond the position it last issued to th
 
 Both sync feeds can return `deletions` with `{sender,id,submissionId?}`. Group deletions also include `group`. Scope local storage by conversation, sender and message ID. Drop pending sends matching your own submission IDs. Apply removals even if the original hasn't arrived and keep their identifiers so a late response cannot restore them. Clients upgrading from a version that ignored deletions should replay both feeds once from cursor zero.
 
+### Foreground voice signaling
+
+Check authenticated sync for `callsVersion: 1`. This flag describes the signaling API only. A device with a working voice engine sends `POST /v1/calls` with `{"action":"sync"}` on foreground, on owner wakes and every 15 seconds. The node grants a 45-second foreground lease. To check one open conversation, include `probe` with the peer account ID. Peers on another home must negotiate `pepper/calls/1`. The node caches successful checks for 30 seconds and negative checks for 5 seconds. Never scan a whole address book.
+
+- Choose an account returned in `peers`. Send `action: invite`, `peer` and a fresh UUIDv4 `id`. Retry using the same ID. Ringing expires after 30 seconds. The recipient can `accept` or `decline` by ID. The caller can `cancel` before acceptance. Either participating device can `end` after acceptance.
+- Only the initiating and first answering devices see the connected `active` call. Connected here means the invitation was accepted. Verify the media path separately before starting a call timer. The `signal` action takes the same call ID, an increasing positive safe integer `generation` and up to 16 KiB of UTF-8 `data`. Only the latest remote generation is available in `active.signal`, so send a complete negotiation snapshot. Address changes and candidate exchange belong here after consent. Signaling may use ordinary relays and is visible to the participating homes. Never send audio, video, screen contents or private keys through this interface.
+- The response includes `active`, `history`, `more`, `seen` and `missed`. Times are Unix milliseconds. With no `after` cursor the latest 100 completed rows arrive in ascending sequence order. For catch-up supply `after: 0` then request each next page using its last `seq` while `more` is true. Send `action: seen` with `through` set to a displayed sequence. Retrying the same or an earlier cursor cannot move it backwards. This cursor is shared across paired devices and separate from message unread counts.
+- A device losing authorization loses access to the call. A restart interrupts transient calls. History contains peer IDs, direction, call IDs, timestamps and outcomes. Negotiation data stays in memory. Deleting the account clears that account’s call history.
+
 ### Media quality
 
 Authenticated sync includes `mediaQuality` with `photoQuality`, `videoQuality`, `photoQualityAck` and `videoQualityAck`. Both defaults start at `standard`. Other choices are `dataSaver` and `high`. Changes apply to new picks. A draft retains its own choices, and retries reuse the prepared media.
