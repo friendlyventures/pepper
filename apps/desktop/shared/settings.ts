@@ -7,7 +7,8 @@ import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
 import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useDebugMode } from '../../mobile/debugMode';
 import { setNodeIndicator, useNodeIndicator } from '../../mobile/nodeIndicator';
-import type { NotificationControl, NotificationMode } from '../../mobile/model';
+import { notificationChoices, notificationLabels, notificationMode } from '../../mobile/settingsDetails';
+import type { NotificationControl } from '../../mobile/model';
 
 export type SettingsProps = {
   visible: boolean;
@@ -46,7 +47,6 @@ export function useDesktopSettings(visible: boolean) {
     adminExpanded, toggleAdmin: () => setAdminExpanded(open => !open),
     displayedNodeVersion: demo ? undefined : chat.nodeVersion || chat.nodeUpdates?.current,
     pinLayout: chat.setPinsAsRows && {
-      title: 'Show pins as chat rows',
       detail: chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined,
       value: !!chat.pinsAsRows, onValueChange: chat.setPinsAsRows,
     },
@@ -58,18 +58,17 @@ export function useDesktopSettings(visible: boolean) {
   };
 }
 
-export const notificationLabels = { preview: 'Previews', generic: 'No previews', off: 'Off' };
+export { notificationLabels };
 
 export function notificationOptions(settings: NotificationControl) {
-  const mode: NotificationMode = !settings.enabled ? 'off' : settings.previews ? 'preview' : 'generic';
+  const mode = notificationMode(settings);
   const unavailable = settings.issue === 'node' || settings.issue === 'build';
-  const options: NotificationMode[] = unavailable ? ['off'] : settings.supported
-    ? ['preview', 'generic', 'off'] : ['generic', 'off'];
+  const options = notificationChoices(settings, unavailable);
   const note = settings.issue === 'node' ? 'Notifications are unavailable on this node.'
     : settings.issue === 'build' ? 'Notifications are unavailable in this build.'
     : settings.issue === 'repair' ? 'Couldn’t reconnect notifications. We’ll retry when you return to the app.'
     : settings.issue === 'blocked' ? 'Allow Pepper in System Settings → Notifications.'
     : !settings.supported ? 'Message previews are currently unavailable.'
-    : 'Previews can show the sender and message on your lock screen.';
-  return { mode, options, note };
+    : undefined;
+  return { mode, options, note, unavailable };
 }

@@ -1,18 +1,15 @@
 import { ActionSheetIOS, Platform } from 'react-native';
-import type { NotificationControl, NotificationMode } from './model';
+import type { NotificationControl } from './model';
 import { showAlert } from './showAlert';
+import { notificationChoices, notificationLabels, notificationMode } from './settingsDetails';
 
-export const notificationLabels = { preview: 'Previews', generic: 'No previews', off: 'Off' };
-
-export function notificationMode(control?: NotificationControl): NotificationMode {
-  return !control?.enabled ? 'off' : control.previews ? 'preview' : 'generic';
-}
+export { notificationLabels, notificationMode };
 
 // Opening the picker never registers a device or grants preview access.
 export function chooseNotifications(control: NotificationControl, unavailable = false, notice?: string) {
   if (control.busy) return;
   const mode = notificationMode(control);
-  const choices: NotificationMode[] = unavailable ? ['off'] : control.supported ? ['preview', 'generic', 'off'] : ['generic', 'off'];
+  const choices = notificationChoices(control, unavailable);
   const title = 'Notifications';
   const privacy = choices.includes('preview')
     ? 'Previews can show the sender and message on your lock screen.' : undefined;

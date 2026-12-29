@@ -1,4 +1,4 @@
-import { mediaQualityDetail, mediaQualityLabel, normalizeMediaQuality, type MediaQuality } from './mediaQuality';
+import { mediaQualityLabel, normalizeMediaQuality, type MediaQuality } from './mediaQuality';
 import type { ChatsProps } from './model';
 
 export function mediaQualitySettings(chat: ChatsProps) {
@@ -7,8 +7,7 @@ export function mediaQualitySettings(chat: ChatsProps) {
   const photo = normalizeMediaQuality(chat.photoQuality);
   const video = normalizeMediaQuality(chat.videoQuality);
   function group(kind: 'photo' | 'video', title: string, value: MediaQuality, change: (quality: MediaQuality) => void) {
-    const detail = mediaQualityDetail(kind, value) + (kind === 'photo' ? ' on the long edge' : '');
-    return { kind, title, value, detail, change };
+    return { kind, title, value, change };
   }
   return {
     summary: mediaQualityLabel(photo === video ? photo : 'mixed'),
