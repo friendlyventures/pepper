@@ -39,7 +39,7 @@ export async function temporaryVideo(
     }
     const file = await handle.getFile();
     if (!valid(file.size)) throw new Error('Incomplete video.');
-    return { file, release };
+    return { file, handle, release };
   } catch (error) {
     await release();
     throw error;

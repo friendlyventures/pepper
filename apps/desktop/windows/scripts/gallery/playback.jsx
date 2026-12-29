@@ -3,7 +3,8 @@ import '../../src/chat.css';
 import { createRoot } from 'react-dom/client';
 import { ChatContext } from '../../../../mobile/chatContext';
 import { GifPosterContext, GifPosters } from '../../src/gifPosters';
-import { Gallery } from '../../src/chatPhotos';
+import { bindVideoReplay, evictVideo } from '../../../../mobile/videoReplay';
+import { BubblePhoto, Gallery } from '../../src/chatPhotos';
 import red from './red.mp4';
 import blue from './blue.mp4';
 
@@ -53,8 +54,9 @@ function open(owner) {
       await sink.write(offset, size - offset >= chunk ? zeros : new Uint8Array(size - offset).toBase64());
     }
   }
+  const load = bindVideoReplay(loadVideo, message => String(owner).repeat(63) + message.id.toLowerCase());
   // Preserve the Gallery instance across an account change, even with identical message keys.
-  root.render(<ChatContext.Provider value={{ account: { id: String(owner) }, loadVideo, connection: 'demo' }}>
+  root.render(<ChatContext.Provider value={{ account: { id: String(owner) }, loadVideo: load, connection: 'demo' }}>
     <GifPosterContext.Provider value={{ messages: new GifPosters(), previews: new GifPosters() }}>
       <Gallery items={items} start={{ message: items[0] }} dismiss={() => root.render(null)}/>
     </GifPosterContext.Provider>
@@ -186,6 +188,31 @@ window.steps = {
     check(!priorities.size && !image(0), 'Kept gallery state after revocation');
     return { fetched };
   },
+  async poster(local = false) {
+    const previews = [];
+    const loadVideo = bindVideoReplay(async () => {
+      reads.push('unexpected');
+      throw Error('Unexpected full read');
+    }, () => (local ? '2' : '1').repeat(63) + 'a');
+    root.render(<ChatContext.Provider value={{ account: { id: local ? '2' : '1' }, connection: 'demo',
+      loadVideo,
+      loadVideoPreview: async item => {
+        previews.push(item.id);
+        return 'data:video/mp4;base64,' + red;
+      } }}>
+      <GifPosterContext.Provider value={{ messages: new GifPosters(), previews: new GifPosters() }}>
+        <BubblePhoto message={items[0]} open={() => {}}/>
+      </GifPosterContext.Provider>
+    </ChatContext.Provider>);
+    const image = () => document.querySelector('.chat-video-download img');
+    await until(() => image()?.naturalWidth, 'No real thumbnail before first play');
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.drawImage(image(), 0, 0);
+    const [r, , b] = canvas.getImageData(32, 32, 1, 1).data;
+    check(!reads.length && (local ? b - r > 140 && !previews.length : r - b > 140 && previews.join() === 'A'),
+      'Wrong preview or unexpected transfer');
+    return { previews };
+  },
   async first() {
     check(document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'), 'H.264 unavailable');
     open(1);
@@ -214,6 +241,32 @@ window.steps = {
     await until(() => video()?.readyState >= 2, 'Missing second account video');
     await finishLate();
     check(reads.join() === '1A,1B,1C,1C,2A' && live.size === 1, 'Stale account data');
+    return play();
+  },
+  async reopen() {
+    const count = reads.length;
+    await move('Escape');
+    await until(() => !document.querySelector('dialog'), 'Failed to leave chat');
+    open(2);
+    await until(() => video()?.readyState >= 2, 'No replay on return');
+    check(reads.length === count, 'Downloaded the same video again after returning to the chat');
+    return play();
+  },
+  async reload() {
+    await window.steps.poster(true);
+    open(2);
+    await until(() => video()?.readyState >= 2, 'No replay after reload');
+    check(!reads.length, 'Transferred a completed clip again after renderer restart');
+    return play();
+  },
+  async evict() {
+    const count = reads.length;
+    await move('Escape');
+    await until(() => !document.querySelector('dialog'), 'Failed to leave chat');
+    evictVideo('2'.repeat(63) + 'a');
+    open(2);
+    await until(() => video()?.readyState >= 2, 'No second download after removal');
+    check(reads.length === count + 1, 'Reused video after deletion');
     return play();
   },
   async close() {
