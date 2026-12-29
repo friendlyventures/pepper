@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { MediaOverlay } from './MediaOverlay';
 import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarget, type PhotoRequest, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
 import { lightboxPose } from '../lightboxPose';
 import { useChat } from '../chatContext';
@@ -127,10 +128,12 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
           importantForAccessibility={photo ? 'no-hide-descendants' : 'auto'} pointerEvents={photo ? 'none' : 'auto'}>
           {children(!!photo, !!open && !open.controls)}
         </View>
-        {open && <PhotoLightbox destination={destination} ready={open.ready} revealMedia={reveal} photo={open.photo} page={open.page} select={select} finish={finish}
-          controls={open.controls} show={show} returning={open.returning} reactionsFor={reactionsFor}
-          onReply={!open.photo.anchors && composer?.peer === peerId(open.photo.message, account) &&
-            composer.quotedKey !== open.page.key ? reply : undefined} />}
+        {open && <MediaOverlay>
+          <PhotoLightbox destination={destination} ready={open.ready} revealMedia={reveal} photo={open.photo} page={open.page} select={select} finish={finish}
+            controls={open.controls} show={show} returning={open.returning} reactionsFor={reactionsFor}
+            onReply={!open.photo.anchors && composer?.peer === peerId(open.photo.message, account) &&
+              composer.quotedKey !== open.page.key ? reply : undefined} />
+        </MediaOverlay>}
       </PhotoPresentation.Provider>
     </ClipPosters.Provider>
   );
