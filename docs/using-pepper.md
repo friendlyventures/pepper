@@ -18,7 +18,7 @@ Keep access to both the node and your passkey. A passkey alone can’t restore a
 
 Contact links work once within 24 hours. In **Settings → Invitations**, revoke an unused link or choose **Share with a code** and give the person the six-digit code separately.
 
-**If someone needs an account on your node**, the owner can choose **Settings → Account & node → Invite to my node**. The private invitation works once for up to 24 hours. After installing Pepper, the recipient reopens the invitation and registers. They and the owner become contacts automatically.
+**If someone needs an account on your node**, the owner can choose **Settings → Pepper Node → Invite to my node**. The private invitation works once for up to 24 hours. After installing Pepper, the recipient reopens the invitation and registers. They and the owner become contacts automatically.
 
 Send private links intact to the intended person. Share the public download page freely. Keep the node’s reusable registration QR code private.
 
@@ -42,7 +42,7 @@ Press and hold a message or right-click it on desktop to open its menu.
 
 - **Reply or react.** Choose the same emoji again to remove your reaction or another to replace it. [Reaction alerts](../PUSH.md#reaction-notifications) leave unread counts unchanged.
 - **Edit.** Change your text or photo caption. Editing clears the link preview and sends no new alert. Both nodes retain the original, and earlier notifications may still show it.
-- **Forward.** Choose one or more chats and review the copy. **Hide Sender** removes the original name. **Hide Caption** also hides the name. Check the content and filenames for identifying details. Set the default in **Settings → Chats → Hide sender when forwarding**. Forwarded copies survive edits and deletions.
+- **Forward.** Choose one or more chats and review the copy. **Hide Sender** removes the original name. **Hide Caption** also hides the name. Check the content and filenames for identifying details. Set the default in **Settings → Account and privacy → Hide sender when forwarding**. Forwarded copies survive edits and deletions.
 - **Delete.** In a direct chat, either person can delete a message for both. In groups, the author and group owner can delete for everyone. Check [who the deletion affects](../apps/node/README.md#delete-a-message) before confirming.
 
 ### Saved Messages
@@ -61,7 +61,9 @@ If Pepper was closed when you shared, open it to sync.
 
 Choose **+**, paste media or drag it into a desktop chat. Review the thumbnails, add a caption and press **Send**. On your phone, **+ → Camera** records clips up to 15 seconds. Allow microphone access for sound.
 
-**Quality.** In **Settings → Chats → Media quality**, choose **Data saver**, **Standard** or **High** separately for photos and video. Defaults sync across devices and apply to new selections. Open a draft item to change its quality or apply the choice to the set. Inline photos use JPEG or transparent PNG and strip camera and location metadata.
+On iPhone and Android, turn on **Settings → Data and media → Conserve mobile data** to skip loading nearby photos and videos on cellular and metered connections. This choice applies to this device. You can still open any item.
+
+**Quality.** In **Settings → Data and media**, choose **Data saver**, **Standard** or **High** separately for photos and video. Defaults sync across devices and apply to new selections. Open a draft item to change its quality or apply the choice to the set. Inline photos use JPEG or transparent PNG and strip camera and location metadata.
 
 **Longer videos.** To send or play a video over 64 MiB, use Pepper 1.1.1 or later. When you send it, everyone’s node needs to be online and running Pepper Node 1.1.1 or later. If someone can’t update yet, try **Data saver** or send the original as a file.
 
@@ -121,4 +123,4 @@ Set notifications on each device. **No previews** hides the sender and message. 
 - **Mac.** On macOS 14 or later, unzip the download and drag Pepper into Applications. Use **Update** in the title bar or **Pepper → Check for Updates…**. Pepper supports Apple silicon and Intel.
 - **Windows.** The x64 installer lacks a publisher signature, so Windows may show an unknown publisher warning. The app checks a signed checksum before installing updates. Close the window to keep Pepper running in the tray or choose **Quit** to stop notifications.
 
-Owners and [admins](../apps/node/ADMIN.md) can check for and install [node updates](../apps/node/README.md#node-updates) in **Settings → Account & node**. Automatic installation is off by default. Only the owner can turn it on or change the schedule. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.
+Owners and [admins](../apps/node/ADMIN.md) can check for and install [node updates](../apps/node/README.md#node-updates) in **Settings → Pepper Node**. Automatic installation is off by default. Only the owner can turn it on or change the schedule. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.

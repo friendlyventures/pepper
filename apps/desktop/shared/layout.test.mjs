@@ -172,3 +172,14 @@ test('hiding the sidebar cannot strand someone without a chat list or search', (
     assert.equal(inboxLayout(mode, true, true, false), 'detail');
   }
 });
+
+test('settings pages return to the index without losing the chat behind it', async () => {
+  const { settingsTitles, isSettingsSection } = await import('../../mobile/settingsSections.ts');
+  for (const section of Object.keys(settingsTitles)) {
+    assert.deepEqual(accountNavigation(section), { parent: 'settings', retainChat: true });
+  }
+  assert.equal(accountNavigation('settings').parent, null);
+  assert.equal(accountNavigation('profile').parent, null);
+  assert.equal(isSettingsSection('constructor'), false);
+  assert.equal(isSettingsSection(['account']), false);
+});

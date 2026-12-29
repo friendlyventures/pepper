@@ -1,6 +1,6 @@
 # Appearance
 
-Open **Settings → Chats → Themes** to choose System, Light or Dark. System remembers a separate light and dark theme and starts with Cayenne and Ember. Choosing a theme saves it and previews it immediately. Closing the picker resumes the device’s current appearance. In Light or Dark mode, choosing a theme pins its appearance. Switching modes keeps both choices.
+Open **Settings → Appearance → Themes** to choose System, Light or Dark. System remembers a separate light and dark theme and starts with Cayenne and Ember. Choosing a theme saves it and previews it immediately. Closing the picker resumes the device’s current appearance. In Light or Dark mode, choosing a theme pins its appearance. Switching modes keeps both choices.
 
 Appearance belongs to the installation because display conditions, brightness and system schedules vary between devices. Choices survive sign-out and restart. iOS, Android, macOS and Electron use the SQLite store in `apps/mobile/appearance.ts`. Older builds read the original mode and supported dark choice from `appearance`, falling back to Mocha for new dark themes. The companion `appearance_palette` row holds the light theme and any newer dark choice. Both rows update atomically. An unknown or mismatched ID falls back to Cayenne or Ember for that side only.
 
