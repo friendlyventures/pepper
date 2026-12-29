@@ -421,6 +421,7 @@ impl Hub {
             answered: None,
             signals: [None, None],
             observations: Default::default(),
+            routes: Default::default(),
             remote: Some(Session::new(home, peer, id, started, 1)),
         });
         member.wake();

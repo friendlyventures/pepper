@@ -3,7 +3,7 @@ use crate::{
     contact, device,
     device::updates::MediaWrites,
     protocol::PEER_NAMESPACE_V1,
-    store::{MAX_HEADER, Shared, digest, images, repair, split_event},
+    store::{MAX_HEADER, Shared, calls::home as call_home, digest, images, repair, split_event},
     store::{group_activity, groups, repair::files::Transfer},
 };
 use anyhow::{Context, Result, ensure};
@@ -277,7 +277,15 @@ async fn bind_endpoint(
 ) -> Result<Endpoint> {
     let mut media = MediaWrites::subscribe();
     let initial = *media.borrow_and_update();
-    let alpns = inbound_alpns(initial, iroh_devices, primary);
+    let enabled = iroh_devices && call_home::configured_for(key.public())?;
+    let protocols = move |writes| {
+        let mut names = inbound_alpns(writes, iroh_devices, primary);
+        if enabled {
+            names.push(call_home::PROTOCOL.to_vec());
+        }
+        names
+    };
+    let alpns = protocols(initial);
     // Docker owns the host address. Bind only the matching port inside the container.
     let builder = match external {
         None => endpoint_builder(),
@@ -320,7 +328,7 @@ async fn bind_endpoint(
                     _ = endpoint.closed() => break,
                     Ok(()) = media.changed() => {
                         let writes = *media.borrow_and_update();
-                        endpoint.set_alpns(inbound_alpns(writes, iroh_devices, primary));
+                        endpoint.set_alpns(protocols(writes));
                         if writes == MediaWrites::LargeVideo { break; }
                     }
                 }
@@ -565,6 +573,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
     let watchers = Arc::new(Semaphore::new(16));
     let calls = Arc::new(Semaphore::new(6));
     let observers = Arc::new(Semaphore::new(4));
+    let routes = Arc::new(Semaphore::new(4));
     let contacts = Arc::new(Semaphore::new(8));
     let repairs = Arc::new(Semaphore::new(4));
     let group_slots = Arc::new(Semaphore::new(10));
@@ -580,6 +589,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
         let watchers = watchers.clone();
         let calls = calls.clone();
         let observers = observers.clone();
+        let routes = routes.clone();
         let owner = endpoint.clone();
         let received = Instant::now();
         let contacts = contacts.clone();
@@ -590,6 +600,20 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                 return;
             };
             match peer_protocol(connection.alpn()) {
+                call_home::PROTOCOL => {
+                    drop(slot);
+                    let Ok(_slot) = routes.try_acquire_owned() else {
+                        return;
+                    };
+                    let Ok(_inflight) = crate::runtime::admit() else {
+                        return;
+                    };
+                    let _ = timeout(
+                        Duration::from_secs(4),
+                        call_home::accept(db, local, connection),
+                    )
+                    .await;
+                }
                 observation::PROTOCOL => {
                     drop(slot);
                     let Ok(_slot) = observers.try_acquire_owned() else {

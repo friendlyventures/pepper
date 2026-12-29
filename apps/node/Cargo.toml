@@ -6,7 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-pepper-relays = { path = "../../packages/relay-routing" }
+pepper-relays = { path = "../../packages/relay-routing", features = ["approved-home"] }
 anyhow = "1"
 argon2 = "0.5"
 axum = "0.8"
@@ -43,6 +43,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 mp4io = "0.1.2"
 
 [dev-dependencies]
+pepper-relays = { path = "../../packages/relay-routing", features = ["approved-home-loopback"] }
 ciborium = "0.2"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

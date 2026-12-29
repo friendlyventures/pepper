@@ -3065,6 +3065,9 @@ name = "pepper-relays"
 version = "0.1.0"
 dependencies = [
  "iroh",
+ "iroh-base",
+ "n0-watcher",
+ "noq-udp",
  "serde_json",
  "tokio",
 ]

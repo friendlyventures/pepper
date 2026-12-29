@@ -316,6 +316,18 @@ impl Node {
             ensure!(node.claimed, "unclaimed node with members");
             node.start(id).await?;
         }
+        if let Some((id, addresses)) = crate::store::calls::home::configuration()? {
+            let selected = if id == node.owner.id {
+                Some(&node.owner_db)
+            } else {
+                node.accounts.get(&id)
+            };
+            if let Some(account) = selected
+                && !account.with_store(|s| s.is_deleted()).await?
+            {
+                crate::store::calls::home::enable(account, addresses).await?;
+            }
+        }
         Ok((node, People(tx)))
     }
 
@@ -482,6 +494,7 @@ impl Node {
             self.accounts.get(&id).ok_or(Denied::Auth)?
         };
         db.run(move |s| s.delete(&token, proof)).await?;
+        crate::store::calls::home::retire(db, id).await?;
         self.bots.retire(id)?;
         if owner {
             self.owner_deleted = true;

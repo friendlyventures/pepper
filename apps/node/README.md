@@ -411,6 +411,19 @@ Only an authenticated Iroh device session gets `callsObservation: 1` in call sta
 
 Each participant has one slot, with at most 64 outstanding permits across the process. Expiration, ending the call, losing authorization or publishing that generation invalidates an outstanding permit. A stale request returns 409 and capacity limits return 429. These two requests never return history or advance call revisions. Keep addresses and proofs transient.
 
+#### Optional participant home forwarding
+
+By default no forwarding listener starts. To let **one participating account** on this node host private voice calls, run the node with Iroh devices and set `PEPPER_CALL_HOME` to that account’s endpoint ID, an `@`, then one to four comma-separated IPv4 or bracketed IPv6 socket addresses of the same family. Only use addresses that lead directly to the dedicated UDP listener. For example, a deployment with a LAN address and a separate external mapping could use `<participant-id>@192.168.1.12:9081,198.51.100.12:49081`, replacing the examples with its own reachable addresses. Private and unique-local IPv6 addresses work between participants that can reach them.
+
+The listener binds the first port on all interfaces of that IP family. Set `PEPPER_CALL_HOME_PORT` to override the local port when it differs from the advertised mapping. Use a dedicated, available, nonzero UDP port. The node does not create this mapping or open the firewall. Routing is unavailable if either device cannot reach the listener directly or the path cannot carry 1200-byte datagrams. Unset the option and restart to disable hosting. The account archive stores a distinct listener key on first opt-in and erases it on retirement. Retired and missing accounts cannot host.
+
+Only the two devices participating in an accepted call may use the following actions through the authenticated Iroh device channel at `POST /v1/calls`. Check for `callsHome: 1` first. The flag describes control support. A call can have no available hosts.
+
+1. Send `{"action":"homes","id":"<call UUID>"}`. Each available entry in `homes` lists a participating account `host` and its pinned `listener` ID. No addresses are returned yet. For transient failures, explicit discovery may retry after 5 seconds and then after 15 seconds, up to three attempts per call. Never substitute a key or address from a chat message.
+2. For each selected host send `offerHome` with `id`, `host`, a positive increasing `generation` and `device: {leg, media}`. Generate fresh outer and inner endpoint IDs for each trial. Repeat the same offer until `peer` contains the other device’s pair. Discard the trial if the listener changes. Both homes can be tried independently.
+3. Both devices explicitly send `home` with `id`, `host`, `generation`, `listener`, `caller: {leg, media}` and `callee: {leg, media}` in the original call order. The host requires identical approvals. Only `ready: true` returns `addresses` and `ttlMs`. Connect directly to the pinned listener, then authenticate the other media endpoint end to end. Control may use regular signaling relays. The dedicated listener never uses them, dials other homes, or decodes media.
+4. Renew both approvals every five seconds. The earlier consent expires after at most 15 seconds. Each slot has a four-hour ceiling, a ten-second setup limit and a 64 KiB/s traffic budget per direction including overhead. Send `releaseHome` with the same fields to withdraw consent. Stop on expiry, authorization loss or call end. During partition, remote revocation can take until the outstanding lease expires. Use new IDs and a higher generation for another trial.
+
 ### Media quality
 
 Authenticated sync includes `mediaQuality` with `photoQuality`, `videoQuality`, `photoQualityAck` and `videoQualityAck`. Both defaults start at `standard`. Other choices are `dataSaver` and `high`. Changes apply to new picks. A draft retains its own choices, and retries reuse the prepared media.

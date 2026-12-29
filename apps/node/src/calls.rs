@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use uuid::Uuid;
 
+#[path = "call_home.rs"]
+pub(crate) mod home;
 #[path = "call_observer.rs"]
 pub(crate) mod observer;
 #[path = "call_peer.rs"]
@@ -27,6 +29,12 @@ pub(crate) enum Request {
         after: Option<i64>,
         probe: Option<EndpointId>,
     },
+    Homes {
+        id: Uuid,
+    },
+    OfferHome(home::Offer),
+    Home(home::Agreement),
+    ReleaseHome(home::Agreement),
     Observe {
         id: Uuid,
         generation: i64,
@@ -115,6 +123,7 @@ impl Member {
 pub(super) struct Hub {
     members: HashMap<EndpointId, Member>,
     live: Vec<Call>,
+    operator: Option<home::Operator>,
     ticking: bool,
 }
 
@@ -126,6 +135,7 @@ struct Call {
     answered: Option<i64>,
     signals: [Option<(i64, String)>; 2],
     observations: [observer::Slot; 2],
+    routes: home::Routes,
     remote: Option<peer::Session>,
 }
 
@@ -387,6 +397,7 @@ impl Hub {
             answered: None,
             signals: [None, None],
             observations: Default::default(),
+            routes: Default::default(),
             remote: (!local).then(|| peer::Session::new(home, peer, id, time, 0)),
         });
         self.members[&me].wake();
@@ -407,7 +418,12 @@ impl Hub {
         use Request::*;
         let id = match request {
             Sync { after, .. } => return Ok(after),
-            Observe { .. } | Observation { .. } => unreachable!(),
+            Homes { .. }
+            | OfferHome(_)
+            | Home(_)
+            | ReleaseHome(_)
+            | Observe { .. }
+            | Observation { .. } => unreachable!(),
             Seen { through } => {
                 self.members[&me].with(|s| {
                     let latest: i64 = s.db.query_row(
@@ -600,6 +616,9 @@ impl Hub {
             .is_some_and(|owner| owner.id() == me && !owner.is_closed())
         {
             response["callsObservation"] = json!(1);
+            if response["active"]["state"] == "connected" {
+                response["callsHome"] = json!(1);
+            }
         }
         Ok(response)
     }
@@ -607,6 +626,21 @@ impl Hub {
 
 impl Shared {
     pub(crate) async fn calls(&self, token: String, request: Request) -> Result<Value> {
+        let request = match request {
+            Request::Homes { id } => {
+                return home::dispatch(self, token, home::Op::Homes { id }).await;
+            }
+            Request::OfferHome(offer) => {
+                return home::dispatch(self, token, home::Op::OfferHome(offer)).await;
+            }
+            Request::Home(approval) => {
+                return home::dispatch(self, token, home::Op::Home(approval)).await;
+            }
+            Request::ReleaseHome(approval) => {
+                return home::dispatch(self, token, home::Op::ReleaseHome(approval)).await;
+            }
+            other => other,
+        };
         if let Request::Sync {
             after: Some(seq), ..
         } = &request
