@@ -644,6 +644,16 @@ export function Inbox({ focused, invitation, dismiss }: {
     else open('contacts');
   }
 
+  // Opening media beside global search selects the current chat just
+  // like choosing a result. Keep the query for Back when the window shrinks.
+  useLayoutEffect(() => {
+    if (!searching || scope || layout !== 'split') return;
+    const media = DeviceEventEmitter.addListener('PepperPhotoGallery', event => {
+      if (event.open) setSearching(false);
+    });
+    return () => media.remove();
+  }, [searching, scope, layout]);
+
   // Search can mount in place of a rail or an entire single-pane conversation.
   useEffect(() => {
     if (searching && !invitation) search.current?.focus();
