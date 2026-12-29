@@ -115,7 +115,42 @@ struct ClipPlaybackTest {
         for _ in 0..<200 where clip.galleryPoster == nil { try await Task.sleep(for: .milliseconds(10)) }
         precondition(clip.galleryPoster != nil)
         precondition(player.layer?.sublayers?.contains { $0.contents != nil } == true)
+        // The old timeline occupied the same rectangle as More and Close.
+        // Check actual hit areas in both portrait and wide desktop layouts.
+        let canvas = movie.contentView!
+        let chrome = canvas.subviews.flatMap { $0.subviews }
+        let slider = chrome.compactMap { $0 as? NSSlider }.first!
+        let volume = chrome.compactMap { $0 as? NSSlider }.last!
+        for width in [320, 375, 1850] {
+            movie.setContentSize(NSSize(width: width, height: 640))
+            canvas.layoutSubtreeIfNeeded()
+            let track = slider.convert(slider.bounds, to: canvas)
+            precondition(volume.isHidden == (width < 520))
+            precondition(!slider.isHiddenOrHasHiddenAncestor && track.width >= 72 && track.midY < canvas.bounds.midY)
+            for label in ["Pause", "Mute", "More actions", "Close viewer"] {
+                let button = chrome.first { $0.accessibilityLabel() == label && !$0.isHiddenOrHasHiddenAncestor }!
+                let rect = button.convert(button.bounds, to: canvas)
+                precondition(canvas.bounds.contains(rect) && !rect.intersects(track))
+                precondition(canvas.hitTest(NSPoint(x: rect.midX, y: rect.midY)) === button)
+            }
+        }
+        func key(_ code: UInt16, _ text: String) {
+            movie.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: movie.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code)!)
+        }
+        for level in [0.32, 0] {
+            volume.doubleValue = level
+            volume.sendAction(volume.action, to: volume.target)
+        }
+        precondition(player.muted)
+        key(46, "m")
+        precondition(!player.muted && abs(volume.doubleValue - 0.32) < 0.001)
+        key(46, "m")
+        key(49, " ")
+        precondition(player.muted && !player.playing)
         movie.select(["other", "movie"], canReply: false, canShow: true)
+        precondition(slider.isHiddenOrHasHiddenAncestor)
         precondition(photoView.image != nil)
         movie.select(["movie", "other"], canReply: false, canShow: true)
         precondition(photoView.subviews.contains { $0 is ClipSurface })

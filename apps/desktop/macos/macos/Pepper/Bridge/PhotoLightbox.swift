@@ -954,6 +954,9 @@ final class PhotoLightbox: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+            canvas?.showControls() // Tab must have visible destinations even after idle.
+        }
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             switch event.charactersIgnoringModifiers {
             case "w": close(); return true
@@ -993,6 +996,151 @@ final class PhotoLightbox: NSPanel {
     }
 }
 
+// Native sliders dim the played portion to gray in an inactive panel.
+private final class MovieSliderCell: NSSliderCell {
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        var track = NSRect(x: rect.minX, y: rect.midY - 2, width: rect.width, height: 4)
+        NSColor(white: 1, alpha: 0.32).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        guard isEnabled else { return }
+        track.size.width = max(0, knobRect(flipped: flipped).midX - track.minX)
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+    }
+}
+
+// Keep native tracking and accessibility. The player must not race the thumb
+// while dragging, and releasing a paused movie must not start it.
+private final class MovieSlider: NSSlider {
+    weak var clip: ClipSurface?
+    private(set) var scrubbing = false
+
+    // Match the other viewers' 5-second steps only when the scrubber has focus.
+    override func keyDown(with event: NSEvent) {
+        guard isEnabled, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              event.keyCode == 123 || event.keyCode == 124 else { return super.keyDown(with: event) }
+        doubleValue = min(maxValue, max(0, doubleValue + (event.keyCode == 124 ? 5 : -5)))
+        sendAction(action, to: target)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let clip, isEnabled else { return }
+        let resume = clip.playing
+        scrubbing = true
+        clip.playing = false
+        super.mouseDown(with: event)
+        scrubbing = false
+        if self.clip === clip { clip.playing = resume }
+    }
+}
+
+// Navigation stays at the top. Only ordinary movies get a transport bar;
+// looping GIFs and the short motion paired with a Live Photo have no timeline.
+private final class MovieBar: NSView {
+    let playback = NSButton()
+    let sound = NSButton()
+    let timeline = MovieSlider()
+    let volume = NSSlider()
+    private let elapsed = NSTextField(labelWithString: "")
+    private let duration = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 52))
+        appearance = NSAppearance(named: .darkAqua)
+        wantsLayer = true
+        layer?.cornerRadius = 26
+        layer?.backgroundColor = NSColor(white: 0.11, alpha: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.90).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        for button in [playback, sound] {
+            button.title = ""
+            button.isBordered = false
+            button.contentTintColor = .white
+            button.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
+        }
+        for slider in [timeline, volume] {
+            slider.cell = MovieSliderCell()
+            slider.isContinuous = true
+        }
+        volume.maxValue = 1
+        volume.setAccessibilityLabel("Video volume")
+        timeline.setAccessibilityLabel("Video position")
+        for label in [elapsed, duration] {
+            label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            label.alignment = .center
+            label.textColor = .white
+            label.setAccessibilityElement(false)
+        }
+        for view in [playback, elapsed, timeline, duration, sound, volume] { addSubview(view) }
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // Don't pass clicks in the bar's padding through to the backdrop.
+    override func mouseDown(with event: NSEvent) {}
+
+    private func clock(_ time: Double) -> String {
+        guard let seconds = Int(exactly: time.rounded(.down)), seconds >= 0 else { return "–:––" }
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    func updateVolume(_ value: Float) {
+        if volume.floatValue != value { volume.floatValue = value }
+        volume.setAccessibilityValueDescription("\(Int((value * 100).rounded()))%")
+    }
+
+    func updateTime() {
+        guard let time = timeline.clip?.playbackTime else {
+            timeline.isEnabled = false
+            timeline.doubleValue = 0
+            elapsed.stringValue = "0:00"
+            duration.stringValue = "–:––"
+            timeline.setAccessibilityValueDescription(nil)
+            return
+        }
+        timeline.isEnabled = true
+        timeline.maxValue = time.duration
+        if !timeline.scrubbing { timeline.doubleValue = time.position }
+        let total = clock(time.duration)
+        let changed = duration.stringValue != total
+        if changed {
+            duration.stringValue = total
+            needsLayout = true
+        }
+        let current = clock(timeline.doubleValue)
+        if changed || elapsed.stringValue != current {
+            elapsed.stringValue = current
+            timeline.setAccessibilityValueDescription("\(current) of \(total)")
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        playback.frame = NSRect(x: 6, y: 4, width: 44, height: 44)
+        volume.isHidden = (superview?.bounds.width ?? width) < 520
+        if volume.isHidden && window?.firstResponder === volume { window?.makeFirstResponder(sound) }
+        volume.frame = NSRect(x: width - 90, y: 12, width: 72, height: 28)
+        let trailing = volume.isHidden ? width - 6 : volume.frame.minX
+        sound.frame = NSRect(x: trailing - 44, y: 4, width: 44, height: 44)
+        // Reserve both clocks for the widest time, so crossing the hour
+        // boundary never shortens the track under the pointer.
+        let clockWidth = max(38, ceil(duration.intrinsicContentSize.width) + 4)
+        let compact = width - 2 * (clockWidth + 56) < 72
+        duration.isHidden = compact
+        elapsed.isHidden = width - clockWidth - 106 < 48
+        elapsed.frame = NSRect(x: playback.frame.maxX, y: 17, width: clockWidth, height: 18)
+        duration.frame = NSRect(x: sound.frame.minX - clockWidth, y: 17, width: clockWidth, height: 18)
+        let start = elapsed.isHidden ? playback.frame.maxX : elapsed.frame.maxX + 6
+        let end = compact ? sound.frame.minX : duration.frame.minX - 6
+        timeline.frame = NSRect(x: start, y: 12, width: max(0, end - start), height: 28)
+    }
+}
+
 private final class PhotoCanvas: NSView, NSMenuDelegate {
     override var acceptsFirstResponder: Bool { true }
     private let nodeRoute = MacWindow.makeViewerRoute()
@@ -1002,7 +1150,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private var motion: PhotoMotion?
     private var muted = true
     private let sound = NSButton()
-    private let timeline = NSSlider()
+    private let movie = MovieBar()
     private var progressTimer: Timer?
     private let playback = NSButton()
     private let replyButton = NSButton()
@@ -1044,7 +1192,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         super.init(frame: frame)
         photo.imageScaling = .scaleProportionallyUpOrDown
         if #available(macOS 14, *) { photo.preferredImageDynamicRange = .constrainedHigh }
-        photo.setAccessibilityHelp("Use the left and right arrows to browse media. Press Space to play or stop a Live Photo or pause a video. Press M to toggle Live Photo sound. Click to toggle controls. Double-click or pinch to zoom. Drag or scroll to pan. Press Command-S to save.")
+        photo.setAccessibilityHelp("Use the left and right arrows to browse media. Press Space to play or stop a Live Photo or pause a video. Press M to toggle sound. Click to toggle controls. Double-click or pinch to zoom. Drag or scroll to pan. Press Command-S to save.")
         addSubview(photo)
 
         status.textColor = .white
@@ -1064,6 +1212,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             let glass = NSGlassEffectView(frame: controls.bounds)
             glass.cornerRadius = 22
+            controls.layer?.cornerRadius = 22
+            controls.layer?.backgroundColor = NSColor(white: 0, alpha: 0.56).cgColor
             glass.autoresizingMask = [.width, .height]
             controls.addSubview(glass)
         } else {
@@ -1076,12 +1226,15 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         playback.isHidden = true
         addControl(sound, x: 45, symbol: "speaker.slash.fill", label: "Unmute", shortcut: "M", action: #selector(toggleSound))
         sound.isHidden = true
-        timeline.isHidden = true
-        timeline.isContinuous = false
-        timeline.target = self
-        timeline.action = #selector(seek)
-        timeline.setAccessibilityLabel("Video position in seconds")
-        controls.addSubview(timeline)
+        movie.timeline.target = self
+        movie.timeline.action = #selector(seek)
+        movie.playback.target = self
+        movie.playback.action = #selector(togglePlayback)
+        movie.volume.target = self
+        movie.volume.action = #selector(changeVolume)
+        movie.sound.target = self
+        movie.sound.action = #selector(toggleSound)
+        addSubview(movie)
         addControl(more, x: 3, symbol: "ellipsis", label: "More actions", action: #selector(showMenu))
         addControl(dismiss, x: 45, symbol: "xmark", label: "Close viewer", shortcut: "Esc", action: #selector(closePhoto))
         addSubview(controls)
@@ -1152,84 +1305,120 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     @objc func toggleSound() {
+        if let video = movie.timeline.clip {
+            video.muted.toggle()
+            updatePlayback()
+            return
+        }
         guard motion?.hasAudio == true else { return }
         muted.toggle()
         clip?.muted = muted
         updatePlayback()
     }
 
-    @objc private func seek() {
-        clip?.seek(to: timeline.doubleValue)
-        showControls()
+    @objc private func changeVolume() {
+        guard let video = movie.timeline.clip else { return }
+        // Keep the last audible level so M can recover even from a drag to zero.
+        if movie.volume.floatValue > 0 { video.volume = movie.volume.floatValue }
+        let mute = movie.volume.floatValue == 0
+        if video.muted != mute {
+            video.muted = mute
+            updatePlayback()
+        } else {
+            movie.updateVolume(movie.volume.floatValue)
+            showControls()
+        }
     }
 
-    private func updateTimeline() {
-        guard controlsVisible, timeline.cell?.isHighlighted != true else { return }
-        guard let time = clip?.playbackTime else {
-            timeline.isEnabled = false
-            return
-        }
-        timeline.isEnabled = true
-        timeline.maxValue = time.duration
-        timeline.doubleValue = time.position
+    @objc private func seek() {
+        movie.timeline.clip?.seek(to: movie.timeline.doubleValue)
+        if movie.timeline.scrubbing { movie.updateTime() }
+        showControls()
     }
 
     private func updatePlayback() {
         let action: String
         let symbol: String
+        let playButton: NSButton
+        let muteButton: NSButton
+        let silent: Bool
         if let motion {
             action = clip == nil ? "Play Live Photo" : "Stop Live Photo"
             symbol = clip == nil ? "livephoto" : "stop.fill"
-            let label = muted ? "Unmute" : "Mute"
+            playButton = playback
+            muteButton = sound
+            silent = muted
             sound.isHidden = !motion.hasAudio
-            sound.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", accessibilityDescription: label)
-            sound.setAccessibilityLabel(label)
-            sound.toolTip = "\(label) (M)"
+            playback.isHidden = false
+            resizeControls()
         } else {
-            guard let clip, !clip.loop else { return }
+            guard let clip = movie.timeline.clip else { return }
             action = clip.playing ? "Pause" : "Play"
             symbol = clip.playing ? "pause.fill" : "play.fill"
+            playButton = movie.playback
+            muteButton = movie.sound
+            silent = clip.muted
+            movie.updateVolume(silent ? 0 : clip.volume)
         }
-        playback.isHidden = false
-        resizeControls()
-        playback.image = NSImage(systemSymbolName: symbol, accessibilityDescription: action)
-        playback.setAccessibilityLabel(action)
-        playback.toolTip = "\(action) (Space)"
+        let label = silent ? "Unmute" : "Mute"
+        muteButton.image = NSImage(systemSymbolName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill", accessibilityDescription: label)
+        muteButton.setAccessibilityLabel(label)
+        muteButton.toolTip = "\(label) (M)"
+        playButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: action)
+        playButton.setAccessibilityLabel(action)
+        playButton.toolTip = "\(action) (Space)"
         showControls()
     }
 
     func showControls() {
-        if !controlsVisible { setControlsVisible(true) }
-        let deadline = Date(timeIntervalSinceNow: 2.5)
+        if !controlsVisible {
+            setControlsVisible(true)
+            if movie.timeline.clip != nil { movie.updateTime() }
+        }
+        let delay = movie.timeline.clip == nil ? 2.5 : 3.0
+        let deadline = Date(timeIntervalSinceNow: delay)
         if let idle, idle.isValid {
             idle.fireDate = deadline
         } else {
-            idle = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+            idle = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.fadeIfIdle() }
             }
         }
     }
 
     private func fadeIfIdle() {
-        guard let window, window.attachedSheet == nil,
-              !NSWorkspace.shared.isVoiceOverEnabled,
-              !controls.frame.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
-              window.firstResponder !== more, window.firstResponder !== dismiss, window.firstResponder !== playback,
-              window.firstResponder !== sound, window.firstResponder !== replyButton, window.firstResponder !== timeline else { return }
+        guard let window, window.attachedSheet == nil else { return }
+        let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        for bar in [controls, movie] where !bar.isHidden {
+            if bar.frame.contains(pointer) || (window.firstResponder as? NSView)?.isDescendant(of: bar) == true { return }
+        }
         setControlsVisible(false)
     }
 
     private func setControlsVisible(_ visible: Bool) {
         guard visible != controlsVisible else { return }
+        if !visible {
+            guard !movie.timeline.scrubbing, movie.volume.cell?.isHighlighted != true, movie.timeline.clip?.playing != false,
+                  !NSWorkspace.shared.isVoiceOverEnabled else { return }
+            if let focus = window?.firstResponder as? NSView,
+               focus.isDescendant(of: controls) || focus.isDescendant(of: movie) {
+                window?.makeFirstResponder(self)
+            }
+        }
         controlsVisible = visible
         idle?.invalidate()
-        if visible { controls.isHidden = false }
+        if visible {
+            controls.isHidden = false
+            movie.isHidden = movie.timeline.clip == nil
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (visible ? 0.1 : 0.2)
             controls.animator().alphaValue = visible ? 1 : 0
+            movie.animator().alphaValue = visible ? 1 : 0
         } completionHandler: { [weak self] in
             guard let self, !self.controlsVisible else { return }
             self.controls.isHidden = true
+            self.movie.isHidden = true
         }
     }
 
@@ -1245,8 +1434,11 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         guard clip != nil || motion != nil else { return }
         progressTimer?.invalidate()
         progressTimer = nil
-        timeline.isHidden = true
-        timeline.doubleValue = 0
+        if let focus = window?.firstResponder as? NSView, focus.isDescendant(of: movie) {
+            window?.makeFirstResponder(self)
+        }
+        movie.isHidden = true
+        movie.timeline.clip = nil
         motion = nil
         muted = true
         sound.isHidden = true
@@ -1375,15 +1567,18 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         photo.addSubview(clip)
         clip.showClip(source, loop: loop, hdrSize: hdrSize > 0 && clip.canPlayHDR ? hdrSize : 0)
         if !loop {
+            movie.timeline.clip = clip
+            movie.updateTime()
+            movie.isHidden = false
+            needsLayout = true
             clip.onClipEnd = { [weak self] in self?.updatePlayback() }
             progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
                     guard let self else { timer.invalidate(); return }
-                    self.updateTimeline()
+                    if self.controlsVisible { self.movie.updateTime() }
                 }
             }
             updatePlayback()
-            updateTimeline()
         }
     }
 
@@ -1393,11 +1588,10 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         indicator.frame = indicator.style == .bar
             ? NSRect(x: bounds.midX - 60, y: 16, width: 120, height: 8)
             : NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
-        if let clip, !clip.loop, motion == nil {
-            let width = min(220, bounds.width - 174)
-            timeline.isHidden = width < 60
-            if !timeline.isHidden { timeline.frame = NSRect(x: 48, y: 11, width: width, height: 22) }
-            controls.setFrameSize(CGSize(width: timeline.isHidden ? 130 : 142 + width, height: 44))
+        if movie.timeline.clip != nil {
+            let width = min(640, max(0, bounds.width - 32))
+            movie.frame = NSRect(x: bounds.midX - width / 2, y: 24 + (window?.screen?.safeAreaInsets.bottom ?? 0),
+                                 width: width, height: 52)
         }
         controls.setFrameOrigin(NSPoint(x: bounds.maxX - 16 - controls.frame.width,
                                         y: bounds.maxY - 16 - controls.frame.height - (window?.screen?.safeAreaInsets.top ?? 0)))
@@ -1432,7 +1626,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         // Transparent AppKit controls still intercept clicks during the fade.
-        if !controlsVisible, hit?.isDescendant(of: controls) == true { return self }
+        if !controlsVisible, hit?.isDescendant(of: controls) == true || hit?.isDescendant(of: movie) == true { return self }
         return hit === photo || hit === status || hit === indicator ? self : hit
     }
 

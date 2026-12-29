@@ -584,6 +584,7 @@ final class ClipSurface: NSView, LightboxSurface {
     var onFirstFrame: (() -> Void)?
     @objc var onPlaybackEnd: (([String: Any]) -> Void)?
     @objc var muted = false { didSet { syncPlayback() } }
+    var volume: Float = 1 { didSet { video.player?.volume = volume } }
     @objc var playing = false { didSet { syncPlayback() } }
     @objc var loop = false { didSet { syncPlayback() } }
     @objc var uri: String? {
@@ -829,6 +830,7 @@ final class ClipSurface: NSView, LightboxSurface {
         NotificationCenter.default.addObserver(self, selector: #selector(ended),
             name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
         video.player = AVPlayer(playerItem: item)
+        video.player?.volume = volume
         if time.isNumeric && time > .zero { video.player?.seek(to: time) }
         syncPlayback()
         preparePoster(item)
