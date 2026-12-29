@@ -49,6 +49,7 @@ RCT_EXPORT_VIEW_PROPERTY(loop, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(playing, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(muted, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onPlaybackEnd, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(onReplayDuration, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(onDecodeError, RCTDirectEventBlock)
 - (NSView *)view { return [(id<MacPhotoPicking>)NSApp.delegate makeClipSurface]; }
 @end

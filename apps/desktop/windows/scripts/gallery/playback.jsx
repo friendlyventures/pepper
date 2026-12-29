@@ -5,6 +5,7 @@ import { ChatContext } from '../../../../mobile/chatContext';
 import { GifPosterContext, GifPosters } from '../../src/gifPosters';
 import { bindVideoReplay, evictVideo } from '../../../../mobile/videoReplay';
 import { BubblePhoto, Gallery } from '../../src/chatPhotos';
+import { createVideoDurations } from '../../../../mobile/videoDurations';
 import red from './red.mp4';
 import blue from './blue.mp4';
 
@@ -195,7 +196,7 @@ window.steps = {
       throw Error('Unexpected full read');
     }, () => (local ? '2' : '1').repeat(63) + 'a');
     root.render(<ChatContext.Provider value={{ account: { id: local ? '2' : '1' }, connection: 'demo',
-      loadVideo,
+      loadVideo, videoDurations: createVideoDurations(() => local ? undefined : 42),
       loadVideoPreview: async item => {
         previews.push(item.id);
         return 'data:video/mp4;base64,' + red;
@@ -206,6 +207,11 @@ window.steps = {
     </ChatContext.Provider>);
     const image = () => document.querySelector('.chat-video-download img');
     await until(() => image()?.naturalWidth, 'No real thumbnail before first play');
+    // A preview is shorter than the original. A local replay can supply
+    // the actual duration even when the original metadata was evicted.
+    const duration = local ? '0:04' : '0:42';
+    check(document.querySelector('.chat-video-download').ariaLabel === 'Play video, ' + duration &&
+      document.querySelector('.chat-video-duration')?.textContent === duration, 'Incorrect video duration');
     const canvas = document.createElement('canvas').getContext('2d');
     canvas.drawImage(image(), 0, 0);
     const [r, , b] = canvas.getImageData(32, 32, 1, 1).data;
@@ -218,6 +224,25 @@ window.steps = {
     open(1);
     await until(() => video()?.readyState >= 2, 'First AVC clip failed to decode');
     check(reads.join() === '1A', 'Fetched adjacent video');
+    const clip = video();
+    const seek = document.querySelector('input[aria-label="Seek"]');
+    await until(() => seek && Number(seek.max) === clip.duration, 'Seek bar did not load');
+    // Lowering volume to zero should never turn a quiet movie up to full volume on unmute.
+    const volume = document.querySelector('input[aria-label="Volume"]');
+    for (const value of [32, 0]) {
+      volume.valueAsNumber = value;
+      volume.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    check(!clip.muted && clip.volume === 0.32, 'Unmute lost the previous volume');
+    seek.focus();
+    // A 5s step clamps at either end of this 4s fixture. It must not page
+    // the gallery or trigger a new download.
+    for (const [key, time] of [['ArrowRight', clip.duration], ['ArrowLeft', 0]]) {
+      seek.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await until(() => !clip.seeking && clip.currentTime === time, 'Seek failed');
+      check(clip === video() && clip.paused && reads.length === 1, 'Seek changed media or resumed playback');
+    }
     return play();
   },
   async next() { await next(); return play(); },

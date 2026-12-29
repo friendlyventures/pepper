@@ -10,7 +10,7 @@ Both desktop apps use the shared models in `../shared` for layout, photo stacks,
 
 The Electron renderer uses the [Liquid Glass engine](https://github.com/bilalgursen/liquid-glass) under MIT. The source lives in `src/vendor/liquid-glass` and its notice ships from `public/liquid-glass-LICENSE.txt`. One WebGL 2 engine draws the lenses while Chromium blurs the backdrop. The controls keep their layout and input behavior if WebGL is unavailable or the user requests reduced motion, reduced transparency or forced colors.
 
-Keep keyboard focus visible on Windows. The gallery exposes edge arrows for mouse and keyboard use and uses Chromium media controls for playback. Transcript date chips use a CSS backdrop and edge lighting so long histories do not need a separate canvas for each day.
+Keep keyboard focus visible on Windows. The gallery has edge arrows for mouse and keyboard use. Keep the playback bar outside the zoomable video so the timeline and volume controls remain reachable at any scale. When a slider has focus, arrow keys adjust its value. Transcript date chips use a CSS backdrop and edge lighting so long histories do not need a separate canvas for each day.
 
 After building, run `node scripts/switcher-smoke.cjs` for narrow and wide keyboard, draft and scroll restoration checks. Run `npm start -- --smoke-test` for the full demo. Both use temporary profiles. Run `node scripts/parity-smoke.cjs` for the screen matrix with disposable data, including emulated 100%, 125%, 150% and 200% display scaling around the layout breakpoints. Review the Windows workflow’s `windows-screenshots` artifact against the macOS demo before publishing.
 

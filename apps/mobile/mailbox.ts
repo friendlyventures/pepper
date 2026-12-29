@@ -44,7 +44,7 @@ db.execSync(`
   );
   CREATE TABLE IF NOT EXISTS video_replays (
     sender TEXT NOT NULL, id TEXT NOT NULL, token TEXT UNIQUE NOT NULL,
-    poster TEXT, touched INTEGER, PRIMARY KEY(sender,id)
+    poster TEXT, touched INTEGER, durationMs INTEGER, PRIMARY KEY(sender,id)
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS group_state (
     slot INTEGER PRIMARY KEY CHECK(slot=1), cursor INTEGER NOT NULL,
@@ -169,6 +169,9 @@ if (!db.getFirstSync("SELECT 1 FROM sqlite_master WHERE type='table' AND name='d
   `));
 }
 
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('video_replays') WHERE name = 'durationMs'")) {
+  db.execSync('ALTER TABLE video_replays ADD COLUMN durationMs INTEGER');
+}
 if (db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'home'")) {
   db.execSync('ALTER TABLE device RENAME COLUMN home TO account');
 }
@@ -657,12 +660,20 @@ export function readVideoPoster(token: string) {
   return db.getFirstSync<{ poster: string | null }>('SELECT poster FROM video_replays WHERE token=?', token)?.poster;
 }
 
-export function cacheVideoPoster(token: string, poster: string) {
+export function readVideoDuration(token: string) {
+  const ms = db.getFirstSync<{ durationMs: number | null }>('SELECT durationMs FROM video_replays WHERE token=?', token)?.durationMs;
+  return ms == null ? undefined : ms / 1000;
+}
+
+export function cacheVideoPoster(token: string, poster: string, duration?: number) {
   // Cap encoded covers separately from full-size files. Keep the identity
   // after trimming so that an existing playback file remains addressable.
   if (poster.length > 2 * 1024 ** 2) return;
   db.withTransactionSync(() => {
-    db.runSync('UPDATE video_replays SET poster=?, touched=? WHERE token=?', poster, Date.now(), token);
+    // Desktop adapters bind integers. NULL identifies a legacy poster that
+    // predates duration extraction, while zero means the duration was unknown.
+    db.runSync('UPDATE video_replays SET poster=?, touched=?, durationMs=? WHERE token=?',
+      poster, Date.now(), duration ? Math.max(1, Math.floor(duration * 1000)) : 0, token);
     db.execSync(`UPDATE video_replays SET poster=NULL WHERE token IN (
       SELECT token FROM (
         SELECT token, sum(length(cast(poster AS blob))) OVER (ORDER BY touched DESC,token) AS bytes

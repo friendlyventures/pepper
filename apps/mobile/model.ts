@@ -368,6 +368,7 @@ export type ChatsProps = {
   photoSources?: ReturnType<typeof import('./photoSources').createPhotoSources>;
   readCachedPhoto?: (message: Message, isActive?: () => boolean) => Promise<string | undefined>;
   loadImage?: (message: Message, isActive?: () => boolean, refresh?: boolean) => Promise<string>;
+  videoDurations?: ReturnType<typeof import('./videoDurations').createVideoDurations>;
   loadVideoPreview?: (message: Message, active: () => boolean) => Promise<string | undefined>;
   loadVideo?: {
     (message: Message, sink: import('./largeFiles').DownloadSink): Promise<void>;

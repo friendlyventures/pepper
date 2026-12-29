@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.13 beta
+
+- Check the length of a video in the top left of its preview.
+- Use the bar at the bottom of the video to play, pause, mute or skip to another point.
+- The timeline no longer covers More or Close.
+
 ## Pepper 1.1.12 beta
 
 - See a preview of large videos in chat before pressing Play.

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
+import { createVideoDurations } from './videoDurations';
+import { inlineVideoDuration } from './videoPreview';
 import { videoPosters } from './videoPosters';
 import { createFilePreviewLoader } from './useFilePreview';
 import { showAlert } from './showAlert';
@@ -1501,18 +1503,44 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   }, [device, transfers, downloads]);
 
-  const readCachedPhoto = useCallback((message: Message, active?: () => boolean) =>
-    mail.readCachedPhoto(message, () => session.current === 'open' && (!active || active())), []);
+  const replayToken = useCallback((message: Message) => {
+    try { return mail.replayToken(device.account.id, message); }
+    catch { return undefined; } // A cache write failure must not block explicit playback.
+  }, [device]);
 
   // Retiring an image or changing accounts replaces both the loader and
   // its in-memory sources. Late results stay with the previous loader.
-  const { loadImage, photoSources } = useMemo(() => ({
-    photoSources: createPhotoSources(),
-    async loadImage(message: Message, isActive?: () => boolean, refresh = false) {
-      if (session.current !== 'open') throw new Error('Attachment unavailable.');
-      return data.mediaCache.loadImage(message, fetchBytes(message), refresh, { pending: downloads.pending, active: isActive });
-    },
-  }), [fetchBytes, data.mediaCache, downloads]);
+  const { mediaCache, videoDurations } = useMemo(() => {
+    const videoDurations = createVideoDurations(message => {
+      if ((message.image?.size ?? 0) <= maxVideoBytes) return;
+      const token = replayToken(message);
+      return token ? mail.readVideoDuration(token) ?? undefined : undefined;
+    });
+    return { mediaCache: data.mediaCache, videoDurations };
+  }, [data.mediaCache, replayToken]);
+
+  const { loadImage, readCachedPhoto, photoSources } = useMemo(() => {
+    function rememberTime(message: Message, source?: string) {
+      if (!source || message.image?.kind !== 'video' || videoDurations.get(message)) return;
+      void inlineVideoDuration(source).then(seconds => {
+        if (seconds) videoDurations.set(message, seconds);
+      });
+    }
+    return {
+      photoSources: createPhotoSources(),
+      async loadImage(message: Message, isActive?: () => boolean, refresh = false) {
+        if (session.current !== 'open') throw new Error('Attachment unavailable.');
+        const source = await mediaCache.loadImage(message, fetchBytes(message), refresh, { pending: downloads.pending, active: isActive });
+        rememberTime(message, source);
+        return source;
+      },
+      async readCachedPhoto(message: Message, active?: () => boolean) {
+        const source = await mail.readCachedPhoto(message, () => session.current === 'open' && (!active || active()));
+        rememberTime(message, source);
+        return source;
+      },
+    };
+  }, [fetchBytes, mediaCache, downloads, videoDurations]);
 
   const loadAttachment = useCallback(async (message: Message) => {
     if (session.current !== 'open') throw new Error('Attachment unavailable.');
@@ -1556,14 +1584,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     await downloads.run(undefined, () => transfers.track(key, observe => downloadFile(device, message, check, observe, sink)));
   }, [device, downloads, transfers]);
 
-  const replayToken = useCallback((message: Message) => {
-    try { return mail.replayToken(device.account.id, message); }
-    catch { return undefined; } // A cache write failure must not block explicit playback.
-  }, [device]);
   const posters = useMemo(() => videoPosters(replayToken, mail.readVideoPoster, mail.cacheVideoPoster,
+    mail.readVideoDuration, videoDurations.set,
     (message, generate) => downloads.run(galleryKey(message), () =>
       generate(offset => message.status === 'queued' || message.status === 'failed'
-        ? mail.queuedVideoChunk(message, offset) : videoPreviewChunk(device, message, offset)))), [device, downloads, replayToken]);
+        ? mail.queuedVideoChunk(message, offset) : videoPreviewChunk(device, message, offset)))), [device, downloads, replayToken, videoDurations]);
   const cachedPostersOnly = conservePrefetch || connection === 'offline';
   const loadVideoPreview = useCallback((message: Message, visible: () => boolean) => {
     const generation = transfers.generation;
@@ -1905,6 +1930,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     canSyncMediaQuality,
     saveComposerDraft: connection === 'revoked' ? undefined : saveComposerDraft,
     saveLargeFile: data.canSendLargeFiles && connection !== 'revoked' ? saveLargeFile : undefined,
+    videoDurations: connection !== 'revoked' ? videoDurations : undefined,
     loadVideoPreview: connection !== 'revoked' ? loadVideoPreview : undefined,
     loadVideo: connection !== 'revoked' ? loadVideo : undefined,
     prioritizeMedia,

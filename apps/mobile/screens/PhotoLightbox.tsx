@@ -1,6 +1,6 @@
 import { requireNativeModule, requireNativeView } from 'expo';
 import { Image as AdaptiveImage } from 'expo-image';
-import type { VideoThumbnail } from 'expo-video';
+import type { VideoPlayer, VideoThumbnail } from 'expo-video';
 import { useGlobalSearchParams, usePathname } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
@@ -16,6 +16,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { MediaOverlay } from './MediaOverlay';
 import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarget, type PhotoRequest, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
 import { lightboxPose } from '../lightboxPose';
+import { videoControlsIdleMs } from '../videoControls';
 import { useChat } from '../chatContext';
 import { peerId } from '../groups';
 import { canPreloadMedia, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
@@ -30,6 +31,7 @@ import { PhotoMenu, type PhotoMenuProps, useShowInChat } from './ShowInChat';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
+import { VideoControls } from './VideoControls';
 
 export function frameOf(anchor?: MediaAnchor) {
   const rect = anchor?.thumbnail.current?.getBoundingClientRect();
@@ -316,6 +318,23 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
   const previous = entries[0]?.key;
   const next = entries[2]?.key;
   const [paused, setPaused] = useState<string>();
+  const [video, setVideo] = useState<{ key: string; player: VideoPlayer }>();
+  const [scrubbing, setScrubbing] = useState(false);
+  const [controlFocus, setControlFocus] = useState(false);
+  const [hover, setHover] = useState(false);
+  const connectControls = useCallback((player: VideoPlayer) => {
+    const selected = { key: page.key, player };
+    setVideo(selected);
+    return () => {
+      setVideo(value => value === selected ? undefined : value);
+      setScrubbing(false);
+      setControlFocus(false);
+      setHover(false);
+    };
+  }, [page.key]);
+  const isVideo = image.kind === 'video';
+  const player = isVideo && video?.key === page.key ? video.player : undefined;
+  const holdControls = isVideo && (paused === page.key || scrubbing || controlFocus || hover);
   const label = mediaLabel(image);
   const step = width + 18;
   const position = useSharedValue(0);
@@ -374,14 +393,19 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     },
   } : undefined;
   const busy = useRef(false);
-  const visible = controls || screenReader;
+  const visible = controls || screenReader || holdControls;
   const opacity = useSharedValue(1);
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pause = useCallback(() => clearTimeout(idle.current), []);
   const resume = useCallback(() => {
     pause();
-    if (visible && !screenReader && !pending && !menu && !inDraft && !playingMotion) idle.current = setTimeout(() => show(false), 3000);
-  }, [pause, visible, screenReader, pending, menu, show, inDraft, playingMotion]);
+    if (visible && !screenReader && !pending && !menu && !inDraft && !playingMotion && !holdControls && (!isVideo || player)) {
+      idle.current = setTimeout(() => show(false), videoControlsIdleMs);
+    }
+  }, [pause, visible, screenReader, pending, menu, show, inDraft, playingMotion, holdControls, isVideo, player]);
+  useEffect(() => {
+    if (isVideo) show(true);
+  }, [show, isVideo, page.key]);
   useEffect(() => {
     const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setScreenReader);
     void AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
@@ -605,7 +629,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     },
     onActivate: () => {
       'worklet';
-      if (!closing.value && !screenReader) scheduleOnRN(show, false);
+      if (!closing.value && !screenReader && !holdControls) scheduleOnRN(show, false);
     },
   });
   const reveal = useTapGesture({
@@ -676,7 +700,8 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
                 const { key } = entry;
                 const selected = i === 1;
                 const playback = {
-                  playing: selected && paused !== key && !draft?.choosing, onReady: selected ? revealMedia : ignore,
+                  playing: selected && paused !== key && !scrubbing && !draft?.choosing, onReady: selected ? revealMedia : ignore,
+                  connectControls: selected && isVideo ? connectControls : undefined,
                   onEnd: () => { if (selected) { setPaused(key); show(true); } },
                 };
                 return <GalleryPage key={key} current={selected} slot={slot + i - 1} position={position} step={step}>
@@ -731,11 +756,6 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
           <View pointerEvents="box-none" style={[styles.controls,
             rail ? { ...rail, paddingTop: 4 } : { flexDirection: 'row-reverse', top: paddingTop + 8, right: paddingRight + 14 }]}>
             <IconButton name="xmark" label={`Close ${image.kind === 'gif' ? 'GIF' : label.toLowerCase()}`} testID="close-photo" onPress={close} />
-            {image.kind === 'video' && <IconButton name={paused === page.key ? 'play.fill' : 'pause.fill'}
-              label={paused === page.key ? 'Play video' : 'Pause video'} onPress={() => {
-                setPaused(paused === page.key ? undefined : page.key);
-                resume();
-              }} />}
             {draft?.quality}
             {draft ? <IconButton name="trash" label="Remove attachment" testID="remove-preview" onPress={() => {
               if (settling.get() || closing.get()) return;
@@ -743,8 +763,13 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
               close();
             }} /> : (!image.kind || onShowInChat) && <PhotoOptions key={page.key} {...menuProps} />}
           </View>
-          <View pointerEvents="box-none" style={[styles.footer, { bottom: bottom + 12,
-            paddingHorizontal: Math.max(paddingLeft, paddingRight) }]}>
+          {player && <VideoControls key={page.key} player={player} visible={visible} paused={paused === page.key}
+            silent={!!(entries[1] && 'pick' in entries[1] && entries[1].pick.source?.previewMuted)}
+            toggle={() => setPaused(paused === page.key ? undefined : page.key)}
+            onScrub={setScrubbing} onFocus={setControlFocus} onHover={setHover} pauseIdle={pause} resumeIdle={resume} />}
+          <View pointerEvents="box-none" style={[styles.footer, isVideo
+            ? { top: paddingTop + 8, alignItems: 'flex-start', left: paddingLeft + 16 }
+            : { bottom: bottom + 12, paddingHorizontal: Math.max(paddingLeft, paddingRight) }]}>
             {onReply && <Pressable testID="photo-reply" accessibilityRole="button" accessibilityLabel="Reply to photo"
               disabled={!!pending || !!returning}
               onPress={() => {

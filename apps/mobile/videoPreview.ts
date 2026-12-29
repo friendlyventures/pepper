@@ -21,7 +21,7 @@ function fourCC(bytes: Uint8Array) {
 // Pepper validates a single AVC track in an unfragmented MP4. Seek only to
 // its first sample and headers, including when the encoder put moov last.
 // size excludes the HDR extension, which may share the final transport chunk.
-export async function buildVideoPreview(size: number, read: (offset: number) => Promise<string>) {
+async function openMovie(size: number, read: (offset: number) => Promise<string>, pageSize = chunk) {
   check(Number.isSafeInteger(size) && size >= 8 && size <= 4096 * chunk);
   const pages = new Map<number, string>();
   async function bytes(parent: Box, skip: number, length: number) {
@@ -29,19 +29,19 @@ export async function buildVideoPreview(size: number, read: (offset: number) => 
     check(start + length <= parent.end && length > 0 && length <= 2 * chunk);
     const result = new Uint8Array(length);
     for (let pos = start; pos < start + length;) {
-      const offset = pos % chunk;
+      const offset = pos % pageSize;
       const base = pos - offset;
       let page = pages.get(base);
       if (!page) {
         check(pages.size < 4);
         page = await read(base);
-        check(page.length <= Math.ceil(chunk / 3) * 4);
+        check(page.length <= Math.ceil(pageSize / 3) * 4);
         const count = byteLength(page);
-        check(count >= Math.min(size - base, chunk) && count <= chunk);
+        check(count >= Math.min(size - base, pageSize) && count <= pageSize);
         pages.set(base, page);
       }
       // Decode only the base64 quartets containing this range.
-      const take = Math.min(chunk - offset, start + length - pos);
+      const take = Math.min(pageSize - offset, start + length - pos);
       const part = toByteArray(page.slice(Math.floor(offset / 3) * 4, Math.ceil((offset + take) / 3) * 4));
       result.set(part.subarray(offset % 3, offset % 3 + take), pos - start);
       pos += take;
@@ -74,6 +74,45 @@ export async function buildVideoPreview(size: number, read: (offset: number) => 
   const top = await children(root);
   check(top[0]?.type === 'ftyp' && !top.some(b => b.type === 'moof'));
   const movie = await children(one(top, 'moov'));
+  const header = movie.find(box => box.type === 'mvhd');
+  let seconds: number | undefined;
+  if (header && header.end - header.start >= 20) {
+    // Read time only from a page already fetched for the poster. An unusual
+    // layout must never spend an extra request or displace a sample page.
+    const n = Math.min(header.end - header.start, 32);
+    if (pages.has(Math.floor(header.start / pageSize) * pageSize) &&
+        pages.has(Math.floor((header.start + n - 1) / pageSize) * pageSize)) {
+      const data = new DataView((await bytes(header, 0, n)).buffer);
+      const version = data.getUint8(0);
+      if (!version || (version === 1 && n >= 32)) {
+        const scale = data.getUint32(version ? 20 : 12);
+        const ticks = version ? data.getUint32(24) * 2 ** 32 + data.getUint32(28) : data.getUint32(16);
+        if (scale && ticks && Number.isSafeInteger(ticks) && (version || ticks !== 0xffffffff)) {
+          const value = ticks / scale;
+          if (value <= Number.MAX_SAFE_INTEGER / 1000) seconds = value;
+        }
+      }
+    }
+  }
+  return { seconds, movie, children, bytes, word, top, root };
+}
+
+// Inline clips have already been downloaded. Decode just the header ranges,
+// skipping media samples even when the movie header follows them.
+export async function inlineVideoDuration(uri: string) {
+  const prefix = 'data:video/mp4;base64,';
+  if (!uri.startsWith(prefix)) return;
+  const base64 = uri.slice(prefix.length);
+  try {
+    const size = byteLength(base64);
+    if (size <= 4 * chunk) return (await openMovie(size, async () => base64, size)).seconds;
+  } catch { /* Unknown duration does not prevent playback. */ }
+}
+
+export async function buildVideoPreview(size: number, read: (offset: number) => Promise<string>,
+  duration?: (seconds: number) => void) {
+  const { seconds, movie, children, bytes, word, top, root } = await openMovie(size, read);
+  if (seconds) duration?.(seconds);
   for (const track of movie.filter(b => b.type === 'trak')) {
     const headers = await children(track);
     const media = await children(one(headers, 'mdia'));
