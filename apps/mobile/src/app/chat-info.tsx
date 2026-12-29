@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { callable } from '../../calling';
 import { useChat } from '../../chatContext';
 import { groupContactState } from '../../groupContact';
 import { groupAuthor, groupMemberProfile } from '../../groups';
@@ -11,7 +10,7 @@ import { MemberPresence } from '../../MemberPresence';
 import { OnlineDot } from '../../OnlineDot';
 import { BotProfileForm } from '../../screens/BotProfileForm';
 import { BotProfile } from '../../screens/Bots';
-import { callKinds } from '../../screens/CallVideo';
+import { useCallChooser } from '../../screens/CallMenu';
 import { useSearchJump } from '../../screens/ChatSearch';
 import { useChatHeaderMargins } from '../../screens/ConversationHeader';
 import { GroupMemberAction } from '../../screens/contacts';
@@ -55,6 +54,7 @@ export default function ChatInfo() {
   const margins = useChatHeaderMargins();
   const [sheet, setSheet] = useState<'avatar' | 'edit'>();
   const group = contact?.group;
+  const chooser = useCallChooser(!group && !limited ? contact : undefined);
   const groupPhoto = useGroupPhoto(contact, 72);
   const kinds = sharedKinds.filter(kind => counts[kind] > 0);
   const roster = group ? [...group.members, ...(group.pending ?? [])] : [];
@@ -92,20 +92,11 @@ export default function ChatInfo() {
           {presence.label && <Text style={[base.copy, s.centered, presence.online && s.online]}>{presence.label}</Text>}
           {group && <Text style={[base.copy, s.centered]}>{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</Text>}
         </View>
-        {!group && !limited && callable(chat, contact) && <View style={s.calls}>
-          {callKinds.map(kind => {
-            if (!callable(chat, contact, kind)) return null;
-            const label = kind === 'voice' ? 'Voice call' : 'Video call';
-            return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label}
-              testID={'profile-' + kind + '-call'} onPress={() => {
-                if (callable(chat, contact) && callable(chat, contact, kind)) chat.calls?.start(contact.id, kind);
-              }}
-              style={({ pressed }) => [s.call, pressed && base.pressed]}>
-              <SymbolView name={kind === 'voice' ? 'phone' : 'video'} size={21} tintColor={color.primary} />
-              <Text style={[s.action, s.centered]}>{label}</Text>
-            </Pressable>;
-          })}
-        </View>}
+        {chooser && <Pressable accessibilityRole="button" accessibilityLabel={'Call ' + contact.name}
+          testID="profile-call" onPress={chooser.show} style={({ pressed }) => [s.call, pressed && base.pressed]}>
+          <SymbolView name="phone" size={21} tintColor={color.primary} />
+          <Text style={s.action}>Call</Text>
+        </Pressable>}
         {!group && !contact.deleted && !contact.bot && !!contact.bio &&
           <Text selectable style={s.bio}>{contact.bio}</Text>}
         {contact.bot && <BotProfile key={contact.id} person={contact} groupId={groupId} onEdit={editor?.start} />}
@@ -161,6 +152,7 @@ export default function ChatInfo() {
           })}
         </>}
       </ScrollView> : <Text style={s.empty}>Chat unavailable</Text>}
+      {chooser?.menu}
       {contact && sheet === 'edit' && group && <GroupEditor existing={contact} close={() => setSheet(undefined)} />}
       {contact && sheet === 'avatar' && <Sheet close={() => setSheet(undefined)}>
         <View style={s.portrait}>
@@ -178,9 +170,8 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: 8 },
   slot: { width: actionSize },
   identity: { alignItems: 'center', paddingHorizontal: 10, marginBottom: 20 },
-  calls: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', marginBottom: 20 },
-  call: { ...base.center, minHeight: actionSize, flexGrow: 1, flexBasis: '45%', minWidth: 110,
-    padding: 10, gap: 5, backgroundColor: color.surface, borderRadius: 16 },
+  call: { ...base.center, minHeight: actionSize, flexDirection: 'row', gap: 8, marginBottom: 20,
+    padding: 10, backgroundColor: color.surface, borderRadius: 16 },
   centered: { textAlign: 'center' },
   name: { ...base.heading, fontSize: 23, letterSpacing: -0.5 },
   bio: { ...base.copy, color: color.text, paddingHorizontal: 10, marginBottom: 20 },

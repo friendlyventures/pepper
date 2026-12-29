@@ -2,12 +2,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { callable, type CallRecord } from '../calling';
+import { callable, type CallRecord, isCallContact } from '../calling';
 import { useChat } from '../chatContext';
 import { isGroupId } from '../groups';
 import type { Person } from '../model';
 import { useChatTimestamp } from '../useChatTimestamp';
-import { CallLayer, CallOptions } from './CallMenu';
+import { CallLayer, CallOptions, canChooseCall } from './CallMenu';
 import { useScreen } from './Screen';
 import { mediaControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
@@ -42,12 +42,15 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
   const timestamp = useChatTimestamp();
   useFocusEffect(useCallback(() => {
     setFocused(true);
-    return () => setFocused(false);
+    return () => { setFocused(false); setTarget(undefined); };
   }, []));
   const people = useMemo(() => new Map(contacts.map(person => [person.id, person])), [contacts]);
   const rows = useMemo(() => (calls?.history ?? []).filter(item => !missed || item.outcome === 'missed')
     .sort((a, b) => b.startedAt - a.startedAt), [calls?.history, missed]);
-  if (!focused || !calls?.historyOpen) return null;
+  if (!focused || !calls?.historyOpen) {
+    if (target) setTarget(undefined);
+    return null;
+  }
   const person = target && people.get(target);
   const choose = person && callable(chat, person) ? person : undefined;
   if (target && !choose) setTarget(undefined);
@@ -89,12 +92,13 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
                     <Text style={base.note}>{summary(item)} · {timestamp(item.startedAt)}</Text>
                   </View>
                 </Pressable>
-                {available && !peer.group && callable(chat, peer) &&
-                  <IconButton name="phone" label={'Call ' + peer.name} onPress={() => setTarget(peer.id)} />}
+                {available && isCallContact(chat, peer) &&
+                  <IconButton name="phone" label={'Call ' + peer.name}
+                    onPress={() => { if (canChooseCall(chat, peer)) setTarget(peer.id); }} />}
               </View>;
             }} />
         </View>
-        {choose && <View style={s.confirm} accessibilityViewIsModal>
+        {choose && <View style={[s.confirm, { paddingTop: paddingTop + 12, paddingBottom: Math.max(16, bottom) }]} accessibilityViewIsModal>
           <Pressable accessibilityLabel="Cancel" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} />
           <CallOptions person={choose} close={cancel} />
         </View>}

@@ -1,12 +1,14 @@
-import { createContext, type Dispatch, type ReactNode, type SetStateAction, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { createContext, type Dispatch, type ReactNode, type SetStateAction, useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { OverKeyboardView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 
-import { callable, type CallKind } from '../calling';
+import { callable, callUnavailable, type CallKind, isCallContact } from '../calling';
 import { useChat } from '../chatContext';
-import type { Person } from '../model';
+import type { ChatsProps, Person } from '../model';
+import { showAlert } from '../showAlert';
 import { CallRoster } from './CallRoster';
 import { callKinds } from './CallVideo';
 import { useScreen } from './Screen';
@@ -34,8 +36,8 @@ export function CallCoverProvider({ children }: { children: ReactNode }) {
   </SetCovers.Provider>;
 }
 
-// Keep the composer's native responder and scroll insets. This host also
-// covers the Duo navigation rail and intercepts taps outside the menu.
+// Android needs its own dialog touch dispatcher, including for a second
+// layer over a call. On iOS keep the composer's native responder and insets.
 export function CallLayer({ close, children, full }: { close: () => void; children: ReactNode; full?: boolean }) {
   const setCovers = useContext(SetCovers);
   const top = useContext(TopCover);
@@ -46,22 +48,46 @@ export function CallLayer({ close, children, full }: { close: () => void; childr
   useLayoutEffect(() => {
     const dismiss = () => latest.current();
     setCovers?.(layers => [...layers, { id, dismiss }]);
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => { dismiss(); return true; });
     return () => {
-      listener.remove();
       setCovers?.(layers => layers.filter(layer => layer.id !== id));
     };
   }, [setCovers, id]);
-  return <OverKeyboardView visible>
-    <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered} accessibilityElementsHidden={covered}
+  const content = <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered} accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} onAccessibilityEscape={close}>
       {!full && <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={shade} onPress={close} />}
       {children}
-    </GestureHandlerRootView>
-  </OverKeyboardView>;
+    </GestureHandlerRootView>;
+  if (Platform.OS === 'android') {
+    return <Modal transparent statusBarTranslucent navigationBarTranslucent hardwareAccelerated onRequestClose={close}>
+      {content}
+    </Modal>;
+  }
+  return <OverKeyboardView visible>{content}</OverKeyboardView>;
 }
 
 const shade = { ...StyleSheet.absoluteFill, backgroundColor: mediaControl.fill };
+
+// A declined availability check must never leave a waiting call or chooser
+// that could spring open when the other device comes online.
+export function canChooseCall(chat: ChatsProps, person: Person) {
+  const reason = person.group ? undefined : callUnavailable(chat, person);
+  if (reason) showAlert('Call unavailable', reason);
+  return !reason && callable(chat, person);
+}
+
+export function useCallChooser(person?: Person, split?: boolean) {
+  const chat = useChat();
+  const [target, setTarget] = useState<string>();
+  useFocusEffect(useCallback(() => () => setTarget(undefined), []));
+  const visible = person && (person.group ? callable(chat, person) : isCallContact(chat, person));
+  const open = target && visible && target === person.id && callable(chat, person);
+  if (target && !open) setTarget(undefined);
+  if (!visible) return;
+  return {
+    show: () => { if (canChooseCall(chat, person)) setTarget(person.id); },
+    menu: open && <CallChooser person={person} split={split} close={() => setTarget(undefined)} />,
+  };
+}
 
 export function CallChooser({ person, close, split }: { person: Person; close: () => void; split?: boolean }) {
   const chat = useChat();
@@ -85,7 +111,7 @@ export function CallOptions({ person, close, compact }: { person: Person; close:
   if (!callable(chat, person)) return null;
   function choose(kind: CallKind) {
     close();
-    if (callable(chat, person) && callable(chat, person, kind)) chat.calls?.start(person.id, kind);
+    if (canChooseCall(chat, person) && callable(chat, person, kind)) chat.calls?.start(person.id, kind);
   }
   return <Animated.View testID="call-choices" entering={reduced ? undefined : FadeInDown.duration(160)}
     style={[s.sheet, compact && s.compact]}>
@@ -96,6 +122,8 @@ export function CallOptions({ person, close, compact }: { person: Person; close:
         <IconButton name="xmark" label="Close" onPress={close} />
       </View>
       {person.group && <CallRoster group={person} />}
+      {!person.group && chat.calls?.connectionNotice &&
+        <Text style={[base.note, { paddingHorizontal: 12, marginTop: 10 }]}>{chat.calls.connectionNotice}</Text>}
       {callKinds.map(kind => {
         if (!callable(chat, person, kind)) return null;
         const label = person.group ? 'Start voice call' : kind === 'voice' ? 'Voice call' : 'Video call';

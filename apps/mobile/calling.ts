@@ -36,6 +36,7 @@ export type LiveCall = {
   route?: 'direct' | 'localHome' | 'peerHome';
 };
 export type CallActions = {
+  connectionNotice?: string;
   privacy?: {
     peer: string;
     incoming: boolean;
@@ -70,16 +71,31 @@ function directContact(person: Person) {
   return !person.deleted && !person.saved && !person.group && !person.bot;
 }
 
+// Discoverability follows the contact. Reachability is checked on tap.
+export function isCallContact(chat: Pick<ChatsProps, 'account' | 'contacts'>, peer: Person): boolean {
+  return !!peer.id && peer.id !== chat.account.id && directContact(peer) &&
+    chat.contacts.some(current => current.id === peer.id && directContact(current));
+}
+
+export function callUnavailable(chat: Pick<ChatsProps, 'account' | 'contacts' | 'calls' | 'connection'>, peer: Person): string | undefined {
+  if (!isCallContact(chat, peer)) return 'You can only call current contacts.';
+  if (chat.connection === 'revoked') return 'Pair this device again to make calls.';
+  if (chat.connection === 'offline' || chat.connection === 'connecting') return 'Wait for Pepper to reconnect, then try again.';
+  if (chat.connection === 'demo') return 'Calls are unavailable in the demo.';
+  if (!chat.calls) return 'Calling isn’t available yet. Check that Pepper and your node are up to date.';
+  if (chat.calls.busy) return 'Finish your current call before starting another.';
+  if (!callable(chat, peer)) return 'Your contact can’t take a call right now. Try again when they’re available.';
+}
+
 export function callable(chat: Pick<ChatsProps, 'account' | 'contacts' | 'calls' | 'connection'>, peer: Person, kind: CallKind = 'voice'): boolean {
   const { calls, account, contacts } = chat;
-  if (chat.connection === 'revoked' || !calls || calls.busy || !peer.id || peer.id === account.id) return false;
+  if (chat.connection === 'revoked' || chat.connection === 'offline' || chat.connection === 'connecting' ||
+      chat.connection === 'demo' || !calls || calls.busy || !peer.id || peer.id === account.id) return false;
   if (peer.group) {
     return kind === 'voice' && !peer.deleted && !peer.saved && !peer.bot &&
       contacts.some(current => current.id === peer.id && !!current.group && !current.deleted) &&
       !!calls.canGroupCall?.(peer.id);
   }
-  if (!directContact(peer)) return false;
   if (kind === 'video' && !calls.video) return false;
-  // A profile may have outlived the contact or come from the group roster.
-  return contacts.some(current => current.id === peer.id && directContact(current)) && calls.canCall(peer.id, kind);
+  return isCallContact(chat, peer) && calls.canCall(peer.id, kind);
 }

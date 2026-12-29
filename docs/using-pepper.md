@@ -18,9 +18,9 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 ## Make a voice call
 
-Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The button appears when both people have compatible apps and nodes and the contact is available. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
+Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. On a phone, the button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
-The first time you call or answer on a paired device, Pepper explains how the connection works before asking to use the microphone. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+On your phone, the first call or answer shows connection details beside the call controls. If your phone asks, allow microphone access. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
@@ -28,7 +28,9 @@ Open the menu in Chats and choose **Calls** for recent and missed calls. Selecti
 
 ### Receive calls while your phone is locked
 
-Pepper Node 1.1.4 and later offer this setting to every account. On a compatible phone, turn on message notifications first. In **Settings → Notifications**, turn on **Incoming voice calls**. Read the connection details, choose **Enable** and allow the microphone. Keep Pepper open until setup finishes. Each phone or tablet has its own switch.
+With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default on compatible phones. Set up notifications in Chats and allow the microphone when asked. If you already get message alerts, Pepper can finish setup automatically when you’ve seen the connection notice and granted access. Otherwise tap **Allow calls** in Chats or **Finish setup** in **Settings → Notifications**. Keep Pepper open until setup finishes.
+
+Each phone has its own switch. Turning off incoming calls keeps message notifications on. Turning off message notifications also stops background calls. Calls can appear on the lock screen. Your microphone stays off until you answer.
 
 You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 

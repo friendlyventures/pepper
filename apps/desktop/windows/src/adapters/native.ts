@@ -1,12 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
 export const Platform = { OS: 'windows' };
-// The portable mailbox only raises notices. Interactive prompts belong
-// in a desktop Dialog so a button callback can never be silently dropped.
-export type AlertButton = never;
+export type AlertButton = { text: string; style?: 'cancel' | 'default'; onPress?: () => void };
 export type AlertOptions = { cancelable?: boolean };
 export const Alert = {
-  alert(title: string, message?: string, _buttons?: AlertButton[], options?: AlertOptions) {
+  alert(title: string, message?: string, buttons?: AlertButton[], options?: AlertOptions) {
     const dialog = document.createElement('dialog');
     dialog.className = 'win-group-dialog';
     dialog.setAttribute('aria-label', title);
@@ -22,13 +20,21 @@ export const Alert = {
       body.textContent = message;
       form.append(body);
     }
-    const close = document.createElement('button');
-    close.className = 'win-action';
-    close.textContent = 'Close';
-    form.append(close);
+    const actions = buttons?.length ? buttons : [{ text: 'Close' }];
+    for (const [index, action] of actions.entries()) {
+      const button = document.createElement('button');
+      button.className = 'win-action';
+      button.textContent = action.text;
+      button.value = String(index);
+      form.append(button);
+    }
     dialog.append(form);
     document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      // Escape and outside clicks have no submitter. Never infer a retry.
+      if (dialog.returnValue !== '') actions[Number(dialog.returnValue)]?.onPress?.();
+    }, { once: true });
     dialog.showModal();
   },
 };
