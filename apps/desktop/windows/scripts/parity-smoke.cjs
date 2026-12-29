@@ -120,6 +120,7 @@ async function capture() {
     await page.loadFile(entry, { query: { id } });
     await page.executeJavaScript('document.fonts.ready.then(() => true)');
     await delay(800);
+    if (id.startsWith('settings-nav-')) await page.executeJavaScript('window.verifySettings()');
     if (id.startsWith('sidebar-')) await page.executeJavaScript('window.verifySidebar()');
     const result = await page.executeJavaScript(`({
       content: !!document.querySelector('.win-app > *, dialog[open]'),

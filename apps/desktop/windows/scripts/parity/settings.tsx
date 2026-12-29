@@ -6,7 +6,7 @@ import { Inbox } from '../../src/Sidebar';
 import { makeChat } from './fixtures';
 
 type Scenario = 'invitation' | 'edit' | 'profile' | 'bio' | 'demo-profile' | 'demo' | 'account' | 'logout'
-  | 'github' | 'dark' | 'collapse' | 'support';
+  | 'github' | 'dark' | 'collapse' | 'support' | 'navigation';
 
 function panel(scenario: Scenario) {
   const profile = ['edit', 'bio', 'profile', 'demo-profile'].includes(scenario);
@@ -19,6 +19,9 @@ function panel(scenario: Scenario) {
     ...(!demo && {
       requests: { incoming: [], outgoing: [], async invite() { return ''; }, async change() {}, add() {}, setSharing() {} },
       setHideSenderByDefault() {}, canSyncForwarding: true,
+      notifications: { enabled: true, previews: true, busy: false, supported: true, offer: scenario === 'navigation', change() {}, dismiss() {} },
+      setPhotoQuality() {}, setVideoQuality() {}, canSyncMediaQuality: true,
+      nodePath: 'direct' as const, nodeVersion: '1.1.2',
       setPinsAsRows() {}, canSyncPinLayout: true,
       async updateName() {}, async updatePhoto() {}, canEditBio: true, async setBio() {},
     }),
@@ -30,14 +33,15 @@ function panel(scenario: Scenario) {
     const { setMode } = useAppearance();
     useEffect(() => {
       setMode(demo ? 'system' : 'light');
-      const steps = ['.win-menu-trigger', profile ? '.win-menu-account' : '.win-menu [aria-keyshortcuts="Control+,"]'];
+      const steps = scenario === 'navigation' ? ['.win-footer button'] :
+        ['.win-menu-trigger', profile ? '.win-menu-account' : '.win-menu [aria-keyshortcuts="Control+,"]'];
       if (scenario === 'edit') steps.push('.win-display-name button');
       if (scenario === 'bio') steps.push('.win-profile-bio button');
-      if (scenario === 'logout') steps.push('[data-testid="settings-logout"]');
-      if (scenario === 'invitation') steps.push('[data-testid="settings-invite"]');
+      if (scenario === 'logout') steps.push('[data-testid="settings-account"]', '[data-testid="settings-logout"]');
+      if (scenario === 'invitation') steps.push('[data-testid="settings-node"]', '[data-testid="settings-invite"]');
       if (scenario === 'support') steps.push('[data-testid="settings-support"]');
       if (scenario === 'github' || scenario === 'dark' || scenario === 'collapse') {
-        steps.push('[data-testid="open-themes"]', '[data-testid="theme-githubLight"]');
+        steps.push('[data-testid="settings-appearance"]', '[data-testid="open-themes"]', '[data-testid="theme-githubLight"]');
         if (scenario !== 'github') steps.push('[data-testid="theme-oneDark"]');
         if (scenario === 'collapse') steps.push('[data-testid="open-themes"]');
       }
@@ -50,7 +54,7 @@ function panel(scenario: Scenario) {
         }
         if (steps.length) frame = requestAnimationFrame(next);
         else if (scenario === 'invitation' || scenario === 'support') {
-          frame = requestAnimationFrame(() => control?.closest('section,details')?.scrollIntoView({ block: 'end' }));
+          frame = requestAnimationFrame(() => control?.closest('.win-setting-invite,details')?.scrollIntoView({ block: 'end' }));
         }
       }
       frame = requestAnimationFrame(next);
@@ -62,7 +66,49 @@ function panel(scenario: Scenario) {
   };
 }
 
+async function verifySettings() {
+  async function settle() {
+    await new Promise(requestAnimationFrame);
+    await document.activeViewTransition?.finished;
+  }
+  const escape = () => document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  if (!document.querySelector('.win-alert-settings')?.checkVisibility()) throw Error('Setup missed Notifications');
+  escape();
+  await settle();
+  const index = document.querySelector<HTMLElement>('.win-settings')!;
+  const rows = index.querySelectorAll<HTMLButtonElement>('.win-setting-destination');
+  const controls = ['[data-testid="pins-as-rows"]', '[data-testid="open-themes"]', '.win-alert-settings',
+    '[data-testid="photo-quality-high"]', '[data-testid="settings-logout"]', '[data-testid="node-version"]'];
+  if (rows.length !== controls.length) throw Error('Missing Settings destinations');
+  index.querySelector<HTMLElement>('[data-testid="settings-support"]')!.click();
+  index.scrollTop = 120;
+  const offset = index.scrollTop;
+  if (!offset) throw Error('Expected a scrolled Settings index');
+  for (const [i, row] of rows.entries()) {
+    row.focus({ preventScroll: true });
+    row.click();
+    await settle();
+    const control = document.querySelector<HTMLElement>(controls[i]);
+    if (!control?.checkVisibility() || index.checkVisibility()) throw Error('Failed to open ' + row.innerText);
+    if (control.dataset.testid === 'settings-logout') {
+      control.click();
+      await settle();
+      if (!document.querySelector('.win-logout-confirm')) throw Error('Missing logout confirmation');
+      escape();
+      await settle();
+      if (document.activeElement?.getAttribute('data-testid') !== 'settings-logout') throw Error('Escape left Account');
+    }
+    if (i % 2) escape();
+    else document.querySelector<HTMLButtonElement>('.win-close[aria-label="Back"]')!.click();
+    await settle();
+    if (document.activeElement !== row || index.scrollTop !== offset) throw Error('Lost selection after ' + row.innerText);
+  }
+}
+Object.assign(window, { verifySettings });
+
 export const cases: Record<string, ComponentType> = {
+  'settings-nav-375': panel('navigation'), 'settings-nav-930': panel('navigation'),
   91: panel('invitation'), 92: panel('invitation'),
   107: panel('edit'), 108: panel('edit'), 109: panel('profile'), 110: panel('profile'),
   111: panel('demo-profile'), 112: panel('demo'), 113: panel('account'), 114: panel('account'),

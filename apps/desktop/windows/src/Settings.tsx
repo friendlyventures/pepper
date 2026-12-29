@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import {
   Bell, Bookmark, Check, ChevronRight, Clock, Copy, ExternalLink, Forward, Info, Link, LogOut,
-  ArrowDownCircle, Image, Images, Megaphone, Palette, Pin, Server, SlidersHorizontal, UserRoundPlus, Video,
+  ArrowDownCircle, Image, Images, Megaphone, Palette, Pin, Server, LockKeyhole, MessagesSquare, Activity, Network, Route, UserRoundPlus, Video,
 } from 'lucide-react';
 import { colorsById, themeIds, themeNames, themeShortNames, useAppearance, type ThemeId } from '../../../mobile/appearance';
 import { useChat } from '../../../mobile/chatContext';
@@ -10,6 +10,7 @@ import { newsDetail, newsTitle } from '../../shared/news';
 import { hideSenderHint, hideSenderLabel } from '../../../mobile/forwarding';
 import { mediaQualities, mediaQualityDetail, mediaQualityLabels } from '../../../mobile/mediaQuality';
 import type { MediaQualitySettings } from '../../../mobile/mediaQualitySettings';
+import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSections';
 import { setShowTimestamps, useShowTimestamps } from '../../../mobile/showTimestamps';
 import { AccountInvitation } from '../../shared/InvitationActions';
 import { notificationLabels, notificationOptions, useDesktopSettings, type SettingsProps } from '../../shared/settings';
@@ -99,23 +100,20 @@ function Notifications() {
   const { notifications: settings } = useChat();
   if (!settings) return null;
   const { mode, note, options } = notificationOptions(settings);
-  return <section>
-    <h2>Notifications</h2>
-    <div className="win-card win-alert-settings">
-      {settings.supported ? <>
-        <div className="win-setting-row">
-          <Bell />
-          <div className="win-segments" role="group" aria-label="Notifications">
-            {options.map(choice =>
-              <button key={choice} aria-pressed={choice === mode} disabled={settings.busy}
-                onClick={() => { if (choice !== mode || settings.offer) settings.change(choice); }}>
-                {notificationLabels[choice]}</button>)}
-          </div>
+  return <div className="win-card win-alert-settings">
+    {settings.supported ? <>
+      <div className="win-setting-row">
+        <Bell />
+        <div className="win-segments" role="group" aria-label="Notifications">
+          {options.map(choice =>
+            <button key={choice} aria-pressed={choice === mode} disabled={settings.busy}
+              onClick={() => { if (choice !== mode || settings.offer) settings.change(choice); }}>
+              {notificationLabels[choice]}</button>)}
         </div>
-        <p>{settings.issue ? 'Check notifications for Pepper in Windows Settings.' : note}</p>
-      </> : <p>Notifications are unavailable on this PC.</p>}
-    </div>
-  </section>;
+      </div>
+      <p>{settings.issue ? 'Check notifications for Pepper in Windows Settings.' : note}</p>
+    </> : <p>Notifications are unavailable on this PC.</p>}
+  </div>;
 }
 
 const supportEmail = 'support@friendlyventures.org';
@@ -191,85 +189,125 @@ function InvitationButton({ label, onPress, disabled, primary, danger }: {
     disabled={disabled} onClick={onPress}>{label}</button>;
 }
 
-export function Settings({ visible, onProfile, onSaved, onInvitations }: SettingsProps) {
+type PaneProps = SettingsProps & { ref?: Ref<() => boolean> };
+
+// Keep the index mounted behind every detail so Back restores scroll and
+// focus. Each visit to a section gets fresh confirmation and action state.
+export function Settings({ section, ...props }: PaneProps) {
+  return <>
+    <Preferences {...props} visible={props.visible && !section} />
+    {section && <Preferences {...props} key={section} section={section} />}
+  </>;
+}
+
+function Preferences({ visible, section, onSection, onProfile, onSaved, onInvitations, ref }: PaneProps) {
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, mediaExpanded, toggleMedia, channel,
+    pinLayout, media, appearanceSummary, notificationSummary, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const logout = () => perform(async () => { await endSession('logout'); return ''; });
 
+  useImperativeHandle(visible ? ref : null, () => () => {
+    if (working) return true;
+    if (!confirm) return false;
+    setConfirm(false);
+    return true;
+  }, [working, confirm, setConfirm]);
   useLayoutEffect(() => {
     if (!confirm || !visible) return;
     cancel.current?.focus({ preventScroll: true });
     cancel.current?.closest('.win-logout-confirm')?.scrollIntoView({ block: 'nearest' });
-    function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]')) return;
-      event.preventDefault();
-      if (!working) setConfirm(false);
-    }
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
-  }, [confirm, visible, working, setConfirm]);
+  }, [confirm, visible]);
   const wasConfirming = useRef(false);
   useLayoutEffect(() => {
     if (wasConfirming.current && !confirm) trigger.current?.focus();
     wasConfirming.current = confirm;
   }, [confirm]);
 
+  function destination(key: SettingsSection, Icon: typeof Bell, summary?: string) {
+    return <button className="win-setting-row win-setting-destination"
+      data-testid={key === 'media' ? 'open-media-quality' : 'settings-' + key}
+      onClick={() => onSection(key)}>
+      <Icon /><span className="win-setting-detail">{settingsTitles[key]}</span>
+      {summary && <span>{summary}</span>}<ChevronRight />
+    </button>;
+  }
+
   return <div className="win-center win-settings" style={visible ? undefined : { display: 'none' }}>
     <div className="win-form win-preferences">
-      <h1>Settings</h1>
-      <div className="win-card">
-        <button className="win-setting-row win-setting-profile" data-testid="settings-profile" onClick={onProfile}>
-          <Avatar person={account} size={44} />
-          <span className="win-setting-detail"><bdi className="win-truncate">{account.name}</bdi><small>My Profile</small></span>
-          <ChevronRight />
-        </button>
-        {saved && <button className="win-setting-row" data-testid="settings-saved" onClick={() => onSaved(saved.id)}>
-          <Bookmark fill="currentColor" />{saved.name}<ChevronRight />
-        </button>}
-        {requests && <button className="win-setting-row" data-testid="settings-invitations" onClick={onInvitations}>
-          <Link />Invitations<ChevronRight />
-        </button>}
-      </div>
-      <section>
-        <h2>Chats</h2>
+      <h1>{section ? settingsTitles[section] : 'Settings'}</h1>
+      {!section && <>
         <div className="win-card">
-          <Appearance />
-          {pinLayout && <label className="win-setting-row">
-            <Pin fill="currentColor" />
-            <span className="win-setting-detail">{pinLayout.title}{pinLayout.detail && <small>{pinLayout.detail}</small>}</span>
-            <input type="checkbox" role="switch" data-testid="pins-as-rows" aria-label={pinLayout.title}
-              checked={pinLayout.value} onChange={event => pinLayout.onValueChange(event.target.checked)} />
-          </label>}
-          {media && <div>
-            <button className="win-setting-row" data-testid="open-media-quality" aria-expanded={mediaExpanded}
-              onClick={toggleMedia}>
-              <Images />Media quality<span>{media.summary}</span><ChevronRight />
-            </button>
-            {mediaExpanded && <MediaQualityPicker settings={media} />}
-          </div>}
-          {setHideSenderByDefault && <label className="win-setting-row">
-            <Forward />
-            <span className="win-setting-detail">{hideSenderLabel}<small>{hideSenderHint(canSyncForwarding)}</small></span>
-            <input type="checkbox" role="switch" data-testid="hide-sender-by-default" aria-label={hideSenderLabel}
-              checked={!!hideSenderByDefault} onChange={e => setHideSenderByDefault(e.target.checked)} />
-          </label>}
-          {channel.supported && <label className="win-setting-row">
-            <Megaphone />
-            <span className="win-setting-detail">{newsTitle}<small>{newsDetail}</small></span>
-            <input type="checkbox" role="switch" data-testid="pepper-news" aria-label={newsTitle}
-              checked={channel.subscribed} onChange={event => channel.setSubscribed(event.target.checked)} />
-          </label>}
+          <button className="win-setting-row win-setting-profile" data-testid="settings-profile" onClick={onProfile}>
+            <Avatar person={account} size={44} />
+            <span className="win-setting-detail"><bdi className="win-truncate">{account.name}</bdi><small>My Profile</small></span>
+            <ChevronRight />
+          </button>
+          {saved && <button className="win-setting-row" data-testid="settings-saved" onClick={() => onSaved(saved.id)}>
+            <Bookmark fill="currentColor" />{saved.name}<ChevronRight />
+          </button>}
+          {requests && <button className="win-setting-row" data-testid="settings-invitations" onClick={onInvitations}>
+            <Link />Invitations<ChevronRight />
+          </button>}
         </div>
-      </section>
-      {!demo && <Notifications />}
-      <section>
-        <h2 className="win-account-heading">{accountTitle}{nodeStatus && <span>{nodeStatus}</span>}</h2>
         <div className="win-card">
+          {(pinLayout || channel.supported) && destination('chats', MessagesSquare)}
+          {destination('appearance', Palette, appearanceSummary)}
+          {!demo && notificationSummary && destination('notifications', Bell, notificationSummary)}
+          {media && destination('media', Images, media.summary)}
+        </div>
+        {!demo && <div className="win-card">
+          {destination('account', LockKeyhole)}
+          {destination('node', Server, nodeStatus)}
+        </div>}
+        {/* Windows has no app menu for version, support and manual update checks. */}
+        <div className="win-card"><PrivacySupport /></div>
+      </>}
+      {section === 'chats' && <div className="win-card">
+        {pinLayout && <label className="win-setting-row">
+          <Pin fill="currentColor" />
+          <span className="win-setting-detail">{pinLayout.title}{pinLayout.detail && <small>{pinLayout.detail}</small>}</span>
+          <input type="checkbox" role="switch" data-testid="pins-as-rows" aria-label={pinLayout.title}
+            checked={pinLayout.value} onChange={event => pinLayout.onValueChange(event.target.checked)} />
+        </label>}
+        {channel.supported && <label className="win-setting-row">
+          <Megaphone />
+          <span className="win-setting-detail">{newsTitle}<small>{newsDetail}</small></span>
+          <input type="checkbox" role="switch" data-testid="pepper-news" aria-label={newsTitle}
+            checked={channel.subscribed} onChange={event => channel.setSubscribed(event.target.checked)} />
+        </label>}
+      </div>}
+      {section === 'appearance' && <div className="win-card"><Appearance /></div>}
+      {section === 'notifications' && <Notifications />}
+      {section === 'media' && media && <section>
+        <h2>Media quality</h2>
+        <div className="win-card"><MediaQualityPicker settings={media} /></div>
+      </section>}
+      {(section === 'account' || (!section && demo)) && <div className="win-card">
+        {setHideSenderByDefault && <label className="win-setting-row">
+          <Forward />
+          <span className="win-setting-detail">{hideSenderLabel}<small>{hideSenderHint(canSyncForwarding)}</small></span>
+          <input type="checkbox" role="switch" data-testid="hide-sender-by-default" aria-label={hideSenderLabel}
+            checked={!!hideSenderByDefault} onChange={e => setHideSenderByDefault(e.target.checked)} />
+        </label>}
+        {demo && <p>Demo messages stay on this PC and clear when you exit.</p>}
+        {confirm ? <div className="win-logout-confirm">
+          <h2 aria-live="polite" id="win-logout-question">Log out and clear local messages, including unsent drafts, from this PC?</h2>
+          <p>Sign back in with a link to your node and your saved passkey. Your other devices will stay signed in.</p>
+          <div className="win-buttons">
+            <button className="win-action" ref={cancel} onClick={() => setConfirm(false)} disabled={working}>Cancel</button>
+            <button className="win-action danger" aria-describedby="win-logout-question" disabled={working} onClick={logout}>Log out</button>
+          </div>
+        </div> : <button className="win-setting-row win-setting-logout" data-testid="settings-logout" ref={trigger}
+          disabled={working} onClick={demo ? logout : () => setConfirm(true)}><LogOut />{logoutLabel}</button>}
+        {feedback}
+      </div>}
+      {section === 'node' && !demo && <>
+        <div className="win-card">
+          <div className="win-setting-row"><Network />Connection<span>{nodeStatus}</span></div>
           {relayNote && <p>{relayNote}</p>}
           {webAdmin && <>
             <button className="win-setting-row" aria-expanded={adminExpanded} onClick={toggleAdmin}>
@@ -286,7 +324,7 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
           </button> : displayedNodeVersion && <div className="win-setting-row" data-testid="node-version">
             <Server />Node version<span>{displayedNodeVersion}</span>
           </div>}
-          {!demo && visible && !confirm && people && <div className="win-setting-invite">
+          {visible && people && <div className="win-setting-invite">
             <AccountInvitation people={people} share={shareText} working={working} perform={perform}
               Button={InvitationButton} note={message => <p>{message}</p>}
               disclosure={(title, hint, expanded, toggle) =>
@@ -297,36 +335,27 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
                   <ChevronRight />
                 </button>} />
           </div>}
-          {!demo && <details>
-            <summary className="win-setting-row" data-testid="settings-advanced">
-              <SlidersHorizontal />Advanced<ChevronRight />
-            </summary>
-            <label className="win-setting-row win-setting-debug">
+          {feedback}
+        </div>
+        <p>Each account has its own ID and chat history. Node operators can read messages stored on their node.</p>
+        <section>
+          <h2>Diagnostics</h2>
+          <div className="win-card">
+            <label className="win-setting-row">
+              <Route />
               <span className="win-setting-detail">{routeSwitch.title}<small>{routeSwitch.detail}</small></span>
               <input type="checkbox" role="switch" aria-label={routeSwitch.title} checked={routeSwitch.value}
                 onChange={e => routeSwitch.onValueChange(e.target.checked)} />
             </label>
-            <label className="win-setting-row win-setting-debug">
+            <label className="win-setting-row">
+              <Activity />
               <span className="win-setting-detail">Debug mode<small>Show route and latency during transfers.</small></span>
               <input type="checkbox" role="switch" aria-label="Debug mode" checked={debug}
                 onChange={e => setDebugMode(e.target.checked)} />
             </label>
-          </details>}
-          {/* Windows has no app menu for version, support and manual update checks. */}
-          <PrivacySupport />
-          {demo && <p>Demo messages stay on this PC and clear when you exit.</p>}
-          {confirm ? <div className="win-logout-confirm">
-            <h2 aria-live="polite" id="win-logout-question">Log out and clear local messages, including unsent drafts, from this PC?</h2>
-            <p>Sign back in with a link to your node and your saved passkey. Your other devices will stay signed in.</p>
-            <div className="win-buttons">
-              <button className="win-action" ref={cancel} onClick={() => setConfirm(false)} disabled={working}>Cancel</button>
-              <button className="win-action danger" aria-describedby="win-logout-question" disabled={working} onClick={logout}>Log out</button>
-            </div>
-          </div> : <button className="win-setting-row win-setting-logout" data-testid="settings-logout" ref={trigger}
-            disabled={working} onClick={demo ? logout : () => setConfirm(true)}><LogOut />{logoutLabel}</button>}
-          {feedback}
-        </div>
-      </section>
+          </div>
+        </section>
+      </>}
     </div>
   </div>;
 }

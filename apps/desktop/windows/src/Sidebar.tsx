@@ -6,6 +6,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyn
 import { navigatePane } from './navigation';
 import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
+import { isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import { chatActivityAt, inboxActivityAt, isGroupId } from '../../../mobile/groups';
@@ -240,7 +241,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [highlight, setHighlight] = useState<string | null>(null);
   const detail = useRef<HTMLDivElement>(null);
   const profile = useRef<ProfileHandle>(null);
-  const profileTrigger = useRef<HTMLElement | null>(null);
+  const settingsBack = useRef<() => boolean>(null);
+  const settingsTrigger = useRef<HTMLElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -290,10 +292,11 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (page) setSwitcher(undefined);
   }, [page]);
   const { parent, retainChat } = accountNavigation(page);
+  const section = isSettingsSection(page) ? page : undefined;
   useLayoutEffect(() => {
     if (parent) return;
-    if (page === 'settings') profileTrigger.current?.focus({ preventScroll: true });
-    profileTrigger.current = null;
+    if (page === 'settings') settingsTrigger.current?.focus({ preventScroll: true });
+    settingsTrigger.current = null;
   }, [page, parent]);
   const scoped = !page && current && !current.deleted && current.id === scope ? current : undefined;
   const scopedInput = useRef<HTMLInputElement>(null);
@@ -384,10 +387,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function closePanel() {
     if (page === 'requests' && current) setPanel(null);
-    else if (!profile.current?.cancelEdit()) open(parent);
+    else if (!profile.current?.cancelEdit() && !settingsBack.current?.()) open(parent);
   }
-  function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations') {
-    profileTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations' | SettingsSection) {
+    settingsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open(destination);
   }
   function showMenu() {
@@ -626,7 +629,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const hint = rail || (!showSearch && !query) ? status : undefined;
   const footer = demo ? <footer className="win-footer">Local demo
     <button onClick={() => void endSession('logout')}>Exit demo</button>
-  </footer> : connection === 'online' && <Offer open={() => open('settings')} />;
+  </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
   return <main className={'win-inbox ' + layout}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
@@ -727,7 +730,8 @@ export function Inbox({ focused, invitation, dismiss }: {
         {parent ? <button key="back" className="win-icon win-close" style={{ left: 7, right: 'auto' }} autoFocus
           aria-label="Back" title="Back to Settings (Esc)" onClick={closePanel}><ChevronLeft size={17} /></button>
           : <button className="win-icon win-close" autoFocus={page === 'requests'} aria-label="Close" title="Close (Esc)" onClick={closePanel}><X size={17} /></button>}
-        {(page === 'settings' || parent) && <Settings visible={!parent} onProfile={() => openSettingsPage('settingsProfile')}
+        {(page === 'settings' || parent) && <Settings ref={settingsBack} visible={!parent || !!section} section={section}
+          onSection={openSettingsPage} onProfile={() => openSettingsPage('settingsProfile')}
           onInvitations={() => openSettingsPage('contactInvitations')} onSaved={select} />}
         {(page === 'profile' || page === 'settingsProfile') && <Profile ref={profile} />}
         {page === 'contactInvitations' && <InvitationSettings />}
