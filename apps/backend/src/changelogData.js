@@ -1,6 +1,15 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'viewer-playback', builds: { ios: 'App update', android: 'App update', mac: '1.1.16', windows: '1.1.15' },
+    changes: [
+      'On Mac and Windows, narrowing the window with Search open keeps the viewer on screen.',
+      'On Mac, the viewer stays open when your display changes or you return to Pepper from the Dock.',
+      'On Windows, leaving full screen keeps your photo or video open in the Pepper window.',
+      'On iOS and Android, deleting a different photo no longer restarts a large video during playback. Requires Pepper 1.1.2 or later.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'location-messages', builds: { ios: 'App update', android: 'App update', mac: '1.1.15', windows: '1.1.14' },
     changes: [
       'Shared locations now show the map across the full width of the bubble, with location details below.',
