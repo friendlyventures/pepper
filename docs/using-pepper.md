@@ -67,6 +67,8 @@ On iPhone and Android, turn on **Settings → Data and media → Conserve mobile
 
 **Longer videos.** To send or play a video over 64 MiB, use Pepper 1.1.1 or later. When you send it, everyone’s node needs to be online and running Pepper Node 1.1.1 or later. If someone can’t update yet, try **Data saver** or send the original as a file.
 
+**Playback.** Tap the video or move the pointer to show the controls. Drag the timeline to skip ahead or go back. The controls stay visible while you pause or drag. On Mac and Windows, press **Space** to play or pause and **M** to mute or unmute.
+
 **Video previews and replays.** When a large video appears in a chat, Pepper can load a few small parts of it to show a still frame. With **Conserve mobile data** on, Pepper waits for you to play the video on metered connections unless a preview is already on this device.
 
 After playback, Pepper can reuse the downloaded video on this device. Pepper makes room by removing older videos first. It keeps up to 2 GiB of large videos, or one larger video on its own. After seven days without playback, a video is eligible for cleanup. Your device can reclaim space sooner. Save a copy if you want to keep a video offline.
