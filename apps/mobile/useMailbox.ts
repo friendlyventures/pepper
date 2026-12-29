@@ -32,6 +32,7 @@ import { createLinkPreview, supportsPreviewHref } from './links/preview';
 import * as mail from './mailbox';
 import { debugModeEnabled } from './debugMode';
 import { createTransfers, transferKey, type ObserveTransfer } from './transfers';
+import { createPhotoSources } from './photoSources';
 import { createGalleryPrefetch, galleryKey } from './mediaGallery';
 import { createTypingRoster, createTypingWriter } from './typingTransport';
 import { createLastSeen } from './useProfilePresence';
@@ -1502,10 +1503,15 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const readCachedPhoto = useCallback((message: Message, active?: () => boolean) =>
     mail.readCachedPhoto(message, () => session.current === 'open' && (!active || active())), []);
 
-  const loadImage = useCallback(async (message: Message, isActive?: () => boolean, refresh = false) => {
-    if (session.current !== 'open') throw new Error('Attachment unavailable.');
-    return data.mediaCache.loadImage(message, fetchBytes(message), refresh, { pending: downloads.pending, active: isActive });
-  }, [fetchBytes, data.mediaCache, downloads]);
+  // Retiring an image or changing accounts replaces both the loader and
+  // its in-memory sources. Late results stay with the previous loader.
+  const { loadImage, photoSources } = useMemo(() => ({
+    photoSources: createPhotoSources(),
+    async loadImage(message: Message, isActive?: () => boolean, refresh = false) {
+      if (session.current !== 'open') throw new Error('Attachment unavailable.');
+      return data.mediaCache.loadImage(message, fetchBytes(message), refresh, { pending: downloads.pending, active: isActive });
+    },
+  }), [fetchBytes, data.mediaCache, downloads]);
 
   const loadAttachment = useCallback(async (message: Message) => {
     if (session.current !== 'open') throw new Error('Attachment unavailable.');
@@ -1849,6 +1855,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   [downloads, path, loadImage]);
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
+    photoSources: connection === 'revoked' ? undefined : photoSources,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',
     nodePath: currentTransport?.path,

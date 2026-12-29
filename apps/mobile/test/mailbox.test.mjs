@@ -3659,7 +3659,9 @@ test('group cursor and membership change atomically without dropping DM history 
   mail.applyGroupPage(device, { ...groupPage, rewindFrom: 7, cursor: 0, more: true });
   assert.equal(mail.groupCursor(), 0);
   assert.deepEqual(mail.nextDraft(), draft);
+  const { mediaCache } = mail.snapshot();
   mail.applyGroupPage(device, { ...groupPage, groups: [], unreadByPeer: {} });
+  assert.notEqual(mail.snapshot().mediaCache, mediaCache);
   assert.throws(() => mail.enqueue(device, room.id, 'No longer joined'));
   assert.equal(mail.nextDraft(), undefined);
   assert.equal(mail.locate(room.id, post), null);

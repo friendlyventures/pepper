@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Clipboard, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
@@ -11,8 +11,7 @@ import { useChat } from '../chatContext';
 import { createShareDelivery, forwardChoices, forwardPreview, forwardTargets, initialForwardOptions } from '../forwarding';
 import { forwardMotion } from '../forwardMotion';
 import { isLink, messageLinks } from '../links/messageLinks';
-import { galleryKey } from '../mediaGallery';
-import { PhotoPresentation } from '../MessagePhoto';
+import { photoSourceKey } from '../photoSources';
 import type { Message, Person } from '../model';
 import { useDeferredSendHaptic } from './haptics';
 import { useScreen } from './Screen';
@@ -111,7 +110,7 @@ export function ForwardSheet({ messages, close: finish }: {
   const destination = chosen.length === 1 ? chosen[0].name : `${chosen.length} chats`;
   const first = messages[0];
   const motion = useMemo(() => forwardMotion(messages), [messages]);
-  const photo = useContext(PhotoPresentation)?.photos.get(galleryKey(first));
+  const photo = chat.photoSources?.get(photoSourceKey(first));
   const { title, attribution: byline, preview: snippet } = useMemo(() => forwardPreview({ account, contacts }, messages, options),
     [account, contacts, messages, options]);
 
