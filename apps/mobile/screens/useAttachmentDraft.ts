@@ -19,6 +19,7 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
   const claimed = useContext(CallAudio);
   const current = useRef<Draft | undefined>(undefined);
   const finishing = useRef<Promise<ChatAttachment> | undefined>(undefined);
+  const handedOff = useRef<Draft | undefined>(undefined);
   const [draft, setDraft] = useState<Draft>();
   const put = useCallback((value?: Draft) => {
     current.current = value;
@@ -45,6 +46,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
       // Android also backgrounds briefly while asking for microphone
       // permission. The native recorder checks foreground before starting.
       if (Platform.OS === 'android' && active && 'kind' in active && !active.started) return;
+      // A call has already stopped this recorder. Let the in-flight
+      // conversion finish into its own draft even if the screen locks.
+      if (active && active === handedOff.current) return;
       cancelRecording();
     });
     return () => {
@@ -52,11 +56,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
       cancelRecording();
     };
   }, [discard]));
-  useEffect(() => {
-    if (!writable) discard();
-    return () => {
-      if (current.current) discard();
-    };
+  // A change in write access invalidates the previous draft, as does unmount.
+  useEffect(() => () => {
+    if (current.current) discard();
   }, [writable, discard]);
 
   const stop = useCallback(async () => {
@@ -84,7 +86,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
       // stop() reports failures to the composer. Await the original native
       // operation as well so a failure also prevents call acquisition.
       if (!active.stopping) void stop();
-      await finishing.current;
+      const handoff = handedOff.current = current.current;
+      try { await finishing.current; }
+      finally { if (handedOff.current === handoff) handedOff.current = undefined; }
     } else {
       put();
       await cancelVoice();

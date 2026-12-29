@@ -16,7 +16,7 @@ final class RingCall {
   var timer: DispatchSourceTimer?
   var pump: DispatchSourceTimer?
   var observers = [NSObjectProtocol]()
-  var restoreCategory: (() -> Void)?
+  var claim: AppleAudioClaim?
   var elapsed: UInt64 {
     let d = received.duration(to: .now).components
     return UInt64(d.seconds * 1000 + d.attoseconds / 1_000_000_000_000_000)
@@ -81,16 +81,15 @@ extension AppleRing: CXProviderDelegate {
       }
     }
     guard let candidate else { return }
-    call = candidate
-    notify()
-    guard let registration, registration.expiresAt > now, authorized else {
-      end(candidate, .failed)
-      return
-    }
+    // The report completion ends rejected mandatory deliveries. Never
+    // advertise a second active call to React if the engine is busy.
+    guard let registration, registration.expiresAt > now, authorized else { return }
     let event = candidate.state.invite
     candidate.handle = pepper_ring_open(registration.owner, registration.credential,
                                         event.event.uuidString.lowercased(), event.expires)
-    guard candidate.handle != 0 else { end(candidate, .failed); return }
+    guard candidate.handle != 0 else { return }
+    call = candidate
+    notify()
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self, weak candidate] in
       if let candidate { self?.poll(candidate) }
@@ -117,27 +116,18 @@ extension AppleRing: CXProviderDelegate {
       return
     case .fulfill:
       guard let action = session.pendingAnswer, action.timeoutDate > Date() else { end(session, .failed); return }
-      do {
-        // CallKit alone activates/deactivates this session. Do not invoke
-        // AppleVoiceSession's foreground permission or setActive paths.
-        let audio = AVAudioSession.sharedInstance()
-        let saved = (audio.category, audio.mode, audio.categoryOptions)
-        try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
-        session.restoreCategory = {
-          guard audio.category == .playAndRecord, audio.mode == .voiceChat else { return }
-          try? audio.setCategory(saved.0, mode: saved.1, options: saved.2)
-        }
-      } catch { end(session, .failed); return }
       observeInterruptions(session)
-      guard action.timeoutDate > Date() else { end(session, .failed); return }
+      session.claim = AppleAudioClaim.acquire(system: true)
+      guard session.claim != nil, action.timeoutDate > Date(), authorized,
+            now < status.expiresAt, now < (registration?.expiresAt ?? 0) else {
+        end(session, .failed)
+        return
+      }
       session.pendingAnswer = nil
       action.fulfill()
     case .audio:
       if session.audio == nil { startAudio(session) }
-      else {
-        let audio = AVAudioSession.sharedInstance()
-        if audio.category != .playAndRecord || audio.mode != .voiceChat { end(session, .failed); return }
-      }
+      else if !AppleAudioClaim.configured { end(session, .failed); return }
     case .wait:
       break
     }
@@ -149,19 +139,14 @@ extension AppleRing: CXProviderDelegate {
                  AVAudioSession.mediaServicesWereResetNotification, AVAudioSession.routeChangeNotification]
     session.observers = names.map { name in
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self, weak session] event in
-        if name == AVAudioSession.routeChangeNotification,
-           event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt != AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { return }
-        if name == AVAudioSession.interruptionNotification,
-           event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue { return }
-        guard let self, let session else { return }
+        guard let self, let session, AppleAudioClaim.interrupted(by: event) else { return }
         self.queue.async { self.end(session, .failed) }
       }
     }
   }
 
   private func startAudio(_ session: RingCall) {
-    let audio = AVAudioSession.sharedInstance()
-    guard audio.category == .playAndRecord, audio.mode == .voiceChat, authorized,
+    guard session.claim != nil, AppleAudioClaim.configured, authorized,
           session.state.won, session.state.activated else { end(session, .failed); return }
     let borrowed = pepper_ring_audio(session.handle, true, session.muted)
     guard borrowed != 0, let io = PepperVoiceStart(borrowed, session.muted, false) else {
@@ -189,8 +174,8 @@ extension AppleRing: CXProviderDelegate {
     if session.handle != 0 {
       _ = pepper_ring_audio(session.handle, false, true)
       if let io = session.audio { PepperVoiceStop(io); session.audio = nil }
-      session.restoreCategory?()
-      session.restoreCategory = nil
+      session.claim?.restore?()
+      session.claim = nil
       pepper_ring_close(session.handle)
     }
     if let action = session.pendingAnswer, action.timeoutDate > Date() { action.fail() }
@@ -215,7 +200,7 @@ extension AppleRing: CXProviderDelegate {
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
     guard let call else { return }
-    call.state.activate()
+    call.state.activate(elapsed: call.elapsed)
     poll(call)
   }
 
@@ -224,6 +209,7 @@ extension AppleRing: CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+    guard action.timeoutDate > Date() else { return }
     guard let call, call.uuid == action.callUUID, call.state.answered else { action.fail(); return }
     call.muted = action.isMuted
     if let io = call.audio {
@@ -239,10 +225,13 @@ extension AppleRing: CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-    guard let call, call.uuid == action.callUUID else { action.fail(); return }
+    guard let call, call.uuid == action.callUUID else {
+      if action.timeoutDate > Date() { action.fail() }
+      return
+    }
     if !call.state.answered { pepper_ring_decline(call.handle) }
     end(call, .remoteEnded, report: false)
-    action.fulfill()
+    if action.timeoutDate > Date() { action.fulfill() }
   }
 
   func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {

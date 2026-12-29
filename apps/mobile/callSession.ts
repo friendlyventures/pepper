@@ -107,13 +107,14 @@ type Attempt = {
   checkingVisual?: boolean;
   generation?: number;
   operation: number;
+  muteRevision: number;
   requested?: CallCommand;
   requestedAt?: number;
   awaitingPresenter?: boolean;
   id: string; peer: string; caller: boolean;
   homes?: ReturnType<HomeTrials>;
   observed?: boolean;
-  queryingRoute?: boolean;
+  queryingRoute?: symbol;
   lostAt?: number; opening?: boolean; local?: string; connected?: boolean; connecting?: boolean; startedAt: number;
 };
 
@@ -137,26 +138,41 @@ export function createCalls(binding: Binding) {
   // The system owns the answer and audio even after React remounts. A
   // paired snapshot alone never adopts that audio or opens a second call.
   let systemCall: Active | undefined;
-  let checkingSystem = false;
+  let checkingSystem: Active | undefined;
+  let awaitingRing = false;
+  let preparedSystemCall: string | undefined;
   const ring = engine.incomingCallsSupported && engine.ringPresent && engine.ringStatus && engine.ringAction
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
   async function inspectSystem(present: boolean) {
     const live = systemCall;
-    if (!ring || !live || (!present && checkingSystem)) return;
-    checkingSystem = true;
+    if (!ring || !live || checkingSystem === live) return;
+    if (present && live.expiresAt <= Date.now()) return;
+    checkingSystem = live;
     try {
       const status = JSON.parse(await ring.ringStatus());
       if (disposed || live !== systemCall || !approved(live.peer)) return;
       if (live.state === 'ringing') {
-        if (present && !status.active && (!status.pairing || status.available === false) && status.state === 'idle') {
+        // Poll through a closing sibling session or a failed status read.
+        // Never retry a presentation the OS might already have handled.
+        if (!present || live.expiresAt <= Date.now()) return;
+        if (status.active && status.callId !== live.id) return;
+        awaitingRing = false;
+        if (!status.active && (!status.pairing || status.available === false) && status.state === 'idle') {
           // Opt-out or expired local authorization before the node noticed.
           systemCall = undefined;
           current = { id: live.id, peer: live.peer, kind: 'voice', phase: 'incoming', muted: false, minimized: false };
           emit();
-        } else if (present && live.ringEvent && live.expiresAt > Date.now()) {
+        } else if (!status.active && live.ringEvent) {
           await ring.ringPresent(live.ringEvent, live.expiresAt);
         }
         return;
+      }
+      // Native ownership is already established. Let a mounted composer
+      // collect the interrupted voice note without reopening either device.
+      if (status.active && status.callId === live.id && preparedSystemCall !== live.id &&
+          ['connecting', 'connected', 'reconnecting'].includes(status.state)) {
+        preparedSystemCall = live.id;
+        void binding.prepareAudio?.().catch(() => {});
       }
       if (!status.active || status.callId !== live.id ||
           (status.state !== 'connected' && status.state !== 'reconnecting')) {
@@ -174,7 +190,7 @@ export function createCalls(binding: Binding) {
     } catch {
       // An unavailable bridge cannot authorize a second answer.
     } finally {
-      checkingSystem = false;
+      if (checkingSystem === live) checkingSystem = undefined;
     }
   }
   function systemAction(id: string, action: 'mute' | 'unmute' | 'end') {
@@ -233,8 +249,10 @@ export function createCalls(binding: Binding) {
   const supports = (peer: string, kind: CallKind) =>
     kind === 'voice' || (kind === 'video' && !!capabilities()?.video && !!snapshot?.videoPeers?.includes(peer));
   const canStart = (peer: string, kind: CallKind) => !privacy && !permission && available(peer) && supports(peer, kind);
+  const expired = (live: Active) => live.direction === 'incoming' && live.state === 'ringing' &&
+    Number.isFinite(live.expiresAt) && live.expiresAt <= Date.now();
   const canAnswer = (id: string, kind: CallKind) =>
-    current?.id === id && current.phase === 'incoming' &&
+    current?.id === id && current.phase === 'incoming' && snapshot?.active?.id === id && !expired(snapshot.active) &&
     (kind === 'voice' || (kind === 'video' && current.kind === 'video' && !!capabilities()?.video));
 
   function closeMedia() {
@@ -276,12 +294,13 @@ export function createCalls(binding: Binding) {
           emit();
           return;
         }
+        const revision = ++a.muteRevision;
         void engine.voiceMute(id, muted).then(ok => {
-          if (!valid(a) || current?.id !== id) return;
+          if (!valid(a) || current?.id !== id || revision !== a.muteRevision) return;
           if (!ok) return fail(a);
           current = { ...current, muted };
           emit();
-        }, () => fail(a));
+        }, () => { if (revision === a.muteRevision) fail(a); });
       },
       minimize(id, minimized) {
         if (!disposed && current?.id === id) {
@@ -370,7 +389,7 @@ export function createCalls(binding: Binding) {
     permission = undefined;
     const id = incoming ?? binding.uuid();
     consentPending = true;
-    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video, operation: 0 };
+    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video, operation: 0, muteRevision: 0 };
     current = { id, peer, phase: incoming ? 'connecting' : 'calling', kind, muted: false, minimized: false };
     if (video) current.visual = {
       camera: true, screen: false, ready: false, local: 'off', remote: 'off',
@@ -728,7 +747,7 @@ export function createCalls(binding: Binding) {
         previous.missed === page.missed && previous.seen === page.seen &&
         !previous.videoPeers?.length && !page.videoPeers?.length &&
         previous.peers.length === page.peers.length && previous.peers.every((id, i) => id === page.peers[i])) return;
-    const live = page.active;
+    const live = page.active && !expired(page.active) ? page.active : null;
     if (privacy && (privacy.incoming
       ? live?.id !== current?.id || live?.state !== 'ringing'
       : !!live || !page.peers.includes(privacy.peer))) privacy = undefined;
@@ -753,7 +772,8 @@ export function createCalls(binding: Binding) {
       if (present) current = undefined;
       if (present || live.state !== systemCall?.state || live.id !== systemCall?.id) {
         systemCall = live;
-        void inspectSystem(present);
+        awaitingRing = live.state === 'ringing';
+        void inspectSystem(awaitingRing);
       }
       emit();
       markSeen();
@@ -906,12 +926,18 @@ export function createCalls(binding: Binding) {
   // up the media heartbeat or change the identity of a later call.
   function refreshRoute(a: Attempt) {
     if (!a.homes || a.queryingRoute) return;
-    a.queryingRoute = true;
-    void a.homes.route(state => directStatus(a, state)).then(route => {
+    const query = a.queryingRoute = Symbol();
+    // Continue retrying the transport while reconnecting, but never show
+    // a route sampled before the last liveness transition.
+    void a.homes.route(state => {
+      if (a.queryingRoute === query) directStatus(a, state);
+    }).catch(() => undefined).then(route => {
+      if (a.queryingRoute !== query) return;
+      a.queryingRoute = undefined;
       if (!valid(a) || current?.id !== a.id || current.phase !== 'active' || current.route === route) return;
       current = { ...current, route };
       emit();
-    }).catch(() => {}).finally(() => { a.queryingRoute = false; });
+    });
   }
 
   function tick() {
@@ -922,7 +948,17 @@ export function createCalls(binding: Binding) {
     }
     const a = attempt;
     if (inBackground && !a) return;
-    if (systemCall?.state === 'connected') void inspectSystem(false);
+    if (!a && snapshot?.active && expired(snapshot.active) &&
+        (current?.phase === 'incoming' || systemCall?.state === 'ringing')) {
+      systemCall = undefined;
+      current = undefined;
+      permission = undefined;
+      privacy = undefined;
+      emit();
+      sync();
+      return;
+    }
+    if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a);
     if (privacy && !approved(privacy.peer)) privacy.cancel();
     if (current && !approved(current.peer)) return end(current.id);
@@ -935,12 +971,14 @@ export function createCalls(binding: Binding) {
         // later. Give both a full recovery window after the first report.
         if (!ok && a.lostAt === undefined) {
           a.lostAt = Date.now();
+          a.queryingRoute = undefined;
           current = { ...current, phase: 'reconnecting', route: undefined };
           emit();
         } else if (!ok && a.lostAt !== undefined && Date.now() - a.lostAt >= 30000) {
           fail(a);
         } else if (ok && a.lostAt !== undefined) {
           a.lostAt = undefined;
+          a.queryingRoute = undefined;
           current = { ...current, phase: 'active', route: a.homes ? undefined : 'direct' };
           emit();
         }
@@ -971,6 +1009,7 @@ export function createCalls(binding: Binding) {
       if (event.action === 'end') end(event.id);
       else if (event.action === 'stopScreen') chooseVisual(event.id, 'screen', false);
       else if (event.action === 'mute' && typeof event.muted === 'boolean') {
+        ++attempt.muteRevision;
         current = { ...current, muted: event.muted };
         emit();
       }

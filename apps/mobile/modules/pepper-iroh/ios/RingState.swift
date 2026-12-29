@@ -51,10 +51,11 @@ struct RingLedger {
     seen = seen.filter { $0.value > now }
     guard let invite else { return required ? .dismiss : .ignore }
     if current == invite.event { return .duplicate }
-    guard enrolled, current == nil, seen[invite.event] == nil, seen.count < 64 else {
+    guard enrolled, seen[invite.event] == nil, seen.count < 64 else {
       return required ? .dismiss : .ignore
     }
     seen[invite.event] = invite.expires
+    if current != nil { return required ? .dismiss : .ignore }
     return .start
   }
 }
@@ -90,8 +91,9 @@ struct RingState {
     return true
   }
 
-  mutating func activate() {
-    if won && !terminal { activated = true }
+  mutating func activate(elapsed: UInt64) {
+    guard won, !terminal, let activationDeadline, elapsed < activationDeadline else { return }
+    activated = true
   }
 
   mutating func stop() -> Step {

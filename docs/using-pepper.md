@@ -26,6 +26,12 @@ Choose **Mute** to silence your microphone. Minimize the call to keep chatting, 
 
 Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission and the first-call explanation are specific to each device.
 
+### Receive calls while your phone is locked
+
+If your app and node support it, turn on message notifications first. In **Settings → Notifications**, turn on **Incoming voice calls**. Read the connection details, choose **Enable** and allow the microphone. Keep Pepper open until setup finishes. Each phone or tablet has its own switch.
+
+You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
+
 ## Testing camera and screen sharing
 
 These controls are in development. The phone button stays in an eligible chat, next to Search. A video call can be answered with **Audio only**. That keeps your camera off while letting you see the caller. The microphone and camera have separate permission prompts.

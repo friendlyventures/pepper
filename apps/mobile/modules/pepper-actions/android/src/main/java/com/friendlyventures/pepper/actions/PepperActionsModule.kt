@@ -145,7 +145,7 @@ class PepperActionsModule : Module() {
     AsyncFunction("stopPlayback") { voice.stopPlayback() }
     AsyncFunction("pausePlayback") { voice.pause() }
     AsyncFunction("resumePlayback") { voice.resume() }
-    OnActivityEntersBackground { voice.cancel(); voice.stopPlayback() }
+    OnActivityEntersBackground { voice.background() }
     OnDestroy { voice.cancel(); voice.stopPlayback(); downloads.clear() }
     AsyncFunction("copyMedia") Coroutine { base64: String, kind: String -> copyMedia(appContext, base64, kind) }
     AsyncFunction("savePhoto") Coroutine { jpeg: String -> savePhoto(appContext, jpeg) }

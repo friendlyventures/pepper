@@ -36,6 +36,16 @@ import Foundation
     precondition(ledger.receive(invite, current: nil, enrolled: true, required: true, now: now) == .dismiss)
     precondition(ledger.receive(invite, current: nil, enrolled: true, required: false, now: now) == .ignore)
 
+    // A second invite dismissed during another call cannot be resurrected
+    // by a delayed foreground sync or mandatory push after hangup.
+    for required in [true, false] {
+      var busy = RingLedger()
+      let result = busy.receive(invite, current: id, enrolled: true, required: required, now: now)
+      precondition(result == (required ? .dismiss : .ignore))
+      precondition(busy.receive(invite, current: nil, enrolled: true, required: false, now: now + 1) == .ignore)
+      precondition(busy.receive(invite, current: nil, enrolled: true, required: true, now: now + 2) == .dismiss)
+    }
+
     func fresh() -> RingState { RingState(invite: invite, received: now) }
     let resolving = RingState.Status(state: .resolving, callId: nil, expiresAt: invite.expires)
     let status = try JSONDecoder().decode(RingState.Status.self, from: Data(
@@ -43,22 +53,26 @@ import Foundation
     let won = RingState.Status(state: .connecting, callId: id, expiresAt: now + 45_000)
     let ended = RingState.Status(state: .ended, callId: id, expiresAt: now)
     var unsolicited = fresh()
-    unsolicited.activate()
+    unsolicited.activate(elapsed: 0)
     precondition(unsolicited.advance(status, now: now, elapsed: 0, allowed: true) == .stop)
     var loser = fresh()
     precondition(loser.answer(now: now))
     precondition(loser.advance(ended, now: now, elapsed: 0, allowed: true) == .stop)
-    loser.activate()
+    loser.activate(elapsed: 0)
     precondition(loser.advance(status, now: now, elapsed: 0, allowed: true) == .stop)
     var pending = fresh()
     precondition(pending.advance(resolving, now: now, elapsed: 0, allowed: true) == .wait)
     precondition(pending.answer(now: now) && !pending.answer(now: now))
-    pending.activate() // Unrelated activation before the answer won.
+    pending.activate(elapsed: 0) // Unrelated activation before the answer won.
     precondition(pending.advance(won, now: now, elapsed: 0, allowed: true) == .fulfill)
     precondition(pending.advance(status, now: now, elapsed: 0, allowed: true) == .wait)
     var timeout = pending
     precondition(timeout.advance(status, now: now + 11_000, elapsed: 11_000, allowed: true) == .stop)
-    pending.activate()
+    // The OS activation may run before the first poll after the deadline.
+    var late = pending
+    late.activate(elapsed: 10_000)
+    precondition(late.advance(status, now: now + 10_000, elapsed: 10_000, allowed: true) == .stop)
+    pending.activate(elapsed: 0)
     precondition(pending.advance(won, now: now, elapsed: 0, allowed: true) == .wait)
     precondition(pending.advance(status, now: now, elapsed: 0, allowed: true) == .audio)
     for (wall, elapsed, policy) in [(0, 0, false), (2, 4900, true), (45000, 45000, true)] {

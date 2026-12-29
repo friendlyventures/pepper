@@ -32,7 +32,7 @@ internal val supportsRinging get() = BuildConfig.CALL_RINGING && Build.VERSION.S
 internal class RingAlerts(private val context: Context) {
   private val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
 
-  fun allowed(create: Boolean = false): Boolean {
+  fun allowed(create: Boolean = false, answered: Boolean = false): Boolean {
     if (!supportsRinging || !manager.areNotificationsEnabled() ||
       context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
       !context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return false
@@ -46,7 +46,8 @@ internal class RingAlerts(private val context: Context) {
         NotificationChannel(ACTIVE, "Answered calls", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
       ))
     }
-    return listOf(INCOMING, ACTIVE).all { (manager.getNotificationChannel(it)?.importance ?: 0) > 0 }
+    fun enabled(channel: String) = (manager.getNotificationChannel(channel)?.importance ?: 0) > 0
+    return enabled(ACTIVE) && (answered || enabled(INCOMING))
   }
 
   fun cancel() = manager.cancel(RING_TAG, NOTICE)
