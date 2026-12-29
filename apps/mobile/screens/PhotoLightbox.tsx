@@ -466,7 +466,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
       if (done) scheduleOnRN(finish);
     }));
   }
-  // Measure after React has committed the quote, while the keyboard is still down.
+  // Measure after React commits the quote, before removing the overlay.
   const returnToComposer = useEffectEvent(dismiss);
   useLayoutEffect(() => {
     if (returning) returnToComposer(returning);
