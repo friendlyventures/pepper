@@ -44,7 +44,7 @@ export function ThemePicker({ mode, active, light, dark, setMode, choose, deskto
   // Measure the actual pane, excluding the Duo rail or desktop sidebar.
   // Prefer two balanced rows over leaving one preview on a row by itself.
   const space = width ? (width + 10) / (fontScale * (desktop ? 87 : 95) + 10) : 3;
-  const columns = space >= 5 ? 5 : space >= 3 ? 3 : space >= 2 ? 2 : 1;
+  const columns = space >= 6 ? 6 : space >= 3 ? 3 : space >= 2 ? 2 : 1;
   const horizontal = columns === 1;
   const fullNames = horizontal && (width * 0.68 - 12) >= fontSize * fontScale * 6;
   const cardWidth = width ? Math.floor((width + 10) / columns) - 10 : '30%';
