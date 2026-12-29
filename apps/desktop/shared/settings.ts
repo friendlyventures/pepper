@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useAppearance } from '../../mobile/appearance';
+import type { SettingsSection } from '../../mobile/settingsSections';
+import { themeShortNames, useAppearance } from '../../mobile/appearance';
 import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
 import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
@@ -10,6 +11,8 @@ import type { NotificationControl, NotificationMode } from '../../mobile/model';
 
 export type SettingsProps = {
   visible: boolean;
+  section?: SettingsSection;
+  onSection: (section: SettingsSection) => void;
   onProfile: () => void;
   onInvitations: () => void;
   onSaved: (id: string) => void;
@@ -23,7 +26,7 @@ export function useDesktopSettings(visible: boolean) {
   const [confirm, setConfirm] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
-  const { endPreview } = useAppearance();
+  const { endPreview, mode, active } = useAppearance();
   // A covered Settings pane stays mounted to preserve its scroll position.
   useEffect(() => visible ? endPreview : undefined, [visible, endPreview]);
   const { refreshNodePath } = chat;
@@ -33,6 +36,9 @@ export function useDesktopSettings(visible: boolean) {
   const demo = chat.connection === 'demo';
   return {
     ...chat, channel, debug, demo, confirm, setConfirm,
+    appearanceSummary: mode === 'system' ? 'System' : themeShortNames[active],
+    notificationSummary: chat.notifications && (chat.notifications.busy ? 'Updating…'
+      : notificationLabels[notificationOptions(chat.notifications).mode]),
     routeSwitch: {
       title: 'Show node route',
       detail: 'Green for direct, amber for relay, gray when unknown or offline.',
