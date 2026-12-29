@@ -1,10 +1,18 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'incoming-call-setup', builds: { ios: 'App update', android: 'App update' },
+    changes: [
+      'On Pepper 1.1.3, incoming calls are now selected when you set up notifications. If you turned them off, they stay off. Check Settings → Notifications to finish setup on each phone.',
+      'The phone button stays in your contact’s chat. Voice call and Close now respond to taps on Android even if your finger moves slightly.',
+      'Answering near the end of a ring gives you the full time to connect. If the call ends before audio starts, Pepper tells you and offers the caller a retry.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'node-1-1-4', builds: { node: '1.1.4' },
     changes: [
       'Everyone on the node can now turn on incoming voice calls on a supported phone. No server configuration is required.',
-      'Lock-screen ringing is off by default on each phone.',
+      'The original 1.1.3 apps required you to turn on lock-screen ringing separately on each phone.',
     ],
   },
   {
