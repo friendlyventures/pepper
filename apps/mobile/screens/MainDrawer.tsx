@@ -90,7 +90,7 @@ export function MainDrawer({ close, open, share, newGroup, listWidth }: Props) {
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
-  drawer: { flex: 1, maxWidth: '100%', backgroundColor: color.background, boxShadow: '3px 0 14px #150a0a24' },
+  drawer: { flex: 1, maxWidth: '100%', backgroundColor: color.background, boxShadow: `3px 0 14px ${color.onlineRing}24` },
   flex: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingVertical: 8, paddingHorizontal: 18 },
