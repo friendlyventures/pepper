@@ -3,18 +3,18 @@
 const resume = 'After installing, reopen your original link. You can also sign in with your node ID and passkey.';
 export const downloads = {
   android: {
-    version: '1.1.1',
+    version: '1.1.2',
     url: 'https://play.google.com/apps/internaltest/4700506029455054493',
     requirements: resume,
   },
   mac: {
-    version: '1.1.4',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.4-20261229004134-universal.zip',
+    version: '1.1.9',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.9-20261229040943-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.1.3',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.3/Pepper-Setup-1.1.3-x64.exe',
+    version: '1.1.8',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.8/Pepper-Setup-1.1.8-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
