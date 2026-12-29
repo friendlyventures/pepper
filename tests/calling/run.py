@@ -76,7 +76,7 @@ def main():
         ],
         cwd=NODE,
         env={**os.environ, "PEPPER_TEST_VOICE_BIN": worker, "PEPPER_TEST_OPERATOR": operator,
-             "PEPPER_CALL_RING": "", "PEPPER_CALL_HOME": "", "PEPPER_IROH_ADDR": ""},
+             "PEPPER_CALL_HOME": "", "PEPPER_IROH_ADDR": ""},
         text=True,
         stdout=subprocess.PIPE,
     )

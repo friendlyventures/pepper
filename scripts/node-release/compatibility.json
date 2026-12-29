@@ -1,5 +1,5 @@
 {
-  "version": "1.1.3",
+  "version": "1.1.4",
   "minimum": "0.66.0",
-  "notes": "This update prepares Pepper Node for voice calls between contacts. Calling requires a compatible app and is still in development. No setup changes are needed. Optional forwarding through a participant’s node is off by default."
+  "notes": "Everyone on this node can now choose to receive voice calls while their phone is locked. In Pepper on a compatible phone, turn on message notifications and Incoming voice calls under Settings → Notifications. Each phone has its own switch. No node setup is needed."
 }

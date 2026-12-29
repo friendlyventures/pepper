@@ -37,8 +37,7 @@ impl Rig {
             tokio::process::Command::new(
                 std::env::var_os("PEPPER_TEST_OPERATOR").context("operator executable")?,
             )
-            .args(["--ignored", "--exact", "ring_operator", "--nocapture"])
-            .env_remove("PEPPER_CALL_RING"),
+            .args(["--ignored", "--exact", "ring_operator", "--nocapture"]),
         )?;
         let registration = json!({"action":"register","route":opaque(),"callRoute":opaque(),
             "trigger":opaque(),"credential":format!("ring1.{}",opaque()),"expires":now()+600_000});

@@ -456,6 +456,33 @@ async fn member(public: &Phone, owner: &Phone, relay: &RelayUrl, name: &str) -> 
     Ok(public.enroll(relay, &grant, name).await?.0)
 }
 
+#[tokio::test]
+async fn ringing_is_available_without_enrolling_any_device() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path().join("node");
+    let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
+    let relay = format!("http://{addr}").parse()?;
+    let (server, public, owner, _) = owner(&data, &relay, "Alex").await?;
+    let guest = member(&public, &owner, &relay, "Sam").await?;
+    let sync = json!({"action":"sync"});
+    public.call("/v1/calls", sync.clone(), 401).await?;
+    for phone in [&owner, &guest] {
+        let page = phone.call("/v1/calls", sync.clone(), 200).await?;
+        assert_eq!(page["callsRing"], 1);
+        assert_eq!(page["ringRegistered"], false);
+    }
+    drop(server);
+    let (_restarted, _) = start(&data, &relay, Some(false)).await?;
+    for phone in [&owner, &guest] {
+        let id = phone.link.remote_id().to_string();
+        let restored = Phone::connect(&relay, &id, &phone.token).await?;
+        let page = restored.call("/v1/calls", sync.clone(), 200).await?;
+        assert_eq!(page["callsRing"], 1);
+        assert_eq!(page["ringRegistered"], false);
+    }
+    Ok(())
+}
+
 async fn page(phone: &Phone, groups: bool, after: i64) -> Result<Value> {
     if groups {
         phone
