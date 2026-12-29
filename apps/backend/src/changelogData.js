@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'node-1-1-3', builds: { node: '1.1.3' },
+    changes: [
+      'This update prepares your node for voice calls between contacts once compatible apps are available.',
+      'Background ringing and forwarding encrypted audio through your node are off by default.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'viewer-playback', builds: { ios: 'App update', android: 'App update', mac: '1.1.16', windows: '1.1.15' },
     changes: [
       'On Mac and Windows, narrowing the window with Search open keeps the viewer on screen.',
