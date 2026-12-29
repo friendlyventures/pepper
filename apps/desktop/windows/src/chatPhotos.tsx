@@ -483,6 +483,9 @@ function MediaViewer(props: GalleryPage | Portrait) {
     magnify(zoom * Math.exp(-event.deltaY / 100), event.clientX, event.clientY);
   });
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    // Another modal, such as an incoming call, can cover the still-open viewer.
+    const dialog = event.target instanceof Element && event.target.closest('dialog');
+    if (dialog && !dialog.contains(surface.current)) return;
     const command = event.ctrlKey || event.metaKey;
     // Native sliders own their arrow keys. The rest of the viewer pages the gallery.
     if (event.target instanceof HTMLInputElement && event.target.type === 'range' && event.key.startsWith('Arrow')) return;

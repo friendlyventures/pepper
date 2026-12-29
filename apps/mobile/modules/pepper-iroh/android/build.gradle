@@ -10,9 +10,26 @@ dependencies {
   implementation 'com.facebook.react:react-android'
 }
 
+// Default releases must not request the optional call service permissions.
+def continuation = providers.gradleProperty('pepperCallContinuation').getOrElse('false') == 'true'
+def ringing = continuation && providers.gradleProperty('pepperCallRinging').getOrElse('false') == 'true'
+def projection = continuation && providers.gradleProperty('pepperCallProjection').getOrElse('false') == 'true'
 android {
   namespace "com.friendlyventures.pepper.iroh"
-  defaultConfig { consumerProguardFiles 'consumer-rules.pro' }
+  buildFeatures { buildConfig = true }
+  defaultConfig {
+    consumerProguardFiles 'consumer-rules.pro'
+    buildConfigField 'boolean', 'CALL_CONTINUATION', continuation.toString()
+    buildConfigField 'boolean', 'CALL_RINGING', ringing.toString()
+    manifestPlaceholders.pepperCallRinging = ringing.toString()
+    buildConfigField 'boolean', 'CALL_PROJECTION', projection.toString()
+  }
+  if (continuation) {
+    buildTypes.configureEach { variant ->
+      def overlay = projection ? 'projection' : 'continuation'
+      android.sourceSets.getByName(variant.name).manifest.srcFile("src/$overlay/AndroidManifest.xml")
+    }
+  }
 }
 
 // Link the same Rust archive as iOS. Never silently ship an APK without its ABI.
@@ -23,6 +40,14 @@ def nativeIroh = tasks.register('buildIroh', Exec) {
   inputs.files(fileTree('../../../../../packages/relay-routing') { include 'Cargo.toml', 'src/**' })
   outputs.file(output.map { it.file('arm64-v8a/libpepper_iroh.so') })
   environment 'NDK', new File(android.sdkDirectory, "ndk/" + android.ndkVersion)
+  environment "CMAKE", new File(android.sdkDirectory, "cmake/3.30.5/bin/cmake")
   commandLine 'sh', 'build.sh', output.get().asFile
 }
-tasks.named('preBuild').configure { dependsOn nativeIroh }
+def notices = layout.buildDirectory.dir("generated/voiceNotices")
+android.sourceSets.main.assets.srcDir(notices.get().asFile)
+def voiceNotices = tasks.register("voiceNotices", Sync) {
+  inputs.file("../ios/LICENSE-VOICE.txt")
+  from("../ios/LICENSE-VOICE.txt")
+  into(notices)
+}
+tasks.named('preBuild').configure { dependsOn nativeIroh, voiceNotices }

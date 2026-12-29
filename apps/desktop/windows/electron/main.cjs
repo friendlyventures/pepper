@@ -56,6 +56,7 @@ async function start() {
   Menu.setApplicationMenu(null);
   const runtime = require('./runtime.cjs');
   const clock = runtime.readClock();
+  const voice = runtime.voiceAvailable();
   protocol.handle('pepper-app', request => content.serve(request, path.join(__dirname, '../dist')));
   const ses = session.defaultSession;
   const allowed = (page, permission, details, audioOnly) => !!page && page === win?.webContents &&
@@ -96,7 +97,7 @@ async function start() {
   shell.install(win);
   const updater = require('./updater.cjs').install(win);
   require('./activity.cjs').install(win, updater.setForeground);
-  runtime.install(win, await clock);
+  runtime.install(win, await clock, await voice);
   require('./notifications.cjs').install(win, updater);
   await win.loadURL(shell.appURL);
   // loadURL has committed the document and its preload. isLoadingMainFrame()

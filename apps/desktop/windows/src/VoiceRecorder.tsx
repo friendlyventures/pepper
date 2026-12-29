@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { onPrepareCallAudio } from '../../../mobile/prepareCallAudio';
 import { Mic, Square, Trash2 } from 'lucide-react';
 import type { ChatAttachment } from '../../../mobile/model';
 import { cancelVoice, startVoice, stopVoice } from './attachmentIO';
@@ -28,6 +29,14 @@ export function VoiceRecorder({ focused, finish }: {
   }
   const timeout = useEffectEvent(stop);
   const discard = useEffectEvent(() => finish());
+  useLayoutEffect(() => onPrepareCallAudio(async () => {
+    if (stoppingNow.current) return;
+    if (seconds !== undefined) return stop();
+    // Ignore a late getUserMedia grant and release its stream immediately.
+    active.current = false;
+    await cancelVoice();
+    finish();
+  }));
   useEffect(() => {
     active.current = true;
     stopVoicePreview();

@@ -27,7 +27,7 @@ function Session({ device, disconnect, invitation, dismiss, focused }: {
   device: Device; disconnect: () => void; invitation: Invitation | null; dismiss: () => void; focused: boolean;
 }) {
   const present = useDesktopPresence(onActivity);
-  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, waitForChanges, present);
+  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, false, waitForChanges, present);
   useNotificationPhotos(device, chat.loadImage);
   const releases = useReleaseUpdates(chat.nodeUpdates?.current, chat.nodeUpdates && !chat.nodeUpdates.unsupported ? fetchReleases : false);
   useNodeReleaseHint(chat.nodeUpdates, releases.node);

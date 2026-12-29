@@ -29,7 +29,9 @@ jobs:
           java-version: '21'
       - name: Install Android tools and Rust target
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0' >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.30.5' >/dev/null
+          test -x "$ANDROID_HOME/cmake/3.30.5/bin/cmake"
+          test -x "$ANDROID_HOME/cmake/3.30.5/bin/ninja"
           test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
           rustup target add aarch64-linux-android
       - run: npm ci

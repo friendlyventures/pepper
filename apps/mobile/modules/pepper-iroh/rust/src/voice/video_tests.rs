@@ -1,0 +1,159 @@
+use super::*;
+
+// Synthetic 16x16 solid-blue x264 baseline, one IDR with parameter sets
+// followed by one P picture. Decoder independently verified with FFmpeg.
+const IDR: &[u8] = &[
+    0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x0a, 0xd9, 0x1e, 0xc0, 0x44, 0, 0, 3, 0, 4, 0, 0, 3, 0, 0xf2,
+    0x3c, 0x48, 0x99, 0x20, 0, 0, 0, 1, 0x68, 0xcb, 0x83, 0xcb, 0x20, 0, 0, 1, 0x65, 0x88, 0x84, 4,
+    0xbc, 0x46, 0x28, 0, 0x0c, 0xc4, 0xc7, 0, 1, 0x7d, 0x68, 0xe0, 0, 0x22, 0x43, 0x80,
+];
+const DELTA: &[u8] = &[0, 0, 0, 1, 0x41, 0x9a, 0x38, 9, 0x7a, 0x80];
+
+fn info(h: u64) -> Value {
+    serde_json::from_str(&video(h, r#"{"op":"status"}"#).unwrap()).unwrap()
+}
+
+fn select(h: u64, generation: u64, source: &str) -> Option<u64> {
+    let json = json!({"op":"source","generation":generation,"source":source});
+    serde_json::from_str::<Value>(&video(h, &json.to_string())?).ok()?["epoch"].as_u64()
+}
+
+#[test]
+fn video_is_opt_in_and_retires_before_voice_fallback() {
+    let _guard = DEVICES.lock().unwrap();
+    let legacy = Device::new(true);
+    assert!(video(legacy.0, r#"{"op":"enable"}"#).is_none());
+    assert!(select(legacy.0, 1, "camera").is_none());
+    drop(legacy);
+
+    let a = Device::open(true, true);
+    let b = Device::open(false, true);
+    let handles = [a.0, b.0];
+    assert!(select(a.0, 1, "screen").is_none());
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    wait(|| handles.iter().all(|&h| info(h)["ready"] == true));
+    assert_eq!(info(b.0)["remote"], "off");
+    let camera = Metadata {
+        generation: 1,
+        epoch: select(a.0, 1, "camera").unwrap(),
+        timestamp_us: 1,
+        width: 16,
+        height: 16,
+        kind: 1,
+        keyframe: 1,
+    };
+    wait(|| info(b.0)["remote"] == "camera");
+    assert!(!video_send(
+        a.0,
+        Metadata {
+            keyframe: 0,
+            ..camera
+        },
+        DELTA
+    ));
+    assert!(!video_send(a.0, camera, DELTA));
+    assert!(unsafe { pepper_voice_video_send(a.0, &camera, IDR.as_ptr(), IDR.len()) });
+    let mut out = vec![0; 512 * 1024];
+    let mut received = Metadata::default();
+    wait(|| {
+        let len =
+            unsafe { pepper_voice_video_read(b.0, &mut received, out.as_mut_ptr(), out.len()) };
+        len == IDR.len()
+    });
+    assert_eq!(&out[..IDR.len()], IDR);
+    assert_eq!(received.epoch, info(b.0)["remoteEpoch"]);
+    assert_eq!(
+        (received.generation, received.kind, received.timestamp_us),
+        (1, 1, 1)
+    );
+    let delta = Metadata {
+        keyframe: 0,
+        timestamp_us: 33_334,
+        ..camera
+    };
+    assert!(video_send(a.0, delta, DELTA));
+    wait(|| video_read(b.0).is_some_and(|(_, bytes)| bytes == DELTA));
+    assert!(video(b.0, r#"{"op":"keyframe","generation":1}"#).is_some());
+    wait(|| info(a.0)["keyframe"] == true);
+    // Stalling the decoder cannot grow a backlog or hand off stale deltas.
+    assert!(video_send(
+        a.0,
+        Metadata {
+            timestamp_us: 66_667,
+            ..camera
+        },
+        IDR
+    ));
+    wait(|| visual::pending(b.0) == 1);
+    assert!(video_send(
+        a.0,
+        Metadata {
+            timestamp_us: 100_000,
+            ..delta
+        },
+        DELTA
+    ));
+    wait(|| visual::pending(b.0) == 2);
+    assert!(video_send(
+        a.0,
+        Metadata {
+            timestamp_us: 133_333,
+            ..delta
+        },
+        DELTA
+    ));
+    wait(|| visual::pending(b.0) == 0 && info(a.0)["keyframe"] == true);
+    assert!(select(a.0, 1, "paused").is_some());
+    wait(|| info(b.0)["remote"] == "paused");
+    assert!(!video_send(a.0, camera, IDR));
+    let screen = Metadata {
+        kind: 2,
+        epoch: select(a.0, 1, "screen").unwrap(),
+        ..camera
+    };
+    assert!(!video_send(a.0, Metadata { kind: 2, ..camera }, IDR));
+    assert!(video_send(a.0, screen, IDR));
+    wait(|| visual::pending(b.0) == 1);
+    assert!(select(a.0, 1, "off").is_some());
+    wait(|| info(b.0)["remote"] == "off");
+    assert!(video_read(b.0).is_none());
+
+    let _approved = trial(handles, 1, 1);
+    replace(handles, 2);
+    wait(|| {
+        handles
+            .iter()
+            .all(|&h| info(h)["generation"] == 2 && info(h)["ready"] == true)
+    });
+    assert!(select(a.0, 1, "screen").is_none());
+    let active = Metadata {
+        generation: 2,
+        epoch: select(a.0, 2, "screen").unwrap(),
+        ..screen
+    };
+    assert!(video_send(a.0, active, IDR));
+    wait(|| video_read(b.0).is_some_and(|(m, _)| m.generation == 2 && m.kind == 2));
+    audio(&a, &b);
+    command(a.0, json!({"op":"directRevoke","generation":2})).unwrap();
+    wait(|| {
+        handles
+            .iter()
+            .all(|&h| status(h) == 1 && info(h)["ready"] == false)
+    });
+    assert!(!video_send(a.0, active, IDR));
+    assert!(select(a.0, 2, "camera").is_none());
+    audio(&a, &b);
+    replace(handles, 3);
+    wait(|| {
+        handles
+            .iter()
+            .all(|&h| info(h)["generation"] == 3 && info(h)["ready"] == true)
+    });
+    assert_eq!(info(a.0)["local"], "off");
+    assert_eq!(info(b.0)["remote"], "off");
+    assert!(!video_send(a.0, active, IDR));
+}

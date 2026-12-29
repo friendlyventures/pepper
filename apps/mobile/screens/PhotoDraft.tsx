@@ -15,6 +15,7 @@ import { releaseDraftSource } from '../mobileMediaExport';
 import { changePickQuality, type PickSlot, type PreparedPick, type QualityChoice, readyToSend, togglePickMotion, updatePick } from '../pickerSelection';
 import { type TrayAction, type PickEvent, PhotoTray } from './PhotoTray';
 import { useScreen } from './Screen';
+import { CallCover } from './CallMenu';
 import { useImagePaste } from './useImagePaste';
 
 const slide = { duration: 300, easing: Easing.bezier(0.34, 0.72, 0.45, 1) };
@@ -175,7 +176,8 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
   }
   const original = !!photos[0]?.asFile;
   const viewingPhoto = useContext(PhotoPresentation)?.viewing;
-  useImagePaste(input, enabled && !original && !viewingPhoto, append);
+  const dismissCall = useContext(CallCover);
+  useImagePaste(input, enabled && !original && !viewingPhoto && !dismissCall, append);
 
   const onAttach = attach ? (kind: TrayAction) => {
     if (staged.current.length || (kind === 'gif' && !gifEnabled)) return;

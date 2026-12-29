@@ -1,6 +1,7 @@
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Search, Video } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video } from 'lucide-react';
+import { useCalls } from '../../shared/useCalls';
 import { chatToolbar, type SidebarAction } from '../../shared/transcript';
 import { fileAuthor, posted, profileCategories, profilePage } from '../../shared/chatProfile';
 import { useGroupConnection } from '../../shared/useGroupConnection';
@@ -102,6 +103,37 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </>;
 }
 
+export function CallButton({ peer, inChat = false }: { peer: Person; inChat?: boolean }) {
+  const { start, callChoices, roster } = useCalls(peer, inChat ? 'chat' : 'history');
+  const [choosing, choose] = useState(false);
+  if (!start) {
+    if (choosing) choose(false);
+    return null;
+  }
+  const label = `Call ${peer.name}`;
+  return <>
+    <button className="chat-round chat-glass" aria-label={label} title={label}
+      aria-haspopup="dialog" aria-expanded={choosing} onMouseDown={event => event.preventDefault()}
+      onClick={() => choose(true)}><Glass/><Phone size={17}/></button>
+    {choosing && <Dialog data-glass="panel" className="chat-confirm" aria-label={label} dismiss={() => choose(false)}>
+      <div className="win-form">
+        <h2 className="win-truncate" tabIndex={-1} data-initial-focus>{label}</h2>
+        {roster.map(({ person, name }) => <div className="call-member" key={person.id}>
+          <Avatar person={person} size={28}/><bdi className="win-truncate">{name}</bdi>
+        </div>)}
+        {callChoices.map(({ kind, label }) =>
+          <button key={kind} className="win-action" onClick={() => {
+            choose(false);
+            start(kind);
+          }}>
+            {kind === 'voice' ? <Phone size={16}/> : <Video size={16}/>}{label}
+          </button>)}
+        <button className="win-action" onClick={() => choose(false)}>Cancel</button>
+      </div>
+    </Dialog>}
+  </>;
+}
+
 export function ToolbarActions({ find, sidebar, disabled }: {
   find?: () => void; sidebar?: SidebarAction; disabled?: boolean;
 }) {
@@ -135,6 +167,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const body = useRef<HTMLDivElement>(null);
   const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
   const [kind, select] = useState<SharedKind>();
+  const { start, callChoices } = useCalls(kind || member === 'member' ? undefined : peer);
   const [portrait, setPortrait] = useState<string>();
   const [draft, setDraft] = useState<string | null>();
   const [selected, setSelected] = useState<string>();
@@ -317,6 +350,10 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
     <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
       <OverlayScrollbar/>
       <div className="win-profile-body" data-overview={!kind || undefined}>
+        {start && <div className="win-buttons">
+          {callChoices.map(({ kind, label }) =>
+            <button className="win-action" key={kind} onClick={() => start(kind)}>{label}</button>)}
+        </div>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
           <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}

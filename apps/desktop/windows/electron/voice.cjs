@@ -1,0 +1,223 @@
+'use strict';
+
+const { execFile, spawn } = require('node:child_process');
+const { homeRoutes } = require('./voice-home.cjs');
+const callId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const endpointId = /^[0-9a-f]{64}$/;
+const bounded = value => typeof value === 'string' && value.length > 0 && value.length <= 1024;
+const unavailable = () => new Error('Voice unavailable.');
+
+// Old or non-voice helpers must never cause the renderer to advertise calling.
+function probe(binary, run = execFile) {
+  return new Promise(resolve => {
+    const child = run(binary, ['--voice-version', '--observation', '--home'],
+      { windowsHide: true, timeout: 1500, maxBuffer: 64 }, (error, output) => {
+        const version = error ? '' : output.trim();
+        if (version === 'pepper-voice/1+observation+home') return resolve('home');
+        resolve(version === 'pepper-voice/1+observation' ? 'observation' : version === 'pepper-voice/1');
+      });
+    child.stdin?.end();
+  }).catch(() => false);
+}
+
+// One process for one call. A Close can interrupt even a blocked driver or
+// handshake without affecting chat. No playback samples are sent over IPC.
+function worker(binary, launch, onExit) {
+  const proc = launch(binary, ['--voice'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const pending = [];
+  const controls = new Map();
+  let sequence = 0;
+  let buffer = '';
+  let closed = false;
+  function stop() {
+    if (closed) return;
+    closed = true;
+    proc.stdin.destroy();
+    proc.kill();
+    for (const item of pending.splice(0)) {
+      clearTimeout(item.timer);
+      item.reject(unavailable());
+    }
+    for (const item of controls.values()) {
+      clearTimeout(item.timer);
+      item.resolve('');
+    }
+    controls.clear();
+    onExit();
+  }
+  proc.on('error', stop);
+  proc.on('exit', stop);
+  proc.stdin.on('error', stop);
+  proc.stdout.on('error', stop);
+  proc.stdout.on('end', stop);
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', part => {
+    buffer += part;
+    if (buffer.length > 8192) return stop();
+    for (;;) {
+      const end = buffer.indexOf('\n');
+      if (end < 0) return;
+      let value;
+      try { value = JSON.parse(buffer.slice(0, end)); } catch { return stop(); }
+      buffer = buffer.slice(end + 1);
+      if (Number.isInteger(value?.sequence)) {
+        const control = controls.get(value.sequence);
+        if (!control) continue; // late optional reply, never consume an audio acknowledgement
+        controls.delete(value.sequence);
+        clearTimeout(control.timer);
+        control.resolve(typeof value.result === 'string' && value.result.length <= 4096 ? value.result : '');
+        continue;
+      }
+      const item = pending[0];
+      if (!item) return stop();
+      const valid = item.op === 'open' ? bounded(value)
+        : item.op === 'confirm' ? value === '' || bounded(value)
+        : item.op === 'alive' || item.op === 'probe' ? typeof value === 'boolean'
+        : value === true;
+      if (!valid) return stop();
+      pending.shift();
+      clearTimeout(item.timer);
+      item.resolve(value);
+    }
+  });
+
+  function send(command, timeout = 3000) {
+    const line = JSON.stringify(command) + '\n';
+    if (closed || pending.length >= 4 || Buffer.byteLength(line) > 4096) {
+      stop();
+      throw unavailable();
+    }
+    return new Promise((resolve, reject) => {
+      pending.push({ op: command.op, resolve, reject, timer: setTimeout(stop, timeout) });
+      proc.stdin.write(line);
+    });
+  }
+  // A pending direct handshake never consumes a home response or vice versa.
+  function home(json, retry = false) {
+    const count = [...controls.values()].filter(item => item.retry === retry).length;
+    if (closed || count >= (retry ? 2 : 4) || Buffer.byteLength(json) > 4096) return Promise.resolve('');
+    const id = ++sequence;
+    const line = JSON.stringify({ op: retry ? 'retry' : 'home', sequence: id, json }) + '\n';
+    if (Buffer.byteLength(line) > 8192) return Promise.resolve('');
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { controls.delete(id); resolve(''); }, retry ? 5000 : 2000);
+      controls.set(id, { resolve, timer, retry });
+      proc.stdin.write(line);
+    });
+  }
+  return { send, stop, home };
+}
+
+function createVoice(binary, allowed, focused, onLive, launch = spawn) {
+  let grant = 0;
+  let active;
+  let accepted;
+  // Pin the connection used for the authenticated account response independently
+  // of any candidate, peer signaling or observation report supplied later.
+  function accountReply(endpoint, command, raw, sent) {
+    if (!active && grant <= performance.now()) return;
+    const { status, body } = JSON.parse(raw);
+    if (status !== 200 || body?.version !== 1) return;
+    if (!active) {
+      accepted = body.active?.state === 'connected' ? {
+        id: body.active.id, endpoint, peer: body.active.peer, direction: body.active.direction,
+        homes: body.callsHome === 1,
+      } : undefined;
+      return;
+    }
+    if (active.paired === endpoint) active.homes?.reply(command, body, sent);
+    // Only the exact, short-lived offers issued by this device's own home
+    // can be used. The raw payload, token and device history are never saved.
+    if (active.phase !== 'offered' || active.paired !== endpoint || body.owner !== endpoint ||
+      command.id !== active.id || command.generation !== 1 || command.endpoint !== active.endpoint) return;
+    if (command.action === 'observe' && !active.probed && Array.isArray(body.addresses) &&
+      body.addresses.length <= 8 && Number.isInteger(body.ttlMs) && body.ttlMs > 0 && body.ttlMs <= 5000) {
+      active.home = JSON.stringify({ id: endpoint, ips: body.addresses });
+      active.expires = performance.now() + body.ttlMs;
+    } else if (command.action === 'observation' && active.proof &&
+      body.endpoint === active.endpoint && typeof body.address === 'string') {
+      active.report = JSON.stringify({ id: active.endpoint, ips: [body.address] });
+    }
+  }
+  function reset() {
+    accepted = undefined;
+    grant = 0;
+    active?.worker.stop();
+  }
+  async function call(op, id, value, detail) {
+    if (op === 'permission') {
+      // Activated in the isolated preload on an explicit dial or answer.
+      accepted = undefined;
+      grant = !active && focused() && allowed() ? performance.now() + 45_000 : 0;
+      return grant !== 0;
+    }
+    if (op === 'home' && (!active || active.id !== id)) return '';
+    if (typeof id !== 'string' || !callId.test(id)) throw unavailable();
+    if (op === 'close') {
+      if (!active || active.id === id) reset();
+      return;
+    }
+    if (op === 'open') {
+      const granted = grant > performance.now();
+      grant = 0;
+      if (!granted || active || typeof value !== 'boolean' || !allowed()) throw unavailable();
+      const account = accepted?.id === id ? accepted : undefined;
+      const session = { id, phase: 'opening', paired: account?.endpoint };
+      accepted = undefined;
+      session.worker = worker(binary, launch, () => {
+        active = undefined;
+        if (session.phase === 'live') onLive(false);
+      });
+      active = session;
+      const offer = await session.worker.send({ op, id, caller: value }, 5000);
+      if (active !== session) throw unavailable();
+      session.endpoint = JSON.parse(offer).id;
+      if (account?.homes) session.homes = homeRoutes(account, value, session.worker.home);
+      session.phase = 'offered';
+      return offer;
+    }
+    const session = active;
+    if (!session || session.id !== id) throw unavailable();
+    if (!allowed()) {
+      reset();
+      throw unavailable();
+    }
+    if (op === 'home') return session.homes?.call(value, session.phase === 'live') ?? '';
+    if ((op === 'probe' || op === 'confirm') && session.phase === 'offered') {
+      const paired = value;
+      const payload = detail;
+      const valid = typeof paired === 'string' && endpointId.test(paired) &&
+        paired === session.paired && bounded(payload) && performance.now() < session.expires;
+      if (op === 'probe' && (!valid || session.probed || payload !== session.home)) return false;
+      if (op === 'confirm' && (!valid || !session.proof || payload !== session.report)) return '';
+      session.phase = 'discovering';
+      session.probed = true;
+      session.home = session.report = undefined;
+      const result = await session.worker.send(op === 'probe' ? { op, paired, home: payload }
+        : { op, paired, report: payload });
+      if (active !== session) throw unavailable();
+      session.proof = op === 'probe' && result;
+      session.observed = op === 'confirm' && !!result;
+      session.phase = 'offered';
+      return result;
+    }
+    const muted = detail;
+    if ((op === 'connect' || (op === 'connectObserved' && session.observed)) &&
+      session.phase === 'offered' && bounded(value) && typeof muted === 'boolean') {
+      session.phase = 'connecting';
+      await session.worker.send({ op, offer: value, muted }, 15_000);
+      if (active !== session) throw unavailable();
+      session.phase = 'live';
+      onLive(true);
+      return true;
+    }
+    if (session.phase === 'live') {
+      if (op === 'alive') return session.worker.send({ op });
+      if (op === 'mute' && typeof value === 'boolean') return session.worker.send({ op, muted: value });
+    }
+    throw unavailable();
+  }
+  return { call, reset, accountReply };
+}
+
+module.exports = { probe, createVoice };

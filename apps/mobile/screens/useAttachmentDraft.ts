@@ -1,11 +1,13 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { cancelVoice, startVoice, stopVoice } from '../attachmentIO';
 import { discardOriginal, pickOriginal } from '../mobileLargeFiles';
 import type { ChatAttachment } from '../model';
 import { clearPlayback } from './AttachmentRow';
+import { onPrepareCallAudio } from '../prepareCallAudio';
+import { CallAudio } from './CallAudio';
 import type { OtherAttachment } from './PhotoTray';
 
 type Pending = { kind: OtherAttachment; started?: number; stopping?: boolean };
@@ -14,7 +16,10 @@ type Draft = Pending | { ready: ChatAttachment };
 // Keep a synchronous reservation across permission prompts and native pickers.
 // Discarding a pending operation invalidates its result even on the same chat.
 export function useAttachmentDraft(writable: boolean, allowLarge: boolean, report: (error: string) => void) {
+  const claimed = useContext(CallAudio);
   const current = useRef<Draft | undefined>(undefined);
+  const finishing = useRef<Promise<ChatAttachment> | undefined>(undefined);
+  const handedOff = useRef<Draft | undefined>(undefined);
   const [draft, setDraft] = useState<Draft>();
   const put = useCallback((value?: Draft) => {
     current.current = value;
@@ -41,6 +46,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
       // Android also backgrounds briefly while asking for microphone
       // permission. The native recorder checks foreground before starting.
       if (Platform.OS === 'android' && active && 'kind' in active && !active.started) return;
+      // A call has already stopped this recorder. Let the in-flight
+      // conversion finish into its own draft even if the screen locks.
+      if (active && active === handedOff.current) return;
       cancelRecording();
     });
     return () => {
@@ -48,11 +56,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
       cancelRecording();
     };
   }, [discard]));
-  useEffect(() => {
-    if (!writable) discard();
-    return () => {
-      if (current.current) discard();
-    };
+  // A change in write access invalidates the previous draft, as does unmount.
+  useEffect(() => () => {
+    if (current.current) discard();
   }, [writable, discard]);
 
   const stop = useCallback(async () => {
@@ -61,14 +67,33 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
     const pending = { ...active, stopping: true };
     put(pending);
     try {
-      const ready = await stopVoice();
+      finishing.current = stopVoice();
+      const ready = await finishing.current;
       if (current.current === pending) put({ ready });
     } catch (error) {
       if (current.current !== pending) return;
       discard();
       report(error instanceof Error ? error.message : 'Couldn’t finish the recording.');
-    }
+    } finally { finishing.current = undefined; }
   }, [discard, put, report]);
+
+  // Finish into the unsent draft before handing off the microphone. If
+  // permission is still pending, invalidate that request before it can start.
+  useLayoutEffect(() => onPrepareCallAudio(async () => {
+    const active = current.current;
+    if (!active || !('kind' in active) || active.kind !== 'voice') return;
+    if (active.started) {
+      // stop() reports failures to the composer. Await the original native
+      // operation as well so a failure also prevents call acquisition.
+      if (!active.stopping) void stop();
+      const handoff = handedOff.current = current.current;
+      try { await finishing.current; }
+      finally { if (handedOff.current === handoff) handedOff.current = undefined; }
+    } else {
+      put();
+      await cancelVoice();
+    }
+  }), [put, stop]);
 
   const pending = draft && 'kind' in draft ? draft : undefined;
   useEffect(() => {
@@ -79,6 +104,7 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
 
   async function attach(kind: OtherAttachment) {
     if (!writable || current.current) return;
+    if (kind === 'voice' && claimed) return report('Finish your call before recording a voice message.');
     report('');
     const task = { kind };
     put(task);

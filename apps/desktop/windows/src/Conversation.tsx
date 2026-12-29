@@ -50,7 +50,7 @@ import { OverlayScrollbar } from './OverlayScrollbar';
 import { Avatar, OnlineDot } from './Avatar';
 import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
-import { PeerProfile, ToolbarActions } from './PeerProfile';
+import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
 import { Composer, desktopChatStyle, Quote, type Draft, type Action, type Launch } from './chatComposer';
 import { DeleteMessageDialog, MessageMenu, type MenuTarget } from './chatMenu';
 import { useMessageDeletion } from './chatDeletion';
@@ -864,7 +864,7 @@ function TypingIndicator({ peer, accountId, ids }: { peer: Person; accountId: st
 type Props = {
   messageMember?: (id: string) => void;
   showInChat?: (peer: string, message: Message) => void;
-  peer: Person; drafts: Map<string, Draft>; positions: Map<string, ReadingPosition>; focused: boolean; covered: boolean;
+  peer: Person; drafts: Map<string, Draft>; positions: Map<string, ReadingPosition>; focused: boolean; covered: boolean; obscured?: boolean;
   back?: { label: string; badge?: string; onClick: () => void };
   sidebar?: SidebarAction;
   onGalleryOpen?: () => void;
@@ -876,7 +876,7 @@ export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
+function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -934,7 +934,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, drafts, 
   const location = useLocationViewer(chat, peer.id);
   const active = focused && !location.point && !preview && !member && !menu && !forwarding && !deleting && !gallery && !details && !peer.deleted;
   // Don't mark messages as read behind the inline results panel.
-  const timeline = useTimeline(peer.id, active && !covered && !pickerOpen && !peer.saved && !closeSearch, page, selecting,
+  const timeline = useTimeline(peer.id, active && !covered && !obscured && !pickerOpen && !peer.saved && !closeSearch, page, selecting,
     positions, { initial, first, visit, explicit: !!target || !!closeSearch });
   useLayoutEffect(() => {
     if (!selecting || covered) return;
@@ -1176,6 +1176,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, drafts, 
         </span>
         <strong>{peer.name}</strong><ChevronRight size={14}/>
       </button>
+      {chat.calls && <CallButton inChat key={peer.id} peer={peer}/>}
       <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar}/>
     </header>}
     <footer className="chat-foot" ref={timeline.foot} inert={details}>

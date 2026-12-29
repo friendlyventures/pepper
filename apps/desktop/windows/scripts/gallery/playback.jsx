@@ -235,6 +235,15 @@ window.steps = {
     }
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
     check(!clip.muted && clip.volume === 0.32, 'Unmute lost the previous volume');
+    // An incoming call can open another modal without interrupting playback.
+    const call = document.body.appendChild(document.createElement('dialog'));
+    call.showModal();
+    call.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    check(!clip.muted, 'A shortcut in another dialog muted the clip');
+    check(call.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+      'The gallery stole Escape from another dialog');
+    call.close();
+    call.remove();
     seek.focus();
     // A 5s step clamps at either end of this 4s fixture. It must not page
     // the gallery or trigger a new download.

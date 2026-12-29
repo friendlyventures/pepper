@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.util.Base64
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.WeakHashMap
 import kotlin.concurrent.thread
 
 private const val SAMPLE_RATE = 16_000
@@ -57,39 +58,98 @@ private class Recording {
     }
   }
 
-  fun cancel() { stopped = true }
+  fun cancel(): Thread {
+    stopped = true
+    return reader
+  }
+
+  fun stop() {
+    cancel()
+    reader.awaitRelease()
+  }
 
   fun finish(): Map<String, Any> {
-    cancel()
-    reader.join(1000)
-    check(!reader.isAlive && length >= 32)
+    check(length >= 32)
     header(length).copyInto(bytes)
     return mapOf("durationMs" to (length + 16) / 32, "size" to HEADER + length,
       "jpeg" to Base64.encodeToString(bytes, 0, HEADER + length, Base64.NO_WRAP))
   }
 }
 
+private fun Thread.awaitRelease() {
+  join(1000)
+  check(!isAlive)
+}
+
 internal class VoiceMessages {
+  // Notification answers can bypass the JS composer, even with an active
+  // React context. Serialize takeover and delayed note starts across reloads.
+  companion object {
+    private val clients = WeakHashMap<VoiceMessages, Unit>()
+    private val retiring = WeakHashMap<Thread, Unit>()
+    private var call: Runnable? = null
+
+    private fun awaitCancellations() {
+      for (reader in retiring.keys.toList()) reader.awaitRelease()
+      retiring.clear()
+    }
+
+    @JvmStatic fun claimForCall(): Runnable = synchronized(this) {
+      check(call == null)
+      val token = object : Runnable {
+        override fun run() = synchronized(Companion) {
+          if (call === this) call = null
+        }
+      }
+      call = token
+      try {
+        awaitCancellations()
+        for (client in clients.keys.toList()) {
+          // Stop capture but leave the bytes for the composer's finish().
+          client.recording?.stop()
+          client.stopPlayback()
+        }
+      } catch (e: Exception) {
+        token.run()
+        throw e
+      }
+      token
+    }
+  }
+
   private var recording: Recording? = null
   private var player: AudioTrack? = null
   private var onEnd: (() -> Unit)? = null
 
-  @Synchronized fun start() {
-    check(recording == null)
+  init { synchronized(Companion) { clients[this] = Unit } }
+
+  fun start() = synchronized(Companion) {
+    check(call == null && recording == null)
+    awaitCancellations()
     stopPlayback()
     recording = Recording()
   }
 
-  @Synchronized fun cancel() {
-    recording?.cancel()
+  fun background() = synchronized(Companion) {
+    // Only a winning call may have stopped this recording for a pending
+    // draft handoff. Backgrounding a normal voice note still discards it.
+    if (call == null) cancel()
+    stopPlayback()
+  }
+
+  fun cancel() = synchronized(Companion) {
+    // Cancelling from an activity callback must not block the UI. The next
+    // microphone owner waits for any last blocking read to return.
+    recording?.let { retiring[it.cancel()] = Unit }
     recording = null
   }
 
-  fun finish() = synchronized(this) {
-    checkNotNull(recording).also { recording = null }
+  fun finish() = synchronized(Companion) {
+    checkNotNull(recording).also { it.stop(); recording = null }
   }.finish()
 
-  @Synchronized fun play(jpeg: String, onEnd: () -> Unit) {
+  fun play(jpeg: String, onEnd: () -> Unit) = synchronized(Companion) {
+    check(call == null)
     stopPlayback()
     check(recording == null)
     val bytes = Base64.decode(jpeg, Base64.NO_WRAP)
@@ -104,7 +164,7 @@ internal class VoiceMessages {
     try {
       check(track.write(bytes, HEADER, size) == size)
       track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-        override fun onMarkerReached(source: AudioTrack) = synchronized(this@VoiceMessages) {
+        override fun onMarkerReached(source: AudioTrack) = synchronized(Companion) {
           if (player === source) stopPlayback()
         }
         override fun onPeriodicNotification(source: AudioTrack) {}
@@ -119,13 +179,15 @@ internal class VoiceMessages {
     }
   }
 
-  @Synchronized fun pause() { player?.pause() }
-  @Synchronized fun resume() { checkNotNull(player).play() }
+  fun pause() { synchronized(Companion) { player?.pause() } }
+  fun resume() = synchronized(Companion) { check(call == null); checkNotNull(player).play() }
 
-  @Synchronized fun stopPlayback() {
+  fun stopPlayback() = synchronized(Companion) {
     player?.release()
     player = null
-    onEnd?.invoke()
+    val notify = onEnd
     onEnd = null
+    notify?.invoke()
+    Unit
   }
 }

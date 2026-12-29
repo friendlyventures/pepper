@@ -42,6 +42,7 @@ const modules = {
     get: (node: string, options: string, providerId?: string) => passkey('get', node, options, providerId),
   },
   PepperIroh: {
+    ...(runtime as typeof runtime & { voice?: import('../../../../mobile/callSession').VoiceEngine }).voice,
     request: runtime.request, preview: runtime.preview, canPreview,
     transfer: runtime.transfer, transferProgress: runtime.transferProgress,
     transferRoute: runtime.transferRoute, cancelTransfer: runtime.cancelTransfer,

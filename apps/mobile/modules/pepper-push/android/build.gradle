@@ -12,8 +12,12 @@ def directory = providers.environmentVariable('PEPPER_ANDROID_KEYS').orNull
 
 android {
   namespace "com.friendlyventures.pepper.push"
-  buildFeatures { resValues = true }
+  buildFeatures { resValues = true; buildConfig = true }
   defaultConfig {
+    def ringing = ['pepperCallContinuation', 'pepperCallRinging'].every {
+      providers.gradleProperty(it).getOrElse('false') == 'true'
+    }
+    buildConfigField 'boolean', 'CALL_RINGING', ringing.toString()
     if (directory) {
       def config = new groovy.json.JsonSlurper().parse(file("$directory/google-services.json"))
       def client = config.client?.find { it.client_info?.android_client_info?.package_name == 'com.friendlyventures.pepper' }
