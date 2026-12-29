@@ -98,7 +98,7 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
               </View>;
             }} />
         </View>
-        {choose && <View style={s.confirm} accessibilityViewIsModal>
+        {choose && <View style={[s.confirm, { paddingTop: paddingTop + 12, paddingBottom: Math.max(16, bottom) }]} accessibilityViewIsModal>
           <Pressable accessibilityLabel="Cancel" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} />
           <CallOptions person={choose} close={cancel} />
         </View>}
