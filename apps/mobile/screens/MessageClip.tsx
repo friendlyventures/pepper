@@ -3,13 +3,13 @@ import type { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import { createVideoPlayer, useVideoPlayer, VideoView, type VideoPlayer, type VideoThumbnail } from 'expo-video';
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../chatContext';
 import { hdrPlaybackClip } from '../hdrPlayback';
-import { galleryKey } from '../mediaGallery';
+import { canPreloadMedia, galleryKey } from '../mediaGallery';
 import { mediaBytesLabel } from '../mediaQuality';
 import { motionVideoBase64 } from '../motionPhoto';
 import { useMediaSource } from '../useMediaSource';
@@ -386,22 +386,30 @@ function MotionSurface({ uri, sound, onAudio, onEnd, fail, onFrame }: MotionPlay
 
 type ClipPage = { playing: boolean; onEnd: () => void; onReady: () => void };
 
+type FrameState = 'preparing' | 'covered' | 'visible' | undefined;
+
 type SurfaceProps = ClipPage & {
+  onFrameState?: (state: FrameState) => void;
   uri: string; gif: boolean; startTime?: number; previewMuted?: boolean; fail: (time?: number) => void;
   contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean; galleryMessage?: Message; current?: boolean;
 };
 
-export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true }: SurfaceProps) {
+export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true, onFrameState }: SurfaceProps) {
   const player = useClipPlayer(uri, loop, startTime, previewMuted);
   const status = useClipStatus(player);
   const [rendered, setRendered] = useState(false);
-  const poster = usePoster(player, galleryMessage && galleryKey(galleryMessage), status === 'readyToPlay' && playing, true);
+  const poster = usePoster(player, galleryMessage && galleryKey(galleryMessage),
+    status === 'readyToPlay' && (playing || (Platform.OS === 'android' && !current && !gif)), true);
   // A paused Android texture can report its first frame while still black offscreen.
   // Keep the cached cover through the first swipe, never over a paused playback position.
   const [awaitingSelection, setAwaitingSelection] = useState(
-    Platform.OS === 'android' && !current && !!poster && !gif && !startTime && !galleryMessage?.image?.hdrSize,
+    Platform.OS === 'android' && !current && !gif && !startTime && !galleryMessage?.image?.hdrSize,
   );
   if (awaitingSelection && current) setAwaitingSelection(false);
+  useLayoutEffect(() => {
+    onFrameState?.(awaitingSelection && poster ? 'covered' : rendered ? 'visible' : 'preparing');
+    return () => onFrameState?.(undefined);
+  }, [onFrameState, rendered, awaitingSelection, poster]);
   useEventListener(player, 'playToEnd', () => {
     if (!player.loop) {
       // eslint-disable-next-line react-hooks/immutability -- Expo's native seek setter.
@@ -413,14 +421,10 @@ export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, pla
     if (status === 'error') fail(player.currentTime);
   }, [status, fail, player]);
   useClipPlayback(player, playing);
-  return <>
-    <VideoView onFirstFrameRender={() => { setRendered(true); onReady(); }}
-      style={StyleSheet.absoluteFill} player={player} nativeControls={false}
-      allowsVideoFrameAnalysis={false} pointerEvents="none" contentFit={contentFit}
-      surfaceType={hdr ? 'surfaceView' : 'textureView'} />
-    {awaitingSelection && poster ? <Poster frame={poster} contain /> :
-      !rendered && galleryMessage && <ClipPlaceholder message={galleryMessage} />}
-  </>;
+  return <VideoView onFirstFrameRender={() => { setRendered(true); onReady(); }}
+    style={StyleSheet.absoluteFill} player={player} nativeControls={false}
+    allowsVideoFrameAnalysis={false} pointerEvents="none" contentFit={contentFit}
+    surfaceType={hdr ? 'surfaceView' : 'textureView'} />;
 }
 
 // The transcript, neighboring pages and older native builds use the AVC movie.
@@ -446,7 +450,7 @@ function PairedVideo({ image, ...props }: SurfaceProps & { image: Message['image
     const timer = setTimeout(() => setChoice({}), 4000);
     return () => clearTimeout(timer);
   }, [hdr, rendered, props.playing]);
-  if (!choice) return props.galleryMessage && <ClipPlaceholder message={props.galleryMessage} loading />;
+  if (!choice) return null;
   if (!hdr) return <ClipSurface {...props} startTime={choice.resume ?? props.startTime} />;
   return <ClipSurface key="hlg" {...props} hdr uri={hdr.uri}
     onReady={() => { setRendered(true); props.onReady(); }}
@@ -465,20 +469,46 @@ export function GalleryClip({ message, uri, startTime, current = true, ...playba
   message: Message; uri?: string; startTime?: number; current?: boolean;
 }) {
   const { color } = useTheme();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'preload' | 'playback'>();
+  const [frame, setFrame] = useState<FrameState>();
   const [retry, setRetry] = useState(false);
-  const props = { ...playback, gif: message.image?.kind === 'gif',
-    fail: () => { setFailed(true); playback.onReady(); } };
-  if (failed) return <Pressable accessibilityRole="button" onPress={() => { setRetry(true); setFailed(false); }}>
-    <Text style={{ color: color.primary }}>Retry</Text>
-  </Pressable>;
-  if (uri && !retry) return gallerySurface(message, current, { uri, startTime, ...props });
-  if (deferredVideo(message)) {
-    // Bound disk retention independently of the maximum supported transfer.
-    if (!current && message.image.size > 64 * 1024 * 1024) return <ClipPlaceholder message={message} />;
-    return <SelectedVideo current={current} message={message} {...props} />;
+  const { connection, nodePath } = useChat();
+  const borrowed = retry ? undefined : uri;
+  const inline = !borrowed && !deferredVideo(message);
+  const preload = canPreloadMedia(message, connection === 'online' ? nodePath : undefined);
+  const { source, retry: retryDownload } = useMediaSource(message, inline && (current || preload ? true : 'cached'));
+  const [wasCurrent, setWasCurrent] = useState(current);
+  if (wasCurrent !== current) {
+    setWasCurrent(current);
+    if (current && source === null) retryDownload();
   }
-  return <InlineVideo current={current} message={message} {...props} />;
+  const props = { ...playback, gif: message.image?.kind === 'gif', onFrameState: setFrame,
+    fail: () => { setFailed(current ? 'playback' : 'preload'); playback.onReady(); } };
+  // Allow one fresh playback attempt if the offscreen file or decoder failed.
+  if (failed === 'preload' && current) setFailed(undefined);
+  if (current && (failed === 'playback' || source === null)) {
+    return <Pressable accessibilityRole="button" onPress={source === null ? retryDownload : () => {
+      setRetry(true);
+      setFailed(undefined);
+    }}>
+      <Text style={{ color: color.primary }}>Retry</Text>
+    </Pressable>;
+  }
+  let video = null;
+  if (!failed) {
+    if (borrowed) video = gallerySurface(message, current, { uri: borrowed, startTime, ...props });
+    else if (deferredVideo(message)) {
+      if (current || message.image.size <= 64 * 1024 * 1024) {
+        video = <SelectedVideo current={current} message={message} {...props} />;
+      }
+    } else if (source) video = <InlineFile source={source} current={current} message={message} {...props} />;
+  }
+  // The page owns one cover through cache lookup, file creation and decoder
+  // startup. Replacing the native image at each boundary can flash black.
+  return <>
+    {video}
+    {frame !== 'visible' && <ClipPlaceholder message={message} loading={current && !frame} />}
+  </>;
 }
 
 type GalleryVideoProps = Omit<SurfaceProps, 'uri'> & { message: Message; current: boolean };
@@ -496,21 +526,9 @@ function ClipPlaceholder({ message, loading }: { message: Message; loading?: boo
   </>;
 }
 
-// Inline movies may be several MiB even without explicit size metadata.
-// A neighbor may prepare an existing copy, but only selection may fetch one.
-function InlineVideo({ message, current, ...props }: GalleryVideoProps) {
-  const { source, retry } = useMediaSource(message, current ? true : 'cached');
-  const { color } = useTheme();
-  if (current && source === null) return <Pressable accessibilityRole="button" onPress={retry}>
-    <Text style={{ color: color.primary }}>Retry</Text>
-  </Pressable>;
-  if (!source) return <ClipPlaceholder message={message} loading={current} />;
-  return <InlineFile source={source} message={message} current={current} {...props} />;
-}
-
 function InlineFile({ source, message, current, ...props }: GalleryVideoProps & { source: string }) {
   const uri = useTemporaryClip(() => source.slice(prefix.length), props.fail);
-  return uri ? gallerySurface(message, current, { uri, ...props }) : <ClipPlaceholder message={message} loading={current} />;
+  return uri ? gallerySurface(message, current, { uri, ...props }) : null;
 }
 
 // Keep only completed files while their keyed pages are in the three-page
@@ -537,7 +555,7 @@ function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
   }, [current, loadVideo]);
   return current && source && source.loader === loadVideo
     ? gallerySurface(message, true, { uri: source.uri, ...props })
-    : <ClipPlaceholder message={message} loading={current} />;
+    : null;
 }
 
 const s = StyleSheet.create({
