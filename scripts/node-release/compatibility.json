@@ -1,5 +1,5 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "minimum": "0.66.0",
-  "notes": "Sign in to Manage node again after updating. In People, the owner can give members permission to check for and install updates. Only the owner can change the schedule or see the registration link after setup.\n\nWith Pepper 1.1.1 or later, you can send larger videos in chats. For videos over 64 MiB, every participating node needs to be online and running 1.1.1 or later."
+  "notes": "On Yeet OS hosts with UDP lease support and a dedicated private LAN address, Pepper can now connect directly to owner and member accounts without manual port mappings. Redeploy with the updated Compose template and the same archive to enable this on an existing installation. If you set fixed ports, follow the migration steps in the Pepper Node guide."
 }

@@ -29,6 +29,8 @@ use tokio::{
 use uuid::Uuid;
 
 mod contact_limits;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod lan_lease;
 pub(crate) mod path_summary;
 
 // A successful authenticated handshake on this ALPN is a declaration
@@ -290,6 +292,10 @@ async fn bind_endpoint(
         .alpns(alpns)
         .bind()
         .await?;
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    if external.is_none() {
+        lan_lease::start(&endpoint);
+    }
     if let Some(addr) = external
         && !endpoint
             .bound_sockets()
