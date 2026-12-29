@@ -12,7 +12,7 @@ import { privacy, support } from './help.js';
 import { symbols, details } from './siteArt.js';
 import { home } from './home.js';
 import { byteRange } from './byteRange.js';
-import { style } from './siteStyle.js';
+import { style, themes } from './siteStyle.js';
 
 const script = `
 const root = document.body;
@@ -108,9 +108,10 @@ function html(path, remote, downloads) {
   ${path === '/release-notes' ? '<link rel="canonical" href="https://peppermessenger.com/changelog">' : ''}
   <link rel="alternate" type="application/rss+xml" title="Pepper changelog" href="/changelog.xml">
   <link rel="icon" href="/mark.svg">
+  ${landing ? '<link rel="stylesheet" href="/themes.css">' : ''}
   <link rel="stylesheet" href="${landing ? '/site/home.css' : '/site.css'}">
   ${!landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
-  <script defer src="/site.js"></script>
+  <script defer${privateLink ? '' : ' blocking="render"'} src="/site.js"></script>
   ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
 </head>
@@ -136,6 +137,7 @@ function html(path, remote, downloads) {
 
 const assets = new Map([
   ['/site.js', ['text/javascript', script]],
+  ['/themes.css', ['text/css', themes]],
   ['/site.css', ['text/css', style]],
   ['/contact.js', ['text/javascript', linkScript]],
   ['/changelog.xml', ['application/rss+xml', changelogFeed()]],
