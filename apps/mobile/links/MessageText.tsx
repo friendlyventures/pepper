@@ -123,6 +123,8 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
   const flush = flushArtwork && card?.standalone && card.artwork;
   const inset = desktop ? 12 : 13;
   const radius = desktop ? 15 : 18;
+  // The hover button spans the domain and the first line of a long title.
+  const removeSpace = remove && !card?.artwork ? 28 : 0;
   const nativeID = Platform.OS === 'android' && !desktop && !moving ? 'pepper-message-body' : undefined;
   const testID = Platform.OS === 'ios' && !desktop && !moving ? 'message-body' : undefined;
   if (!match && parts.length === 1 && typeof parts[0] === 'string') {
@@ -147,9 +149,9 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
             style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />
         </View>}
         <View style={{ paddingHorizontal: flush ? inset : 0, gap: 3 }}>
-          <Text style={{ color: c.primaryHover, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: remove && !card.artwork ? 28 : 0 }}
+          <Text style={{ color: c.primaryHover, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: removeSpace }}
             numberOfLines={1} ellipsizeMode="head">{card.link.host}</Text>
-          <Text style={{ color: outgoing ? c.onOutgoing : c.text, fontWeight: '600', fontSize: desktop ? 13 : 15 }} numberOfLines={3}>
+          <Text style={{ color: outgoing ? c.onOutgoing : c.text, fontWeight: '600', fontSize: desktop ? 13 : 15, marginRight: removeSpace }} numberOfLines={3}>
             {card.page.title}
           </Text>
           {!card.artwork && !!card.page.description && <Text style={{ color: outgoing ? c.outgoingNote : c.muted, fontSize: desktop ? 12 : 14 }} numberOfLines={2}>
