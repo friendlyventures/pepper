@@ -1,5 +1,17 @@
 # Voice acceptance on one and two homes
 
+## Native builds
+
+The native Rust crate builds Opus from source through CMake. Use the checked-in Cargo locks and package `LICENSE-VOICE.txt` with each app. Existing mobile binaries need a native update before calls can be enabled.
+
+- **Apple** uses the existing Rust and Xcode build phases. Set `CMAKE` to the absolute executable path and include its directory in `PATH`. Pass the build setting through to `xcodebuild` when the build environment filters shell variables. CMake 3.30.5 was verified on both Mac architectures, arm64 iOS and the arm64 simulator.
+- **Android** uses SDK packages `cmake;3.30.5` (including Ninja) and `ndk;27.1.12297006`. Gradle resolves the SDK path. The ARM64 bridge targets API 24 and requires 16 KiB segment alignment.
+- **Windows** uses MSVC, the Windows SDK and CMake. From `apps/desktop/windows`, run `cargo build --locked --manifest-path transport/Cargo.toml --features voice` and the corresponding `cargo test`. The resulting `pepper-transport.exe --voice-version` must print `pepper-voice/1`. Adding `--observation --home` must print `pepper-voice/1+observation+home`. Packaging needs the same feature on the release helper. Omitting it leaves calling unavailable.
+
+The Apple and Android bridges expose their methods without a separate build switch. All clients still check node and contact support. Private forwarding requires [operator configuration](../../apps/node/README.md). The `approved-home-loopback` feature is for isolated tests only.
+
+## Local voice checks
+
 Run from the repository root on macOS with Python 3, Node.js 22.18+ with TypeScript support, Rust, Xcode command-line tools and CMake on PATH. Both Rust dependency sets must already be cached. Cargo runs offline with two build jobs and the committed locks.
 
 ```fish
