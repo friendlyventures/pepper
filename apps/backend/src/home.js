@@ -36,12 +36,16 @@ export const home = /* HTML */ `
         </div>
       </div>
       <div class="story" role="group" aria-label="A conversation with Maya">
-        <div class="firstmsg"><strong>Maya</strong>Who jumped in first?</div>
+        <div class="firstmsg"><span class="sr">Maya: </span>Who jumped in first?</div>
         <div class="answer">
-          <img src="/site/splash.webp" alt="A dog racing down the dock" />
-          <div>Guess. <span aria-hidden="true">✓✓</span></div>
-          <i>❤️</i>
+          <span class="sr">You: </span>
+          <img src="/site/splash.webp" width="840" height="560" alt="A dog racing down the dock" />
+          <div class="caption">Guess.</div>
+          <div class="reaction" role="img" aria-label="Maya reacted with a heart">
+            <span aria-hidden="true">❤️</span><span class="initial" aria-hidden="true">M</span>
+          </div>
         </div>
+        <div class="receipt"><strong>Read</strong> <time datetime="15:45">15:45</time></div>
       </div>
     </section>
     <section id="tour" class="in">
