@@ -4,6 +4,8 @@
 //! error and restart decoding at a validated IDR.
 mod annex_b;
 mod decoder;
+#[cfg(all(feature = "visual-proof", debug_assertions))]
+pub mod proof;
 pub use decoder::{Decoder, Frame};
 #[cfg(test)]
 mod tests;

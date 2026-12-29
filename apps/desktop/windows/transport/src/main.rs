@@ -286,6 +286,11 @@ fn main() {
     // A voice process never receives credentials, mailbox traffic or media
     // paths. Its only control channel is inherited from the desktop shell.
     if let Some(mode) = std::env::args_os().nth(1) {
+        #[cfg(all(windows, feature = "visual-proof", debug_assertions))]
+        if mode == "--visual-proof" || mode == "--visual-proof-child" {
+            visual::proof::run(mode == "--visual-proof-child");
+            return;
+        }
         #[cfg(all(windows, feature = "voice"))]
         if mode == "--voice-version" {
             if std::env::args_os()
