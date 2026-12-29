@@ -1,6 +1,17 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'video-controls', builds: { ios: 'App update', android: 'App update', mac: '1.1.13', windows: '1.1.12' },
+    changes: [
+      'On iOS and Android, these changes require Pepper 1.1.2 or later.',
+      'Check the length of a video in the top left of its preview when the duration is available.',
+      'With Conserve mobile data on, large videos also show the download size until the video is on your device.',
+      'Use the bar at the bottom of a video to play, pause, mute or skip to another point.',
+      'The controls stay visible while you pause or drag the timeline.',
+      'On macOS, the timeline no longer covers More or Close.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'video-replay', builds: { ios: 'App update', android: 'App update', mac: '1.1.12', windows: '1.1.11' },
     changes: [
       'On iOS and Android, these changes require Pepper 1.1.2 or later.',
