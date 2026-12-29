@@ -1,6 +1,15 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'transcript-scrolling', builds: { ios: 'App update', android: 'App update', mac: '1.1.14', windows: '1.1.13' },
+    changes: [
+      'On iOS and Android, these changes require Pepper 1.1.2 or later.',
+      'Link previews use the message bubble itself, with your comments above the preview.',
+      'On Mac and Windows, you keep your place when older messages load as you scroll up.',
+      'On Windows, resizing the message field no longer pulls you back to the latest message while you scroll.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'video-controls', builds: { ios: 'App update', android: 'App update', mac: '1.1.13', windows: '1.1.12' },
     changes: [
       'On iOS and Android, these changes require Pepper 1.1.2 or later.',
