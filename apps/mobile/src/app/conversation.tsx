@@ -313,7 +313,8 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                 onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
-                <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match} />
+                <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
+                  outgoing={outgoing} flushArtwork={!joinTop && !item.image && !item.attachment && !stack} />
               </View>;
               const contents = <>
                 {cover.replyTo && <View ref={opening?.quote} collapsable={!opening?.quote} pointerEvents={grid ? 'none' : 'auto'}

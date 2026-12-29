@@ -1,4 +1,69 @@
-// A native pin can land before FlatList receives a scroll, or without
+// Reserve only the unmounted rows. A rolling average would resize the
+// whole spacer every time one tall link or short message comes into view.
+export function transcriptMetrics<T>(key: (row: T) => string) {
+  const heights = new Map<string, number>();
+  let page: readonly T[] | undefined;
+  let offsets: number[] | undefined;
+  return {
+    measure(id: string, height: number) {
+      if (height <= 0 || heights.get(id) === height) return;
+      heights.set(id, height);
+      offsets = undefined;
+    },
+    offsets(rows: readonly T[]) {
+      if (page !== rows) {
+        page = rows;
+        offsets = undefined;
+        const retained = new Set(rows.map(key));
+        for (const id of heights.keys()) if (!retained.has(id)) heights.delete(id);
+      }
+      if (!offsets) {
+        offsets = [0];
+        for (const row of rows) offsets.push(offsets[offsets.length - 1] + (heights.get(key(row)) ?? 64));
+      }
+      return offsets;
+    },
+  };
+}
+
+type RowRange = { first: number; end: number };
+
+// Keep a viewport in reserve on each side. Refill in batches so ordinary
+// wheel ticks do a few comparisons without scheduling React work.
+export function transcriptRange(offsets: readonly number[], current: RowRange, y: number, height: number): RowRange {
+  const limit = offsets.length - 1;
+  const above = y - offsets[current.first];
+  const below = offsets[current.end] - y - height;
+  if ((!current.first || above >= height * 0.65) && (current.end === limit || below >= height * 0.65) &&
+      above <= height * 3 && below <= height * 3) return current;
+  let first = current.first, end = current.end;
+  while (first > 0 && offsets[first] > y - height * 1.5) first--;
+  while (first < limit && offsets[first + 1] <= y - height * 1.5) first++;
+  while (end < limit && offsets[end] < y + height * 2.5) end++;
+  while (end > first && offsets[end - 1] >= y + height * 2.5) end--;
+  return first === current.first && end === current.end ? current : { first, end };
+}
+
+// Prepending at the archive cap also drops rows at the opposite end.
+// Keep the mounted identities even when the total count hasn't changed.
+export function rebaseTranscript<T>(before: readonly T[], after: readonly T[], current: RowRange, key: (row: T) => string) {
+  const span = current.end - current.first;
+  const indices = new Map(after.map((row, i) => [key(row), i]));
+  // Even if both outer rows were deleted, keep the first surviving
+  // message in the same slot. Never expand to the entire replacement.
+  let start = current.first;
+  for (let i = current.first; i < current.end; i++) {
+    const index = indices.get(key(before[i]));
+    if (index !== undefined) {
+      start += index - i;
+      break;
+    }
+  }
+  const first = Math.max(0, Math.min(start, after.length - span));
+  return { first, end: Math.min(after.length, first + span) };
+}
+
+// A native pin can land before the list receives a scroll, or without
 // emitting one at all. Keep the restored page mounted until the recycler
 // has observed a scroll for this layout, even if we know the target offset.
 export function observedPage(event: {

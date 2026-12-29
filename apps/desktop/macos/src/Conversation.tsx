@@ -2,9 +2,9 @@ import { botAudience, botMediaError, deliveryCaption } from '../../shared/botCon
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Clipboard, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
+import { Animated, Clipboard, DeviceEventEmitter, Easing, Image, NativeModules, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
 
-import type { CellRendererProps } from '@react-native-macos/virtualized-lists';
+
 import { albumCaption, albumKey, albumContains, albumReadIds, isAlbumPhoto, pendingAlbum, type AlbumRow } from '../../../mobile/albums';
 import { PhotoStack, stackSize, stackWidth } from './PhotoStack';
 import { RowCheck, Selection, SelectionBar, SelectionTitle, useChatSelection, useSelectionMotion } from './SelectionBar';
@@ -41,7 +41,7 @@ import { continuationGap, PortraitButton, PortraitStage } from '../../shared/nat
 import { canSaveRevision, gifShortcut, hasContent, photoStack, sendDraft, type Draft } from '../../shared/composer';
 import { reportUpdateWork } from './updateGuard';
 import { useDesktopDraft } from '../../shared/useDesktopDraft';
-import { canAnimateToLatest, jumpOffset, observedPage, readableRow, restoreOffset } from '../../shared/layout';
+import { canAnimateToLatest, jumpOffset, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from '../../shared/layout';
 import { readWindow } from '../../../mobile/readWindow';
 import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
@@ -82,18 +82,87 @@ export type ConversationHandle = {
   finishQuality: (request: QualityRequest, choice?: QualityChoice) => void;
 };
 
-// AppKit owns rubber-banding. Passing its elastic offset to FlatList can
-// evict a row above the viewport, resize the spacer and trigger a footer
-// pin mid-bounce. Bound only the list's measurements, never the clip view.
-function transcriptScrollView({ onScroll, ...props }: ScrollViewProps) {
-  return <ScrollView {...props} onScroll={event => {
+type PendingPage = readonly AlbumRow[];
+type CellProps = { item: AlbumRow; children: React.ReactNode };
+
+function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
+  data: readonly AlbumRow[]; metrics: ReturnType<typeof transcriptMetrics<Message>>;
+  Cell: React.ComponentType<CellProps>; renderItem: (props: { item: AlbumRow; index: number }) => React.ReactNode;
+  destination: string | MessageRef | null; paneHeight: number; paging: React.RefObject<PendingPage | null>;
+  top: number; acceptsScroll: (event: NativeScrollEvent) => boolean; ref: React.Ref<ScrollView>; footer: React.ReactNode;
+}) {
+  // Search, unread and scroll restoration mount the destination from
+  // frame one. Keep a screen on either side even on a long archive page.
+  const [window, setWindow] = useState(() => {
+    const index = destination ? data.findIndex(item => matchesTarget(destination, item)) : -1;
+    const count = Math.max(initialRows, Math.ceil(paneHeight / 36));
+    const end = index < 0 ? data.length : Math.min(data.length, index + count + 1);
+    return { data, first: Math.max(0, (index < 0 ? end : index) - count), end };
+  });
+  const pinned = !props.maintainVisibleContentPosition;
+  const { first, end } = window;
+  // A cold launch or window resize may not emit a scroll. If the mounted
+  // rows don't fill the new viewport, extend them before the first wheel.
+  const fill = useCallback(() => {
+    if (window.data !== data || !pinned || !first) return;
+    const sizes = metrics.offsets(data);
+    let start = first;
+    while (start && sizes[end] - sizes[start] < paneHeight * 1.5) start--;
+    if (start !== first) setWindow({ ...window, first: start });
+  }, [window, first, end, data, pinned, metrics, paneHeight]);
+  useLayoutEffect(fill, [fill]);
+  // AppKit may preserve the visible row without sending an offset.
+  // Once the replacement has painted, accept scrollbar jumps again.
+  useEffect(() => {
+    const pending = paging.current;
+    if (!pending || pending === data) return;
+    const frame = requestAnimationFrame(() => {
+      if (paging.current === pending) paging.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [paging, data]);
+  if (window.data !== data) {
+    const next = rebaseTranscript(window.data, data, window, albumKey);
+    if (pinned) {
+      next.first = Math.max(0, data.length - Math.max(initialRows, end - first));
+      next.end = data.length;
+    }
+    setWindow({ data, ...next });
+    return null;
+  }
+  const offsets = metrics.offsets(data);
+  return <ScrollView {...props} ref={ref} onContentSizeChange={(width, height) => {
+    props.onContentSizeChange?.(width, height);
+    fill();
+  }} onScroll={event => {
+    // AppKit owns rubber-banding. Clamp only the bookkeeping.
     const { nativeEvent } = event;
+    if (!acceptsScroll(nativeEvent)) return;
     const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-    const y = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
+    const height = layoutMeasurement.height;
+    const y = Math.max(0, Math.min(contentOffset.y, contentSize.height - height));
+    // A queued wheel event may still describe the previous page, even
+    // if both pages have identical dimensions. Don't unmount the rows
+    // AppKit has just anchored to the new offset.
+    const pending = paging.current;
+    if (pending && (pending === data || (first && y + height < top + offsets[first]) ||
+        (end < data.length && y > top + offsets[end]))) return;
+    paging.current = null;
+    if (height > 0) {
+      const next = transcriptRange(metrics.offsets(data), window, y - top, height);
+      if (next !== window) setWindow({ data, ...next });
+    }
     onScroll?.(y === contentOffset.y ? event : {
       ...event, nativeEvent: { ...nativeEvent, contentOffset: { ...contentOffset, y } },
     });
-  }} />;
+  }}>
+    <View collapsable={false} style={{ height: top + offsets[first] }} />
+    {data.slice(first, end).map((item, i) => <Cell key={albumKey(item)} item={item}>
+      {renderItem({ item, index: first + i })}
+    </Cell>)}
+    <View style={{ height: offsets[data.length] - offsets[end] }} />
+    {footer}
+  </ScrollView>;
 }
 
 function distanceFromEnd({ contentSize, layoutMeasurement, contentOffset }: NativeScrollEvent) {
@@ -103,12 +172,10 @@ function distanceFromEnd({ contentSize, layoutMeasurement, contentOffset }: Nati
 const headerHeight = 49;
 const initialRows = 10;
 const pageThreshold = 240;
-const origin = { x: 0, y: 0 };
 const groupGap = 8;
 const typingSpace = typingBubbleHeight + groupGap;
 const TranscriptAnchor = requireNativeComponent<ViewProps>('PepperTranscriptAnchor');
 const JumpAnchor = requireNativeComponent<ViewProps & { topInset: number; bottomInset: number; restoring: boolean }>('PepperJumpAnchor');
-const TranscriptHeadroom = React.createContext(0);
 const AvatarInset = React.createContext(0);
 export const PortraitProfile = React.createContext<((id: string) => void) | undefined>(undefined);
 const PortraitAnchor = requireNativeComponent<ViewProps & {
@@ -588,7 +655,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       {...(!picked && plainText && messageActions)}>
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
       point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} /> :
-      <MessageText content={content} onMention={onMention} colors={c} desktop moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
+      <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
+        flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}
         style={[textMetrics, { color: mine ? c.onOutgoing : c.text }]} />}
     </View>
@@ -745,7 +813,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
 }
 
 // Changing the footer or the live-edge anchor can revisit every mounted
-// FlatList cell. Reuse the bubble when its message and controls are unchanged.
+// list cell. Reuse the bubble when its message and controls are unchanged.
 const TranscriptBubble = React.memo(Bubble);
 
 function UnreadDivider({ color }: { color: string }) {
@@ -763,10 +831,10 @@ function matchesTarget(target: string | MessageRef | null, row: AlbumRow) {
   return typeof target === 'string' ? albumKey(row) === target : !!target && albumContains(row, target);
 }
 
-// AppKit can pin the transcript before FlatList observes a scroll. Use the
+// AppKit can pin the transcript before the list observes a scroll. Use the
 // measured rows and corrected viewport for both playback and read receipts.
 function useTranscriptViewport(peer: string, focused: boolean, top: number, bottom: number,
-  list: React.RefObject<FlatList<Message> | null>, reduce: boolean, initialJump?: Message, initialOffset?: number) {
+  list: React.RefObject<ScrollView | null>, reduce: boolean, initialJump?: Message, initialOffset?: number) {
   const { markRead } = useChat();
   useReactionReceipts(peer, focused);
   useLayoutEffect(() => {
@@ -855,14 +923,14 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   }, [bottom, focused, markRead, peer, top]);
 
   const center = useCallback((id: string, frame: { y: number; height: number } | undefined = frames.current.get(id)) => {
-    if (!frame || !viewport.current.height || !list.current) return false;
+    if (!frame || !viewport.current.height || !sizes.current.content || !list.current) return false;
     reads.current?.jump();
     const offset = restore.current === undefined ? jumpOffset(frame, viewport.current.height, header.current, footer.current)
       : restoreOffset(frame.y, header.current + restore.current, sizes.current);
     // AppKit need not emit a scroll event when this lands at the current
     // position. Keep the requested offset until we can clamp it to the page.
     viewport.current.y = offset;
-    list.current.scrollToOffset({ offset, animated: false });
+    list.current.scrollTo({ y: offset, animated: false });
     if (restore.current === undefined) setHighlight({ id, opacity: new Animated.Value(0) });
     else {
       restore.current = undefined;
@@ -871,12 +939,9 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
     target.current = null;
     return true;
   }, [list]);
-  const Cell = useMemo(() => function Cell({ item, index, style, children, onFocusCapture, onLayout }: CellRendererProps<AlbumRow>) {
-    // FlatList estimates an unmeasured first row at y=0. With container
-    // padding, every measured row includes the inset in its offset, so
-    // recycling rows adds it back into the head spacer and moves the tail.
-    // Count this space once in the first cell, outside its message frame.
-    const headroom = index === 0 ? React.use(TranscriptHeadroom) : 0;
+  const waiting = useRef<{ id: string; load: () => void } | null>(null);
+  const [metrics] = useState(() => transcriptMetrics(albumKey));
+  const Cell = useMemo(() => function Cell({ item, children }: CellProps) {
     const id = albumKey(item);
     const trackVisibility = item.image?.kind || item.attachment?.kind === 'file' || messageLocation(item);
     const incoming = useMemo(() => albumReadIds(item), [item]);
@@ -891,18 +956,22 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
     const cell = useRef<View>(null);
     const [visible, setVisible] = useState(false);
     useLayoutEffect(() => {
-      // Fabric can measure the new page at commit, before FlatList's layout
+      // Fabric can measure the new page at commit, before the list's layout
       // event. Never briefly land on an estimated row height from the old page.
       if (matchesTarget(target.current, item)) cell.current?.measure((_, y, _width, height) => {
         if (!matchesTarget(target.current, item) || !height) return;
-        center(id, { y: y + headroom, height: height - headroom });
+        center(id, { y, height });
       });
       return () => { frames.current.delete(id); mediaRows.current.delete(id); dates.current?.layout(); };
     }, [id]);
-    return <View ref={cell} collapsable={false} style={headroom ? [style, { paddingTop: headroom }] : style} {...{ onFocusCapture }} onLayout={event => {
-      onLayout?.(event);
-      const { layout } = event.nativeEvent;
-      const y = layout.y + headroom, height = layout.height - headroom;
+    return <View ref={cell} collapsable={false} onLayout={event => {
+      const { y, height } = event.nativeEvent.layout;
+      metrics.measure(id, height);
+      if (waiting.current?.id === id) {
+        const { load } = waiting.current;
+        waiting.current = null;
+        load();
+      }
       frames.current.set(id, { y, height, incoming });
       dates.current?.layout();
       if (trackVisibility) mediaRows.current.set(id, { y, height, visible: mediaRows.current.get(id)?.visible ?? visible, setVisible });
@@ -910,11 +979,11 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
       schedule();
     }}>
       {trackVisibility ? <MediaInView.Provider value={visible}>{children}</MediaInView.Provider> : children}
-      {matchesTarget(target.current, item) && <JumpAnchor style={[StyleSheet.absoluteFill, { top: headroom }]}
+      {matchesTarget(target.current, item) && <JumpAnchor style={StyleSheet.absoluteFill}
         restoring={restore.current !== undefined} topInset={header.current + (restore.current ?? 0)} bottomInset={footer.current} />}
     </View>;
-  }, [center, schedule]);
-  return { Cell, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
+  }, [center, metrics, schedule]);
+  return { Cell, waiting, metrics, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
 }
 
 export function Conversation({ peer, active, focused, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
@@ -966,12 +1035,12 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const context = editing ?? draft.reply;
   const audience = !editing && botAudience(peer, draft);
   const [error, setError] = useState('');
-  const list = useRef<FlatList<Message>>(null);
+  const list = useRef<ScrollView>(null);
   const [windowId, setWindowId] = useState(0);
   const pinned = useRef(!initial);
   const [detached, setDetached] = useState(!!initial);
   const [showJump, setShowJump] = useState(false);
-  const [jumpWindow, setJumpWindow] = useState(!!initial);
+  const paging = useRef<PendingPage | null>(null);
   const lastScroll = useRef<NativeScrollEvent | null>(null);
   const animatingToLatest = useRef(false);
   const field = useRef<TextInput>(null);
@@ -1066,6 +1135,12 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     transcriptTop, footerHeight, list, motion.reduce, initial, returning ? (initialUnread ? 0 : initialPosition?.offset) : undefined);
   const { target, setTarget, center, highlight } = read;
   const { viewport, sizes, frames, dates, schedule } = read;
+  const { waiting } = read;
+  // A replacement page can deliver scrolls from the previous layout.
+  // Follow the first real offset after landing, even if the search
+  // highlight is still fading or this is the only scrollbar event.
+  const acceptsScroll = useCallback((event: NativeScrollEvent) =>
+    !target.current && (!!lastScroll.current || observedPage(event, sizes.current)), [target, sizes]);
   const syncViewport = useCallback(() => {
     const { content, viewport: height } = sizes.current;
     if (!content || !height || target.current) return;
@@ -1074,16 +1149,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     // change. Restore the live edge as well as the button in that case.
     const y = pinned.current ? end : Math.min(end, viewport.current.y);
     viewport.current.y = y;
-    if (!pinned.current && !hasNewer && end - y < 1) {
+    if (!pinned.current && !paging.current && !hasNewer && end - y < 1) {
       pinned.current = true;
       setReadingBack(false);
       setDetached(false);
-    }
-    // A clamped, requested offset is enough for the read tracker, but
-    // cannot release the initially mounted rows on behalf of FlatList.
-    const scroll = lastScroll.current;
-    if (pinned.current && scroll && observedPage(scroll, sizes.current) && distanceFromEnd(scroll) < 1) {
-      setJumpWindow(false);
     }
     setShowJump(!pinned.current && end - y >= jumpThreshold);
     dates.current?.scroll(y, false);
@@ -1092,7 +1161,26 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   useLayoutEffect(() => {
     if (highlight || (!read.restoring && detached)) syncViewport();
   }, [highlight, read.restoring, detached, syncViewport]);
+  // Don't advance twice on a queued wheel event from the previous page.
+  // A prepend or append moves the clip away from that edge and re-arms it.
   const { loadOlder, loadNewer } = history;
+  const pageAtEdge = useCallback((scroll: NativeScrollEvent) => {
+    waiting.current = null;
+    if (paging.current || target.current || !observedPage(scroll, sizes.current)) return;
+    const older = history.hasOlder && scroll.contentOffset.y < pageThreshold;
+    const newer = hasNewer && distanceFromEnd(scroll) < pageThreshold;
+    if ((!older && !newer) || !thread.length) return;
+    const id = albumKey(thread[older ? 0 : thread.length - 1]);
+    const load = () => {
+      paging.current = thread;
+      if (older) loadOlder();
+      else loadNewer();
+    };
+    // A scrollbar jump may land on a spacer. Mount a real anchor
+    // before shifting the page or native position retention can't work.
+    if (frames.current.has(id)) load();
+    else waiting.current = { id, load };
+  }, [target, sizes, history.hasOlder, hasNewer, loadOlder, loadNewer, thread, frames, waiting]);
   // A deletion can win the race with the destination cell's first layout.
   // Never leave receipts disabled waiting for an anchor that no longer exists.
   useLayoutEffect(() => {
@@ -1110,13 +1198,8 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   // that AppKit won't send when the clip view is already at the end.
   useLayoutEffect(() => {
     const scroll = lastScroll.current;
-    if (detached && hasNewer && !target.current && scroll && distanceFromEnd(scroll) < pageThreshold) loadNewer();
-  }, [detached, hasNewer, loadNewer, target]);
-  // A single fling can cross both the bottom and the pagination threshold.
-  // Let the list capture the visible row before the first prepend.
-  useEffect(() => {
-    if (detached && !target.current && lastScroll.current && lastScroll.current.contentOffset.y < pageThreshold) loadOlder();
-  }, [detached, loadOlder, target]);
+    if (detached && scroll) pageAtEdge(scroll);
+  }, [detached, pageAtEdge]);
   const [slides, setSlides] = useState(() => {
     const map = new Map<string, Slide>();
     if (jump) map.set(albumKey(jump.message), { key: galleryKey(jump.message), direction: 0 });
@@ -1129,12 +1212,13 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   }, []);
   const replaceWindow = useCallback((destination: string | MessageRef) => {
     animatingToLatest.current = false;
+    waiting.current = null;
+    paging.current = null;
     lastScroll.current = null;
     sizes.current.content = 0;
     setTarget(destination);
-    setJumpWindow(true);
     setWindowId(value => value + 1);
-  }, [setTarget, sizes]);
+  }, [setTarget, sizes, waiting]);
   const locate = useCallback((message: Message) => {
     animatingToLatest.current = false;
     setResumedVisit(notificationVisit);
@@ -1481,19 +1565,17 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     typingChanged(text);
   }
   function resetToLatest() {
-    // A replacement page has no shared visible anchor. Discard FlatList's
-    // cached cell measurements and the native list's saved row together.
+    // A replacement page has no shared visible anchor. Reset both
+    // the mounted range and AppKit's saved row.
     animatingToLatest.current = false;
     setResumedVisit(notificationVisit);
     setTarget(null);
+    waiting.current = null;
+    paging.current = null;
     lastScroll.current = null;
     sizes.current.content = 0;
     pinned.current = true;
     setDetached(false);
-    // AppKit can pin the replacement before FlatList sees its first
-    // offset. Keep the bounded live page measured so the first wheel
-    // tick cannot replace a zero-height spacer above the viewport.
-    setJumpWindow(true);
     setShowJump(false);
     setWindowId(value => value + 1);
     history.latest();
@@ -1510,7 +1592,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     setResumedVisit(notificationVisit);
     setTarget(null);
     animatingToLatest.current = true;
-    list.current.scrollToOffset({ offset: sizes.current.content - sizes.current.viewport, animated: true });
+    list.current.scrollTo({ y: sizes.current.content - sizes.current.viewport, animated: true });
   }
   async function submit(gif?: ChatImage) {
     if (botError || forwarding) return;
@@ -1562,9 +1644,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     } catch { setError('Couldn’t save this message. Your draft is still here.'); }
   }
 
-  // A jump needs the bounded page's actual row heights. At the live edge
-  // start at the tail, keeping older rows available without mounting them.
-  const initialCount = jumpWindow ? Math.max(initialRows, thread.length) : initialRows;
   return <View ref={motion.stage} collapsable={false} testID={canAttach ? 'photo-drop:' + composerID : 'photo-drop:disabled'}
     style={s.fill} onLayout={({ nativeEvent: { layout } }) => {
     if (layout.width > 0) setPaneWidth(layout.width);
@@ -1581,18 +1660,13 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         onMessageAction={({ nativeEvent }) => times.show(nativeEvent.action === 'showTimes')} />}
       <BubbleWidths value={bubbleWidths}>
       <PortraitStage.Provider value={motion.stage}>
-      <TranscriptHeadroom.Provider value={transcriptTop}>
       <AvatarInset.Provider value={footerHeight}>
       <Selection.Provider value={selecting}>
       <MapPreviewsEnabled.Provider value={focused && !gifs.active && !read.restoring}>
-      <FlatList key={windowId} ref={list} data={thread} keyExtractor={albumKey}
-      // Mount the tail (or the search result) from frame one. The native
-      // anchors own the initial offset, so suppress FlatList's delayed scroll
-      // to the estimated top of the first mounted row.
-      initialScrollIndex={Math.max(0, thread.length - initialCount)} initialNumToRender={initialCount} contentOffset={origin}
-      windowSize={3} renderScrollComponent={transcriptScrollView}
-      maintainVisibleContentPosition={detached ? { minIndexForVisible: 0 } : undefined}
-      ListFooterComponent={<View pointerEvents="none">
+      <TranscriptList key={windowId} ref={list} data={thread} metrics={read.metrics} top={transcriptTop} acceptsScroll={acceptsScroll}
+      paging={paging} destination={read.target.current} paneHeight={paneHeight}
+      maintainVisibleContentPosition={detached ? { minIndexForVisible: 1 } : undefined}
+      footer={<View pointerEvents="none">
         <OverlayScroller />
         {!detached && !hasNewer && <TranscriptAnchor style={{ position: 'absolute', width: 1, height: 1 }} />}
         <TypingSpace key={latest && albumKey(latest)} height={typingSlot} immediate={motion.reduce || detached} />
@@ -1618,6 +1692,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         // A resize or composer change invalidates even a short animation.
         if (animatingToLatest.current && sizes.current.content !== height) return resetToLatest();
         sizes.current.content = height;
+        if (target.current) {
+          const row = thread.find(item => matchesTarget(target.current, item));
+          if (row) center(albumKey(row));
+        }
         syncViewport();
         // A tall window can fit a whole page, leaving no scroll gesture
         // to request the next one. Wait for the last cell to be measured.
@@ -1635,7 +1713,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
           prev.contentSize.width === e.contentSize.width && prev.contentSize.height === e.contentSize.height;
         read.dates.current?.scroll(e.contentOffset.y, !!sameLayout && prev.contentOffset.y !== e.contentOffset.y);
         read.schedule(!!sameLayout);
-        if (target.current) return;
         if (moved && sameLayout && resumeUnread) setResumedVisit(notificationVisit);
         // A resize or new message can send scroll events before the content
         // settles. Only movement within the same viewport leaves the bottom.
@@ -1645,7 +1722,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
           animatingToLatest.current = false;
           pinned.current = !hasNewer;
         } else if ((sameLayout && prev.contentOffset.y > e.contentOffset.y) ||
-            (!prev && jumpWindow && moved && observedPage(e, sizes.current))) {
+            (!prev && moved && observedPage(e, sizes.current))) {
           animatingToLatest.current = false;
           pinned.current = false;
         }
@@ -1653,27 +1730,19 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
           setReadingBack(!pinned.current);
           setDetached(!pinned.current);
         }
-        // Once the reader moves beyond a jump, the measured viewport is
-        // reliable and FlatList can discard the rest of that page again.
-        if (jumpWindow && observedPage(e, sizes.current) &&
-            (distance < 1 || (!highlight && moved && (!prev || sameLayout)))) {
-          setJumpWindow(false);
-        }
         // Even a small deliberate scroll releases the live edge. Keep the
         // jump control out of the way until there is something to jump over.
         const show = !pinned.current && distance >= jumpThreshold;
         if (show !== showJump) setShowJump(show);
         if (pinned.current || !detached) return;
-        if (history.hasOlder && e.contentOffset.y < pageThreshold) history.loadOlder();
-        else if (hasNewer && distance < pageThreshold) history.loadNewer();
+        pageAtEdge(e);
       }}
       keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-      scrollEventThrottle={16} CellRendererComponent={read.Cell}
+      scrollEventThrottle={16} Cell={read.Cell}
       renderItem={renderMessage} />
       </MapPreviewsEnabled.Provider>
       </Selection.Provider>
       </AvatarInset.Provider>
-      </TranscriptHeadroom.Provider>
       </PortraitStage.Provider>
       </BubbleWidths></Animated.View>
       : <View style={[s.fill, s.center, { gap: 12 }]}>

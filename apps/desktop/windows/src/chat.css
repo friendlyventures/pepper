@@ -707,29 +707,36 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-quote:has(.chat-quote-thumbnail) { grid-template-columns: auto minmax(0, 1fr); column-gap: 7px; align-items: center; }
 .chat-quote-thumbnail { display: grid; place-items: center; grid-row: span 2; border-radius: 7px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .chat-quote-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.chat-card { position: relative; margin: 8px; max-width: calc(100% - 16px); }
-.chat-text + .chat-card { margin-top: 0; }
+/* The bubble owns the fill and outer corners. Only artwork beneath other
+   content needs its own inset and corners. */
+.chat-card { position: relative; max-width: 100%; }
+.chat-text:has(+ .chat-card) { padding-bottom: 8px; }
 .chat-card button:first-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
   width: 100%;
   text-align: left;
-  background: var(--panel);
-  padding: 0 0 8px;
-  overflow: hidden;
-  border-radius: 10px;
-  color: var(--text);
+  padding-bottom: var(--bubble-y);
   font-size: 13px;
   line-height: 17px;
   overflow-wrap: anywhere;
 }
-.chat-card img { width: 100%; object-fit: contain; background: white; }
-.chat-card small, .chat-card strong, .chat-card span { margin-inline: 10px; }
-.chat-card small { margin-top: 8px; color: var(--primary); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-card:has(button + button) small:first-child { margin-right: 27px; }
-.chat-card span { color: var(--muted); font-size: 12px; }
+.chat-card img { width: 100%; object-fit: contain; background: white; margin-bottom: 5px; }
+.chat-card:not(:first-child) img {
+  margin-inline: var(--bubble-x);
+  width: calc(100% - 2 * var(--bubble-x));
+  border-radius: 10px;
+}
+.chat-card small, .chat-card strong, .chat-card span { margin-inline: var(--bubble-x); }
+.chat-card small { color: var(--primaryHover); font-size: 11px; font-weight: 600; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-card:first-child small:first-child, .chat-author + .chat-card :is(small, img):first-child { margin-top: var(--bubble-y); }
+/* The remove target overlaps the first line of the title on mixed links. */
+.chat-card:has(button + button) :is(small:first-child, small:first-child + strong) { margin-right: 28px; }
+.chat-card span { color: var(--muted); font-size: 12px; line-height: 16px; }
+.chat-row[data-mine="true"] .chat-card span { color: var(--outgoingNote); }
 .chat-card span, .chat-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.chat-card strong { -webkit-line-clamp: 3; }
+.chat-card strong { font-weight: 600; -webkit-line-clamp: 3; }
 .chat-card button + button { position: absolute; width: 24px; height: 24px; right: 3px; top: 3px; opacity: 0; background: var(--panel); }
 .chat-reactions {
   position: relative;
