@@ -309,7 +309,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                 item.image && <TranscriptMedia message={item} corners={corners} width={photoWidth} fillWidth={fillsBubble}
                   joinTop={joinTop} joinBottom={joinBottom} />;
               const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
-                point ? <LocationCard point={point} sender={locationSender} visible={!!locationVisible} outgoing={outgoing} width={photoWidth}
+                point ? <LocationCard point={point} sender={locationSender} visible={!!locationVisible} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
                 onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
