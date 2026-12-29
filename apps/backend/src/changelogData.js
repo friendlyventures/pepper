@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'mac-1-1-4-windows-1-1-3', builds: { mac: '1.1.4', windows: '1.1.3' },
+    changes: [
+      'Jump to latest now reaches the last message even if you’re far back in a chat or the message field grows during the jump.',
+      'On Windows, right-click a misspelled word to see spelling suggestions.',
+      'On Windows, reading the latest Pepper News post clears the unread badge across your devices.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'node-1-1-2', builds: { node: '1.1.2' },
+    changes: [
+      'On Yeet OS with UDP lease support, Pepper automatically requests a separate port for each account so devices can connect directly.',
+      'For an existing installation, recreate the service with the latest Compose template and keep your current data volume.',
+    ],
+  },
+  {
     date: '2026-12-28', id: 'connection-status', builds: { ios: 'App update', android: 'App update', mac: '1.1.3', windows: '1.1.2' },
     changes: [
       'Settings keeps showing whether you’re connected directly or through a relay when a notification refreshes your chats.',
