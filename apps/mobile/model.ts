@@ -365,7 +365,7 @@ export type ChatsProps = {
   readCachedPhoto?: (message: Message, isActive?: () => boolean) => Promise<string | undefined>;
   loadImage?: (message: Message, isActive?: () => boolean, refresh?: boolean) => Promise<string>;
   loadVideo?: (message: Message, sink: import('./largeFiles').DownloadSink) => Promise<void>;
-  prioritizeMedia?: (galleryKey: string) => () => void;
+  prioritizeMedia?: (galleryKey: string, items?: readonly Message[]) => () => void;
   loadAttachment?: (message: Message) => Promise<string>;
   loadFilePreview?: (message: Message, active?: () => boolean) => Promise<import('./filePreview').FilePreview>;
   prepareSend?: () => () => void;

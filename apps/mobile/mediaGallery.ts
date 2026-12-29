@@ -1,4 +1,4 @@
-import type { ChatsProps, Message } from './model';
+import type { ChatsProps, Message, NodePath } from './model';
 
 export function canShowInChat(message?: Message) {
   return !!message && !message.notificationPreview && message.status !== 'failed' && message.status !== 'queued';
@@ -38,6 +38,16 @@ export function galleryKey(m: Message): string {
 export function canPreloadPhoto(message: Message): boolean {
   const { image } = message;
   return !!image && !image.kind && !message.notificationPreview && (image.size ?? 0) <= 1024 * 1024;
+}
+
+// A direct path can still be cellular. Only the two immediate neighbors can
+// fetch medium photos or short inline clips. Larger video stays on demand.
+export function canPreloadMedia(message: Message, path?: NodePath): boolean {
+  const { image } = message;
+  if (!image || message.notificationPreview || message.status === 'queued' || message.status === 'failed') return false;
+  if (canPreloadPhoto(message)) return true;
+  return path === 'direct' && image.size !== undefined && image.size > 0 &&
+    image.size <= (image.kind ? 2 : 4) * 1024 ** 2;
 }
 
 /** Anchor by message identity so new arrivals and acknowledgements can't move the selection. */
