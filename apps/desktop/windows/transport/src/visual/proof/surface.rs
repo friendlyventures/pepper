@@ -66,7 +66,16 @@ impl Warp {
         Ok(texture.ok_or("Missing texture")?)
     }
 
-    pub fn slot(&self) -> Check<(Slot, Owned)> {
+    pub fn control_slot(&self) -> Check<(Slot, Owned)> {
+        self.slot(DXGI_SHARED_RESOURCE_WRITE.0)
+    }
+
+    // Only the two blank synthetic worker textures get read/write handles.
+    pub fn worker_slot(&self) -> Check<(Slot, Owned)> {
+        self.slot(DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0)
+    }
+
+    fn slot(&self, access: u32) -> Check<(Slot, Owned)> {
         let texture = self.texture(D3D11_TEXTURE2D_DESC {
             BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
             MiscFlags: (D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0
@@ -79,11 +88,9 @@ impl Warp {
             ..Default::default()
         };
         let handle = Owned(unsafe {
-            texture.cast::<IDXGIResource1>()?.CreateSharedHandle(
-                Some(&attr),
-                DXGI_SHARED_RESOURCE_WRITE.0,
-                None,
-            )?
+            texture
+                .cast::<IDXGIResource1>()?
+                .CreateSharedHandle(Some(&attr), access, None)?
         });
         let mut flags = 0;
         unsafe {

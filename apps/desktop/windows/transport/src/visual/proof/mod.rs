@@ -47,7 +47,7 @@ fn present() -> Check<()> {
     // A blank throwaway slot distinguishes WARP import support from child
     // inheritance. Drop it before launch. Only the restricted worker decodes.
     let control = (|| -> Check<()> {
-        let (_blank, handle) = gpu.slot()?;
+        let (_blank, handle) = gpu.control_slot()?;
         let other = Warp::new()?;
         other
             .open(handle.0)
@@ -58,12 +58,12 @@ fn present() -> Check<()> {
         Ok(()) => eprintln!("Second WARP device opened blank WRITE-only slot"),
         Err(error) => eprintln!("Second WARP device import: {error}"),
     }
-    let (first, a) = gpu.slot()?;
-    let (late, b) = gpu.slot()?;
+    let (first, a) = gpu.worker_slot()?;
+    let (late, b) = gpu.worker_slot()?;
     if first.acquire(1, 0)? || !late.acquire(0, 0)? {
         return Err("Incorrect initial mutex state".into());
     }
-    eprintln!("Offscreen target black, awaiting restricted worker");
+    eprintln!("Offscreen target black, awaiting restricted worker on two READ | WRITE slots");
     let worker = worker::Worker::launch([a.0, b.0])?;
     let result = (|| -> Check<()> {
         if !target.present(&first, epoch)? {
