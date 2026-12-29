@@ -22,8 +22,10 @@ The Liquid Glass component retains its separate MIT notice in
 
 The files in [site-media](apps/backend/site-media/) include Pepper screenshots
 (`group.webp` and `reply.webp`), a silent tour (`overview.mp4`) and its poster
-(`overview.webp`). They show fictional accounts and conversations. The
-first-party artwork and video edit use the repository’s Apache License 2.0.
+(`overview.webp`). The tour was recorded in the iPhone Simulator with the
+Pepper iOS app in demo mode. The screenshots and tour show fictional
+conversations. The first-party artwork and video edit use the repository’s
+Apache License 2.0.
 System symbols and emoji shown in the interface retain their original rights.
 
 The photographs use the [Unsplash License](https://unsplash.com/license).
