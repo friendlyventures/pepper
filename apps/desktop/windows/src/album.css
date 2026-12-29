@@ -27,6 +27,17 @@ dialog.chat-dialog::backdrop { background: black; }
   width: calc(min(100vw, 100vh * var(--aspect)) * var(--zoom));
   height: calc(min(100vh, 100vw / var(--aspect)) * var(--zoom));
 }
+/* No thumbnail yet. Hold the outgoing frame at its own aspect until the
+   requested page arrives. Dim it only if the transfer takes a while. */
+.chat-viewer .chat-viewer-stage[data-zoom] img.chat-previous-frame {
+  width: 100vw;
+  height: 100vh;
+  animation: chat-dim-previous .16s .18s both;
+}
+@keyframes chat-dim-previous { to { opacity: .38; } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-previous-frame { animation-duration: 0s !important; }
+}
 .chat-viewer .chat-viewer-stage[data-zoom=true] { touch-action: none; cursor: grab; }
 .chat-viewer .chat-viewer-stage[data-zoom=true]:active { cursor: grabbing; }
 .chat-dialog .chat-hud > div {
