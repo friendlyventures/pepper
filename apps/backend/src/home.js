@@ -30,7 +30,7 @@ export const home = /* HTML */ `
         <h1>A messaging app<br />you can <em>host yourself.</em></h1>
         <p>We keep years of our lives in our messages. You should be able to store yours on a computer you own.</p>
         <div class="actions">
-          <a class="action watch" href="/site/overview.mp4" aria-haspopup="dialog"> <span></span>Watch Pepper</a>
+          <a class="action watch" href="#watch"><span></span>Watch Pepper</a>
           <a class="line" href="/setup">Host Pepper ${go}</a>
           <a class="line source" href="https://github.com/friendlyventures/pepper">Open source</a>
         </div>
@@ -47,6 +47,31 @@ export const home = /* HTML */ `
         </div>
         <div class="receipt"><strong>Read</strong> <time datetime="15:45">15:45</time></div>
       </div>
+    </section>
+    <section class="movie" id="watch" aria-labelledby="film-title" tabindex="-1">
+      <div class="in screening">
+        <h2 id="film-title">A day at <em>the lake.</em></h2>
+        <div class="cinema">
+          <div class="stage">
+            <video muted playsinline preload="none" aria-label="Pepper on iPhone" aria-describedby="demo-summary"></video>
+            <a class="film-file" href="/site/overview.mp4">
+              <img loading="lazy" src="/site/overview.webp" width="900" height="1600" alt="Play the film" />
+            </a>
+          </div>
+          <div class="console" hidden>
+            <button class="simple" aria-label="Play video"><span></span></button>
+            <span class="elapsed">0:00</span>
+            <input aria-label="Video position" type="range" min="0" value="0" max="100" step="any" disabled />
+            <span class="total">0:23</span>
+          </div>
+          <p class="film-error" role="alert" hidden>Video unavailable. <a href="/site/overview.mp4">Open the film</a></p>
+        </div>
+      </div>
+      <span hidden id="demo-summary">
+        “How’s the water?” Maya sends a photo of her dog racing down the dock. “Finn’s testing it.”
+        A long press adds a heart. “And he’s back.” Finn shakes himself dry in the next photo.
+        A swipe quotes that photo in a reply. “Did you go in too?” Maya answers, “Nope. He brought the lake to me 😂”
+      </span>
     </section>
     <section id="tour" class="in">
       <div class="tourtext">
@@ -122,31 +147,6 @@ export const home = /* HTML */ `
         <a href="https://github.com/friendlyventures/pepper">View on GitHub ↗</a>
       </small>
     </section>
-    <dialog class="movie" aria-label="Watch Pepper" aria-describedby="demo-summary">
-      <button class="close" aria-label="Close">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M4 4l16 16m0-16L4 20" /></svg>
-      </button>
-      <div class="cinema" role="group" aria-label="Pepper on iPhone">
-        <div class="stage">
-          <video muted playsinline preload="none" aria-label="A day at the lake"></video>
-          <span class="toggle" aria-hidden="true"><span></span></span>
-        </div>
-        <p role="alert" hidden>Video unavailable. <a href="/site/overview.mp4">Open the film</a></p>
-        <div class="console">
-          <button class="simple" autofocus aria-label="Play video">
-            <span></span>
-          </button>
-          <time class="elapsed">0:00</time>
-          <input aria-label="Video position" type="range" min="0" value="0" max="100" step="any" />
-          <time class="total"> </time>
-        </div>
-        <span hidden id="demo-summary">
-          “How’s the water?” Maya sends a photo of her dog racing down the dock. “Finn’s testing it.”
-          A long press adds a heart. “And he’s back.” Finn shakes himself dry in the next photo.
-          A swipe quotes that photo in a reply. “Did you go in too?” Maya answers, “Nope. He brought the lake to me 😂”
-        </span>
-      </div>
-    </dialog>
   </main>
   <footer>
     <div class="in">
