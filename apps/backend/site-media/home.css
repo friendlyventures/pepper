@@ -386,7 +386,7 @@ html:has(dialog[open]) {
   position: relative;
   place-items: center;
   width: 100%;
-  aspect-ratio: 4/5;
+  aspect-ratio: 9/16;
   overflow: hidden;
   background: var(--p-panel);
 }
@@ -399,6 +399,7 @@ html:has(dialog[open]) {
 }
 .toggle {
   display: grid;
+  cursor: pointer;
   place-items: center;
   position: absolute;
   inset: 0;
@@ -430,18 +431,18 @@ html:has(dialog[open]) {
 .toggle:hover span {
   background: var(--p-background);
 }
-.playing .toggle span {
+.started .toggle span {
   opacity: 0;
 }
-.playing :is(.toggle:focus-visible, .simple) span:before {
+.playing .simple span:before {
   border: solid currentColor;
   border-width: 0 0.26em;
   width: 0.25em;
   height: 1em;
   margin: 0;
 }
-.playing .toggle:focus-visible span {
-  opacity: 1;
+.cinema:has([role='alert']:not([hidden])) :is(.stage, .console) {
+  display: none;
 }
 .console {
   display: flex;
@@ -519,11 +520,9 @@ html:has(dialog[open]) {
   outline: 2px solid;
   outline-offset: 2px;
 }
-.toggle:focus-visible {
-  outline-offset: -4px;
-}
 .movie .cinema {
-  width: min(94vw, calc(80dvh - 108px), 720px);
+  /* Leave room above the portrait film for Close and below it for seeking. */
+  width: min(94vw, calc((100dvh - 148px) * 9 / 16), 640px);
 }
 .movie .console time {
   min-width: 30px;
@@ -541,10 +540,17 @@ html:has(dialog[open]) {
   outline: 2px solid currentColor;
   outline-offset: -3px;
 }
-@media (max-height: 540px) {
+@media (min-aspect-ratio: 4/5), (max-height: 540px) {
+  /* Close fits beside the film. Keep the scrubber wide in landscape. */
   .movie .cinema {
-    width: min(80vw, calc(80dvh - 48px));
+    width: min(90vw, max(300px, (100dvh - 56px) * 9 / 16), 640px);
   }
+  .movie .stage {
+    width: min(100%, 100vw - 104px, (100dvh - 56px) * 9 / 16);
+    margin: auto;
+  }
+}
+@media (max-height: 540px) {
   .movie .close {
     right: 4px;
     top: 4px;
@@ -562,13 +568,6 @@ html:has(dialog[open]) {
     padding-right: 0;
   }
 }
-.started .toggle span {
-  opacity: 0;
-}
-.started .toggle:focus-visible span {
-  opacity: 1;
-}
-
 .tourtext small {
   display: block;
   margin: 20px 0 16px;
