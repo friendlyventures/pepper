@@ -214,7 +214,51 @@ function latest(near: boolean) {
   };
 }
 
+function scrollUp(paging: boolean) {
+  return function ReadingBack() {
+    const [{ chat, positions, drafts }] = useState(() => {
+      const book = fixture('restore');
+      book.positions.clear();
+      book.drafts.set(peer.id, { text: 'Unfinished draft' });
+      return book;
+    });
+    useEffect(() => {
+      const view = document.querySelector<HTMLElement>('.chat-scroll')!;
+      const row = view.querySelector(paging ? '[data-key="me:river:104"]' : '[data-key="me:river:144"]')!;
+      const y = () => row.getBoundingClientRect().top;
+      let check: number;
+      const frame = requestAnimationFrame(() => {
+        view.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -160 }));
+        if (paging) {
+          // The compositor keeps moving after the first scroll requests a page.
+          view.scrollTop = 210;
+          view.dispatchEvent(new Event('scroll'));
+          view.scrollTop = 0;
+        } else {
+          // A resize can be observed before Chromium delivers the scroll event.
+          view.scrollTop -= 160;
+          document.querySelector<HTMLElement>('.chat-compose')!.style.minHeight = '130px';
+        }
+        const before = y();
+        check = window.setTimeout(() => {
+          if (paging && !view.querySelector('[data-key="me:river:75"]')) throw Error('Missing older page');
+          if (!row.isConnected || Math.abs(y() - before) > 1 ||
+              document.querySelector('textarea')?.value !== 'Unfinished draft') {
+            throw Error('Lost manual scroll or draft. Row displacement: ' + (y() - before));
+          }
+        }, 400);
+      });
+      return () => { cancelAnimationFrame(frame); clearTimeout(check); };
+    }, []);
+    return <ChatContext.Provider value={chat}>
+      <Conversation focused covered={false} peer={peer} drafts={drafts} positions={positions}
+        find={() => {}} handled={() => {}} inlineSearch={false}/>
+    </ChatContext.Provider>;
+  };
+}
+
 export const cases = {
+  'scroll-resize-375': scrollUp(false), 'scroll-page': scrollUp(true),
   'jump-latest-375': latest(false), 'jump-near': latest(true),
   'unread-arrival-375': arrivals(1), 'unread-batch': arrivals(3), 'unread-live': arrivals(0), 'unread-other': arrivals(1, 'elsewhere'),
   'unread-hint-375': arrivals(3, 'hint'),

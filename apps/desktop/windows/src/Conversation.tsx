@@ -3,7 +3,7 @@ import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
 import { LocationCard, LocationViewer } from './Location';
 import { MapPreviewsEnabled } from './LocationMap';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
@@ -117,6 +117,29 @@ export type ReadingPosition = { sender: string; id: string; offset: number };
 type RowPosition = { row: HTMLElement; top: number };
 type Opening = { initial?: ReadingPosition; first?: MessageRef; visit: number; explicit: boolean };
 
+// Chromium can keep scrolling while React renders another page. Capture the
+// surviving row (or live offset) immediately before the DOM changes. Reading
+// at request time would rewind any wheel movement during the render.
+type HistoryProps = {
+  rows: readonly Message[];
+  anchor: RefObject<{ row: Element | null; top: number }>;
+  content: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+};
+class History extends Component<HistoryProps> {
+  getSnapshotBeforeUpdate(previous: HistoryProps) {
+    if (previous.rows === this.props.rows) return null;
+    return this.props.anchor.current.row?.getBoundingClientRect().top
+      ?? this.props.content.current?.parentElement?.scrollTop ?? null;
+  }
+  componentDidUpdate(_: HistoryProps, __: unknown, top: number | null) {
+    if (top !== null) this.props.anchor.current.top = top;
+  }
+  render() {
+    return <div className="chat-history" ref={this.props.content}>{this.props.children}</div>;
+  }
+}
+
 function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useConversationHistory>, selecting: boolean,
   positions: Map<string, ReadingPosition>, { initial, first, visit, explicit }: Opening) {
   const { rows: thread, hasOlder, hasNewer, loadOlder, loadNewer, jumpTo, setReadingBack } = page;
@@ -151,7 +174,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
   const [showTimes, setShowTimes] = useState(false);
   const inlineTimes = useShowTimestamps();
   const flight = useRef<(Launch & { newDay: boolean; previous?: RowPosition; receipt?: RowPosition }) | null>(null);
-  const anchor = useRef<{ row: Element; top: number } | null>(null);
+  const anchor = useRef<{ row: Element | null; top: number }>({ row: null, top: 0 });
   const target = useRef<Message | null>(null);
   const reveal = useRef<AbortController | null>(null);
   const [slides, setSlides] = useState(() => new Map<string, string>());
@@ -198,7 +221,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     reveal.current = new AbortController();
     reads.current?.jump();
     pinned.current = false;
-    anchor.current = null;
+    anchor.current.row = null;
     target.current = mounted ? null : message;
     if (mounted) {
       // The newest result may already be visible at the bottom. Keep
@@ -218,7 +241,8 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     function align() {
       if (!node.clientHeight) return;
       node.style.setProperty('--foot', foot.current!.offsetHeight + 4 + 'px');
-      if (pinned.current) alignTail(node);
+      // The wheel can move the pane before its scroll event unpins it.
+      if (pinned.current && (smoothTail.current || node.scrollTop >= tailTop.current)) alignTail(node);
     }
     align();
     if (initial) {
@@ -242,6 +266,8 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
   // Apply visual offsets without animating the scroll position.
   useLayoutEffect(() => {
     const node = list.current!;
+    const { row: saved, top: oldTop } = anchor.current;
+    anchor.current.row = null;
     // A minimized pane can commit a new page before it has a viewport.
     // A zero scrollHeight isn't a short page. Don't page back or overwrite
     // the live edge until the resize observer gets a real layout.
@@ -249,19 +275,17 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
       flight.current = null;
       return;
     }
-    const saved = anchor.current;
-    anchor.current = null;
     if (target.current && reveal.current) {
       const row = findRow(node, target.current);
       if (row) revealRow(node, row, false, reveal.current.signal);
       target.current = null;
-    } else if (pinned.current) {
+    } else if (pinned.current && (smoothTail.current || oldTop >= tailTop.current)) {
       node.style.setProperty('--foot', foot.current!.offsetHeight + 4 + 'px');
       alignTail(node);
-    } else if (saved?.row.isConnected) {
-      // Account for prepends, dropped rows and browser scroll anchoring
-      // together. The size of the whole transcript may not change at all.
-      node.scrollTop += saved.row.getBoundingClientRect().top - saved.top;
+    } else if (saved?.isConnected) {
+      // Apply only what browser anchoring didn't absorb, notably at the top.
+      const delta = saved.getBoundingClientRect().top - oldTop;
+      if (delta) node.scrollTop += delta;
     }
     if (node.scrollHeight <= node.clientHeight && hasOlder && !hasNewer) loadOlder();
     setJump(hasNewer || node.scrollHeight - node.clientHeight - node.scrollTop >= jumpThreshold);
@@ -427,7 +451,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     if (!thread.some(row => albumContains(row, ref)) && !jumpTo(ref)) return;
     reveal.current?.abort();
     target.current = null;
-    anchor.current = null;
+    anchor.current.row = null;
     reads.current?.jump();
     setBoundary(ref);
     setLanding(ref);
@@ -544,14 +568,14 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     if (atEnd !== pinned.current) setReadingBack(!atEnd);
     pinned.current = atEnd;
     setJump(hasNewer || (!pinned.current && distance >= jumpThreshold));
-    if (seeking || anchor.current || target.current) return;
+    if (seeking || anchor.current.row || target.current) return;
     const older = hasOlder && node.scrollTop < 240;
     if (!older && !(hasNewer && distance < 240)) return;
     // The row at the requested end survives trimming the opposite end.
     const edge = older ? thread[0] : thread.at(-1);
     const row = edge && findRow(node, edge);
     if (!row) return;
-    anchor.current = { row, top: row.getBoundingClientRect().top };
+    anchor.current.row = row;
     if (older) loadOlder();
     else loadNewer();
   }
@@ -559,9 +583,10 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     tookControl();
     reveal.current?.abort();
     reads.current?.jump();
-    anchor.current = null;
+    anchor.current.row = null;
     target.current = null;
     pinned.current = true;
+    tailTop.current = 0;
     setJump(false);
     if (hasNewer) {
       page.latest();
@@ -583,8 +608,10 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
       ? findRow(list.current!, tail) : null;
     if (!pinned.current) page.latest();
     pinned.current = true;
+    tailTop.current = 0;
     setJump(false);
     const receipt = previous && latestOutgoing && latestOutgoing !== tail ? findRow(list.current!, latestOutgoing) : null;
+    anchor.current.row = null;
     flight.current = { ...motion,
       newDay: !hasNewer && startsNewDay(tail?.createdAt, motion.sent.createdAt),
       previous: previous ? { row: previous, top: previous.getBoundingClientRect().top } : undefined,
@@ -592,7 +619,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     };
   }
 
-  return { history, foot, list, scroll, latest, latestOutgoing, jump, launch, locate, slides, selectPhoto, inlineTimes, showTimes, setShowTimes, unread, tookControl };
+  return { history, anchor, foot, list, scroll, latest, latestOutgoing, jump, launch, locate, slides, selectPhoto, inlineTimes, showTimes, setShowTimes, unread, tookControl };
 }
 
 function findRow(node: Element, message: Message) {
@@ -1099,7 +1126,7 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
       }}
       onPointerCancel={e => { if (showTimes && e.pointerType === 'touch') setShowTimes(false); }}>
       <OverlayScrollbar />
-      <div className="chat-history" ref={timeline.history}>
+      <History rows={thread} anchor={timeline.anchor} content={timeline.history}>
         {!rows.length && !composing && <div className="chat-empty">
           <Avatar person={peer} size={60}/>
           {peer.bot ? <BotIntro person={peer}/> : peer.saved ? <>
@@ -1113,7 +1140,7 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
         <div key={thread.length ? galleryKey(thread.at(-1)!) : 'start'} className="chat-typing-space" data-typing={composing}>
           {composing && <TypingIndicator peer={peer} accountId={account.id} ids={chat.typingMembers?.[peer.id]} />}
         </div>
-      </div>
+      </History>
     </div>
     </CodeCopy>
     <DatePin history={timeline.history} rows={thread} preceding={predecessor?.createdAt} inlineSearch={inlineSearch} />
