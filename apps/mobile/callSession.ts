@@ -114,7 +114,7 @@ type Attempt = {
   id: string; peer: string; caller: boolean;
   homes?: ReturnType<HomeTrials>;
   observed?: boolean;
-  queryingRoute?: boolean;
+  queryingRoute?: symbol;
   lostAt?: number; opening?: boolean; local?: string; connected?: boolean; connecting?: boolean; startedAt: number;
 };
 
@@ -241,8 +241,10 @@ export function createCalls(binding: Binding) {
   const supports = (peer: string, kind: CallKind) =>
     kind === 'voice' || (kind === 'video' && !!capabilities()?.video && !!snapshot?.videoPeers?.includes(peer));
   const canStart = (peer: string, kind: CallKind) => !privacy && !permission && available(peer) && supports(peer, kind);
+  const expired = (live: Active) => live.direction === 'incoming' && live.state === 'ringing' &&
+    Number.isFinite(live.expiresAt) && live.expiresAt <= Date.now();
   const canAnswer = (id: string, kind: CallKind) =>
-    current?.id === id && current.phase === 'incoming' &&
+    current?.id === id && current.phase === 'incoming' && snapshot?.active?.id === id && !expired(snapshot.active) &&
     (kind === 'voice' || (kind === 'video' && current.kind === 'video' && !!capabilities()?.video));
 
   function closeMedia() {
@@ -737,7 +739,7 @@ export function createCalls(binding: Binding) {
         previous.missed === page.missed && previous.seen === page.seen &&
         !previous.videoPeers?.length && !page.videoPeers?.length &&
         previous.peers.length === page.peers.length && previous.peers.every((id, i) => id === page.peers[i])) return;
-    const live = page.active;
+    const live = page.active && !expired(page.active) ? page.active : null;
     if (privacy && (privacy.incoming
       ? live?.id !== current?.id || live?.state !== 'ringing'
       : !!live || !page.peers.includes(privacy.peer))) privacy = undefined;
@@ -916,12 +918,18 @@ export function createCalls(binding: Binding) {
   // up the media heartbeat or change the identity of a later call.
   function refreshRoute(a: Attempt) {
     if (!a.homes || a.queryingRoute) return;
-    a.queryingRoute = true;
-    void a.homes.route(state => directStatus(a, state)).then(route => {
+    const query = a.queryingRoute = Symbol();
+    // Continue retrying the transport while reconnecting, but never show
+    // a route sampled before the last liveness transition.
+    void a.homes.route(state => {
+      if (a.queryingRoute === query) directStatus(a, state);
+    }).catch(() => undefined).then(route => {
+      if (a.queryingRoute !== query) return;
+      a.queryingRoute = undefined;
       if (!valid(a) || current?.id !== a.id || current.phase !== 'active' || current.route === route) return;
       current = { ...current, route };
       emit();
-    }).catch(() => {}).finally(() => { a.queryingRoute = false; });
+    });
   }
 
   function tick() {
@@ -932,6 +940,16 @@ export function createCalls(binding: Binding) {
     }
     const a = attempt;
     if (inBackground && !a) return;
+    if (!a && snapshot?.active && expired(snapshot.active) &&
+        (current?.phase === 'incoming' || systemCall?.state === 'ringing')) {
+      systemCall = undefined;
+      current = undefined;
+      permission = undefined;
+      privacy = undefined;
+      emit();
+      sync();
+      return;
+    }
     if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a);
     if (privacy && !approved(privacy.peer)) privacy.cancel();
@@ -945,12 +963,14 @@ export function createCalls(binding: Binding) {
         // later. Give both a full recovery window after the first report.
         if (!ok && a.lostAt === undefined) {
           a.lostAt = Date.now();
+          a.queryingRoute = undefined;
           current = { ...current, phase: 'reconnecting', route: undefined };
           emit();
         } else if (!ok && a.lostAt !== undefined && Date.now() - a.lostAt >= 30000) {
           fail(a);
         } else if (ok && a.lostAt !== undefined) {
           a.lostAt = undefined;
+          a.queryingRoute = undefined;
           current = { ...current, phase: 'active', route: a.homes ? undefined : 'direct' };
           emit();
         }
