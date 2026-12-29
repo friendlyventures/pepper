@@ -11,36 +11,14 @@
   src: url(/site/newsreader-italic.woff2) format('woff2');
   font-display: swap;
 }
-#pw-site.public-page[data-theme='cayenne'] {
-  --p-background: #fffaf0;
-  --p-surface: #f0ede1;
-  --p-line: #d9d9ca;
-  --p-muted: #43564b;
-  --p-primary: #ad341b;
-  --ink: #182820;
+#pw-site.public-page[data-theme] {
+  --ink: var(--p-text);
   --red: var(--p-primary);
-  --wash: #ffd7ab;
-  --ridge: #cfb77d;
-  --hill: #768658;
-  --bush: #233e30;
-  --front: #31513e;
 }
-#pw-site.public-page[data-theme='ember'] {
-  --p-background: #10241e;
-  --p-surface: #203a31;
-  --p-line: #395449;
-  --p-muted: #c3d3c8;
-  --p-primary: #ffb895;
-  --ink: #fffaf0;
-  --red: var(--p-primary);
-  --wash: #925737;
-  --ridge: #66483c;
-  --hill: #384b35;
-  --bush: #12201c;
-  --front: #1d352a;
+#pw-site.public-page .pw-brand {
+  color: var(--p-wordmark);
 }
 #pw-site.public-page {
-  --p-text: var(--ink);
   font:
     400 16px/1.5 'Helvetica Neue',
     Helvetica,
@@ -108,23 +86,30 @@
   text-underline-offset: 0.16em;
 }
 #pw-site.public-page article .pw-btn {
-  background: var(--ink);
-  color: var(--p-background);
+  background: var(--p-primary);
+  color: var(--p-onPrimary);
   font-size: 16px;
   padding: 15px 24px;
 }
 #pw-site.public-page article .pw-btn:hover {
-  opacity: 0.85;
+  background: var(--p-primaryHover);
 }
 #pw-site.public-page .terminal {
-  background: #142e25;
-  color: #fffaf0;
+  background: var(--p-panel);
+  color: var(--p-text);
 }
-#pw-site.public-page .terminal :where(label, .filename) {
-  color: #cbdad0;
+#pw-site.public-page .terminal :is(label, .filename) {
+  color: var(--p-muted);
 }
 #pw-site.public-page .terminal label:hover {
-  color: white;
+  color: var(--p-text);
+}
+#pw-site.public-page .terminal :is(input:checked + label, a) {
+  color: var(--p-primary);
+}
+#pw-site.public-page .terminal :focus-visible,
+#pw-site.public-page .terminal input:focus-visible + label {
+  outline-color: var(--p-primary);
 }
 #pw-site.public-page .pw-list a:hover strong {
   text-decoration: underline;
