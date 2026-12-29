@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.15 beta
+
+- Shared locations now show the map across the full width of the bubble, with location details below.
+
 ## Pepper 1.1.14 beta
 
 - Keep your place when scrolling up through a chat as older messages load.
