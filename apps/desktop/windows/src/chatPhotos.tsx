@@ -116,6 +116,12 @@ export function QuoteThumbnail({ message }: { message: Message }) {
 
 export type MediaMenu = Pick<React.HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'aria-keyshortcuts'>;
 
+// The dialog restores whoever owned focus at showModal(). Keep a pointer
+// click from taking the caret first. Keyboard activation returns to the button.
+function keepComposerFocus(event: React.MouseEvent<HTMLButtonElement>) {
+  if (event.button === 0 && document.activeElement?.matches('.chat-compose textarea')) event.preventDefault();
+}
+
 export function BubblePhoto({ message, open, children, menu, showDownload = true }: {
   message: Message; open: (selection: PhotoSelection) => void; children?: ReactNode; showDownload?: boolean;
   menu?: MediaMenu;
@@ -130,12 +136,12 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
   return <div ref={ref} className="chat-photo" {...menu} data-still={!kind || undefined} aria-busy={loading || undefined}
     data-png={uri?.startsWith('data:image/png;') || undefined} style={{ aspectRatio: width / height }}>
     {deferred ? <button className="chat-video-download" aria-label={'Play video, ' + mediaBytesLabel(message.image!.size!)}
-      onClick={() => open({ message, uri: '' })}>
+      onMouseDown={keepComposerFocus} onClick={() => open({ message, uri: '' })}>
       <Play size={40} fill="currentColor"/><span>{mediaBytesLabel(message.image!.size!)}</span>
     </button> : !uri ? <button aria-label={uri === null ? 'Retry loading attachment' : 'Loading attachment'}
       disabled={uri === undefined} onClick={retry}>{uri === null ? 'Retry' : null}</button>
       : <button aria-label={kind === 'gif' ? 'Open GIF' : kind === 'video' ? 'Open video' : motionSize ? 'Open Live Photo' : 'Open photo'}
-        onClick={() => open({ message, uri })}>
+        onMouseDown={keepComposerFocus} onClick={() => open({ message, uri })}>
         {kind ? <video ref={kind === 'gif' ? gifPreview : undefined} src={uri} muted loop={kind === 'gif'}
           playsInline disablePictureInPicture onError={failed} onLoadStart={onLoadStart}/>
           : <img src={uri} alt="" onLoad={() => setDecoded(true)} onError={failed} draggable={false} />}

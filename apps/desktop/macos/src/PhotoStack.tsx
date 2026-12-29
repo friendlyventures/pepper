@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Animated, DeviceEventEmitter, NativeModules, requireNativeComponent, StyleSheet, Text, View, type ViewProps } from 'react-native';
+import { ActivityIndicator, Animated, DeviceEventEmitter, NativeModules, Pressable, requireNativeComponent, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import type { pendingAlbum } from '../../../mobile/albums';
 import { canForward } from '../../../mobile/forwarding';
 import { photoJoinRadius, usePhotoSource } from '../../../mobile/MessagePhoto';
@@ -160,7 +160,7 @@ export function PhotoStack({ items, index, waiting, gallery, direction, width, s
         of the photo-stack view. Fade that whole surface under the grid. */}
     <Animated.View testID={disabled ? undefined : id} pointerEvents={disabled ? 'none' : 'auto'}
       accessibilityElementsHidden={disabled} style={[StyleSheet.absoluteFill, s.center, { opacity: motion?.resting }]}>
-      <MacPressable testID={!disabled && source ? 'message-photo' : undefined}
+      <Pressable testID={!disabled && source ? 'message-photo' : undefined}
         accessible={!disabled && source !== undefined} accessibilityRole="button" focusable={!disabled}
         accessibilityLabel={(source === null ? 'Retry loading photo ' : !source ? 'Loading photo ' :
           items[index].image?.motionSize ? 'Open Live Photo ' : 'Open photo ') +
@@ -176,7 +176,7 @@ export function PhotoStack({ items, index, waiting, gallery, direction, width, s
         {source === null && <Text style={{ color: c.primary, fontWeight: '600' }}>Retry</Text>}
         {source === undefined && <DownloadProgress key={key} message={items[index]} width={stackWidth(width)}
           immediate={!!waiting || !!resources[key]?.notificationThumbnail} />}
-      </MacPressable>
+      </Pressable>
       {/* Keep both sides of a swipe mounted. AppKit moves the front tray with
           its bitmap. Only the selected card accepts presses or accessibility. */}
       {!waiting && items.map((photo, i) => (photo.reactions || photo.image?.motionSize || i === index) && <View key={galleryKey(photo)}
