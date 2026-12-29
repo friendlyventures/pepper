@@ -315,10 +315,12 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [stale, setStale] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
+  // Back and Tab set the starting point for the next arrow. They should
+  // never recenter the list or arm Return by themselves.
   const [highlight, setHighlight] = useState<string | null>(null);
   const listFocus = useRef<View>(null);
-  // Keep the scroll anchor when the keyboard highlight expires.
   const [keyboardRow, setKeyboardRow] = useState<string>();
+  const [revealChat, setRevealChat] = useState<string>();
   const [cursor] = useState(() => createChatListCursor(() => setKeyboardRow(undefined)));
   function focusRow(id: string) {
     // Native Tab focus has its own styling and Return action.
@@ -549,8 +551,9 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (panel === 'news' && !current) setHighlight(newsRowKey);
     if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
   }
-  function select(id: string, source?: 'notification') {
+  function select(id: string, source?: 'notification' | 'row') {
     open(null);
+    setRevealChat(source === 'row' ? undefined : id);
     // A sidebar click can reveal an already mounted chat. Request its
     // unread boundary explicitly, unlike Back or simply refocusing the app.
     if (source === 'notification' || (chat.unreadByPeer?.[id] ?? 0) > 0 ||
@@ -671,24 +674,28 @@ export function Inbox({ focused, invitation, dismiss }: {
   useLayoutEffect(() => cursor.clear, [cursor]);
   const showingRail = layout === 'rail' && !inline;
   const visibleRows = !showingRail && (searching || hasSearch) ? rows : normal;
-  const target = showingRail && page !== 'news' && page !== 'requests' ? selected : active ?? highlight;
+  // A click already came from a visible row. Only follow explicit navigation
+  // in the full sidebar. The compact rail has its own geometry and selection.
+  const sidebarTarget = searching || hasSearch || browse ? active : split && active === revealChat ? active : undefined;
+  const target = showingRail ? (page === 'news' || page === 'requests' ? active : selected) : sidebarTarget;
   const index = visibleRows.findIndex(p => 'tiles' in p ? p.tiles.some(person => person.id === target) : p.key === target);
-  // A remounted rail has a zero-height viewport until layout. Centering before
-  // then would scroll even the first selected avatar halfway out of view.
-  const listHeight = useRef(0);
-  const attachList = useCallback((node: FlatList<InboxRow> | null) => {
-    list.current = node;
-    listHeight.current = 0;
-  }, []);
+  // A new rail needs its own layout. Reversing a push can instead reattach
+  // the same list without another layout event, so keep its measurement.
+  const [listHeights] = useState(() => new WeakMap<FlatList<InboxRow>, number>());
+  const listTop = useRef(0);
   const pinColumns = showingRail ? 1 : columns;
   const pinIndex = visibleRows === normal ? favorites.findIndex(person => person.id === target) : -1;
   const pinHeight = showingRail ? rowHeight : tileHeight;
   const revealSelection = useCallback(() => {
+    const node = list.current;
+    if (!node) return;
+    const height = listHeights.get(node);
+    if (!height) return;
     if (pinIndex >= 0) {
       const center = (Math.floor(pinIndex / pinColumns) + 0.5) * pinHeight;
-      list.current?.scrollToOffset({ offset: Math.max(0, center - listHeight.current / 2), animated: false });
-    } else if (index >= 0) list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
-  }, [index, pinColumns, pinHeight, pinIndex]);
+      node.scrollToOffset({ offset: Math.max(0, center - height / 2), animated: false });
+    } else if (index >= 0) node.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
+  }, [index, listHeights, pinColumns, pinHeight, pinIndex]);
   // Pinning moves rows around the selection. Keep this viewport still so
   // AppKit can animate the reflow without a simultaneous jump to the chat.
   const pinOrder = JSON.stringify(favorites.map(person => person.id));
@@ -955,13 +962,23 @@ export function Inbox({ focused, invitation, dismiss }: {
             setKeyboardRow(id);
           }
         }}>
-      <FlatList ref={visible ? attachList : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
+      <FlatList ref={visible ? list : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
         showsVerticalScrollIndicator={false} onScrollBeginDrag={visible ? cursor.clear : undefined}
+        onScroll={visible && !rail && !showFilters ? ({ nativeEvent: e }) => {
+          listTop.current = Math.max(0, Math.min(e.contentOffset.y, e.contentSize.height - e.layoutMeasurement.height));
+        } : undefined}
         onLayout={visible ? ({ nativeEvent }) => {
           const { height } = nativeEvent.layout;
-          if (listHeight.current === height) return;
-          listHeight.current = height;
-          revealSelection();
+          const node = list.current;
+          if (!node || !height) return;
+          const previous = listHeights.get(node);
+          if (previous === height) return;
+          listHeights.set(node, height);
+          // Single-pane navigation unmounts the list after the push. Restore
+          // the exact offset once, without reapplying it on resize or reflow.
+          if (!previous && !rail && !showFilters && !target && listTop.current > 0) {
+            node.scrollToOffset({ offset: listTop.current, animated: false });
+          } else revealSelection();
         } : undefined}
         getItemLayout={(_, i) => ({ length: !i && gridHeight ? gridHeight : i === requestIndex ? requestRowHeight :
           rowHeight + (hasHeading && i === heading ? headingHeight : 0),
@@ -974,7 +991,7 @@ export function Inbox({ focused, invitation, dismiss }: {
             {(person, reorder) => <ChatRow person={person} rail={rail} tile={rail || chat.pinsAsRows ? undefined : tile} reduced={reduced}
               onFocus={visible && browse ? () => focusRow(person.id) : undefined}
               reorder={reorder} gridShift={!rail && !chat.pinsAsRows && favorites.length % columns === 1 ? tileHeight : 0}
-              last={latest.get(person.id)} active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === person.id} select={() => select(person.id)} />}
+              last={latest.get(person.id)} active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === person.id} select={() => select(person.id, 'row')} />}
           </PinGrid> : 'requestCount' in item ?
           <RequestsRow item={item} rail={rail} active={active === requestRowKey}
             onFocus={visible && browse ? () => focusRow(requestRowKey) : undefined} select={() => open('requests')} />
@@ -988,7 +1005,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
           onFocus={visible && browse ? () => focusRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}
-          active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === item.key} select={() => select(item.person.id)} />}
+          active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === item.key} select={() => select(item.person.id, 'row')} />}
         onEndReached={showResults && more ? loadMore : undefined} onEndReachedThreshold={0.5}
         ListFooterComponent={<><OverlayScroller />{showResults && data.length > 0 && (
           showProgress ? <View style={s.center}><Note>Searching…</Note></View> :
