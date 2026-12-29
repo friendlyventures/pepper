@@ -37,3 +37,16 @@ jobs:
       - run: npm ci
       - name: Validate unsigned APK and Play bundle
         run: sh scripts/android-beta.sh 1 --unsigned
+        env:
+          ORG_GRADLE_PROJECT_pepperCallContinuation: "true"
+          ORG_GRADLE_PROJECT_pepperCallRinging: "true"
+          ORG_GRADLE_PROJECT_pepperCallProjection: "false"
+      - name: Check the unsigned voice APK
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/voice.xml"
+          for name in RingService RingReceiver CallService; do
+            grep -F "com.friendlyventures.pepper.iroh.$name" "$RUNNER_TEMP/voice.xml"
+          done
+          grep -F "android.permission.FOREGROUND_SERVICE_MICROPHONE" "$RUNNER_TEMP/voice.xml"
+          if grep -F "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" "$RUNNER_TEMP/voice.xml"; then exit 1; fi
