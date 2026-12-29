@@ -244,7 +244,8 @@ final class MessageMenu: NSObject {
                     }
                     return event
                 }
-                if event.type == .keyDown && event.keyCode == 53 { return event } // AppDelegate
+                // Let AppDelegate dismiss the menu without also opening search.
+                if event.type == .keyDown && (event.keyCode == 53 || event.characters == "/") { return event }
                 dismiss()
                 if event.type == .leftMouseDown && !event.modifierFlags.contains(.control) {
                     // Pass the first drag or double-click on this message's own

@@ -93,6 +93,7 @@ When a pin scrolls into view, Apple Maps on iPhone, Mac and Windows or Google Ma
 
 - Press and hold a chat and choose **Pin**, or right-click and choose **Pin chat** on desktop. Drag to reorder. Use the same menu to unpin. In **Settings → Chats → Pinned chats**, choose **Circles** for large avatars or **Rows** to see the latest message in each pinned chat. Your pins, order and layout sync across devices.
 - In the desktop chat list, use **↓** and **↑** or **J** and **K** to browse without marking messages as read. Press **Enter** to open the highlighted chat.
+- Press **/** to search all chats on desktop. In a text field, **/** types a slash. To search while writing, press **⇧⌘F** on Mac or **Ctrl+Shift+F** on Windows.
 - To switch chats immediately, use **⌥⌘↑** or **⌥⌘↓** on Mac, or **Alt+↑** or **Alt+↓** on Windows.
 - Press **⌘K** on Mac or **Ctrl+K** on Windows. Type a name or initials, use the arrows and press **Enter**. Pressing **Enter** immediately switches back to the last chat. Search works offline.
 - Select a chat title to browse media, files and links synced to this device. Opening **Shared links** uses stored previews without visiting the sites. On desktop, right-click the conversation and choose **Show Times** to see timestamps until you scroll.

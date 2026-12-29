@@ -65,7 +65,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         if notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] == nil {
             Self.showConversationWindow()
         }
+        var searchKey: UInt16?
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Ignore repeats of the shortcut after focus moves into Search.
+            // A fresh slash typed in any editor is still ordinary text.
+            if !event.isARepeat { searchKey = nil }
+            if let self, event.window === self.chats, self.chats.isKeyWindow,
+               event.characters == "/", event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]) {
+                if searchKey == event.keyCode { return nil }
+                if self.settingsAvailable, self.switchKeys == nil, self.chats.attachedSheet == nil,
+                   !event.isARepeat, !self.isComposing, !self.isEditingText {
+                    searchKey = event.keyCode
+                    if !MessageMenu.dismiss() { MacWindow.command("searchShortcut") }
+                    return nil
+                }
+            }
             // The menu fires synchronously, but React mounts its search field
             // on a later turn. Don't deliver fast typing or Return to a draft.
             if let self, event.window === self.chats, self.switchKeys != nil,
@@ -121,6 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
 
     private var isComposing: Bool {
         (chats.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
+    private var isEditingText: Bool {
+        // Field editors and the multiline composer both own printable keys.
+        // A selected paragraph in the transcript is a read-only text view.
+        if let text = chats.firstResponder as? NSText { return text.isEditable }
+        return chats.firstResponder is NSTextInputClient
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

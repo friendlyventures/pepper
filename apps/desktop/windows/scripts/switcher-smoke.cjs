@@ -38,6 +38,12 @@ async function verify(page, screenshots) {
     await cdp('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
     await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
   }
+  async function slash(hold = false) {
+    const event = { code: 'Slash', key: '/', windowsVirtualKeyCode: 191 };
+    await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text: '/' });
+    if (hold) await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text: '/', autoRepeat: true });
+    await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+  }
   const open = () => key('k', 75, 2);
   const type = text => cdp('Input.insertText', { text });
   const escape = () => key('Escape', 27);
@@ -71,8 +77,9 @@ async function verify(page, screenshots) {
       ${query('[role="log"]')}?.textContent.includes('See you at the pier!')`);
     await capture('chat-' + width);
     await evaluate(composer + '.focus()');
-    const draft = 'See you there ' + width;
-    await type(draft);
+    const draft = '/See you there ' + width;
+    await slash();
+    await type(draft.slice(1));
     const restored = `!${panel} && ${active('River Park')} && ${composer}?.value === '${draft}' &&
       document.activeElement === ${composer}`;
     await wait(restored);
@@ -85,6 +92,17 @@ async function verify(page, screenshots) {
     await wait(`!${composer} && !${row}`);
     await enter();
     await wait(`!${composer} && !${row}`);
+
+    // Holding the shortcut leaves search empty. A fresh slash can repeat normally.
+    const inboxSearch = query('input[aria-label="Search chats and messages"]');
+    await slash(true);
+    await wait(`document.activeElement === ${inboxSearch} && ${inboxSearch}.value === ''`);
+    await slash(true);
+    await wait(`${inboxSearch}.value === '//'`);
+    await escape();
+    await wait(`${inboxSearch}.value === ''`);
+    await escape();
+    await wait(`document.activeElement === document.body`);
     await key('ArrowDown', 40);
     await wait(`${row} === 'jo' && !${composer}`);
     // Tab takes native button focus away from the expiring arrow cursor.

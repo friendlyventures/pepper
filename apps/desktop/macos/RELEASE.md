@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.11 beta
+
+- Press / in the chat list to focus Search. When you’re typing a message, / still inserts a slash.
+
 ## Pepper 1.1.10 beta
 
 - Choose Circles or Rows in Settings → Chats to see how pinned chats will look.
@@ -174,6 +178,7 @@ Each installation stores the mailbox under `~/Library/Application Support/com.fr
 With a chat open, narrow the window to turn the chat list into an avatar rail. Use **View → Toggle Sidebar** (⌃⌘S) to hide or show it. At the narrowest size, the chat fills the window. Click the back arrow to return to the list.
 
 - **⌘K** opens the quick switcher. Type a name and press **Return** to open a chat.
+- **/** searches all chats. In a text field, **/** types a slash. Use **⇧⌘F** to search all chats while writing.
 - **⌘F** opens search. Use **↑** and **↓** to select a result and **Return** to open it.
 - **⌘N** starts a new chat. In the demo it opens search.
 - **⌥⌘↑** and **⌥⌘↓** move to the previous or next chat in order of recent activity.
