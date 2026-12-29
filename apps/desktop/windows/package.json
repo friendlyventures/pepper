@@ -11,6 +11,7 @@
     "build": "vite build && esbuild electron/preload.cjs --platform=node --target=node24 --bundle --external:electron --outfile=dist-preload/preload.cjs",
     "start": "electron .",
     "package": "electron-builder --win nsis --x64 --publish never",
+    "pretest": "install-electron",
     "test": "node --test tests/*.test.cjs",
     "prebuild": "node src/adapters/statements.cjs && node outgoing/build.cjs"
   },
