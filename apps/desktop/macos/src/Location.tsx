@@ -4,6 +4,7 @@ import { mapPinInk } from '../../../../packages/brand/themes';
 import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
 import { locationMapsUrl, type SharedLocation } from '../../../mobile/location';
 import type { Message } from '../../../mobile/model';
+import { bubbleInsets } from '../../shared/transcript';
 import { locationCardSize, locationMapSize, OpenLocation, useLocationDetails } from '../../shared/useLocationViewer';
 import { MediaInView } from './Clips';
 import { Button, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
@@ -20,8 +21,8 @@ const LocationMap = requireNativeComponent<ViewProps & {
   darkMap: boolean;
 }>('PepperLocationMap');
 
-export function LocationCard({ message, point, color, disabled }: {
-  message: Message; point: SharedLocation; color: string; disabled: boolean;
+export function LocationCard({ message, point, color, disabled, hasHeader }: {
+  message: Message; point: SharedLocation; color: string; disabled: boolean; hasHeader: boolean;
 }) {
   const open = useContext(OpenLocation);
   const c = useColors();
@@ -30,11 +31,13 @@ export function LocationCard({ message, point, color, disabled }: {
   const inView = useContext(MediaInView);
   const dark = isDarkTheme(useAppearance().active);
   const { width, height } = locationCardSize;
+  const { paddingHorizontal } = bubbleInsets;
   return <MacPressable disabled={disabled} focusable={!disabled} accessibilityRole="button"
     accessibilityLabel={[title, countdown, subtitle, point.expiresAt && coordinates, 'View map'].filter(Boolean).join(', ')}
     onPress={() => open(message)}
-    style={({ pressed }) => ({ width, maxWidth: '100%', cursor: 'pointer', opacity: pressed ? 0.76 : 1 })}>
-    <View pointerEvents="none" style={{ height, borderRadius: 10, overflow: 'hidden', alignItems: 'center', backgroundColor: c.panel }}>
+    style={({ pressed }) => ({ cursor: 'pointer', opacity: pressed ? 0.76 : 1 })}>
+    <View pointerEvents="none" style={{ height, overflow: 'hidden', alignItems: 'center', backgroundColor: c.panel,
+      borderTopLeftRadius: hasHeader ? 0 : 15, borderTopRightRadius: hasHeader ? 0 : 15 }}>
       {!!point.expiresAt && <Text numberOfLines={1} style={{ color: c.text, fontSize: 12, top: height / 2 + 4 }}>{coordinates}</Text>}
       <LocationPreview style={StyleSheet.absoluteFill} active={enabled && inView}
         scene={{ latitude: point.latitude, longitude: point.longitude, dark }} />
@@ -46,13 +49,15 @@ export function LocationCard({ message, point, color, disabled }: {
       <Text style={{ position: 'absolute', left: 7, bottom: 6, color: c.text, fontSize: 11, fontWeight: '600',
         backgroundColor: c.panel, borderRadius: 4, paddingHorizontal: 3 }}>Maps</Text>
     </View>
-    <View style={[s.row, { gap: 6, paddingTop: 6 }]}>
+    <View style={[s.row, { gap: 6, paddingTop: 6, paddingHorizontal }]}>
       <Text numberOfLines={1} style={{ color, fontSize: 14, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
       {!!countdown && <Text style={{ color, fontSize: 12 }}>{countdown}</Text>}
       <View style={s.fill} />
       <Glyph name="chevron.right" color={color} size={11} />
     </View>
-    <Text numberOfLines={1} style={{ color, opacity: 0.8, fontSize: 12, paddingTop: 2 }}>{subtitle}</Text>
+    {/* The caption sets the natural width. A wider reply or forward can still stretch the map. */}
+    <Text numberOfLines={1} style={{ width: width + 2 * paddingHorizontal, maxWidth: '100%',
+      paddingHorizontal, color, opacity: 0.8, fontSize: 12, paddingTop: 2 }}>{subtitle}</Text>
   </MacPressable>;
 }
 
