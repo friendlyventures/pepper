@@ -309,12 +309,27 @@ impl Node {
             workers: JoinSet::new(),
             active: tokio::sync::watch::channel(false).0,
         };
+        if !node.owner_deleted {
+            node.owner_db.enable_rings().await?;
+        }
         if node.owner_deleted {
             node.bots.retire(node.owner.id)?;
         }
         for id in members(&node.data)? {
             ensure!(node.claimed, "unclaimed node with members");
             node.start(id).await?;
+        }
+        if let Some((id, addresses)) = crate::store::calls::home::configuration()? {
+            let selected = if id == node.owner.id {
+                Some(&node.owner_db)
+            } else {
+                node.accounts.get(&id)
+            };
+            if let Some(account) = selected
+                && !account.with_store(|s| s.is_deleted()).await?
+            {
+                crate::store::calls::home::enable(account, addresses).await?;
+            }
         }
         Ok((node, People(tx)))
     }
@@ -354,6 +369,7 @@ impl Node {
         }
         let db = Shared::new(store).with_federation(endpoint.clone(), relay.clone());
         if !deleted {
+            db.enable_rings().await?;
             self.bots.attach(&db).await?;
         } else {
             self.bots.retire(id)?;
@@ -482,6 +498,7 @@ impl Node {
             self.accounts.get(&id).ok_or(Denied::Auth)?
         };
         db.run(move |s| s.delete(&token, proof)).await?;
+        crate::store::calls::home::retire(db, id).await?;
         self.bots.retire(id)?;
         if owner {
             self.owner_deleted = true;
