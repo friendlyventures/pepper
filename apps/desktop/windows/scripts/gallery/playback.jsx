@@ -5,6 +5,7 @@ import { ChatContext } from '../../../../mobile/chatContext';
 import { GifPosterContext, GifPosters } from '../../src/gifPosters';
 import { bindVideoReplay, evictVideo } from '../../../../mobile/videoReplay';
 import { BubblePhoto, Gallery } from '../../src/chatPhotos';
+import { createVideoDurations } from '../../../../mobile/videoDurations';
 import red from './red.mp4';
 import blue from './blue.mp4';
 
@@ -195,7 +196,7 @@ window.steps = {
       throw Error('Unexpected full read');
     }, () => (local ? '2' : '1').repeat(63) + 'a');
     root.render(<ChatContext.Provider value={{ account: { id: local ? '2' : '1' }, connection: 'demo',
-      loadVideo,
+      loadVideo, videoDurations: createVideoDurations(() => local ? undefined : 42),
       loadVideoPreview: async item => {
         previews.push(item.id);
         return 'data:video/mp4;base64,' + red;
@@ -206,6 +207,11 @@ window.steps = {
     </ChatContext.Provider>);
     const image = () => document.querySelector('.chat-video-download img');
     await until(() => image()?.naturalWidth, 'No real thumbnail before first play');
+    // A preview is shorter than the original. A local replay can supply
+    // the actual duration even when the original metadata was evicted.
+    const duration = local ? '0:04' : '0:42';
+    check(document.querySelector('.chat-video-download').ariaLabel === 'Play video, ' + duration &&
+      document.querySelector('.chat-video-duration')?.textContent === duration, 'Incorrect video duration');
     const canvas = document.createElement('canvas').getContext('2d');
     canvas.drawImage(image(), 0, 0);
     const [r, , b] = canvas.getImageData(32, 32, 1, 1).data;

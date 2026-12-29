@@ -12,7 +12,7 @@ import { useMediaSource } from '../../../mobile/useMediaSource';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { videoReplayKey } from '../../../mobile/videoReplay';
 import { cachedVideo, discardReplay } from './replayCache';
-import { mediaBytesLabel } from '../../../mobile/mediaQuality';
+import { useVideoDuration } from '../../../mobile/useVideoDuration';
 import { copyVideo, downloadVideo, saveVideo, videoCopyLimit } from './receivedVideo';
 import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
 import { copyClip, copyPhoto, photoMenu, sharedMediaMenu, saveFile, savePhoto } from './shell';
@@ -56,11 +56,11 @@ function usePoster(message: Message, visible: boolean, coverOnly = false) {
 // Decode only the first frame. Prefer the local movie when available, so
 // even a clip without a standalone preview has a poster after playback.
 function VideoCover({ message }: { message: Message }) {
-  const { loadVideoPreview, loadVideo, connection } = useChat();
+  const { loadVideoPreview, loadVideo, connection, videoDurations } = useChat();
   const pending = message.status === 'queued' || message.status === 'failed' || message.notificationPreview;
   const { poster, onLoadStart } = usePoster(message, true, true);
   const ready = !!poster;
-  const [src, setSrc] = useState<string>();
+  const [source, setSource] = useState<{ url: string; complete: boolean }>();
   const read = useEffectEvent(async (active: () => boolean) => {
     const key = videoReplayKey(message, loadVideo);
     const valid = () => active() && !!key && key === videoReplayKey(message, loadVideo);
@@ -85,7 +85,7 @@ function VideoCover({ message }: { message: Message }) {
       if (!current) return result.release?.();
       release = result.release;
       url = URL.createObjectURL(result.movie);
-      setSrc(url);
+      setSource({ url, complete: !!release });
     }).catch(() => { /* Playback remains available if a preview cannot be generated. */ });
     return () => {
       current = false;
@@ -94,7 +94,11 @@ function VideoCover({ message }: { message: Message }) {
     };
   }, [ready, loadVideoPreview, loadVideo, connection, pending]);
   if (connection === 'revoked') return null;
-  return poster ?? (src && <video key={src} src={src} muted playsInline disablePictureInPicture onLoadStart={onLoadStart}/>);
+  // Only the full cached file has the original runtime. Sparse previews
+  // are one-frame movies and must never override the source duration.
+  return poster ?? (source && <video key={source.url} src={source.url} muted playsInline disablePictureInPicture
+    onLoadedMetadata={source.complete ? e => videoDurations?.set(message, e.currentTarget.duration) : undefined}
+    onLoadStart={onLoadStart}/>);
 }
 
 function useMedia(message: Message, enabled: boolean | 'cached', initial?: string, selected = true) {
@@ -179,6 +183,9 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
   menu?: MediaMenu;
 }) {
   const deferred = deferredVideo(message);
+  const duration = useVideoDuration(message);
+  const action = deferred ? 'Play video' : 'Open video';
+  const videoLabel = duration ? action + ', ' + duration : action;
   const { ref, near } = useNearPhoto<HTMLDivElement>(deferred);
   const { uri, retry, failed, poster, onLoadStart } = useMedia(message, near && !deferred);
   const [decoded, setDecoded] = useState(false);
@@ -187,13 +194,13 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
   const loading = !deferred && (uri === undefined || (!!uri && !kind && !decoded));
   return <div ref={ref} className="chat-photo" {...menu} data-still={!kind || undefined} aria-busy={loading || undefined}
     data-png={uri?.startsWith('data:image/png;') || undefined} style={{ aspectRatio: width / height }}>
-    {deferred ? <button className="chat-video-download" aria-label={'Play video, ' + mediaBytesLabel(message.image!.size!)}
+    {deferred ? <button className="chat-video-download" aria-label={videoLabel}
       onMouseDown={keepComposerFocus} onClick={() => open({ message, uri: '' })}>
       {near && <VideoCover key={posterKey(message)} message={message}/>}
-      <Play size={40} fill="currentColor"/><span>{mediaBytesLabel(message.image!.size!)}</span>
+      <Play size={40} fill="currentColor"/>
     </button> : !uri ? <button aria-label={uri === null ? 'Retry loading attachment' : 'Loading attachment'}
       disabled={uri === undefined} onClick={retry}>{uri === null ? 'Retry' : null}</button>
-      : <button aria-label={kind === 'gif' ? 'Open GIF' : kind === 'video' ? 'Open video' : motionSize ? 'Open Live Photo' : 'Open photo'}
+      : <button aria-label={kind === 'gif' ? 'Open GIF' : kind === 'video' ? videoLabel : motionSize ? 'Open Live Photo' : 'Open photo'}
         onMouseDown={keepComposerFocus} onClick={() => open({ message, uri })}>
         {kind ? <video ref={kind === 'gif' ? gifPreview : undefined} src={uri} muted loop={kind === 'gif'}
           playsInline disablePictureInPicture onError={failed} onLoadStart={onLoadStart}/>
@@ -202,6 +209,7 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
       </button>}
     {uri && !kind && !!motionSize && <MotionSymbol/>}
     {poster}
+    {duration && <span aria-hidden="true" className="chat-video-duration">{duration}</span>}
     {near && loading && showDownload && message.status !== 'queued' && <PhotoDownload message={message}/>}
     {children}
   </div>;

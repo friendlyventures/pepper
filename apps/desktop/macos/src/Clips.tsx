@@ -6,7 +6,7 @@ import { useChat } from '../../../mobile/chatContext';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
 import { deferredVideo } from '../../../mobile/receivedVideo';
-import { mediaBytesLabel } from '../../../mobile/mediaQuality';
+import { useVideoDuration } from '../../../mobile/useVideoDuration';
 import { cachedClip } from './receivedVideo';
 import { Glyph } from './ui';
 
@@ -68,9 +68,11 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
     return () => { live = false; release?.(); };
   }, [visible, deferred, attempt, key, loadImage, loadVideo, loadVideoPreview]);
   const interactive = deferred || uri !== undefined;
-  const action = deferred ? `Play video, ${mediaBytesLabel(item.image.size)}` : gif ? 'Open GIF' : 'Open video';
+  const duration = useVideoDuration(item);
+  const action = gif ? 'Open GIF' : deferred ? 'Play video' : 'Open video';
+  const label = duration ? action + ', ' + duration : action;
   return <Pressable testID="message-photo" accessibilityRole="button" accessible={interactive} disabled={!interactive}
-    accessibilityLabel={!deferred && uri === null ? 'Retry loading' : action}
+    accessibilityLabel={!deferred && uri === null ? 'Retry loading' : label}
     onPress={() => {
       if (deferred || uri) NativeModules.MacWindow.showPhoto(gallery, key);
       else { setUri(undefined); setAttempt(n => n + 1); }
@@ -82,15 +84,19 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
     {visible && interactive && (!gif || !uri) && <View style={[styles.action, sidePlay && styles.side]}>
       <Glyph name={deferred || uri ? 'play.fill' : 'arrow.clockwise'} color="white" size={16} />
     </View>}
-    {deferred && !tile && !sidePlay && size.height >= 96 && size.width >= 100 &&
-      <Text style={styles.bytes}>{mediaBytesLabel(item.image.size)}</Text>}
+    {duration && size.width >= 76 && (size.height >= 88 || sidePlay && size.width >= 128) &&
+      <View style={styles.badge} pointerEvents="none">
+        <Text numberOfLines={1} style={styles.duration}>{duration}</Text>
+      </View>}
   </Pressable>;
 }
 
 const styles = StyleSheet.create({
   frame: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'black', cursor: 'pointer' },
   side: { alignSelf: 'flex-end', marginRight: 8 },
-  bytes: { fontSize: 12, color: 'white', marginTop: 6 },
+  badge: { position: 'absolute', top: 6, left: 6, paddingHorizontal: 6, paddingVertical: 2,
+    borderRadius: 10, backgroundColor: '#000000CC' },
+  duration: { fontSize: 11, lineHeight: 14, fontWeight: '600', fontVariant: ['tabular-nums'], color: 'white' },
   action: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#00000080',
     alignItems: 'center', justifyContent: 'center' },
 });

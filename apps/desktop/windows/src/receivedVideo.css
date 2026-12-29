@@ -3,21 +3,27 @@
   background: #252730;
 }
 
-.chat-video-download span {
-  text-shadow: 0 1px 3px #000, 0 0 6px #000;
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(50% + 26px);
-  font-size: 12px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
 .chat-video-poster { pointer-events: none; }
 
-.win-shared-grid .chat-video-download span { display: none; }
+.chat-video-duration {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: #000c;
+  color: white;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 
-@container (height < 128px) or (width < 100px) {
-  .chat-video-download span { display: none; }
+/* Keep Play and the reaction strip clear in short, narrow clips. */
+@container (width < 76px) or ((height < 128px) and (width < 184px)) {
+  .chat-video-duration { display: none; }
+}
+@container (width >= 88px) {
+  .win-shared-grid .chat-video-duration { display: block; }
 }
