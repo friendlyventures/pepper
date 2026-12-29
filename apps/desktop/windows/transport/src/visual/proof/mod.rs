@@ -6,7 +6,10 @@ mod worker;
 
 use super::{Decoder, Foundation, Picture, Size, annex_b};
 use surface::{Target, Warp};
-use windows::Win32::{Foundation::HANDLE, System::Threading::GetCurrentProcess};
+use windows::Win32::{
+    Foundation::{GetHandleInformation, HANDLE},
+    System::Threading::GetCurrentProcess,
+};
 
 type Check<T> = Result<T, Box<dyn std::error::Error>>;
 const WIDTH: u32 = 160;
@@ -41,6 +44,20 @@ fn present() -> Check<()> {
     let epoch = 1;
     let mut target = Target::new(&gpu, epoch)?;
     target.expect_red(false)?;
+    // A blank throwaway slot distinguishes WARP import support from child
+    // inheritance. Drop it before launch. Only the restricted worker decodes.
+    let control = (|| -> Check<()> {
+        let (_blank, handle) = gpu.slot()?;
+        let other = Warp::new()?;
+        other
+            .open(handle.0)
+            .map_err(|code| worker::exit_reason(code as u32))?;
+        Ok(())
+    })();
+    match control {
+        Ok(()) => eprintln!("Second WARP device opened blank WRITE-only slot"),
+        Err(error) => eprintln!("Second WARP device import: {error}"),
+    }
     let (first, a) = gpu.slot()?;
     let (late, b) = gpu.slot()?;
     if first.acquire(1, 0)? || !late.acquire(0, 0)? {
@@ -48,7 +65,6 @@ fn present() -> Check<()> {
     }
     eprintln!("Offscreen target black, awaiting restricted worker");
     let worker = worker::Worker::launch([a.0, b.0])?;
-    drop((a, b));
     let result = (|| -> Check<()> {
         if !target.present(&first, epoch)? {
             return Err("Valid frame rejected".into());
@@ -63,6 +79,7 @@ fn present() -> Check<()> {
         target.expect_red(false)
     })();
     worker.finish()?;
+    drop((a, b));
     result
 }
 
@@ -81,9 +98,14 @@ fn produce() -> Result<(), i32> {
     if first == late || first.is_invalid() || late.is_invalid() || args.next().is_some() {
         return Err(11);
     }
+    // Check inherited handles before D3D initialization can reuse a missing slot.
+    unsafe {
+        GetHandleInformation(first, &mut 0).map_err(|_| 13)?;
+        GetHandleInformation(late, &mut 0).map_err(|_| 14)?;
+    }
     let gpu = Warp::new().map_err(|_| 12)?;
-    let first = gpu.open(first).map_err(|_| 13)?;
-    let late = gpu.open(late).map_err(|_| 14)?;
+    let first = gpu.open(first)?;
+    let late = gpu.open(late)?;
     let pixels = synthetic_frame().map_err(|_| 15)?;
     first.publish(&gpu, 0, &pixels).map_err(|_| 16)?;
     late.publish(&gpu, 2, &pixels).map_err(|_| 17)

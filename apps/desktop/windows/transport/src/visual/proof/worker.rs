@@ -148,6 +148,14 @@ pub struct Worker {
     job: Option<Owned>,
 }
 
+pub fn exit_reason(status: u32) -> String {
+    if status & 0x80000000 != 0 {
+        format!("OpenSharedResource1 HRESULT or system exit {status:#010x}")
+    } else {
+        format!("exit stage {status:#x}")
+    }
+}
+
 // CreateProcessW needs profile paths to initialize an AppContainer. Build a
 // sorted, double-NUL-terminated Unicode block without PATH or CI credentials.
 fn worker_environment(root: &[u16]) -> Check<Vec<u16>> {
@@ -334,7 +342,7 @@ impl Worker {
             let mut status = 0;
             GetExitCodeProcess(self.process.0, &mut status)?;
             if status != 0 {
-                return Err(format!("Worker exited {status:#x}").into());
+                return Err(format!("Worker {}", exit_reason(status)).into());
             }
         }
         Ok(())

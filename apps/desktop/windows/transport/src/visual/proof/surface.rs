@@ -3,7 +3,9 @@
 use super::{Check, HEIGHT, WIDTH, worker::Owned};
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HMODULE, S_OK, WAIT_TIMEOUT},
+        Foundation::{
+            GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, HMODULE, S_OK, WAIT_TIMEOUT,
+        },
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_WARP,
             Direct3D11::*,
@@ -83,15 +85,30 @@ impl Warp {
                 None,
             )?
         });
+        let mut flags = 0;
+        unsafe {
+            GetHandleInformation(handle.0, &mut flags)?;
+        }
+        if flags & HANDLE_FLAG_INHERIT.0 == 0 {
+            return Err("Graphics slot is not inheritable".into());
+        }
         Ok((Slot(texture.cast()?, texture), handle))
     }
 
-    pub fn open(&self, handle: HANDLE) -> Check<Slot> {
-        let texture: ID3D11Texture2D = unsafe {
-            self.0
-                .cast::<ID3D11Device1>()?
-                .OpenSharedResource1(handle)?
-        };
+    pub fn open(&self, handle: HANDLE) -> Result<Slot, i32> {
+        let device = self.0.cast::<ID3D11Device1>().map_err(|_| 20)?;
+        let dxgi = self.0.cast::<IDXGIDevice>().map_err(|_| 21)?;
+        let adapter = unsafe { dxgi.GetAdapter() }.map_err(|_| 22)?;
+        let factory: IDXGIFactory2 = unsafe { adapter.GetParent() }.map_err(|_| 23)?;
+        let luid = unsafe { adapter.GetDesc() }.map_err(|_| 24)?.AdapterLuid;
+        // A known different adapter cannot import this slot. If querying the
+        // resource is unavailable, OpenSharedResource1 is authoritative.
+        if unsafe { factory.GetSharedResourceAdapterLuid(handle) }.is_ok_and(|id| id != luid) {
+            return Err(25);
+        }
+        // Preserve the full HRESULT on the dedicated child exit channel.
+        let texture: ID3D11Texture2D =
+            unsafe { device.OpenSharedResource1(handle) }.map_err(|e| e.code().0)?;
         let mut actual = D3D11_TEXTURE2D_DESC::default();
         unsafe {
             texture.GetDesc(&mut actual);
@@ -103,9 +120,9 @@ impl Warp {
             || actual.MipLevels != 1
             || actual.ArraySize != 1
         {
-            return Err("Mismatched worker texture".into());
+            return Err(26);
         }
-        Ok(Slot(texture.cast()?, texture))
+        Ok(Slot(texture.cast().map_err(|_| 27)?, texture))
     }
 
     fn upload(&self, dest: &ID3D11Texture2D, pixels: &[u8]) -> Check<()> {
