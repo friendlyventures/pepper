@@ -523,15 +523,15 @@ button.win-pending:hover { color: var(--primary); }
   background: var(--background);
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* Quarter-circle approximation, also used by the Mac back gesture. */
+  /* Keep the drawer motion separate from chat navigation. */
   :root { --ease-out-circ: cubic-bezier(0, .552285, .447715, 1); }
   :root:active-view-transition-type(inbox) .win-inbox,
   :root:active-view-transition-type(detail) .win-detail { view-transition-name: inbox; }
   .win-detail { transition: opacity .13s ease-out; }
   /* Move stable snapshots below the title bar without reflowing the transcript. */
-  ::view-transition-group(inbox) { animation-duration: 240ms; overflow: clip; }
+  ::view-transition-group(inbox) { animation-duration: var(--chat-slide-duration); overflow: clip; }
   ::view-transition-old(inbox), ::view-transition-new(inbox) {
-    animation: 240ms var(--ease-out-circ) both;
+    animation: var(--chat-slide-duration) var(--chat-slide-curve) both;
     mix-blend-mode: normal;
   }
   :root:active-view-transition-type(chat-push)::view-transition-old(inbox) { animation-name: list-away; }
