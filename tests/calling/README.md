@@ -24,7 +24,7 @@ set -lx MACOSX_DEPLOYMENT_TARGET 14.0
 python3 tests/calling/run.py
 ```
 
-The runner builds native audio and operator test executables, then runs four opt-in tests sequentially. Each uses a local signaling relay, two disposable accounts and a second device for the recipient. The first topology has one temporary Pepper home. The federated topology starts two independent node processes. It checks that a token from one home is rejected by the other and that a non-contact invitation leaves no call or history on the recipient. It then pairs the accounts, probes the remote capability and waits for authenticated owner updates.
+The runner builds native audio and operator test executables, then runs five opt-in tests sequentially. Each uses a local signaling relay, two disposable accounts and a second device for the recipient. The first topology has one temporary Pepper home. The federated topology starts two independent node processes. It checks that a token from one home is rejected by the other and that a non-contact invitation leaves no call or history on the recipient. It then pairs the accounts, probes the remote capability and waits for authenticated owner updates.
 
 The third test repeats the federated call with discovery enabled. Two Node.js processes use the actual mobile `createCalls` controller and an `iroh://` URL from each paired account. The harness supplies synthetic consent and delivers owner updates, and pipes the controller's setup commands into the authenticated node API and native voice workers. Both controllers must reach Direct through `voiceConnectObserved`. The harness takes over for the audio phases and teardown.
 
@@ -37,6 +37,12 @@ The fourth test starts two fresh node processes, each with synthetic paired devi
 Two mobile controllers accept the first-call notice, negotiate the same grant through `startHomeTrials` and pass it to the native worker before blocking on connect. The workers keep the authenticated peer IDs but replace direct IPs with reserved loopback UDP sockets that never respond. The caller must see the peer’s home and the recipient must see their own. The fixture checks pre-answer and sibling denials, an unrelated host ID and incorrect listener keys. It also checks that addresses appear only after both sides approve.
 
 After the audio phases, the recipient withdraws the grant. The other controller’s grant cannot renew. Both native workers must report a missing route and stop playout within three seconds, before either device closes its handle. Only then does the test advance each controller’s clock to verify that it stays in Reconnecting at 29,999 ms and closes at 30,000 ms. The printed withdrawal time includes these simulated ticks. The harness owns the final end request and verifies history on all three devices. This case exercises one home with unreachable direct candidates. It does not simulate changing networks, two competing homes or a grant renewal during a long call.
+
+## Recovering a direct path
+
+The fifth test repeats the private call through the three audio phases, then keeps the home available while the first direct handshake times out naturally. Each controller ticks in real time, checks native liveness, renews its home grant and receives an authenticated owner update for the peer’s next offer. The test requires fresh generation 2 endpoint IDs, exact loopback offers from the other account and a change to Direct on both controllers. It rejects a second privacy prompt, permission request, native open or connect. No addresses are redirected for this second handshake.
+
+The fixture then withdraws the private grant, checks renewal denial and sends a fourth second of duplex tones through the same native handles. Both must still report a live direct path. All three devices must see one completed call. The reported time to Direct includes the initial timeout and the audio phases. This verifies recovery with reachable loopback candidates. It does not measure audio gaps during the switch, real roaming or NAT traversal. Owner address discovery is exercised separately in the third test.
 
 ## Audio and timing
 

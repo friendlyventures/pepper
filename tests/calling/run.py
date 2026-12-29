@@ -60,7 +60,8 @@ def main():
         TEST + [
             "--test", "node", "--", "--ignored", "--test-threads=1", "--exact",
             "calling::same_home_voice", "calling::federated_voice",
-            "calling::observed::observed_voice", "calling::private::private_voice", "--nocapture",
+            "calling::observed::observed_voice", "calling::private::private_voice",
+            "calling::private::private_recovery", "--nocapture",
         ],
         cwd=NODE,
         env={**os.environ, "PEPPER_TEST_VOICE_BIN": worker, "PEPPER_TEST_OPERATOR": operator,
@@ -70,8 +71,8 @@ def main():
     )
     print(run.stdout, end="")
     run.check_returncode()
-    if "4 passed" not in run.stdout:
-        sys.exit("All four calling tests must run.")
+    if "5 passed" not in run.stdout:
+        sys.exit("All five calling tests must run.")
 
 
 if __name__ == "__main__":

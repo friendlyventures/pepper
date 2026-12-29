@@ -128,6 +128,14 @@ fn home_control(handle: u64, request: &CStr) -> Option<String> {
 fn next(handle: u64) -> CString {
     loop {
         let command = read();
+        if command.as_bytes() == b"alive" {
+            reply(if pepper_voice_alive(handle) {
+                "true"
+            } else {
+                "false"
+            });
+            continue;
+        }
         if command.as_bytes() != b"home" {
             return command;
         }
@@ -208,18 +216,29 @@ fn device() {
         exchange(handle, caller, phase == "mute");
     }
     if fallback {
-        assert_eq!(next(handle).as_bytes(), b"withdrawn");
-        let start = Instant::now();
-        while pepper_voice_alive(handle) && start.elapsed() < Duration::from_secs(3) {
-            thread::sleep(STEP);
+        let command = next(handle);
+        if command.as_bytes() == b"recovered" {
+            // The operator already withdrew the helper. Check actual media
+            // on this original handle, including live direct status after it.
+            exchange(handle, caller, false);
+            let status = home_control(handle, c"{\"op\":\"status\"}").unwrap();
+            let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+            assert_eq!(status["route"], 0);
+            assert_eq!(status["direct"], "up");
+        } else {
+            assert_eq!(command.as_bytes(), b"withdrawn");
+            let start = Instant::now();
+            while pepper_voice_alive(handle) && start.elapsed() < Duration::from_secs(3) {
+                thread::sleep(STEP);
+            }
+            assert!(!pepper_voice_alive(handle), "withdrawn route still alive");
+            let status = home_control(handle, c"{\"op\":\"status\"}").unwrap();
+            let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+            assert_eq!(status.get("route"), Some(&serde_json::Value::Null));
+            let mut output = [0; SAMPLES];
+            assert!(!unsafe { pepper_voice_playout(handle, output.as_mut_ptr(), SAMPLES) });
+            reply("false");
         }
-        assert!(!pepper_voice_alive(handle), "withdrawn route still alive");
-        let status = home_control(handle, c"{\"op\":\"status\"}").unwrap();
-        let status: serde_json::Value = serde_json::from_str(&status).unwrap();
-        assert_eq!(status.get("route"), Some(&serde_json::Value::Null));
-        let mut output = [0; SAMPLES];
-        assert!(!unsafe { pepper_voice_playout(handle, output.as_mut_ptr(), SAMPLES) });
-        reply("false");
     }
     assert_eq!(next(handle).as_bytes(), b"end");
     pepper_voice_close(handle);

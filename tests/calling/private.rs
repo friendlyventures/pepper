@@ -5,7 +5,13 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires both test workers built by tests/calling/run.py"]
 async fn private_voice() -> Result<()> {
-    timeout(Duration::from_secs(90), exercise()).await?
+    timeout(Duration::from_secs(90), exercise(false)).await?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires both test workers built by tests/calling/run.py"]
+async fn private_recovery() -> Result<()> {
+    timeout(Duration::from_secs(90), exercise(true)).await?
 }
 
 fn init(data: &Path) -> Result<EndpointId> {
@@ -39,7 +45,7 @@ async fn node(
     Ok((worker, tokens))
 }
 
-async fn exercise() -> Result<()> {
+async fn exercise(recover: bool) -> Result<()> {
     let exe = std::env::var_os("PEPPER_TEST_VOICE_BIN").context("voice executable")?;
     let dir = tempfile::tempdir()?;
     let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
@@ -63,7 +69,7 @@ async fn exercise() -> Result<()> {
     let mut local = Trial::default();
     let mut remote = Trial::default();
     let start = std::time::Instant::now();
-    tokio::try_join!(
+    let (first_left, first_right) = tokio::try_join!(
         observed::connect(
             &caller,
             alice,
@@ -92,6 +98,16 @@ async fn exercise() -> Result<()> {
         let (l, r) = tokio::try_join!(left.ask(phase), right.ask(phase))?;
         println!("{phase} caller_rx {l} answerer_rx {r}");
     }
+    if recover {
+        tokio::try_join!(
+            remote.recover(&caller, &relay, &mut left, &first_left),
+            local.recover(&answerer, &relay, &mut right, &first_right)
+        )?;
+        println!(
+            "private_home_controller_start_to_direct_ms={}",
+            start.elapsed().as_millis()
+        );
+    }
     // Withdraw at the operator before either client revokes its own socket.
     // The listener must stop forwarding on its own, without waiting for TTL.
     let mut release = local.agreement.clone();
@@ -99,11 +115,16 @@ async fn exercise() -> Result<()> {
     let lost = std::time::Instant::now();
     ensure!(answerer.call(CALLS, release, 200).await?["ready"] == false);
     observed::denied(&caller, remote.agreement.clone()).await?;
-    tokio::try_join!(remote.withdraw(&mut left), local.withdraw(&mut right))?;
-    println!(
-        "withdrawal_and_virtual_timeout_ms={}",
-        lost.elapsed().as_millis()
-    );
+    if recover {
+        let (l, r) = tokio::try_join!(left.ask("recovered"), right.ask("recovered"))?;
+        println!("direct_after_withdrawal caller_rx {l} answerer_rx {r}");
+    } else {
+        tokio::try_join!(remote.withdraw(&mut left), local.withdraw(&mut right))?;
+        println!(
+            "withdrawal_and_virtual_timeout_ms={}",
+            lost.elapsed().as_millis()
+        );
+    }
     caller
         .call(CALLS, json!({"action":"end","id":id}), 200)
         .await?;
@@ -111,6 +132,7 @@ async fn exercise() -> Result<()> {
     for phone in [&caller, &answerer, &sibling] {
         let page = wait_call(phone, &relay, |p| p["history"][0]["id"] == id.to_string()).await?;
         ensure!(page["active"].is_null() && page["history"][0]["outcome"] == "completed");
+        ensure!(page["history"].as_array().context("history")?.len() == 1);
         let text = page.to_string();
         ensure!(!text.contains("127.0.0.1"));
         ensure!(!text.contains(local.listener.as_str().context("listener")?));
@@ -204,6 +226,105 @@ impl Trial {
 
     pub(super) fn live(&mut self, controller: Audio) {
         self.controller = Some(controller);
+    }
+
+    // Keep the authenticated owner watch running while each controller
+    // ticks. Blocking on the peer here would also block the caller's retry.
+    async fn recover(
+        &mut self,
+        phone: &Phone,
+        relay: &RelayUrl,
+        media: &mut Audio,
+        first: &str,
+    ) -> Result<()> {
+        let mut client = self.controller.take().context("controller not active")?;
+        let initial: Value = serde_json::from_str(first)?;
+        let changed = wait_call(phone, relay, |p| p["active"]["signal"]["generation"] == 2);
+        tokio::pin!(changed);
+        let mut peer = None;
+        let mut wake = false;
+        let mut offer = None;
+        let mut renewed = false;
+        let mut sent = false;
+        let mut allowed = false;
+        let mut reply = json!(true);
+        loop {
+            let input = reply.to_string();
+            let command = client.ask(&input);
+            tokio::pin!(command);
+            let line = tokio::select! {
+                line = &mut command => line?,
+                page = &mut changed, if peer.is_none() => {
+                    let page = page?;
+                    ensure!(page["active"]["id"] == self.agreement["id"]);
+                    let data = page["active"]["signal"]["data"].as_str().context("retry signal")?;
+                    peer = Some(serde_json::from_str::<Value>(data)?);
+                    wake = true;
+                    command.await?
+                }
+            };
+            if line == "recovered" {
+                ensure!(renewed && sent && allowed && !wake);
+                break;
+            }
+            let cmd: Value = serde_json::from_str(&line)?;
+            let action = cmd["action"].as_str().context("retry command")?;
+            ensure!(action == "sync" || cmd["id"] == self.agreement["id"]);
+            reply = match action {
+                "alive" => {
+                    ensure!(media.ask("alive").await? == "true");
+                    json!({"alive":true, "wake":std::mem::take(&mut wake)})
+                }
+                "sync" => phone.call(CALLS, cmd, 200).await?,
+                "homes" => {
+                    let page = phone.call(CALLS, cmd, 200).await?;
+                    ensure!(page["homes"][0]["listener"] == self.listener);
+                    page
+                }
+                "home" => {
+                    ensure!(cmd == self.agreement);
+                    let grant = phone.call(CALLS, cmd, 200).await?;
+                    ensure!(grant["ready"] == true && grant["addresses"] == self.addresses);
+                    renewed = true;
+                    grant
+                }
+                "control" => {
+                    let op = &cmd["op"];
+                    match op["op"].as_str() {
+                        Some("allow") => ensure!(
+                            op["listener"] == self.listener && op["addresses"] == self.addresses
+                        ),
+                        Some("status") => (),
+                        Some("directPrepare") => ensure!(offer.is_none() && op["generation"] == 2),
+                        Some("directAllow") => {
+                            ensure!(sent && !allowed && op["generation"] == 2);
+                            ensure!(peer.as_ref() == Some(&op["remote"]));
+                            allowed = true;
+                        }
+                        _ => anyhow::bail!("unexpected retry control"),
+                    }
+                    let raw = media.ask(&format!("home\n{op}")).await?;
+                    if op["op"] == "directPrepare" {
+                        let fresh: Value = serde_json::from_str(&raw)?;
+                        ensure!(fresh["id"] != initial["id"]);
+                        let ips: Vec<SocketAddr> = serde_json::from_value(fresh["ips"].clone())?;
+                        ensure!(ips.len() == 1 && ips[0].ip().is_loopback());
+                        offer = Some(raw.clone());
+                    }
+                    json!(raw)
+                }
+                "signal" => {
+                    ensure!(!sent && cmd["generation"] == 2 && offer.is_some());
+                    ensure!(cmd["data"].as_str() == offer.as_deref());
+                    sent = true;
+                    phone.call(CALLS, cmd, 200).await?
+                }
+                _ => anyhow::bail!("unexpected retry action {action}"),
+            };
+        }
+        drop(client.child.stdin.take());
+        ensure!(client.child.wait().await?.success());
+        Ok(())
     }
 
     async fn withdraw(&mut self, media: &mut Audio) -> Result<()> {
