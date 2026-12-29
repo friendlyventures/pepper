@@ -101,9 +101,11 @@ export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemo
   return useMemo(() => messageContent(body, preview, mentions), [body, preview, mentions]);
 }
 
-export function MessageText({ content, colors: c, style, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention }: {
+export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention }: {
   content: ReturnType<typeof messageContent>;
-  colors: Colors;
+  colors: Colors & Record<'onOutgoing' | 'outgoingNote', string>;
+  outgoing?: boolean;
+  flushArtwork?: boolean;
   style: StyleProp<TextStyle>;
   desktop?: boolean;
   pressable?: React.ComponentType<PressableProps>;
@@ -116,6 +118,11 @@ export function MessageText({ content, colors: c, style, desktop = false, pressa
   const copy = useContext(CopyCode);
   const { parts } = content;
   const card = moving ? null : linkCard(content);
+  // A bare link owns the top edge. Keep artwork below any preceding text,
+  // author, reply or caption, and reserve its final bounds before decode.
+  const flush = flushArtwork && card?.standalone && card.artwork;
+  const inset = desktop ? 12 : 13;
+  const radius = desktop ? 15 : 18;
   const nativeID = Platform.OS === 'android' && !desktop && !moving ? 'pepper-message-body' : undefined;
   const testID = Platform.OS === 'ios' && !desktop && !moving ? 'message-body' : undefined;
   if (!match && parts.length === 1 && typeof parts[0] === 'string') {
@@ -126,22 +133,26 @@ export function MessageText({ content, colors: c, style, desktop = false, pressa
       testID={desktop && !moving && (content.codes.length || content.links.length || parts.some(part => typeof part !== 'string' && part.mentionId)) ? 'message-inline' : testID}>
       {messageRuns(parts, c, moving ? undefined : copy, desktop, match, onMention)}
     </Text>}
-    {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 6 }}>
+    {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 8 }}>
       <Pressable testID="link-preview" accessibilityRole="link"
         accessibilityLabel={card.link.host + ' · ' + card.page.title}
         onPress={() => openLink(card.link)} style={({ pressed }) => ({
-          backgroundColor: c.panel, overflow: 'hidden', borderRadius: 10,
+          ...(flush && { marginHorizontal: -inset, marginTop: -7 }),
           cursor: 'pointer', opacity: pressed ? 0.8 : 1,
         })}>
-        {card.artwork && <Image accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
-          style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />}
-        <View style={{ paddingHorizontal: 10, paddingVertical: 8, gap: 3 }}>
-          <Text style={{ color: c.primary, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: remove && !card.artwork ? 20 : 0 }}
+        {/* Clip the view. AppKit rounds all four corners on Image itself. */}
+        {card.artwork && <View style={{ width: '100%', overflow: 'hidden', marginBottom: 8,
+          ...(flush ? { borderTopLeftRadius: radius, borderTopRightRadius: radius } : { borderRadius: 10 }) }}>
+          <Image accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
+            style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />
+        </View>}
+        <View style={{ paddingHorizontal: flush ? inset : 0, gap: 3 }}>
+          <Text style={{ color: c.primaryHover, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: remove && !card.artwork ? 28 : 0 }}
             numberOfLines={1} ellipsizeMode="head">{card.link.host}</Text>
-          <Text style={{ color: c.text, fontWeight: '600', fontSize: desktop ? 13 : 15 }} numberOfLines={3}>
+          <Text style={{ color: outgoing ? c.onOutgoing : c.text, fontWeight: '600', fontSize: desktop ? 13 : 15 }} numberOfLines={3}>
             {card.page.title}
           </Text>
-          {!card.artwork && !!card.page.description && <Text style={{ color: c.muted, fontSize: desktop ? 12 : 14 }} numberOfLines={2}>
+          {!card.artwork && !!card.page.description && <Text style={{ color: outgoing ? c.outgoingNote : c.muted, fontSize: desktop ? 12 : 14 }} numberOfLines={2}>
             {card.page.description}
           </Text>}
         </View>
@@ -149,7 +160,7 @@ export function MessageText({ content, colors: c, style, desktop = false, pressa
       {remove && hover && <Pressable testID="link-preview-remove" accessibilityRole="button"
         accessibilityLabel="Remove link preview" onPress={remove}
         style={({ pressed }) => ({
-          position: 'absolute', right: 3, top: 3, width: 24, height: 24, alignItems: 'center',
+          position: 'absolute', right: 0, top: 0, width: 24, height: 24, alignItems: 'center',
           backgroundColor: c.panel, borderRadius: 12,
           justifyContent: 'center', cursor: 'pointer', opacity: pressed ? 0.55 : 1,
         })}>
