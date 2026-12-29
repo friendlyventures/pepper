@@ -1,14 +1,20 @@
 .chat-location-card {
   position: relative;
-  margin: var(--bubble-y) var(--bubble-x);
+  /* The shared width sizes the label. Follow the bubble if a longer
+     header or a narrow transcript sets its final width. */
+  box-sizing: content-box;
+  min-width: calc(100% - 2 * var(--bubble-x));
   max-width: calc(100% - 2 * var(--bubble-x));
+  padding: 0 var(--bubble-x) var(--bubble-y);
   text-align: left;
-  border-radius: 10px;
+  border-radius: inherit;
 }
+.chat-location-card:not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+.chat-author + .chat-location-card { margin-top: var(--bubble-y); }
 .chat-location { position: absolute; inset: 0; border-radius: inherit; }
 .chat-location-art {
   position: relative;
-  border-radius: 10px;
+  margin-inline: calc(-1 * var(--bubble-x));
   overflow: hidden;
   pointer-events: none;
 }
@@ -25,7 +31,6 @@
 .chat-location-card small { font-size: 12px; }
 .chat-location-card > small { display: block; opacity: .8; margin-top: 2px; }
 .chat-location-card:hover .chat-location-art { opacity: .87; }
-.chat-location:focus-visible { outline-offset: 3px; }
 .win-group-dialog.win-location-viewer { background: var(--panel); padding: 0; max-width: 100%; }
 .win-location-viewer > header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .win-location-viewer > header > div { flex: 1; min-width: 0; }
