@@ -125,9 +125,13 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
     <ClipPosters.Provider value={posters}>
       <PhotoPresentation.Provider value={viewer}>
         <View collapsable={false} style={{ flex: 1 }} accessibilityElementsHidden={!!photo}
-          importantForAccessibility={photo ? 'no-hide-descendants' : 'auto'} pointerEvents={photo ? 'none' : 'auto'}>
+          importantForAccessibility={photo ? 'no-hide-descendants' : 'auto'}>
           {children(!!photo, !!open && !open.controls)}
         </View>
+        {/* Disabling touches on the composer’s ancestor resigns first responder
+            on iOS. Intercept taps separately while the viewer is mounting. */}
+        {open && <View collapsable={false} style={StyleSheet.absoluteFill} accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants" onStartShouldSetResponder={() => true} />}
         {open && <MediaOverlay>
           <PhotoLightbox destination={destination} ready={open.ready} revealMedia={reveal} photo={open.photo} page={open.page} select={select} finish={finish}
             controls={open.controls} show={show} returning={open.returning} reactionsFor={reactionsFor}
