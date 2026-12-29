@@ -85,11 +85,11 @@ async function start() {
   });
   const page = win.webContents;
   content.protect(page);
-  // Only an actual text range should open the native selection menu.
   page.on('context-menu', (_event, params) => {
-    if (!params.isEditable && params.selectionText && params.editFlags.canCopy) {
-      Menu.buildFromTemplate([{ role: 'copy' }]).popup({ window: win });
-    }
+    const items = shell.textMenu(win, params);
+    if (items.length) Menu.buildFromTemplate(items).popup({
+      window: win, frame: params.frame, x: params.x, y: params.y, sourceType: params.menuSourceType,
+    });
   });
   page.on('preload-error', () => fail('Unable to start the desktop bridge'));
   page.on('render-process-gone', () => fail('Desktop renderer stopped'));

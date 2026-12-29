@@ -31,6 +31,7 @@ import { photoQuote, photoReplyTarget } from '../../shared/photoReply';
 import { useArrivalDivider } from '../../../mobile/useArrivalDivider';
 import { useConversationHistory, useGallery } from '../../../mobile/useConversationHistory';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
+import { canAnimateToLatest } from '../../shared/layout';
 import { checkDiameter, checkGutter, selectionEnterMs, selectionExitMs } from '../../shared/selectionMotion';
 import { avatarSize, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
@@ -127,7 +128,11 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
   const count = unreadByPeer?.[peer];
   const previous = useRef({ visit, active });
   const waiting = useRef(!first && !explicit && (!!count || !!arriving || catchingUp || connection === 'connecting'));
-  function tookControl() { waiting.current = false; }
+  const smoothTail = useRef(false);
+  function tookControl() {
+    waiting.current = false;
+    smoothTail.current = false;
+  }
   const latestOutgoing = receiptRow(thread, account.id, hasNewer);
   useReactionReceipts(peer, active);
   const list = useRef<HTMLDivElement>(null);
@@ -136,6 +141,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
   const pinned = useRef(true);
   const tailTop = useRef(0);
   function alignTail(node: HTMLElement) {
+    smoothTail.current = false;
     node.scrollTop = node.scrollHeight;
     // The typing bubble or window can resize before the browser delivers
     // this scroll event. Remember where our write actually landed.
@@ -524,6 +530,10 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     const node = list.current!;
     if (!node.clientHeight) return;
     const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
+    // Intermediate animation frames aren't a request to read older messages.
+    // Keep following the tail if a bubble, composer or window resizes in flight.
+    if (smoothTail.current && !hasNewer && distance > 1) return;
+    smoothTail.current = false;
     // The first frames of a smooth jump are still within the tail threshold.
     // Pinning there cancels the scroll and highlights an offscreen bubble.
     const seeking = node.hasAttribute('data-seeking');
@@ -549,13 +559,21 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     tookControl();
     reveal.current?.abort();
     reads.current?.jump();
+    anchor.current = null;
+    target.current = null;
+    pinned.current = true;
+    setJump(false);
     if (hasNewer) {
-      pinned.current = true;
       page.latest();
       return;
     }
     setReadingBack(false);
-    list.current!.scrollTo({ top: list.current!.scrollHeight, behavior: reduced() ? 'instant' : 'smooth' });
+    const node = list.current!;
+    const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
+    if (!reduced() && canAnimateToLatest(distance, node.clientHeight)) {
+      smoothTail.current = true;
+      node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    } else alignTail(node);
   }
   function launch(motion: Launch) {
     tookControl();

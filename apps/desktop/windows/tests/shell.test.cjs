@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { appURL, isTrusted, externalURL, invitation, decodePhoto, install } = require('../electron/shell.cjs');
+const { appURL, isTrusted, textMenu, externalURL, invitation, decodePhoto, install } = require('../electron/shell.cjs');
 
 const transparentStrip = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAALQAAAADCAYAAAA6AiX/AAAAGElEQVR4XmMYBaNgFIyCUTAKRsEooD0AAAhzAAF6tJkjAAAAAElFTkSuQmCC', 'base64');
 
@@ -18,6 +18,39 @@ test('privileged IPC requires the bundled document in this window’s top frame'
   assert.ok(!isTrusted({ ...event, senderFrame: null }, win));
   frame.url = appURL + '.example.test';
   assert.ok(!isTrusted(event, win));
+});
+
+test('native suggestions replace the clicked spelling range only in the original editor', () => {
+  const frame = { url: appURL };
+  const replacements = [];
+  const page = { mainFrame: frame, replaceMisspelling: word => replacements.push(word) };
+  const win = { webContents: page, isDestroyed: () => false };
+  const params = {
+    frame, isEditable: true, formControlType: 'text-area', misspelledWord: 'mispelled',
+    dictionarySuggestions: ['misspelled', 'misspell'], editFlags: { canUndo: true, canCut: false },
+  };
+  const items = textMenu(win, params);
+  assert.deepEqual(items.slice(0, 2).map(item => item.label), params.dictionarySuggestions);
+  assert.equal(items.find(item => item.role === 'undo').enabled, true);
+  assert.equal(items.find(item => item.role === 'cut').enabled, false);
+  items[1].click();
+  page.mainFrame = { url: appURL };
+  items[0].click();
+  assert.deepEqual(replacements, ['misspell']);
+  assert.deepEqual(textMenu(win, params), []);
+});
+
+test('right click keeps transcript actions separate from editable text', () => {
+  const frame = { url: appURL };
+  const win = { webContents: { mainFrame: frame }, isDestroyed: () => false };
+  const params = { frame, editFlags: { canCopy: true, canPaste: true } };
+  assert.deepEqual(textMenu(win, params), []);
+  assert.deepEqual(textMenu(win, { ...params, selectionText: 'selected' }), [{ role: 'copy' }]);
+  const editor = textMenu(win, { ...params, isEditable: true });
+  assert.ok(editor.some(item => item.role === 'paste' && item.enabled));
+  const password = textMenu(win, { ...params, isEditable: true, formControlType: 'input-password',
+    misspelledWord: 'secret', dictionarySuggestions: ['secrets'] });
+  assert.ok(!password.some(item => item.click || (item.role === 'copy' && item.enabled)));
 });
 
 test('only a local regular source file can be attached from disk', async t => {

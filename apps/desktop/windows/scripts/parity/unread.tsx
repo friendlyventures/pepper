@@ -174,7 +174,48 @@ function arrivals(batch: number, mode?: 'elsewhere' | 'hint') {
   };
 }
 
+function latest(near: boolean) {
+  return function Latest() {
+    const [{ chat, positions, drafts }] = useState(() => {
+      const book = fixture('restore');
+      book.drafts.set(peer.id, { text: 'Unfinished draft' });
+      book.messages.forEach((message, i) => {
+        if (i % 3 === 0) message.body = 'An example of a longer note. '.repeat(8);
+        if (i % 8 === 0) message.body = '☀️';
+      });
+      return book;
+    });
+    useEffect(() => {
+      const pane = document.querySelector<HTMLElement>('.chat-scroll')!;
+      const foot = document.querySelector<HTMLElement>('.chat-foot')!;
+      const remaining = () => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+      if (near) pane.scrollTop = pane.scrollHeight - pane.clientHeight - 320;
+      const click = setTimeout(() => {
+        const button = foot.querySelector<HTMLButtonElement>('.chat-jump');
+        if (!button || !near && remaining() < pane.clientHeight) throw Error('Missing scroll-back position');
+        button.click();
+        if (!near && remaining() > 1) throw Error('Animated through distant history');
+      }, 100);
+      // Simulate an attachment expanding the composer during the jump.
+      const grow = setTimeout(() => { foot.style.minHeight = '164px'; }, 180);
+      const check = setTimeout(() => {
+        const last = pane.querySelector('[data-key="me:river:149"]');
+        if (!last || remaining() > 1 || last.getBoundingClientRect().bottom > foot.getBoundingClientRect().top ||
+            foot.querySelector('.chat-jump') || foot.querySelector('textarea')?.value !== 'Unfinished draft') {
+          throw Error('Jump missed the latest row or disturbed the draft');
+        }
+      }, 670);
+      return () => { clearTimeout(click); clearTimeout(grow); clearTimeout(check); };
+    }, []);
+    return <ChatContext.Provider value={chat}>
+      <Conversation focused covered={false} peer={peer} drafts={drafts} positions={positions}
+        find={() => {}} handled={() => {}} inlineSearch={false}/>
+    </ChatContext.Provider>;
+  };
+}
+
 export const cases = {
+  'jump-latest-375': latest(false), 'jump-near': latest(true),
   'unread-arrival-375': arrivals(1), 'unread-batch': arrivals(3), 'unread-live': arrivals(0), 'unread-other': arrivals(1, 'elsewhere'),
   'unread-hint-375': arrivals(3, 'hint'),
   'unread-long-375': screen('long'), 'unread-short': screen('short'), 'unread-resume-375': screen('return'),

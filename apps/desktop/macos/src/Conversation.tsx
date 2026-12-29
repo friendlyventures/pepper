@@ -41,7 +41,7 @@ import { continuationGap, PortraitButton, PortraitStage } from '../../shared/nat
 import { canSaveRevision, gifShortcut, hasContent, photoStack, sendDraft, type Draft } from '../../shared/composer';
 import { reportUpdateWork } from './updateGuard';
 import { useDesktopDraft } from '../../shared/useDesktopDraft';
-import { jumpOffset, observedPage, readableRow, restoreOffset } from '../../shared/layout';
+import { canAnimateToLatest, jumpOffset, observedPage, readableRow, restoreOffset } from '../../shared/layout';
 import { readWindow } from '../../../mobile/readWindow';
 import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
@@ -968,6 +968,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const [showJump, setShowJump] = useState(false);
   const [jumpWindow, setJumpWindow] = useState(!!initial);
   const lastScroll = useRef<NativeScrollEvent | null>(null);
+  const animatingToLatest = useRef(false);
   const field = useRef<TextInput>(null);
   const preparedEditor = useRef<TextInput | null>(null);
   const prepareEditor = useCallback(() => {
@@ -982,7 +983,10 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const wasActive = useRef(active);
   const wasPreparing = useRef(media.preparing);
   useLayoutEffect(() => {
-    if (!active) media.cancel();
+    if (!active) {
+      animatingToLatest.current = false;
+      media.cancel();
+    }
     if (active && !searchActive && (!wasActive.current || (focused && wasPreparing.current && !media.preparing))) {
       field.current?.focus();
     }
@@ -1119,6 +1123,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     setSlides(previous => new Map(previous).set(id, { key: galleryKey(message), direction }));
   }, []);
   const replaceWindow = useCallback((destination: string | MessageRef) => {
+    animatingToLatest.current = false;
     lastScroll.current = null;
     sizes.current.content = 0;
     setTarget(destination);
@@ -1126,6 +1131,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     setWindowId(value => value + 1);
   }, [setTarget, sizes]);
   const locate = useCallback((message: Message) => {
+    animatingToLatest.current = false;
     setResumedVisit(notificationVisit);
     const id = albumKey(message);
     const index = thread.findIndex(row => albumContains(row, message));
@@ -1472,26 +1478,34 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   function resetToLatest() {
     // A replacement page has no shared visible anchor. Discard FlatList's
     // cached cell measurements and the native list's saved row together.
+    animatingToLatest.current = false;
     setResumedVisit(notificationVisit);
     setTarget(null);
     lastScroll.current = null;
+    sizes.current.content = 0;
     pinned.current = true;
     setDetached(false);
-    setJumpWindow(false);
+    // AppKit can pin the replacement before FlatList sees its first
+    // offset. Keep the bounded live page measured so the first wheel
+    // tick cannot replace a zero-height spacer above the viewport.
+    setJumpWindow(true);
     setShowJump(false);
     setWindowId(value => value + 1);
     history.latest();
   }
   function jumpToLatest() {
     read.skipJump();
+    const scroll = lastScroll.current;
+    // AppKit animates to a fixed offset. A virtualized tail can move by
+    // screens as its spacers become measured rows. Mount the live page
+    // under TranscriptAnchor unless the real tail is already nearby.
+    if (hasNewer || motion.reduce || !list.current || !latest || !frames.current.has(albumKey(latest)) ||
+        !scroll || !observedPage(scroll, sizes.current) ||
+        !canAnimateToLatest(distanceFromEnd(scroll), sizes.current.viewport)) return resetToLatest();
     setResumedVisit(notificationVisit);
     setTarget(null);
-    if (!hasNewer && !motion.reduce) {
-      const { content, viewport } = sizes.current;
-      list.current?.scrollToOffset({ offset: Math.max(0, content - viewport), animated: true });
-      return;
-    }
-    resetToLatest();
+    animatingToLatest.current = true;
+    list.current.scrollToOffset({ offset: sizes.current.content - sizes.current.viewport, animated: true });
   }
   async function submit(gif?: ChatImage) {
     if (botError || forwarding) return;
@@ -1586,7 +1600,9 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
       </View>}
       contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: inset, paddingBottom: footerHeight + listGap }}
       onLayout={({ nativeEvent: { layout } }) => {
+        const resized = sizes.current.viewport !== layout.height;
         sizes.current.viewport = read.viewport.current.height = layout.height;
+        if (resized && animatingToLatest.current) return resetToLatest();
         if (target.current) {
           const row = thread.find(item => matchesTarget(target.current, item));
           if (row) center(albumKey(row));
@@ -1594,6 +1610,8 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         syncViewport();
       }}
       onContentSizeChange={(_, height) => {
+        // A resize or composer change invalidates even a short animation.
+        if (animatingToLatest.current && sizes.current.content !== height) return resetToLatest();
         sizes.current.content = height;
         syncViewport();
         // A tall window can fit a whole page, leaving no scroll gesture
@@ -1601,6 +1619,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         if (height <= sizes.current.viewport && history.hasOlder && !hasNewer && latest &&
             read.frames.current.has(albumKey(latest))) history.loadOlder();
       }}
+      onScrollBeginDrag={() => { animatingToLatest.current = false; }}
       onScroll={({ nativeEvent: e }) => {
         const prev = lastScroll.current;
         lastScroll.current = e;
@@ -1617,8 +1636,12 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         // settles. Only movement within the same viewport leaves the bottom.
         const distance = distanceFromEnd(e);
         const wasPinned = pinned.current;
-        if (distance < 1) pinned.current = !hasNewer;
-        else if (sameLayout && prev.contentOffset.y > e.contentOffset.y) {
+        if (distance < 1) {
+          animatingToLatest.current = false;
+          pinned.current = !hasNewer;
+        } else if ((sameLayout && prev.contentOffset.y > e.contentOffset.y) ||
+            (!prev && jumpWindow && moved && observedPage(e, sizes.current))) {
+          animatingToLatest.current = false;
           pinned.current = false;
         }
         if (wasPinned !== pinned.current) {
@@ -1628,7 +1651,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         // Once the reader moves beyond a jump, the measured viewport is
         // reliable and FlatList can discard the rest of that page again.
         if (jumpWindow && observedPage(e, sizes.current) &&
-            (distance < 1 || (!highlight && sameLayout && prev.contentOffset.y !== e.contentOffset.y))) {
+            (distance < 1 || (!highlight && moved && (!prev || sameLayout)))) {
           setJumpWindow(false);
         }
         // Even a small deliberate scroll releases the live edge. Keep the
