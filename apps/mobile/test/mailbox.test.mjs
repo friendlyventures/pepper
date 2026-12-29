@@ -3869,6 +3869,22 @@ test('large file cancellation leaves sync and other chats responsive, and never 
   assert.equal(mail.nextDraft(), undefined);
 });
 
+test('duration upgrade preserves old replay handles and never times the one-frame poster', async () => {
+  const item = { ...received, id: 'legacy', image: { kind: 'video', width: 32, height: 24, size: 8 * chunk } };
+  mail.applyPage(device, { ...capability, cursor: 2, messages: [item] });
+  const token = mail.replayToken(device.account.id, item);
+  mail.cacheVideoPoster(token, 'old poster');
+  db.exec('ALTER TABLE video_replays DROP COLUMN durationMs');
+  const hooks = installMocks();
+  let reopened;
+  try { reopened = await import('../mailbox.ts?video-duration'); } finally { hooks.deregister(); }
+  assert.equal(reopened.replayToken(device.account.id, item), token);
+  assert.equal(reopened.readVideoPoster(token), 'old poster');
+  assert.equal(reopened.readVideoDuration(token), undefined);
+  reopened.cacheVideoPoster(token, 'new poster', 42.125);
+  assert.equal(reopened.readVideoDuration(token), 42.125);
+});
+
 test('large video previews share one chunk, survive navigation and forget the file on deletion', async () => {
   const size = 8 * chunk;
   const item = { ...received, id: 'movie', image: { kind: 'video', width: 32, height: 24, size } };
@@ -3893,15 +3909,22 @@ test('large video previews share one chunk, survive navigation and forget the fi
   const previews = await Promise.all([true, true].map(() => chat.loadVideoPreview(item, () => true)));
   assert.match(previews[0], /^data:video\/mp4;base64,/);
   assert.equal(previews[0], previews[1]);
-  assert.equal(await chat.loadVideoPreview(item, () => true), previews[0]);
+  assert.equal(chat.videoDurations.get(item), 0.5);
+  assert.equal(mail.readVideoDuration(token), 0.5);
+  unmount();
+  const reopened = useMailbox(device, assert.fail, () => {}, {});
+  const unsubscribeDuration = reopened.videoDurations.subscribe(item, () => {});
+  assert.equal(reopened.videoDurations.get(item), 0.5);
+  unsubscribeDuration();
+  assert.equal(await reopened.loadVideoPreview(item, () => true), previews[0]);
   assert.deepEqual(reads, [0]);
   const evicted = [];
   const unsubscribe = registerVideoEviction(key => evicted.push(key));
   try { mail.applyDeletion(device, item); } finally { unsubscribe(); }
   assert.deepEqual(evicted, [token]);
-  assert.equal(videoReplayKey(item, chat.loadVideo), undefined);
+  assert.equal(videoReplayKey(item, reopened.loadVideo), undefined);
   assert.equal(mail.readVideoPoster(token), undefined);
-  assert.equal(await chat.loadVideoPreview(item, () => true), undefined);
+  assert.equal(await reopened.loadVideoPreview(item, () => true), undefined);
   assert.deepEqual(reads, [0]);
 });
 

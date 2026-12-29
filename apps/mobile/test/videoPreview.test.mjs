@@ -9,7 +9,7 @@ const resolver = registerHooks({
     return next(name === './mp4' ? './mp4.ts' : name, context);
   },
 });
-const { buildVideoPreview } = await import('../videoPreview.ts');
+const { buildVideoPreview, inlineVideoDuration } = await import('../videoPreview.ts');
 resolver.deregister();
 
 const chunk = 1024 ** 2;
@@ -48,10 +48,12 @@ test('a 4 GiB video with trailing metadata needs only the first and last chunk',
   tail.writeUInt32BE(ftyp.length + 8, tail.indexOf('stco') + 12);
 
   const offsets = [];
+  let duration;
   const uri = await buildVideoPreview(size, async offset => {
     offsets.push(offset);
     return (offset === 0 ? head : tail).toString('base64');
-  });
+  }, seconds => { duration = seconds; });
+  assert.equal(duration, 0.5);
   assert.deepEqual(offsets, [0, size - chunk]);
   unpack(uri);
 });
@@ -69,4 +71,27 @@ test('invalid sample ranges and arbitrary long chains of free boxes fail within 
     return free.toString('base64');
   }));
   assert.ok(reads <= 4);
+});
+
+test('inline movie duration uses the original clock, including 64-bit headers, and omits unknown values', async () => {
+  const source = Buffer.from(clip);
+  const header = source.indexOf('mvhd') + 4;
+  const duration = () => inlineVideoDuration('data:video/mp4;base64,' + source.toString('base64'));
+  assert.equal(await duration(), 0.5);
+  source.writeUInt32BE(0xffffffff, header + 16);
+  assert.equal(await duration(), undefined);
+  source[header] = 1;
+  source.writeUInt32BE(2_000_000, header + 20);
+  source.writeBigUInt64BE(7_322_000_000n, header + 24);
+  assert.equal(await duration(), 3661);
+  source.writeUInt32BE(0, header + 20);
+  assert.equal(await duration(), undefined);
+});
+
+test('an inline movie with a trailer past a transport chunk skips the sample payload', async () => {
+  const spacer = Buffer.alloc(chunk - ftyp.length);
+  spacer.writeUInt32BE(spacer.length);
+  spacer.write('free', 4);
+  const data = Buffer.concat([ftyp, spacer, movie]);
+  assert.equal(await inlineVideoDuration('data:video/mp4;base64,' + data.toString('base64')), 0.5);
 });
