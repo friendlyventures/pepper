@@ -3,17 +3,18 @@ import { Image as AdaptiveImage } from 'expo-image';
 import type { VideoThumbnail } from 'expo-video';
 import { useGlobalSearchParams, usePathname } from 'expo-router';
 import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, BackHandler, Image, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { showAlert } from '../showAlert';
 import {
   GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture,
 } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, clamp, Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming,
+  cancelAnimation, clamp, Easing, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarget, type PhotoRequest, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
+import { lightboxPose } from '../lightboxPose';
 import { useChat } from '../chatContext';
 import { peerId } from '../groups';
 import { canPreloadMedia, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
@@ -26,7 +27,7 @@ import { copyMedia, savePhoto } from '../savePhoto';
 import { useScreen } from './Screen';
 import { PhotoMenu, type PhotoMenuProps, useShowInChat } from './ShowInChat';
 import { SymbolView } from './symbols';
-import { mediaControl, themedStyles } from './theme';
+import { themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
 
 export function frameOf(anchor?: MediaAnchor) {
@@ -211,8 +212,6 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   const size = { width: iw * fit, height: ih * fit };
   const image = <>
     {/* A preview is display-only. Save, copy and motion still require the decoded source. */}
-    {!decoded && !notificationThumbnail && <View pointerEvents="none"
-      style={[size, { position: 'absolute', backgroundColor: mediaControl.fill }]} />}
     {notificationThumbnail && !decoded && <Image source={{ uri: 'data:image/jpeg;base64,' + notificationThumbnail }}
       style={StyleSheet.absoluteFill} resizeMode="contain" fadeDuration={0} accessible={false} />}
     {source && current && motion && !!message.image?.motionSize &&
@@ -436,8 +435,8 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
   }, [settling, frame, destination, slot, progress, page.key]);
   useLayoutEffect(() => {
     if (ready) {
-      if (!closing.get()) progress.set(withTiming(1, inDraft ? { ...timing, duration: 295 } : timing));
-      if (!inDraft) Keyboard.dismiss();
+      if (!closing.get()) progress.set(withTiming(1, inDraft ? { ...timing, duration: 295 } :
+        { duration: 225, easing: Easing.bezier(0.22, 0, 0.2, 1) }));
       return;
     }
     // A failed decode must still expose retry and close.
@@ -451,7 +450,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     if (closing.get()) return;
     closing.set(true);
     stopMotion();
-    if (reduced) return finish();
+    if (!ready || reduced) return finish();
     restoreInput?.();
     // Virtualized or offscreen rows have no visible return target. Fade in place.
     if (settling.get()) cancelAnimation(position);
@@ -459,7 +458,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     setReactions(!reply && target ? reactionsFor?.(page.key) : null);
     replying.set(!!reply);
     frame.set(target && target.y + target.h / 2 > 0 && target.y - target.h / 2 < height ? target : null);
-    progress.set(withTiming(0, reply ? { duration: 315, easing: Easing.bezier(0.32, 0, 0.2, 1) } : { ...timing, duration: inDraft ? 225 : 160 }, done => {
+    progress.set(withTiming(0, reply ? { duration: 315, easing: Easing.bezier(0.32, 0, 0.2, 1) } : { ...timing, duration: inDraft ? 225 : 190 }, done => {
       'worklet';
       if (done) scheduleOnRN(finish);
     }));
@@ -630,42 +629,37 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     opacity: progress.value * (zoom.value > 1 ? 1 : Math.max(0.1, 1 - Math.abs(y.value) / (height / 2))),
   }));
   const hud = useAnimatedStyle(() => ({ opacity: opacity.value * (replying.value ? progress.value : 1) }));
-  // The mask tracks the cropped image. Keep badges at their transcript
-  // size and inset, independent of the underlying image's zoom transform.
+  const pose = useDerivedValue(() => lightboxPose(frame.value, progress.value,
+    width, height, w, h, zoom.value, x.value, y.value));
+  // Reactions stay at their original size, pinned to the lower left of the crop.
   const badge = useAnimatedStyle(() => ({
     opacity: frame.value && !replying.value ? (1 - progress.value) ** 2 : 0,
+    transform: [{ translateX: pose.value.left }, { translateY: pose.value.bottom - height }],
   }));
-  // Clip the visible media, not its letterboxed page. Keep the page at
-  // constant size and scale it uniformly inside the moving crop window.
   const clip = useAnimatedStyle(() => {
-    const from = frame.value;
-    const p = progress.value;
-    const moving = from && (p < 1 || (zoom.value === 1 && y.value !== 0));
-    const cw = moving ? from.w * (1 - p) + w * zoom.value * p : width;
-    const ch = moving ? from.h * (1 - p) + h * zoom.value * p : height;
-    const cx = moving ? from.x * (1 - p) + (width / 2 + x.value) * p : width / 2;
-    const cy = moving ? from.y * (1 - p) + (height / 2 + y.value) * p : height / 2;
-    const corners = from?.corners;
+    const { tx, ty, sx, sy } = pose.value;
+    const corners = frame.value?.corners;
     const dragRound = zoom.value === 1 ? clamp(Math.abs(y.value) / 48, 0, 1) : 0;
-    const round = Math.max(dragRound, 1 - p ** 5);
+    const round = Math.max(dragRound, 1 - progress.value ** 5) / Math.max(sx, sy);
     return {
-      opacity: from ? 1 : p, width: cw, height: ch, left: cx - cw / 2, top: cy - ch / 2,
+      opacity: frame.value ? 1 : progress.value,
+      transform: [{ translateX: tx }, { translateY: ty }, { scaleX: sx }, { scaleY: sy }],
       borderTopLeftRadius: (corners?.top ?? 0) * round, borderTopRightRadius: (corners?.top ?? 0) * round,
       borderBottomLeftRadius: (corners?.left ?? 0) * round, borderBottomRightRadius: (corners?.right ?? 0) * round,
     };
   });
   const picture = useAnimatedStyle(() => {
-    const from = frame.value;
-    const p = progress.value;
-    const moving = from && (p < 1 || (zoom.value === 1 && y.value !== 0));
-    const scale = moving ? p * zoom.value + (1 - p) * Math.max(from.w / w, from.h / h) : zoom.value;
+    const { panX, panY, imageX, imageY } = pose.value;
     return { transform: [
-      { translateX: moving ? 0 : x.value }, { translateY: moving ? 0 : y.value }, { scale },
+      { translateX: panX }, { translateY: panY }, { scaleX: imageX }, { scaleY: imageY },
     ] };
   });
 
+  // Keep the source thumbnail as the only visible layer until the viewer
+  // can replace it. This commit also hides the original via viewer.active.
   return (
-    <View testID="photo-viewer" style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={close}>
+    <View testID="photo-viewer" style={[StyleSheet.absoluteFill, !ready && styles.waiting]}
+      pointerEvents={ready ? 'auto' : 'none'} accessibilityViewIsModal onAccessibilityEscape={close}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'black' }, dim]} />
       <GestureDetector gesture={gestures}>
         <View style={StyleSheet.absoluteFill} collapsable={false}>
@@ -693,9 +687,9 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
                 </GalleryPage>;
               })}
             </Animated.View>
-            {reactions && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-              style={[StyleSheet.absoluteFill, badge]}>{reactions}</Animated.View>}
           </Animated.View>
+          {reactions && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            style={[StyleSheet.absoluteFill, badge]}>{reactions}</Animated.View>}
         </View>
       </GestureDetector>
       <View testID="photo-page" accessible accessibilityRole="adjustable" pointerEvents="box-none"
@@ -770,7 +764,8 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
   retry: { backgroundColor: color.surface, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 14 },
   retryText: { color: color.text, fontWeight: '600', fontSize: 16 },
-  mask: { position: 'absolute', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  waiting: { opacity: 0 },
+  mask: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   clip: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   controls: { position: 'absolute', alignItems: 'center', gap: 8 },
   footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
