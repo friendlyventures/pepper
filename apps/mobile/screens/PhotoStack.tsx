@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { type ReactNode, useContext, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useContext, useLayoutEffect } from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { Easing, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -183,7 +183,6 @@ function Page({ message, origin, progress, slot, size, corners, active, isTap, o
   const { color } = useTheme();
   const { source, failed, retry, notificationThumbnail } = usePhotoSource(message);
   const actions = useContext(MediaCopyActions);
-  const [pressed, setPressed] = useState(false);
   const card = useDerivedValue(() => stackPose(slot - origin.value, progress.value));
   const fade = useAnimatedStyle(() => ({ opacity: card.value.reactionOpacity }));
   const slide = useAnimatedStyle(() => cardStyle(card.value, size, corners));
@@ -201,7 +200,6 @@ function Page({ message, origin, progress, slot, size, corners, active, isTap, o
           accessible={false} onError={failed} /> : source === null
           ? <Text style={{ color: color.primary, fontWeight: '600' }}>Retry</Text>
           : active && <PhotoLoading message={message} width={size.width} preview={notificationThumbnail} />}
-        {active && pressed && <View style={[StyleSheet.absoluteFill, { backgroundColor: color.onlineRing + '26' }]} />}
       </View>
       <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, fade]}>
         {!!source && !!message.image?.motionSize && <MotionBadge />}
@@ -215,7 +213,7 @@ function Page({ message, origin, progress, slot, size, corners, active, isTap, o
         if (source) open(source);
         else retry();
       }}
-      onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} style={StyleSheet.absoluteFill} />}
+      style={({ pressed }) => [StyleSheet.absoluteFill, !source && pressed && { backgroundColor: color.onlineRing + '26' }]} />}
   </>;
 }
 

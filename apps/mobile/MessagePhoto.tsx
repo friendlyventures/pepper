@@ -124,7 +124,7 @@ export function MessagePhoto({ message, corners, joinTop, joinBottom, width, fil
     <Pressable testID="message-photo" accessible={!loading} accessibilityRole="button" accessibilityLabel={label} disabled={loading} {...copyActions}
       onPress={activate} onAccessibilityTap={loading ? undefined : activate}
       style={({ pressed }) => [s.photo, size, joinTop && s.topJoin, joinBottom && s.bottomJoin,
-        { backgroundColor: source ? 'transparent' : c.panel, opacity: hidden ? 0 : pressed ? 0.8 : 1 }]}>
+        { backgroundColor: source ? 'transparent' : c.panel, opacity: hidden ? 0 : !source && pressed ? 0.8 : 1 }]}>
       {source ? renderImage(source, failed, thumbnail, notificationThumbnail)
         : loading ? <PhotoLoading message={message} width={size.width} preview={notificationThumbnail} />
         : <Text style={{ color: c.primary, fontWeight: '600' }}>Retry</Text>}
