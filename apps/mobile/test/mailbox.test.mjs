@@ -806,7 +806,7 @@ test('opening desktop Settings reuses an idle sync without stacking waits or res
   let reads = 0;
   respond = () => ({ status: 200, nativeNodePath: ++reads > 2 ? 'direct' : 'relay',
     body: { ...page, messages: [], wakeRevision: 1 } });
-  const chat = useMailbox(device, assert.fail, () => {}, {}, () => ++waits === 1 ? wait.promise : new Promise(() => {}), true);
+  const chat = useMailbox(device, assert.fail, () => {}, {}, false, () => ++waits === 1 ? wait.promise : new Promise(() => {}), true);
   await setImmediate();
   wait.resolve(true);
   await setImmediate();
@@ -829,7 +829,7 @@ test('a late desktop wait failure does not suppress the new route for 30 seconds
   const revisions = [];
   let revision = 1;
   respond = () => ({ status: 200, body: { ...page, messages: [], wakeRevision: revision } });
-  useMailbox(device, assert.fail, () => {}, {}, (_, rev) => {
+  useMailbox(device, assert.fail, () => {}, {}, false, (_, rev) => {
     revisions.push(rev);
     return revisions.length === 1 ? stale.promise : new Promise(() => {});
   }, true);
@@ -885,7 +885,7 @@ test('a live desktop wait cannot hide an outbox deadline and reconnect respects 
     return { status: 200, body: { message: { ...first, id: 'ok', status: 'sent' } } };
   };
   let waits = 0;
-  useMailbox(device, assert.fail, () => {}, {}, () => ++waits === 1 ? Promise.resolve(true) : new Promise(() => {}), true);
+  useMailbox(device, assert.fail, () => {}, {}, false, () => ++waits === 1 ? Promise.resolve(true) : new Promise(() => {}), true);
   await setImmediate();
   t.mock.timers.tick(0);
   await setImmediate();
@@ -2881,7 +2881,7 @@ test('a bot typing lease updates a pin without changing presence or publishing o
       ...botPage, wakeRevision: 1, typing: [scout.id], typingRemainingMs: { [scout.id]: 1800 },
     } };
   };
-  const chat = useMailbox(device, assert.fail, () => {}, {}, () => new Promise(() => {}), true);
+  const chat = useMailbox(device, assert.fail, () => {}, {}, false, () => new Promise(() => {}), true);
   await setImmediate();
   chat.setTyping(scout.id, true);
   await setImmediate();
@@ -2912,7 +2912,7 @@ test('a slow or failing group read cannot delay, clear or extend a desktop direc
     ...page, messages: [], canGroups: true, wakeRevision: 1,
     typing: [peer.id], typingRemainingMs: { [peer.id]: 1800 },
   } };
-  useMailbox(device, assert.fail, () => {}, {}, () => new Promise(() => {}), true);
+  useMailbox(device, assert.fail, () => {}, {}, false, () => new Promise(() => {}), true);
   await setImmediate();
   assert.deepEqual(shown, [[peer.id]]);
   t.mock.timers.tick(1200);
@@ -3013,7 +3013,7 @@ test('a background desktop sync clears a previous presence lease once without go
     if (path.startsWith('/v1/sync?')) syncs++;
     return { status: 200, body: { ...page, messages: [], online: [] } };
   };
-  useMailbox(device, assert.fail, () => {}, {}, async () => false, false);
+  useMailbox(device, assert.fail, () => {}, {}, false, async () => false, false);
   await setImmediate();
   t.mock.timers.tick(15_000);
   await setImmediate();
