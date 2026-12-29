@@ -24,7 +24,6 @@ export function useDesktopSettings(visible: boolean) {
   const debug = useDebugMode();
   const showRoute = useNodeIndicator();
   const [confirm, setConfirm] = useState(false);
-  const [mediaExpanded, setMediaExpanded] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(false);
   const { endPreview, mode, active } = useAppearance();
   // A covered Settings pane stays mounted to preserve its scroll position.
@@ -51,9 +50,8 @@ export function useDesktopSettings(visible: boolean) {
       detail: chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined,
       value: !!chat.pinsAsRows, onValueChange: chat.setPinsAsRows,
     },
-    media: mediaQualitySettings(chat), mediaExpanded, toggleMedia: () => setMediaExpanded(open => !open),
+    media: mediaQualitySettings(chat),
     saved: chat.contacts.find(person => person.saved),
-    accountTitle: demo ? 'Local demo' : 'Account & node',
     nodeStatus: demo ? undefined : nodeConnectionLabel(chat.connection, chat.nodePath),
     relayNote: chat.relayed ? relayDetail : undefined,
     logoutLabel: demo ? 'Exit demo' : 'Log out…',
