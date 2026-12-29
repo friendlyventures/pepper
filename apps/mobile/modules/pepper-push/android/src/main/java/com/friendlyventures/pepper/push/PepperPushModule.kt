@@ -33,6 +33,13 @@ class MessageService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val badge = message.data["badge"]?.toIntOrNull()?.takeIf { it >= 0 }
     when (message.data["kind"]) {
+      "call" -> {
+        val action = message.data["action"]
+        if (action == "stop" || action == "ring") {
+          ringIntent(action)?.let { sendBroadcast(it.putExtra("event", message.data["event"])
+            .putExtra("expires", message.data["expires"])) }
+        }
+      }
       "message", "request" -> MessagePreview.display(this, message.data["preview"], message.data["inbox"],
         foreground, badge, request = message.data["kind"] == "request")
       "badge" -> {
@@ -45,8 +52,28 @@ class MessageService : FirebaseMessagingService() {
   }
 
   override fun onRegistered(fid: String) {
+    if (BuildConfig.CALL_RINGING) {
+      val installation = getSharedPreferences("pepper-ring-installation", MODE_PRIVATE)
+      val digest = java.security.MessageDigest.getInstance("SHA-256").digest(fid.encodeToByteArray())
+      val key = android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+      if (installation.getString("fid", null) != key) {
+        installation.edit().putString("fid", key).commit()
+        ringIntent("invalidate")?.let(::sendBroadcast)
+      }
+    }
     listener.get()?.sendEvent("registered", mapOf("value" to fid))
   }
+
+  override fun onUnregistered(fid: String) {
+    ringIntent("invalidate")?.let(::sendBroadcast)
+  }
+
+  // The explicit, non-exported receiver also runs on cold delivery. No
+  // credentials, mailbox, or React startup required by the push module.
+  private fun ringIntent(action: String): Intent? =
+    if (BuildConfig.CALL_RINGING && Build.VERSION.SDK_INT >= 31)
+      Intent(action).setClassName(this, "com.friendlyventures.pepper.iroh.RingReceiver")
+    else null
 }
 
 class PepperPushModule : Module() {

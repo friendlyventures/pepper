@@ -1,0 +1,105 @@
+// From apps/desktop/macos, no live window, picker, camera or display access:
+// xcrun swiftc -O -j 2 macos/Pepper/Bridge/CallScreen.swift ../../mobile/modules/pepper-iroh/ios/{ScreenFrames,Video/AppleVideoCodec,Video/VideoAnnexB}.swift tests/CallScreenTest.swift -o /tmp/pepper-presentation
+import AppKit
+import ScreenCaptureKit
+
+private func picture(_ value: Int32) -> CVPixelBuffer {
+  var pixel: CVPixelBuffer?
+  precondition(CVPixelBufferCreate(nil, 1920, 1080, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    [kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]] as CFDictionary, &pixel) == kCVReturnSuccess)
+  let p = pixel!
+  CVPixelBufferLockBaseAddress(p, [])
+  for plane in 0...1 {
+    let ptr = CVPixelBufferGetBaseAddressOfPlane(p, plane)!
+    let stride = CVPixelBufferGetBytesPerRowOfPlane(p, plane)
+    memset(ptr, plane == 0 ? value : 128, stride * CVPixelBufferGetHeightOfPlane(p, plane))
+    if plane == 0 {
+      // One- and two-pixel bars stand in for text stems at native scale.
+      for y in 64..<192 {
+        for x in Swift.stride(from: 16, to: 1840, by: 8) {
+          memset(ptr.advanced(by: y * stride + x), 16, 1 + y % 2)
+        }
+      }
+    }
+  }
+  CVPixelBufferUnlockBaseAddress(p, [])
+  return p
+}
+
+@main struct ScreenTest {
+  @MainActor static func main() {
+    let cfg = CallScreen.configuration(points: CGSize(width: 1080, height: 1920), scale: 2)!
+    precondition(cfg.width == 1080 && cfg.height == 1920 && !cfg.capturesAudio && cfg.preservesAspectRatio)
+    precondition(CallScreen.configuration(points: .zero, scale: 1) == nil)
+    var cancelled = false
+    let noGrant = CallScreen(valid: { false }, selected: { fatalError() },
+                             stopped: { cancelled = true })
+    noGrant.present()
+    precondition(cancelled)
+
+    let signal = DispatchSemaphore(value: 0)
+    var frame: AppleVideoEncoder.Frame?
+    var count = 0
+    let sink = ScreenFrames(output: { next in
+      count += 1
+      if count == 1 { return false }
+      frame = next
+      signal.signal()
+      return true
+    }, stopped: { fatalError("unexpected stop") })
+    let first = picture(40), last = picture(220)
+    let rotation = ScreenRotation()
+    precondition(ScreenFrames.size(points: CGSize(width: 402, height: 874), scale: 3) == CGSize(width: 882, height: 1920))
+    precondition(ScreenFrames.size(points: .zero, scale: 3) == nil)
+    precondition(rotation.apply(last, .up) === last)
+    var rgb: CVPixelBuffer?
+    precondition(CVPixelBufferCreate(nil, 384, 216, kCVPixelFormatType_32BGRA,
+      [kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]] as CFDictionary, &rgb) == kCVReturnSuccess)
+    let converted = rotation.apply(rgb!, .right)!
+    precondition(CVPixelBufferGetPixelFormatType(converted) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    precondition(CVPixelBufferGetWidth(converted) == 216 && CVPixelBufferGetHeight(converted) == 384)
+    for (orientation, x, y, dx, dy) in [(CGImagePropertyOrientation.right, 999, 16, 0, 3),
+                                          (.down, 1903, 999, -3, 0), (.left, 80, 1903, 0, -3)] {
+      let rotated = rotation.apply(last, orientation)!
+      CVPixelBufferLockBaseAddress(rotated, .readOnly)
+      let stride = CVPixelBufferGetBytesPerRowOfPlane(rotated, 0)
+      let base = CVPixelBufferGetBaseAddressOfPlane(rotated, 0)!
+      precondition(base.load(fromByteOffset: y * stride + x, as: UInt8.self) == 16)
+      precondition(base.load(fromByteOffset: (y + dy) * stride + x + dx, as: UInt8.self) == 220)
+      CVPixelBufferUnlockBaseAddress(rotated, .readOnly)
+    }
+    sink.queue.sync { sink.accept(first) }
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    precondition(frame!.idr && count == 2)
+    let prior = frame!.pts
+    sink.queue.sync {
+      for _ in 0..<80 { sink.accept(first) }
+      sink.accept(last)
+    }
+    Thread.sleep(forTimeInterval: 0.18)
+    while signal.wait(timeout: .now()) == .success {}
+    let after = count
+    precondition(after <= 5 && after > 2)
+    sink.requestIDR()
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    let packet = frame!
+    precondition(packet.idr && packet.pts > prior && packet.width == 1920 && packet.height == 1080)
+    let decoder = AppleVideoDecoder(output: { image, _, _ in
+      CVPixelBufferLockBaseAddress(image, .readOnly)
+      let bytes = CVPixelBufferGetBaseAddressOfPlane(image, 0)!.assumingMemoryBound(to: UInt8.self)
+      let row = CVPixelBufferGetBytesPerRowOfPlane(image, 0) * 80
+      precondition(bytes[row + 19] > 180 && bytes[row + 16] < 60)
+      CVPixelBufferUnlockBaseAddress(image, .readOnly)
+      signal.signal()
+    }, needsIDR: { fatalError("unexpected recovery") })
+    precondition(decoder.submit(packet.bytes, pts: packet.pts))
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    decoder.close()
+    sink.close()
+    sink.requestIDR()
+    sink.queue.sync { sink.accept(first) }
+    precondition(signal.wait(timeout: .now() + 0.15) == .timedOut)
+    print("1920x1080. Recovered missed static frame. 81 updates coalesced to", after - 2,
+          "frames. Static IDR bytes", packet.bytes.count, "thin strokes decoded. Clean stop.")
+  }
+}

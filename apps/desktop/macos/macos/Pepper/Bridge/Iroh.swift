@@ -4,6 +4,15 @@ import Foundation
 final class PepperIroh: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
 
+  // This callback runs on the voice control queue, never a render thread.
+  // Pause audible clips before the first microphone packet can be sent.
+  let voice = AppleVoiceSession(audioFocus: { handle, active in
+    DispatchQueue.main.sync { ClipSurface.callAudio(handle, active: active) }
+  })
+
+  @objc func invalidate() { voice.invalidate() }
+  deinit { voice.invalidate() }
+
   @objc(waitForChanges:token:revision:resolve:reject:)
   func waitForChanges(_ endpointID: String, token: String, revision: NSNumber,
                       resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {

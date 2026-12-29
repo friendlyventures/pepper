@@ -1,3 +1,4 @@
+import { appId } from './attest.js';
 import { signingKey as appleKey } from './apns.js';
 import { signingKey as androidKey } from './fcm.js';
 import { DurableObject } from 'cloudflare:workers';
@@ -30,13 +31,21 @@ export default {
       if (request.method !== 'POST' || !pathname.startsWith('/v1/')) return reply(404);
       const source = request.headers.get('cf-connecting-ip') || 'unknown';
       const action = pathname.slice(4);
+      if (action.startsWith('call-')) {
+        // A normal build stays dormant even if an older deployment retained
+        // secrets. Only the isolated test harness uses manual token pins.
+        if (env.PEPPER_CALL_RINGS !== '1' || (env.PEPPER_CALL_BUILD !== 'fixture' &&
+            (env.PEPPER_CALL_BUILD !== 'production' || !appId(env)))) return reply(404);
+      }
       const challenge = action === 'challenge' || action === 'challenge-android';
-      const limiter = action === 'ticket' ? env.TICKET : challenge ? env.ENROLL : env.LIMIT;
+      const enroll = challenge || action === 'call-bind' || action === 'call-enroll';
+      const limiter = action === 'ticket' ? env.TICKET : enroll ? env.ENROLL : env.LIMIT;
       if (!(await limiter.limit({ key: source })).success) return reply(429);
       const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization'))?.[1];
       if (action !== 'ticket' && !bearer) return reply(401);
       const size = Number(request.headers.get('content-length'));
-      const limit = action === 'send' ? 4096 : 2048;
+      const limit = action === 'call-enroll' && env.PEPPER_CALL_APP_ATTEST === '1'
+        ? 18 * 1024 : action === 'send' ? 4096 : 2048;
       if (!/^application\/json(;|$)/i.test(request.headers.get('content-type')) ||
           !(size > 0 && size <= limit)) return reply(400);
       const body = await readJsonWithinLimit(request, limit);

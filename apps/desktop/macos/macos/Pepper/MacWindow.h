@@ -22,6 +22,8 @@
 - (NSView *_Nonnull)makeGifPreview NS_SWIFT_UI_ACTOR;
 - (NSView *_Nonnull)makeMessageAnchor NS_SWIFT_UI_ACTOR;
 - (NSView *_Nonnull)makeGifHint NS_SWIFT_UI_ACTOR;
+- (void)viewerCall:(NSDictionary<NSString *, id> *_Nonnull)call
+            action:(void (^_Nonnull)(NSString *_Nonnull, NSString *_Nonnull))action NS_SWIFT_UI_ACTOR;
 - (void)showPhoto:(NSString *_Nonnull)gallery key:(NSString *_Nonnull)key NS_SWIFT_UI_ACTOR;
 - (void)showQuotedPhoto:(NSString *_Nonnull)gallery key:(NSString *_Nonnull)key NS_SWIFT_UI_ACTOR;
 - (void)dismissPhoto:(NSString *_Nonnull)gallery NS_SWIFT_UI_ACTOR;

@@ -3,10 +3,11 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'rea
 
 import { isLightPalette } from '../../../mobile/appearance';
 import { useChat } from '../../../mobile/chatContext';
+import { historyLabel } from '../../shared/useCalls';
 import { Avatar, Glyph, MacPressable, s, TitleBarHeight, useColors } from './ui';
 
 export type MenuPanel = 'profile' | 'settings' | 'contacts' | 'newGroup';
-export type MenuDestination = MenuPanel | 'saved';
+export type MenuDestination = MenuPanel | 'saved' | 'calls';
 const width = 274;
 const easeOutCirc = Easing.out(Easing.circle);
 
@@ -26,7 +27,7 @@ export function SidebarMenu({ close, afterClose }: {
 }) {
   const c = useColors();
   const titleBar = useContext(TitleBarHeight);
-  const { account, contacts, requests, groups } = useChat();
+  const { account, contacts, requests, groups, calls, connection } = useChat();
   const saved = contacts.find(p => p.saved);
   const [reduce, setReduce] = useState<boolean>();
   const [offset] = useState(() => new Animated.Value(-width));
@@ -88,6 +89,7 @@ export function SidebarMenu({ close, afterClose }: {
       </MacPressable>
       <View style={{ marginBottom: 8, height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />
       {saved && item('saved', saved.name, 'bookmark')}
+      {connection !== 'revoked' && calls && item('calls', historyLabel(calls.missed), 'phone')}
       {requests && item('contacts', 'Contacts', 'person.2')}
       {groups && item('newGroup', 'New group', 'person.2.badge.plus')}
       {item('settings', 'Settings', 'gearshape')}

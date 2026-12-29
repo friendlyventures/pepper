@@ -9,7 +9,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 base64 = "0.23"
-pepper-relays = { path = "../../../../../packages/relay-routing" }
+pepper-relays = { path = "../../../../../packages/relay-routing", features = ["approved-home"] }
 data-encoding = "2"
 html5gum = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
@@ -22,8 +22,14 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
 webpki-roots = "1"
 
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios", target_os = "android"))'.dependencies]
 serde = { version = "1", features = ["derive"] }
+crossbeam-queue = "0.3"
+opus = "0.4.0"
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
+pepper-relays = { path = "../../../../../packages/relay-routing", features = ["approved-home-loopback"] }
 
 [profile.dev]
 debug = 0

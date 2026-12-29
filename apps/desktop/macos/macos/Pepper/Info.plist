@@ -36,7 +36,7 @@
   <key>NSLocalNetworkUsageDescription</key>
   <string>Connect directly to your node when it’s on this network.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Record voice messages to send in your chats.</string>
+  <string>Make voice calls and record voice messages in your chats.</string>
   <key>SUFeedURL</key>
   <string>https://updates.peppermessenger.com/macos/appcast.xml</string>
   <key>SUPublicEDKey</key>

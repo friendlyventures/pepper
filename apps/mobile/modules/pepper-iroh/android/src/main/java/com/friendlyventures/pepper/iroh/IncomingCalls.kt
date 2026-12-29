@@ -1,0 +1,262 @@
+package com.friendlyventures.pepper.iroh
+
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+internal object RingNative {
+  init { System.loadLibrary("pepper_iroh") }
+  external fun open(home: ByteArray, credential: ByteArray, event: ByteArray, expires: Long): Long
+  external fun status(handle: Long): ByteArray?
+  external fun answer(handle: Long): Boolean
+  external fun decline(handle: Long): Boolean
+  external fun audio(handle: Long, active: Boolean, muted: Boolean): Long
+  external fun close(handle: Long)
+}
+
+// All state and storage operations run on one serial worker, including
+// JS, push, service, notification callbacks and delayed status checks.
+internal object IncomingCalls {
+  val worker = ScheduledThreadPoolExecutor(1)
+  @Volatile var listener = WeakReference<PepperIrohModule>(null)
+  private class Session(val app: Context, val inbox: RingInbox, val ticket: Invitation, val handle: Long) {
+    val progress = RingProgress(ticket)
+    val alerts = RingAlerts(app)
+    val lease = CallLease(ticket.event, SystemClock::elapsedRealtime)
+    var service: RingService? = null
+    var audio: VoiceAudio? = null
+    var posted = false
+    var visibleAfter = Long.MAX_VALUE
+    var renewAt = 0L
+    var muted = false
+  }
+
+  private var session: Session? = null
+  private fun now() = System.currentTimeMillis()
+  private fun changed(token: Boolean = false) {
+    runCatching { listener.get()?.ringChanged(token) }
+  }
+
+  fun configure(app: Context, input: String): Boolean {
+    val config = RingConfig.parse(input, now()) ?: return false
+    if (!supportsRinging || !RingAlerts(app).allowed()) return false
+    val store = RingStore(app)
+    val previous = session?.inbox ?: store.read(now())
+    val next = RingInbox(config)
+    if (previous != null && previous.config.same(config)) {
+      next.pending = previous.pending
+      next.stopped.putAll(previous.stopped)
+      if (previous.config.expires == config.expires) return true
+    } else {
+      clear(app)
+    }
+    store.write(next)
+    session?.inbox?.config = config
+    changed()
+    return true
+  }
+
+  fun clear(app: Context, invalidated: Boolean = false) {
+    try {
+      session?.let { finish(it, forget = true) }
+      RingAlerts(app).cancel()
+    } finally {
+      RingStore(app).erase()
+      changed(invalidated)
+    }
+  }
+
+  fun status(app: Context): String {
+    val available = supportsRinging && runCatching { RingAlerts(app).allowed() }.getOrDefault(false)
+    if (!available) abort()
+    val s = session
+    val config = s?.inbox?.config ?: RingStore(app).read(now())?.config
+    return JSONObject().put("active", s != null).put("available", available)
+      .put("pairing", config?.pairing).put("expiresAt", config?.expires)
+      .put("callId", s?.progress?.callId ?: JSONObject.NULL)
+      .put("state", s?.progress?.state ?: "idle")
+      .put("muted", s?.muted ?: false).toString()
+  }
+
+  fun present(app: Context, event: String, expires: Long): Boolean {
+    session?.let { return it.ticket.matches(event, expires) }
+    if (!supportsRinging || !RingAlerts(app).allowed()) return false
+    val store = RingStore(app)
+    val inbox = store.read(now()) ?: return false
+    val ticket = inbox.present(event, expires, now()) ?: return false
+    val s = open(app, inbox, ticket) ?: return false
+    poll(s)
+    return session === s
+  }
+
+  private fun open(app: Context, inbox: RingInbox, ticket: Invitation): Session? {
+    if (session != null || !ticket.valid(now()) || !RingAlerts(app).allowed()) return null
+    val config = inbox.config
+    val handle = RingNative.open(config.owner.encodeToByteArray(), config.credential.encodeToByteArray(),
+      ticket.event.encodeToByteArray(), ticket.expires)
+    if (handle == 0L) return null
+    return Session(app, inbox, ticket, handle).also { session = it; changed() }
+  }
+
+  // A notification can outlive its process. Re-resolve from scratch using
+  // the stored one-time invitation, never an account or an old media grant.
+  private fun fromButton(app: Context, nonce: String): Session? {
+    session?.let { return it.takeIf { it.ticket.nonce == nonce } }
+    val inbox = RingStore(app).read(now()) ?: return null
+    val ticket = inbox.pending?.takeIf { it.nonce == nonce } ?: return null
+    return open(app, inbox, ticket)
+  }
+
+  fun answer(service: RingService, nonce: String): Boolean {
+    if (service.stopped) return false
+    val s = fromButton(service.applicationContext, nonce) ?: return false
+    if (s.service != null) return false
+    if (!s.alerts.allowed() || !s.progress.answer(now()) || !RingNative.answer(s.handle)) {
+      finish(s)
+      return false
+    }
+    s.service = service
+    s.visibleAfter = SystemClock.elapsedRealtime() + 2000
+    s.inbox.retire(s.ticket.event, s.ticket.expires, now())
+    RingStore(s.app).write(s.inbox)
+    s.alerts.cancel()
+    if (!s.posted) poll(s)
+    return true
+  }
+
+  fun receive(app: Context, intent: Intent): Boolean {
+    when (intent.action) {
+      "invalidate" -> clear(app, invalidated = true)
+      "ring", "stop" -> {
+        val event = intent.getStringExtra("event") ?: return false
+        val expires = intent.getStringExtra("expires")?.toLongOrNull() ?: return false
+        if (intent.action == "ring") return present(app, event, expires)
+        val s = session
+        if (s != null && s.ticket.matches(event, expires)) {
+          // Stop may mean another device answered, or that our own answer
+          // won the race. Only the authenticated worker may end a winner.
+          if (!s.progress.answered) finish(s)
+        } else {
+          val inbox = s?.inbox ?: RingStore(app).read(now()) ?: return false
+          if (inbox.retire(event, expires, now())) RingAlerts(app).cancel()
+          RingStore(app).write(inbox)
+        }
+      }
+      "decline" -> {
+        val s = fromButton(app, intent.getStringExtra("nonce") ?: return false) ?: return false
+        if (!s.progress.answered) {
+          RingNative.decline(s.handle)
+          finish(s)
+          return true
+        }
+      }
+      "end", "mute", "unmute" -> {
+        val s = session ?: return false
+        if (s.ticket.nonce != intent.getStringExtra("nonce") || s.service == null) return false
+        if (intent.action == "end") finish(s)
+        else if (s.service?.revision == intent.getStringExtra("revision"))
+          action(s.progress.callId.orEmpty(), intent.action.orEmpty())
+      }
+    }
+    return false
+  }
+
+  fun action(callId: String, action: String): Boolean {
+    val s = session ?: return false
+    if (callId != s.progress.callId || !s.progress.connected || s.audio == null) return false
+    if (action == "end") {
+      finish(s)
+      return true
+    }
+    if (action != "mute" && action != "unmute") return false
+    val mute = action == "mute"
+    if (RingNative.audio(s.handle, true, mute) == 0L) {
+      finish(s)
+      return false
+    }
+    s.muted = mute
+    refresh(s)
+    changed()
+    return true
+  }
+
+  private fun refresh(s: Session) {
+    val label = when (s.progress.state) {
+      "connected" -> if (s.muted) "Microphone muted" else "Pepper voice call"
+      "reconnecting" -> "Reconnecting…"
+      else -> "Answering…"
+    }
+    s.service?.refresh(label, s.muted, s.progress.connected)
+  }
+
+  private fun poll(s: Session) {
+    if (session !== s) return
+    try {
+      if (!advance(s)) return finish(s)
+    } catch (_: Exception) {
+      return finish(s)
+    }
+    worker.schedule({ poll(s) }, 200L, TimeUnit.MILLISECONDS)
+  }
+
+  private fun advance(s: Session): Boolean {
+    val before = s.progress.state
+    val status = RingNative.status(s.handle)?.decodeToString() ?: return false
+    val ms = s.progress.update(status, now())
+    val service = s.service
+    val elapsed = SystemClock.elapsedRealtime()
+    if (ms <= 0 || !s.alerts.allowed() || service?.stopped == true ||
+        now() >= s.inbox.config.expires || elapsed >= s.visibleAfter && !s.alerts.visible(service != null)) return false
+    if (service == null && s.progress.state == "ringing" && !s.posted) {
+      RingStore(s.app).write(s.inbox)
+      s.alerts.incoming(s.ticket)
+      s.posted = true
+      s.visibleAfter = elapsed + 2000
+    }
+    if (s.progress.won) {
+      if (service == null || !s.lease.renew(ms.toDouble())) return false
+      if (elapsed >= s.renewAt) {
+        service.renew(ms)
+        s.renewAt = elapsed + minOf(10000L, ms / 2)
+      }
+      if (s.progress.connected && s.audio == null) {
+        val io = VoiceAudioIO(s.app, 0L, s.lease, {
+          worker.execute { if (session === s) finish(s) }
+        }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) })
+        s.audio = io
+        if (!io.start()) return false
+      }
+    }
+    if (before != s.progress.state) {
+      refresh(s)
+      changed()
+    }
+    return true
+  }
+
+  fun destroyed(service: RingService) {
+    session?.takeIf { it.service === service }?.let { finish(it) }
+  }
+
+  fun abort() { session?.let { finish(it) } }
+
+  private fun finish(s: Session, forget: Boolean = false) {
+    if (session !== s) return
+    session = null
+    s.lease.finish()
+    RingNative.audio(s.handle, false, true)
+    RingNative.close(s.handle)
+    runCatching { s.audio?.close() }
+    runCatching { s.alerts.cancel() }
+    runCatching { s.service?.finish() }
+    if (!forget) {
+      s.inbox.retire(s.ticket.event, s.ticket.expires, now())
+      runCatching { RingStore(s.app).write(s.inbox) }
+    }
+    changed()
+  }
+}

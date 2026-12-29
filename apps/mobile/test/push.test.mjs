@@ -66,19 +66,34 @@ export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) 
   return { ok: true, inbox: upgrade ? inbox : undefined };
 };
 
-const mocks = ['expo-crypto', 'expo-router', 'expo-secure-store', 'react', 'react-native', './pushProvider', './nodeApi',
+let system, useRingPush;
+export const requireOptionalNativeModule = () => system;
+export const registerRing = async (_, command) => {
+  calls.push('ring-' + command.action);
+  return { version: 1, expiresAt: command.expires ?? 0 };
+};
+const mocks = ['expo', 'expo-crypto', 'expo-router', 'expo-secure-store', 'react', 'react-native', './pushProvider', './nodeApi',
   './mailbox', './notificationReply'];
 before(async () => {
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (mocks.includes(name)) return { url: import.meta.url, shortCircuit: true };
-      if (name === './settingsDetails' || name === './showAlert' || name === './pushInbox' || name === './updateLifecycle') return next(name + '.ts', context);
+      if (name === './ringEnrollment' || name === './settingsDetails' || name === './showAlert' || name === './pushInbox' || name === './updateLifecycle') return next(name + '.ts', context);
       return next(name, context);
     },
   });
   try {
     ({ chooseNotifications } = await import('../notificationChoice.ts'));
     ({ usePush, revokePush } = await import('../push.native.ts'));
+    system = {
+      incomingCallsSupported: true, addListener() {}, ringPresent: assert.fail, ringAction: assert.fail,
+      async ringPermission() { calls.push('permission'); return true; },
+      async ringConfigure(raw) { this.config = JSON.parse(raw); return true; },
+      async ringStatus() { return JSON.stringify(this.config); },
+      async ringClear() { this.config = undefined; },
+    };
+    ({ usePush: useRingPush } = await import('../push.native.ts?ring'));
+    system = undefined;
     Platform.OS = 'ios';
     ({ usePush: useIosPush, revokePush: revokeIos } = await import('../push.native.ts?ios'));
     Platform.OS = 'macos';
@@ -110,11 +125,39 @@ beforeEach(t => {
     gateway.push(JSON.parse(options.body));
     const action = new URL(url).pathname.split('/').at(-1);
     calls.push(action);
+    if (action === 'call-enroll') return Response.json({
+      callRoute: hash('call'), trigger: hash('call-trigger'), expires: Date.now() + 20 * 86400_000,
+    });
     if (action === 'challenge-android') { receive(hash('challenge')); return Response.json({ route }); }
     if (action === 'challenge') { receive(hash('challenge')); return Response.json({ route: hash('ios:fid') }); }
     if (action === 'confirm') return Response.json({ management: hash('new owner'), trigger: hash('new trigger') });
     return new Response(null, { status: expired ? 410 : 204 });
   });
+});
+
+test('only a fresh missing registration retires the native call grant, leaving messages intact', async () => {
+  const paired = { ...device, url: 'iroh://' + hash('home') };
+  const mount = () => useRingPush(paired, () => {}, true, undefined, undefined, undefined, undefined, undefined, undefined, true);
+  const first = mount();
+  await setImmediate();
+  assert.equal(first.incomingCalls.enabled, false);
+  assert.ok(!calls.includes('permission'));
+  first.incomingCalls.change(true);
+  await setImmediate();
+  const saved = JSON.parse(getItem('pepper.ring.v1.android'));
+  assert.equal(saved.pairing, hash(device.token));
+  const next = mount();
+  await setImmediate();
+  assert.equal(next.incomingCalls.enabled, true);
+  next.missingRing(saved.installedAt - 1);
+  await setImmediate();
+  assert.equal(calls.includes('ring-disable'), false);
+  next.missingRing(saved.installedAt + 1);
+  await setImmediate();
+  assert.equal(getItem('pepper.ring.v1.android'), '');
+  assert.equal(calls.filter(action => action === 'call-unbind').length, 1);
+  assert.equal(calls.includes('revoke'), false);
+  assert.equal(JSON.parse(getItem(key)).route, route);
 });
 
 test('first-run notification choices require consent and keep generic alerts free of preview keys', async t => {

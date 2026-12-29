@@ -8,6 +8,8 @@ import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, use
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../chatContext';
+import { onPrepareCallAudio } from '../prepareCallAudio';
+import { CallAudio } from './CallAudio';
 import { hdrPlaybackClip } from '../hdrPlayback';
 import { canPreloadMedia, galleryKey } from '../mediaGallery';
 import { VideoBadge, useVideoBadge } from './VideoBadge';
@@ -326,8 +328,12 @@ function useClipPlayer(uri: string, loop: boolean, startTime = 0, previewMuted =
 // The native player pauses on background even when the same gallery page
 // stays mounted. Only the surface that wants playback may resume it.
 function useClipPlayback(player: VideoPlayer, shouldPlay: boolean) {
+  const claimed = useContext(CallAudio);
+  useLayoutEffect(() => {
+    if (shouldPlay) return onPrepareCallAudio(() => player.pause());
+  }, [player, shouldPlay]);
   useEffect(() => {
-    if (!shouldPlay) {
+    if (claimed || !shouldPlay) {
       player.pause();
       return;
     }
@@ -338,7 +344,7 @@ function useClipPlayback(player: VideoPlayer, shouldPlay: boolean) {
     const subscription = AppState.addEventListener('change', sync);
     sync(AppState.currentState);
     return () => subscription.remove();
-  }, [player, shouldPlay]);
+  }, [player, shouldPlay, claimed]);
 }
 
 function useClipStatus(player: VideoPlayer) {

@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import { createContext, type ReactNode, use, useState } from 'react';
+import { createContext, type ReactNode, use, useMemo, useState } from 'react';
 import { Modal, type NativeSyntheticEvent, Platform, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
@@ -52,7 +52,7 @@ function useGeometry(layout?: Geometry) {
 
 // A moving native-stack scene gets progressively larger safe-area insets as
 // it leaves the window. Measure once per presentation, outside that transition.
-const ScreenContext = createContext<ReturnType<typeof useGeometry> | null>(null);
+const ScreenContext = createContext<(ReturnType<typeof useGeometry> & { belowStatusBar?: boolean }) | null>(null);
 
 function Presentation({ children }: { children: ReactNode }) {
   const [layout, setLayout] = useState<Geometry>();
@@ -75,6 +75,17 @@ export function useScreen() {
   const screen = use(ScreenContext);
   if (!screen) throw new Error('Missing screen provider');
   return screen;
+}
+
+// A strip above the navigator already paid the top safe area. Keep the
+// window inset for full-screen overlays that sit outside the route bounds.
+export function NavigationInsets({ belowStatusBar, children }: { belowStatusBar: boolean; children: ReactNode }) {
+  const screen = useScreen();
+  const value = useMemo(() => belowStatusBar ? {
+    ...screen, belowStatusBar, topBar: undefined, chatBar: undefined,
+    rail: screen.rail ? { ...screen.rail, top: 8 } : null,
+  } : screen, [belowStatusBar, screen]);
+  return <ScreenContext.Provider value={value}>{children}</ScreenContext.Provider>;
 }
 
 // The route belongs to this paired session. Opaque modal windows cover the
@@ -118,7 +129,7 @@ export function Screen({ children, title, navigation, extendBottom, trailing, ex
   const { base } = useTheme();
   const { paddingLeft, paddingRight, bottom, rail, topBar } = screen;
   const bar = title || (!rail && navigation);
-  const paddingTop = topBar && (bar || extendTop) ? 0 : screen.paddingTop;
+  const paddingTop = screen.belowStatusBar || (topBar && (bar || extendTop)) ? 0 : screen.paddingTop;
   return (
     <View style={base.screen}>
       <View style={[base.screen, { paddingTop, paddingLeft, paddingRight, paddingBottom: extendBottom ? 0 : bottom }]}>

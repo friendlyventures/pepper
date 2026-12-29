@@ -15,7 +15,7 @@ enum MacWindow {
     static func photoGallery(_ event: [String: Any]) {}
     @MainActor static func makeViewerRoute() -> NSView { NSView() }
 }
-@MainActor final class AppDelegate: NSObject, NSWindowDelegate { let chats = NSWindow() }
+@MainActor final class AppDelegate: NSObject, NSWindowDelegate { var chats = NSWindow() }
 protocol MacPhotoDeck {}
 
 @main
@@ -133,12 +133,33 @@ struct ClipPlaybackTest {
         let chrome = canvas.subviews.flatMap { $0.subviews }
         let slider = chrome.compactMap { $0 as? NSSlider }.first!
         let volume = chrome.compactMap { $0 as? NSSlider }.last!
+        // The full-screen panel covers the chat. Its independent call strip
+        // must preserve the playing video while ringing and on decline.
+        let app = AppDelegate()
+        app.chats = window
+        var events: [String] = []
+        func mirror(_ call: [String: Any]) {
+            app.viewerCall(call) { id, action in events.append(id + "/" + action) }
+            canvas.layoutSubtreeIfNeeded()
+        }
+        func callButton(_ label: String) -> NSButton {
+            canvas.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSButton }
+                .first { $0.accessibilityLabel() == label }!
+        }
+        mirror(["id": "first", "incoming": true, "name": "Sam", "status": "Incoming voice call"])
+        let answer = callButton("Answer with audio")
+        let decline = callButton("Decline")
         for width in [320, 375, 1850] {
             movie.setContentSize(NSSize(width: width, height: 640))
             canvas.layoutSubtreeIfNeeded()
             let track = slider.convert(slider.bounds, to: canvas)
             precondition(volume.isHidden == (width < 520))
             precondition(!slider.isHiddenOrHasHiddenAncestor && track.width >= 72 && track.midY < canvas.bounds.midY)
+            for button in [answer, decline] {
+                let rect = button.convert(button.bounds, to: canvas)
+                precondition(canvas.bounds.contains(rect) && !rect.intersects(track))
+                precondition(canvas.hitTest(NSPoint(x: rect.midX, y: rect.midY)) === button)
+            }
             for label in ["Pause", "Mute", "More actions", "Close viewer"] {
                 let button = chrome.first { $0.accessibilityLabel() == label && !$0.isHiddenOrHasHiddenAncestor }!
                 let rect = button.convert(button.bounds, to: canvas)
@@ -146,6 +167,40 @@ struct ClipPlaybackTest {
                 precondition(canvas.hitTest(NSPoint(x: rect.midX, y: rect.midY)) === button)
             }
         }
+        decline.performClick(nil)
+        mirror([:])
+        precondition(answer.window == nil && decline.window == nil)
+        precondition(player.playing && !player.muted && (player.layer as! AVPlayerLayer).player === video)
+        mirror(["id": "next", "incoming": true])
+        answer.performClick(nil) // A stale click cannot answer the next caller.
+        callButton("Answer with audio").performClick(nil)
+        ClipSurface.callAudio(1, active: true)
+        precondition(!player.playing && player.muted && (player.layer as! AVPlayerLayer).player === video)
+        mirror(["id": "next", "canMute": true])
+        callButton("Mute microphone").performClick(nil)
+        mirror(["id": "next", "canMute": true, "sharing": true])
+        let stop = callButton("Stop sharing")
+        for width in [320, 1850] {
+            movie.setContentSize(NSSize(width: width, height: 640))
+            canvas.layoutSubtreeIfNeeded()
+            let rect = stop.convert(stop.bounds, to: canvas)
+            precondition(canvas.bounds.contains(rect) && stop.title == "Stop sharing")
+            precondition(canvas.hitTest(NSPoint(x: rect.midX, y: rect.midY)) === stop)
+            precondition(!stop.frame.intersects(callButton("End call").frame))
+        }
+        stop.performClick(nil)
+        mirror(["id": "next", "canMute": true, "cameraOn": true])
+        stop.performClick(nil) // A stale stop must not switch off the new source.
+        callButton("Turn off camera").performClick(nil)
+        mirror(["id": "next", "canMute": true, "muted": true])
+        callButton("Unmute microphone").performClick(nil)
+        callButton("End call").performClick(nil)
+        ClipSurface.callAudio(1, active: false)
+        mirror([:])
+        precondition(!player.playing && player.muted)
+        player.playing = true
+        precondition(events == ["first/decline", "next/answer", "next/mute", "next/stopSharing",
+                                "next/cameraOff", "next/unmute", "next/end"])
         func key(_ code: UInt16, _ text: String) {
             movie.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                 windowNumber: movie.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,

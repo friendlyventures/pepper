@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <application>
+    <service android:name=".CallService" android:exported="false"
+      android:foregroundServiceType="microphone" />
+    <receiver android:name=".CallAction" android:exported="false" />
+    <receiver android:name=".RingReceiver" android:enabled="${pepperCallRinging}" android:exported="false" />
+    <service android:name=".RingService" android:enabled="${pepperCallRinging}" android:exported="false"
+      android:foregroundServiceType="microphone" android:stopWithTask="true" />
+  </application>
+</manifest>

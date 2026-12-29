@@ -13,7 +13,27 @@ function statement(kind, sql, args = []) {
   return sync(kind, index, args);
 }
 
+const voice = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
 module.exports = {
+  ...(voice && {
+    voice: {
+      voicePermission: async () => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'permission'),
+      voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
+      ...(voice === 'home' && {
+        voiceHome: (id, json) => typeof json === 'string' && json.length <= 4096 && !json.includes('\0')
+          ? ipcRenderer.invoke('runtime:voice', 'home', id, json) : Promise.resolve(''),
+      }),
+      ...((voice === 'observation' || voice === 'home') && {
+        voiceProbe: (id, paired, home) => ipcRenderer.invoke('runtime:voice', 'probe', id, paired, home),
+        voiceConfirm: (id, paired, report) => ipcRenderer.invoke('runtime:voice', 'confirm', id, paired, report),
+        voiceConnectObserved: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connectObserved', id, offer, muted),
+      }),
+      voiceConnect: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connect', id, offer, muted),
+      voiceMute: (id, muted) => ipcRenderer.invoke('runtime:voice', 'mute', id, muted),
+      voiceAlive: id => ipcRenderer.invoke('runtime:voice', 'alive', id),
+      voiceClose: id => ipcRenderer.invoke('runtime:voice', 'close', id),
+    },
+  }),
   uses24HourClock: () => ipcRenderer.sendSync('runtime:clock') ?? undefined,
   exec: sql => statement('exec', sql),
   run: (sql, args) => statement('run', sql, args),

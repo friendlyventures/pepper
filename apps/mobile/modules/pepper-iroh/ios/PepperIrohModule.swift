@@ -7,7 +7,22 @@ public final class PepperIrohModule: Module {
   private var monitor: NWPathMonitor?
   private var previousPath: NWPath?
 
-  deinit { monitor?.cancel() }
+  private let voice = AppleVoiceSession()
+  private var ringObserver: NSObjectProtocol?
+
+  // Roll out display capture separately from the camera.
+  private static let enableScreenSharing = false
+  private static var canShare: Bool {
+    guard #available(iOS 27, *), enableScreenSharing, AppleVisualSession.supported else { return false }
+    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+    return modes?.contains("audio") == true && modes?.contains("screen-capture") == true
+  }
+
+  deinit {
+    monitor?.cancel()
+    if let ringObserver { NotificationCenter.default.removeObserver(ringObserver) }
+    voice.invalidate()
+  }
 
   private func reportCost(_ path: NWPath) {
     let unmetered = path.status == .satisfied && !path.usesInterfaceType(.cellular)
@@ -42,10 +57,84 @@ public final class PepperIrohModule: Module {
 
   public func definition() -> ModuleDefinition {
     let sending = SendWindow()
+    let voice = self.voice
     Name("PepperIroh")
+    Constant("groupVoiceSupported") { AppleVoiceSession.groupVoiceSupported }
+    Constant("voiceContinuationSupported") {
+      let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+      return modes?.contains("audio") == true
+    }
+    Constant("videoSupported") { AppleVisualSession.supported }
+    Constant("screenReceiveSupported") { AppleVisualSession.supported }
+    Constant("screenSendSupported") { Self.canShare }
+    View(PepperCallVideo.self) {
+      Prop("callId") { (view: PepperCallVideo, id: String) in view.callId = id }
+      Prop("local") { (view: PepperCallVideo, local: Bool) in view.local = local }
+      Prop("contentFit") { (view: PepperCallVideo, fit: String) in view.contentFit = fit }
+    }
     Constant("hasReconnectEvents") { true }
     Constant("hasNetworkCost") { true }
-    Events("onReconnect", "onNetworkCost")
+    Events("onReconnect", "onNetworkCost", "onRingChange")
+    Constant("incomingCallsSupported") { AppleRing.supported && RingProof.supported }
+    OnStartObserving("onRingChange") { [weak self] in
+      guard let self, AppleRing.supported, ringObserver == nil else { return }
+      ringObserver = NotificationCenter.default.addObserver(forName: AppleRing.changed, object: nil, queue: .main) {
+        [weak self] event in
+        if event.userInfo?["tokenChanged"] as? Bool == true {
+          self?.sendEvent("onRingChange", ["tokenChanged": true])
+        } else { self?.sendEvent("onRingChange", [:]) }
+      }
+    }
+    OnStopObserving("onRingChange") { [weak self] in
+      if let token = self?.ringObserver { NotificationCenter.default.removeObserver(token) }
+      self?.ringObserver = nil
+    }
+
+    AsyncFunction("ringPermission") { (promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(false); return }
+      ring.requestPermission { promise.resolve($0) }
+    }
+    AsyncFunction("ringToken") { (promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(""); return }
+      ring.getToken { promise.resolve($0) }
+    }
+    AsyncFunction("ringProof") { (route: String, promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.reject("ERR_RING", "Unavailable"); return }
+      ring.requestProof(route) { proof in
+        if let proof { promise.resolve(proof) }
+        else { promise.reject("ERR_RING", "Could not verify this device.") }
+      }
+    }
+    AsyncFunction("ringConfigure") { (json: String, promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(false); return }
+      ring.queue.async { promise.resolve(ring.configure(json)) }
+    }
+    AsyncFunction("ringClear") { (promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(nil); return }
+      ring.queue.async {
+        if ring.clear() { promise.resolve(nil) }
+        else { promise.reject("ERR_RING", "Could not remove call authorization.") }
+      }
+    }
+    AsyncFunction("ringStatus") { (promise: Promise) in
+      guard let ring = AppleRing.shared else {
+        promise.resolve(#"{"active":false,"state":"idle","callId":null,"muted":false}"#)
+        return
+      }
+      ring.queue.async { promise.resolve(ring.status()) }
+    }
+    AsyncFunction("ringPresent") { (event: String, expires: Double, promise: Promise) in
+      guard let ring = AppleRing.shared, let deadline = UInt64(exactly: expires) else { promise.resolve(false); return }
+      ring.queue.async {
+        ring.present(["kind": "call", "action": "ring", "event": event, "expires": String(deadline)],
+                     required: false) { promise.resolve($0) }
+      }
+    }
+    AsyncFunction("ringAction") { (id: String, action: String, promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(false); return }
+      ring.action(id: id, action: action) { promise.resolve($0) }
+    }
+
     OnStartObserving("onNetworkCost") { [weak self] in
       DispatchQueue.main.async {
         if let self, let path = self.previousPath { self.reportCost(path) }
@@ -68,11 +157,102 @@ public final class PepperIrohModule: Module {
       sending.wait(delayMs) { promise.resolve($0) }
     }
     OnAppEntersForeground { [weak self] in
+      voice.setForeground(true)
       sending.foreground()
       if self?.monitor != nil { pepper_iroh_network_change() }
     }
-    OnAppContextDestroys { sending.end() }
-    OnDestroy { sending.end() }
+    OnAppEntersBackground { voice.setForeground(false) }
+    OnAppContextDestroys {
+      AppleRing.shared?.cancelEnrollment()
+      voice.invalidate()
+      sending.end()
+    }
+    OnDestroy {
+      AppleRing.shared?.cancelEnrollment()
+      voice.invalidate()
+      sending.end()
+    }
+
+    AsyncFunction("groupOpen") { (id: String, promise: Promise) in
+      voice.groupOpen(id) { promise.resolve($0) }
+    }
+    AsyncFunction("groupLease") { (id: String, remainingMs: Double, promise: Promise) in
+      voice.lease(id, remainingMs: remainingMs, group: true) { promise.resolve($0) }
+    }
+    AsyncFunction("groupOffer") { (id: String, slot: Double, edgeId: String, caller: Bool, promise: Promise) in
+      voice.groupOffer(id, slot: slot, edgeId: edgeId, caller: caller) { promise.resolve($0) }
+    }
+    AsyncFunction("groupConnect") { (id: String, slot: Double, edgeId: String, remote: String, promise: Promise) in
+      voice.groupConnect(id, slot: slot, edgeId: edgeId, remote: remote) { promise.resolve($0) }
+    }
+    AsyncFunction("groupAdmit") { (id: String, first: String, second: String, muted: Bool, promise: Promise) in
+      voice.groupAdmit(id, first: first, second: second, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("groupAlive") { (id: String, slot: Double, edgeId: String, promise: Promise) in
+      voice.groupAlive(id, slot: slot, edgeId: edgeId) { promise.resolve($0) }
+    }
+    AsyncFunction("groupRevoke") { (id: String, slot: Double, edgeId: String, promise: Promise) in
+      voice.groupRevoke(id, slot: slot, edgeId: edgeId) { promise.resolve($0) }
+    }
+    AsyncFunction("groupMute") { (id: String, muted: Bool, promise: Promise) in
+      voice.groupMute(id, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("groupClose") { (id: String, promise: Promise) in
+      voice.groupClose(id) { promise.resolve($0) }
+    }
+
+    AsyncFunction("voiceLease") { (id: String, remainingMs: Double, promise: Promise) in
+      voice.lease(id, remainingMs: remainingMs) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceMediaPermission") { (promise: Promise) in
+      voice.permission({ promise.resolve($0) }, video: true)
+    }
+    AsyncFunction("voiceOpenMedia") { (id: String, caller: Bool, promise: Promise) in
+      voice.open(id, caller: caller, media: true, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
+    }
+    AsyncFunction("voiceCamera") { (id: String, enabled: Bool, promise: Promise) in
+      voice.camera(id, enabled: enabled) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceScreen") { (id: String, enabled: Bool, promise: Promise) in
+      guard !enabled || Self.canShare else { promise.resolve(false); return }
+      voice.screen(id, enabled: enabled) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceFlipCamera") { (id: String, promise: Promise) in
+      voice.flipCamera(id) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceVisualStatus") { (id: String, promise: Promise) in
+      voice.visualStatus(id) { promise.resolve($0) }
+    }
+    AsyncFunction("voicePermission") { (promise: Promise) in
+      voice.permission { promise.resolve($0) }
+    }
+    AsyncFunction("voiceOpen") { (id: String, caller: Bool, promise: Promise) in
+      voice.open(id, caller: caller, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
+    }
+    AsyncFunction("voiceProbe") { (id: String, paired: String, homeOffer: String, promise: Promise) in
+      voice.probe(id, paired: paired, homeOffer: homeOffer) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConfirm") { (id: String, paired: String, report: String, promise: Promise) in
+      voice.confirm(id, paired: paired, report: report) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceHome") { (id: String, json: String, promise: Promise) in
+      voice.home(id, json: json) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConnectObserved") { (id: String, remote: String, muted: Bool, promise: Promise) in
+      voice.connect(id, offer: remote, muted: muted, observed: true) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConnect") { (id: String, offer: String, muted: Bool, promise: Promise) in
+      voice.connect(id, offer: offer, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceMute") { (id: String, muted: Bool, promise: Promise) in
+      voice.mute(id, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceAlive") { (id: String, promise: Promise) in
+      voice.alive(id, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
+    }
+    AsyncFunction("voiceClose") { (id: String, promise: Promise) in
+      voice.close(id) { _ in promise.resolve() }
+    }
 
     Function("canPreview") { (href: String) in
       LinkPreview(href)?.eligible ?? false

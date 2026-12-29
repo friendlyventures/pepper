@@ -1,0 +1,193 @@
+package com.friendlyventures.pepper.iroh
+
+import android.Manifest.permission.RECORD_AUDIO
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import java.util.UUID
+import android.os.Handler
+import android.os.Looper
+
+private const val INCOMING = "incoming-voice"
+private const val ACTIVE = "answered-voice"
+private const val NOTICE = 1704
+internal const val RING_TAG = "pepper.native.voice"
+
+internal val supportsRinging get() = BuildConfig.CALL_RINGING && Build.VERSION.SDK_INT >= 31
+
+@SuppressLint("NewApi", "MissingPermission")
+internal class RingAlerts(private val context: Context) {
+  private val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
+
+  fun allowed(create: Boolean = false): Boolean {
+    if (!supportsRinging || !manager.areNotificationsEnabled() ||
+      context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+      !context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return false
+    if (create) {
+      manager.createNotificationChannels(listOf(
+        NotificationChannel(INCOMING, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
+          setShowBadge(false)
+          setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
+        },
+        NotificationChannel(ACTIVE, "Answered calls", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
+      ))
+    }
+    return listOf(INCOMING, ACTIVE).all { (manager.getNotificationChannel(it)?.importance ?: 0) > 0 }
+  }
+
+  fun cancel() = manager.cancel(RING_TAG, NOTICE)
+  fun visible(ongoing: Boolean) = manager.activeNotifications.any {
+    it.id == NOTICE && it.tag == (if (ongoing) null else RING_TAG)
+  }
+
+  private fun base(channel: String): Notification.Builder {
+    val builder = Notification.Builder(context, channel)
+      .setSmallIcon(R.drawable.ic_stat_call)
+      .setVisibility(Notification.VISIBILITY_PRIVATE)
+      .setCategory(Notification.CATEGORY_CALL)
+      .setOnlyAlertOnce(true)
+      .setOngoing(true)
+    context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+      builder.setContentIntent(PendingIntent.getActivity(context, NOTICE, it, PendingIntent.FLAG_IMMUTABLE))
+    }
+    return builder
+  }
+
+  private fun person(label: String) = Person.Builder().setName(label).build()
+
+  private fun button(action: String, nonce: String, revision: String = nonce): PendingIntent {
+    val intent = Intent(context, RingReceiver::class.java).setAction(action)
+      .putExtra("nonce", nonce).putExtra("revision", revision)
+    return PendingIntent.getBroadcast(context, NOTICE, intent,
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+  }
+
+  fun incoming(ticket: Invitation) {
+    val remaining = ticket.expires - System.currentTimeMillis()
+    if (remaining !in 1..30000) return
+    // Direct notification interaction is the user's explicit microphone
+    // service start. FCM cannot reach this path or request permissions.
+    val answer = PendingIntent.getForegroundService(context, NOTICE,
+      Intent(context, RingService::class.java).setAction("answer").putExtra("nonce", ticket.nonce),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+    val notification = base(INCOMING).setTimeoutAfter(remaining)
+      .setStyle(Notification.CallStyle.forIncomingCall(person("Pepper voice call"),
+        button("decline", ticket.nonce), answer)).build()
+    manager.notify(RING_TAG, NOTICE, notification)
+  }
+
+  fun ongoing(nonce: String, revision: String, label: String, muted: Boolean, connected: Boolean): Notification {
+    val builder = base(ACTIVE).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+      .setStyle(Notification.CallStyle.forOngoingCall(person(label), button("end", nonce)))
+    if (connected) {
+      val name = if (muted) "unmute" else "mute"
+      builder.addAction(Notification.Action.Builder(null, if (muted) "Unmute" else "Mute",
+        button(name, nonce, revision)).build())
+    }
+    return builder.build()
+  }
+}
+
+class RingReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (!supportsRinging) return
+    val pending = goAsync()
+    val app = context.applicationContext
+    // Audio setup and teardown can block on vendor drivers. Bound the
+    // broadcast lifetime independently from that worker.
+    val main = Handler(Looper.getMainLooper())
+    val timeout = Runnable { pending.finish() }
+    main.postDelayed(timeout, 5000)
+    IncomingCalls.worker.execute {
+      try {
+        if (IncomingCalls.receive(app, intent)) return@execute
+      } catch (_: Exception) {
+        IncomingCalls.abort()
+      }
+      main.post { if (main.hasCallbacks(timeout)) { main.removeCallbacks(timeout); pending.finish() } }
+    }
+  }
+}
+
+// Started only by the immutable Answer action. Ringing itself has no FGS.
+// No automatic restarts, microphone activation, or JS runtime dependency.
+@SuppressLint("NewApi")
+class RingService : Service() {
+  internal var revision = ""
+    private set
+  private var nonce: String? = null
+  private var wake: PowerManager.WakeLock? = null
+  @Volatile internal var stopped = false
+    private set
+
+  override fun onBind(intent: Intent?) = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (nonce != null) return START_NOT_STICKY
+    val key = intent?.getStringExtra("nonce")
+    if (!supportsRinging || intent?.action != "answer" || key.isNullOrEmpty()) {
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
+    nonce = key
+    try {
+      check(RingAlerts(this).allowed())
+      refresh("Answering…", false, false)
+      wake = getSystemService(PowerManager::class.java)!!.newWakeLock(
+        PowerManager.PARTIAL_WAKE_LOCK, "Pepper:IncomingCall"
+      ).apply { setReferenceCounted(false); acquire(30000L) }
+      IncomingCalls.worker.execute {
+        try {
+          if (!IncomingCalls.answer(this, key)) finish()
+        } catch (_: Exception) {
+          IncomingCalls.abort()
+          finish()
+        }
+      }
+    } catch (_: RuntimeException) {
+      // A revoked permission or a denied foreground start cannot grant
+      // answer consent. The original notification can still open Pepper.
+      finish()
+    }
+    return START_NOT_STICKY
+  }
+
+  internal fun refresh(label: String, muted: Boolean, connected: Boolean) {
+    check(!stopped)
+    revision = UUID.randomUUID().toString()
+    val notice = RingAlerts(this).ongoing(checkNotNull(nonce), revision, label, muted, connected)
+    startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+  }
+
+  internal fun renew(ms: Long) {
+    if (!stopped) wake?.acquire(ms.coerceIn(1L, 45000L))
+  }
+
+  internal fun finish() {
+    stopped = true
+    runCatching { wake?.takeIf { it.isHeld }?.release() }
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  override fun onDestroy() {
+    stopped = true
+    runCatching { wake?.takeIf { it.isHeld }?.release() }
+    IncomingCalls.worker.execute { IncomingCalls.destroyed(this) }
+    super.onDestroy()
+  }
+}

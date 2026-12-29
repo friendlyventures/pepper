@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const GATEWAY: &str = "https://push.peppermessenger.com/v1";
+pub(super) const GATEWAY: &str = "https://push.peppermessenger.com/v1";
 const SCHEMA: &str = "
 PRAGMA foreign_keys=ON;
 CREATE TEMP TABLE IF NOT EXISTS silent_pilot_reply(
@@ -18,6 +18,11 @@ CREATE TEMP TABLE IF NOT EXISTS silent_pilot_reply(
 CREATE TABLE IF NOT EXISTS push_routes (
     device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
     route TEXT NOT NULL, credential TEXT NOT NULL UNIQUE
+) STRICT;
+CREATE TABLE IF NOT EXISTS call_ring_routes(
+    device TEXT PRIMARY KEY REFERENCES push_routes(device) ON DELETE CASCADE,
+    call_route TEXT NOT NULL UNIQUE, trigger TEXT NOT NULL UNIQUE,
+    secret BLOB NOT NULL UNIQUE CHECK(length(secret)=32), expires INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS push_jobs (
     event TEXT PRIMARY KEY,
@@ -271,14 +276,14 @@ pub enum Reply {
     Updated(Option<Inbox>),
 }
 
-fn valid(value: &str) -> bool {
+pub(super) fn valid(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
-fn gateway_client() -> reqwest::Result<Client> {
+pub(super) fn gateway_client() -> reqwest::Result<Client> {
     let _ = iroh_relay::tls::default_provider()
         .as_ref()
         .clone()

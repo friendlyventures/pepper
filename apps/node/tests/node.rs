@@ -5,6 +5,9 @@ mod attachments;
 mod bot_acceptance;
 #[path = "node/bot_examples.rs"]
 mod bot_examples;
+#[cfg(target_os = "macos")]
+#[path = "node/calling.rs"]
+mod calling;
 #[path = "node/deletion.rs"]
 mod deletion;
 #[path = "node/desktop_link.rs"]

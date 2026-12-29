@@ -17,6 +17,7 @@ test('Windows accepts authenticated mailbox sync, pin and bot requests only on c
     ['/v1/node/updates', { action: 'check' }],
     ['/v1/pins', { changes: [{ peer: 'c'.repeat(64), pinned: true, seq: 1 }] }],
     ['/v1/pin-layout', { rows: true, seq: 1 }],
+    ['/v1/calls', { action: 'sync' }],
     ['/v1/news', { subscription: { subscribed: false, seq: 2 }, readThrough: 4 }],
     ['/v1/forwarding', { hideSender: true, seq: 1 }],
     ['/v1/media-quality', { photoQuality: { value: 'high', seq: 1 } }],

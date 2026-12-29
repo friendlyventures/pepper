@@ -8,6 +8,8 @@ use tokio::time::{Duration, timeout};
 
 #[path = "group_contact_tests.rs"]
 mod group_contacts;
+#[path = "group_voice_tests.rs"]
+mod group_voice;
 
 fn pair(creator: &Store, member: &Store) -> Result<()> {
     creator.peer(member.account.id, &member.account.name)?;

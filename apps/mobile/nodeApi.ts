@@ -47,7 +47,31 @@ export function manageNode(device: Device, command: import('./nodeUpdates').Node
   return request<import('./nodeUpdates').NodeUpdateStatus>(device.url, '/v1/node/updates', device.token, command);
 }
 
+export function requestCallHome(device: Device, command: import('./callHomes').HomeCommand) {
+  return request<import('./callHomes').HomeReply>(device.url, '/v1/calls', device.token, command);
+}
+
+export function observeCall(device: Device, command: import('./callSession').Observation) {
+  return request<import('./callSession').ObservationReply>(device.url, '/v1/calls', device.token, command);
+}
+
+export function requestGroupCall(device: Device, command: import('./groupCalls').GroupCallRequest) {
+  return request<import('./groupCalls').GroupCallPage>(device.url, '/v1/calls', device.token, command);
+}
+
+export function registerRing(device: Device, command: import('./ringEnrollment').Registration) {
+  return request<{ version: number; expiresAt: number }>(device.url, '/v1/calls/ring', device.token, command);
+}
+
+export function callRequest(device: Device, command: import('./callSession').CallCommand) {
+  return request<import('./callSession').CallPage>(device.url, '/v1/calls', device.token, command);
+}
+
 export type Page = {
+  callsVersion?: number;
+  callsMedia?: number;
+  callsContinuation?: number;
+  callsRevision?: number;
   nodePath?: NodePath;
   /** Local duration on the selected mailbox relay, absent on older builds and direct paths. */
   relayAgeMs?: number;

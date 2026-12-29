@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { test } from 'node:test';
+import { issuer } from './attest.fixture.js';
+import { build } from 'vite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
+const digest = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('hex');
 const limit = (namespace_id, limit) => ({ namespace_id, simple: { limit, period: 60 } });
 
-const modules = ['worker.js', 'body.js', 'gateway.js', 'provider-key.js', 'apns.js', 'fcm.js'].map(path => ({ type: 'ESModule', path }));
+// Bundle the actual Worker and its Web Crypto dependencies for workerd.
+async function bundle(plugins = []) {
+  const { output } = await build({
+    configFile: false, logLevel: 'error', plugins,
+    build: {
+      write: false, target: 'esnext', minify: false,
+      rolldownOptions: { input: 'worker.js', preserveEntrySignatures: 'strict', external: ['cloudflare:workers'] },
+    },
+  });
+  return [{ type: 'ESModule', path: 'worker.js', contents: output[0].code }];
+}
+const modules = await bundle();
 const origin = 'https://push.peppermessenger.com/v1/';
 
 for (const fault of ['wrong project', 'swapped keys', 'no bindings']) {
@@ -40,6 +54,8 @@ async function verifyIsolation(t, fault) {
 
 // Keep both providers behind mocked outbound requests in workerd.
 for (const android of [false, true]) {
+  test((android ? 'FCM' : 'PushKit') + ' calls require separate confirmed credentials',
+    t => verifyDelivery(t, android, true, undefined, undefined, true));
   for (const upgraded of [false, true]) {
     const mode = (android ? 'Android' : 'APNs') + (upgraded ? ' inbox' : ' legacy');
     if (upgraded) {
@@ -53,21 +69,52 @@ for (const android of [false, true]) {
   }
 }
 
-async function verifyDelivery(t, android, upgraded, preview, kind) {
+test('TestFlight enrollment requires the attested challenge and never falls back to pins', async t => {
+  const authority = await issuer();
+  const trusted = await bundle([{
+    name: 'synthetic-attestation-issuer',
+    transform(code, id) {
+      if (id.endsWith('/attest.js')) {
+        const root = code.match(/const root = '([^']+)'/)[1];
+        assert.equal(digest(Buffer.from(root, 'base64')),
+          '1cb9823ba28ba6ad2d33a006941de2ae4f513ef1d4e831b9f7e0fa7b6242c932');
+        return code.replace(root, authority.anchor);
+      }
+    },
+  }]);
+  const foreign = await issuer();
+  for (const attempts of [
+    ['pin', 'replay', { category: 2 }],
+    [{ category: 3 }, { prefix: '0123456789' }, { category: 4 }],
+    [{ development: true }, 'foreign', { category: null }],
+  ]) {
+    await verifyDelivery(t, false, true, undefined, undefined, true, { authority, foreign, trusted, attempts });
+  }
+});
+
+async function verifyDelivery(t, android, upgraded, preview, kind, calls = false, attest) {
   const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const apple = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const { publicKey } = android ? google : apple;
   const bearer = secret(), token = android ? 'd' + secret().slice(0, 21) : secret();
+  const voip = secret();
+  const pair = digest('pepper/call-pair/1:' + digest('ios:' + token) + ':' + voip);
   const sent = [];
   const appleHeaders = [];
+  const voipErrors = [];
   const worker = new Miniflare(convertV4MiniflareOptions({
     workers: [{
       name: 'push',
-      modules,
+      modules: attest?.trusted ?? modules,
       compatibilityDate: '2026-12-16',
       durableObjects: { INSTALL: { className: 'Installation', useSQLite: true } },
-      ratelimits: { LIMIT: limit('10000', 10), ENROLL: limit('10001', 1), TICKET: limit('10002', 1) },
+      ratelimits: { LIMIT: limit('10000', calls ? 30 : 10), ENROLL: limit('10001', calls ? 10 : 1), TICKET: limit('10002', 1) },
       bindings: {
+        ...(attest && { PEPPER_CALL_APP_ATTEST: '1', PEPPER_CALL_APP_ID_PREFIX: '1234567890' }),
+        PEPPER_CALL_BUILD: !calls ? 'off' : attest || android ? 'production' : 'fixture',
+        ...(calls && android && { PEPPER_CALL_APP_ATTEST: '1', PEPPER_CALL_APP_ID_PREFIX: '1234567890' }),
+        ...(!calls && { PEPPER_CALL_RINGS: '1', PEPPER_CALL_APP_ATTEST: '1', PEPPER_CALL_APP_ID_PREFIX: '1234567890' }),
+        ...(calls && { PEPPER_CALL_RINGS: '1', PEPPER_CALL_VOIP_PAIRS: pair }),
         PEPPER_APNS_KEY_ID: 'EXAMPLE123', PEPPER_APNS_KEY: apple.privateKey.export({ type: 'pkcs8', format: 'pem' }),
         PEPPER_FCM_EMAIL: 'sender@fv-pepper-push.iam.gserviceaccount.com', PEPPER_FCM_KEY: google.privateKey.export({ type: 'pkcs8', format: 'pem' }),
         PEPPER_ROUTE_KEY: secret(),
@@ -88,8 +135,9 @@ async function verifyDelivery(t, android, upgraded, preview, kind) {
           sent.push(JSON.parse(body).message);
           return Response.json({});
         }
-        assert.equal(request.url, 'https://api.push.apple.com/3/device/' + token);
-        assert.equal(request.headers.get('apns-topic'), 'com.friendlyventures.pepper');
+        const incoming = calls && request.headers.get('apns-push-type') === 'voip';
+        assert.equal(request.url, 'https://api.push.apple.com/3/device/' + (incoming ? voip : token));
+        assert.equal(request.headers.get('apns-topic'), 'com.friendlyventures.pepper' + (incoming ? '.voip' : ''));
         const [header, body, signature] = request.headers.get('authorization').slice(7).split('.');
         assert.ok(verify('sha256', Buffer.from(header + '.' + body),
           { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')));
@@ -97,6 +145,7 @@ async function verifyDelivery(t, android, upgraded, preview, kind) {
         assert.ok(Buffer.byteLength(payload) <= 4096);
         appleHeaders.push(request.headers);
         sent.push(JSON.parse(payload));
+        if (incoming && voipErrors.length) return Response.json({ reason: voipErrors.shift() }, { status: 400 });
         return new Response(null, { status: 200 });
       },
     }],
@@ -123,13 +172,92 @@ async function verifyDelivery(t, android, upgraded, preview, kind) {
   const { route } = android
     ? await post('challenge-android', { fid: token, signature, expires }, bearer, 200)
     : await post('challenge', { token, signature, expires }, bearer, 200);
-  await post('challenge', {}, bearer, 429);
+  if (!calls) await post('challenge', {}, bearer, 429);
   await t.waitFor(() => assert.equal(sent.length, 1), { interval: 5, timeout: 2000 });
   const challenge = android ? sent[0].data.challenge : sent[0].body.challenge;
   if (android) assert.deepEqual(sent[0], { fid: token, data: { challenge }, android: { priority: 'NORMAL', ttl: '0s' } });
   await post('confirm', { route, challenge: secret() }, bearer, 403);
   const { management, trigger } = await post('confirm', { route, challenge }, bearer, 200);
   await post('confirm', { route, challenge }, bearer, 403);
+  if (calls) {
+    const enrollment = { route };
+    await post('call-enroll', enrollment, trigger, 410);
+    if (!android) {
+      await post('call-enroll', enrollment, management, 403);
+      await post('call-bind', { route }, management, 204);
+      const nonce = sent.pop();
+      const headers = appleHeaders.pop();
+      assert.equal(headers.get('apns-push-type'), 'background');
+      assert.equal(headers.get('apns-priority'), '5');
+      assert.equal(headers.get('apns-expiration'), '0');
+      assert.match(nonce.callChallenge, /^[0-9a-f]{64}$/);
+      assert.deepEqual(nonce, { aps: { 'content-available': 1 }, callChallenge: nonce.callChallenge });
+      enrollment.voip = voip;
+      const proof = nonce => digest('pepper/call-bind/1:' + route + ':' + nonce + ':' + voip);
+      enrollment.proof = proof(nonce.callChallenge);
+      if (attest) {
+        // Each rejection must consume the single-use challenge, even with a valid pin.
+        let challenge = nonce.callChallenge;
+        for (const variant of attest.attempts) {
+          enrollment.proof = proof(challenge);
+          const signer = variant === 'foreign' ? attest.foreign : attest.authority;
+          const extras = variant === 'pin' ? {} : await signer.sign(enrollment,
+            variant === 'replay' ? nonce.callChallenge : challenge, variant);
+          if (variant === attest.attempts.at(-1)) {
+            Object.assign(enrollment, extras);
+            break;
+          }
+          await post('call-enroll', { ...enrollment, ...extras }, management, 403);
+          await post('call-bind', { route }, management, 204);
+          challenge = sent.pop().callChallenge;
+          assert.equal(appleHeaders.pop().get('apns-push-type'), 'background');
+        }
+      }
+    }
+    const call = await post('call-enroll', enrollment, management, 200);
+    if (!android) await post('call-enroll', enrollment, management, 403);
+    const grant = { route, callRoute: call.callRoute };
+    const ring = { ...grant, event: crypto.randomUUID(), action: 'ring', expires: Date.now() + 29_000 };
+    await post('call-send', ring, trigger, 410);
+    if (!android) {
+      for (const reason of ['BadTopic', 'TopicDisallowed']) {
+        voipErrors.push(reason);
+        await post('call-send', { ...ring, event: crypto.randomUUID() }, call.trigger, 503);
+        // A topic failure cannot trigger fallback to an ordinary alert.
+        assert.equal(sent.length, 2);
+        assert.equal(sent.pop().kind, 'call');
+        assert.equal(appleHeaders.pop().get('apns-push-type'), 'voip');
+      }
+    }
+    await post('call-send', ring, call.trigger, 204);
+    await post('call-send', ring, call.trigger, 204);
+    await post('call-send', { ...ring, action: 'stop' }, call.trigger, 204);
+    const data = { kind: 'call', event: ring.event, action: 'ring', expires: String(ring.expires) };
+    if (android) {
+      assert.equal(sent.length, 3);
+      for (const action of ['stop', 'ring']) {
+        const message = sent.pop();
+        const { ttl } = message.android;
+        assert.match(ttl, /^([0-9]|[12][0-9]|30)s$/);
+        assert.deepEqual(message, {
+          fid: token, data: { ...data, action },
+          android: { ttl, priority: action === 'ring' ? 'HIGH' : 'NORMAL' },
+        });
+      }
+    } else {
+      assert.equal(sent.length, 2);
+      assert.deepEqual(sent.pop(), { aps: { 'content-available': 1 }, ...data });
+      const headers = appleHeaders.pop();
+      assert.equal(headers.get('apns-push-type'), 'voip');
+      assert.equal(headers.get('apns-priority'), '10');
+      assert.equal(headers.get('apns-expiration'), '0');
+      assert.equal(headers.has('apns-collapse-id'), false);
+    }
+    await post('call-revoke', grant, management, 204);
+    await post('call-send', ring, call.trigger, 410);
+  } else {
+    await post('call-enroll', { route }, management, 404);
+  }
   const event = secret();
   const active = Array.from({ length: 16 }, () => secret().slice(0, 32));
   const scope = secret().slice(0, 32);

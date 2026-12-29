@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, findNodeHandle, Text, View } from 'react-native';
 import type { ChatAttachment } from '../../../mobile/model';
+import { onPrepareCallAudio } from '../../../mobile/prepareCallAudio';
+import { CallAudio } from '../../shared/useCalls';
 import { discardDraft, cancelVoice, pickFile, startVoice, stopVoice } from './attachmentIO';
 import { stopVoicePreview, voiceTime } from './AttachmentRow';
 import { Button, Glyph, s, useColors } from './ui';
@@ -13,6 +15,7 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
   const session = useRef<Operation | undefined>(undefined);
   const generation = useRef(0);
   const anchor = useRef<View>(null);
+  const callAudio = React.useContext(CallAudio);
   const change = useCallback((next?: Operation) => {
     session.current = next;
     setPhase(next);
@@ -47,6 +50,17 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
       attach(file);
     } catch (cause) { if (id === generation.current) fail(cause); }
   }, [attach, change, fail]);
+
+  useLayoutEffect(() => onPrepareCallAudio(async () => {
+    // Invalidate a pending permission request or an open AppKit chooser.
+    if (!active || session.current === 'file') return;
+    if (session.current === 'recording') await finish();
+    else if (session.current !== 'stopping') {
+      generation.current++;
+      change();
+    }
+    await cancelVoice();
+  }), [active, change, finish]);
 
   // A native permission sheet can take focus while the recorder is starting.
   // Once recording, losing focus always stops the mic and keeps the draft.
@@ -83,7 +97,7 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
       ...(photos ? [{ title: 'Photos or Videos…', run: photos }] : []),
       ...(gif ? [{ title: 'Search GIFs…', run: gif }] : []),
       { title: 'Choose File…', run: () => add(false) },
-      { title: 'Record Voice Message', run: () => add(true) },
+      ...(!callAudio ? [{ title: 'Record Voice Message', run: () => add(true) }] : []),
     ];
     const id = generation.current;
     ActionSheetIOS.showActionSheetWithOptions({

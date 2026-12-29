@@ -23,6 +23,15 @@
 		3EE5D97FA6D1389474F8395B /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2171305D8FB48DAB485F8FD5 /* NotificationService.swift */; };
 		4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */; };
 		4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */; };
+		AAA0011E62307D70D744A81F /* VoiceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */; };
+		ACA0711E62307D70D744A81F /* ScreenFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */; };
+		ACA0111E62307D70D744A81F /* AppleVisualSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */; };
+		ACA0211E62307D70D744A81F /* CallVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB02A299BA0669E9DC21A52 /* CallVideoView.swift */; };
+		ACA0311E62307D70D744A81F /* AppleCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB03A299BA0669E9DC21A52 /* AppleCamera.swift */; };
+		ACA0411E62307D70D744A81F /* AppleCameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB04A299BA0669E9DC21A52 /* AppleCameraCapture.swift */; };
+		ACA0511E62307D70D744A81F /* AppleVideoCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB05A299BA0669E9DC21A52 /* AppleVideoCodec.swift */; };
+		ACA0611E62307D70D744A81F /* VideoAnnexB.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB06A299BA0669E9DC21A52 /* VideoAnnexB.swift */; };
+		AAA0111E62307D70D744A81F /* VoiceIO.c in Sources */ = {isa = PBXBuildFile; fileRef = BBB01A299BA0669E9DC21A52 /* VoiceIO.c */; };
 		4E6B78268D86DDC055E0A234 /* libPods-Pepper.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B22F3B08E1D0010D259F761C /* libPods-Pepper.a */; };
 		549C9592C1BF8F8C4C3B248F /* Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 586C8EC56DFD6F8275BA473F /* Preview.swift */; };
 		59C0C36A100AF98EBF8CD606 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2980616868F6F5AC940DB83 /* ShareInbox.swift */; };
@@ -30,6 +39,7 @@
 		9DEC670F96B344D5808E2701 /* NotificationInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1ECF1CC6CB74CD986B18900 /* NotificationInbox.swift */; };
 		B901EE53CAAD42DB96CB8A11 /* Communication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A467F1BAA90B47FD91AEB88B /* Communication.swift */; };
 		D349398BE9454A9B85DB20BF /* LICENSE-UNICODE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */; };
+		CCC1398BE9454A9B85DB20BF /* LICENSE-VOICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = DDD100AFA771FE8D90A053A8 /* LICENSE-VOICE.txt */; };
 		E472A986728CBB0D11C122CE /* Share.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = FD383329F1FFDE24D9047CB3 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E90EC41271C4DD0735FBC00A /* Preview.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 524A342FD57A274910BC738B /* Preview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EAED9A03B0FFAF5C102EA97A /* PushPreviewKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAB877E63EABF35C61B8BF17 /* PushPreviewKey.swift */; };
@@ -76,6 +86,7 @@
 		0A77631E94643155477A4DF4 /* pepper.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = pepper.json; path = ../../../../packages/brand/pepper.json; sourceTree = "<group>"; };
 		171A661076F0A42BC131E274 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; name = "LICENSE-UNICODE.txt"; path = "../../../mobile/modules/pepper-actions/ios/resources/LICENSE-UNICODE.txt"; sourceTree = "<group>"; };
+		DDD100AFA771FE8D90A053A8 /* LICENSE-VOICE.txt */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; name = "LICENSE-VOICE.txt"; path = "../../../mobile/modules/pepper-iroh/ios/LICENSE-VOICE.txt"; sourceTree = "<group>"; };
 		2171305D8FB48DAB485F8FD5 /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotificationService.swift; path = "../../../mobile/modules/pepper-preview/extension/NotificationService.swift"; sourceTree = "<group>"; };
 		225C02AAF2A51129E5A2EF03 /* Pepper-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "Pepper-Bridging-Header.h"; sourceTree = "<group>"; };
 		30073947E5FF0874D875DCDD /* MacWindow.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MacWindow.m; sourceTree = "<group>"; };
@@ -83,6 +94,15 @@
 		4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasskeyHandle.swift; path = "../../../mobile/modules/pepper-passkeys/ios/PasskeyHandle.swift"; sourceTree = "<group>"; };
 		50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LinkPreview.swift; path = "../../../mobile/modules/pepper-iroh/ios/LinkPreview.swift"; sourceTree = "<group>"; };
+		BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoiceSession.swift; path = "../../../mobile/modules/pepper-iroh/ios/VoiceSession.swift"; sourceTree = "<group>"; };
+		BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ScreenFrames.swift; path = "../../../mobile/modules/pepper-iroh/ios/ScreenFrames.swift"; sourceTree = "<group>"; };
+		BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleVisualSession.swift; path = "../../../mobile/modules/pepper-iroh/ios/AppleVisualSession.swift"; sourceTree = "<group>"; };
+		BCB02A299BA0669E9DC21A52 /* CallVideoView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallVideoView.swift; path = "../../../mobile/modules/pepper-iroh/ios/CallVideoView.swift"; sourceTree = "<group>"; };
+		BCB03A299BA0669E9DC21A52 /* AppleCamera.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleCamera.swift; path = "../../../mobile/modules/pepper-iroh/ios/Video/AppleCamera.swift"; sourceTree = "<group>"; };
+		BCB04A299BA0669E9DC21A52 /* AppleCameraCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleCameraCapture.swift; path = "../../../mobile/modules/pepper-iroh/ios/Video/AppleCameraCapture.swift"; sourceTree = "<group>"; };
+		BCB05A299BA0669E9DC21A52 /* AppleVideoCodec.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleVideoCodec.swift; path = "../../../mobile/modules/pepper-iroh/ios/Video/AppleVideoCodec.swift"; sourceTree = "<group>"; };
+		BCB06A299BA0669E9DC21A52 /* VideoAnnexB.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VideoAnnexB.swift; path = "../../../mobile/modules/pepper-iroh/ios/Video/VideoAnnexB.swift"; sourceTree = "<group>"; };
+		BBB01A299BA0669E9DC21A52 /* VoiceIO.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; name = VoiceIO.c; path = "../../../mobile/modules/pepper-iroh/ios/VoiceIO.c"; sourceTree = "<group>"; };
 		524A342FD57A274910BC738B /* Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		586C8EC56DFD6F8275BA473F /* Preview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Preview.swift; path = "../../../mobile/modules/pepper-preview/extension/Preview.swift"; sourceTree = "<group>"; };
 		59FCBA82151F3DB7740AC913 /* reactions.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = reactions.json; path = "../../../mobile/modules/pepper-actions/ios/resources/reactions.json"; sourceTree = "<group>"; };
@@ -242,6 +262,15 @@
 				D4CC4CDDF99D80892B6816D1 /* Pepper */,
 				506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */,
 				50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */,
+				BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */,
+				BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */,
+				BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */,
+				BCB02A299BA0669E9DC21A52 /* CallVideoView.swift */,
+				BCB03A299BA0669E9DC21A52 /* AppleCamera.swift */,
+				BCB04A299BA0669E9DC21A52 /* AppleCameraCapture.swift */,
+				BCB05A299BA0669E9DC21A52 /* AppleVideoCodec.swift */,
+				BCB06A299BA0669E9DC21A52 /* VideoAnnexB.swift */,
+				BBB01A299BA0669E9DC21A52 /* VoiceIO.c */,
 				D66B975663214610101AD115 /* ReactionCatalog.swift */,
 				8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */,
 				637B625F1EF54401A6BE347D /* MotionAttachment.swift */,
@@ -252,6 +281,7 @@
 				0A77631E94643155477A4DF4 /* pepper.json */,
 				59FCBA82151F3DB7740AC913 /* reactions.json */,
 				175D00AFA771FE8D90A053A8 /* LICENSE-UNICODE.txt */,
+				DDD100AFA771FE8D90A053A8 /* LICENSE-VOICE.txt */,
 				654B190836BE45DEC3488ED6 /* Pods */,
 				6F99BFCB7A8CC4BFC63D425C /* Notifications */,
 				BD5E5F5FB8C98CA7D73FAEC4 /* Share */,
@@ -371,6 +401,7 @@
 				FDF4CB392EF8C6382AEC52BD /* pepper.json in Resources */,
 				2712B8F8AAF81B093CBD49F2 /* reactions.json in Resources */,
 				D349398BE9454A9B85DB20BF /* LICENSE-UNICODE.txt in Resources */,
+				CCC1398BE9454A9B85DB20BF /* LICENSE-VOICE.txt in Resources */,
 				01876FD819AB772EB37ED60D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -491,6 +522,15 @@
 				F43DCA1CA7994317B93D4E49 /* NotificationReply.swift in Sources */,
 				4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */,
 				4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */,
+				AAA0011E62307D70D744A81F /* VoiceSession.swift in Sources */,
+				ACA0711E62307D70D744A81F /* ScreenFrames.swift in Sources */,
+				ACA0111E62307D70D744A81F /* AppleVisualSession.swift in Sources */,
+				ACA0211E62307D70D744A81F /* CallVideoView.swift in Sources */,
+				ACA0311E62307D70D744A81F /* AppleCamera.swift in Sources */,
+				ACA0411E62307D70D744A81F /* AppleCameraCapture.swift in Sources */,
+				ACA0511E62307D70D744A81F /* AppleVideoCodec.swift in Sources */,
+				ACA0611E62307D70D744A81F /* VideoAnnexB.swift in Sources */,
+				AAA0111E62307D70D744A81F /* VoiceIO.c in Sources */,
 				07A7BC60BA89A114FB75CA24 /* ReactionCatalog.swift in Sources */,
 				1D46614B36D841449393D7ED /* PhotoJPEG.swift in Sources */,
 				00D569F46968471B8E7259DF /* MotionAttachment.swift in Sources */,

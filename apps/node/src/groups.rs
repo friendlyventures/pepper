@@ -548,6 +548,42 @@ impl Store {
         Ok(roster(&self.db, g, rev)?.data)
     }
 
+    // Read-only authorization for a local three-way call. The signed
+    // membership and the current, non-revoked local grants must agree.
+    pub(super) fn voice_roster(&self, g: &str) -> Result<([EndpointId; 3], Hash)> {
+        let creator = key_creator(g)?;
+        let (grant, rev, head): (String, i64, Hash) = self.db.query_row(
+            "SELECT grant,revision,head FROM group_chats c WHERE id=?1 AND state='joined'
+             AND creator=?2 AND (SELECT count(*) FROM group_members WHERE group_id=?1)=3
+             AND NOT EXISTS(SELECT 1 FROM group_bots WHERE group_id=?1 AND active)",
+            params![g, creator.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let signed = roster(&self.db, g, rev)?;
+        signed.verify(creator, ROSTER)?;
+        let r = &signed.data;
+        ensure!(
+            r.group == g
+                && r.revision == rev
+                && digest(&serde_json::to_vec(&signed)?) == head
+                && r.bots.is_empty()
+                && r.members.len() == 3
+                && r.members[0].id == creator
+                && r.members
+                    .iter()
+                    .any(|m| m.id == self.account.id && m.grant.to_string() == grant)
+                && !self.is_deleted()?,
+            Denied::CallUnavailable
+        );
+        for m in &r.members {
+            ensure!(!self.is_bot(m.id)? && !self.retired(m.id)? && !super::repair::blocked(&self.db,m.id)?
+                && !revoked(&self.db,g,m.grant)? && self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id=? AND id=? AND grant=? AND NOT pending)",
+                params![g,m.id.to_string(),m.grant.to_string()],|r|r.get::<_,bool>(0))?, Denied::CallUnavailable);
+        }
+        Ok((std::array::from_fn(|i| r.members[i].id), head))
+    }
+
     // Verify every intervening creator signature before changing the local projection.
     fn install(&self, g: &str, chain: &[Signed<Roster>]) -> Result<()> {
         let db = &self.db;

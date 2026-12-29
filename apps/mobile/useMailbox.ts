@@ -1,7 +1,12 @@
-import { requireNativeModule } from 'expo';
+import { requireNativeModule, requireOptionalNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
+import { prepareCallAudio } from './prepareCallAudio';
+import type { CallActions } from './calling';
+import { startHomeTrials } from './callHomes';
+import { withGroupCalls } from './groupCalls';
+import { createCalls, hasVoiceEngine, type VoiceEngine } from './callSession';
 import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
 import { createVideoDurations } from './videoDurations';
@@ -12,7 +17,7 @@ import { showAlert } from './showAlert';
 import { subscribeReconnect } from './subscribeReconnect';
 
 import {
-  inviteProtected, listInvites, revokeInvite,
+  callRequest, observeCall, requestCallHome, requestGroupCall, inviteProtected, listInvites, revokeInvite,
   addGroupBot, blockBot, editBotProfile, getFilePreview, setGroupBotPosting,
   acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
   changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
@@ -271,7 +276,7 @@ export function foregroundLease(device: Device, desktop: boolean) {
 }
 
 export function useMailbox(device: Device, onDisconnect: (action: SessionAction) => void, setBusy: ChatsProps['setBusy'],
-  contactControls: Pick<ContactActions, 'add' | 'setSharing'>,
+  contactControls: Pick<ContactActions, 'add' | 'setSharing'>, hasCallVideo: boolean,
   waitForChanges?: (device: Device, revision: number) => Promise<boolean>, desktopPresent?: boolean): ChatsProps & {
     sendShare: (id: string, peer: string, text: string, media: ChatImage[], file?: ChatAttachment) => void;
     location: {
@@ -336,6 +341,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }, [desktopPresent, presence]);
   const [canEnablePush, setCanEnablePush] = useState(false);
   const [canPreviewFiles, setCanPreviewFiles] = useState(false);
+  const missingRing = useRef<((requestedAt: number) => void) | undefined>(undefined);
+  const [canRing, setCanRing] = useState(false);
   const [canPreviewPush, setCanPreviewPush] = useState(false);
   // Cached counts populate Chats, but aren't a new OS badge or the
   // Windows notification baseline. A push may have arrived while asleep.
@@ -388,12 +395,16 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     }
   }, [prepareSend]);
   const session = useRef<'open' | 'closing' | 'revoked'>('open');
+  const stopCalls = useRef<() => void>(() => {});
+  const [calling, setCalling] = useState<{ device: Device; actions: CallActions }>();
   const beforeClose = useRef<(() => void) | undefined>(undefined);
   const onClosing = useCallback((stop: () => void) => {
     beforeClose.current = stop;
     return () => { beforeClose.current = undefined; };
   }, []);
   const retired = useRef(new Set<string>());
+  const callDirectory = useRef(data.contacts);
+  useEffect(() => { callDirectory.current = data.contacts; }, [data.contacts]);
   const botIds = useRef(new Set(data.contacts.filter(p => p.bot).map(p => p.id)));
   const historyDirty = useRef(false);
   const reactionAlerts = pushSnapshot?.device === device ? pushSnapshot.reactionAlerts : undefined;
@@ -410,7 +421,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       if (session.current === 'open') setData(mail.snapshot());
     });
   }, [device]);
-  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', unreadCount, pushSnapshot, data, unreadByPeer, reply, reconnect);
+  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', unreadCount, pushSnapshot, data, unreadByPeer, reply, reconnect, canRing && connection === 'online');
+  useEffect(() => {
+    missingRing.current = notifications?.missingRing;
+    return () => { missingRing.current = undefined; };
+  }, [notifications?.missingRing]);
   const pendingMessages = connection !== 'revoked' && device.account.id === data.account.id
     ? notifications?.pendingMessages : undefined;
   const displayed = useMemo(() => withPushPreviews(data, pendingMessages), [data, pendingMessages]);
@@ -418,6 +433,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const endSession = useCallback(async (action: SessionAction) => {
     if (session.current !== 'open' && !(session.current === 'revoked' && action === 'forget')) return;
     session.current = 'closing';
+    stopCalls.current();
     beforeClose.current?.();
     windowRef.current?.end();
     try {
@@ -508,6 +524,83 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
 
     function open() {
       return !stopped && session.current === 'open';
+    }
+
+    // Capabilities are live. Never advertise a lease on an older runtime or
+    // repurpose the mailbox's (possibly relayed) connection for voice.
+    let calls: ReturnType<typeof createCalls> | undefined;
+    let mediaVersion: number | undefined;
+    let retainingCall = false;
+    let supportsContinuation = false;
+    let notification: { remove(): void } | undefined;
+    let callTimer: ReturnType<typeof setInterval> | undefined;
+    let callPeers = new Set<string>();
+    function detachCalls() {
+      retainingCall = false;
+      notification?.remove();
+      notification = undefined;
+      clearInterval(callTimer);
+      calls?.dispose();
+      calls = undefined;
+    }
+    stopCalls.current = detachCalls;
+    function updateCalls(page: import('./nodeApi').Page) {
+      mediaVersion = hasCallVideo ? page.callsMedia : undefined;
+      if (page.callsVersion !== 1) {
+        setCanRing(false);
+        return detachCalls();
+      }
+      const engine = requireOptionalNativeModule<Partial<VoiceEngine>>('PepperIroh') ?? undefined;
+      if (!hasVoiceEngine(engine)) return;
+      supportsContinuation = page.callsContinuation === 1 && engine.voiceContinuationSupported === true &&
+        (Platform.OS === 'ios' || (Platform.OS === 'android' && !!engine.voiceWait &&
+          !!engine.voiceBackgroundReady && !!engine.addListener));
+      callPeers = new Set(page.contacts.filter(p => !p.deleted && !p.bot && !p.group && !p.saved).map(p => p.id));
+      if (!calls) {
+        let groups = false;
+        calls = withGroupCalls(createCalls, {
+          engine,
+          uuid: randomUUID,
+          prepareAudio: prepareCallAudio,
+          acknowledgePrivacy: mail.acknowledgedCallPrivacy() ? undefined : mail.acknowledgeCallPrivacy,
+          approved: peer => open() && (active || retainingCall || AppState.currentState !== 'background') && peer !== device.account.id && callPeers.has(peer) && !retired.current.has(peer),
+          mediaVersion: () => mediaVersion,
+          continuation: () => supportsContinuation,
+          screenRequiresContinuation: Platform.OS === 'ios' || Platform.OS === 'android',
+          request: async command => {
+            const requestedAt = Date.now();
+            const page = await callRequest(device, command);
+            if (command.action === 'sync' && !command.holding && open()) {
+              groups = page.callsGroupVoice === 1;
+              setCanRing(page.callsRing === 1);
+              if (page.callsRing === 1 && page.ringRegistered === false) missingRing.current?.(requestedAt);
+            }
+            return page;
+          },
+          ownerURL: device.url,
+          homes: trial => startHomeTrials({
+            ...trial, self: device.account.id,
+            wait: supportsContinuation && engine.voiceWait ? ms => engine.voiceWait!(trial.id, ms) : undefined,
+            request: command => requestCallHome(device, command),
+          }),
+          observation: command => observeCall(device, command),
+          publish: actions => setCalling(actions ? { device, actions } : undefined),
+          failed: message => showAlert('Call', message),
+        }, {
+          engine, self: device.account.id,
+          supported: () => groups && open(),
+          roster(group) {
+            const chat = callDirectory.current.find(p => p.id === group && !p.deleted);
+            if (!chat?.group || chat.group.pending?.length) return;
+            return chat.group.members;
+          },
+          request: command => requestGroupCall(device, command),
+        });
+        if (Platform.OS === 'android' && engine.voiceContinuationSupported)
+          notification = engine.addListener?.('onVoiceAction', calls.nativeAction);
+        callTimer = setInterval(calls.tick, 1000);
+      }
+      calls.wake(page.callsRevision ?? page.wakeRevision);
     }
 
     function offline() {
@@ -995,6 +1088,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             // A valid page proves contact with the node. Only show catch-up
             // on launch or recovery, never during ordinary polls or writes.
             setSyncPhase(phase => phase === 'checking' ? 'updating' : phase);
+            updateCalls(page);
             hints.replace('direct', page, retired.current);
             if (!page.canGroups) hints.replace('groups', {});
             // The online list advertises support. Older nodes never receive
@@ -1365,13 +1459,24 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       if (Platform.OS !== 'windows') setUnreadCount(undefined);
       active = state === 'active';
       if (active) {
+        retainingCall = false;
+        calls?.foreground();
         if (backgrounded) setSyncPhase('checking');
         backgrounded = false;
         if (sending.pending()) sending.start();
         resume();
       }
       else {
-        if (state === 'background') backgrounded = true;
+        if (state === 'background') {
+          backgrounded = true;
+          retainingCall = Platform.OS === 'android' && calls?.pauseForPermission() === true;
+          if (!retainingCall && calls) {
+            // Preserve only an already established, natively leased call.
+            retainingCall = true;
+            retainingCall = calls.background();
+          }
+          if (!retainingCall) detachCalls();
+        }
         lastWake = -Infinity;
         foreground++;
         hints.clear();
@@ -1383,6 +1488,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     void refresh();
     return () => {
       stopped = true;
+      detachCalls();
       unsubscribe();
       reconnectRef.current = () => {};
       rename.current.revision++;
@@ -1397,7 +1503,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       presence.enable(false);
       subscription.remove();
     };
-  }, [device, endSession, waitForChanges, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
+  }, [device, endSession, waitForChanges, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
 
   const checkContact = useCallback((peer: string) => {
     if (session.current !== 'open') throw new Error('Pair this device again to send.');
@@ -1901,6 +2007,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   [downloads, path, loadImage]);
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
+    calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',
@@ -1956,6 +2063,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     removeLinkPreview: data.canLinkPreview && connection !== 'revoked' ? removeLinkPreview : undefined,
     // Never ask for OS permission on a node without push. An existing
     // subscription must still be removable, even while the node is offline.
+    incomingCalls: notifications?.incomingCalls,
     notifications: Platform.OS === 'android' && connection === 'online' && notifications && !canEnablePush
       ? { ...notifications, issue: 'node' }
       : Platform.OS === 'windows' || notifications?.enabled || (canEnablePush && connection === 'online') ? notifications : undefined,

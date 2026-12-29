@@ -4,6 +4,8 @@ import { ActivityIndicator, Animated, Easing, FlatList, Image, NativeModules, Sc
 
 import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
+import { useCalls } from '../../shared/useCalls';
+import { CallVideo } from './CallVideo';
 import { fileAuthor, posted, profileCategories, profilePage, profilePreviewActions, profilePreviewLayout } from '../../shared/chatProfile';
 import { chatToolbar, compactChat, wideChat, type SidebarAction } from '../../shared/transcript';
 import { ToolbarActions, toolbarCircle } from './ChatToolbar';
@@ -245,6 +247,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
     ? value => groups.setPhoto(peer.id, value) : undefined, action);
   const presence = useProfilePresence(peer, chat);
   const limited = member === 'member';
+  const { start, callChoices } = useCalls(limited ? undefined : peer, 'profile', !!CallVideo);
   const { counts, loading } = useSharedMedia(limited ? '' : peer.id, chat);
   const editor = useBotProfileEditor(chat, peer);
   if (editor?.editing) return <BotEditor peer={peer} editor={editor} />;
@@ -256,6 +259,10 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
     {action.feedback && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{action.feedback}</View>}
     <ScrollView style={styles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
+      {start && <View style={[s.row, { gap: 8, marginBottom: 8 }]}>
+        {callChoices.map(({ kind, label }) =>
+          <Button key={kind} label={label} style={s.fill} onPress={() => start(kind)} />)}
+      </View>}
       {!!page.bio && <View style={{ padding: 12, gap: 4 }}>
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>

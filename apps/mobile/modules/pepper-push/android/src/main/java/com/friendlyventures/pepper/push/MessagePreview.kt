@@ -47,7 +47,7 @@ internal object MessagePreview {
     inbox(context)?.let { save(context, it, it.copy(pending = emptyMap())) }
     if (hex == null) {
       NotificationAvatar.clear(context)
-      context.getSystemService(NotificationManager::class.java)?.cancelAll()
+      cancelMessages(context)
     }
   }
 
@@ -162,12 +162,22 @@ internal object MessagePreview {
     }
   }
 
+  // Rotating message keys must not dismiss an independent incoming call.
+  private fun cancelMessages(context: Context) {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    for (alert in manager.activeNotifications) {
+      if (alert.id == 0 || alert.id == SUMMARY ||
+          (Build.VERSION.SDK_INT >= 26 && alert.notification.channelId == CHANNEL))
+        manager.cancel(alert.tag, alert.id)
+    }
+  }
+
   @Synchronized fun clear(context: Context) {
     val hadPending = !inbox(context)?.pending.isNullOrEmpty()
     state(context).edit().clear().commit()
     if (hadPending) MessageService.messagesChanged()
     NotificationAvatar.clear(context)
-    context.getSystemService(NotificationManager::class.java)?.cancelAll()
+    cancelMessages(context)
   }
 
   @Synchronized fun setAvatars(context: Context, json: String) {

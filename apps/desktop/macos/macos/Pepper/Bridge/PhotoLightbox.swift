@@ -112,6 +112,10 @@ extension AppDelegate {
 
     var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
 
+    func viewerCall(_ call: [String: Any], action: @escaping (String, String) -> Void) {
+        lightbox?.canvas?.showCall(call, action: action)
+    }
+
     func showPhoto(_ item: LightboxItem?, gallery: String, key: String) -> Bool {
         guard chats.isKeyWindow, !gallery.isEmpty, lightbox == nil, let screen = chats.screen else { return false }
         let viewer = PhotoLightbox(display: screen, item: item, gallery: gallery, key: key)
@@ -621,7 +625,7 @@ final class PhotoLightbox: NSPanel {
     private var failed = Set<String>()
     private var decoding: [String: Task<Void, Never>] = [:]
     private var posters: [String: Task<Void, Never>] = [:]
-    private var canvas: PhotoCanvas? { contentView as? PhotoCanvas }
+    fileprivate var canvas: PhotoCanvas? { contentView as? PhotoCanvas }
     fileprivate let canDisplayHDR: Bool
 
     init(display: NSScreen, item: LightboxItem?, gallery: String, key: String) {
@@ -1043,11 +1047,12 @@ private final class MovieSlider: NSSlider {
     override func mouseDown(with event: NSEvent) {
         guard let clip, isEnabled else { return }
         let resume = clip.playing
+        let audible = !clip.muted
         scrubbing = true
         clip.playing = false
         super.mouseDown(with: event)
         scrubbing = false
-        if self.clip === clip { clip.playing = resume }
+        if self.clip === clip { clip.playing = resume && !(audible && ClipSurface.inCall) }
     }
 }
 
@@ -1158,8 +1163,137 @@ private final class MovieBar: NSView {
     }
 }
 
+// This view is independent of the gallery HUD. A ringing call must stay
+// actionable through idle fades and page changes without taking focus.
+private final class ViewerCallBar: NSView {
+    private let name = NSTextField(labelWithString: "")
+    private let status = NSTextField(labelWithString: "")
+    private let id: String
+    private let action: (String, String) -> Void
+    private let commands: [String]
+    private var buttons: [NSButton] = []
+
+    static func commands(_ call: [String: Any]) -> [String] {
+        if call["incoming"] as? Bool == true { return ["decline", "answer"] }
+        var commands: [String] = []
+        if call["canMute"] as? Bool == true {
+            commands.append(call["muted"] as? Bool == true ? "unmute" : "mute")
+        }
+        // The viewer may stop capture, but must never start it.
+        if call["sharing"] as? Bool == true { commands.append("stopSharing") }
+        if call["cameraOn"] as? Bool == true { commands.append("cameraOff") }
+        return commands + ["end"]
+    }
+
+    init(id: String, call: [String: Any], action: @escaping (String, String) -> Void) {
+        self.id = id
+        self.action = action
+        commands = Self.commands(call)
+        super.init(frame: .zero)
+        appearance = NSAppearance(named: .darkAqua)
+        wantsLayer = true
+        layer?.cornerRadius = 18
+        layer?.backgroundColor = NSColor(srgbRed: 0.106, green: 0.098, blue: 0.122, alpha: 0.97).cgColor
+        for label in [name, status] {
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 1
+            label.textColor = .white
+            addSubview(label)
+        }
+        name.font = .systemFont(ofSize: 14, weight: .semibold)
+        status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let green = NSColor(srgbRed: 0.08, green: 0.46, blue: 0.29, alpha: 1)
+        let red = NSColor(srgbRed: 0.78, green: 0.20, blue: 0.16, alpha: 1)
+        for command in commands {
+            let (symbol, label, color): (String, String, NSColor)
+            switch command {
+            case "answer": (symbol, label, color) = ("phone.fill", "Answer with audio", green)
+            case "decline": (symbol, label, color) = ("phone.down.fill", "Decline", red)
+            case "mute": (symbol, label, color) = ("mic.fill", "Mute microphone", .darkGray)
+            case "unmute": (symbol, label, color) = ("mic.slash.fill", "Unmute microphone", .white)
+            case "cameraOff": (symbol, label, color) = ("video.slash.fill", "Turn off camera", .white)
+            case "stopSharing": (symbol, label, color) = ("stop.fill", "Stop sharing", .systemOrange)
+            default: (symbol, label, color) = ("phone.down.fill", "End call", red)
+            }
+            let button = NSButton(title: "", target: self, action: #selector(press(_:)))
+            if command == "stopSharing" {
+                button.attributedTitle = NSAttributedString(string: label, attributes: [
+                    .foregroundColor: NSColor.black, .font: NSFont.systemFont(ofSize: 12, weight: .semibold)
+                ])
+            } else {
+                button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+                button.imagePosition = .imageOnly
+            }
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 18
+            button.layer?.backgroundColor = color.cgColor
+            button.contentTintColor = ["unmute", "cameraOff", "stopSharing"].contains(command) ? .black : .white
+            button.setAccessibilityLabel(label)
+            button.toolTip = label
+            addSubview(button)
+            buttons.append(button)
+        }
+        updateLabels(call)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func matches(_ id: String, _ call: [String: Any]) -> Bool {
+        self.id == id && commands == Self.commands(call)
+    }
+
+    func updateLabels(_ call: [String: Any]) {
+        name.stringValue = call["name"] as? String ?? "Unknown contact"
+        status.stringValue = call["status"] as? String ?? ""
+    }
+
+    @objc private func press(_ sender: NSButton) {
+        guard window != nil, let index = buttons.firstIndex(of: sender) else { return }
+        action(id, commands[index])
+    }
+
+    // Do not forward clicks on the label or background to the viewer.
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+
+    override func layout() {
+        super.layout()
+        var left = bounds.width - 12
+        for (command, button) in zip(commands, buttons).reversed() {
+            let width: CGFloat = command == "stopSharing" ? 96 : 36
+            left -= width
+            button.frame = NSRect(x: left, y: 10, width: width, height: 36)
+            left -= 8
+        }
+        let width = max(0, left - 16)
+        name.frame = NSRect(x: 16, y: 28, width: width, height: 18)
+        status.frame = NSRect(x: 16, y: 10, width: width, height: 16)
+    }
+}
+
 private final class PhotoCanvas: NSView, NSMenuDelegate {
     override var acceptsFirstResponder: Bool { true }
+    private var callBar: ViewerCallBar?
+
+    func showCall(_ call: [String: Any], action: @escaping (String, String) -> Void) {
+        let id = call["id"] as? String ?? ""
+        if let callBar, callBar.matches(id, call) {
+            callBar.updateLabels(call)
+            return
+        }
+        if let callBar, let focus = window?.firstResponder as? NSView, focus.isDescendant(of: callBar) {
+            window?.makeFirstResponder(self)
+        }
+        callBar?.removeFromSuperview()
+        callBar = nil
+        guard !id.isEmpty else { return }
+        let bar = ViewerCallBar(id: id, call: call, action: action)
+        addSubview(bar)
+        callBar = bar
+        needsLayout = true
+    }
+
     private let nodeRoute = MacWindow.makeViewerRoute()
     private let photo = NSImageView()
     private var clipSize: CGSize?
@@ -1207,6 +1341,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(callChanged),
+            name: ClipSurface.audioChanged, object: nil)
         photo.imageScaling = .scaleProportionallyUpOrDown
         if #available(macOS 14, *) { photo.preferredImageDynamicRange = .constrainedHigh }
         photo.setAccessibilityHelp("Use the left and right arrows to browse media. Press Space to play or stop a Live Photo or pause a video. Press M to toggle sound. Click to toggle controls. Double-click or pinch to zoom. Drag or scroll to pan. Press Command-S to save.")
@@ -1321,7 +1457,20 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         updatePlayback()
     }
 
+    @objc private func callChanged() {
+        if ClipSurface.inCall {
+            if motion != nil && !muted && clip != nil { endMotion() }
+            muted = true
+            if let video = movie.timeline.clip, !video.muted {
+                video.playing = false
+                video.muted = true
+            }
+        }
+        updatePlayback()
+    }
+
     @objc func toggleSound() {
+        guard !ClipSurface.inCall else { return }
         if let video = movie.timeline.clip {
             video.muted.toggle()
             updatePlayback()
@@ -1334,7 +1483,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     }
 
     @objc private func changeVolume() {
-        guard let video = movie.timeline.clip else { return }
+        guard !ClipSurface.inCall, let video = movie.timeline.clip else { return }
         // Keep the last audible level so M can recover even from a drag to zero.
         if movie.volume.floatValue > 0 { video.volume = movie.volume.floatValue }
         let mute = movie.volume.floatValue == 0
@@ -1377,7 +1526,9 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             silent = clip.muted
             movie.updateVolume(silent ? 0 : clip.volume)
         }
-        let label = silent ? "Unmute" : "Mute"
+        muteButton.isEnabled = !ClipSurface.inCall
+        movie.volume.isEnabled = !ClipSurface.inCall
+        let label = ClipSurface.inCall ? "Muted during call" : silent ? "Unmute" : "Mute"
         muteButton.image = NSImage(systemSymbolName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill", accessibilityDescription: label)
         muteButton.setAccessibilityLabel(label)
         muteButton.toolTip = "\(label) (M)"
@@ -1613,6 +1764,12 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         controls.setFrameOrigin(NSPoint(x: bounds.maxX - 16 - controls.frame.width,
                                         y: bounds.maxY - 16 - controls.frame.height - (window?.screen?.safeAreaInsets.top ?? 0)))
         nodeRoute.setFrameOrigin(NSPoint(x: 16, y: controls.frame.midY - nodeRoute.bounds.midY))
+        if let bar = callBar {
+            let width = min(400, max(0, bounds.width - 32))
+            let x = bounds.midX - width / 2
+            let top = x + width + 12 <= controls.frame.minX ? controls.frame.maxY : controls.frame.minY - 10
+            bar.frame = NSRect(x: x, y: top - 56, width: width, height: 56)
+        }
         positionPhoto()
     }
 

@@ -4,6 +4,7 @@
     "modules": ["com.friendlyventures.pepper.iroh.PepperIrohModule"]
   },
   "apple": {
-    "modules": ["PepperIrohModule"]
+    "modules": ["PepperIrohModule"],
+    "appDelegateSubscribers": ["PepperRingSubscriber"]
   }
 }
