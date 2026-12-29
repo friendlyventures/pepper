@@ -1,6 +1,24 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'settings-previews', builds: { ios: 'App update', android: 'App update', mac: '1.1.10', windows: '1.1.9' },
+    changes: [
+      'On iOS and Android, these changes require Pepper 1.1.2 or later.',
+      'Settings → Chats shows how pinned chats look as Circles or Rows.',
+      'In Appearance, preview a conversation as you change themes or turn timestamps on and off.',
+      'Data and media shows the photo and video resolutions for each quality setting.',
+      'Notifications explains what each option shows on this device.',
+      'Pepper Node separates connection details, access and diagnostics.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'public-testflight-20', builds: { ios: '1.1.1 · Public TestFlight build 20' },
+    changes: [
+      'Public TestFlight testers can now send larger videos and play them in chat.',
+      'For videos over 64 MiB, everyone’s node must be online and running Pepper Node 1.1.1 or later.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'settings-by-topic', builds: { ios: 'App update', android: 'App update', mac: '1.1.9', windows: '1.1.8' },
     changes: [
       'You can find Chats, Appearance, Notifications and Data and media in the same order on your phone and computer.',
