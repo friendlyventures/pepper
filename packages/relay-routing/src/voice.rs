@@ -19,6 +19,8 @@ use tokio::{
     time::{Instant, sleep_until, timeout_at},
 };
 
+#[cfg(feature = "approved-home")]
+pub mod home;
 pub mod observation;
 mod punch;
 
