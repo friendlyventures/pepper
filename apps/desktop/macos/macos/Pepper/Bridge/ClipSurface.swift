@@ -583,6 +583,7 @@ final class ClipSurface: NSView, LightboxSurface {
     var onClipEnd: (() -> Void)?
     var onFirstFrame: (() -> Void)?
     @objc var onPlaybackEnd: (([String: Any]) -> Void)?
+    @objc var onReplayDuration: (([String: Any]) -> Void)?
     @objc var muted = false { didSet { syncPlayback() } }
     var volume: Float = 1 { didSet { video.player?.volume = volume } }
     @objc var playing = false { didSet { syncPlayback() } }
@@ -763,16 +764,26 @@ final class ClipSurface: NSView, LightboxSurface {
         // replay lease. Never retain the clip or attach a player to the row.
         if deferred {
             if posters == nil { bindPoster() }
-            guard previewFrame == nil else { return }
+            let needsFrame = previewFrame == nil
+            // Only local replay leases carry the complete movie. A sparse
+            // data URI describes a single frame, not the original runtime.
+            let readTime = uri?.hasPrefix("pepper-video:") == true && onReplayDuration != nil
+            guard needsFrame || readTime else { return }
             snapshot = Task(priority: .utility) { [weak self] in
-                let image = await ClipPosters.firstFrame(clip.asset(), thumbnail: true)
-                // Keep the resource loader or file lease alive through decode.
-                withExtendedLifetime(clip) {}
-                guard !Task.isCancelled, let self else { return }
-                guard let frame = image else { onDecodeError?([:]); return }
-                showDeferredPoster(frame)
-                if let gallery, let photoKey, let app = window?.delegate as? AppDelegate {
-                    app.refreshVideoPreview(gallery, key: photoKey)
+                defer { withExtendedLifetime(clip) {} }
+                let asset = clip.asset()
+                if needsFrame {
+                    let image = await ClipPosters.firstFrame(asset, thumbnail: true)
+                    guard !Task.isCancelled, let self else { return }
+                    guard let frame = image else { onDecodeError?([:]); return }
+                    showDeferredPoster(frame)
+                    if let gallery, let photoKey, let app = window?.delegate as? AppDelegate {
+                        app.refreshVideoPreview(gallery, key: photoKey)
+                    }
+                }
+                if readTime, let duration = try? await asset.load(.duration),
+                   !Task.isCancelled, duration.isNumeric, duration.seconds > 0, let self, let photoKey {
+                    onReplayDuration?(["seconds": duration.seconds, "key": photoKey])
                 }
             }
             return

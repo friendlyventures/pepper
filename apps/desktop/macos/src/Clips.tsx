@@ -14,6 +14,7 @@ export const ClipSurface = requireNativeComponent<ViewProps & {
   gallery?: string; photoKey?: string; posterAccount?: string; loading?: boolean; deferred?: boolean;
   uri?: string; playing: boolean; loop: boolean; hdrSize?: number; onDecodeError?: () => void;
   muted?: boolean; onPlaybackEnd?: () => void;
+  onReplayDuration?: (event: { nativeEvent: { seconds: number; key: string } }) => void;
 }>('PepperClipSurface');
 
 export function useClipSession(account: string) {
@@ -42,7 +43,7 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
   const gif = item.image?.kind === 'gif';
   const deferred = deferredVideo(item);
   const key = galleryKey(item);
-  const { account, loadImage, loadVideo, loadVideoPreview } = useChat();
+  const { account, loadImage, loadVideo, loadVideoPreview, videoDurations } = useChat();
   const [uri, setUri] = useState<string | null>();
   const [attempt, setAttempt] = useState(0);
   const fetch = useEffectEvent(async (live: () => boolean): Promise<{ uri?: string; release?: () => void }> => {
@@ -79,6 +80,9 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
     }} style={[styles.frame, size]}>
     <ClipSurface style={StyleSheet.absoluteFill} uri={visible && uri ? uri : undefined} deferred={deferred}
       loading={visible && !!uri} posterAccount={account.id} playing={visible && gif && !reduce} loop={gif}
+      onReplayDuration={deferred && !duration ? ({ nativeEvent }) => {
+        if (nativeEvent.key === key) videoDurations?.set(item, nativeEvent.seconds);
+      } : undefined}
       gallery={gallery} photoKey={key} hdrSize={item.image?.hdrSize} onDecodeError={() => setUri(null)} />
     {visible && !interactive && <DownloadProgress message={item} width={tile ? undefined : size.width} />}
     {visible && interactive && (!gif || !uri) && <View style={[styles.action, sidePlay && styles.side]}>

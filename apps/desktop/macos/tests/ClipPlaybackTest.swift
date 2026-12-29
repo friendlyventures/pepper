@@ -185,6 +185,7 @@ struct ClipPlaybackTest {
         let clip = try Data(contentsOf: URL(fileURLWithPath: path))
         let cell = ClipSurface(frame: NSRect(x: 0, y: 0, width: 160, height: 96), gravity: .resizeAspectFill)
         cell.deferred = true
+        cell.onReplayDuration = { _ in preconditionFailure("A sparse poster has no playback duration") }
         cell.posterAccount = "poster-test"
         cell.photoKey = "video"
         cell.uri = "data:video/mp4;base64," + clip.base64EncodedString()
@@ -259,6 +260,24 @@ struct ClipPlaybackTest {
             }
         }
         downloads.keep(token, key: key)
+        // Recover a missing duration from a completed local file without
+        // opening the viewer or instantiating a player in the transcript.
+        let cell = ClipSurface(frame: .zero, gravity: .resizeAspectFill)
+        cell.deferred = true
+        cell.photoKey = "local"
+        cell.posterAccount = "cache-test"
+        var seconds: Double?
+        cell.onReplayDuration = { event in
+            precondition(event["key"] as? String == "local")
+            seconds = event["seconds"] as? Double
+        }
+        cell.uri = downloads.cached(key, size: Double(size), touch: false)!
+        for _ in 0..<100 where seconds == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let expected = try await AVURLAsset(url: input).load(.duration)
+        precondition(seconds == expected.seconds && cell.previewFrame != nil && cell.playbackTime == nil)
+        print("PASS cached video duration without player", expected.seconds)
         let cache = PepperVideoBytes.cache
         let reloaded = ClipDownloads(folder: cache, budget: 1)
         precondition(reloaded.cached(other, size: Double(size), touch: false) == nil)
