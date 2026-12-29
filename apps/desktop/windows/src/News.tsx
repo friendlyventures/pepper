@@ -60,8 +60,8 @@ export function News({ news, active, close }: { news: PepperNews; active: boolea
     if (await newsMenu(Math.round(left), Math.round(bottom)) && button.isConnected) setConfirming(true);
   }
   const list = useRef<HTMLDivElement>(null);
-  const end = useRef<HTMLDivElement>(null);
-  const seen = useNewsReader(news, active);
+  const lastDate = useRef<HTMLTimeElement>(null);
+  const seen = useNewsReader(news, active && !confirming);
   useLayoutEffect(() => {
     const node = list.current!;
     node.scrollTop = node.scrollHeight;
@@ -69,10 +69,14 @@ export function News({ news, active, close }: { news: PepperNews; active: boolea
   }, []);
   const id = news.latest?.id;
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => {
-      seen(entry.isIntersecting ? id : undefined);
-    }, { root: list.current });
-    observer.observe(end.current!);
+    // Fractional row heights can leave a zero-height end marker beyond
+    // Chromium's maximum scroll offset. Observe the caption's date instead.
+    const date = lastDate.current;
+    if (!date) return;
+    const observer = new IntersectionObserver(entries => {
+      seen(entries.at(-1)?.intersectionRatio === 1 ? id : undefined);
+    }, { root: list.current, threshold: 1 });
+    observer.observe(date);
     return () => observer.disconnect();
   }, [id, seen]);
   return <section className="win-news" aria-label={newsTitle}>
@@ -91,10 +95,11 @@ export function News({ news, active, close }: { news: PepperNews; active: boolea
           <div>
             <h2>{post.title}</h2>
             <p>{post.body}</p>
-            <time dateTime={new Date(post.publishedAt).toISOString()}>{newsDate(post.publishedAt)}</time>
+            <time ref={post.id === id ? lastDate : undefined} dateTime={new Date(post.publishedAt).toISOString()}>
+              {newsDate(post.publishedAt)}
+            </time>
           </div>
         </article>)}
-        <div ref={end} />
         {news.failed && <button onClick={news.retry}>Refresh news</button>}
       </div>
     </div>

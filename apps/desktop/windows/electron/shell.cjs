@@ -28,6 +28,41 @@ function isTrusted(event, win) {
     !!frame && frame === win.webContents.mainFrame && frame.url === appURL;
 }
 
+function textMenu(win, params) {
+  const { frame, editFlags: flags, formControlType } = params;
+  const current = () => !win.isDestroyed() && frame && frame === win.webContents.mainFrame && frame.url === appURL;
+  if (!current()) return [];
+  // Leave message and media actions to the renderer unless text is selected.
+  if (!params.isEditable) return params.selectionText && flags.canCopy ? [{ role: 'copy' }] : [];
+
+  const items = [];
+  const password = formControlType === 'input-password';
+  if (!password && params.misspelledWord) {
+    for (const word of params.dictionarySuggestions.slice(0, 5)) {
+      items.push({
+        label: word.replaceAll('&', '&&'),
+        click: () => {
+          // Let Chromium replace its marked range and notify the controlled editor.
+          if (current()) win.webContents.replaceMisspelling(word);
+        },
+      });
+    }
+    if (!items.length) items.push({ label: 'No suggestions', enabled: false });
+    items.push({ type: 'separator' });
+  }
+  return items.concat([
+    { role: 'undo', enabled: flags.canUndo },
+    { role: 'redo', enabled: flags.canRedo },
+    { type: 'separator' },
+    { role: 'cut', enabled: !password && flags.canCut },
+    { role: 'copy', enabled: !password && flags.canCopy },
+    { role: 'paste', enabled: flags.canPaste },
+    { role: 'delete', enabled: flags.canDelete },
+    { type: 'separator' },
+    { role: 'selectAll', enabled: flags.canSelectAll },
+  ]);
+}
+
 function invitation(args) {
   // A canonicalized URI may include a root slash before the query.
   for (const value of args) {
@@ -345,4 +380,4 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   });
 }
 
-module.exports = { appURL, isTrusted, invitation, externalURL, decodePhoto, palette, caption, install };
+module.exports = { appURL, isTrusted, textMenu, invitation, externalURL, decodePhoto, palette, caption, install };

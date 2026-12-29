@@ -9,6 +9,12 @@ export function observedPage(event: {
     Math.abs(event.layoutMeasurement.height - sizes.viewport) < 1;
 }
 
+// Only animate while the old and new screens overlap. A longer jump
+// replaces the history window and anchors directly to the newest row.
+export function canAnimateToLatest(distance: number, viewport: number) {
+  return distance > 0 && distance < viewport;
+}
+
 // A normal row must be fully exposed. A tall message can never fit, so
 // count it when it fills most of the unobstructed reading area.
 export function readableRow(y: number, height: number, start: number, end: number) {
