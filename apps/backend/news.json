@@ -86,5 +86,17 @@
       "height": 900,
       "alt": "Tapping the divider shrinks the chat list to a column of avatars, giving the open conversation more room. A second tap brings the full list back."
     }
+  },
+  {
+    "id": 8,
+    "publishedAt": "2026-12-29T21:50:29Z",
+    "title": "Keep chatting during a call",
+    "body": "When you see the phone button in a chat, choose Voice call. Use the down arrow to check a message, then select the name in the call bar to return.",
+    "media": {
+      "image": "voice-call.png",
+      "width": 900,
+      "height": 900,
+      "alt": "The call bar shows River Park’s name, a timer, mute and end buttons. The chat below stays open with “I see you!” ready to send."
+    }
   }
 ]
