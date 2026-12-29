@@ -32,7 +32,7 @@ import { createLinkPreview, supportsPreviewHref } from './links/preview';
 import * as mail from './mailbox';
 import { debugModeEnabled } from './debugMode';
 import { createTransfers, transferKey, type ObserveTransfer } from './transfers';
-import { galleryKey } from './mediaGallery';
+import { createGalleryPrefetch, galleryKey } from './mediaGallery';
 import { createTypingRoster, createTypingWriter } from './typingTransport';
 import { createLastSeen } from './useProfilePresence';
 import { editBody, GroupAttachmentError, maxVideoBytes } from './model';
@@ -155,19 +155,19 @@ function downloadQueue() {
   const pending = new Map<string, mail.PendingDownload>();
   const opened: Waiter[] = [];
   const previews: (Waiter & { key: string })[] = [];
-  let viewer: { key: string } | undefined;
+  const viewer = createGalleryPrefetch();
   let available = 3;
   function nextPreview() {
-    const index = viewer ? previews.findIndex(item => item.key === viewer?.key) : -1;
-    return index > 0 ? previews.splice(index, 1)[0] : previews.shift();
+    for (const key of viewer.priority()) {
+      const index = previews.findIndex(item => item.key === key);
+      if (index >= 0) return previews.splice(index, 1)[0];
+    }
+    return previews.shift();
   }
   return {
     pending,
-    prioritizeMedia(key: string) {
-      const current = { key };
-      viewer = current;
-      return () => { if (viewer === current) viewer = undefined; };
-    },
+    viewer,
+    spareCapacity: () => available >= 2,
     async run<T>(previewKey: string | undefined, read: () => Promise<T>) {
       await new Promise<void>((start, reject) => {
         if (available) {
@@ -188,7 +188,7 @@ function downloadQueue() {
       }
     },
     clear() {
-      viewer = undefined;
+      viewer.clear();
       pending.clear();
       for (const task of [...opened, ...previews]) task.reject(new Error('Attachment no longer visible.'));
       opened.length = previews.length = 0;
@@ -1834,6 +1834,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }), [device]);
 
   const currentTransport = connection === 'online' && transport?.device === device ? transport : undefined;
+  const path = currentTransport?.path;
+  const prioritizeMedia = useCallback((key: string, items: readonly Message[] = []) =>
+    downloads.viewer.select(key, items, path, loadImage, downloads.spareCapacity,
+      () => session.current === 'open' && AppState.currentState !== 'background'),
+  [downloads, path, loadImage]);
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
@@ -1867,7 +1872,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     saveComposerDraft: connection === 'revoked' ? undefined : saveComposerDraft,
     saveLargeFile: data.canSendLargeFiles && connection !== 'revoked' ? saveLargeFile : undefined,
     loadVideo: connection !== 'revoked' ? loadVideo : undefined,
-    prioritizeMedia: downloads.prioritizeMedia,
+    prioritizeMedia,
     loadAttachment, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,
     loadFilePreview: canPreviewFiles && connection !== 'revoked' ? loadFilePreview : undefined,
     editMessage: canEdit && connection !== 'revoked' ? editMessage : undefined,
