@@ -18,7 +18,7 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 ## Make a voice call
 
-Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The button appears when both people have compatible apps and nodes and the contact is available. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
+Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. On a phone, the button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
 On your phone, the first call or answer shows connection details beside the call controls. If your phone asks, allow microphone access. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
 

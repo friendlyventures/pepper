@@ -7,9 +7,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { callable } from '../calling';
 import { useChat } from '../chatContext';
-import { CallChooser } from './CallMenu';
+import { useCallChooser } from './CallMenu';
 import { headerTravel } from '../headerMotion';
 import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
@@ -65,10 +64,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const inlineBack = !split && !vertical;
   const observe = chat.calls?.observe;
   useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
-  const canCall = contact?.id === peer && callable(chat, contact);
-  const [choosing, setChoosing] = useState<string>();
-  useFocusEffect(useCallback(() => () => setChoosing(undefined), []));
-  if (choosing && (!canCall || choosing !== peer)) setChoosing(undefined);
+  const chooser = useCallChooser(contact?.id === peer ? contact : undefined, split);
 
   // All controls track the same finger position, including reversals.
   const effect = useAnimatedProps(() => ({ progress: progress.value }));
@@ -132,10 +128,10 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       </Animated.View>
       {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {canCall && action('phone', 'call-conversation', 'Call ' + name, () => setChoosing(peer))}
+        {chooser && action('phone', 'call-conversation', 'Call ' + name, chooser.show)}
         {action('magnifyingglass', 'search-conversation', 'Search messages', search)}
       </Animated.View>}
-      {choosing === peer && canCall && <CallChooser person={contact} split={split} close={() => setChoosing(undefined)} />}
+      {chooser?.menu}
     </View>
   );
 }

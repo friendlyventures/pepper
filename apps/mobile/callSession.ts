@@ -96,7 +96,7 @@ type Binding = {
   acknowledgePrivacy?(): void;
   inlinePrivacy?: boolean;
   publish(actions: CallActions | undefined): void;
-  failed(message: string): void;
+  failed(message: string, retryPeer?: string): void;
 };
 type VoiceAction = { id: string; action: 'end' | 'stopScreen' | 'mute'; muted?: boolean };
 type Retry = { generation: number; at: number; sent: boolean; dialing: boolean; revoked?: boolean };
@@ -116,6 +116,7 @@ type Attempt = {
   homes?: ReturnType<HomeTrials>;
   observed?: boolean;
   queryingRoute?: symbol;
+  setupAt?: number;
   lostAt?: number; opening?: boolean; local?: string; connected?: boolean; connecting?: boolean; startedAt: number;
 };
 
@@ -301,10 +302,10 @@ export function createCalls(binding: Binding) {
         const revision = ++a.muteRevision;
         void engine.voiceMute(id, muted).then(ok => {
           if (!valid(a) || current?.id !== id || revision !== a.muteRevision) return;
-          if (!ok) return fail(a);
+          if (!ok) return fail(a, 'mute');
           current = { ...current, muted };
           emit();
-        }, () => { if (revision === a.muteRevision) fail(a); });
+        }, () => { if (revision === a.muteRevision) fail(a, 'mute'); });
       },
       minimize(id, minimized) {
         if (!disposed && current?.id === id) {
@@ -382,7 +383,7 @@ export function createCalls(binding: Binding) {
     if (!allowed || !eligible()) {
       permission = undefined;
       if (!allowed) binding.failed(video ? 'Allow camera and microphone access to make a video call.' :
-        'Allow microphone access to make a voice call.');
+        'Check your microphone, audio output and microphone permission.');
       return emit();
     }
     if (binding.prepareAudio) {
@@ -424,10 +425,22 @@ export function createCalls(binding: Binding) {
     enqueue(closing);
   }
 
-  function fail(a: Attempt) {
+  const failure = {
+    invite: 'Couldn’t reach your contact to start the call.',
+    accept: 'Couldn’t confirm your answer. The call may have ended.',
+    open: 'This device couldn’t start call audio. Check your microphone and audio output.',
+    signal: 'The devices couldn’t exchange connection details.',
+    connect: 'Audio couldn’t connect between these devices. Try switching networks.',
+    ended: 'The call ended before audio connected.',
+    lease: 'Lost contact with your node. Check your connection.',
+    mute: 'Couldn’t update the microphone. The call ended.',
+    lost: 'The audio connection was lost.',
+  };
+  function fail(a: Attempt, stage: keyof typeof failure) {
     if (disposed || attempt !== a) return;
+    const retry = a.caller && current?.kind === 'voice' && current.connectedAt === undefined;
     end(a.id);
-    binding.failed('Couldn’t connect this call. Try again.');
+    binding.failed(failure[stage], retry ? a.peer : undefined);
   }
 
   // The observer is the device's authenticated account endpoint. A peer
@@ -694,7 +707,7 @@ export function createCalls(binding: Binding) {
           ? await engine.voiceOpenMedia!(a.id, a.caller)
           : await engine.voiceOpen(a.id, a.caller);
         if (!valid(a)) return;
-        if (!local) return fail(a);
+        if (!local) return fail(a, 'open');
         if (snapshot?.callsHome === 1 && binding.homes && engine.voiceHome) {
           a.homes = binding.homes({
             id: a.id, peer: a.peer, caller: a.caller, valid: () => valid(a),
@@ -707,7 +720,7 @@ export function createCalls(binding: Binding) {
         return;
       }
       if (!a.local || !remote || a.connecting || a.connected || (canRetain() && !a.leaseUntil)) return;
-      if (remote.generation !== 1 || typeof remote.data !== 'string' || remote.data.length > 16384) return fail(a);
+      if (remote.generation !== 1 || typeof remote.data !== 'string' || remote.data.length > 16384) return fail(a, 'signal');
       a.connecting = true;
       // Honor a mute pressed during ringing or while the handshake was
       // outstanding. Start silent and only release audio on the live attempt.
@@ -715,18 +728,18 @@ export function createCalls(binding: Binding) {
         ? await engine.voiceConnectObserved(a.id, remote.data, true)
         : await engine.voiceConnect(a.id, remote.data, true);
       if (!valid(a) || current?.id !== a.id) return;
-      if (!ok) return fail(a);
+      if (!ok) return fail(a, 'connect');
       a.connected = true;
       if (!current.muted) {
         const unmuted = await engine.voiceMute(a.id, false);
         if (!valid(a) || current?.id !== a.id) return;
-        if (!unmuted) return fail(a);
+        if (!unmuted) return fail(a, 'mute');
       }
       current = { ...current, phase: 'active', route: a.homes ? undefined : 'direct', connectedAt: Date.now() };
       refreshRoute(a);
       inspectVisual(a);
       emit();
-    } catch { fail(a); }
+    } catch { fail(a, a.connected ? 'mute' : a.connecting ? 'connect' : 'open'); }
   }
 
   function receive(page: CallPage, command: CallCommand) {
@@ -790,6 +803,14 @@ export function createCalls(binding: Binding) {
       return;
     }
     systemCall = undefined;
+    // Nodes record an answered invitation as completed even when one device
+    // closes before the other can start audio. Local hangup already retired
+    // the attempt. A ringing sibling never owned one.
+    const pending = attempt;
+    const interrupted = pending && current && current.connectedAt === undefined &&
+      (!live || live.id !== pending.id) && (pending.setupAt !== undefined ||
+        (pending.caller && page.history.some(row => row.id === pending.id && row.answeredAt != null)));
+    const retryVoice = current?.kind === 'voice' && !live;
     if (!live || !approved(live.peer)) {
       closeMedia();
       current = undefined;
@@ -802,6 +823,8 @@ export function createCalls(binding: Binding) {
       } else if (owns && current) {
         if (!a.connected) current = { ...current, phase: live.state === 'connected' ? 'connecting' : 'ringing' };
         if (live.state === 'connected') {
+          // A late answer still gets the full connection budget, once.
+          a.setupAt ??= Date.now();
           const pair = visualPair(live.peerMedia);
           if (a.visual && current.visual) {
             // A disappearing capability retires the source for this negotiation.
@@ -835,6 +858,8 @@ export function createCalls(binding: Binding) {
     }
     emit();
     markSeen();
+    if (interrupted && approved(pending.peer))
+      binding.failed(failure.ended, pending.caller && retryVoice ? pending.peer : undefined);
   }
 
   // Only a fresh, authenticated reply for this accepted pair can extend
@@ -851,7 +876,7 @@ export function createCalls(binding: Binding) {
     const ok = budget > 0 && budget <= 45000 &&
       await engine.voiceLease(a.id, budget).catch(() => false);
     if (!valid(a)) return;
-    if (!ok || performance.now() >= until) return fail(a);
+    if (!ok || performance.now() >= until) return fail(a, 'lease');
     a.leaseUntil = until;
   }
 
@@ -911,7 +936,9 @@ export function createCalls(binding: Binding) {
         if (command.action === 'signal' && command.generation > 1) {
           if (command.id === attempt?.id && attempt.retry?.generation === command.generation)
             revokeDirect(attempt, attempt.retry);
-        } else if ('id' in command && attempt?.id === command.id) fail(attempt);
+        } else if ('id' in command && attempt?.id === command.id) {
+          fail(attempt, command.action === 'invite' || command.action === 'accept' ? command.action : 'signal');
+        }
         if (command !== closing) nextSync = Date.now() + 1500;
       } finally {
         if (command.action === 'sync') {
@@ -969,10 +996,13 @@ export function createCalls(binding: Binding) {
       return;
     }
     if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
-    if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a);
+    if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a, 'lease');
     if (privacy && !approved(privacy.peer)) privacy.cancel();
     if (current && !approved(current.peer)) return end(current.id);
-    if (a && !a.connected && Date.now() - a.startedAt >= 30000) return fail(a);
+    if (a && !a.connected && Date.now() - (a.setupAt ?? a.startedAt) >= 30000) {
+      if (a.setupAt === undefined) return fail(a, a.caller ? 'invite' : 'accept');
+      return fail(a, !a.local ? 'open' : !a.connecting ? 'signal' : 'connect');
+    }
     if (a?.connected && !checking) {
       checking = true;
       void engine.voiceAlive(a.id).then(ok => {
@@ -985,7 +1015,7 @@ export function createCalls(binding: Binding) {
           current = { ...current, phase: 'reconnecting', route: undefined };
           emit();
         } else if (!ok && a.lostAt !== undefined && Date.now() - a.lostAt >= 30000) {
-          fail(a);
+          fail(a, 'lost');
         } else if (ok && a.lostAt !== undefined) {
           a.lostAt = undefined;
           a.queryingRoute = undefined;
@@ -996,7 +1026,7 @@ export function createCalls(binding: Binding) {
           refreshRoute(a);
           inspectVisual(a);
         }
-      }, () => fail(a)).finally(() => { checking = false; });
+      }, () => fail(a, 'lost')).finally(() => { checking = false; });
     }
     if (Date.now() >= nextSync) sync();
   }
@@ -1008,7 +1038,7 @@ export function createCalls(binding: Binding) {
     while (inBackground && generation === pulseId && attempt === a && engine.voiceWait && !disposed) {
       const elapsed = await engine.voiceWait(a.id, 1000).catch(() => false);
       if (!inBackground || generation !== pulseId || attempt !== a || disposed) return;
-      if (!elapsed) return fail(a);
+      if (!elapsed) return fail(a, 'lease');
       tick();
     }
   }
