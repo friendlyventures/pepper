@@ -184,6 +184,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $version = & .\transport\target\debug\pepper-transport.exe --voice-version
           if ($LASTEXITCODE -or $version -ne 'pepper-voice/1') { throw 'Voice probe failed' }
+      - name: Exercise Windows Media Foundation with synthetic NV12 frames
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path transport/Cargo.toml --features voice,visual --bin pepper-transport visual:: -- --nocapture --test-threads=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false') &&
