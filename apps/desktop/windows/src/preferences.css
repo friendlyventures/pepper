@@ -135,11 +135,44 @@
 .win-preferences .win-setting-invite > p { margin: 0 0 8px 30px; }
 .win-setting-logout, .win-setting-logout > svg:first-child { color: var(--error); font-weight: 600; }
 .win-logout-confirm { display: grid; gap: 8px; padding-block: 8px; scroll-margin-block: 16px; }
-.win-preferences .win-alert-settings { padding-block: 12px; gap: 7px; }
-.win-alert-settings .win-setting-row { padding: 0; min-height: 33px; }
-.win-alert-settings .win-segments { flex: 1; }
-.win-preferences .win-alert-settings > p { padding-block: 0; }
-.win-preferences .win-alert-settings > p::before { content: none; }
+.win-preferences section > p { margin: 6px 4px 0; }
+.win-conversation-sample {
+  display: grid; gap: 8px; padding: 16px; border-radius: 16px; border: 1px solid var(--line);
+}
+.win-conversation-sample > div {
+  display: flex; align-items: flex-end; flex-wrap: wrap; gap: 6px; justify-self: start; padding: 8px 12px;
+  border-radius: 16px 16px 16px 4px; background: var(--surface); overflow-wrap: anywhere;
+}
+.win-conversation-sample > div:last-child {
+  justify-self: end; border-radius: 16px 16px 4px; background: var(--outgoing); color: var(--onOutgoing);
+}
+.win-pin-choices {
+  display: flex; flex-wrap: wrap; gap: 12px; background: var(--panel); border: 1px solid var(--line);
+  padding: 12px; border-radius: 14px;
+}
+.win-pin-choices label {
+  position: relative; flex: 1 0 110px; display: grid; gap: 8px; cursor: pointer; border-radius: 12px;
+}
+.win-pin-choices span {
+  display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px;
+}
+.win-pin-layout-sample {
+  background: var(--background); border-radius: 12px; border: 1px solid var(--line); padding: 8px;
+}
+.win-pin-layout-sample svg { width: min(100%, 116px); }
+.win-pin-layout-sample + span svg { width: 15px; height: 15px; stroke-width: 3; }
+.win-pin-choices label:has(:checked) { color: var(--primary); font-weight: 600; }
+.win-pin-choices label:has(:checked) .win-pin-layout-sample { outline: 2px solid var(--primary); outline-offset: -2px; }
+.win-radio-row { position: relative; min-height: 52px; }
+.win-radio-row:has(:disabled) { opacity: .55; cursor: default; }
+.win-preferences .win-radio-row > svg:last-child { color: var(--primary); width: 18px; height: 18px; }
+.win-radio-row > input:not(:checked) ~ svg { visibility: hidden; }
+.win-radio-row:has(:checked) > span { font-weight: 600; }
+.win-radio-row small { font-weight: 400; }
+.win-preferences .win-card > .win-radio-row::before { left: 0; }
+.win-pin-choices label:hover .win-pin-layout-sample, .win-radio-row:hover:not(:has(:disabled)) { background: var(--surface); }
+.win-pin-choices input, .win-radio-row input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.win-pin-choices label:has(:focus-visible), .win-radio-row:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .win-setting-row input { margin: 0 0 0 auto; accent-color: var(--primary); }
 @media (forced-colors: none) {
   .win-setting-row input[role="switch"] {
@@ -183,21 +216,19 @@
   font-size: 14px; line-height: 17px; font-weight: 600;
 }
 .win-media-quality h3 svg { color: var(--primary); width: 20px; height: 17px; }
-.win-media-quality .win-segments { border-radius: 15px; }
+.win-media-quality .win-segments { border-radius: 13px; }
 .win-media-quality label {
-  position: relative; flex: 1; min-height: 28px; display: grid; place-items: center;
+  position: relative; flex: 1; min-height: 44px; display: grid; place-content: center; text-align: center; gap: 2px;
   font-size: 13px; font-weight: 500; border-radius: 12px; color: var(--muted);
 }
+.win-media-quality small { color: var(--muted); font-size: 11px; font-weight: 400; }
 .win-media-quality input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .win-media-quality label:hover { color: var(--primary); }
 .win-media-quality label:has(:checked) { background: var(--background); font-weight: 600; color: var(--primary); }
 .win-media-quality label:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: -2px; }
-@container (width < 240px) { .win-media-quality .win-segments { flex-direction: column; } }
+@container (width < 280px) { .win-media-quality .win-segments { flex-direction: column; } }
 .win-themes { container-type: inline-size; }
-.win-themes .win-segments { margin-top: 9px; }
 .win-themes .win-segments button { min-height: 28px; }
-.win-themes[open] { padding-bottom: 14px; }
-.win-themes > summary span { text-align: right; }
 .win-themes h3 { font-size: 14px; font-weight: 600; line-height: 17px; margin: 18px 0 9px; }
 .win-palettes { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .win-palettes button { width: calc((100% - 20px) / 3); align-self: start; border-radius: 12px;

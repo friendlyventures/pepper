@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import {
   Bell, Bookmark, Check, ChevronRight, Clock, Copy, ExternalLink, Forward, Info, Link, LogOut,
-  ArrowDownCircle, Image, Images, Megaphone, Palette, Pin, Server, LockKeyhole, MessagesSquare, Activity, Network, Route, UserRoundPlus, Video,
+  ArrowDownCircle, Image, Images, Megaphone, Palette, Server, LockKeyhole, MessagesSquare, Activity, Network, Route, UserRoundPlus, Video,
 } from 'lucide-react';
 import { colorsById, themeIds, themeNames, themeShortNames, useAppearance, type ThemeId } from '../../../mobile/appearance';
 import { useChat } from '../../../mobile/chatContext';
@@ -10,6 +10,7 @@ import { newsDetail, newsTitle } from '../../shared/news';
 import { hideSenderHint, hideSenderLabel } from '../../../mobile/forwarding';
 import { mediaQualities, mediaQualityDetail, mediaQualityLabels } from '../../../mobile/mediaQuality';
 import type { MediaQualitySettings } from '../../../mobile/mediaQualitySettings';
+import { notificationDetails, pinLayoutLabels, sampleMessages } from '../../../mobile/settingsDetails';
 import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSections';
 import { setShowTimestamps, useShowTimestamps } from '../../../mobile/showTimestamps';
 import { AccountInvitation } from '../../shared/InvitationActions';
@@ -37,15 +38,37 @@ function ThemeSample({ id }: { id: ThemeId }) {
   </span>;
 }
 
+function PinDiagram({ rows }: { rows: boolean }) {
+  const colors = ['var(--avatarSky)', 'var(--avatarPeach)', 'var(--avatarViolet)'];
+  return <svg viewBox="0 0 116 76" aria-hidden>
+    {!rows && colors.map((color, index) =>
+      <circle key={color} cx={23 + index * 35} cy={16} r={12} fill={color} />)}
+    {(rows ? [14, 38, 62] : [42, 64]).map((y, index) => <g key={y}>
+      <circle cx={15} cy={y} r={9} fill={colors[rows ? index : index + 1]} />
+      <path d={'M32 ' + (y - 4) + 'h35'} stroke="var(--muted)" opacity=".65" strokeWidth={4} strokeLinecap="round" />
+      <path d={'M32 ' + (y + 4) + 'h' + (index === 1 ? 50 : 74)} stroke="var(--muted)" opacity=".3" strokeWidth={4} strokeLinecap="round" />
+    </g>)}
+  </svg>;
+}
+
 function Appearance() {
-  const { mode, active, light, dark, choose, endPreview, setMode } = useAppearance();
+  const { mode, active, light, dark, choose, setMode } = useAppearance();
   const showTimestamps = useShowTimestamps();
-  const summary = mode === 'system' ? 'System · ' + themeShortNames[light] + ' / ' + themeShortNames[dark] : themeNames[active];
   return <>
-    <details className="win-themes" onToggle={event => { if (!event.currentTarget.open) endPreview(); }}>
-      <summary className="win-setting-row" data-testid="open-themes">
-        <Palette />Themes<span>{summary}</span><ChevronRight />
-      </summary>
+    <div className="win-conversation-sample" role="img"
+      aria-label={showTimestamps ? 'Conversation preview with timestamps' : 'Conversation preview without timestamps'}>
+      {sampleMessages.map(({ text, time }) => <div key={time}>
+        {text}{showTimestamps && <span className="chat-timestamp">{time}</span>}
+      </div>)}
+    </div>
+    <div className="win-card">
+      <label className="win-setting-row win-setting-timestamps">
+        <Clock />Show timestamps
+        <input type="checkbox" role="switch" data-testid="show-timestamps" checked={showTimestamps}
+          onChange={e => setShowTimestamps(e.target.checked)} />
+      </label>
+    </div>
+    <div className="win-themes" data-testid="open-themes">
       <div className="win-segments" role="group" aria-label="Appearance mode">
         {(['system', 'light', 'dark'] as const).map(value =>
           <button key={value} data-testid={'appearance-' + value} aria-pressed={mode === value} onClick={() => setMode(value)}>
@@ -67,30 +90,25 @@ function Appearance() {
           })}
         </div>
       </section>)}
-    </details>
-    <label className="win-setting-row win-setting-timestamps">
-      <Clock />Show timestamps
-      <input type="checkbox" role="switch" data-testid="show-timestamps" checked={showTimestamps}
-        onChange={e => setShowTimestamps(e.target.checked)} />
-    </label>
+    </div>
   </>;
 }
 
 function MediaQualityPicker({ settings }: { settings: MediaQualitySettings }) {
   return <div className="win-media-quality">
-    {settings.groups.map(({ kind, title, value, detail, change }) =>
+    {settings.groups.map(({ kind, title, value, change }) =>
       <section key={kind}>
         <h3>{kind === 'photo' ? <Image /> : <Video />}{title}</h3>
         <div className="win-segments" role="radiogroup" aria-label={title}>
           {mediaQualities.map(quality =>
             <label key={quality} title={mediaQualityDetail(kind, quality)}>
               <input type="radio" name={kind + '-quality'} data-testid={kind + '-quality-' + quality}
-                aria-label={title + ', ' + mediaQualityLabels[quality]} checked={value === quality}
+                checked={value === quality}
                 onChange={() => change(quality)} />
-              {mediaQualityLabels[quality]}
+              {mediaQualityLabels[quality]}<small>{mediaQualityDetail(kind, quality)}</small>
             </label>)}
         </div>
-        <p>{detail}</p>
+        {kind === 'photo' && <p>Photo size is measured along the long edge.</p>}
       </section>)}
     <p>{settings.scope} {settings.hint}</p>
   </div>;
@@ -100,20 +118,23 @@ function Notifications() {
   const { notifications: settings } = useChat();
   if (!settings) return null;
   const { mode, note, options } = notificationOptions(settings);
-  return <div className="win-card win-alert-settings">
+  return <section className="win-alert-settings">
+    <h2>Message notifications</h2>
     {settings.supported ? <>
-      <div className="win-setting-row">
-        <Bell />
-        <div className="win-segments" role="group" aria-label="Notifications">
-          {options.map(choice =>
-            <button key={choice} aria-pressed={choice === mode} disabled={settings.busy}
-              onClick={() => { if (choice !== mode || settings.offer) settings.change(choice); }}>
-              {notificationLabels[choice]}</button>)}
-        </div>
+      <div className="win-card" role="radiogroup" aria-label="Message notifications" aria-busy={settings.busy}>
+        {options.map(choice =>
+          <label key={choice} className="win-setting-row win-radio-row">
+            <input type="radio" name="notifications" data-testid={'notification-' + choice} value={choice} disabled={settings.busy}
+              checked={choice === mode} onChange={() => settings.change(choice)}
+              onClick={() => { if (settings.offer && choice === mode) settings.change(choice); }} />
+            <span className="win-setting-detail">{notificationLabels[choice]}<small>{notificationDetails[choice]}</small></span>
+            <Check aria-hidden />
+          </label>)}
       </div>
-      <p>{settings.issue ? 'Check notifications for Pepper in Windows Settings.' : note}</p>
+      {settings.issue && <p role="alert">{settings.issue === 'blocked'
+        ? 'Check notifications for Pepper in Windows Settings.' : note}</p>}
     </> : <p>Notifications are unavailable on this PC.</p>}
-  </div>;
+  </section>;
 }
 
 const supportEmail = 'support@friendlyventures.org';
@@ -227,6 +248,13 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
     wasConfirming.current = confirm;
   }, [confirm]);
 
+  const forwarding = setHideSenderByDefault && <label className="win-setting-row">
+    <Forward />
+    <span className="win-setting-detail">{hideSenderLabel}<small>{hideSenderHint(canSyncForwarding)}</small></span>
+    <input type="checkbox" role="switch" data-testid="hide-sender-by-default" aria-label={hideSenderLabel}
+      checked={!!hideSenderByDefault} onChange={e => setHideSenderByDefault(e.target.checked)} />
+  </label>;
+
   function destination(key: SettingsSection, Icon: typeof Bell, summary?: string) {
     return <button className="win-setting-row win-setting-destination"
       data-testid={key === 'media' ? 'open-media-quality' : 'settings-' + key}
@@ -266,33 +294,43 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
         {/* Windows has no app menu for version, support and manual update checks. */}
         <div className="win-card"><PrivacySupport /></div>
       </>}
-      {section === 'chats' && <div className="win-card">
-        {pinLayout && <label className="win-setting-row">
-          <Pin fill="currentColor" />
-          <span className="win-setting-detail">{pinLayout.title}{pinLayout.detail && <small>{pinLayout.detail}</small>}</span>
-          <input type="checkbox" role="switch" data-testid="pins-as-rows" aria-label={pinLayout.title}
-            checked={pinLayout.value} onChange={event => pinLayout.onValueChange(event.target.checked)} />
-        </label>}
-        {channel.supported && <label className="win-setting-row">
-          <Megaphone />
-          <span className="win-setting-detail">{newsTitle}<small>{newsDetail}</small></span>
-          <input type="checkbox" role="switch" data-testid="pepper-news" aria-label={newsTitle}
-            checked={channel.subscribed} onChange={event => channel.setSubscribed(event.target.checked)} />
-        </label>}
-      </div>}
-      {section === 'appearance' && <div className="win-card"><Appearance /></div>}
+      {section === 'chats' && <>
+        {pinLayout && <section>
+          <h2>Pinned chats</h2>
+          <div className="win-pin-choices" role="radiogroup" aria-label="Pinned chats">
+            {pinLayoutLabels.map((label, index) => {
+              const rows = index === 1;
+              return <label key={label}>
+                <input type="radio" name="pin-layout" data-testid={rows ? 'pins-as-rows' : 'pins-as-circles'}
+                  checked={pinLayout.value === rows} onChange={() => pinLayout.onValueChange(rows)} />
+                <span className="win-pin-layout-sample"><PinDiagram rows={rows} /></span>
+                <span>{pinLayout.value === rows && <Check aria-hidden />}{label}</span>
+              </label>;
+            })}
+          </div>
+          {pinLayout.detail && <p>{pinLayout.detail}</p>}
+        </section>}
+        {channel.supported && <div className="win-card">
+          <label className="win-setting-row">
+            <Megaphone />
+            <span className="win-setting-detail">{newsTitle}<small>{newsDetail}</small></span>
+            <input type="checkbox" role="switch" data-testid="pepper-news" aria-label={newsTitle}
+              checked={channel.subscribed} onChange={event => channel.setSubscribed(event.target.checked)} />
+          </label>
+        </div>}
+      </>}
+      {section === 'appearance' && <Appearance />}
       {section === 'notifications' && <Notifications />}
       {section === 'media' && media && <section>
-        <h2>Media quality</h2>
+        <h2>Sending quality</h2>
         <div className="win-card"><MediaQualityPicker settings={media} /></div>
       </section>}
+      {section === 'account' && forwarding && <section>
+        <h2>Forwarding</h2>
+        <div className="win-card">{forwarding}</div>
+      </section>}
       {(section === 'account' || (!section && demo)) && <div className="win-card">
-        {setHideSenderByDefault && <label className="win-setting-row">
-          <Forward />
-          <span className="win-setting-detail">{hideSenderLabel}<small>{hideSenderHint(canSyncForwarding)}</small></span>
-          <input type="checkbox" role="switch" data-testid="hide-sender-by-default" aria-label={hideSenderLabel}
-            checked={!!hideSenderByDefault} onChange={e => setHideSenderByDefault(e.target.checked)} />
-        </label>}
+        {demo && forwarding}
         {demo && <p>Demo messages stay on this PC and clear when you exit.</p>}
         {confirm ? <div className="win-logout-confirm">
           <h2 aria-live="polite" id="win-logout-question">Log out and clear local messages, including unsent drafts, from this PC?</h2>
@@ -306,37 +344,45 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
         {feedback}
       </div>}
       {section === 'node' && !demo && <>
-        <div className="win-card">
-          <div className="win-setting-row"><Network />Connection<span>{nodeStatus}</span></div>
-          {relayNote && <p>{relayNote}</p>}
-          {webAdmin && <>
-            <button className="win-setting-row" aria-expanded={adminExpanded} onClick={toggleAdmin}>
-              <Server />{webAdmin.title}<span>{webAdmin.value}</span>
-              <ChevronRight style={{ transform: adminExpanded ? 'rotate(90deg)' : undefined }} />
-            </button>
-            {adminExpanded && <p>{webAdmin.detail}</p>}
-          </>}
-          {nodeUpdates ? <button className="win-setting-row" data-testid="node-updates" onClick={nodeUpdates.show}>
-            <ArrowDownCircle />
-            <span className="win-setting-detail">Node updates<small>{nodeUpdates.summary}</small></span>
-            <span>{displayedNodeVersion}</span>
-            <ChevronRight />
-          </button> : displayedNodeVersion && <div className="win-setting-row" data-testid="node-version">
-            <Server />Node version<span>{displayedNodeVersion}</span>
-          </div>}
-          {visible && people && <div className="win-setting-invite">
-            <AccountInvitation people={people} share={shareText} working={working} perform={perform}
-              Button={InvitationButton} note={message => <p>{message}</p>}
-              disclosure={(title, hint, expanded, toggle) =>
-                <button className="win-setting-row" data-testid="settings-invite" disabled={working}
-                  aria-expanded={expanded} onClick={toggle}>
-                  <UserRoundPlus />
-                  <span className="win-setting-detail">{title}{!expanded && <small>{hint}</small>}</span>
-                  <ChevronRight />
-                </button>} />
-          </div>}
-          {feedback}
-        </div>
+        <section>
+          <h2>Connection</h2>
+          <div className="win-card">
+            <div className="win-setting-row"><Network />Route<span>{nodeStatus}</span></div>
+            {relayNote && <p>{relayNote}</p>}
+            {nodeUpdates ? <button className="win-setting-row" data-testid="node-updates" onClick={nodeUpdates.show}>
+              <ArrowDownCircle />
+              <span className="win-setting-detail">Node updates<small>{nodeUpdates.summary}</small></span>
+              <span>{displayedNodeVersion}</span>
+              <ChevronRight />
+            </button> : displayedNodeVersion && <div className="win-setting-row" data-testid="node-version">
+              <Server />Node version<span>{displayedNodeVersion}</span>
+            </div>}
+          </div>
+        </section>
+        {(webAdmin || people) && <section>
+          <h2>Access</h2>
+          <div className="win-card">
+            {webAdmin && <>
+              <button className="win-setting-row" aria-expanded={adminExpanded} onClick={toggleAdmin}>
+                <Server />{webAdmin.title}<span>{webAdmin.value}</span>
+                <ChevronRight style={{ transform: adminExpanded ? 'rotate(90deg)' : undefined }} />
+              </button>
+              {adminExpanded && <p>{webAdmin.detail}</p>}
+            </>}
+            {visible && people && <div className="win-setting-invite">
+              <AccountInvitation people={people} share={shareText} working={working} perform={perform}
+                Button={InvitationButton} note={message => <p>{message}</p>}
+                disclosure={(title, hint, expanded, toggle) =>
+                  <button className="win-setting-row" data-testid="settings-invite" disabled={working}
+                    aria-expanded={expanded} onClick={toggle}>
+                    <UserRoundPlus />
+                    <span className="win-setting-detail">{title}{!expanded && <small>{hint}</small>}</span>
+                    <ChevronRight />
+                  </button>} />
+            </div>}
+            {feedback}
+          </div>
+        </section>}
         <p>Each account has its own ID and chat history. Node operators can read messages stored on their node.</p>
         <section>
           <h2>Diagnostics</h2>
