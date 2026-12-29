@@ -105,9 +105,12 @@ async function warm() {
 }
 async function slowPage() {
   pending = undefined;
+  await until(() => !document.querySelector('.chat-gif-poster'), 'Waiting for B video');
   await move('ArrowRight');
   await until(() => pending, 'Slow read never began');
   check(pending.sink.active() && !video() && live.size === 1, 'Previous player or evicted clip retained');
+  await until(() => document.querySelector('.chat-viewer-stage [role="progressbar"]'), 'Missing clip progress');
+  check(document.querySelector('.chat-viewer-stage img')?.naturalWidth, 'Dropped video poster during transfer');
 }
 async function finishLate() {
   check(!pending.sink.active(), 'Read still active');
@@ -115,6 +118,74 @@ async function finishLate() {
   await until(() => pending.rejected, 'Late chunk was accepted');
 }
 window.steps = {
+  async photos() {
+    const stills = items.map(({ image, ...item }, i) => ({ ...item,
+      image: { width: 64, height: 64, size: [1, 2, 5][i] * chunk } }));
+    const uri = ['red', 'blue', 'green'].map(color => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 64, 64);
+      return canvas.toDataURL();
+    });
+    const cold = Promise.withResolvers();
+    const fetched = [];
+    const cached = [];
+    const priorities = new Set();
+    const chat = {
+      account: { id: '1' }, connection: 'online',
+      prioritizeMedia: (key, list) => {
+        check(list === stills, 'Gallery not supplied for lookahead');
+        priorities.add(key);
+        return () => priorities.delete(key);
+      },
+      readCachedPhoto: async message => { cached.push(message.id); },
+      loadImage: async message => {
+        fetched.push(message.id);
+        return message.id === 'C' ? cold.promise : uri[stills.indexOf(message)];
+      },
+    };
+    const image = i => [...document.images].find(el => el.src === uri[i] && el.naturalWidth);
+    const stage = () => document.querySelector('.chat-viewer-stage');
+    const connect = nodePath => root.render(<ChatContext.Provider value={{ ...chat, nodePath }}>
+      <Gallery items={stills} start={{ message: stills[0], uri: uri[0] }} dismiss={() => root.render(null)}/>
+    </ChatContext.Provider>);
+    connect('relay');
+    await until(() => cached.length, 'No relay cache lookup');
+    check(!fetched.length, 'Fetched medium neighbor on relay');
+    connect('direct');
+    await until(() => image(0) && image(1), 'Direct path did not preheat adjacent photo');
+    const a = image(0), b = image(1);
+    await move('ArrowRight');
+    await until(() => stage()?.querySelector('img')?.src === uri[1], 'No B');
+    check(stage().children.length === 1 && stage().firstElementChild === b, 'Dropped decoded B');
+    await move('ArrowLeft');
+    await until(() => stage()?.firstElementChild === a, 'Dropped decoded A on reversal');
+    await move('ArrowRight');
+    await until(() => stage()?.firstElementChild === b, 'B missing on reversal');
+    await move('ArrowRight');
+    await until(() => stage()?.querySelector('[role="progressbar"]'), 'Missing cold download progress');
+    const outgoing = stage().querySelector('img');
+    check(outgoing?.src === uri[1], 'Blanked the viewer during a cold transfer');
+    check(outgoing.inert && outgoing.alt === '', 'Exposed the previous photo as current');
+    check(document.querySelector('button[aria-label="More actions"]').disabled, 'Wrong image actionable');
+    await move('+');
+    await until(() => !outgoing.isConnected, 'Stalled transfer kept the previous photo indefinitely');
+    check(stage().dataset.zoom === 'false', 'Magnified the previous photo');
+    cold.resolve(uri[2]);
+    await until(() => stage()?.children.length === 1 && stage().firstElementChild === image(2), 'No C');
+    check(fetched.join() === 'B,C', 'Repeated an adjacent transfer');
+    await move('Escape');
+    await until(() => !document.querySelector('dialog'), 'Still gallery did not close');
+    check(!priorities.size, 'Left gallery work running after close');
+    connect('relay');
+    await until(() => image(0) && priorities.size, 'Could not reopen gallery');
+    chat.connection = 'revoked';
+    connect('relay');
+    await until(() => !document.querySelector('dialog'), 'Gallery survived revocation');
+    check(!priorities.size && !image(0), 'Kept gallery state after revocation');
+    return { fetched };
+  },
   async first() {
     check(document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'), 'H.264 unavailable');
     open(1);

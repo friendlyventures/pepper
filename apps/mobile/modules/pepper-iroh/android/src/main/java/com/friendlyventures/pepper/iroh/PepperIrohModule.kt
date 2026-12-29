@@ -16,6 +16,15 @@ class PepperIrohModule : Module() {
   private var connectivity: ConnectivityManager? = null
   @Volatile private var observer: ConnectivityManager.NetworkCallback? = null
 
+  @Volatile private var unmetered = false
+
+  private fun reportCost(caps: NetworkCapabilities?) {
+    unmetered = caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    sendEvent("onNetworkCost", mapOf("unmetered" to unmetered))
+  }
+
   @Synchronized private fun startMonitoring() {
     if (observer != null) return
     val manager = appContext.reactContext?.getSystemService(ConnectivityManager::class.java) ?: return
@@ -30,18 +39,23 @@ class PepperIrohModule : Module() {
           if (network == current) return
           current = network
           validated = null
-          if (observer === this) reconnect()
+          if (observer === this) {
+            reportCost(null)
+            reconnect()
+          }
         }
 
         override fun onLost(network: Network) {
           if (current == network) {
+            if (observer === this) reportCost(null)
             current = null
             validated = null
           }
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-          if (network != current) return
+          if (network != current || observer !== this) return
+          reportCost(caps)
           // A captive portal can clear without a change of default network.
           val ready = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
           if (ready && validated == false && observer === this) reconnect()
@@ -62,6 +76,7 @@ class PepperIrohModule : Module() {
     observer = null
     connectivity?.unregisterNetworkCallback(callback)
     connectivity = null
+    unmetered = false
   }
 
   private fun reconnect() {
@@ -86,7 +101,14 @@ class PepperIrohModule : Module() {
     Name("PepperIroh")
     OnCreate { System.loadLibrary("pepper_iroh") }
     Constant("hasReconnectEvents") { true }
-    Events("onReconnect")
+    Constant("hasNetworkCost") { true }
+    Events("onReconnect", "onNetworkCost")
+    OnStartObserving("onNetworkCost") {
+      // Another subscriber may have already received the initial route.
+      appContext.reactContext?.runOnUiQueueThread {
+        sendEvent("onNetworkCost", mapOf("unmetered" to unmetered))
+      }
+    }
     OnStartObserving("onReconnect") { startMonitoring() }
     OnStopObserving("onReconnect") { stopMonitoring() }
     OnActivityEntersForeground { if (observer != null) networkChange() }

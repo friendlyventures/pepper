@@ -139,6 +139,23 @@ afterEach(() => {
   return mail.forget();
 });
 
+test('conserving mobile data is opt-in and stays with the device across accounts', async t => {
+  t.after(() => mail.writeConserveMobileData(false));
+  assert.equal(mail.readConserveMobileData(), false);
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  assert.equal(chat.conservePrefetch, false);
+  chat.setConserveMobileData(true);
+  unmount?.();
+  unmount = undefined;
+  await mail.forget();
+  assert.equal(mail.readConserveMobileData(), true);
+  await mail.remember(device);
+  const reopened = useMailbox(device, assert.fail, () => {}, {});
+  assert.equal(reopened.conservePrefetch, true); // Unknown network until the initial path report.
+  reopened.setConserveMobileData(false);
+  assert.equal(mail.readConserveMobileData(), false);
+});
+
 test('the device route indicator is opt-in, independent of transfer debug and only shows a current route', async t => {
   const { useNodeIndicator, setNodeIndicator, nodeIndicatorState: state } = indicator;
   t.after(() => { setDebugMode(false); setNodeIndicator(false); });

@@ -11,7 +11,9 @@ if (!process.versions.electron) {
       entryPoints: [path.join(__dirname, 'playback.jsx')], outfile: path.join(dir, 'gallery.js'),
       bundle: true, jsx: 'automatic', tsconfigRaw: {}, loader: { '.mp4': 'base64' },
       nodePaths: [path.resolve(__dirname, '../../node_modules')],
-      alias: { 'react-native': path.resolve(__dirname, '../../src/adapters/native.ts') },
+      alias: Object.fromEntries(Object.entries(require('../../tsconfig.json').compilerOptions.paths)
+        .filter(([, [source]]) => source.startsWith('./src/adapters/'))
+        .map(([name, [source]]) => [name, path.resolve(__dirname, '../..', source)])),
       define: { 'process.env.NODE_ENV': '"production"' },
     });
     fs.writeFileSync(path.join(dir, 'index.html'),
@@ -47,7 +49,7 @@ if (!process.versions.electron) {
     };
     const samples = { baseline: sample() };
     const timer = setInterval(sample, 75);
-    for (const [step, color] of Object.entries({ first: 'red', next: 'blue', back: 'red',
+    for (const [step, color] of Object.entries({ photos: null, first: 'red', next: 'blue', back: 'red',
       warm1: 'red', warm2: 'red', cancel: 'blue', switchAccount: 'blue', close: null })) {
       const state = await page.executeJavaScript('window.steps.' + step + '()', true);
       if (color) {

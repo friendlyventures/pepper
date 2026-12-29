@@ -130,6 +130,13 @@ export default function Settings() {
                 {chevron}
               </Pressable>
             </>}
+            {chat.setConserveMobileData && <>
+              {divider}
+              <SettingSwitchRow testID="conserve-mobile-data" title="Conserve mobile data"
+                detail="Skip preloading nearby photos and videos on cellular and metered networks."
+                icon={icon('antenna.radiowaves.left.and.right')} value={!!chat.conserveMobileData}
+                onValueChange={chat.setConserveMobileData} />
+            </>}
             {setHideSenderByDefault && <>
               {divider}
               <SettingSwitchRow testID="hide-sender-by-default" title={hideSenderLabel} detail={hideSenderHint(canSyncForwarding)}

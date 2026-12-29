@@ -16,7 +16,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarget, type PhotoRequest, photoQuoteCorners, usePhotoSource } from '../MessagePhoto';
 import { useChat } from '../chatContext';
 import { peerId } from '../groups';
-import { canPreloadPhoto, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
+import { canPreloadMedia, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
 import { useMediaGallery } from '../useConversationHistory';
 import { DownloadProgress } from '../TransferProgress';
 import { ClipPosters, DraftClip, GalleryClip, MotionClip, type MotionPlayback } from './MessageClip';
@@ -167,7 +167,7 @@ function GalleryImage({ source, current, onLoad, onError }: {
     // so a swipe never has to replace a visibly lower-range preview.
     if (Platform.OS === 'ios') return <AdaptiveImage source={{ uri: source }} preferHighDynamicRange={foreground}
       cachePolicy="none" contentFit="contain" style={StyleSheet.absoluteFill} accessible={false}
-      onLoad={onLoad} onError={() => setFallback(source)} />;
+      onDisplay={onLoad} onError={() => setFallback(source)} />;
   }
   return <Image source={{ uri: source }} style={StyleSheet.absoluteFill} resizeMode="contain"
     fadeDuration={0} accessible={false} onLoad={onLoad} onError={onError} />;
@@ -179,14 +179,15 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   message: Message; ready?: string; current: boolean;
   onReady: (uri: string | undefined) => void;
 }) {
-  const mode = current || canPreloadPhoto(message) ? true : 'cached';
-  const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, mode);
-  // Each keyed page gets one promotion. Keep an in-flight preload, but if
-  // it failed, give selection its own attempt before showing manual Retry.
-  const [promoting, setPromoting] = useState(!current && mode === true);
-  if (promoting && current && source !== undefined) {
-    setPromoting(false);
-    if (source === null) retry();
+  const { connection, nodePath, conservePrefetch } = useChat();
+  const preload = !conservePrefetch && canPreloadMedia(message, connection === 'online' ? nodePath : undefined);
+  const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, current || preload ? true : 'cached');
+  // The route can improve while this page is offscreen. Promote its existing
+  // request on selection, retrying only a completed speculative failure.
+  const [wasCurrent, setWasCurrent] = useState(current);
+  if (wasCurrent !== current) {
+    setWasCurrent(current);
+    if (current && source === null) retry();
   }
   const { width, height } = useWindowDimensions();
   const { s: styles } = useStyles();
@@ -210,7 +211,7 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   const size = { width: iw * fit, height: ih * fit };
   const image = <>
     {/* A preview is display-only. Save, copy and motion still require the decoded source. */}
-    {!source && !notificationThumbnail && <View pointerEvents="none"
+    {!decoded && !notificationThumbnail && <View pointerEvents="none"
       style={[size, { position: 'absolute', backgroundColor: mediaControl.fill }]} />}
     {notificationThumbnail && !decoded && <Image source={{ uri: 'data:image/jpeg;base64,' + notificationThumbnail }}
       style={StyleSheet.absoluteFill} resizeMode="contain" fadeDuration={0} accessible={false} />}
@@ -266,7 +267,10 @@ function PhotoLightbox({ photo, onReply, ...viewer }: ViewerProps & {
       showAlert('Photo unavailable', 'The original photo is no longer in this conversation.');
     }
   }, [photo.fromQuote, viewer.page.key, origin, current]);
-  useLayoutEffect(() => prioritizeMedia?.(viewer.page.key), [prioritizeMedia, viewer.page.key]);
+  const viewing = !!current && chat.connection !== 'revoked';
+  useLayoutEffect(() => {
+    if (viewing) return prioritizeMedia?.(viewer.page.key, items);
+  }, [viewing, prioritizeMedia, viewer.page.key, items]);
   useEffect(() => {
     setBusy(true, 'automatic');
     return () => setBusy(false, 'automatic');

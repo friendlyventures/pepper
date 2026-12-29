@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { registerHooks } from 'node:module';
-import { canPreloadPhoto, canShowInChat, galleryItems, galleryKey, galleryWindow, hasChatMessage, isReplyablePhoto } from '../mediaGallery.ts';
+import { canPreloadMedia, createGalleryPrefetch, canPreloadPhoto, canShowInChat, galleryItems, galleryKey, galleryWindow, hasChatMessage, isReplyablePhoto } from '../mediaGallery.ts';
 import { mediaReturn } from '../mediaReturn.ts';
 
 const hooks = registerHooks({ resolve: (name, context, next) => next(name === './mediaGallery' ? './mediaGallery.ts' : name, context) });
@@ -89,4 +89,56 @@ test('neighbor downloads are restricted to small stills including any embedded m
   assert.equal(fits({ kind: 'video' }), false);
   assert.equal(fits({ kind: 'gif' }), false);
   assert.equal(canPreloadPhoto({ image: {}, notificationPreview: true }), false);
+});
+
+test('direct neighbors include size-less inline clips and extended photos, never large videos or unconfirmed data', () => {
+  for (const image of [{ kind: 'gif' }, { kind: 'video' }, { size: 4 * 1024 ** 2 }]) {
+    assert.equal(canPreloadMedia({ image }, 'direct'), true);
+    assert.equal(canPreloadMedia({ image }, 'relay'), false);
+    assert.equal(canPreloadMedia({ image }), false);
+  }
+  for (const extra of [{ notificationPreview: true }, { status: 'failed' }, { status: 'queued' }]) {
+    assert.equal(canPreloadMedia({ image: {}, ...extra }, 'direct'), false);
+  }
+  assert.equal(canPreloadMedia({ image: { kind: 'video', size: 4 * 1024 ** 2 + 1 } }, 'direct'), false);
+});
+
+test('rapid gallery navigation warms only in the current direction and hands off a promoted read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const items = Array.from({ length: 10 }, (_, id) => ({ id: String(id), sender: 'a', recipient: 'b', image: {} }));
+  const key = i => galleryKey(items[i]);
+  const viewer = createGalleryPrefetch();
+  const calls = [];
+  const gate = Promise.withResolvers();
+  const load = (item, active) => {
+    calls.push({ id: item.id, active });
+    return gate.promise;
+  };
+  const select = (i, path = 'direct', spare = true) => viewer.select(key(i), items, path, load, () => spare, () => true);
+  const close = select(1);
+  t.mock.timers.tick(200);
+  close();
+  select(2)();
+  select(3);
+  assert.deepEqual(viewer.priority(), [key(3), key(4), key(2)]);
+  t.mock.timers.tick(200);
+  assert.deepEqual(calls.map(c => c.id), ['5']);
+  select(4);
+  assert.ok(calls[0].active());
+  select(4, 'relay');
+  assert.equal(calls[0].active(), false); // End speculative ownership when direct prefetch is disabled.
+  select(3);
+  assert.equal(calls[0].active(), false);
+  t.mock.timers.tick(200);
+  gate.resolve();
+  await Promise.resolve();
+  assert.deepEqual(calls.map(c => c.id), ['5', '1', '0']);
+  select(2, 'relay');
+  t.mock.timers.tick(200);
+  select(3, 'direct', false);
+  t.mock.timers.tick(200);
+  select(4)();
+  t.mock.timers.tick(200);
+  assert.deepEqual(calls.map(c => c.id), ['5', '1', '0']);
+  assert.deepEqual(viewer.priority(), []);
 });

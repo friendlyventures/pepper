@@ -86,6 +86,39 @@ struct ClipPlaybackTest {
         panel.load("invalid", key: "c")
         precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
 
+        // Return to an offscreen image after its full attachment has left
+        // the three-item window. Keep the correct pixels without stale actions.
+        panel.select(["c"], canReply: false, canShow: true)
+        panel.select(["b", "c"], canReply: true, canShow: true)
+        panel.progress("b", label: "Downloading", fraction: 0.25)
+        try await Task.sleep(for: .milliseconds(220))
+        precondition(still.image?.size.width == 64 && status.isHidden && progress.isHidden)
+        precondition(panel.contentView?.menu(for: rightClick) == nil)
+        try await Task.sleep(for: .milliseconds(340))
+        precondition(still.image != nil && status.isHidden && !progress.isHidden)
+        precondition(progress.style == .bar && progress.doubleValue == 0.25)
+        panel.load(full, key: "b")
+        for _ in 0..<100 where !more.isEnabled {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(more.isEnabled && progress.isHidden)
+
+        // A clip can arrive with its poster still decoding. The player must
+        // receive that late poster without needing a second navigation.
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: "../../node/tests/fixtures/clip.mp4"))
+        let clip = ClipSource(bytes)!
+        let movie = PhotoLightbox(display: NSScreen.main!, item: .clip(clip, CGSize(width: 160, height: 96),
+            loop: false, hdrSize: 0), gallery: "test", key: "movie")
+        let photoView = movie.contentView!.subviews.compactMap { $0 as? NSImageView }.first!
+        let player = photoView.subviews.compactMap { $0 as? ClipSurface }.first!
+        for _ in 0..<200 where clip.galleryPoster == nil { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(clip.galleryPoster != nil)
+        precondition(player.layer?.sublayers?.contains { $0.contents != nil } == true)
+        movie.select(["other", "movie"], canReply: false, canShow: true)
+        precondition(photoView.image != nil)
+        movie.select(["movie", "other"], canReply: false, canShow: true)
+        precondition(photoView.subviews.contains { $0 is ClipSurface })
+
         deck.sources = [:]
         precondition(layer.contents == nil)
 

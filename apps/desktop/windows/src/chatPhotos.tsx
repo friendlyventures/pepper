@@ -40,14 +40,15 @@ function usePoster(message: Message, visible: boolean) {
   return {
     onLoadStart,
     frameReady: decoded,
+    lastPoster: key && decoded ? posters?.get(key) : undefined,
     poster: frame ? <img className="chat-gif-poster" src={frame} alt="" draggable={false}/> : null,
   };
 }
 
 function useMedia(message: Message, enabled: boolean | 'cached', initial?: string, selected = true) {
-  const { source: uri, failed, retry } = useMediaSource(message, enabled, initial);
+  const { source: uri, failed, retry, notificationThumbnail } = useMediaSource(message, enabled, initial);
   const poster = usePoster(message, !!enabled && selected && uri !== null);
-  return { uri, failed, retry, ...poster };
+  return { uri, failed, retry, notificationThumbnail, ...poster };
 }
 
 export type PhotoSelection = { message: Message; uri?: string };
@@ -202,15 +203,14 @@ function MediaPage(props: PageProps) {
     return <VideoPage {...props} inline={media.uri}/>;
   }
   if (deferred) return <VideoPage {...props}/>;
-  if (selected) return <MediaViewer {...props} {...media}/>;
-  // Decode only stills. Hidden players would continue to own decoders and
-  // audio sessions. Keep the reader mounted when a neighbor becomes active.
-  return media.uri && !props.message.image?.kind
-    ? <img hidden alt="" src={media.uri} ref={warmStill}/> : null;
+  // Keep the actual still in the keyed page, including its decode state.
+  // Only the selected page may mount a player or own a decoder session.
+  return selected || (media.uri && !props.message.image?.kind)
+    ? <MediaViewer {...props} {...media}/> : null;
 }
 
 function warmStill(image: HTMLImageElement | null) {
-  if (image) void image.decode().catch(() => { /* Surface errors on selection. */ });
+  if (image) void image.decode().catch(() => { /* Handled by the img error event. */ });
 }
 
 function VideoPage(props: PageProps & { inline?: string }) {
@@ -262,7 +262,7 @@ function VideoPage(props: PageProps & { inline?: string }) {
   // the already downloaded base and fall back exactly once, without a retry.
   const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
   return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
-    retry={() => setClip(undefined)} failed={failed} {...poster} />;
+    retry={() => setClip(undefined)} failed={failed} notificationThumbnail={props.message.notificationThumbnail} {...poster} />;
 }
 
 type Portrait = { uri: string; caption: string; dismiss: () => void; failed: () => void };
@@ -271,6 +271,7 @@ type GalleryPage = PageProps & ReturnType<typeof useMedia> & { blob?: Blob };
 function MediaViewer(props: GalleryPage | Portrait) {
   const { uri, dismiss, failed } = props;
   const page = 'message' in props ? props : undefined;
+  const selected = !page || page.mode === 'selected';
   const { message, initial, navigate, position = 0, total = 1, onWheel, retry, poster, onLoadStart } = page ?? {};
   // A native menu can outlive a change to the chat's permissions.
   const actions = useRef(page);
@@ -286,15 +287,21 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [decoded, setDecoded] = useState<string>();
-  const opening = uri === undefined || (!!uri && (video || gif ? !page?.frameReady : decoded !== uri));
+  const opening = selected && (uri === undefined || (!!uri && (video || gif ? !page?.frameReady : decoded !== uri)));
+  const presented = useEffectEvent((source: string) => page?.presented(source));
+  const readyFrame = video || gif ? page?.lastPoster : decoded === uri ? uri : undefined;
+  useLayoutEffect(() => {
+    if (selected && readyFrame) presented(readyFrame);
+  }, [selected, readyFrame]);
+  const thumbnail = !poster && opening && page?.notificationThumbnail;
+  const hasCover = !!(thumbnail || poster);
   useLayoutEffect(() => {
     if (!opening) { setWaiting(false); return; }
-    const timer = window.setTimeout(() => setWaiting(true), 160);
+    const timer = window.setTimeout(() => setWaiting(true), hasCover ? 600 : 160);
     return () => window.clearTimeout(timer);
-  }, [opening]);
-  const thumbnail = !poster && opening && message?.notificationThumbnail;
-  const preview = thumbnail ? 'data:image/jpeg;base64,' + thumbnail
-    : !poster && opening && !waiting && page?.previousFrame;
+  }, [opening, hasCover]);
+  const previous = !poster && !thumbnail && opening && page?.previousFrame;
+  const preview = thumbnail ? 'data:image/jpeg;base64,' + thumbnail : previous;
   const reply = preview ? undefined : page?.reply;
   const canOpenMenu = !preview && (!!uri || !!page?.showInChat);
   const anchor = useRef<{ x: number; y: number; u: number; v: number } | undefined>(undefined);
@@ -305,6 +312,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const surface = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const menuOpen = useRef(false);
+  const visit = useRef(0);
   const touch = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const dragged = useRef(false);
   const hide = () => {
@@ -324,6 +332,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
   };
   const togglePlayback = () => {
     if (motionSize && uri) {
+      if (previous) return;
       show();
       if (motion) return finishMotion(false);
       setError('');
@@ -362,12 +371,13 @@ function MediaViewer(props: GalleryPage | Portrait) {
   };
   const menu = async (x: number, y: number) => {
     if (!canOpenMenu || menuOpen.current) return;
+    const current = visit.current;
     menuOpen.current = true;
     show();
     try {
       const action = uri ? await photoMenu(Math.round(x), Math.round(y), !!reply, !!page?.showInChat, (page?.blob?.size ?? 0) <= videoCopyLimit)
         : await sharedMediaMenu(Math.round(x), Math.round(y)) ? 'showInChat' : null;
-      if (!surface.current) return;
+      if (!surface.current || current !== visit.current) return;
       if (action === 'reply') actions.current?.reply?.();
       else if (action === 'showInChat') actions.current?.showInChat?.();
       else await act(action);
@@ -381,6 +391,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
   // Preserve the media point under the pointer when magnifying. The other
   // axis can remain letterboxed while the first already needs scrolling.
   const magnify = (scale: number, x = innerWidth / 2, y = innerHeight / 2) => {
+    if (previous) return;
     const rect = surface.current?.querySelector('img, video')?.getBoundingClientRect();
     if (!rect?.width || !rect.height) return;
     anchor.current = { x, y, u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height };
@@ -410,7 +421,16 @@ function MediaViewer(props: GalleryPage | Portrait) {
     if (event.key !== 'Tab') event.preventDefault();
     event.stopPropagation();
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!selected) {
+      setZoom(1);
+      setMotion(undefined);
+      setMuted(true);
+      setError('');
+      touch.current = null;
+      anchor.current = undefined;
+      return;
+    }
     show();
     const stage = surface.current!;
     const wheel = (event: WheelEvent) => pinch(event);
@@ -418,12 +438,14 @@ function MediaViewer(props: GalleryPage | Portrait) {
     const listener = (event: KeyboardEvent) => shortcut(event);
     window.addEventListener('keydown', listener, true);
     return () => {
+      visit.current++;
       window.clearTimeout(timer.current);
       stage.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', listener, true);
     };
-  }, []);
+  }, [selected]);
   useLayoutEffect(() => {
+    if (!selected) return;
     const stage = surface.current!;
     const point = anchor.current;
     const rect = stage.querySelector('img, video')?.getBoundingClientRect();
@@ -431,11 +453,17 @@ function MediaViewer(props: GalleryPage | Portrait) {
     stage.scrollBy(rect.left + point.u * rect.width - point.x, rect.top + point.v * rect.height - point.y);
     anchor.current = undefined;
   }, [zoom]);
+  const still = uri && !gif && !video ? <img alt={caption || 'Photo'} src={uri}
+    ref={selected ? undefined : warmStill} onLoad={() => setDecoded(uri)}
+    onError={failed} draggable={false}/> : null;
+  // Match the active DOM hierarchy so promotion keeps the very same img.
+  // No hidden HUD, player, shortcuts, or document listeners.
+  if (!selected) return <div hidden><div>{still}</div></div>;
   return <div className="chat-viewer" onMouseMove={show} onFocus={show} data-hud={visible || !!error} data-video={video}>
     <div className="chat-viewer-stage" ref={surface} data-zoom={zoom > 1}
       style={{ '--aspect': aspect, '--zoom': zoom } as CSSProperties}
       onClick={e => {
-        if (dragged.current || e.target instanceof HTMLButtonElement) return;
+        if (previous || dragged.current || e.target instanceof HTMLButtonElement) return;
         if (e.target === e.currentTarget && uri && zoom === 1) return dismiss();
         if (video || !visible) show();
         else hide();
@@ -485,15 +513,15 @@ function MediaViewer(props: GalleryPage | Portrait) {
         : gif || video ? <video ref={stopOnDetach} aria-label={caption || (gif ? 'GIF' : 'Video')} src={uri}
           autoPlay={video && initial !== undefined} controls={video && zoom === 1} muted={gif} loop={gif} playsInline disablePictureInPicture
           controlsList="nofullscreen nodownload noremoteplayback" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={failed} onLoadStart={onLoadStart}/>
-        : <img alt={caption || 'Photo'} src={uri} onLoad={() => { setDecoded(uri); page?.presented(uri); }}
-          onError={failed} draggable={false}/>}
-      {preview && <img alt="" src={preview} draggable={false} style={{ pointerEvents: 'none' }}/>}
+        : still}
+      {preview && <img alt="" src={preview} inert draggable={false} style={{ pointerEvents: 'none' }}
+        className={previous ? 'chat-previous-frame' : undefined}/>}
       {uri && !!motionSize && motion && <MotionClip src={motion} muted={muted} finish={finishMotion}/>}
       {poster}
       {message && uri === undefined && waiting && <PhotoDownload message={message}/>}
     </div>
     <div className="chat-hud" ref={controls}>
-      {uri && !!motionSize && <div className="chat-motion-controls" data-glass="toolbar" role="group" aria-label="Live Photo">
+      {uri && !!motionSize && !previous && <div className="chat-motion-controls" data-glass="toolbar" role="group" aria-label="Live Photo">
         <Glass/>
         <button aria-label={motion ? 'Stop Live Photo' : 'Play Live Photo'} title={motion ? 'Stop Live Photo' : 'Play Live Photo'}
           onClick={togglePlayback}>
@@ -507,7 +535,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
       <div data-glass="toolbar" role="group" aria-label={total > 1 ? 'Media ' + (position + 1) + ' of ' + total : 'Media'}>
         <Glass/>
         {reply && <button aria-label="Reply" title="Reply (Ctrl+R)" aria-keyshortcuts="Control+R" onClick={reply}><Reply/></button>}
-        {video && <button aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlayback}>
+        {video && <button aria-label={playing ? 'Pause' : 'Play'} disabled={!uri} onClick={togglePlayback}>
           {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}
         </button>}
         <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!canOpenMenu}
@@ -550,12 +578,24 @@ export function Gallery({ items, start, dismiss, reply, showInChat }: {
   const [key, setKey] = useState(initialKey);
   const cursor = galleryWindow(items, key);
   const { index, previous, next } = cursor;
-  const { account, connection, prioritizeMedia } = useChat();
+  const { account, connection, nodePath, prioritizeMedia } = useChat();
   const [owner] = useState(account.id);
   const [frame, setFrame] = useState<{ key: string; uri: string }>();
-  const pages = owner === account.id && connection !== 'revoked' ? galleryPages(cursor) : [];
+  const pages = owner === account.id && connection !== 'revoked'
+    ? galleryPages(cursor, connection === 'online' ? nodePath : undefined) : [];
   if (frame && !pages.some(({ item }) => galleryKey(item) === frame.key)) setFrame(undefined);
-  useLayoutEffect(() => prioritizeMedia?.(key), [prioritizeMedia, key]);
+  // A short, inert transition under slow progress. Drop it entirely on a
+  // stall, even when the neighboring page is still available.
+  useLayoutEffect(() => {
+    if (!frame || frame.key === key) return;
+    const timer = window.setTimeout(() => setFrame(undefined), 1200);
+    return () => window.clearTimeout(timer);
+  }, [key, frame]);
+  const selected = pages.length ? key : undefined;
+  const latestItems = useEffectEvent(() => items);
+  useLayoutEffect(() => {
+    if (selected) return prioritizeMedia?.(selected, latestItems());
+  }, [prioritizeMedia, selected]);
   const navigate = (step: number) => {
     const neighbor = step < 0 ? previous : next;
     if (neighbor) setKey(galleryKey(neighbor));

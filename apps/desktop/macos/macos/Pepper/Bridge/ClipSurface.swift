@@ -467,6 +467,7 @@ final class ClipSurface: NSView, LightboxSurface {
     @objc var hdrSize = 0
     @objc var onDecodeError: (([String: Any]) -> Void)?
     var onClipEnd: (() -> Void)?
+    var onFirstFrame: (() -> Void)?
     @objc var onPlaybackEnd: (([String: Any]) -> Void)?
     @objc var muted = false { didSet { syncPlayback() } }
     @objc var playing = false { didSet { syncPlayback() } }
@@ -533,12 +534,15 @@ final class ClipSurface: NSView, LightboxSurface {
 
     private func installPoster(_ frame: CGImage?, gravity: CALayerContentsGravity) {
         wantsLayer = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         poster.contentsGravity = gravity
         poster.masksToBounds = true
         poster.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         poster.frame = video.bounds
         video.addSublayer(poster)
         poster.contents = frame
+        CATransaction.commit()
         updatePlaceholder()
     }
 
@@ -549,6 +553,10 @@ final class ClipSurface: NSView, LightboxSurface {
         CATransaction.setDisableActions(true)
         poster.isHidden = displaying
         CATransaction.commit()
+        if displaying || poster.contents != nil {
+            onFirstFrame?()
+            onFirstFrame = nil
+        }
         if !loading || displaying || poster.contents != nil {
             spinner?.stopAnimation(nil)
             spinner?.removeFromSuperview()
@@ -564,8 +572,15 @@ final class ClipSurface: NSView, LightboxSurface {
         }
     }
 
+    // An offscreen decode can finish after paging has already started the
+    // player. Attach that snapshot to this source only, until AV has pixels.
+    func installGalleryPoster(for source: ClipSource) {
+        guard self.source === source, let frame = source.galleryPoster else { return }
+        installPoster(frame, gravity: .resizeAspect)
+    }
+
     private func preparePoster(_ item: AVPlayerItem) {
-        guard posters != nil || poster.contents != nil else { return }
+        guard posters != nil || poster.contents != nil || onFirstFrame != nil else { return }
         ready = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak item] _, _ in
             DispatchQueue.main.async {
                 if let item, self?.video.player?.currentItem === item { self?.updatePlaceholder() }
