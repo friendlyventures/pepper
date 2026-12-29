@@ -27,6 +27,16 @@ fn prove() -> Check<()> {
     if std::env::args_os().len() != 2 {
         return Err("No arguments expected".into());
     }
+    let mut profile = worker::Profile::create()?;
+    let result = present();
+    profile.remove()?;
+    eprintln!("Removed test AppContainer profile");
+    result?;
+    println!("PASS AppContainer, WARP, decoded red, revoke, stale frame ignored");
+    Ok(())
+}
+
+fn present() -> Check<()> {
     let gpu = Warp::new()?;
     let epoch = 1;
     let mut target = Target::new(&gpu, epoch)?;
@@ -53,9 +63,7 @@ fn prove() -> Check<()> {
         target.expect_red(false)
     })();
     worker.finish()?;
-    result?;
-    println!("PASS AppContainer, WARP, decoded red, revoke, stale frame ignored");
-    Ok(())
+    result
 }
 
 // Exit stages stay visible even though no console or control pipe is inherited.

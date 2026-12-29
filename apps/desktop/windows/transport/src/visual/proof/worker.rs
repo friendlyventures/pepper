@@ -1,5 +1,5 @@
 //! One suspended copy of the current executable, restricted before its first
-//! instruction. No profile creation, ACL changes, network, or child processes.
+//! instruction. Register a temporary user profile without changing any ACLs.
 use super::Check;
 use std::{
     env,
@@ -15,7 +15,13 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
-        Security::{Isolation::DeriveAppContainerSidFromAppContainerName, *},
+        Security::{
+            Isolation::{
+                CreateAppContainerProfile, DeleteAppContainerProfile,
+                DeriveAppContainerSidFromAppContainerName,
+            },
+            *,
+        },
         System::{JobObjects::*, SystemInformation::GetWindowsDirectoryW, Threading::*},
     },
     core::{PCWSTR, PWSTR, w},
@@ -31,10 +37,11 @@ impl Drop for Owned {
 }
 
 struct Sid(PSID);
+const PROFILE: PCWSTR = w!("Pepper.VisualProof");
 impl Sid {
     fn new() -> Check<Self> {
         Ok(Self(unsafe {
-            DeriveAppContainerSidFromAppContainerName(w!("Pepper.VisualProof"))?
+            DeriveAppContainerSidFromAppContainerName(PROFILE)?
         }))
     }
 }
@@ -42,6 +49,44 @@ impl Drop for Sid {
     fn drop(&mut self) {
         unsafe {
             FreeSid(self.0);
+        }
+    }
+}
+
+// Deriving a SID does not register a per-user AppContainer. Only a successful
+// create grants ownership. In particular, never reuse or delete an existing one.
+pub struct Profile(Option<Sid>);
+
+impl Profile {
+    pub fn create() -> Check<Self> {
+        let sid = unsafe {
+            CreateAppContainerProfile(PROFILE, PROFILE, w!("Pepper synthetic video test"), None)
+        }
+        .map_err(|e| format!("Register test AppContainer: {e}"))?;
+        Ok(Self(Some(Sid(sid))))
+    }
+
+    pub fn remove(&mut self) -> Check<()> {
+        if self.0.take().is_some() {
+            for delay in [0, 50, 200, 500] {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                match unsafe { DeleteAppContainerProfile(PROFILE) } {
+                    Ok(()) => return Ok(()),
+                    Err(e) if delay == 500 => {
+                        return Err(format!("Remove test AppContainer: {e}").into());
+                    }
+                    Err(_) => continue,
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        if let Err(error) = self.remove() {
+            eprintln!("{error}");
         }
     }
 }
@@ -100,7 +145,18 @@ impl Drop for Attributes {
 
 pub struct Worker {
     process: Owned,
-    _job: Owned,
+    job: Option<Owned>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Also on verification failure or timeout, kill before waiting so the
+        // child releases its profile handles before the profile is deleted.
+        drop(self.job.take());
+        unsafe {
+            WaitForSingleObject(self.process.0, 5000);
+        }
+    }
 }
 
 impl Worker {
@@ -210,10 +266,10 @@ impl Worker {
             drop(guard);
             let child = Self {
                 process: Owned(info.hProcess),
-                _job: job,
+                job: Some(job),
             };
             let thread = Owned(info.hThread);
-            verify(child.process.0)?;
+            verify(child.process.0).map_err(|e| format!("Verify suspended worker token: {e}"))?;
             let mut image = vec![0u16; 32768];
             let mut len = image.len() as u32;
             QueryFullProcessImageNameW(
