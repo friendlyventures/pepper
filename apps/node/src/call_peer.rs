@@ -117,6 +117,7 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
         if ready {
             home.with_calls(move |hub| {
                 if let Some(member) = hub.members.get_mut(&me) {
+                    // The probing device receives this result in its sync.
                     member.probes.insert(
                         peer,
                         Capability {
@@ -124,7 +125,6 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
                             ready: true,
                         },
                     );
-                    member.wake();
                 }
                 Ok(())
             })
@@ -277,18 +277,24 @@ impl Hub {
         frame: Frame,
         time: i64,
     ) -> Result<()> {
-        self.expire(time)?;
         ensure!(
             home.probe.is_some() && me != peer && !self.members.contains_key(&peer),
             Denied::Unknown
         );
         let account = self.members.get(&me).ok_or(Denied::CallUnavailable)?;
-        ensure!(account.eligible(peer, None, time)?, Denied::CallUnavailable);
         let id = match frame {
-            Frame::Probe => return Ok(()),
-            Frame::Ring { id, started } => return self.incoming(home, me, peer, id, started, time),
+            Frame::Probe => {
+                ensure!(account.eligible(peer, None, time)?, Denied::CallUnavailable);
+                return Ok(());
+            }
+            Frame::Ring { id, started } => {
+                self.expire_for(me, time)?;
+                return self.incoming(home, me, peer, id, started, time);
+            }
             Frame::Connected { id, .. } | Frame::Finished { id, .. } => id,
         };
+        self.expire_for(me, time)?;
+        let account = self.members.get(&me).ok_or(Denied::CallUnavailable)?;
         let i = self.position(me).ok_or(Denied::CallUnavailable)?;
         let call = &mut self.live[i];
         let remote = call.remote.as_mut().ok_or(Denied::CallUnavailable)?;
@@ -369,8 +375,9 @@ impl Hub {
             id.get_version_num() == 4 && started > time - RING_MS && started <= time + 5_000,
             Denied::Invalid
         );
-        if let Some(i) = self.position(me) {
-            let call = &mut self.live[i];
+        let current = self.position(me);
+        if let Some(i) = current {
+            let call = &self.live[i];
             if call.id == id && call.parties == [peer, me] && call.started == started {
                 ensure!(call.remote.is_some(), Denied::CallUnavailable);
                 return Ok(());
@@ -380,11 +387,20 @@ impl Hub {
                 call.parties == [me, peer] && call.answered.is_none() && peer < me,
                 Denied::CallUnavailable
             );
+        }
+        let member = self.members.get_mut(&me).ok_or(Denied::CallUnavailable)?;
+        ensure!(member.eligible(peer, None, time)?, Denied::CallUnavailable);
+        member.inbound.retain(|t| *t > time - 60_000);
+        ensure!(member.inbound.len() < 12, Denied::Capacity);
+        if let Some(i) = current {
+            // Never let a delayed replay displace a newer outgoing call.
+            ensure!(
+                member.with(|s| s.prior(id))?.is_none(),
+                Denied::CallUnavailable
+            );
             self.complete(i, time, "canceled")?;
         }
         let member = self.members.get_mut(&me).ok_or(Denied::CallUnavailable)?;
-        member.inbound.retain(|t| *t > time - 60_000);
-        ensure!(member.inbound.len() < 12, Denied::Capacity);
         member.with(|s| {
             ensure!(
                 s.trusted(peer)? && s.prior(id)?.is_none(),

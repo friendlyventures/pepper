@@ -79,7 +79,6 @@ const GROUP: &[u8] = b"pepper/group/2";
 // Only peer protocols with identical framing and authorization may negotiate
 // both namespaces. Never include device, wake or worker sessions.
 const PEER_PROTOCOLS: &[&[u8]] = &[
-    crate::store::calls::peer::PROTOCOL,
     GROUP_BOTS,
     GROUP_POSTS,
     MENTION_DIRECT,
@@ -254,6 +253,9 @@ fn inbound_alpns(writes: MediaWrites, iroh_devices: bool, primary: bool) -> Vec<
         })
         .collect();
     let mut alpns = peer_alpns(&protocols);
+    // Calling first shipped under Pepper. Do not invent a legacy alias or
+    // negotiate a different ALPN when the remote home lacks signaling.
+    alpns.push(crate::store::calls::peer::PROTOCOL.to_vec());
     if iroh_devices {
         if primary {
             alpns.push(bot::ALPN.to_vec());
@@ -1431,6 +1433,22 @@ async fn dispatch_activity(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn call_alpn_is_peer_only_with_no_legacy_alias() {
+    let call = crate::store::calls::peer::PROTOCOL;
+    let alias = b"codename/calls/1";
+    assert_eq!(peer_alpns(&[call]), vec![call.to_vec()]);
+    assert_eq!(peer_protocol(alias), alias);
+    for devices in [false, true] {
+        let names = inbound_alpns(MediaWrites::LargeVideo, devices, true);
+        assert!(names.contains(&call.to_vec()));
+        assert!(!names.contains(&alias.to_vec()));
+        assert_eq!(names.contains(&device::PROTOCOL.to_vec()), devices);
+        assert_eq!(names.contains(&device::WAKE_PROTOCOL.to_vec()), devices);
     }
 }
 

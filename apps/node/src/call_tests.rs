@@ -33,13 +33,22 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
     assert_eq!(call(&b, &tablet, sync.clone()).await?["status"], 200);
     assert_eq!(call(&a, &phone, invite.clone()).await?["status"], 409);
     b.run(move |s| s.peer(alice, "Alice")).await?;
+    let idle = call(&a, &phone, sync.clone()).await?;
+    assert_eq!(idle["body"]["peers"], json!([]));
+    let ready = call(&a, &phone, json!({"action":"sync","probe":bob,"after":0})).await?;
+    assert_eq!(ready["body"]["peers"], json!([bob.to_string()]));
     assert_eq!(
-        call(&a, &phone, sync.clone()).await?["body"]["peers"],
-        json!([bob.to_string()])
+        ready["body"]["callsRevision"],
+        idle["body"]["callsRevision"]
     );
     wake.borrow_and_update();
     let outgoing = call(&a, &phone, invite.clone()).await?;
     assert_eq!(outgoing["body"]["active"]["state"], "ringing", "{outgoing}");
+    assert_eq!(outgoing["body"]["peers"], json!([bob.to_string()]));
+    assert_ne!(
+        idle["body"]["callsRevision"],
+        outgoing["body"]["callsRevision"]
+    );
     assert!(wake.has_changed()?);
     assert_eq!(call(&a, &phone, invite.clone()).await?, outgoing);
     assert_eq!(call(&a, &phone, signal.clone()).await?["status"], 409);
@@ -65,7 +74,9 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
         "connected"
     );
     assert_eq!(call(&a, &phone, signal.clone()).await?["status"], 200);
+    wake.borrow_and_update();
     assert_eq!(call(&a, &phone, signal.clone()).await?["status"], 200);
+    assert!(!wake.has_changed()?);
     assert_eq!(call(&a, &sibling, signal.clone()).await?["status"], 409);
     assert_eq!(
         call(&b, loser, sync.clone()).await?["body"]["active"],
@@ -82,7 +93,25 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
     assert_eq!(archive["body"]["history"].as_array().unwrap().len(), 1);
     assert_eq!(archive["body"]["history"][0]["outcome"], "completed");
     assert!(!archive.to_string().contains("address-for-accepted-device"));
-    assert!(b.run(|s| Ok(s.sync(0)?.messages.is_empty())).await?);
+    let page = b.sync_device(loser.clone(), 0, None).await?;
+    assert!(page.messages.is_empty());
+    assert_eq!(
+        serde_json::to_value(page)?["callsRevision"],
+        archive["body"]["callsRevision"]
+    );
+    wake.borrow_and_update();
+    let delta = call(
+        &b,
+        loser,
+        json!({"action":"sync","after":archive["body"]["history"][0]["seq"]}),
+    )
+    .await?;
+    assert_eq!(delta["body"]["history"], json!([]));
+    assert_eq!(
+        delta["body"]["callsRevision"],
+        archive["body"]["callsRevision"]
+    );
+    assert!(!wake.has_changed()?);
     Ok(())
 }
 
@@ -106,15 +135,13 @@ async fn federated_calls_negotiate_and_signal_between_two_homes() -> Result<()> 
     let b = Store::open(&dir.path().join("b"), Some("Bob"))?;
     let (alice, bob) = (a.account.id, b.account.id);
     a.peer(bob, "Bob")?;
-    b.peer(alice, "Alice")?;
     let (phone, laptop, tablet) = (a.test_device()?, b.test_device()?, b.test_device()?);
     let mut wake_a = a.subscribe(&phone)?;
     let mut wake_b = b.subscribe(&tablet)?;
     let ea = bind(a.key.clone(), relays.clone(), false).await?;
     let eb = bind(b.key.clone(), relays.clone(), false).await?;
     let a = Shared::new(a).with_federation(ea.clone(), relays.clone());
-    let b = Shared::new(b).with_federation(eb.clone(), relays);
-    let la = tokio::spawn(listen(a.clone(), ea.clone()));
+    let b = Shared::new(b).with_federation(eb.clone(), relays.clone());
     let lb = tokio::spawn(listen(b.clone(), eb.clone()));
     let limit = Duration::from_secs(7);
     timeout(limit, async { tokio::join!(ea.online(), eb.online()) }).await?;
@@ -122,13 +149,73 @@ async fn federated_calls_negotiate_and_signal_between_two_homes() -> Result<()> 
     let probe = json!({"action":"sync","probe":bob});
     let id = Uuid::new_v4();
     let invite = json!({"action":"invite","peer":bob,"id":id});
+    // One-way address-book membership cannot inspect the other account,
+    // even using an authenticated endpoint and the correct ALPN.
+    let untrusted = timeout(
+        limit,
+        crate::federation::connect_peer(
+            &ea,
+            relays.address(bob),
+            &[crate::store::calls::peer::PROTOCOL],
+        ),
+    )
+    .await??;
+    timeout(limit, untrusted.closed()).await?;
+    assert!(!wake_b.has_changed()?);
+    b.run(move |s| s.peer(alice, "Alice")).await?;
+    wake_b.borrow_and_update();
+    // A trusted endpoint running the new protocol can still have only
+    // legacy devices. A readiness probe cannot ring them or wake a sibling.
+    let connection = timeout(
+        limit,
+        crate::federation::connect_peer(
+            &ea,
+            relays.address(bob),
+            &[crate::store::calls::peer::PROTOCOL],
+        ),
+    )
+    .await??;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(br#"{"type":"probe"}"#).await?;
+    send.finish()?;
+    assert_eq!(timeout(limit, recv.read_to_end(1)).await??, [0]);
+    connection.close(0u32.into(), b"done");
+    assert!(!wake_b.has_changed()?);
     assert_eq!(call(&b, &laptop, sync.clone()).await?["status"], 200);
+    // While Alice's endpoint withholds its answer, Bob's archive and call
+    // hub must both remain available. Closing the connection fails closed.
+    let delayed = json!({"action":"sync","probe":alice});
+    let pending = call(&b, &laptop, delayed.clone());
+    tokio::pin!(pending);
+    let held = tokio::select! {
+        r=&mut pending => panic!("probe returned early {r:?}"),
+        c=async {ea.accept().await.unwrap().await} => c?,
+    };
+    let (tx, mut rx) = tokio::select! {
+        r=&mut pending => panic!("probe finished before delivery {r:?}"),
+        streams=held.accept_bi() => streams?,
+    };
+    assert_eq!(rx.read_to_end(128).await?, br#"{"type":"probe"}"#);
+    let other = timeout(Duration::from_secs(1), call(&b, &tablet, sync.clone())).await??;
+    assert_eq!(other["status"], 200);
+    held.close(0u32.into(), b"offline");
+    drop(tx);
+    let failed = pending.await?;
+    assert_eq!(failed["body"]["peers"], json!([]));
+    assert_eq!(call(&b, &laptop, delayed).await?, failed);
+    assert!(!wake_b.has_changed()?);
+    let la = tokio::spawn(listen(a.clone(), ea.clone()));
     assert_eq!(
         call(&a, &phone, sync.clone()).await?["body"]["peers"],
         json!([])
     );
     assert_eq!(call(&a, &phone, invite.clone()).await?["status"], 409);
+    wake_a.borrow_and_update();
+    wake_b.borrow_and_update();
+    assert_eq!(call(&a, &laptop, probe.clone()).await?["status"], 401);
     let ready = call(&a, &phone, probe.clone()).await?;
+    assert_eq!(call(&a, &phone, probe.clone()).await?, ready);
+    assert!(!wake_a.has_changed()? && !wake_b.has_changed()?);
     assert_eq!(ready["body"]["peers"], json!([bob.to_string()]), "{ready}");
     wake_b.borrow_and_update();
     assert_eq!(call(&a, &phone, invite.clone()).await?["status"], 200);

@@ -70,11 +70,18 @@ impl Member {
     }
     fn wake(&self) {
         let _ = self.with(|s| {
-            s.notify_devices();
+            s.notify_calls();
             Ok(())
         });
     }
     fn eligible(&self, peer: EndpointId, device: Option<Device>, time: i64) -> Result<bool> {
+        if !self
+            .leases
+            .iter()
+            .any(|(key, until)| *until > time && device.is_none_or(|id| id == *key))
+        {
+            return Ok(false);
+        }
         self.with(|s| {
             if !s.trusted(peer)? || s.retired(peer)? || s.is_bot(peer)? {
                 return Ok(false);
@@ -153,15 +160,28 @@ impl Call {
 }
 
 impl Store {
+    fn notify_calls(&self) {
+        self.calls_revision
+            .set((self.calls_revision.get() + 1) & MAX_SEQ as u64);
+        self.calls_missed.set(None);
+        self.notify_devices();
+    }
+
     fn history(&self, after: Option<i64>) -> Result<Value> {
         let seen: i64 =
             self.db
                 .query_row("SELECT coalesce(max(seen),0) FROM call_cursor", [], |r| {
                     r.get(0)
                 })?;
-        let missed: i64 = self.db.query_row(
-            "SELECT count(*) FROM call_history WHERE direction='incoming' AND outcome='missed' AND seq>?",
-            [seen],|r|r.get(0))?;
+        let missed = if let Some(count) = self.calls_missed.get() {
+            count
+        } else {
+            let count = self.db.query_row(
+                "SELECT count(*) FROM call_history WHERE direction='incoming' AND outcome='missed' AND seq>?",
+                [seen], |r| r.get(0))?;
+            self.calls_missed.set(Some(count));
+            count
+        };
         let order = if after.is_some() { "ASC" } else { "DESC" };
         let mut stmt = self.db.prepare(&format!(
             "SELECT seq,id,peer,direction,started,answered,ended,outcome
@@ -180,7 +200,9 @@ impl Store {
         if after.is_none() {
             rows.reverse();
         }
-        Ok(json!({"version":1,"history":rows,"seen":seen,"missed":missed,"more":more}))
+        Ok(
+            json!({"version":1,"callsRevision":self.calls_revision.get(),"history":rows,"seen":seen,"missed":missed,"more":more}),
+        )
     }
     fn prior(&self, id: Uuid) -> Result<Option<(String, String, Option<String>)>> {
         Ok(self
@@ -217,7 +239,7 @@ impl Hub {
                     params![time, outcome, call.id.to_string()],
                 )? > 0
                 {
-                    s.notify_devices();
+                    s.notify_calls();
                 }
                 Ok(())
             })?;
@@ -231,27 +253,46 @@ impl Hub {
 
     fn expire(&mut self, time: i64) -> Result<()> {
         for i in (0..self.live.len()).rev() {
-            let call = &self.live[i];
-            if call.remote.as_ref().is_some_and(|r| r.until <= time) {
-                self.complete(i, time, "interrupted")?;
-            } else if call.answered.is_none() && time >= call.started + RING_MS {
-                self.complete(i, call.started + RING_MS, "missed")?;
-            } else {
-                for side in 0..2 {
-                    if !call.local(side) {
-                        continue;
-                    }
-                    let m = &self.members[&call.parties[side]];
-                    if m.db.upgrade().is_none()
-                        || !m.eligible(call.parties[1 - side], call.devices[side], time)?
-                    {
-                        self.complete(i, time, "interrupted")?;
-                        break;
-                    }
+            self.expire_at(i, time)?;
+        }
+        self.members.retain(|_, m| m.db.upgrade().is_some());
+        Ok(())
+    }
+
+    fn expire_for(&mut self, who: EndpointId, time: i64) -> Result<()> {
+        if let Some(i) = self.position(who) {
+            self.expire_at(i, time)?;
+        }
+        Ok(())
+    }
+
+    fn expire_at(&mut self, i: usize, time: i64) -> Result<()> {
+        let call = &self.live[i];
+        if call.remote.as_ref().is_some_and(|r| r.until <= time) {
+            self.complete(i, time, "interrupted")?;
+        } else if call.answered.is_none() && time >= call.started + RING_MS {
+            self.complete(i, call.started + RING_MS, "missed")?;
+        } else {
+            for side in 0..2 {
+                if !call.local(side) {
+                    continue;
+                }
+                let m = &self.members[&call.parties[side]];
+                // A foreground lease must be valid at invitation time.
+                // Backgrounding mid-ring still permits a missed call.
+                let cutoff = if side == 1 && call.answered.is_none() {
+                    time - RING_MS
+                } else {
+                    time
+                };
+                if m.db.upgrade().is_none()
+                    || !m.eligible(call.parties[1 - side], call.devices[side], cutoff)?
+                {
+                    self.complete(i, time, "interrupted")?;
+                    break;
                 }
             }
         }
-        self.members.retain(|_, m| m.db.upgrade().is_some());
         Ok(())
     }
 
@@ -348,13 +389,7 @@ impl Hub {
     ) -> Result<Option<i64>> {
         use Request::*;
         let id = match request {
-            Sync { after, .. } => {
-                ensure!(
-                    after.is_none_or(|n| (0..=MAX_SEQ).contains(&n)),
-                    Denied::Invalid
-                );
-                return Ok(after);
-            }
+            Sync { after, .. } => return Ok(after),
             Seen { through } => {
                 self.members[&me].with(|s| {
                     let latest: i64 = s.db.query_row(
@@ -370,7 +405,7 @@ impl Hub {
                             [through],
                         )? > 0
                     {
-                        s.notify_devices();
+                        s.notify_calls();
                     }
                     Ok(())
                 })?;
@@ -415,7 +450,7 @@ impl Hub {
                                 params![time, id.to_string()],
                             )?;
                             ensure!(updated == 1, Denied::CallUnavailable);
-                            s.notify_devices();
+                            s.notify_calls();
                             Ok(())
                         })?;
                     }
@@ -472,10 +507,14 @@ impl Hub {
                 "UPDATE call_history SET ended=max(coalesce(answered,started),min(?,coalesce(answered,started)+?)),
                     outcome='interrupted' WHERE ended IS NULL",
                 params![time, LEASE_MS],
-            )? > 0 { s.notify_devices(); }
+            )? > 0 { s.notify_calls(); }
             s.account.id
         };
-        self.expire(time)?;
+        self.expire_for(me, time)?;
+        let probe = match &request {
+            Request::Sync { probe, .. } => *probe,
+            _ => None,
+        };
         let member = self.members.entry(me).or_insert_with(|| Member {
             db: home.downgrade(),
             leases: HashMap::new(),
@@ -483,49 +522,65 @@ impl Hub {
             inbound: Vec::new(),
             probes: HashMap::new(),
         });
-        member.leases.retain(|_, until| *until > time);
-        let joining = member.leases.is_empty() && matches!(request, Request::Sync { .. });
-        if matches!(request, Request::Sync { .. } | Request::Accept { .. })
-            || member.leases.contains_key(&device)
-        {
-            member.leases.insert(device, time + LEASE_MS);
-        }
+        member.leases.retain(|_, until| *until > time - RING_MS);
+        let renew = matches!(request, Request::Sync { .. } | Request::Accept { .. })
+            || member
+                .leases
+                .get(&device)
+                .is_some_and(|&until| until > time);
         let after = self.apply(home, me, device, request, time)?;
+        if renew {
+            self.members
+                .get_mut(&me)
+                .unwrap()
+                .leases
+                .insert(device, time + LEASE_MS);
+        }
         let mut response = self.members[&me].with(|s| {
             s.authorize(token)?;
             s.history(after)
         })?;
-        let mut peers = vec![];
-        for (&peer, m) in &self.members {
-            if peer != me
-                && self.members[&me].eligible(peer, Some(device), time)?
-                && m.eligible(me, None, time)?
-            {
-                peers.push(peer);
-                if joining {
-                    m.wake();
-                }
+        // The account list can be large. An idle heartbeat never visits
+        // another archive, and visibility on one device cannot reveal a
+        // sibling's connected call.
+        let mut peers = Vec::new();
+        if let Some(peer) = probe
+            && peer != me
+            && self.members[&me].eligible(peer, Some(device), time)?
+            && match self.members.get(&peer) {
+                Some(member) => member.eligible(me, None, time)?,
+                None => self.members[&me]
+                    .probes
+                    .get(&peer)
+                    .is_some_and(|c| c.ready(time)),
             }
+        {
+            peers.push(peer);
         }
-        for (&peer, cap) in &self.members[&me].probes {
-            if cap.ready(time)
-                && !self.members.contains_key(&peer)
-                && self.members[&me].eligible(peer, Some(device), time)?
-            {
-                peers.push(peer);
+        response["active"] = Value::Null;
+        if let Some(i) = self.position(me) {
+            let call = &self.live[i];
+            if let Some(active) = call.active(me, device, self) {
+                let peer = call.parties[1 - call.side(me)];
+                if !peers.contains(&peer) {
+                    peers.push(peer);
+                }
+                response["active"] = active;
             }
         }
         response["peers"] = json!(peers);
-        response["active"] = self
-            .position(me)
-            .and_then(|i| self.live[i].active(me, device, self))
-            .unwrap_or(Value::Null);
         Ok(response)
     }
 }
 
 impl Shared {
     pub(crate) async fn calls(&self, token: String, request: Request) -> Result<Value> {
+        if let Request::Sync {
+            after: Some(seq), ..
+        } = &request
+        {
+            ensure!((0..=MAX_SEQ).contains(seq), Denied::Invalid);
+        }
         if let Request::Sync {
             probe: Some(peer), ..
         } = &request
@@ -611,6 +666,12 @@ mod tests {
         hub.handle(&a, &phone, Request::Invite { peer: bob, id }, now)?;
         wake.borrow_and_update();
         let t = now + RING_MS;
+        // Simulate backgrounding near the end of a lease.
+        for until in hub.members.get_mut(&bob).unwrap().leases.values_mut() {
+            *until = now + 1;
+        }
+        hub.expire(now + 2)?;
+        assert!(hub.position(bob).is_some());
         hub.expire(t)?;
         assert!(wake.has_changed()?);
         assert!(hub.handle(&b, &laptop, Request::Accept { id }, t).is_err());
@@ -655,6 +716,12 @@ mod tests {
         assert_eq!(page["history"].as_array().unwrap().len(), 2);
         assert_eq!(page["history"][0]["outcome"], "interrupted");
         assert_eq!(page["history"][1]["outcome"], "interrupted");
+        // An older node knows only this retirement statement after rollback.
+        let s = b.store.lock().unwrap();
+        s.db.execute("INSERT INTO retirement VALUES(1,?)", [t])?;
+        let erased = s.history(None)?;
+        assert_eq!(erased["history"], json!([]));
+        assert_eq!(erased["seen"], 0);
         Ok(())
     }
 }

@@ -291,6 +291,8 @@ impl Message {
 pub struct Page {
     #[serde(rename = "callsVersion")]
     calls_version: u8,
+    #[serde(rename = "callsRevision")]
+    calls_revision: u64,
     #[serde(rename = "nodeRole")]
     node_role: crate::bots::roles::Role,
     #[serde(rename = "adminNodeUpdates", skip_serializing_if = "Option::is_none")]
@@ -414,6 +416,8 @@ pub struct Store {
     pub key: SecretKey,
     db: Connection,
     wake: tokio::sync::watch::Sender<u64>,
+    calls_revision: std::cell::Cell<u64>,
+    calls_missed: std::cell::Cell<Option<i64>>,
     registration: accounts::Registration,
     activity: activity::Activity,
     presence: presence::Presence,
@@ -970,6 +974,10 @@ impl Store {
             key,
             db,
             wake: tokio::sync::watch::Sender::new(0),
+            // Process-local cursors must differ after a restart, even if the
+            // first ordinary sync precedes reconciliation of a dropped call.
+            calls_revision: std::cell::Cell::new(uuid::Uuid::new_v4().as_u128() as u64 >> 11),
+            calls_missed: Default::default(),
             registration: Default::default(),
             activity: Default::default(),
             presence,
@@ -1498,6 +1506,7 @@ impl Store {
         self.append_bot_typing(&mut typing_remaining_ms, time)?;
         let mut page = Page {
             calls_version: 1,
+            calls_revision: self.calls_revision.get(),
             node_role: crate::bots::roles::Role::Member,
             admin_node_updates: None,
             node_updates: None,
