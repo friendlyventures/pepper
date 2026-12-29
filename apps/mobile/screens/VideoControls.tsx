@@ -1,12 +1,17 @@
 import { useEventListener } from 'expo';
 import type { VideoPlayer } from 'expo-video';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable as NativePressable, StyleSheet, Text, View } from 'react-native';
+import { GestureDetector, Pressable as GesturePressable, usePanGesture } from 'react-native-gesture-handler';
 
 import { videoSeekStep, videoTime } from '../videoControls';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { actionSize, cameraControl, mediaControl } from './theme';
+
+// Android can terminate the first JS responder after the gallery's delayed
+// single-tap reveal. Let the gallery's gesture handler own those taps too.
+const Pressable = Platform.OS === 'android' ? GesturePressable : NativePressable;
 
 type Props = {
   player: VideoPlayer; paused: boolean; silent: boolean; visible: boolean;
@@ -62,8 +67,15 @@ export function VideoControls({ player, paused, silent, visible, toggle, onScrub
     seekTo(player, target);
     setTime(target);
   }
-  function track(event: GestureResponderEvent) {
-    if (dragging.current && width.current > 0) seek(duration * event.nativeEvent.locationX / width.current);
+  function track(x: number) {
+    if (dragging.current && width.current > 0) seek(duration * x / width.current);
+  }
+  function begin(x: number) {
+    pauseIdle();
+    dragging.current = true;
+    onScrub(true);
+    setScrubMode(player, true);
+    track(x);
   }
   function finish() {
     if (!dragging.current) return;
@@ -72,12 +84,36 @@ export function VideoControls({ player, paused, silent, visible, toggle, onScrub
     onScrub(false);
     resumeIdle();
   }
+  const pan = usePanGesture({
+    enabled: Platform.OS === 'android' && seekable, minDistance: 0, maxPointers: 1, runOnJS: true,
+    onBegin: event => begin(event.x), onUpdate: event => track(event.x), onFinalize: () => finish(),
+  });
   const buttons = {
     accessibilityRole: 'button' as const, onFocus: () => onFocus(true), onBlur: () => onFocus(false),
     style: ({ pressed }: { pressed: boolean }) => [s.button, pressed && s.pressed],
   };
   const elapsed = videoTime(time);
   const total = videoTime(duration > 0 ? duration : NaN);
+  const seekBar = <View testID="video-seek" accessible accessibilityRole="adjustable" accessibilityLabel="Video position"
+    accessibilityValue={{ text: elapsed + ' of ' + total }} accessibilityState={{ disabled: !seekable }}
+    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+    onAccessibilityAction={({ nativeEvent }) => {
+      if (nativeEvent.actionName === 'increment') seek(time + videoSeekStep);
+      if (nativeEvent.actionName === 'decrement') seek(time - videoSeekStep);
+      resumeIdle();
+    }}
+    style={s.seek} onLayout={event => { width.current = event.nativeEvent.layout.width; }}
+    {...(Platform.OS !== 'android' && {
+      onStartShouldSetResponder: () => seekable,
+      onResponderGrant: event => begin(event.nativeEvent.locationX),
+      onResponderMove: event => track(event.nativeEvent.locationX),
+      onResponderRelease: finish, onResponderTerminate: finish,
+    })}>
+    <View pointerEvents="none" style={s.track}>
+      <View style={[s.fill, { width: `${fraction * 100}%` }]} />
+      <View style={[s.thumb, { left: `${fraction * 100}%` }]} />
+    </View>
+  </View>;
   return <View pointerEvents="box-none" style={[s.dock, {
     bottom: Math.max(bottom + 8, 24), left: paddingLeft + 16, right: paddingRight + 16,
   }]}>
@@ -92,29 +128,7 @@ export function VideoControls({ player, paused, silent, visible, toggle, onScrub
         <SymbolView name={paused ? 'play.fill' : 'pause.fill'} size={20} tintColor={cameraControl.ink} />
       </Pressable>
       <Text style={s.clock} numberOfLines={1} maxFontSizeMultiplier={1.2} adjustsFontSizeToFit accessible={false}>{elapsed}</Text>
-      <View testID="video-seek" accessible accessibilityRole="adjustable" accessibilityLabel="Video position"
-        accessibilityValue={{ text: elapsed + ' of ' + total }} accessibilityState={{ disabled: !seekable }}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onAccessibilityAction={({ nativeEvent }) => {
-          if (nativeEvent.actionName === 'increment') seek(time + videoSeekStep);
-          if (nativeEvent.actionName === 'decrement') seek(time - videoSeekStep);
-          resumeIdle();
-        }}
-        style={s.seek} onLayout={event => { width.current = event.nativeEvent.layout.width; }}
-        onStartShouldSetResponder={() => seekable}
-        onResponderGrant={event => {
-          pauseIdle();
-          dragging.current = true;
-          onScrub(true);
-          setScrubMode(player, true);
-          track(event);
-        }}
-        onResponderMove={track} onResponderRelease={finish} onResponderTerminate={finish}>
-        <View pointerEvents="none" style={s.track}>
-          <View style={[s.fill, { width: `${fraction * 100}%` }]} />
-          <View style={[s.thumb, { left: `${fraction * 100}%` }]} />
-        </View>
-      </View>
+      {Platform.OS === 'android' ? <GestureDetector gesture={pan}>{seekBar}</GestureDetector> : seekBar}
       <Text style={s.clock} numberOfLines={1} maxFontSizeMultiplier={1.2} adjustsFontSizeToFit accessible={false}>{total}</Text>
       <Pressable {...buttons} testID="video-audio" disabled={!visible || !sound}
         accessibilityLabel={!sound ? 'No audio' : muted ? 'Unmute video' : 'Mute video'} onPress={() => {
