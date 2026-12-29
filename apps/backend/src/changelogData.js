@@ -1,6 +1,29 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'node-1-1-4', builds: { node: '1.1.4' },
+    changes: [
+      'Everyone on the node can now turn on incoming voice calls on a supported phone. No server configuration is required.',
+      'Lock-screen ringing is off by default on each phone.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'voice-calls', builds: { ios: '1.1.3 · Internal TestFlight build 22', android: '1.1.3 · Google Play internal build 12', mac: '1.1.17', windows: '1.1.16' },
+    changes: [
+      'Both people need an updated app and Pepper Node 1.1.3 or later.',
+      'Choose the phone button in a contact’s chat, then Voice call.',
+      'Use the down arrow to keep chatting during a call and select the name in the call bar to return.',
+      'Open Calls in the Chats menu to see recent and missed calls across your devices.',
+      'To answer calls on a locked phone, update to Pepper Node 1.1.4 or later. Turn on message notifications and Incoming voice calls in Settings → Notifications on each phone.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'public-testflight-21', builds: { ios: '1.1.2 · Public TestFlight build 21' },
+    changes: [
+      'Public TestFlight testers can swipe through photos and videos in chat and limit nearby media downloads in Settings → Data and media.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'node-1-1-3', builds: { node: '1.1.3' },
     changes: [
       'This update prepares your node for voice calls between contacts once compatible apps are available.',
