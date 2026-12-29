@@ -588,7 +588,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       {...(!picked && plainText && messageActions)}>
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
       point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} /> :
-      <MessageText content={content} onMention={onMention} colors={c} desktop moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
+      <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
+        flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}
         style={[textMetrics, { color: mine ? c.onOutgoing : c.text }]} />}
     </View>
