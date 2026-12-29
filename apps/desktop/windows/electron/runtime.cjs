@@ -356,8 +356,37 @@ function readClock() {
   });
 }
 
-function voiceAvailable() {
-  return process.platform === 'win32' && !smoke && require('./voice.cjs').probe(binary('transport'));
+async function voiceAvailable() {
+  if (process.platform !== 'win32' || smoke) return false;
+  const { probe, visualProbe } = require('./voice.cjs');
+  const file = binary('transport');
+  const audio = await probe(file);
+  // A separately built and validated helper must explicitly report support.
+  return audio === 'home' && await visualProbe(file) ? 'visual' : audio;
+}
+
+function visualHost(win) {
+  const { screen, dialog } = require('electron');
+  const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  return {
+    visible,
+    focused: () => visible() && win.isFocused(),
+    cameraAllowed: () => systemPreferences.getMediaAccessStatus('camera') === 'granted',
+    owner: () => ({ hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid }),
+    size() {
+      const area = win.getContentBounds();
+      return { ...area, scale: screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
+    },
+    async confirmCamera() {
+      if (!visible()) return false;
+      const choice = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
+        message: 'Use your camera for this call?',
+        detail: 'Your contact can see you once video connects. You can turn the camera off at any time.',
+      });
+      return choice.response === 1;
+    },
+  };
 }
 
 function install(win, clock = null, voiceEnabled = false) {
@@ -369,7 +398,7 @@ function install(win, clock = null, voiceEnabled = false) {
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
-    });
+    }, spawn, voiceEnabled === 'visual' ? visualHost(win) : undefined);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && voiceEnabled;
   }
@@ -383,9 +412,13 @@ function install(win, clock = null, voiceEnabled = false) {
     powerMonitor.on('lock-screen', voice.reset);
     // Minimize keeps the call alive. Close also covers hiding to the tray.
     win.on('close', voice.reset);
+    if (voiceEnabled === 'visual') {
+      win.on('minimize', voice.hide);
+      win.on('hide', voice.hide);
+    }
   }
   const db = storage(app.getPath('userData'));
-  const client = transport((voiceEnabled === 'observation' || voiceEnabled === 'home') && voice.accountReply);
+  const client = transport(['observation', 'home', 'visual'].includes(voiceEnabled) && voice.accountReply);
   const keys = passkeys(win);
   // Iroh already watches native IP and route changes. Resume can leave
   // those unchanged even if the previous NAT mapping has expired.
@@ -450,6 +483,8 @@ function install(win, clock = null, voiceEnabled = false) {
       ipcMain.removeHandler('runtime:voice');
       powerMonitor.off('suspend', voice.reset);
       powerMonitor.off('lock-screen', voice.reset);
+      win.off('minimize', voice.hide);
+      win.off('hide', voice.hide);
     }
     reset();
   });

@@ -18,7 +18,7 @@ import { Inbox } from './Sidebar';
 import { restoreNotificationChoice } from './notificationChoice';
 import { useNotificationPhotos } from './notifications';
 import { SignIn } from './SignIn';
-import { onActivity, onOpenURL, setDark } from './shell';
+import { onActivity, onOpenURL, setCallScene, setDark } from './shell';
 import './app.css';
 
 const noop = () => {};
@@ -27,7 +27,7 @@ function Session({ device, disconnect, invitation, dismiss, focused }: {
   device: Device; disconnect: () => void; invitation: Invitation | null; dismiss: () => void; focused: boolean;
 }) {
   const present = useDesktopPresence(onActivity);
-  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, false, waitForChanges, present);
+  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, !!setCallScene, waitForChanges, present);
   useNotificationPhotos(device, chat.loadImage);
   const releases = useReleaseUpdates(chat.nodeUpdates?.current, chat.nodeUpdates && !chat.nodeUpdates.unsupported ? fetchReleases : false);
   useNodeReleaseHint(chat.nodeUpdates, releases.node);

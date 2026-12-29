@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitScreen, panScreen, presentationFrame, presentationKey } from './presentation.ts';
+import { fitScreen, panScreen, presentationFrame, presentationKey, sceneTransform } from './presentation.ts';
 
 const narrow = { width: 320, height: 400 };
 const wide = { width: 960, height: 540 };
 const screen = { width: 1920, height: 1080 };
+
+test('Windows center offsets and Mac frames agree across resize and rotation', () => {
+  const zoom = { scale: 2, x: -0.5, y: 0.5 };
+  for (const port of [narrow, wide]) {
+    for (const source of [screen, { width: 1080, height: 1920 }]) {
+      const mac = presentationFrame(port, source, zoom);
+      const win = sceneTransform(port, source, zoom);
+      assert.equal(win.zoom, zoom.scale);
+      assert.equal(win.panX + (port.width - mac.width) / 2, mac.left);
+      assert.equal(win.panY + (port.height - mac.height) / 2, mac.top);
+    }
+  }
+  assert.deepEqual(sceneTransform(narrow, { width: 0, height: 0 }, zoom), { zoom: 1, panX: 0, panY: 0 });
+});
 
 test('fit waits for a real frame and keeps letterboxing centered while dragging', () => {
   assert.equal(presentationFrame(narrow, { width: 0, height: 0 }, fitScreen), undefined);

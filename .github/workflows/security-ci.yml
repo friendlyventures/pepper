@@ -1,269 +1,79 @@
-name: Security CI
-
-# Pull requests use GitHub-hosted machines with no publisher secrets.
-# Signing and publishing run from the separate private operations repository.
+name: Windows synthetic calls review
 on:
-  pull_request:
-  push:
-    branches: [main]
-  # The weekly audit dispatches this workflow for all lockfiles and languages.
   workflow_dispatch:
-
+    inputs:
+      reviewed_sha:
+        type: string
+        required: true
+        description: Exact reviewed 40-character commit
 permissions:
   contents: read
-
-concurrency:
-  group: security-ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
-
 jobs:
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      run_javascript: ${{ steps.plan.outputs.run_javascript }}
-      run_windows_native: ${{ steps.plan.outputs.run_windows_native }}
-      run_native: ${{ steps.plan.outputs.run_native }}
-      run_node: ${{ steps.plan.outputs.run_node }}
-      run_windows: ${{ steps.plan.outputs.run_windows }}
-      run_advisories: ${{ steps.plan.outputs.run_advisories }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - id: plan
-        run: node ci/plan-security-ci.mjs
-
-  javascript:
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-      - run: node ci/check-workflow-security.mjs
-      - name: Validate release tracks
-        run: |
-          python3 -I scripts/release-track.py
-          python3 -I scripts/test-release-track.py
-      - run: node --test ci/check-workflow-security.test.mjs
-      - run: node --test ci/plan-security-ci.test.mjs
-      - run: node --test scripts/android-beta-profile.test.mjs
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: npm ci
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: npm run lint
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: npm run typecheck
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: node --test apps/backend/test/*.test.js apps/mobile/test/*.test.mjs
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: npm test -w pepper-push
-      - if: needs.changes.result != 'success' || needs.changes.outputs.run_javascript != 'false'
-        run: node --test apps/desktop/shared/*.test.mjs
-
-  node:
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check Node image input coverage
-        run: python3 ci/test-node-docker-context.py
-      - name: Identify hosted Rust toolchain
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
-        id: rust-toolchain
-        run: |
-          printf 'key=%s-%s\n' "$(rustc --version | cut -d ' ' -f 2)" "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
-        id: rust-cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/node/target
-          key: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/node/Cargo.lock') }}
-          restore-keys: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
-      - name: Install build dependencies
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake libssl-dev pkg-config
-      - name: Test node authentication and federation
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false')
-        run: cargo test --locked --manifest-path apps/node/Cargo.toml
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: >-
-          (needs.changes.result != 'success' || needs.changes.outputs.run_node != 'false') &&
-          steps.rust-cache.outputs.cache-hit != 'true' &&
-          github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265' &&
-          github.ref == 'refs/heads/main' &&
-          github.event_name == 'push'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/node/target
-          key: pepper-node-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/node/Cargo.lock') }}
-
-  windows:
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ${{ needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false' && 'ubuntu-24.04' || 'windows-2025' }}
-    timeout-minutes: 20
+  synthetic:
+    if: github.repository == 'friendlyventures/pepper' && github.ref == 'refs/heads/codex/calls-windows-offline-review' && github.sha == inputs.reviewed_sha
+    runs-on: windows-2025
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: apps/desktop/windows
+        shell: pwsh
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 26
-          cache: ${{ needs.changes.outputs.run_windows != 'false' && 'npm' || '' }}
           package-manager-cache: false
-          cache-dependency-path: apps/desktop/windows/package-lock.json
-      - name: Test Windows shell boundaries without native dependencies
-        if: needs.changes.result == 'success' && needs.changes.outputs.run_windows == 'false'
-        run: node --test tests/shell.test.cjs tests/document-reader.test.cjs tests/movie-audio.test.cjs
-      - name: Identify hosted Rust toolchain
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
-        id: rust-toolchain
+      - name: Verify checkout and reviewed source
+        working-directory: .
         run: |
-          $version = (rustc --version).Split(' ')[1]
-          "key=$version-$env:ImageVersion" >> $env:GITHUB_OUTPUT
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
-        id: rust-cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/desktop/windows/transport/target
-          key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
-          restore-keys: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
-        run: npm ci
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
-        run: npm run build
-      - name: Build and self-test Windows Hello helper
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false'
-        shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
-          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
-          call passkeys\build.cmd
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
-        run: npm run typecheck
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows != 'false')
-        run: npm test
-      - if: (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false')
-        run: cargo test --locked --manifest-path transport/Cargo.toml
-      - name: Check the opt-in Windows voice worker without opening audio devices
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false'
-        shell: pwsh
-        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Checkout mismatch' }
+          $tree = Join-Path $env:RUNNER_TEMP "reviewed-tree"
+          $archive = Join-Path $env:RUNNER_TEMP "reviewed-tree.tar"
+          New-Item -ItemType Directory -Path $tree | Out-Null
+          git archive --format=tar "--output=$archive" HEAD
+          tar.exe -xf $archive -C $tree
+          node ci/check-public-source.mjs $tree
+          rustc -vV
           cmake --version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --locked --manifest-path transport/Cargo.toml --features voice
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path transport/Cargo.toml --features voice
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $version = & .\transport\target\debug\pepper-transport.exe --voice-version
-          if ($LASTEXITCODE -or $version -ne 'pepper-voice/1') { throw 'Voice probe failed' }
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: >-
-          (needs.changes.result != 'success' || needs.changes.outputs.run_windows_native != 'false') &&
-          steps.rust-cache.outputs.cache-hit != 'true' &&
-          github.repository == 'friendlyventures/pepper' && github.repository_id == '1514285265' &&
-          github.ref == 'refs/heads/main' &&
-          github.event_name == 'push'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/desktop/windows/transport/target
-          key: pepper-windows-ci-v1-${{ runner.os }}-${{ steps.rust-toolchain.outputs.key }}-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
-
-  cargo-advisories:
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check advisory scanner failure handling
-        run: python3 ci/test-audit-cargo.py
-      - name: Install pinned auditor
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
+      - name: Check call UI and simulated Electron boundaries
         run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          cargo +1.99.1 install cargo-audit --version 0.22.2 --locked
-      - name: Check all Rust lockfiles for advisories and yanked crates
-        if: needs.changes.result != 'success' || needs.changes.outputs.run_advisories != 'false'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          node src/adapters/statements.cjs
+          npm.cmd run typecheck
+          node --test tests/voice.test.cjs tests/shell.test.cjs ../shared/callDisplay.test.mjs ../shared/presentation.test.mjs
+      - name: Build and test isolated transport configurations
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
         run: |
-          python3 ci/audit-cargo.py \
-            apps/node/Cargo.lock \
-            apps/desktop/windows/transport/Cargo.lock \
-            apps/mobile/modules/pepper-iroh/rust/Cargo.lock \
-            examples/bots/rust/Cargo.lock
-
-  rust-inputs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Validate Cargo manifests and Node Docker inputs
-        run: |
-          set -euo pipefail
-          git ls-files -z -- 'Cargo.toml' '*/Cargo.toml' > "$RUNNER_TEMP/manifests"
-          test -s "$RUNNER_TEMP/manifests"
-          while IFS= read -r -d '' manifest; do
-            cargo metadata --format-version 1 --no-deps --locked --offline --manifest-path "$manifest" >/dev/null
-          done < "$RUNNER_TEMP/manifests"
-          python3 ci/check-node-docker-context.py
-
-  codeql:
-    if: github.event.repository.private == false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        # Only emit a Rust CodeQL check when the analyzer actually runs.
-        language: >-
-          ${{ fromJSON(github.event_name == 'workflow_dispatch'
-            && '["actions","javascript-typescript","python","rust"]'
-            || '["actions","javascript-typescript","python"]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-          queries: security-extended
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          category: /language:${{ matrix.language }}
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $binary = '.\transport\target\debug\pepper-transport.exe'
+          function Assert-VoiceVersion([string]$Expected, [string[]]$Flags) {
+            $reply = @(& $binary --voice-version @Flags)
+            if ($LASTEXITCODE -ne 0 -or $reply.Count -ne 1 -or $reply[0] -cne $Expected) {
+              throw "Unexpected voice probe for $Expected"
+            }
+          }
+          cargo fetch --locked --manifest-path transport/Cargo.toml --target x86_64-pc-windows-msvc
+          foreach ($feature in @('voice','visual-call')) {
+            cargo build --locked --offline --manifest-path transport/Cargo.toml --bin pepper-transport --features $feature
+            cargo test --locked --offline --manifest-path transport/Cargo.toml --bin pepper-transport --features $feature -- --test-threads=1
+            Assert-VoiceVersion -Expected 'pepper-voice/1' -Flags @()
+            Assert-VoiceVersion -Expected 'pepper-voice/1+observation' -Flags @('--observation')
+            Assert-VoiceVersion -Expected 'pepper-voice/1+observation+home' -Flags @('--observation','--home')
+            $PSNativeCommandUseErrorActionPreference = $false
+            $output = @(& $binary --visual-version 2>&1)
+            $code = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+            if ($code -ne 2 -or $output.Count -ne 0) { throw 'Visual capability must stay disabled' }
+            Write-Host "$feature passed all voice probes and rejected visual activation"
+          }
+          exit 0

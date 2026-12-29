@@ -9,7 +9,7 @@ const { createVoice, probe } = require('../electron/voice.cjs');
 const id = '5897b429-7732-493c-8b79-48361fcf95de';
 const other = 'cb17a4a6-0b00-430e-b578-17818851733a';
 
-function fixture() {
+function fixture(host) {
   const state = { allowed: false, focused: true, workers: [], live: [] };
   function launch(binary, args, options) {
     assert.equal(binary, 'helper');
@@ -24,7 +24,7 @@ function fixture() {
     state.workers.push(child);
     return child;
   }
-  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch));
+  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, host));
 }
 
 const endpoint = 'c'.repeat(64);
@@ -376,4 +376,93 @@ test('only the caller initiates a retry and revoke bypasses a blocked prepare', 
   assert.equal(await control(prepare), '');
   assert.equal(await control({ ...prepare, generation: 2 }), '');
   reset();
+});
+
+test('a visual call requires the authenticated offer and a fresh local decision for each source', async t => {
+  const peer = 'b'.repeat(64);
+  let approvals = 0;
+  const state = fixture({
+    focused: () => state.focused, visible: () => true,
+    owner: () => ({ hwnd: '42', pid: 123 }),
+    cameraAllowed: () => true,
+    confirmCamera: async () => { approvals++; return true; },
+    size: () => ({ width: 400, height: 300, scale: 1.5, zoomFactor: 1 }),
+  });
+  t.after(() => state.reset());
+  state.allowed = true;
+  const remote = JSON.stringify({ id: 'e'.repeat(64), ips: [address] });
+  const local = JSON.stringify({ id: endpoint, ips: ['192.0.2.15:2000'] });
+  const active = { id, state: 'connected', peer, mode: 'voice', direction: 'outgoing',
+    peerMedia: { video: true, screenSend: true, screenReceive: true }, camera: false, screen: false };
+  const page = (command, endpoint = home) => state.accountReply(endpoint, command, JSON.stringify({
+    status: 200, body: { version: 1, callsHome: 1, active },
+  }), performance.now());
+
+  await state.call('permission');
+  await assert.rejects(state.call('openMedia', id, true), /unavailable/);
+  await state.call('permission');
+  page({ action: 'sync' });
+  const opening = state.call('openMedia', id, true, { hwnd: 'untrusted' });
+  const child = state.workers.at(-1);
+  assert.deepEqual(child.commands[0], { op: 'open', id, caller: true, media: { hwnd: '42', pid: 123 } });
+  child.reply(local);
+  assert.equal(await opening, local);
+  active.signal = { generation: 1, data: remote };
+  const signal = { action: 'signal', id, generation: 1, data: local };
+  page(signal, peer);
+  await assert.rejects(state.call('connect', id, remote, true), /unavailable/);
+  page(signal);
+  await assert.rejects(state.call('connect', id, local, true), /unavailable/);
+  const connect = state.call('connect', id, remote, true);
+  child.reply(true);
+  await connect;
+
+  const commands = [];
+  let picker;
+  child.stdin.on('data', line => {
+    const { op, sequence, json } = JSON.parse(line);
+    if (op !== 'visual') return child.reply(true);
+    const command = JSON.parse(json);
+    commands.push(command);
+    const respond = result => child.reply({ sequence, result: JSON.stringify(result) });
+    if (command.source === 'screen') picker = respond;
+    else if (command.op === 'status') respond({
+      ready: true, generation: 1, local: 'off', remote: 'screen',
+      remoteWidth: 1280, remoteHeight: 720, epoch: 999,
+    });
+    else respond({ ok: true });
+  });
+  assert.deepEqual(await state.call('visualStatus', id), {
+    ready: true, generation: 1, local: 'off', remote: 'screen', remoteWidth: 1280, remoteHeight: 720,
+  });
+  const rect = { x: 4, y: 60, width: 392, height: 160, zoom: 2, panX: -5, panY: 0, hwnd: 'other' };
+  assert.ok(await state.call('scene', id, rect));
+  assert.deepEqual(commands.at(-1).rect, { x: 6, y: 90, width: 588, height: 240, zoom: 2, panX: -7.5, panY: 0 });
+  assert.equal(await state.call('scene', id, { ...rect, width: 500 }), false);
+  assert.equal(commands.at(-1).rect, null);
+  assert.equal(await state.call('camera', id, true, false), false);
+  assert.ok(await state.call('camera', id, true, true));
+  assert.equal(approvals, 1);
+  assert.ok(await state.call('camera', id, false));
+  await state.call('visualStatus', id);
+  const request = { action: 'screen', id, enabled: true };
+  active.screen = true;
+  page(request);
+  assert.equal(await state.call('screen', id, true), false);
+  await state.call('screenIntent', id);
+  page(request, peer);
+  assert.equal(await state.call('screen', id, true), false);
+  await state.call('screenIntent', id);
+  page(request);
+  const sharing = state.call('screen', id, true);
+  assert.equal(typeof picker, 'function');
+  assert.ok(await state.call('mute', id, true));
+  await state.hide();
+  picker({ ok: true });
+  assert.equal(await sharing, false);
+  assert.equal(await state.call('screen', id, true), false);
+  assert.equal(commands.filter(c => c.source === 'screen').length, 1);
+  assert.equal(commands.at(-2).source, 'off');
+  assert.equal(commands.at(-1).rect, null);
+  assert.ok(await state.call('alive', id));
 });

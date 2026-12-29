@@ -61,6 +61,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceLease?(id: string, remainingMs: number): Promise<boolean>;
   voiceCameraPermissionPending?(id: string): boolean;
   voiceScreenPermissionPending?(id: string): boolean;
+  voiceScreenIntent?(id: string): boolean;
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
   voicePermission(): Promise<boolean>;
@@ -608,6 +609,8 @@ export function createCalls(binding: Binding) {
     if (inBackground || current?.phase !== 'active' || !view?.ready || !view[source] || view.pending || view.local !== 'off') return;
     if (source === 'camera') return void publishVisual(a, source);
     if (snapshot?.active?.peerScreen || !canPresent(a)) return;
+    // A Windows gesture must be checked before waiting for presenter approval.
+    if (engine.voiceScreenIntent && !engine.voiceScreenIntent(id)) return;
     // Wait for the two homes to agree on one presenter before invoking
     // the OS picker. A remote event cannot initiate local capture.
     ++a.operation;

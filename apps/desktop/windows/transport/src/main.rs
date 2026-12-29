@@ -286,6 +286,16 @@ fn main() {
     // A voice process never receives credentials, mailbox traffic or media
     // paths. Its only control channel is inherited from the desktop shell.
     if let Some(mode) = std::env::args_os().nth(1) {
+        #[cfg(all(windows, feature = "visual-call"))]
+        if mode == "--visual-present-worker" {
+            visual::present::run_worker()
+        } else if mode == "--visual-version" {
+            if voice::visual::available() {
+                println!("pepper-visual/1");
+                return;
+            }
+            std::process::exit(2);
+        }
         #[cfg(all(windows, feature = "voice"))]
         if mode == "--voice-version" {
             if std::env::args_os()

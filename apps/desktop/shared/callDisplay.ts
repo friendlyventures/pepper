@@ -24,16 +24,25 @@ export function groupCallRoster(peer: Person | undefined, local: string, room?: 
 
 // A connected microphone does not imply that a video path is ready.
 // Always leave a way to cancel a pending picker or stop an existing source.
-export function callVisual(call: LiveCall, calls: CallActions) {
+export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: boolean) {
   const view = !call.room && calls.current?.id === call.id ? call.visual : undefined;
-  const ready = call.phase === 'active' && !!view?.ready && (!call.route || call.route === 'direct');
-  const local = view?.pendingSource ?? view?.local;
-  const idle = ready && !view?.pending && local === 'off';
+  const ready = hasRenderer && !calls.privacy && call.phase === 'active' && !!view?.ready &&
+    (!call.route || call.route === 'direct');
+  const idle = ready && !view.pending && !view.pendingSource && view.local === 'off' && !call.minimized;
+  const cameraOn = view?.local === 'camera';
+  const sharing = view?.local === 'screen';
+  const cameraPending = !!view?.pending && view.pendingSource === 'camera';
+  const screenPending = !!view?.pending && view.pendingSource === 'screen';
   return {
     remote: ready && view ? view.remote : 'off',
-    preview: ready && view?.local === 'camera',
-    cameraOn: local === 'camera' && !!calls.camera,
-    sharing: local === 'screen' && !!calls.screen,
+    preview: ready && cameraOn,
+    cameraOn: (cameraOn || cameraPending) && !!calls.camera,
+    sharing: (sharing || screenPending) && !!calls.screen,
+    stopCameraLabel: cameraPending && !cameraOn ? 'Cancel camera' : 'Turn off camera',
+    stopScreenLabel: screenPending && !sharing ? 'Cancel sharing' : 'Stop sharing',
+    sending: sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' :
+      screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' : undefined,
+    flip: ready && cameraOn && !view.pending && !call.minimized && !!calls.flipCamera,
     startCamera: idle && !!view?.camera && !!calls.camera,
     startScreen: idle && !!view?.screen && !!calls.screen && view.remote !== 'screen',
   };

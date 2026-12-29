@@ -30,6 +30,26 @@ If a manager is missing, expand **Missing a passkey provider?** and choose **Ref
 
 To test with a real manager, use a disposable account. Register, log out, reopen the same node link, choose the same manager and confirm the original archive opens. Repeat with a synced passkey created on another device. Check cancellation and an account from a different node. Never include credential data or node invitation links in test reports.
 
+## Calls on Windows
+
+Voice packages use the `voice` Cargo feature. Keep the existing `--voice-version --observation --home` probe. The helper uses the default Windows communications microphone and output. Minimizing preserves voice. Closing to the tray, locking or suspending releases the call. If Windows invalidates a live audio endpoint, this build ends the session. Pick the new communications device before redialing.
+
+Camera and screen controls require a separate `--visual-version` probe. They are disabled even in a `visual-call` development build while restricted presentation awaits Windows verification. The broker handles the first available camera or a window or display chosen in the system picker. Stop the current source before starting another. Hiding or minimizing the app stops capture. Only geometry and control messages cross the Electron bridge. The native presenter decodes the remote picture and camera preview in a zero-capability AppContainer. Windows adds pan buttons outside the native window because it may intercept drag events. The keyboard controls match Mac.
+
+For sensor-free checks, use the Windows toolchain below with CMake, Media Foundation and the Windows graphics components installed. From this directory run
+
+```cmd
+node --test tests/voice.test.cjs
+cargo test --locked --manifest-path transport/Cargo.toml --features visual-call --bin pepper-transport -- --test-threads=1
+cargo build --locked --manifest-path transport/Cargo.toml --features visual-call
+transport\target\debug\pepper-transport.exe --voice-version --observation --home
+transport\target\debug\pepper-transport.exe --visual-version
+```
+
+Expect `pepper-voice/1+observation+home` and exit code 2 without a visual capability string from the final command. These checks exercise synthetic media and leave capture disabled.
+
+Before enabling video, verify the signed helper and its restricted child at the actual install location. The `Pepper.CallPresenter` profile must already exist. Verify the child's identity, empty capability list, one-process job, read-only input pipe and signal-only acknowledgement. Test parenting, display scaling, resizing, hide acknowledgements, blocked pickers and worker loss with synthetic pictures. If the restricted child cannot open its image, decode or render, keep video unavailable. Never broaden ACLs or move decoding into Electron or the broker.
+
 ## Run locally
 
 Use a Windows x64 Visual Studio developer prompt with the Windows 11 SDK, Rust stable MSVC and Node 24. From this directory run

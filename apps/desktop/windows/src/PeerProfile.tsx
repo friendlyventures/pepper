@@ -23,7 +23,7 @@ import { GroupMembers } from './Groups';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { Profile, type ProfileHandle } from './Profile';
 import { PhotoPicker } from './PhotoActions';
-import { openExternal, sharedMediaMenu } from './shell';
+import { openExternal, setCallScene, sharedMediaMenu } from './shell';
 import { useAction } from './useAction';
 import './peerProfile.css';
 
@@ -104,7 +104,7 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
 }
 
 export function CallButton({ peer, inChat = false }: { peer: Person; inChat?: boolean }) {
-  const { start, callChoices, roster } = useCalls(peer, inChat ? 'chat' : 'history');
+  const { start, callChoices, roster } = useCalls(peer, inChat ? 'chat' : 'history', !!setCallScene);
   const [choosing, choose] = useState(false);
   if (!start) {
     if (choosing) choose(false);
@@ -167,7 +167,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const body = useRef<HTMLDivElement>(null);
   const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
   const [kind, select] = useState<SharedKind>();
-  const { start, callChoices } = useCalls(kind || member === 'member' ? undefined : peer);
+  const { start, callChoices } = useCalls(kind || member === 'member' ? undefined : peer, 'profile', !!setCallScene);
   const [portrait, setPortrait] = useState<string>();
   const [draft, setDraft] = useState<string | null>();
   const [selected, setSelected] = useState<string>();

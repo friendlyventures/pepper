@@ -1,13 +1,12 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
 import { DeviceEventEmitter, FlatList, NativeModules, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, callVisual, privacyAction, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, privacyAction, recordLabel } from '../../shared/callDisplay';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
 import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
-import { fitScreen } from '../../shared/presentation';
 import { Presentation, screenKeys, type ScreenKey } from './Presentation';
 
 export function CallPrivacy({ privacy, name }: { privacy: NonNullable<CallActions['privacy']>; name: string }) {
@@ -98,17 +97,13 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   const { calls, call, dismiss, screenKey } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave } = useCallStatus(props, !!CallVideo);
-  const { remote, preview, startCamera, startScreen, cameraOn, sharing } = callVisual(call, calls);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave,
+    visual, width, height, saved } = useCallStatus(props, !!CallVideo);
+  const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
   const first = usePanelFocus(!strip);
-  // Only keep the viewport while the same presentation is minimized. The
-  // native surface and its input handlers are detached along with the panel.
-  const screen = !!CallVideo && remote === 'screen';
-  const { remoteWidth: width = 0, remoteHeight: height = 0 } = call.visual ?? {};
-  const orientation = screen && width && height ? (width > height ? 'wide' : 'tall') : undefined;
-  const saved = React.useMemo(() => ({ current: fitScreen }), [call.id, orientation]);
+  const screen = remote === 'screen';
   // The native full-screen media panel sits above the React Native window.
   // Mirror call controls there without activating a different window.
   const { id, muted } = call;
@@ -146,17 +141,18 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   const controls = <>
     {canMute && control(call.muted ? 'Unmute' : 'Mute', call.muted ? 'mic.slash' : 'mic',
       () => calls.mute(call.id, !call.muted), '#ffffff1f', call.muted)}
-    {cameraOn && control('Turn off camera', 'video.slash.fill', () => calls.camera?.(id, false), '#ffffff1f', true, 'Stop video')}
-    {sharing && <MacPressable accessibilityRole="button" accessibilityLabel="Stop sharing" focusable
+    {cameraOn && control(stopCameraLabel, 'video.slash.fill', () => calls.camera?.(id, false), '#ffffff1f', true,
+      stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video')}
+    {sharing && <MacPressable accessibilityRole="button" accessibilityLabel={stopScreenLabel} focusable
       onPress={() => calls.screen?.(id, false)} style={[s.center, strip ? styles.stripStop : styles.stop]}>
       {!strip && <Glyph name="stop.fill" size={16} color="#201e23"/>}
-      <Text style={{ color: '#201e23', fontSize: 12, fontWeight: '600' }}>Stop sharing</Text>
+      <Text style={{ color: '#201e23', fontSize: 12, fontWeight: '600' }}>{stopScreenLabel}</Text>
     </MacPressable>}
     {CallVideo && !strip && startCamera &&
       control('Turn on camera', 'video.fill', () => calls.camera?.(id, true), '#ffffff1f', false, 'Camera')}
     {CallVideo && !strip && startScreen &&
       control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), '#ffffff1f', false, 'Share')}
-    {CallVideo && !strip && preview && calls.flipCamera &&
+    {visual.flip &&
       control('Switch camera', 'camera.rotate.fill', () => calls.flipCamera?.(id), '#ffffff1f', false, 'Flip')}
     {!ended && control(leave, 'phone.down.fill', () => calls.end(call.id), '#c73428')}
     {incoming && !strip && <>
@@ -176,8 +172,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
     {controls}
   </View>;
   const showing = !!CallVideo && remote !== 'off';
-  const subtitle = sharing ? (call.visual?.pending ? 'Preparing to share…' : 'Sharing your screen')
-    : preview ? 'Camera on' : call.phase !== 'active' && call.kind === 'video' ? 'Video call' : 'Voice call';
+  const subtitle = call.phase !== 'active' && call.kind === 'video' ? 'Video call' : 'Voice call';
   // Keep the presentation unobscured. Only float over moving camera footage.
   const floating = remote === 'camera';
   const local = CallVideo && preview && <View style={floating ? styles.preview : styles.smallPreview}>

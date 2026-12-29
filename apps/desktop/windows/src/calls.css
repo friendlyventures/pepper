@@ -27,6 +27,8 @@
 .call-line + .call-line { margin-top: 3px; }
 .call-line[data-missed=true] { color: var(--error); }
 .win-group-dialog.voice-call, .call-strip { background: #1b191f; color: white; display: flex; align-items: center; }
+/* Avoid scaling DOM controls independently of the native video window. */
+.win-group-dialog.voice-call[open] { animation: none; }
 .win-group-dialog.voice-call {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
@@ -39,7 +41,17 @@
   padding: 8px;
   flex-direction: column;
 }
-.voice-call header { display: grid; width: 100%; grid-template-columns: 42px 1fr 42px; align-items: center; text-align: center; }
+.voice-call header { display: grid; width: 100%; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; text-align: center; font-size: 12px; }
+.voice-call header strong { display: block; font-size: 13px; }
+.call-scene {
+  flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
+  color: #ddd; touch-action: none;
+}
+.call-scene[data-zoomed] { cursor: grab; }
+.call-scene[data-zoomed]:active { cursor: grabbing; }
+.call-zoom { display: flex; align-items: center; gap: 3px; margin-top: 6px; }
+.call-zoom span { width: 44px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.call-zoom button[aria-disabled=true] { cursor: default; opacity: .45; }
 .voice-call section {
   flex: 1;
   width: 100%;
@@ -73,11 +85,14 @@
   font-size: 12px;
 }
 .voice-call button { margin: 2px; }
-.voice-call footer button { flex-direction: column; width: 72px; }
+.voice-call .call-zoom button { min-width: 32px; margin: 0; padding-inline: 6px; }
+.voice-call footer { width: 100%; padding: 8px 0 0; gap: 6px; }
+.voice-call footer button { flex-direction: column; width: 68px; margin: 0; padding-inline: 2px; white-space: nowrap; }
+.voice-call .stop-sharing, .call-strip .stop-sharing { color: #201e23; background: #ffd18d; width: 100px; flex: none; }
 .voice-call button svg, .call-strip button svg { width: 18px; height: 18px; flex: none; }
 .voice-call button:hover, .call-strip button:hover { filter: brightness(1.2); }
 .voice-call .answer { background: #14754a; }
 .voice-call .end, .call-strip .end { background: #c73428; }
 .voice-call [aria-pressed=true], .call-strip [aria-pressed=true] { color: #201e23; background: white; }
-.call-strip button.resume { flex: 1; max-width: 460px; text-align: start; justify-content: start; background: none; }
-.call-strip button:not(.resume) span { display: none; }
+.call-strip button.resume { flex: 1; min-width: 0; max-width: 460px; text-align: start; justify-content: start; background: none; }
+.call-strip button:not(.resume, .stop-sharing) span { display: none; }
