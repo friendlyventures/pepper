@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
+import { flushSync } from 'react-dom';
 import { albumIds } from '../../../../mobile/albums';
 import { ChatContext } from '../../../../mobile/chatContext';
 import type { Message } from '../../../../mobile/model';
@@ -55,8 +56,13 @@ function Screen({ id, action }: { id: number; action?: 'forward' | 'zoom' | 'vid
         photo.click();
         setTimeout(() => {
           if (!document.querySelector('.chat-dialog[open]')) throw Error('Album did not open gallery');
-          if (action === 'draft') document.querySelector<HTMLElement>('.chat-viewer-stage')!.click();
-          else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          if (action === 'draft') {
+            // The fixture denies fullscreen, matching the state after a system exit.
+            const stage = document.querySelector<HTMLElement>('.chat-viewer-stage')!;
+            flushSync(() => document.dispatchEvent(new Event('fullscreenchange')));
+            if (!stage.isConnected) throw Error('Losing fullscreen dismissed the gallery');
+            stage.click();
+          } else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
           setTimeout(() => {
             if (document.querySelector('.chat-dialog[open]') || !composer.isConnected || Math.abs(scroll.scrollTop - offset) > 1 ||
                 (action === 'draft' && (composer.value !== 'Unsent draft' || document.activeElement !== composer ||

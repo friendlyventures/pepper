@@ -599,14 +599,17 @@ function InlineFile({ source, message, current, ...props }: GalleryVideoProps & 
 // unfinished download, but releases a completed movie back to the cache.
 function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
   const { loadVideo } = useChat();
+  // Deleting unrelated media replaces the poster cache and download
+  // function. The replay lookup stays scoped to the signed-in device.
+  const owner = loadVideo?.replayToken ?? loadVideo;
   const held = useRef<ClipLease | undefined>(undefined);
-  const [source, setSource] = useState<{ uri: string; invalidate: () => void; loader: typeof loadVideo }>();
+  const [source, setSource] = useState<{ uri: string; invalidate: () => void; owner: typeof owner }>();
   const load = useEffectEvent((active: () => boolean) => playClip(message, loadVideo, active));
   const fail = useEffectEvent(() => props.fail());
   useEffect(() => () => {
     held.current?.release();
     held.current = undefined;
-  }, [loadVideo]);
+  }, [owner]);
   useEffect(() => {
     if (!current || held.current?.file.exists) return;
     let active = true;
@@ -615,11 +618,11 @@ function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
     void load(() => active).then(lease => {
       if (!active) return lease.release();
       held.current = lease;
-      setSource({ uri: lease.file.uri, invalidate: lease.invalidate, loader: loadVideo });
+      setSource({ uri: lease.file.uri, invalidate: lease.invalidate, owner });
     }).catch(() => { if (active) fail(); });
     return () => { active = false; };
-  }, [current, loadVideo]);
-  return current && source && source.loader === loadVideo
+  }, [current, owner]);
+  return current && source && source.owner === owner
     ? gallerySurface(message, true, { uri: source.uri, ...props, fail: () => {
       source.invalidate();
       props.fail();

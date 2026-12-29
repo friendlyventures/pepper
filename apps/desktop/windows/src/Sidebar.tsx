@@ -2,7 +2,7 @@ import { pendingRequests, requestRowHeight, requestRowKey, withRequests } from '
 import { discardDraftFile } from './attachmentIO';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
 import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
@@ -236,6 +236,9 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [scope, setScope] = useState<string>();
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [resultOpen, setResultOpen] = useState(false);
+  // Opening media beside search makes the conversation the active detail.
+  // Narrowing the window now keeps the viewer mounted, with Back to results.
+  const openSearchDetail = useCallback(() => setResultOpen(true), []);
   const [stale, setStale] = useState(false);
   const [target, setTarget] = useState<Message>();
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -777,6 +780,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
         <Conversation peer={current} visit={visit} covered={retainChat} focused={focused && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+          onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
           closeSearch={scoped && stopSearch} inlineSearch={!!scoped && layout !== 'split'}
