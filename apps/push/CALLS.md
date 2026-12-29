@@ -13,8 +13,8 @@ and `PEPPER_CALL_APP_ATTEST` bindings both set to `1` and a verified
 `PEPPER_CALL_APP_ID_PREFIX`. Missing configuration disables call traffic on both
 platforms. Normal message notifications use their existing bindings.
 Only enable this on a separately approved deployment after checking the app's
-entitlements, CallKit handling and the production APNs topic. Disable new
-invitations at home before disabling the gateway so opt-outs can finish.
+entitlements, CallKit handling and the production APNs topic. Keep call
+revocation available during a rollback so devices can finish opting out.
 
 Use the registered ten-character App ID prefix. Verify it with Apple.
 Check APNs production authorization for `com.friendlyventures.pepper.voip`

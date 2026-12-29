@@ -28,7 +28,7 @@ Open the menu in Chats and choose **Calls** for recent and missed calls. Selecti
 
 ### Receive calls while your phone is locked
 
-If your app and node support it, turn on message notifications first. In **Settings → Notifications**, turn on **Incoming voice calls**. Read the connection details, choose **Enable** and allow the microphone. Keep Pepper open until setup finishes. Each phone or tablet has its own switch.
+Pepper Node 1.1.4 and later offer this setting to every account. On a compatible phone, turn on message notifications first. In **Settings → Notifications**, turn on **Incoming voice calls**. Read the connection details, choose **Enable** and allow the microphone. Keep Pepper open until setup finishes. Each phone or tablet has its own switch.
 
 You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 

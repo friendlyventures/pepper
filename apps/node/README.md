@@ -403,7 +403,7 @@ On subsequent refreshes include `after` with the last completed history sequence
 
 #### Optional background voice ringing
 
-Background ringing is off by default. With `PEPPER_CALL_RING=1` on an Iroh device node, the foreground call page advertises `callsRing: 1`. This enables a device API for trusted one-to-one voice calls. Each phone must separately opt in, obtain OS permissions and enroll with the call gateway. Availability depends on the gateway, native runtime and provider delivery. Ordinary message notifications alone never enable ringing. When the foreground response includes `callsRing: 1`, check `ringRegistered` for this device. False means the registration is missing, expired or revoked. A gateway 410 removes only the rejected registration and wakes clients. A delayed failure cannot remove its replacement.
+Pepper Node 1.1.4 and later offer background ringing to every account over Iroh without operator setup. The foreground call page advertises `callsRing: 1` for trusted one-to-one voice calls. Each phone must separately opt in, obtain OS permissions and enroll with the call gateway. Availability depends on the gateway, native runtime and provider delivery. Ordinary message notifications alone never enable ringing. When the foreground response includes `callsRing: 1`, check `ringRegistered` for this device. False means the registration is missing, expired or revoked. A gateway 410 removes only the rejected registration and wakes clients. A delayed failure cannot remove its replacement.
 
 Use the Iroh device frame path `/v1/calls/ring`. It has no HTTP handler.
 

@@ -149,11 +149,8 @@ impl Store {
 
 impl Shared {
     pub(crate) async fn enable_rings(&self) -> Result<()> {
-        if std::env::var_os("PEPPER_CALL_RING").as_deref() == Some(std::ffi::OsStr::new("1")) {
-            self.install_rings(Sender::Gateway(push::gateway_client()?))
-                .await?;
-        }
-        Ok(())
+        self.install_rings(Sender::Gateway(push::gateway_client()?))
+            .await
     }
     async fn install_rings(&self, sender: Sender) -> Result<()> {
         let db = self.clone();
