@@ -3,8 +3,8 @@ import type { DownloadSink } from './largeFiles';
 import { inlineMediaLimits, maxPairedVideoBytes, mediaExportLimits } from './mediaQuality';
 import type { ChatsProps, Message } from './model';
 
-// Large videos have no inline poster. Only the selected gallery page (or an
-// explicit export) may request them. Never read a path or URL out of history.
+// Large video covers use separate bounded reads. Only selection or export
+// can request the full file. Never read a path or URL out of history.
 export function deferredVideo(message: Message): message is Message & { image: { kind: 'video'; size: number } } {
   return message.image?.kind === 'video' && (message.image.size ?? 0) > inlineMediaLimits.video.maxBytes;
 }

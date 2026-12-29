@@ -56,7 +56,7 @@ export async function discardFile(id: string) {
   await adapter.release(id);
 }
 
-function checkChunk(data: string, size: number) {
+export function checkChunk(data: string, size: number) {
   if (typeof data !== 'string' || data.length !== Math.ceil(size / 3) * 4 ||
       data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) !== size ||
       !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) throw new Error('Incomplete file chunk.');

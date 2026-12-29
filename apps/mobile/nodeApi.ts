@@ -15,7 +15,7 @@ import type { BotProfileEdit, ChatAttachment, ChatImage, ContactChange, DeleteSc
 import { accountDevice, irohId, validDisplayName } from './pairing';
 import { createPasskey, expectedAccountId, getPasskey, PasskeyError } from './passkeys';
 import type { ObserveTransfer } from './transfers';
-import { readChunkedPhoto, saveFile, uploadFile, UploadCancelled, StagedFileUnavailable, type DownloadSink } from './largeFiles';
+import { checkChunk, readChunkedPhoto, saveFile, uploadFile, UploadCancelled, StagedFileUnavailable, type DownloadSink } from './largeFiles';
 import { safeFileName } from './attachments';
 import { canPreviewFile, fileKind, type FilePreview } from './filePreview';
 
@@ -588,6 +588,22 @@ export function edit(device: Device, message: Message, body: string, mentions?: 
     });
   }
   return request<{ message: Message }>(device.url, '/v1/messages/edit', device.token, update);
+}
+
+// Poster reads use the same authenticated, message-scoped chunk endpoint as
+// playback. A speculative preview never registers as a user-initiated download.
+export async function videoPreviewChunk(device: Device, message: Message, offset: number) {
+  const { image, sender, recipient, id } = message;
+  const chunk = 1024 ** 2;
+  if (image?.kind !== 'video' || !image.size || image.size > mediaExportLimits.video.maxBytes ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset >= image.size || offset % chunk) {
+    throw new Error('Invalid video preview.');
+  }
+  const group = isGroupId(recipient) ? recipient : undefined;
+  const largeFile = { action: 'get', sender, id, group, offset, ...pairedRequest(image) };
+  const { data } = await request<{ data: string }>(device.url, '/v1/messages/image', device.token, { largeFile });
+  checkChunk(data, Math.min(chunk, image.size - offset));
+  return data;
 }
 
 export async function saveLargeFile(device: Device, message: Message, check: () => void, observe: ObserveTransfer,

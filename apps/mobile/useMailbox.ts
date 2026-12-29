@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
+import { videoPosters } from './videoPosters';
 import { createFilePreviewLoader } from './useFilePreview';
 import { showAlert } from './showAlert';
 import { subscribeReconnect } from './subscribeReconnect';
@@ -12,7 +13,7 @@ import {
   inviteProtected, listInvites, revokeInvite,
   addGroupBot, blockBot, editBotProfile, getFilePreview, setGroupBotPosting,
   acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
-  changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
+  changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
@@ -1555,12 +1556,27 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     await downloads.run(undefined, () => transfers.track(key, observe => downloadFile(device, message, check, observe, sink)));
   }, [device, downloads, transfers]);
 
-  const loadVideo = useCallback(async (message: Message, sink: DownloadSink) => {
-    if (message.image?.kind !== 'video' || (message.image.size ?? 0) <= maxVideoBytes) {
-      throw new Error('Video unavailable.');
+  const replayToken = useCallback((message: Message) => {
+    try { return mail.replayToken(device.account.id, message); }
+    catch { return undefined; } // A cache write failure must not block explicit playback.
+  }, [device]);
+  const posters = useMemo(() => videoPosters(replayToken, mail.readVideoPoster, mail.cacheVideoPoster,
+    (message, generate) => downloads.run(galleryKey(message), () =>
+      generate(offset => videoPreviewChunk(device, message, offset)))), [device, downloads, replayToken]);
+  const loadVideoPreview = useCallback((message: Message, visible: () => boolean) => {
+    const generation = transfers.generation;
+    return posters.load(message, () => session.current === 'open' && generation === transfers.generation && visible(), conservePrefetch);
+  }, [posters, transfers, conservePrefetch]);
+
+  const loadVideo = useMemo(() => {
+    async function load(message: Message, sink: DownloadSink) {
+      if (message.image?.kind !== 'video' || (message.image.size ?? 0) <= maxVideoBytes ||
+          session.current !== 'open') throw new Error('Video unavailable.');
+      await posters.download(message, sink, target => saveLargeFile(message, target));
     }
-    await saveLargeFile(message, sink);
-  }, [saveLargeFile]);
+    load.replayToken = (message: Message) => session.current === 'open' ? replayToken(message) : undefined;
+    return load;
+  }, [saveLargeFile, replayToken, posters]);
 
   const deleteMessage = useCallback(async (message: Message, scope: DeleteScope) => {
     if (session.current !== 'open') throw new Error('This session has ended.');
@@ -1887,6 +1903,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     canSyncMediaQuality,
     saveComposerDraft: connection === 'revoked' ? undefined : saveComposerDraft,
     saveLargeFile: data.canSendLargeFiles && connection !== 'revoked' ? saveLargeFile : undefined,
+    loadVideoPreview: connection !== 'revoked' ? loadVideoPreview : undefined,
     loadVideo: connection !== 'revoked' ? loadVideo : undefined,
     prioritizeMedia,
     loadAttachment, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,

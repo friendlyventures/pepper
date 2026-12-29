@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, before, beforeEach, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import ts from 'typescript';
+import { clip } from './motionPhotoFixture.mjs';
+import { videoReplayKey, registerVideoEviction, videoVictims } from '../videoReplay.ts';
 import { contactOnline, contactTyping, deletionMode, editBody, GroupAttachmentError } from '../model.ts';
 import { botDelivery, botSendError, canAddBot, canReactToMessage, groupBotPosting } from '../bots.ts';
 import { chatActivityAt, chatRecents, draftGroupAvatar, groupAvatarInitials, groupAvatarTiles, inboxActivityAt, listChats, reactionPills } from '../groups.ts';
@@ -3865,6 +3867,103 @@ test('large file cancellation leaves sync and other chats responsive, and never 
   assert.deepEqual(uploads, ['status']);
   assert.deepEqual(released, [original.localFileId]);
   assert.equal(mail.nextDraft(), undefined);
+});
+
+test('large video previews share one chunk, survive navigation and forget the file on deletion', async () => {
+  const size = 8 * chunk;
+  const item = { ...received, id: 'movie', image: { kind: 'video', width: 32, height: 24, size } };
+  const header = Buffer.alloc(chunk);
+  clip.copy(header);
+  header.writeUInt32BE(size - clip.length, clip.length);
+  header.write('free', clip.length + 4);
+  const reads = [];
+  const update = { ...capability, cursor: 2 };
+  mail.applyPage(device, { ...update, messages: [item] });
+  respond = ({ path, body }) => {
+    if (path !== '/v1/messages/image') return { status: 200, body: update };
+    reads.push(body.largeFile.offset);
+    return { status: 200, body: { data: header.toString('base64') } };
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  const token = videoReplayKey(item, chat.loadVideo);
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.equal(videoReplayKey({ ...item, status: 'queued' }, chat.loadVideo), undefined);
+  assert.equal(await chat.loadVideoPreview(item, () => false), undefined);
+  assert.deepEqual(reads, []);
+  const previews = await Promise.all([true, true].map(() => chat.loadVideoPreview(item, () => true)));
+  assert.match(previews[0], /^data:video\/mp4;base64,/);
+  assert.equal(previews[0], previews[1]);
+  assert.equal(await chat.loadVideoPreview(item, () => true), previews[0]);
+  assert.deepEqual(reads, [0]);
+  const evicted = [];
+  const unsubscribe = registerVideoEviction(key => evicted.push(key));
+  try { mail.applyDeletion(device, item); } finally { unsubscribe(); }
+  assert.deepEqual(evicted, [token]);
+  assert.equal(videoReplayKey(item, chat.loadVideo), undefined);
+  assert.equal(mail.readVideoPoster(token), undefined);
+  assert.equal(await chat.loadVideoPreview(item, () => true), undefined);
+  assert.deepEqual(reads, [0]);
+});
+
+test('conserving data builds the poster during explicit playback without another network read', async t => {
+  mail.writeConserveMobileData(true);
+  t.after(() => mail.writeConserveMobileData(false));
+  const size = 5 * chunk;
+  const item = { ...received, id: 'film', image: { kind: 'video', width: 32, height: 24, size } };
+  const header = Buffer.alloc(chunk);
+  clip.copy(header);
+  header.writeUInt32BE(size - clip.length, clip.length);
+  header.write('free', clip.length + 4);
+  const reads = [];
+  const update = { ...capability, cursor: 2 };
+  mail.applyPage(device, { ...update, messages: [item] });
+  respond = ({ path, body }) => {
+    if (path !== '/v1/messages/image') return { status: 200, body: update };
+    const { offset } = body.largeFile;
+    reads.push(offset);
+    return { status: 200, body: { data: (offset === 0 ? header : Buffer.alloc(chunk)).toString('base64') } };
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  assert.ok(chat.conservePrefetch);
+  assert.equal(await chat.loadVideoPreview(item, () => true), undefined);
+  assert.deepEqual(reads, []);
+  await chat.loadVideo(item, { active: () => true, async write() {} });
+  await setImmediate();
+  assert.ok((await chat.loadVideoPreview(item, () => true))?.startsWith('data:video/mp4;base64,'));
+  assert.deepEqual(reads, [0, chunk, 2 * chunk, 3 * chunk, 4 * chunk]);
+  const previous = videoReplayKey(item, chat.loadVideo);
+  await mail.forget();
+  assert.equal(videoReplayKey(item, chat.loadVideo), undefined);
+  assert.equal(mail.readVideoPoster(previous), undefined);
+  await mail.remember(device);
+  mail.applyPage(device, { ...update, messages: [item] });
+  assert.notEqual(mail.replayToken(account.id, item), previous);
+});
+
+test('leaving a group evicts only its replay when a DM shares the same video ID', () => {
+  const dm = { ...received, id: 'movie-2', image: { kind: 'video', width: 32, height: 24, size: 6 * chunk } };
+  const group = { ...dm, recipient: room.id };
+  mail.applyPage(device, { ...page, cursor: 2, messages: [dm] });
+  mail.applyGroupPage(device, { ...groupPage, messages: [group] });
+  const first = mail.replayToken(account.id, dm);
+  const second = mail.replayToken(account.id, group);
+  assert.ok(first && second && first !== second);
+  const evicted = [];
+  const unsubscribe = registerVideoEviction(key => evicted.push(key));
+  try { mail.applyGroupPage(device, { ...groupPage, groups: [], unreadByPeer: {} }); }
+  finally { unsubscribe(); }
+  assert.deepEqual(evicted, [second]);
+  assert.equal(mail.replayToken(account.id, dm), first);
+  assert.equal(mail.replayToken(account.id, group), undefined);
+});
+
+test('replay cache rejects expired files and retains a single oversized newest video', () => {
+  const now = Date.now();
+  const files = [1, 2, 3].map(n => ({ key: String(n), size: 1024 ** 3, touched: now - n }));
+  assert.deepEqual(videoVictims(files, now), ['3']);
+  files[0].size *= 3;
+  assert.deepEqual(videoVictims(files, now), ['2', '3']);
+  assert.equal(videoVictims(files, now + 8 * 86400000).length, 3);
 });
 
 test('a large download is opt-in and only publishes after every chunk passes validation', async () => {
