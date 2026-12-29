@@ -16,7 +16,8 @@ export { photoJoinRadius, photoSize };
 type Button = React.ComponentType<PressableProps>;
 
 // Media controls stay individually focusable inside a transcript bubble.
-export const MediaCopyActions = createContext<Pick<PressableProps, 'accessibilityActions' | 'onAccessibilityAction'>>({});
+export const MediaCopyActions = createContext<Pick<PressableProps,
+  'accessibilityActions' | 'onAccessibilityAction' | 'accessibilityValue'>>({});
 
 export function messageSummary(message: Message) {
   return message.body || mediaLabel(message.image, message.attachment);

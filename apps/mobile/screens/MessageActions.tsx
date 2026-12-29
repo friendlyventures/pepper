@@ -331,6 +331,9 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
         canReply={!!reply} canForward={!!forward} canEdit={!!edit} canDelete={canDelete} canRetry={canRetry} canRemovePreview={canRemovePreview} onAction={choose}>
         {!target && (item.image || item.attachment || point) ? (
           <MediaCopyActions.Provider value={{
+            // Media buttons are individually focusable even when the sender header is omitted.
+            accessibilityValue: !outgoing && contact?.group && (item.image || point)
+              ? { text: 'From ' + sender + (author?.bot ? ', bot' : '') } : undefined,
             accessibilityActions: mediaActions,
             onAccessibilityAction: ({ nativeEvent: { actionName } }) => {
               if (actionName === 'copyMedia') copyOriginal();
