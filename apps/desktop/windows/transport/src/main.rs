@@ -2,6 +2,8 @@
 //! stdin/stdout pipes carry credentials, messages and URLs.
 #[cfg(any(test, all(windows, feature = "voice")))]
 mod frames;
+#[cfg(all(windows, feature = "visual"))]
+pub mod visual;
 #[cfg(all(windows, feature = "voice"))]
 mod voice;
 
