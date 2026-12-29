@@ -66,7 +66,7 @@ export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) 
   return { ok: true, inbox: upgrade ? inbox : undefined };
 };
 
-let system, useRingPush;
+let system, ringHarness;
 let acknowledged = false, microphone = false, failEnrollment = false;
 export const acknowledgedCallPrivacy = () => acknowledged;
 export const requireOptionalNativeModule = name => name === 'ExpoCamera'
@@ -95,7 +95,7 @@ before(async () => {
       async ringStatus() { return JSON.stringify(this.config); },
       async ringClear() { this.config = undefined; },
     };
-    ({ usePush: useRingPush } = await import('../push.native.ts?ring'));
+    ({ usePush: ringHarness } = await import('../push.native.ts?ring'));
     system = undefined;
     Platform.OS = 'ios';
     ({ usePush: useIosPush, revokePush: revokeIos } = await import('../push.native.ts?ios'));
@@ -140,7 +140,7 @@ beforeEach(t => {
   });
 });
 
-const mountCalls = (who = device) => useRingPush({ ...who, url: 'iroh://' + hash('home') }, () => {}, true,
+const mountCalls = (who = device) => ringHarness({ ...who, url: 'iroh://' + hash('home') }, () => {}, true,
   undefined, undefined, undefined, undefined, undefined, undefined, true);
 const ringKey = 'pepper.ring.v1.android';
 
@@ -176,18 +176,20 @@ test('default ringing enrolls an authorized pairing once without asking for OS a
 });
 
 test('offline logout tombstones cannot transfer a call preference to the next account', async () => {
+  const old = { token: 'offline-session', account: { id: 'prior' } };
   const next = { token: 'new-session', account: { id: 'other' } };
-  setItem(key, JSON.stringify({ ...JSON.parse(getItem(key)), disabling: true }));
-  setItem(ringKey, JSON.stringify({ pairing: hash(device.token), route }));
+  const pairing = hash(old.token);
+  setItem(key, JSON.stringify({ ...JSON.parse(getItem(key)), pairing, disabling: true }));
+  setItem(ringKey, JSON.stringify({ pairing, route }));
   assert.equal(mountCalls(next).incomingCalls.wanted, true);
   await setImmediate();
   assert.equal(getItem('pepper.ring.choice.other'), undefined);
   assert.ok(!calls.includes('permission'));
 
   // The same pending legacy removal still belongs to its original pairing.
-  mountCalls();
+  mountCalls(old);
   await setImmediate();
-  assert.equal(getItem('pepper.ring.choice.me'), 'off');
+  assert.equal(getItem('pepper.ring.choice.prior'), 'off');
 });
 
 test('legacy removal, an explicit off and a failed automatic install survive remounts', async () => {
@@ -246,7 +248,7 @@ test('initial message setup includes selected ringing only after the disclosed c
 
 test('only a fresh missing registration retires the native call grant, leaving messages intact', async () => {
   const paired = { ...device, url: 'iroh://' + hash('home') };
-  const mount = () => useRingPush(paired, () => {}, true, undefined, undefined, undefined, undefined, undefined, undefined, true);
+  const mount = () => ringHarness(paired, () => {}, true, undefined, undefined, undefined, undefined, undefined, undefined, true);
   const first = mount();
   await setImmediate();
   assert.equal(first.incomingCalls.enabled, false);
