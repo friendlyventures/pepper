@@ -1,6 +1,45 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'settings-by-topic', builds: { ios: 'App update', android: 'App update', mac: '1.1.9', windows: '1.1.8' },
+    changes: [
+      'You can find Chats, Appearance, Notifications and Data and media in the same order on your phone and computer.',
+      'Open Settings → Account and privacy to change forwarding defaults or log out.',
+      'Check your connection in Settings and open Pepper Node for updates and diagnostics.',
+      'The mobile update requires Pepper 1.1.2, available through internal testing on TestFlight and Google Play.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'return-to-chats', builds: { ios: 'App update', android: 'App update', mac: '1.1.8', windows: '1.1.7' },
+    changes: [
+      'When you go back to Chats, the list stays where you left it, including in the sidebar on tablets.',
+      'Chats open more smoothly on Mac and Windows.',
+      'On all devices, reopening a chat reuses recently viewed photos.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'open-a-photo', builds: { ios: 'App update', android: 'App update', mac: '1.1.7', windows: '1.1.6' },
+    changes: [
+      'On iOS and Android, photos expand without a flash of color and the keyboard stays in place behind the viewer.',
+      'On Mac, photos keep their colors when you click them or move keyboard focus to them.',
+      'On Windows, closing a photo returns the cursor to the same spot in your draft.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'group-photo-labels', builds: { ios: 'App update', android: '1.1.2 · Google Play internal build 11', mac: '1.1.6', windows: '1.1.5' },
+    changes: [
+      'Group photos and videos show the sender’s avatar without repeating their name above the image, unless the message includes a reply or a forward.',
+      'Consecutive messages from the same person share one avatar when they arrive less than ten minutes apart on the same day.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'gallery-previews', builds: { ios: '1.1.2 · Internal TestFlight build 21', android: '1.1.2 · Google Play internal build 11', mac: '1.1.5', windows: '1.1.5' },
+    changes: [
+      'Pepper loads nearby photos and videos ahead of time and keeps previews visible while videos start.',
+      'On each phone or tablet, turn on Conserve mobile data in Settings → Data and media to skip preloading on cellular and metered networks.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'mac-1-1-4-windows-1-1-3', builds: { mac: '1.1.4', windows: '1.1.3' },
     changes: [
       'Jump to latest now reaches the last message even if you’re far back in a chat or the message field grows during the jump.',
