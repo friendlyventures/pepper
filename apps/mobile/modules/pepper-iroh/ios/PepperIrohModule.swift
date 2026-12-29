@@ -7,7 +7,12 @@ public final class PepperIrohModule: Module {
   private var monitor: NWPathMonitor?
   private var previousPath: NWPath?
 
-  deinit { monitor?.cancel() }
+  private let voice = AppleVoiceSession()
+
+  deinit {
+    monitor?.cancel()
+    voice.invalidate()
+  }
 
   private func reportCost(_ path: NWPath) {
     let unmetered = path.status == .satisfied && !path.usesInterfaceType(.cellular)
@@ -42,6 +47,7 @@ public final class PepperIrohModule: Module {
 
   public func definition() -> ModuleDefinition {
     let sending = SendWindow()
+    let voice = self.voice
     Name("PepperIroh")
     Constant("hasReconnectEvents") { true }
     Constant("hasNetworkCost") { true }
@@ -68,11 +74,50 @@ public final class PepperIrohModule: Module {
       sending.wait(delayMs) { promise.resolve($0) }
     }
     OnAppEntersForeground { [weak self] in
+      voice.setForeground(true)
       sending.foreground()
       if self?.monitor != nil { pepper_iroh_network_change() }
     }
-    OnAppContextDestroys { sending.end() }
-    OnDestroy { sending.end() }
+    OnAppEntersBackground { voice.setForeground(false) }
+    OnAppContextDestroys {
+      voice.invalidate()
+      sending.end()
+    }
+    OnDestroy {
+      voice.invalidate()
+      sending.end()
+    }
+
+    AsyncFunction("voicePermission") { (promise: Promise) in
+      voice.permission { promise.resolve($0) }
+    }
+    AsyncFunction("voiceOpen") { (id: String, caller: Bool, promise: Promise) in
+      voice.open(id, caller: caller, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
+    }
+    AsyncFunction("voiceProbe") { (id: String, paired: String, homeOffer: String, promise: Promise) in
+      voice.probe(id, paired: paired, homeOffer: homeOffer) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConfirm") { (id: String, paired: String, report: String, promise: Promise) in
+      voice.confirm(id, paired: paired, report: report) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceHome") { (id: String, json: String, promise: Promise) in
+      voice.home(id, json: json) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConnectObserved") { (id: String, remote: String, muted: Bool, promise: Promise) in
+      voice.connect(id, offer: remote, muted: muted, observed: true) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceConnect") { (id: String, offer: String, muted: Bool, promise: Promise) in
+      voice.connect(id, offer: offer, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceMute") { (id: String, muted: Bool, promise: Promise) in
+      voice.mute(id, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceAlive") { (id: String, promise: Promise) in
+      voice.alive(id, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
+    }
+    AsyncFunction("voiceClose") { (id: String, promise: Promise) in
+      voice.close(id) { _ in promise.resolve() }
+    }
 
     Function("canPreview") { (href: String) in
       LinkPreview(href)?.eligible ?? false

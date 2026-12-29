@@ -281,6 +281,7 @@ export type NotificationControl = {
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
 
 export type ChatsProps = {
+  calls?: import('./calling').CallActions;
   nodeId?: string;
   composerDrafts?: Readonly<Record<string, ComposerDraft>>;
   saveComposerDraft?: (peer: string, draft: ComposerDraft) => void;

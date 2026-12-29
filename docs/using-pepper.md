@@ -12,6 +12,20 @@ Open your node’s sign-in link or scan its sign-in QR code, then use your Peppe
 
 Keep access to both the node and your passkey. A passkey alone can’t restore a lost archive. [Signing out and deleting your account](../apps/node/README.md#log-out-or-delete-an-account) have different effects. Deleting your account leaves other people’s copies of your messages intact.
 
+## Find Settings and contacts
+
+On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
+
+## Make a voice call
+
+Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The button appears when both people have compatible apps and nodes and the contact is available. Keep Pepper open on your phone during the call. Putting the mobile app in the background ends the call.
+
+The first time you call or answer on a paired device, Pepper explains how the connection works before asking to use the microphone. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+
+Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
+
+Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission and the first-call explanation are specific to each device.
+
 ## Start a conversation
 
 **If you both use Pepper**, choose **Share my contact** in New chat or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
@@ -47,7 +61,7 @@ Press and hold a message or right-click it on desktop to open its menu.
 
 ### Saved Messages
 
-Open **Saved Messages** from Settings on your phone or tablet, or from the Chats menu on desktop. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
+Open **Saved Messages** from the Chats menu. You can also find it in Settings on your phone or tablet. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
 
 To save something from another app, share text, a link, one file or up to six photos or videos at a time.
 

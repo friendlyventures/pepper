@@ -1,5 +1,10 @@
 //! Electron keeps one process alive for its entire session. Only the host's
 //! stdin/stdout pipes carry credentials, messages and URLs.
+#[cfg(any(test, all(windows, feature = "voice")))]
+mod frames;
+#[cfg(all(windows, feature = "voice"))]
+mod voice;
+
 use pepper_iroh_native::{
     TYPING_WAIT, cancel_transfer, device_request, device_transfer, link_preview,
     pepper_iroh_network_change, small_media_read, transfer_progress, transfer_route, typing_only,
@@ -276,6 +281,31 @@ fn run(mut input: impl BufRead) -> io::Result<()> {
 fn main() {
     // A dependency panic could otherwise put sensitive input on stderr.
     panic::set_hook(Box::new(|_| {}));
+    // A voice process never receives credentials, mailbox traffic or media
+    // paths. Its only control channel is inherited from the desktop shell.
+    if let Some(mode) = std::env::args_os().nth(1) {
+        #[cfg(all(windows, feature = "voice"))]
+        if mode == "--voice-version" {
+            if std::env::args_os()
+                .nth(2)
+                .is_some_and(|a| a == "--observation")
+            {
+                if std::env::args_os().nth(3).is_some_and(|a| a == "--home") {
+                    println!("pepper-voice/1+observation+home");
+                } else {
+                    println!("pepper-voice/1+observation");
+                }
+            } else {
+                println!("pepper-voice/1");
+            }
+            return;
+        } else if mode == "--voice" {
+            voice::run();
+            return;
+        }
+        let _ = mode;
+        std::process::exit(2);
+    }
     if run(io::stdin().lock()).is_err() {
         std::process::exit(1);
     }

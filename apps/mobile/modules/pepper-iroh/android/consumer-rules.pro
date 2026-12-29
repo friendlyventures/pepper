@@ -1,1 +1,2 @@
 -keep class com.friendlyventures.pepper.iroh.PepperIrohModule { native <methods>; }
+-keep class com.friendlyventures.pepper.iroh.VoiceNative { native <methods>; }

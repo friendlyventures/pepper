@@ -105,7 +105,7 @@
         "expo-camera",
         {
           "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
-          "microphonePermission": "Record voice messages and sound for videos you take in chats.",
+          "microphonePermission": "Use the microphone for voice calls, voice messages and videos you record in chats.",
           "recordAudioAndroid": true
         }
       ],
@@ -114,7 +114,7 @@
         {
           "photosPermission": "Pepper shows recent photos and videos in the attachment picker and lets you choose a profile picture.",
           "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
-          "microphonePermission": "Record voice messages and sound for videos you take in chats."
+          "microphonePermission": "Use the microphone for voice calls, voice messages and videos you record in chats."
         }
       ],
       "expo-secure-store",

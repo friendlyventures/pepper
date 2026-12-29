@@ -315,6 +315,8 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
 
 @implementation MacWindow {
   nw_path_monitor_t _network;
+  NSDictionary *_viewerCall;
+  NSAlert *_callPrivacy;
   CGFloat _paneWidth;
   BOOL _shortSlide;
   BOOL _tracking;
@@ -348,7 +350,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(uses24HourClock) {
 
 - (NSArray<NSString *> *)supportedEvents {
   return @[@"PepperCommand", @"PepperOpenURL", @"PepperWindowKey", @"PepperDesktopActivity", @"PepperWindowVisible", @"PepperTitleBarHeight", @"PepperPathAvailable",
-           @"PepperPhotoPaste", @"PepperPhotoGallery", @"PepperTimestampSwipe", @"PepperAlbumStep"];
+           @"PepperPhotoPaste", @"PepperPhotoGallery", @"PepperViewerCall", @"PepperTimestampSwipe", @"PepperAlbumStep"];
 }
 
 RCT_EXPORT_METHOD(observeActivity:(BOOL)enabled) {
@@ -659,7 +661,85 @@ RCT_EXPORT_METHOD(preparePhotoEditor) {
   [(id<MacPhotoPicking>)conversation.delegate preparePhotoEditor];
 }
 
+// The full-screen AppKit viewer covers the React call UI. Mirror only its
+// current controls, including when opening a viewer mid-call.
+- (void)refreshViewerCall {
+  __weak MacWindow *owner = self;
+  [(id<MacPhotoPicking>)conversation.delegate viewerCall:_viewerCall ?: @{}
+    action:^(NSString *callID, NSString *action) {
+      MacWindow *window = owner;
+      if (!window || window != current || ![window->_viewerCall[@"id"] isEqual:callID]) return;
+      [window sendEventWithName:@"PepperViewerCall" body:@{@"id": callID, @"action": action}];
+    }];
+}
+
+RCT_EXPORT_METHOD(setViewerCall:(NSDictionary *)call) {
+  if (current && current != self) return;
+  _viewerCall = [call[@"id"] isKindOfClass:NSString.class] && [call[@"id"] length] ? [call copy] : nil;
+  [self refreshViewerCall];
+}
+
+RCT_EXPORT_METHOD(dismissCallPrivacy) {
+  NSWindow *sheet = _callPrivacy.window;
+  _callPrivacy = nil;
+  [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+}
+
+RCT_EXPORT_METHOD(showCallPrivacy:(NSString *)title message:(NSString *)message result:(RCTResponseSenderBlock)result) {
+  [self dismissCallPrivacy];
+  // A sheet attached to the conversation would be hidden under the photo panel.
+  NSWindow *host = conversation;
+  for (NSWindow *child in conversation.childWindows) {
+    if ([child.identifier isEqualToString:@"photo-viewer"] && child.isVisible) host = child;
+  }
+  if (!host || host.attachedSheet || current != self) {
+    result(@[@NO]);
+    return;
+  }
+  NSAlert *alert = [NSAlert new];
+  _callPrivacy = alert;
+  alert.messageText = title;
+  alert.informativeText = message;
+  NSButton *proceed = [alert addButtonWithTitle:@"Continue"];
+  [alert addButtonWithTitle:@"Cancel"];
+  // A Return key held through the preceding action must not grant consent.
+  proceed.keyEquivalent = @"";
+  __weak NSAlert *request = alert;
+  __weak MacWindow *owner = self;
+  id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskOtherMouseDown | NSEventMaskKeyDown
+    handler:^NSEvent *(NSEvent *event) {
+      NSWindow *sheet = request.window;
+      if (!sheet || sheet.sheetParent != host) return event;
+      BOOL outside = event.window == host && event.type == NSEventTypeLeftMouseDown;
+      BOOL back = event.type == NSEventTypeOtherMouseDown && event.buttonNumber == 3;
+      BOOL cancel = event.type == NSEventTypeKeyDown && (event.keyCode == 53 ||
+        ((event.modifierFlags & NSEventModifierFlagCommand) && [event.charactersIgnoringModifiers isEqualToString:@"["]));
+      if (outside || ((event.window == sheet || event.window == host) && (back || cancel))) {
+        [host endSheet:sheet returnCode:NSModalResponseCancel];
+        return nil;
+      }
+      return event;
+    }];
+  [alert beginSheetModalForWindow:host completionHandler:^(NSModalResponse response) {
+    [NSEvent removeMonitor:monitor];
+    MacWindow *window = owner;
+    BOOL active = window && window->_callPrivacy && window->_callPrivacy == request;
+    if (active) window->_callPrivacy = nil;
+    result(@[@(active && response == NSAlertFirstButtonReturn)]);
+  }];
+}
+
+- (void)invalidate {
+  [super invalidate];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self dismissCallPrivacy];
+    self->_viewerCall = nil;
+    if (current == self) [self refreshViewerCall];
+  });
+}
+
 + (void)photoGallery:(NSDictionary<NSString *,id> *)event {
+  if (event[@"open"]) [current refreshViewerCall];
   [current sendEventWithName:@"PepperPhotoGallery" body:event];
 }
 
@@ -716,6 +796,7 @@ RCT_EXPORT_METHOD(galleryMotion:(NSString *)viewer key:(NSString *)key still:(NS
 // Wait for JS listeners before delivering a link that launched the app.
 RCT_EXPORT_METHOD(ready) {
   current = self;
+  [self refreshViewerCall];
   [MacWindow focusChanged];
   [MacWindow titleBarChanged:nil];
   for (NSURL *url in pendingURLs) [MacWindow openLink:url];

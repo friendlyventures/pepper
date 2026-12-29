@@ -1,11 +1,13 @@
 import { requireNativeView } from 'expo';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type NativeSyntheticEvent, PanResponder, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle, useEvent, withTiming } from 'react-native-reanimated';
 
 import { libraryLabel, maxColumn } from '../conversationLayout';
 import type { DraftMedia } from '../draftMedia';
 import { CameraTile } from './CameraTile';
+import { CallAudio } from './CallAudio';
+import { onPrepareCallAudio } from '../prepareCallAudio';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
@@ -16,7 +18,7 @@ export type PickEvent = { state: 'picking' | 'removed'; id: string } |
   { state: 'thumbnail'; id: string; uri: string } |
   { state: 'selected'; id: string; photo: DraftMedia } |
   { state: 'error' | 'videoError'; id?: string };
-type PickerEvent = PickEvent | { state: 'done' | 'closed' | 'standalone' | 'libraryClosed' | 'expandGrid' | 'collapseGrid' | TrayAction };
+type PickerEvent = PickEvent | { state: 'movieCameraOpen' | 'movieCameraClosed' | 'done' | 'closed' | 'standalone' | 'libraryClosed' | 'expandGrid' | 'collapseGrid' | TrayAction };
 type Selection = { capacity: number; removed: string[] };
 const Grid = requireNativeView<ViewProps & Selection & {
   previewing?: boolean;
@@ -24,7 +26,7 @@ const Grid = requireNativeView<ViewProps & Selection & {
   expand?: number;
   gridExpanded?: boolean;
   videos?: boolean;
-  keyboard?: { editor: number; height: number; dark: boolean; foreground: string; videos: boolean; attachments: boolean; gifEnabled: boolean; camera?: boolean };
+  keyboard?: { editor: number; height: number; dark: boolean; foreground: string; videos: boolean; attachments: boolean; gifEnabled: boolean; camera?: boolean; audioClaimed?: boolean };
   onPhotoHeight?: (event: NativeSyntheticEvent<{ height: number }>) => void;
   onPhoto: (event: NativeSyntheticEvent<PickerEvent>) => void;
 }>('PepperActions', 'PhotoGrid');
@@ -49,6 +51,11 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
   const { base, color, s, navigation } = useStyles();
   const full = count >= limit;
   const hasMedia = count > 0;
+  const claimed = useContext(CallAudio);
+  const movieCamera = useRef(false);
+  useLayoutEffect(() => onPrepareCallAudio(() => {
+    if (movieCamera.current) throw new Error('Close the camera before starting a call.');
+  }), []);
   const label = videos ? 'Photos & videos' : 'Photos';
   // The sidebar can resize without a window change. Decide which labels fit
   // from the tray's layout, keeping the icon targets intact at 320dp.
@@ -81,6 +88,11 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
     setExpand(n => n + 1);
   }
   function receive({ nativeEvent: event }: NativeSyntheticEvent<PickerEvent>) {
+    if (event.state === 'voice' && claimed) return;
+    if (event.state === 'movieCameraOpen' || event.state === 'movieCameraClosed') {
+      movieCamera.current = event.state === 'movieCameraOpen';
+      return;
+    }
     if (event.state === 'picking' || event.state === 'removed' || event.state === 'selected' ||
         event.state === 'thumbnail' || event.state === 'error' || event.state === 'videoError') onPick(event);
     else if (event.state === 'standalone') { resize(false); setStandalone(true); }
@@ -96,7 +108,7 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
   }, ['onPhotoHeight']);
   if (keyboard) {
     return <KeyboardGrid pointerEvents="none" style={StyleSheet.absoluteFill} onPhotoHeight={track}
-      keyboard={{ ...keyboard, dark: navigation.dark, foreground: color.text, videos, gifEnabled, attachments: !!onAttach && !hasMedia }}
+      keyboard={{ ...keyboard, dark: navigation.dark, foreground: color.text, videos, gifEnabled, audioClaimed: claimed, attachments: !!onAttach && !hasMedia }}
       capacity={capacity} removed={removed} previewing={previewing} onPhoto={receive} />;
   }
   const gif = onAttach && gifEnabled && (
@@ -113,7 +125,7 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
       <View style={s.media}>
         <Animated.View style={tileStyle} {...(!standalone && drag.panHandlers)} pointerEvents={expanded ? 'none' : 'auto'}
           accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}>
-          <CameraTile enabled={!closing && !previewing && !full && !libraryOpen && !expanded} videos={videos} onPick={onPick} onDone={onDone} />
+          <CameraTile enabled={!closing && !previewing && !full && !libraryOpen && !expanded} videos={videos && !claimed} onPick={onPick} onDone={onDone} />
         </Animated.View>
         <Grid testID="photo-grid" style={standalone ? s.launcher : s.grid} expand={expand} videos={videos} gridExpanded={expanded}
           capacity={capacity} removed={removed} closing={closing} onPhoto={receive} />
@@ -133,8 +145,8 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
               <SymbolView name="doc" size={26} tintColor={color.primary} />
               {!short && <Text style={s.label}>File</Text>}
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Record voice message" disabled={hasMedia}
-              style={({ pressed }) => [s.choice, (pressed || hasMedia) && base.pressed]} onPress={() => onAttach('voice')}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Record voice message" disabled={hasMedia || claimed}
+              style={({ pressed }) => [s.choice, (pressed || hasMedia || claimed) && base.pressed]} onPress={() => onAttach('voice')}>
               <SymbolView name="mic" size={26} tintColor={color.primary} />
               {!short && <Text style={s.label}>Voice</Text>}
             </Pressable>
@@ -157,7 +169,7 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
         {onAttach && <>
           {gif}
           <IconButton name="doc" label="Attach file" disabled={hasMedia} onPress={() => onAttach('file')} />
-          <IconButton name="mic" label="Record voice message" disabled={hasMedia} onPress={() => onAttach('voice')} />
+          <IconButton name="mic" label="Record voice message" disabled={hasMedia || claimed} onPress={() => onAttach('voice')} />
           <IconButton name="mappin.and.ellipse" label="Share location" disabled={hasMedia} onPress={() => onAttach('location')} />
         </>}
       </View>}

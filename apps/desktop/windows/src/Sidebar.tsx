@@ -4,7 +4,9 @@ import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
-import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
+import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
+import { CallAudio, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
+import { CallHistory, CallPrivacy, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
 import { SendingClock } from './SendingClock';
 import { isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
 import { useChat } from '../../../mobile/chatContext';
@@ -288,6 +290,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     setUpdateBusy(false);
   }, [drafts]);
   const saved = contacts.find(p => p.saved);
+  const { openHistory } = useCalls();
   const current = contacts.find(p => p.id === selected);
   const incoming = pendingRequests(chat);
   const page = invitation ? 'invite' : panel;
@@ -307,6 +310,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const session = useConversationSearch(chat, scoped?.id, hit => setTarget(hit.message));
   const browsing = searching && !page && (!resultOpen || !current);
   const layout = inboxLayout(mode, hidden, !!(current || page), browsing);
+  const { calls, display, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
+  useCallVideoFocus(audio);
   const rail = layout === 'rail';
   const searchOrigin = useRef<{ layout: typeof layout; top: number; selected: string | null } | null>(null);
   const backTarget = useMemo(() => {
@@ -401,7 +406,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   function showMenu() {
     menu.current?.showModal();
   }
-  async function hideMenu(next?: Panel | 'saved') {
+  async function hideMenu(next?: Panel | 'saved' | 'calls') {
     const dialog = menu.current;
     if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
     // Keep the native focus trap until both the drawer and backdrop finish.
@@ -412,6 +417,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     dialog.removeAttribute('data-closing');
     if (!dialog.open || !dialog.isConnected) return;
     if (next === 'saved') select(account.id);
+    else if (next === 'calls') {
+      dialog.close();
+      openHistory();
+    }
     else if (next) open(next);
     else dialog.close();
   }
@@ -555,6 +564,13 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (!e.repeat) searchKey.current = null;
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
       const key = e.key.toLowerCase();
+      if (calls?.historyOpen) {
+        if (key === 'escape' || (e.altKey && key === 'arrowleft')) {
+          e.preventDefault();
+          calls.closeHistory();
+        }
+        return;
+      }
       if (e.ctrlKey && key === 'k' && !e.shiftKey && !e.altKey && !e.metaKey) {
         if (page || e.repeat || document.querySelector('[data-switch-blocked="true"]')) return;
         // Mount and focus before the next keystroke can reach the draft.
@@ -651,6 +667,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         <ChevronRight size={16} />
       </button>
       {saved && <button onClick={() => hideMenu('saved')}><Bookmark size={20}/> {saved.name}</button>}
+      {calls && <button onClick={() => hideMenu('calls')}><Phone size={20}/> {historyLabel(calls.missed)}</button>}
       {requests && <button onClick={() => hideMenu('contacts')}><UsersRound size={20}/> Contacts</button>}
       {groups && <button onClick={() => hideMenu('newGroup')}><UserRoundPlus size={20}/> New group</button>}
       <button onClick={() => hideMenu('settings')} aria-keyshortcuts="Control+,">
@@ -664,12 +681,16 @@ export function Inbox({ focused, invitation, dismiss }: {
     <button onClick={() => void endSession('logout')}>Exit demo</button>
   </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
-  return <main className={'win-inbox ' + layout}>
+  return <CallAudio.Provider value={audio}>
+  {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize}/>}
+  {calls?.privacy && <CallPrivacy privacy={calls.privacy}
+    name={contacts.find(p => p.id === calls.privacy?.peer)?.name ?? 'Unknown contact'}/>}
+  <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
       sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}
     {scoped && <ChatSearch session={session} peer={scoped} input={scopedInput}
       menu={menuButton} compose={compose} footer={footer} split={layout === 'split'} rail={rail} global={() => find()} close={stopSearch}/>}
-    {layout !== 'detail' && !(scoped && layout === 'split') && <aside className="win-sidebar"
+    {layout !== 'detail' && !(scoped && layout === 'split') && <aside className="win-sidebar" inert={calls?.historyOpen}
       style={rail ? { width: railWidth } : layout === 'split' ? splitSidebar : undefined}>
       <div className="win-toolbar">
         {menuButton}
@@ -759,7 +780,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       {rail ? compose : footer}
     </aside>}
     {layout !== 'list' && <div ref={detail} inert={!!scoped && layout !== 'split' && session.list} className="win-detail" key={page && !retainChat ? page : current?.id ?? 'empty'}>
-      {page === 'news' ? <News news={news} close={closePanel} active={focused && !signIn.message} /> : page &&
+      {page === 'news' ? <News news={news} close={closePanel} active={focused && !covered && !signIn.message} /> : page &&
         <InvitationCreated.Provider value={inviteToast.show}>
         {parent ? <button key="back" className="win-icon win-close" style={{ left: 7, right: 'auto' }} autoFocus
           aria-label="Back" title="Back to Settings (Esc)" onClick={closePanel}><ChevronLeft size={17} /></button>
@@ -779,7 +800,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         </button>}
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
-        <Conversation peer={current} visit={visit} covered={retainChat} focused={focused && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+        <Conversation peer={current} visit={visit} covered={retainChat} obscured={covered} focused={focused && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
@@ -798,5 +819,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     {(layout === 'detail' || scoped && layout === 'split') && signIn.notice && !switcher &&
       <SignInEntry show={signIn.show} dismiss={signIn.dismiss} floating />}
     {signIn.message && <SignInMessage message={signIn.message} close={signIn.close} />}
-  </main>;
+  </main>
+  {calls?.historyOpen && <CallHistory calls={calls} split={layout === 'split'} select={select}/>}
+  </CallAudio.Provider>;
 }

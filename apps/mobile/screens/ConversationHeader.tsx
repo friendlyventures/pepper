@@ -1,12 +1,15 @@
 import { requireNativeView } from 'expo';
-import { type Ref, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { type Ref, useCallback, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import Animated, {
   type SharedValue, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useReducedMotion,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { callable } from '../calling';
 import { useChat } from '../chatContext';
+import { CallChooser } from './CallMenu';
 import { headerTravel } from '../headerMotion';
 import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
@@ -60,9 +63,16 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const present = contactOnline(contact, chat);
   const margins = useChatHeaderMargins();
   const inlineBack = !split && !vertical;
+  const observe = chat.calls?.observe;
+  useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
+  const canCall = contact?.id === peer && callable(chat, contact);
+  const [choosing, setChoosing] = useState<string>();
+  useFocusEffect(useCallback(() => () => setChoosing(undefined), []));
+  if (choosing && (!canCall || choosing !== peer)) setChoosing(undefined);
 
-  // All three effects track the same finger position, including reversals.
+  // All controls track the same finger position, including reversals.
   const effect = useAnimatedProps(() => ({ progress: progress.value }));
+  const fade = useAnimatedStyle(() => ({ opacity: 1 - progress.value }));
   const lift = useAnimatedStyle(() => ({
     transform: [{ translateY: reduceMotion ? 0 : -headerTravel * progress.value }],
     ...(Platform.OS !== 'ios' && {
@@ -74,6 +84,25 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     () => progress.value === 1,
     (next, previous) => { if (next !== previous) scheduleOnRN(setHidden, next); },
   );
+
+  function action(icon: 'phone' | 'magnifyingglass', testID: string, label: string, onPress: () => void) {
+    if (!Capsule) return <IconButton name={icon} testID={testID} label={label} onPress={onPress} />;
+    // The handset mounts as eligibility changes. Mounting a SwiftUI capsule
+    // mid-chat can paint its content a safe-area inset below the hit target.
+    if (icon === 'phone') return <Animated.View style={fade}>
+      <IconButton name={icon} testID={testID} label={label} onPress={onPress} />
+    </Animated.View>;
+    // Keep the hit target outside the native effect, just like the profile pill.
+    return <Pressable testID={testID}
+      accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => pressed && base.pressed}>
+      <Capsule pointerEvents="none" animatedProps={effect}>
+        <View style={base.action} collapsable={false}>
+          <ControlSurface radius={actionSize / 2} fallback={color.surface} />
+          <SymbolView name={icon} weight="semibold" size={22} tintColor={color.primary} />
+        </View>
+      </Capsule>
+    </Pressable>;
+  }
 
   const label = (
     <View style={s.contents} collapsable={false}>
@@ -101,19 +130,12 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
           {Capsule ? <Capsule pointerEvents="none" animatedProps={effect}>{label}</Capsule> : label}
         </ProfileShortcut>
       </Animated.View>
-      {contact && !contact.deleted && <Animated.View style={[{ marginStart: 'auto' }, lift]} pointerEvents={hidden ? 'none' : 'auto'}
+      {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {/* Keep the hit target outside the native effect, just like the profile pill. */}
-        {Capsule ? <Pressable testID="search-conversation" accessibilityRole="button" accessibilityLabel="Search messages"
-          onPress={search} style={({ pressed }) => pressed && base.pressed}>
-          <Capsule pointerEvents="none" animatedProps={effect}>
-            <View style={base.action} collapsable={false}>
-              <ControlSurface radius={actionSize / 2} fallback={color.surface} />
-              <SymbolView name="magnifyingglass" weight="semibold" size={22} tintColor={color.primary} />
-            </View>
-          </Capsule>
-        </Pressable> : <IconButton name="magnifyingglass" testID="search-conversation" label="Search messages" onPress={search} />}
+        {canCall && action('phone', 'call-conversation', 'Call ' + name, () => setChoosing(peer))}
+        {action('magnifyingglass', 'search-conversation', 'Search messages', search)}
       </Animated.View>}
+      {choosing === peer && canCall && <CallChooser person={contact} split={split} close={() => setChoosing(undefined)} />}
     </View>
   );
 }
@@ -123,6 +145,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
     position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3,
     flexDirection: 'row', alignItems: 'center', gap: 8,
   },
+  actions: { flexDirection: 'row', marginStart: 'auto', gap: 8 },
   capsule: {
     flexShrink: 1, borderRadius: actionSize / 2,
     ...(Platform.OS === 'android' && { overflow: 'hidden', backgroundColor: color.surface, elevation: 3 }),

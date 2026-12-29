@@ -1,0 +1,121 @@
+import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { callable, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
+import { useChat } from '../../mobile/chatContext';
+import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
+import type { Person } from '../../mobile/model';
+import { callStatus } from './callDisplay';
+
+const choices = [
+  { kind: 'voice', label: 'Voice call' },
+  { kind: 'video', label: 'Video call' },
+] as const;
+
+// Ringing on the receiving device must not take over its audio session.
+export const CallAudio = createContext(false);
+
+// AppKit can deliver a menu selection after the contact changed. The main
+// menu also finishes its close animation before opening history on both OSes.
+export function useCalls(peer?: Person, visible = true) {
+  const chat = useChat();
+  const observe = chat.calls?.observe;
+  const id = visible ? peer?.id : undefined;
+  useEffect(() => id ? observe?.(id) : undefined, [id, observe]);
+  const latest = useRef<{ chat: typeof chat; peer?: Person } | null>(null);
+  useLayoutEffect(() => {
+    latest.current = { chat, peer };
+    return () => { latest.current = null; };
+  }, [chat, peer]);
+
+  function start(kind: CallKind) {
+    const current = latest.current;
+    if (current?.chat.account.id === chat.account.id && current.peer && current.peer.id === peer?.id &&
+        !current.chat.calls?.current && callable(current.chat, current.peer) &&
+        (kind === 'voice' || callable(current.chat, current.peer, kind))) {
+      current.chat.calls?.start(current.peer.id, kind);
+    }
+  }
+
+  function openHistory() {
+    const current = latest.current?.chat;
+    if (current?.account.id === chat.account.id && current.connection !== 'revoked') current.calls?.openHistory();
+  }
+
+  const eligible = peer && !chat.calls?.current && callable(chat, peer);
+  return {
+    start: eligible ? start : undefined,
+    callChoices: eligible && callable(chat, peer, 'video') ? choices : choices.slice(0, 1),
+    openHistory,
+  };
+}
+
+export function useCallShell(split: boolean, releasePlayback: () => Promise<void>) {
+  const chat = useChat();
+  const account = chat.account.id;
+  const calls = chat.connection === 'revoked' ? undefined : chat.calls;
+  const current = calls?.current;
+  const supported = !!calls;
+  const audio = calls?.audioClaimed ?? (!!current && current.phase !== 'incoming');
+  useLayoutEffect(() => {
+    if (supported) return onPrepareCallAudio(releasePlayback);
+  }, [supported, releasePlayback]);
+  const [previous, remember] = useState<{ account: string; call: LiveCall }>();
+  // The controller removes current on hangup. Only leave a short confirmation
+  // in the expanded view. Never interrupt another chat or another account.
+  useLayoutEffect(() => {
+    if (current) remember(current.minimized ? undefined : { account, call: current });
+    else if (!supported || previous?.account !== account) remember(undefined);
+    else {
+      const timer = setTimeout(() => remember(undefined), 1400);
+      return () => clearTimeout(timer);
+    }
+  }, [account, current, supported, previous?.account]);
+  const display = current ?? (calls && previous?.account === account ? previous.call : undefined);
+  const expanded = !!display && !display.minimized;
+  return {
+    calls, display, expanded,
+    audio,
+    covered: expanded || (!!calls?.historyOpen && !split),
+    dismiss: () => {
+      if (current && calls) calls.minimize(current.id, true);
+      else remember(undefined);
+    },
+  };
+}
+
+export type CallDisplay = { calls: CallActions; call: LiveCall; dismiss: () => void };
+
+export function useCallHistory(calls: CallActions) {
+  const { contacts } = useChat();
+  const [missed, filter] = useState(false);
+  const rows = useMemo(() => {
+    const people = new Map(contacts.filter(p => !p.deleted).map(p => [p.id, p]));
+    return calls.history.filter(row => !missed || row.outcome === 'missed')
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .map(row => ({ row, peer: people.get(row.peer) }));
+  }, [contacts, calls.history, missed]);
+  return { rows, missed, filter };
+}
+
+export function useCallStatus({ calls, call }: CallDisplay) {
+  const { contacts } = useChat();
+  const peer = contacts.find(p => p.id === call.peer && !p.deleted);
+  const ended = !calls.current;
+  const [now, tick] = useState(Date.now);
+  const timing = !ended && call.phase === 'active' && call.connectedAt !== undefined;
+  useEffect(() => {
+    if (!timing) return;
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [timing]);
+  return {
+    peer, name: peer?.name ?? 'Unknown contact', ended,
+    incoming: !ended && call.phase === 'incoming',
+    canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
+    video: calls.video === true && call.kind === 'video',
+    status: ended ? 'Call ended' : callStatus(call, now),
+  };
+}
+
+export function historyLabel(missed: number) {
+  return missed > 0 ? `Calls · ${missed} missed` : 'Calls';
+}

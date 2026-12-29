@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { showAlert } from '../showAlert';
 
@@ -11,6 +11,8 @@ import { useFilePreview } from '../useFilePreview';
 import { useAttachmentProgress } from '../TransferProgress';
 import { MediaCopyActions } from '../MessagePhoto';
 import { useChat } from '../chatContext';
+import { onPrepareCallAudio } from '../prepareCallAudio';
+import { CallAudio } from './CallAudio';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel } from '../attachments';
 import type { AttachmentInfo, ChatAttachment, ChatsProps, Message } from '../model';
 import { SymbolView } from './symbols';
@@ -116,6 +118,16 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const request = useRef<object | undefined>(undefined);
   const voice = info.kind === 'voice';
+  const blocked = useContext(CallAudio) && voice;
+  useLayoutEffect(() => {
+    if (voice) return onPrepareCallAudio(() => {
+      if (!selected || selected !== request.current) return;
+      selected = undefined;
+      request.current = undefined;
+      setState('idle');
+      return stopPlayback();
+    });
+  }, [voice]);
   useFocusEffect(useCallback(() => {
     function release() {
       if (!request.current) return;
@@ -131,7 +143,7 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
 
   const playing = state === 'playing';
   async function press(preview = false) {
-    if ((!load && !saveLarge) || state === 'loading') return;
+    if (blocked || (!load && !saveLarge) || state === 'loading') return;
     if (playing || state === 'paused') {
       const token = request.current;
       if (!token || selected !== token) return;
@@ -201,7 +213,7 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
   return <>
     <MediaButton accessibilityRole="button" {...mediaActions} onShowInChat={onShowInChat}
       accessibilityLabel={action + ' ' + attachmentLabel(info) + ', ' + (progress ?? detail(info))}
-      disabled={!available || loading} onPress={() => press(preview)} style={({ pressed }) => pressed && base.pressed}>
+      disabled={!available || loading || blocked} onPress={() => press(preview)} style={({ pressed }) => (pressed || blocked) && base.pressed}>
       {visible && message && preview
         ? <VisibleFileLabel {...label} message={message} /> : <AttachmentLabel {...label} />}
     </MediaButton>

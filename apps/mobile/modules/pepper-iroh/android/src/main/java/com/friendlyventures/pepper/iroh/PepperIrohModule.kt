@@ -1,11 +1,17 @@
 package com.friendlyventures.pepper.iroh
 
+import android.Manifest.permission.RECORD_AUDIO
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.facebook.react.bridge.ReactContext
+import com.facebook.react.common.LifecycleState
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -14,6 +20,56 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class PepperIrohModule : Module() {
+  private val main = Handler(Looper.getMainLooper())
+  private val foreground get() = (appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED
+  private val voice = VoiceSession(
+    VoiceNative,
+    authorized = {
+      foreground && appContext.reactContext?.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    },
+    now = SystemClock::elapsedRealtime,
+    audio = { handle, interrupted ->
+      VoiceAudioIO(checkNotNull(appContext.reactContext).applicationContext, handle, interrupted)
+    },
+  )
+  private var permission: Promise? = null
+  private var received = false
+  private val deadline = Runnable { finishPermission(false) }
+
+  private fun finishPermission(grant: Boolean) {
+    val pending = permission ?: return
+    permission = null
+    main.removeCallbacks(deadline)
+    pending.resolve(grant && voice.consent())
+  }
+
+  private fun requestVoice(promise: Promise) {
+    val activity = appContext.currentActivity
+    val permissions = appContext.permissions
+    if (permission != null || activity == null || activity.isFinishing || activity.isDestroyed ||
+        !foreground || permissions == null || !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) {
+      promise.resolve(false)
+      return
+    }
+    if (activity.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+      promise.resolve(voice.consent())
+      return
+    }
+    permission = promise
+    received = false
+    main.postDelayed(deadline, 60_000)
+    // The microphone prompt itself can pause the Activity. Wait for both
+    // the result and resume; permission alone never starts voice I/O.
+    permissions.askForPermissions({
+      main.post {
+        if (permission === promise) {
+          received = true
+          if (foreground) finishPermission(true)
+        }
+      }
+    }, RECORD_AUDIO)
+  }
+
   private val sender = Any()
   private var connectivity: ConnectivityManager? = null
   @Volatile private var observer: ConnectivityManager.NetworkCallback? = null
@@ -113,10 +169,44 @@ class PepperIrohModule : Module() {
     }
     OnStartObserving("onReconnect") { startMonitoring() }
     OnStopObserving("onReconnect") { stopMonitoring() }
-    OnActivityEntersForeground { if (observer != null) networkChange() }
+    OnActivityEntersForeground {
+      if (observer != null) networkChange()
+      main.post { if (received) finishPermission(true) }
+    }
+    OnActivityEntersBackground { voice.suspendAudio() }
     OnDestroy {
+      voice.suspendAudio(destroy = true)
+      main.post { finishPermission(false) }
       stopMonitoring()
       SendService.end(sender)
+    }
+
+    Constant("voiceSupported") {
+      appContext.reactContext?.packageManager?.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) == true
+    }
+    AsyncFunction("voicePermission") { promise: Promise -> requestVoice(promise) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("voiceOpen") Coroutine { id: String, caller: Boolean ->
+      withContext(Dispatchers.IO) { voice.open(id, caller) }
+    }
+    AsyncFunction("voiceHome") Coroutine { id: String, json: String ->
+      withContext(Dispatchers.IO) { voice.home(id, json) }
+    }
+    AsyncFunction("voiceProbe") Coroutine { id: String, paired: String, homeOffer: String ->
+      withContext(Dispatchers.IO) { voice.probe(id, paired, homeOffer) }
+    }
+    AsyncFunction("voiceConfirm") Coroutine { id: String, paired: String, report: String ->
+      withContext(Dispatchers.IO) { voice.confirm(id, paired, report) }
+    }
+    AsyncFunction("voiceConnectObserved") Coroutine { id: String, remote: String, muted: Boolean ->
+      withContext(Dispatchers.IO) { voice.connect(id, remote, muted, observed = true) }
+    }
+    AsyncFunction("voiceConnect") Coroutine { id: String, remote: String, muted: Boolean ->
+      withContext(Dispatchers.IO) { voice.connect(id, remote, muted) }
+    }
+    AsyncFunction("voiceAlive") { id: String -> voice.alive(id) }
+    AsyncFunction("voiceMute") { id: String, muted: Boolean -> voice.mute(id, muted) }
+    AsyncFunction("voiceClose") Coroutine { id: String ->
+      withContext(Dispatchers.IO) { voice.close(id) }
     }
 
     Function("setSending") { active: Boolean ->

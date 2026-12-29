@@ -32,6 +32,7 @@ import { SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch
 import { useConversationSearch } from '../../useConversationSearch';
 import { matchRange } from '../../useChatSearch';
 import { foldSearch } from '../../searchIndex';
+import { CallCover } from '../../screens/CallMenu';
 import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
@@ -1135,6 +1136,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const glass = useLiquidGlass();
   const chat = useChat();
   const { viewing: viewingPhoto, registerReply, present } = useContext(PhotoPresentation) ?? {};
+  const dismissCall = useContext(CallCover);
+  const covered = viewingPhoto || !!dismissCall;
   const { account, contacts, connection, send, sendPhotos, canSendImages, editMessage, retry, setBusy, setTyping, markRead } = chat;
   const search = useSearchJump();
   const [initialUnread] = useState(() => search.target?.peer === peer || peer === account.id
@@ -1297,10 +1300,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     input.current?.setSelection(insertAt.current, insertAt.current);
     insertAt.current = undefined;
   }, [text, editTarget]);
-  // A hardware keyboard can still edit a focused input under the photo.
+  // A hardware keyboard can still edit a focused input under an overlay.
   // Keep mention layout intact unless a keystroke needs to be rolled back.
   const [lockText, setLockText] = useState(false);
-  if (lockText && !viewingPhoto) setLockText(false);
+  if (lockText && !covered) setLockText(false);
   const attributed = !lockText && contact && mentions?.length ? <Text>{mentionParts(text, mentions, contact, account).map(part =>
     part.person ? <Text key={part.start} style={{ fontWeight: '700' }}>{part.text}</Text> : part.text)}</Text> : undefined;
   const { bottom } = useScreen();
@@ -1474,7 +1477,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       writer.flush(); stopTyping(); setInChat(false); setFocused(false);
     };
   }, [stopTyping, writer]));
-  const reading = available && !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !viewingPhoto && !draft.active && !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
+  const reading = available && !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !covered && !draft.active && !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
   useReactionReceipts(peer, reading);
   const onRead = useCallback((ids: string[]) => markRead?.(peer, ids), [markRead, peer]);
 
@@ -1863,7 +1866,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         </Text>}
                         <TextInput ref={input} testID="composer" accessibilityLabel={editing ? 'Edit message' : gifMode ? 'Search GIFs' : 'Message'}
                           multiline submitBehavior={gifMode ? 'submit' : 'newline'}
-                          onKeyPress={!viewingPhoto && (gifMode || menu || emojis) ? event => {
+                          onKeyPress={dismissCall ? event => {
+                            if (event.nativeEvent.key === 'Escape') dismissCall();
+                          } : !viewingPhoto && (gifMode || menu || emojis) ? event => {
                             if (event.nativeEvent.key === 'Escape') {
                               if (gifMode) edit('');
                               else setCaret(undefined);
@@ -1878,11 +1883,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                             setInputFocused(true);
                             draft.focus();
                           }}
-                          onSelectionChange={viewingPhoto ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}
+                          onSelectionChange={covered ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}
                           scrollEnabled={Platform.OS !== 'ios' || scrollDraft}
                           onScroll={Platform.OS === 'ios' ? event => { draftScroll.current = event.nativeEvent.contentOffset.y; } : undefined}
                           value={attributed ? undefined : text}
-                          onChange={viewingPhoto ? () => setLockText(true) : ({ nativeEvent }) => changeText(nativeEvent.text, nativeEvent.selection)}
+                          onChange={covered ? () => setLockText(true) : ({ nativeEvent }) => changeText(nativeEvent.text, nativeEvent.selection)}
                           onBlur={() => {
                             // Send can receive focus before its press handler runs.
                             if (!emoticon.current?.undo?.pending) emoticon.current = undefined;

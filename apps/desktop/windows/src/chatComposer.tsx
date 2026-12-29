@@ -21,6 +21,7 @@ import { AttachmentControl } from './AttachmentRow';
 import { MAX_ATTACHMENT_BYTES } from '../../../mobile/attachments';
 import { discardDraftFile, pickFile, prepareFile } from './attachmentIO';
 import { VoiceRecorder } from './VoiceRecorder';
+import { CallAudio } from '../../shared/useCalls';
 import { pastedClip } from './shell';
 import { useComposerSuggestions } from './Mentions';
 import { GifPanel } from './chatGifs';
@@ -89,6 +90,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
   useLayoutEffect(() => () => pickingMedia.current?.abort(), []);
   const preparing = picking || media.preparing;
   const [recording, setRecording] = useState(false);
+  const callAudio = useContext(CallAudio);
   const options = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -392,12 +394,12 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
             </svg>Search GIFs…
           </button>}
           <button onClick={() => { options.current?.close(); void addFile(); }}><FileText size={16}/>Choose File…</button>
-          <button onClick={() => {
+          {!callAudio && <button onClick={() => {
             options.current?.close();
             stop();
             report('');
             setRecording(true);
-          }}><Mic size={16}/>Record Voice Message</button>
+          }}><Mic size={16}/>Record Voice Message</button>}
         </div>
       </dialog>}
       <input hidden ref={picker} type="file" multiple={!peer.bot}

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct PhotoKeyboardOptions: Record {
   @Field var camera: Bool = false
   @Field var videos: Bool = false
+  @Field var audioClaimed: Bool = false
   @Field var attachments: Bool = false
   @Field var gifEnabled: Bool = false
   @Field var editor: Int = 0
@@ -76,7 +77,19 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   private var recent: RecentMediaStrip?
   private var hasTray: Bool { recent != nil || embedded != nil }
   private var embedded: PHPickerViewController?
-  private var presented: UIViewController?
+  // UIKit owns the recording and review until dismissal. Never interrupt
+  // the picker to acquire the microphone, which would lose an unsaved take.
+  private var presented: UIViewController? {
+    didSet {
+      func offersMovie(_ view: UIViewController?) -> Bool {
+        (view as? UIImagePickerController)?.mediaTypes.contains(UTType.movie.identifier) == true
+      }
+      let open = offersMovie(presented)
+      if open != offersMovie(oldValue) {
+        onPhoto(["state": open ? "movieCameraOpen" : "movieCameraClosed"])
+      }
+    }
+  }
   private var closing = false
   private var restoringInput = false
   private var pendingKeyboardHide = false
@@ -524,7 +537,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
     let enabled = options?.attachments == true && choices.isEmpty && available
     gif.isEnabled = enabled && options?.gifEnabled == true
     document.isEnabled = enabled
-    microphone.isEnabled = enabled
+    microphone.isEnabled = enabled && options?.audioClaimed != true
     location.isEnabled = enabled
     photos.isEnabled = available && capacity > 0 && (capacity > 1 || choices.isEmpty) && !pending
     strip.isUserInteractionEnabled = capacity > 0 && available
@@ -535,6 +548,7 @@ final class PhotoGrid: ExpoView, PHPickerViewControllerDelegate {
   }
 
   @objc private func chooseAttachment(_ sender: UIButton) {
+    if sender === microphone && options?.audioClaimed == true { return }
     guard choices.isEmpty, presented == nil, !requestingCamera, !requestingPhotos, options?.attachments == true else { return }
     if sender === gif {
       guard options?.gifEnabled == true else { return }
@@ -726,7 +740,7 @@ extension PhotoGrid: UIImagePickerControllerDelegate, UINavigationControllerDele
       let picker = UIImagePickerController()
       picker.delegate = self
       picker.sourceType = .camera
-      if options?.videos == true && available.contains(UTType.movie.identifier) {
+      if options?.videos == true && options?.audioClaimed != true && available.contains(UTType.movie.identifier) {
         picker.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
         picker.videoQuality = .typeHigh
         picker.videoMaximumDuration = 15

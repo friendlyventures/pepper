@@ -1,0 +1,78 @@
+.win-group-dialog.call-privacy { width: min(94vw, 350px); font-size: 14px; overflow-wrap: anywhere; }
+.call-privacy h2 { margin: 0 0 12px; font-size: 18px; }
+.call-privacy p { margin: 6px 0 16px; line-height: 1.4; }
+.call-privacy .win-action { border-radius: 16px; min-height: 34px; }
+.call-history {
+  position: fixed;
+  inset: var(--titlebar-height) 0 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.call-history header, .call-record, .call-contact, .call-line { display: flex; align-items: center; gap: 6px; }
+.call-history header { padding: 8px 10px; }
+.call-history h2 { margin: 0; font-size: 18px; }
+.call-history .win-segments { margin: 0 12px 8px; padding: 3px; background: var(--surface); border-radius: 17px; flex-direction: row; }
+.call-records { overflow-y: auto; padding: 0 6px; }
+.call-records p { text-align: center; color: var(--muted); }
+.call-record { min-height: 60px; padding-right: 4px; }
+.call-contact { align-self: stretch; text-align: start; border-radius: 12px; padding: 6px; gap: 8px; }
+.call-contact:hover:enabled { background: var(--surface); }
+.call-contact, .call-contact > span:last-child { flex: 1; min-width: 0; }
+.call-line { justify-content: space-between; font-size: 13px; }
+.call-line time, .call-line + .call-line { font-size: 12px; color: var(--muted); }
+.call-line time { white-space: nowrap; }
+.call-line + .call-line { margin-top: 3px; }
+.call-line[data-missed=true] { color: var(--error); }
+.win-group-dialog.voice-call, .call-strip { background: #1b191f; color: white; display: flex; align-items: center; }
+.win-group-dialog.voice-call {
+  position: fixed;
+  inset: var(--titlebar-height) 0 0;
+  margin: 0;
+  height: calc(100dvh - var(--titlebar-height));
+  width: 100%;
+  max-height: none;
+  max-width: none;
+  border-radius: 0;
+  padding: 8px;
+  flex-direction: column;
+}
+.voice-call header { display: grid; width: 100%; grid-template-columns: 42px 1fr 42px; align-items: center; text-align: center; }
+.voice-call section {
+  flex: 1;
+  width: 100%;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at top, #794e44, #28222b);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 18px;
+}
+.voice-call h2 { margin: 16px 0 0; overflow-wrap: anywhere; text-align: center; }
+.voice-call p { margin: 5px 0 0; }
+.voice-call footer, .call-strip { display: flex; gap: 10px; justify-content: center; padding: 10px; }
+.call-strip { flex: none; }
+.voice-call button, .call-strip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff1f;
+  border-radius: 30px;
+  padding: 8px;
+  gap: 6px;
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 12px;
+}
+.voice-call button { margin: 2px; }
+.voice-call footer button { flex-direction: column; width: 72px; }
+.voice-call button svg, .call-strip button svg { width: 18px; height: 18px; flex: none; }
+.voice-call button:hover, .call-strip button:hover { filter: brightness(1.2); }
+.voice-call .answer { background: #14754a; }
+.voice-call .end, .call-strip .end { background: #c73428; }
+.voice-call [aria-pressed=true], .call-strip [aria-pressed=true] { color: #201e23; background: white; }
+.call-strip button.resume { flex: 1; max-width: 460px; text-align: start; justify-content: start; background: none; }
+.call-strip button:not(.resume) span { display: none; }

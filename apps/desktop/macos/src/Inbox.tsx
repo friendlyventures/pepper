@@ -1,5 +1,10 @@
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
+import { CallAudio, useCalls, useCallShell } from '../../shared/useCalls';
+import { callStripHeight } from '../../shared/callDisplay';
+import { CallHistory, CallPrivacy, VoiceCall } from './Calls';
+import { stopVoicePreview } from './AttachmentRow';
+import { stopPlayback } from './attachmentIO';
 import { usePepperNews, type NewsPost } from '../../../mobile/usePepperNews';
 import { newsLabel, newsRowKey, newsTitle, withNews, type NewsRow } from '../../shared/news';
 import { NewsAvatar } from '../../../mobile/NewsAvatar';
@@ -262,6 +267,11 @@ function SearchRow({ hit, active, select }: { hit: SearchResult; active: boolean
   </MacPressable>;
 }
 
+async function releasePlayback() {
+  stopVoicePreview();
+  await stopPlayback();
+}
+
 export function Inbox({ focused, invitation, dismiss }: {
   focused: boolean; invitation: Invitation | null; dismiss: () => void;
 }) {
@@ -298,6 +308,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const mode = windowWidth == null ? 'wide' : windowMode(windowWidth);
   const [hidden, setHidden] = useState(false);
   const [menu, setMenu] = useState<{ restoreFocus: () => void; afterClose?: () => void } | null>(null);
+  const { openHistory } = useCalls();
   const [selected, setSelected] = useState<string | null>(() => demo ? contacts[0]?.id : null);
   const [notificationVisit, setNotificationVisit] = useState<{ peer: string; at: number }>();
   const [panel, setPanel] = useState<Panel>(null);
@@ -408,6 +419,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [preview, mentioned]);
   const incoming = pendingRequests(chat);
   const layout = inboxLayout(mode, hidden, !!(current || panel || invitation), searching && !scope && !invitation);
+  const { calls, display, expanded, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
   useLayoutEffect(() => {
     if (layout !== 'rail') setRestoreRail(false);
   }, [layout]);
@@ -528,6 +540,11 @@ export function Inbox({ focused, invitation, dismiss }: {
       ...current,
       afterClose: () => {
         if (target === 'saved') return select(account.id);
+        if (target === 'calls') {
+          setMenu(null);
+          current.restoreFocus();
+          return openHistory();
+        }
         if (target) return open(target);
         setMenu(null);
         current.restoreFocus();
@@ -658,7 +675,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   useEffect(() => {
     if (searching && !invitation) search.current?.focus();
   }, [searching, invitation, layout, scope]);
-  const browse = !current && !panel && !invitation && !searching && !hasSearch && !searchFocused &&
+  const browse = !calls?.historyOpen && !expanded && !current && !panel && !invitation && !searching && !hasSearch && !searchFocused &&
     !menu && !switching && !quality && !location.point && !preview && !forwarding &&
     !chat.nodeUpdates?.visible && !signIn.message;
   const active = scope ? scoped.selectedKey : searching || hasSearch ? rows[highlighted]?.key :
@@ -760,6 +777,19 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
     });
     const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
+      if (calls?.privacy) {
+        if (command === 'escape' || command === 'back') calls.privacy.cancel();
+        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
+      if (expanded || calls?.historyOpen) {
+        if (command === 'escape' || command === 'back') {
+          if (expanded) minimize();
+          else calls?.closeHistory();
+        }
+        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
       if (command === 'escape' && cancelPinDrag.current) return cancelPinDrag.current();
       if (chat.nodeUpdates?.visible) {
         if (command === 'escape' || command === 'back') chat.nodeUpdates.close();
@@ -1105,7 +1135,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       {layout === 'rail' && sidebar(layout, visible && !inline)}
       <View style={[s.fill, { paddingTop: titleBar }]}>
         {!invitation && panel === 'news' ? <News news={news} close={closePanel} reduced={reduced} transitioning={transitioning}
-          active={visible && focused && !menu && !signIn.message && !chat.nodeUpdates?.visible} /> : invitation || panel ? <>
+          active={visible && focused && !covered && !menu && !signIn.message && !chat.nodeUpdates?.visible} /> : invitation || panel ? <>
           {!profileHeader && <View style={{ alignItems: nested ? 'flex-start' : 'flex-end', padding: 6 }}>
             <Button label={nested ? 'Back' : 'Close'} onPress={closePanel}>
               <Glyph name={nested ? 'chevron.left' : 'xmark'} color={c.muted} size={14} />
@@ -1114,7 +1144,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
-          peer={current} active={visible} focused={visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
+          peer={current} active={visible} obscured={covered} focused={visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
           forward={visible && chat.forward ? openForward : undefined} forwarding={!!forwarding || switching || !!quality}
@@ -1144,7 +1174,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     </>;
   }
 
-  return <View style={{ flex: 1, flexDirection: 'row' }}
+  return <CallAudio.Provider value={audio}><View style={s.fill}>
+  <View style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
     onLayout={({ nativeEvent }) => {
       const next = nativeEvent.layout.width;
@@ -1154,7 +1185,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         setWindowWidth(next);
       }
     }}>
-    {layout === 'split' && sidebar(layout, true)}
+    {layout === 'split' && sidebar(layout, !calls?.historyOpen)}
     <MentionProfile.Provider value={showMention}>
       <PortraitProfile.Provider value={openPortrait}>
         <InvitationCreated.Provider value={inviteToast.show}>
@@ -1206,11 +1237,16 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Button label={desktopNodeUpdate(chat.nodeUpdates).dismiss} onPress={chat.nodeUpdates.close} />
       </View>
     </View>}
+    {calls?.historyOpen && <CallHistory calls={calls} split={split} select={id => select(id, 'row')}/>}
     {!!confirmation && <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.center, { padding: 20 }]}>
       <Text numberOfLines={2} accessibilityRole="alert" style={[s.name, { backgroundColor: c.text,
         color: c.background, borderRadius: 12, overflow: 'hidden', paddingVertical: 10, paddingHorizontal: 16 }]}>
         {confirmation}
       </Text>
     </View>}
-  </View>;
+  </View>
+  {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize}/>}
+  {calls?.privacy && <CallPrivacy privacy={calls.privacy}
+    name={contacts.find(p => p.id === calls.privacy?.peer)?.name ?? 'Unknown contact'}/>}
+  </View></CallAudio.Provider>;
 }

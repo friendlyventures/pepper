@@ -23,6 +23,14 @@ def nativeIroh = tasks.register('buildIroh', Exec) {
   inputs.files(fileTree('../../../../../packages/relay-routing') { include 'Cargo.toml', 'src/**' })
   outputs.file(output.map { it.file('arm64-v8a/libpepper_iroh.so') })
   environment 'NDK', new File(android.sdkDirectory, "ndk/" + android.ndkVersion)
+  environment "CMAKE", new File(android.sdkDirectory, "cmake/3.30.5/bin/cmake")
   commandLine 'sh', 'build.sh', output.get().asFile
 }
-tasks.named('preBuild').configure { dependsOn nativeIroh }
+def notices = layout.buildDirectory.dir("generated/voiceNotices")
+android.sourceSets.main.assets.srcDir(notices.get().asFile)
+def voiceNotices = tasks.register("voiceNotices", Sync) {
+  inputs.file("../ios/LICENSE-VOICE.txt")
+  from("../ios/LICENSE-VOICE.txt")
+  into(notices)
+}
+tasks.named('preBuild').configure { dependsOn nativeIroh, voiceNotices }

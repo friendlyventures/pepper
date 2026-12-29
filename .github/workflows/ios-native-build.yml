@@ -35,7 +35,10 @@ jobs:
       - name: Compile device and simulator Iroh libraries
         env:
           CARGO_BUILD_JOBS: 2
-        run: apps/mobile/modules/pepper-iroh/build-ios.sh
+        run: |
+          cmake --version
+          export CMAKE="$(command -v cmake)"
+          apps/mobile/modules/pepper-iroh/build-ios.sh
       - name: Generate the iOS project
         working-directory: apps/mobile
         run: npx expo prebuild --platform ios --no-install

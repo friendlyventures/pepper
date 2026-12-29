@@ -22,6 +22,8 @@ files:
     filter:
       - pepper.json
 extraResources:
+  - from: ../../mobile/modules/pepper-iroh/ios/LICENSE-VOICE.txt
+    to: LICENSE-VOICE.txt
   - from: outgoing/pepper-outgoing.node
     to: bin/pepper-outgoing.node
   - from: transport/target/release/pepper-transport.exe

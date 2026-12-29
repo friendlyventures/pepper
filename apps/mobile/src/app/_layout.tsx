@@ -17,11 +17,15 @@ import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
 import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
+import { CallCoverProvider } from '../../screens/CallMenu';
+import { CallPrivacy } from '../../screens/CallPrivacy';
+import { CallAudio } from '../../screens/CallAudio';
+import { CallStrip, VoiceCall } from '../../screens/VoiceCall';
 import { ChatSearchProvider } from '../../screens/ChatSearch';
 import { useChatPanes } from '../../screens/ChatSidebar';
 import { DesktopSignIn } from '../../screens/DesktopSignIn';
 import { PhotoLightboxProvider } from '../../screens/PhotoLightbox';
-import { NodeRouteContext, NodeRouteMarker, ScreenProvider, useScreen } from '../../screens/Screen';
+import { NavigationInsets, NodeRouteContext, NodeRouteMarker, ScreenProvider, useScreen } from '../../screens/Screen';
 import { ShareSheet, useUnpairedSharing } from '../../screens/ShareSheet';
 import { AddContact } from '../../screens/contacts';
 import { useTheme } from '../../screens/theme';
@@ -51,9 +55,13 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
     <GestureHandlerRootView style={base.screen}>
       <KeyboardProvider>
         <ChatContext.Provider value={value}>
-          <ChatSearchProvider key={value.account.id}>
+          <CallAudio.Provider value={value.calls?.audioClaimed === true}>
+          <CallCoverProvider key={value.account.id}>
+          <ChatSearchProvider>
             <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
               <ThemeProvider value={navigation}>
+              {value.calls?.current?.minimized && <CallStrip call={value.calls.current} calls={value.calls} />}
+              <NavigationInsets belowStatusBar={!!value.calls?.current?.minimized}>
               <Stack screenOptions={{
                 // On a vertical bar UIKit keeps the items stationary during a
                 // push or interactive pop. The chat still lays out edge to edge.
@@ -66,7 +74,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 headerBackButtonMenuEnabled: vertical ? false : undefined,
                 headerBackButtonDisplayMode: vertical ? 'default' : 'minimal',
                 headerTintColor: color.primary,
-                statusBarStyle: viewingPhoto || navigation.dark ? 'light' : 'dark',
+                statusBarStyle: value.calls?.current || viewingPhoto || navigation.dark ? 'light' : 'dark',
                 statusBarHidden: hideStatus,
                 contentStyle: { backgroundColor: color.background },
               }}>
@@ -74,9 +82,14 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 <Stack.Screen name="conversation" options={{ animation: sidebar ? 'none' : 'default' }} />
                 <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
               </Stack>
+              </NavigationInsets>
               </ThemeProvider>
             )}</PhotoLightboxProvider>
           </ChatSearchProvider>
+          {value.calls?.current && <VoiceCall key={value.calls.current.id} call={value.calls.current} calls={value.calls} />}
+          {value.calls?.privacy && <CallPrivacy notice={value.calls.privacy} />}
+          </CallCoverProvider>
+          </CallAudio.Provider>
           {value.requests && invitations?.invitation?.type === 'contact' && (
             <AddContact link={invitations.invitation.value} requests={value.requests} notice={invitations.notice}
               change={value => invitations.setInvitation({ type: 'contact', value })}
