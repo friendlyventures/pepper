@@ -140,6 +140,7 @@ export function createCalls(binding: Binding) {
   let systemCall: Active | undefined;
   let checkingSystem: Active | undefined;
   let awaitingRing = false;
+  let preparedSystemCall: string | undefined;
   const ring = engine.incomingCallsSupported && engine.ringPresent && engine.ringStatus && engine.ringAction
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
   async function inspectSystem(present: boolean) {
@@ -165,6 +166,13 @@ export function createCalls(binding: Binding) {
           await ring.ringPresent(live.ringEvent, live.expiresAt);
         }
         return;
+      }
+      // Native ownership is already established. Let a mounted composer
+      // collect the interrupted voice note without reopening either device.
+      if (status.active && status.callId === live.id && preparedSystemCall !== live.id &&
+          ['connecting', 'connected', 'reconnecting'].includes(status.state)) {
+        preparedSystemCall = live.id;
+        void binding.prepareAudio?.().catch(() => {});
       }
       if (!status.active || status.callId !== live.id ||
           (status.state !== 'connected' && status.state !== 'reconnecting')) {

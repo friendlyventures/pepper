@@ -59,7 +59,8 @@ test('a system invitation has one owner through answer, mute, end and foreground
   const actions = [];
   const status = { state: 'idle', active: false, pairing: 'paired' };
   const active = { ...invite, ringEvent: 'event', expiresAt: Date.now() + 29000 };
-  const d = device({ active, visual: {
+  let releases = 0;
+  const d = device({ active, prepare: async () => { releases++; }, visual: {
     incomingCallsSupported: true, ringStatus: async () => JSON.stringify(status),
     ringPresent: async event => { actions.push(event); return true; },
     ringAction: async (id, action) => { actions.push([id, action]); return true; },
@@ -71,6 +72,7 @@ test('a system invitation has one owner through answer, mute, end and foreground
   d.view.answer('call', 'voice');
   d.view.start('other', 'voice');
   assert.deepEqual(actions, ['event']);
+  assert.equal(releases, 0);
   assert.deepEqual(d.media, []);
   Object.assign(status, { state: 'connected', active: true, callId: 'call', muted: false });
   d.page.active = { ...active, state: 'connected', answeredAt: Date.now() };
@@ -84,6 +86,7 @@ test('a system invitation has one owner through answer, mute, end and foreground
   d.view.end('call');
   d.calls.dispose();
   assert.deepEqual(actions, ['event', ['call', 'mute'], ['call', 'end']]);
+  assert.equal(releases, 1);
   assert.deepEqual(d.media, []);
   assert.ok(d.requests.every(request => request.action === 'sync'));
 });
