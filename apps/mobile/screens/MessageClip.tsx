@@ -425,7 +425,10 @@ function MotionSurface({ uri, sound, onAudio, onEnd, fail, onFrame }: MotionPlay
     surfaceType="textureView" contentFit="cover" onFirstFrameRender={onFrame} style={StyleSheet.absoluteFill} />;
 }
 
-type ClipPage = { playing: boolean; onEnd: () => void; onReady: () => void };
+type ClipPage = {
+  playing: boolean; onEnd: () => void; onReady: () => void;
+  connectControls?: (player: VideoPlayer) => () => void;
+};
 
 type FrameState = 'preparing' | 'covered' | 'visible' | undefined;
 
@@ -435,8 +438,11 @@ type SurfaceProps = ClipPage & {
   contentFit?: 'cover' | 'contain'; hdr?: boolean; loop?: boolean; galleryMessage?: Message; current?: boolean;
 };
 
-export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true, onFrameState }: SurfaceProps) {
+export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true, onFrameState, connectControls }: SurfaceProps) {
   const player = useClipPlayer(uri, loop, startTime, previewMuted);
+  // The controls belong to the viewer, outside the zooming/paging surface.
+  // Drop their binding before Expo releases or replaces this decoder.
+  useLayoutEffect(() => connectControls?.(player), [connectControls, player]);
   const status = useClipStatus(player);
   const [rendered, setRendered] = useState(false);
   const poster = usePoster(player, galleryMessage && galleryKey(galleryMessage),
