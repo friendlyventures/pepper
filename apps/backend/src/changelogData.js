@@ -1,6 +1,15 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'voice-call-audio', builds: { ios: '1.1.4 · Internal TestFlight build 23', android: '1.1.4 · Google Play internal build 13', mac: '1.1.18', windows: '1.1.17' },
+    changes: [
+      'Update both apps so either device can make the direct audio connection after you answer.',
+      'You can hear when a call rings, connects, reconnects or ends.',
+      'During a call, choose where you hear the other person, including your phone’s speaker or a connected Bluetooth headset.',
+      'On Windows, a dropped microphone frame no longer ends the call.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'incoming-call-setup', builds: { ios: 'App update', android: 'App update' },
     changes: [
       'On Pepper 1.1.3, incoming calls are now selected when you set up notifications. If you turned them off, they stay off. Check Settings → Notifications to finish setup on each phone.',
