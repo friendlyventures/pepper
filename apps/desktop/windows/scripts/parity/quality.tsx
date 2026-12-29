@@ -40,16 +40,11 @@ function Quality({ settings = false, draftOnly = false, batch = false }: {
 
   useLayoutEffect(() => {
     if (draftOnly) return;
-    if (settings) {
-      button('[data-testid="open-media-quality"]').click();
-    } else {
-      button('[aria-label="Preview photo 1"]').click();
-    }
+    if (!settings) button('[aria-label="Preview photo 1"]').click();
     const frame = requestAnimationFrame(() => {
       if (settings) {
         button('[data-testid="photo-quality-high"]').click();
         button('[data-testid="video-quality-dataSaver"]').click();
-        button('[data-testid="open-media-quality"]').scrollIntoView({ block: 'center' });
       } else {
         const high = button('.draft-quality input[value="high"]');
         high.focus();
@@ -61,7 +56,7 @@ function Quality({ settings = false, draftOnly = false, batch = false }: {
   }, [settings, draftOnly, batch]);
 
   return <ChatContext.Provider value={chat}>
-    {settings ? <Settings visible onProfile={noop} onInvitations={noop} onSaved={noop} /> :
+    {settings ? <Settings visible section="media" onSection={noop} onProfile={noop} onInvitations={noop} onSaved={noop} /> :
       <Conversation peer={contacts[0]} drafts={drafts} positions={positions} focused covered={false}
         inlineSearch={false} find={noop} handled={noop} />}
   </ChatContext.Provider>;

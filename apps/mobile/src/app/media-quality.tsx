@@ -1,4 +1,6 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { settingsTitles } from '../../settingsSections';
+import { SettingSwitchRow } from '../../screens/AppearancePicker';
 import { useChat } from '../../chatContext';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
 import { MediaQualityPicker } from '../../screens/MediaQualityPicker';
@@ -8,27 +10,34 @@ import { useTheme } from '../../screens/theme';
 import { BackButton, noScrollIndicators } from '../../screens/ui';
 
 export default function MediaQualityScreen() {
-  const settings = mediaQualitySettings(useChat());
+  const chat = useChat();
+  const settings = mediaQualitySettings(chat);
   const { base, color } = useTheme();
   const { bottom, vertical } = useScreen();
-  return <Screen title="Media quality" extendBottom navigation={!vertical && <BackButton label="Back to settings" />}>
+  return <Screen title={settingsTitles.media} extendBottom navigation={!vertical && <BackButton label="Back to settings" />}>
     <ScrollView {...noScrollIndicators} contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[s.content, { paddingBottom: bottom + 24 }]}>
-      <View style={s.intro}>
-        <View style={[base.center, s.badge, { backgroundColor: color.selection }]}>
-          <SymbolView name="photo.on.rectangle" size={32} tintColor={color.primary} />
+      {chat.setConserveMobileData && <View style={[s.panel, { backgroundColor: color.surface }]}>
+        <SettingSwitchRow testID="conserve-mobile-data" title="Conserve mobile data"
+          detail="Skip preloading nearby photos and videos on cellular and metered networks."
+          icon={<SymbolView name="antenna.radiowaves.left.and.right" size={20} tintColor={color.primary} />}
+          value={!!chat.conserveMobileData} onValueChange={chat.setConserveMobileData} />
+      </View>}
+      {settings && <>
+        <View style={s.intro}>
+          <Text accessibilityRole="header" style={base.title}>Media quality</Text>
+          <Text style={base.copy}>{settings.scope}</Text>
         </View>
-        <Text style={[base.copy, s.description]}>{settings?.scope ?? 'Sign in to change media quality.'}</Text>
-      </View>
-      {settings && <MediaQualityPicker settings={settings} icon={kind =>
-        <SymbolView name={kind === 'photo' ? 'photo.on.rectangle' : 'video'} size={19} tintColor={color.primary} />} />}
+        <MediaQualityPicker settings={settings} icon={kind =>
+          <SymbolView name={kind === 'photo' ? 'photo.on.rectangle' : 'video'} size={19} tintColor={color.primary} />} />
+      </>}
+      {!settings && !chat.setConserveMobileData && <Text style={base.copy}>Sign in to change media quality.</Text>}
     </ScrollView>
   </Screen>;
 }
 
 const s = StyleSheet.create({
-  content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, gap: 24 },
-  intro: { alignItems: 'center', gap: 12 },
-  badge: { width: 64, height: 64, borderRadius: 19 },
-  description: { textAlign: 'center', maxWidth: 270 },
+  content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 8, gap: 16 },
+  intro: { paddingHorizontal: 10, gap: 4 },
+  panel: { borderRadius: 16 },
 });

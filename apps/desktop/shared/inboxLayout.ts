@@ -1,3 +1,5 @@
+import { isSettingsSection, type SettingsSection } from '../../mobile/settingsSections.ts';
+
 export const rowHeight = 60;
 export const railWidth = 78;
 const percent = 30;
@@ -30,10 +32,11 @@ export function inboxLayout(mode: ReturnType<typeof windowMode>, hidden: boolean
 
 // Keep the origin in the route itself. Opening My Profile from the menu
 // should never inherit the Back destination of an earlier Settings visit.
-export type AccountPanel = 'settings' | 'profile' | 'settingsProfile' | 'contactInvitations';
+export type AccountPanel = 'settings' | 'profile' | 'settingsProfile' | 'contactInvitations' | SettingsSection;
 
 export function accountNavigation(page: string | null) {
-  const parent = page === 'settingsProfile' || page === 'contactInvitations' ? 'settings' as const : null;
+  const parent = page === 'settingsProfile' || page === 'contactInvitations' || isSettingsSection(page)
+    ? 'settings' as const : null;
   return {
     parent,
     retainChat: page === 'settings' || page === 'profile' || page === 'news' || page === 'requests' || !!parent,

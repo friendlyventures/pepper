@@ -12,7 +12,7 @@ export default function Themes() {
   const { endPreview } = appearance;
   const { bottom, vertical } = useScreen();
   useFocusEffect(useCallback(() => endPreview, [endPreview]));
-  return <Screen title="Themes" extendBottom navigation={!vertical && <BackButton label="Back to settings" />}>
+  return <Screen title="Themes" extendBottom navigation={!vertical && <BackButton label="Back to appearance" />}>
     <ScrollView {...noScrollIndicators} testID="themes-scroll" contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{ width: '100%', maxWidth: 660, alignSelf: 'center',
         paddingHorizontal: 16, paddingTop: 10, paddingBottom: bottom + 24 }}>

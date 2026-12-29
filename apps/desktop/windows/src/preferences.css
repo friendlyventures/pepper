@@ -94,8 +94,6 @@
 .win-display-name p { grid-column: 1 / -1; font-weight: 400; }
 .win-form.win-preferences { gap: 16px; }
 .win-preferences section > h2 { line-height: 17px; margin: 0 4px 6px; }
-.win-account-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.win-account-heading span { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 400; }
 .win-preferences .win-buttons { justify-content: flex-end; }
 .win-preferences .win-buttons > button { flex: none; }
 .win-preferences .win-card {
@@ -131,7 +129,7 @@
 .win-setting-row .win-setting-detail { flex: 1; min-width: 0; }
 .win-setting-detail small { display: block; color: var(--muted); font-size: 13px; line-height: 18px; margin-top: 2px; }
 .win-setting-profile bdi { display: block; font-size: 16px; line-height: 19px; font-weight: 600; }
-.win-setting-debug { margin-left: 30px; padding-top: 0; }
+.win-setting-destination > span + span { max-width: 48%; overflow-wrap: anywhere; text-align: right; }
 .win-setting-timestamps { padding-block: 0; }
 .win-setting-invite { display: flex; flex-direction: column; }
 .win-preferences .win-setting-invite > p { margin: 0 0 8px 30px; }

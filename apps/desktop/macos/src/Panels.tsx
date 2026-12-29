@@ -7,6 +7,7 @@ import { contactInput, contactShareHint } from '../../shared/invitations';
 import React, { useState } from 'react';
 import { Clipboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSections';
 import { notificationLabels, notificationOptions, useDesktopSettings, type SettingsProps } from '../../shared/settings';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
@@ -23,7 +24,7 @@ import { AppearancePicker, SettingSwitchRow } from '../../../mobile/screens/Appe
 import { MediaQualityPicker } from '../../../mobile/screens/MediaQualityPicker';
 import { usePhotoDraft } from '../../shared/native/ProfilePhoto';
 import { ProfileAvatar, pickProfilePhoto } from './ProfileAvatar';
-import { Avatar, Button, Field, Glyph, MacPressable, Note, OverlayScroller, s, useColors } from './ui';
+import { Avatar, Button, Field, focusMacControl, Glyph, MacPressable, Note, OverlayScroller, s, useColors } from './ui';
 
 function Identity({ person }: { person: Person }) {
   const c = useColors();
@@ -239,27 +240,35 @@ function SettingDivider() {
   return <View style={[settingRows.desktopDivider, { backgroundColor: c.line }]} />;
 }
 
-function SettingRow({ icon, title, value, hint, expanded, onPress, disabled, testID }: {
+function SettingRow({ icon, title, value, hint, expanded, onPress, disabled, testID, visible = true }: {
   icon: string; title: string; value?: string; hint?: string; expanded?: boolean; onPress: () => void;
-  disabled?: boolean; testID?: string;
+  disabled?: boolean; testID?: string; visible?: boolean;
 }) {
   const c = useColors();
-  return <MacPressable testID={testID} accessibilityRole="button" accessibilityLabel={title}
+  const button = React.useRef<View>(null);
+  const focused = React.useRef(false);
+  const restore = React.useRef(false);
+  // Only restore a row activated from keyboard focus. Pointer navigation must not scroll the index.
+  React.useLayoutEffect(() => {
+    if (!visible || !restore.current) return;
+    restore.current = false;
+    focusMacControl(button.current);
+  }, [visible]);
+  return <MacPressable ref={button} testID={testID} accessibilityRole="button" accessibilityLabel={title}
+    onFocus={() => { focused.current = true; }} onBlur={() => { focused.current = false; }}
     accessibilityHint={hint} accessibilityValue={value ? { text: value } : undefined}
-    accessibilityState={{ expanded, disabled }} focusable={!disabled}
-    disabled={disabled} highlight={c.surface} onPress={onPress} style={settings.link}>
+    accessibilityState={{ expanded, disabled }} focusable={visible && !disabled}
+    disabled={!visible || disabled} highlight={c.surface} style={settings.link}
+    onPress={() => { restore.current = focused.current; onPress(); }}>
     <SettingContent desktop icon={<SettingIcon name={icon} />} title={title} value={value} detail={hint} color={c} />
     <Glyph name={expanded ? 'chevron.down' : 'chevron.right'} color={c.muted} size={12} />
   </MacPressable>;
 }
 
-function SettingGroup({ title, status, children }: { title?: string; status?: string; children: React.ReactNode }) {
+function SettingGroup({ title, children }: { title?: string; children: React.ReactNode }) {
   const c = useColors();
   return <View style={{ gap: 6 }}>
-    {title && <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 4 }}>
-      <Text accessibilityRole="header" style={[s.name, { color: c.text }]}>{title}</Text>
-      {status && <View style={{ marginLeft: 'auto' }}><Note>{status}</Note></View>}
-    </View>}
+    {title && <Text accessibilityRole="header" style={[s.name, { color: c.text, paddingHorizontal: 4 }]}>{title}</Text>}
     <View style={[settings.group, { backgroundColor: c.panel, borderColor: c.line }]}>{children}</View>
   </View>;
 }
@@ -267,7 +276,7 @@ function SettingGroup({ title, status, children }: { title?: string; status?: st
 function Notifications({ control }: { control: NotificationControl }) {
   const c = useColors();
   const { mode, options, note } = notificationOptions(control);
-  return <SettingGroup title="Notifications">
+  return <SettingGroup>
     <View style={{ paddingVertical: 8, gap: 7 }}>
       <View style={[s.row, { gap: 10 }]}>
         <SettingIcon name="bell" />
@@ -305,111 +314,98 @@ export function InvitationSettings({ visible }: { visible: boolean }) {
   </ScrollView>;
 }
 
-export function Settings({ visible, onProfile, onSaved, onInvitations }: SettingsProps) {
+export function Settings({ visible, section, onSection, onProfile, onSaved, onInvitations, ref }:
+  SettingsProps & { ref?: React.Ref<() => boolean> }) {
   const c = useColors();
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, mediaExpanded, toggleMedia, channel,
+    pinLayout, media, appearanceSummary, notificationSummary, channel,
     webAdmin, adminExpanded, toggleAdmin,
-    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, accountTitle, nodeStatus, relayNote } = useDesktopSettings(visible);
+    nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
   const { working, perform, feedback } = useAction();
-  const [advanced, setAdvanced] = useState(false);
+  function destination(key: SettingsSection, icon: string, value?: string) {
+    return <SettingRow visible={visible} testID={key === 'media' ? 'open-media-quality' : 'settings-' + key} icon={icon}
+      title={settingsTitles[key]} value={value} onPress={() => onSection(key)} />;
+  }
+  React.useImperativeHandle(ref, () => () => {
+    if (working) return true;
+    if (!confirm) return false;
+    setConfirm(false);
+    return true;
+  }, [working, confirm, setConfirm]);
   const logout = () => perform(async () => { await endSession('logout'); return ''; });
   return <ScrollView ref={scroll} contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 0 }]}>
     <OverlayScroller />
     <View style={[s.form, { maxWidth: 420, gap: 16 }]}>
-      <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>Settings</Text>
-      <SettingGroup>
-        <MacPressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
-          testID="settings-profile" focusable onPress={onProfile} highlight={c.surface} style={settings.link}>
-          <Avatar person={account} size={44} />
-          <View style={[s.fill, { gap: 2 }]}>
-            <Text numberOfLines={1} style={{ color: c.text, fontWeight: '600', fontSize: 16 }}>{account.name}</Text>
-            <Note>My Profile</Note>
-          </View>
-          <Glyph name="chevron.right" color={c.muted} size={12} />
-        </MacPressable>
-        {saved && <>
+      <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>{section ? settingsTitles[section] : 'Settings'}</Text>
+      {!section && <>
+        <SettingGroup>
+          <MacPressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
+            testID="settings-profile" focusable={visible} disabled={!visible} onPress={onProfile} highlight={c.surface} style={settings.link}>
+            <Avatar person={account} size={44} />
+            <View style={[s.fill, { gap: 2 }]}>
+              <Text numberOfLines={1} style={{ color: c.text, fontWeight: '600', fontSize: 16 }}>{account.name}</Text>
+              <Note>My Profile</Note>
+            </View>
+            <Glyph name="chevron.right" color={c.muted} size={12} />
+          </MacPressable>
+          {saved && <>
+            <SettingDivider />
+            <SettingRow visible={visible} icon="bookmark.fill" title={saved.name} testID="settings-saved" onPress={() => onSaved(saved.id)} />
+          </>}
+          {requests && <>
+            <SettingDivider />
+            <SettingRow visible={visible} icon="link" title="Invitations" testID="settings-invitations" onPress={onInvitations} />
+          </>}
+        </SettingGroup>
+        <SettingGroup>
+          {(pinLayout || channel.supported) && <>
+            {destination('chats', 'bubble.left.and.bubble.right.fill')}
+            <SettingDivider />
+          </>}
+          {destination('appearance', 'paintpalette', appearanceSummary)}
+          {!demo && notificationSummary && <>
+            <SettingDivider />
+            {destination('notifications', 'bell', notificationSummary)}
+          </>}
+          {media && <>
+            <SettingDivider />
+            {destination('media', 'photo.on.rectangle', media.summary)}
+          </>}
+        </SettingGroup>
+        {!demo && <SettingGroup>
+          {destination('account', 'lock.fill')}
           <SettingDivider />
-          <SettingRow icon="bookmark.fill" title={saved.name} testID="settings-saved" onPress={() => onSaved(saved.id)} />
-        </>}
-        {requests && <>
-          <SettingDivider />
-          <SettingRow icon="link" title="Invitations" testID="settings-invitations" onPress={onInvitations} />
-        </>}
-      </SettingGroup>
-      <SettingGroup title="Chats">
+          {destination('node', 'server.rack', nodeStatus)}
+        </SettingGroup>}
+      </>}
+      {section === 'chats' && <SettingGroup>
+        {pinLayout && <View style={{ paddingVertical: 8 }}>
+          <SettingSwitchRow desktop testID="pins-as-rows" icon={<SettingIcon name="pin.fill" />} {...pinLayout} />
+        </View>}
+        {pinLayout && channel.supported && <SettingDivider />}
+        {channel.supported && <View style={{ paddingVertical: 8 }}>
+          <SettingSwitchRow desktop testID="pepper-news" title={newsTitle} detail={newsDetail}
+            icon={<SettingIcon name="megaphone" />} value={channel.subscribed} onValueChange={channel.setSubscribed} />
+        </View>}
+      </SettingGroup>}
+      {section === 'appearance' && <SettingGroup>
         <AppearancePicker desktop pressable={MacPressable} themeIcon={<SettingIcon name="paintpalette" />}
           timestampIcon={<SettingIcon name="clock" />} />
-        {pinLayout && <>
-          <SettingDivider />
-          <View style={{ paddingVertical: 8 }}>
-            <SettingSwitchRow desktop testID="pins-as-rows" icon={<SettingIcon name="pin.fill" />} {...pinLayout} />
-          </View>
-        </>}
-        {media && <>
-          <SettingDivider />
-          <SettingRow testID="open-media-quality" icon="photo.on.rectangle" title="Media quality"
-            value={media.summary} expanded={mediaExpanded} onPress={toggleMedia} />
-          {mediaExpanded && <View style={{ paddingTop: 4, paddingBottom: 12 }}>
-            <MediaQualityPicker desktop settings={media} pressable={MacPressable}
-              icon={kind => <SettingIcon name={kind === 'photo' ? 'photo' : 'video'} />} />
-          </View>}
-        </>}
+      </SettingGroup>}
+      {section === 'notifications' && !demo && notifications && <Notifications control={notifications} />}
+      {section === 'media' && media && <SettingGroup title="Media quality">
+        <View style={{ paddingVertical: 8 }}>
+          <MediaQualityPicker desktop settings={media} pressable={MacPressable}
+            icon={kind => <SettingIcon name={kind === 'photo' ? 'photo' : 'video'} />} />
+        </View>
+      </SettingGroup>}
+      {(demo ? !section : section === 'account') && <SettingGroup title={demo ? 'Local demo' : undefined}>
         {setHideSenderByDefault && <>
-          <SettingDivider />
           <View style={{ paddingVertical: 8 }}>
             <SettingSwitchRow desktop testID="hide-sender-by-default" title={hideSenderLabel} detail={hideSenderHint(canSyncForwarding)}
               icon={<SettingIcon name="arrowshape.turn.up.right" />} value={!!hideSenderByDefault} onValueChange={setHideSenderByDefault} />
           </View>
-        </>}
-        {channel.supported && <>
-          <SettingDivider />
-          <View style={{ paddingVertical: 8 }}>
-            <SettingSwitchRow desktop testID="pepper-news" title={newsTitle} detail={newsDetail}
-              icon={<SettingIcon name="megaphone" />} value={channel.subscribed} onValueChange={channel.setSubscribed} />
-          </View>
-        </>}
-      </SettingGroup>
-      {!demo && notifications && <Notifications control={notifications} />}
-      <SettingGroup title={accountTitle} status={nodeStatus}>
-        {relayNote && <>
-          <View style={{ marginLeft: 30, paddingVertical: 8 }}><Note>{relayNote}</Note></View>
-          <SettingDivider />
-        </>}
-        {webAdmin && <>
-          <SettingRow icon="server.rack" title={webAdmin.title} value={webAdmin.value}
-            expanded={adminExpanded} onPress={toggleAdmin} />
-          {adminExpanded && <View style={{ marginLeft: 30, marginBottom: 8 }}><Note>{webAdmin.detail}</Note></View>}
-          <SettingDivider />
-        </>}
-        {nodeUpdates ? <>
-          <SettingRow testID="node-updates" icon="arrow.down.circle.fill" title="Node updates"
-            value={displayedNodeVersion} hint={nodeUpdates.summary} onPress={nodeUpdates.show} />
-          <SettingDivider />
-        </> : !!displayedNodeVersion && <>
-          <View style={settingRows.desktop} testID="node-version">
-            <SettingContent desktop icon={<SettingIcon name="server.rack" />} title="Node version" value={displayedNodeVersion} color={c} />
-          </View>
-          <SettingDivider />
-        </>}
-        {!demo && <>
-          {visible && !confirm && people && <>
-            <AccountInvitation people={people} share={shareText} working={working} perform={perform} Button={Button}
-              disclosure={(title, hint, expanded, toggle) =>
-                <SettingRow testID="settings-invite" icon="person.badge.plus" title={title} hint={expanded ? undefined : hint}
-                  disabled={working} expanded={expanded} onPress={toggle} />}
-              note={message => <View style={{ marginLeft: 30, marginBottom: 8 }}><Note>{message}</Note></View>} />
-            <SettingDivider />
-          </>}
-          <SettingRow testID="settings-advanced" title="Advanced" icon="slider.horizontal.3"
-            expanded={advanced} onPress={() => setAdvanced(!advanced)} />
-          {advanced && <View style={{ marginLeft: 30, paddingBottom: 8 }}>
-            <SettingSwitchRow desktop {...routeSwitch} />
-            <SettingDivider />
-            <SettingSwitchRow desktop title="Debug mode" detail="Show route and latency during transfers."
-              value={debug} onValueChange={setDebugMode} />
-          </View>}
           <SettingDivider />
         </>}
         {demo && <View style={{ paddingVertical: 8, marginLeft: 30 }}>
@@ -431,7 +427,50 @@ export function Settings({ visible, onProfile, onSaved, onInvitations }: Setting
           </View>
         </View>}
         {feedback}
-      </SettingGroup>
+      </SettingGroup>}
+      {!demo && section === 'node' && <>
+        <SettingGroup>
+          <View style={[settingRows.desktop, { paddingVertical: 8 }]}>
+            <SettingContent desktop icon={<SettingIcon name="network" />} title="Connection" value={nodeStatus} detail={relayNote} color={c} />
+          </View>
+          {webAdmin && <>
+            <SettingDivider />
+            <SettingRow icon="server.rack" title={webAdmin.title} value={webAdmin.value}
+              expanded={adminExpanded} onPress={toggleAdmin} />
+            {adminExpanded && <View style={{ marginLeft: 30, marginBottom: 8 }}><Note>{webAdmin.detail}</Note></View>}
+          </>}
+          {nodeUpdates ? <>
+            <SettingDivider />
+            <SettingRow testID="node-updates" icon="arrow.down.circle.fill" title="Node updates"
+              value={displayedNodeVersion} hint={nodeUpdates.summary} onPress={nodeUpdates.show} />
+          </> : !!displayedNodeVersion && <>
+            <SettingDivider />
+            <View style={settingRows.desktop} testID="node-version">
+              <SettingContent desktop icon={<SettingIcon name="server.rack" />} title="Node version" value={displayedNodeVersion} color={c} />
+            </View>
+          </>}
+          {visible && people && <>
+            <SettingDivider />
+            <AccountInvitation people={people} share={shareText} working={working} perform={perform} Button={Button}
+              disclosure={(title, hint, expanded, toggle) =>
+                <SettingRow testID="settings-invite" icon="person.badge.plus" title={title} hint={expanded ? undefined : hint}
+                  disabled={working} expanded={expanded} onPress={toggle} />}
+              note={message => <View style={{ marginLeft: 30, marginBottom: 8 }}><Note>{message}</Note></View>} />
+          </>}
+          {feedback}
+        </SettingGroup>
+        <Note>Each account has its own ID and chat history. Node operators can read messages stored on their node.</Note>
+        <SettingGroup title="Diagnostics">
+          <View testID="settings-advanced" style={{ paddingVertical: 8 }}>
+            <SettingSwitchRow desktop icon={<SettingIcon name="point.3.connected.trianglepath.dotted" />} {...routeSwitch} />
+          </View>
+          <SettingDivider />
+          <View style={{ paddingVertical: 8 }}>
+            <SettingSwitchRow desktop icon={<SettingIcon name="waveform.path.ecg" />} title="Debug mode" detail="Show route and latency during transfers."
+              value={debug} onValueChange={setDebugMode} />
+          </View>
+        </SettingGroup>
+      </>}
     </View>
   </ScrollView>;
 }

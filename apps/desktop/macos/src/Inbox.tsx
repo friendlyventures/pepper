@@ -50,6 +50,7 @@ import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
+import { isSettingsSection } from '../../../mobile/settingsSections';
 import { Contacts, InvitationSettings, Profile, Settings, type ProfileHandle } from './Panels';
 import { InvitationCreated, useInvitationToast } from '../../shared/InvitationActions';
 import { PaneStack } from './PaneStack';
@@ -357,6 +358,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, []);
   const botBack = useRef<(() => void) | null>(null);
   const profile = useRef<ProfileHandle>(null);
+  const settingsBack = useRef<() => boolean>(null);
   const drafts = useRef(new Map<string, Draft>());
   useEffect(() => {
     const previous = drafts.current.size;
@@ -534,7 +536,9 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (conversation.current?.switchBlocked) return;
       rememberPosition();
     }
-    if (panel === 'details' || next === 'settings' || next === 'news' || next === 'requests') TextInput.State.currentlyFocusedInput()?.blur();
+    if (panel === 'details' || next === 'settings' || isSettingsSection(next) || next === 'news' || next === 'requests') {
+      TextInput.State.currentlyFocusedInput()?.blur();
+    }
     setMenu(null);
     setPreview(false);
     stopSearch();
@@ -543,7 +547,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function closePanel() {
     if (botBack.current) return botBack.current();
-    if (profile.current?.cancelEdit()) return;
+    if (profile.current?.cancelEdit() || settingsBack.current?.()) return;
     if (accountNav.parent) return open(accountNav.parent);
     if (!invitation && isMember(panel)) return open(panel.kind ? { ...panel, kind: undefined } : panel.parent);
     open(invitation ? null : panel === 'groupFromContacts' ? 'contacts' :
@@ -1018,7 +1022,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Text style={[s.fill, s.note, { color: c.muted, marginLeft: 6 }]}>Local demo</Text>
         <Button label="Exit demo" onPress={() => void endSession('logout')} />
       </View> : connection === 'online' && notifications?.offer && notifications.supported ? <View style={[s.row, { padding: 8, flexWrap: 'wrap' }]}>
-        <Button label="Set up notifications" disabled={notifications.busy} onPress={() => open('settings')} />
+        <Button label="Set up notifications" disabled={notifications.busy} onPress={() => open('notifications')} />
         <Button label="Later" onPress={notifications.dismiss} />
       </View> : null}
       </>}
@@ -1032,7 +1036,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       key={invitation ? 'invite' : panel === 'requests' ? 'requests' : 'contacts'} requestsOnly={!invitation && panel === 'requests'}
       invitation={invitation} select={select} close={() => open(null)} newGroup={() => open('groupFromContacts')} />;
     if (panel === 'profile' || panel === 'settingsProfile') return <Profile ref={visible ? profile : null} />;
-    if (panel === 'settings') return <Settings visible={visible} onProfile={() => open('settingsProfile')}
+    if (panel === 'settings' || isSettingsSection(panel)) return <Settings ref={visible ? settingsBack : null}
+      visible={visible} section={panel === 'settings' ? undefined : panel} onSection={open} onProfile={() => open('settingsProfile')}
       onInvitations={() => open('contactInvitations')} onSaved={select} />;
     if (panel === 'contactInvitations') return <InvitationSettings visible={visible} />;
     if (isMember(panel)) {
