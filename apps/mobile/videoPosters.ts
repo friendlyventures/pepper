@@ -33,7 +33,17 @@ export function videoPosters(
   return {
     async load(message: Message, visible: Visible, cacheOnly: boolean) {
       try {
-        const token = visible() && lookup(message);
+        if (!visible()) return;
+        if (message.status === 'queued' || message.status === 'failed') {
+          return await schedule(message, async read => {
+            const preview = await buildVideoPreview(primarySize(message), offset => {
+              if (!visible()) throw new Error('Preview no longer visible.');
+              return read(offset);
+            });
+            return visible() ? preview : undefined;
+          });
+        }
+        const token = lookup(message);
         if (!token) return;
         const poster = cached(token);
         if (poster) return poster;

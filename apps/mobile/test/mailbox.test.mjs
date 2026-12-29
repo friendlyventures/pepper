@@ -3905,6 +3905,31 @@ test('large video previews share one chunk, survive navigation and forget the fi
   assert.deepEqual(reads, [0]);
 });
 
+test('an unsent video previews from the private queue and loses access when discarded', async () => {
+  const size = 5 * chunk;
+  const header = Buffer.alloc(chunk);
+  clip.copy(header);
+  header.writeUInt32BE(size - clip.length, clip.length);
+  header.write('free', clip.length + 4);
+  const reads = [];
+  largeFiles.registerLargeFiles({
+    async read(id, offset, length) { reads.push([id, offset, length]); return header.toString('base64'); },
+    async release() {},
+  });
+  mail.applyPage(device, { ...capability, cursor: 2, canSendImages: true, canSendLargeVideo: true, canSendVideos: true, canSendExtendedMedia: true });
+  const queued = mail.enqueue(device, peer.id, '', undefined, {
+    kind: 'video', width: 32, height: 24, size, jpeg: '', localFileId: original.localFileId,
+  });
+  mail.markFailed(queued.id, true);
+  const item = thread().at(-1);
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  assert.equal(videoReplayKey(item, chat.loadVideo), undefined);
+  assert.ok((await chat.loadVideoPreview(item, () => true))?.startsWith('data:video/mp4;base64,'));
+  assert.equal(mail.discardFailed(device, item), true);
+  assert.equal(await chat.loadVideoPreview(item, () => true), undefined);
+  assert.deepEqual(reads, [[original.localFileId, 0, chunk]]);
+});
+
 test('conserving data builds the poster during explicit playback without another network read', async t => {
   mail.writeConserveMobileData(true);
   t.after(() => mail.writeConserveMobileData(false));

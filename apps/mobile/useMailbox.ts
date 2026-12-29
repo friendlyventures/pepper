@@ -1562,11 +1562,13 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }, [device]);
   const posters = useMemo(() => videoPosters(replayToken, mail.readVideoPoster, mail.cacheVideoPoster,
     (message, generate) => downloads.run(galleryKey(message), () =>
-      generate(offset => videoPreviewChunk(device, message, offset)))), [device, downloads, replayToken]);
+      generate(offset => message.status === 'queued' || message.status === 'failed'
+        ? mail.queuedVideoChunk(message, offset) : videoPreviewChunk(device, message, offset)))), [device, downloads, replayToken]);
+  const cachedPostersOnly = conservePrefetch || connection === 'offline';
   const loadVideoPreview = useCallback((message: Message, visible: () => boolean) => {
     const generation = transfers.generation;
-    return posters.load(message, () => session.current === 'open' && generation === transfers.generation && visible(), conservePrefetch);
-  }, [posters, transfers, conservePrefetch]);
+    return posters.load(message, () => session.current === 'open' && generation === transfers.generation && visible(), cachedPostersOnly);
+  }, [posters, transfers, cachedPostersOnly]);
 
   const loadVideo = useMemo(() => {
     async function load(message: Message, sink: DownloadSink) {

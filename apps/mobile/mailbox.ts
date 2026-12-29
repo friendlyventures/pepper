@@ -12,7 +12,7 @@ import { validDisplayName } from './pairing';
 import { bioError } from './profileBio';
 import { albumGallery, albumIds, albumKey, isAlbumPhoto, missingAlbumParts } from './albums';
 import { attachmentInfo, MAX_ATTACHMENT_BYTES } from './attachments';
-import { discardFile, largeFilesAvailable, readChunkedPhoto, readStagedMedia, reconcileUploads, validFileId, type DownloadSink } from './largeFiles';
+import { discardFile, largeFilesAvailable, readChunkedPhoto, readStagedMedia, stagedChunk, reconcileUploads, validFileId, type DownloadSink } from './largeFiles';
 import { createSharedIndex } from './sharedIndex';
 import { createUnreadStore } from './unreadStore';
 import { createSearchIndex } from './searchIndex';
@@ -1637,18 +1637,30 @@ export type PendingDownload = { readers: (() => boolean)[]; result: Promise<stri
 
 // Never trust handles in synced metadata. Only this account's private queue
 // can associate a staged visual with a particular submission and chat.
-export async function readQueuedMedia(message: Message, sink: DownloadSink) {
+function queuedFile(message: Message) {
   const { sender, id, recipient, image } = message;
-  const currentFile = () => db.getFirstSync<{ localFileId: string }>(
+  return db.getFirstSync<{ localFileId: string }>(
     `SELECT localFileId FROM queue WHERE submissionId=? AND peer=? AND localFileId IS NOT NULL
        AND json_extract(message,'$.sender')=? AND json_extract(message,'$.image.size')=?
        AND json_extract(message,'$.image.kind') IS ? AND json_extract(message,'$.image.motionSize') IS ?
        AND json_extract(message,'$.image.hdrSize') IS ?`,
     id, recipient, sender, image?.size ?? null, image?.kind ?? null, image?.motionSize ?? null, image?.hdrSize ?? null)?.localFileId;
-  const local = currentFile();
+}
+
+export async function queuedVideoChunk(message: Message, offset: number) {
+  const local = queuedFile(message);
+  if (!local || !message.image?.size || message.image.kind !== 'video') throw new Error('Video unavailable.');
+  const data = await stagedChunk(local, message.image.size, offset);
+  if (local !== queuedFile(message)) throw new Error('Video unavailable.');
+  return data;
+}
+
+export async function readQueuedMedia(message: Message, sink: DownloadSink) {
+  const { image } = message;
+  const local = queuedFile(message);
   if (!local || !image?.size) throw new Error('Attachment unavailable.');
   await readStagedMedia(local, image.size, {
-    active: () => sink.active() && currentFile() === local,
+    active: () => sink.active() && queuedFile(message) === local,
     write: sink.write,
   });
 }
