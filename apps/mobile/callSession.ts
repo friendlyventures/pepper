@@ -107,6 +107,7 @@ type Attempt = {
   checkingVisual?: boolean;
   generation?: number;
   operation: number;
+  muteRevision: number;
   requested?: CallCommand;
   requestedAt?: number;
   awaitingPresenter?: boolean;
@@ -137,23 +138,30 @@ export function createCalls(binding: Binding) {
   // The system owns the answer and audio even after React remounts. A
   // paired snapshot alone never adopts that audio or opens a second call.
   let systemCall: Active | undefined;
-  let checkingSystem = false;
+  let checkingSystem: Active | undefined;
+  let awaitingRing = false;
   const ring = engine.incomingCallsSupported && engine.ringPresent && engine.ringStatus && engine.ringAction
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
   async function inspectSystem(present: boolean) {
     const live = systemCall;
-    if (!ring || !live || (!present && checkingSystem)) return;
-    checkingSystem = true;
+    if (!ring || !live || checkingSystem === live) return;
+    if (present && live.expiresAt <= Date.now()) return;
+    checkingSystem = live;
     try {
       const status = JSON.parse(await ring.ringStatus());
       if (disposed || live !== systemCall || !approved(live.peer)) return;
       if (live.state === 'ringing') {
-        if (present && !status.active && (!status.pairing || status.available === false) && status.state === 'idle') {
+        // Poll through a closing sibling session or a failed status read.
+        // Never retry a presentation the OS might already have handled.
+        if (!present || live.expiresAt <= Date.now()) return;
+        if (status.active && status.callId !== live.id) return;
+        awaitingRing = false;
+        if (!status.active && (!status.pairing || status.available === false) && status.state === 'idle') {
           // Opt-out or expired local authorization before the node noticed.
           systemCall = undefined;
           current = { id: live.id, peer: live.peer, kind: 'voice', phase: 'incoming', muted: false, minimized: false };
           emit();
-        } else if (present && live.ringEvent && live.expiresAt > Date.now()) {
+        } else if (!status.active && live.ringEvent) {
           await ring.ringPresent(live.ringEvent, live.expiresAt);
         }
         return;
@@ -174,7 +182,7 @@ export function createCalls(binding: Binding) {
     } catch {
       // An unavailable bridge cannot authorize a second answer.
     } finally {
-      checkingSystem = false;
+      if (checkingSystem === live) checkingSystem = undefined;
     }
   }
   function systemAction(id: string, action: 'mute' | 'unmute' | 'end') {
@@ -276,12 +284,13 @@ export function createCalls(binding: Binding) {
           emit();
           return;
         }
+        const revision = ++a.muteRevision;
         void engine.voiceMute(id, muted).then(ok => {
-          if (!valid(a) || current?.id !== id) return;
+          if (!valid(a) || current?.id !== id || revision !== a.muteRevision) return;
           if (!ok) return fail(a);
           current = { ...current, muted };
           emit();
-        }, () => fail(a));
+        }, () => { if (revision === a.muteRevision) fail(a); });
       },
       minimize(id, minimized) {
         if (!disposed && current?.id === id) {
@@ -370,7 +379,7 @@ export function createCalls(binding: Binding) {
     permission = undefined;
     const id = incoming ?? binding.uuid();
     consentPending = true;
-    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video, operation: 0 };
+    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video, operation: 0, muteRevision: 0 };
     current = { id, peer, phase: incoming ? 'connecting' : 'calling', kind, muted: false, minimized: false };
     if (video) current.visual = {
       camera: true, screen: false, ready: false, local: 'off', remote: 'off',
@@ -753,7 +762,8 @@ export function createCalls(binding: Binding) {
       if (present) current = undefined;
       if (present || live.state !== systemCall?.state || live.id !== systemCall?.id) {
         systemCall = live;
-        void inspectSystem(present);
+        awaitingRing = live.state === 'ringing';
+        void inspectSystem(awaitingRing);
       }
       emit();
       markSeen();
@@ -922,7 +932,7 @@ export function createCalls(binding: Binding) {
     }
     const a = attempt;
     if (inBackground && !a) return;
-    if (systemCall?.state === 'connected') void inspectSystem(false);
+    if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a);
     if (privacy && !approved(privacy.peer)) privacy.cancel();
     if (current && !approved(current.peer)) return end(current.id);
@@ -971,6 +981,7 @@ export function createCalls(binding: Binding) {
       if (event.action === 'end') end(event.id);
       else if (event.action === 'stopScreen') chooseVisual(event.id, 'screen', false);
       else if (event.action === 'mute' && typeof event.muted === 'boolean') {
+        ++attempt.muteRevision;
         current = { ...current, muted: event.muted };
         emit();
       }
