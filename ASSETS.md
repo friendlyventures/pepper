@@ -31,7 +31,9 @@ System symbols and emoji shown in the interface retain their original rights.
 The photographs use the [Unsplash License](https://unsplash.com/license).
 
 - `jump.webp` and `jump-small.webp` show [Flathead Lake by Josiah Gardner](https://unsplash.com/photos/Tb9FJ4Znz-U).
-- `splash.webp` shows [a dog on a dock by Roberto Nickson](https://unsplash.com/photos/aZox57cA-eI).
+- `splash.webp` and the tour show [a dog on a dock](https://unsplash.com/photos/aZox57cA-eI).
+  The tour also shows [the dog shaking off water](https://unsplash.com/photos/t8qgBxIlgPk).
+  Both photos are by Roberto Nickson.
 - `friends.webp` shows [a sunset by Derek Lee](https://unsplash.com/photos/WX80LrTECKU).
 
 [Newsreader](https://github.com/productiontype/Newsreader) is copyright 2020
