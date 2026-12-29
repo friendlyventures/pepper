@@ -122,22 +122,14 @@ export const home = /* HTML */ `
         <a href="https://github.com/friendlyventures/pepper">View on GitHub ↗</a>
       </small>
     </section>
-    <dialog class="movie" aria-label="Watch Pepper">
+    <dialog class="movie" aria-label="Watch Pepper" aria-describedby="demo-summary">
       <button class="close" aria-label="Close">
         <svg class="icon" viewBox="0 0 24 24"><path d="M4 4l16 16m0-16L4 20" /></svg>
       </button>
-      <div class="cinema" role="group" aria-label="Pepper overview">
+      <div class="cinema" role="group" aria-label="Pepper on iPhone">
         <div class="stage">
-          <video
-            muted
-            playsinline
-            preload="none"
-            aria-label="Pepper on iPhone"
-            aria-describedby="demo-summary"
-          ></video>
-          <button class="toggle" tabindex="-1" aria-label="Play video">
-            <span></span>
-          </button>
+          <video muted playsinline preload="none" aria-label="A day at the lake"></video>
+          <span class="toggle" aria-hidden="true"><span></span></span>
         </div>
         <p role="alert" hidden>Video unavailable. <a href="/site/overview.mp4">Open the film</a></p>
         <div class="console">
@@ -148,10 +140,11 @@ export const home = /* HTML */ `
           <input aria-label="Video position" type="range" min="0" value="0" max="100" step="any" />
           <time class="total"> </time>
         </div>
-        <span class="sr" id="demo-summary"
-          >In Pepper’s iPhone demo, a heart appears on a photo of a dog. The sender swipes to the second photo,
-          replies “That face!” and switches the chat to dark mode.</span
-        >
+        <span hidden id="demo-summary">
+          “How’s the water?” Maya sends a photo of her dog racing down the dock. “Finn’s testing it.”
+          A long press adds a heart. “And he’s back.” Finn shakes himself dry in the next photo.
+          A swipe quotes that photo in a reply. “Did you go in too?” Maya answers, “Nope. He brought the lake to me 😂”
+        </span>
       </div>
     </dialog>
   </main>

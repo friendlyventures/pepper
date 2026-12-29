@@ -40,7 +40,7 @@ function sync() {
   film.classList.toggle('playing', playing);
   film.classList.toggle('started', video.currentTime > 0 || playing);
   const label = playing ? 'Pause video' : video.ended ? 'Replay video' : 'Play video';
-  for (const control of [surface, play]) control.setAttribute('aria-label', label);
+  play.setAttribute('aria-label', label);
 }
 
 function clock(seconds) {
@@ -62,6 +62,7 @@ for (const event of ['timeupdate', 'loadedmetadata', 'seeked']) video.addEventLi
 for (const event of ['play', 'pause', 'ended', 'seeked']) video.addEventListener(event, sync);
 video.onerror = () => {
   error.hidden = false;
+  if (modal.open) error.querySelector('a').focus({ preventScroll: true });
 };
 slider.oninput = () => {
   if (Number.isFinite(video.duration)) video.currentTime = Number(slider.value);

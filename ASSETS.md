@@ -22,15 +22,16 @@ The Liquid Glass component retains its separate MIT notice in
 
 The files in [site-media](apps/backend/site-media/) include Pepper screenshots
 (`group.webp` and `reply.webp`), a silent tour (`overview.mp4`) and its poster
-(`overview.webp`). The tour was recorded in the iPhone Simulator with the
-Pepper iOS app in demo mode. The screenshots and tour show fictional
-conversations. The first-party artwork and video edit use the repository’s
+(`overview.webp`). The tour was recorded in the iPhone Simulator using
+Pepper’s conversation screen with local test data. The screenshots and tour
+show fictional conversations. The first-party artwork and video edit use the repository’s
 Apache License 2.0.
 System symbols and emoji shown in the interface retain their original rights.
 
 The photographs use the [Unsplash License](https://unsplash.com/license).
 
-- `jump.webp` and `jump-small.webp` show [Flathead Lake by Josiah Gardner](https://unsplash.com/photos/Tb9FJ4Znz-U).
+- `jump.webp`, `jump-small.webp` and the blurred backdrop in the tour show
+  [Flathead Lake by Josiah Gardner](https://unsplash.com/photos/Tb9FJ4Znz-U).
 - `splash.webp` and the tour show [a dog on a dock](https://unsplash.com/photos/aZox57cA-eI).
   The tour also shows [the dog shaking off water](https://unsplash.com/photos/t8qgBxIlgPk).
   Both photos are by Roberto Nickson.
