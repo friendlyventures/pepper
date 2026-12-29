@@ -867,6 +867,7 @@ type Props = {
   peer: Person; drafts: Map<string, Draft>; positions: Map<string, ReadingPosition>; focused: boolean; covered: boolean;
   back?: { label: string; badge?: string; onClick: () => void };
   sidebar?: SidebarAction;
+  onGalleryOpen?: () => void;
   match?: Message; needle?: string; closeSearch?: () => void; inlineSearch: boolean;
   find: () => void; target?: Message; handled: () => void; visit?: number;
 };
@@ -875,7 +876,7 @@ export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
+function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -987,9 +988,10 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
     // Electron expands the entire window for the viewer. Keep both scrollers
     // at their prior size so the larger viewport can't clamp their offsets.
     setReader({ width: window.innerWidth, height: window.innerHeight, view: pane.current!.getBoundingClientRect() });
+    onGalleryOpen?.();
     setGallery(selection);
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {});
-  }, []);
+  }, [onGalleryOpen]);
   const openQuote = useCallback((item: Message) => {
     const photo = photoQuote(item);
     const message = photo && photoReplyTarget(loadGallery(), photo.key);
@@ -999,6 +1001,7 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
   const dismiss = useCallback(() => {
     setGallery(undefined);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else setReader(undefined); // A windowed dialog has no native resize left to wait for.
   }, []);
   function jumpFromMedia(id: string, message: Message) {
     if (gallery) dismiss();
@@ -1008,10 +1011,9 @@ function Thread({ peer, back, sidebar, focused, covered, drafts, positions, find
   }
   useEffect(() => {
     if (!gallery) return;
-    const changed = () => { if (!document.fullscreenElement) setGallery(undefined); };
-    document.addEventListener('fullscreenchange', changed);
+    // Fullscreen is optional. Losing it to the system must leave the
+    // dialog and its player running in the restored window.
     return () => {
-      document.removeEventListener('fullscreenchange', changed);
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     };
   }, [gallery]);
