@@ -35,7 +35,7 @@ import { foldSearch } from '../../searchIndex';
 import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
-import { groupAuthor, groupRun } from '../../groups';
+import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
 import { botDelivery, botSendError, botStatus, canSendBotPhoto } from '../../bots';
 import { BotInfo } from '../../screens/Bots';
 import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../../screens/GroupPortrait';
@@ -247,7 +247,8 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const openQuote = useRef<() => void>(null);
   const quotedPhoto = original && isReplyablePhoto(original) ? photoReplyLabel(original) : undefined;
   const attribution = item.forwardedFrom && `Forwarded from ${item.forwardedFrom}`;
-  const joinTop = !!(run?.first || cover.replyTo || attribution);
+  const showAuthor = showGroupAuthor(run, cover, { map: !!point, emoji: !!emoji });
+  const joinTop = !!(showAuthor || cover.replyTo || attribution);
   const joinBottom = !!caption.body;
   const fillsBubble = joinTop || joinBottom;
   const media = cover.image && (stack ? stackSize(cover.image, stackWidth(photoWidth)) : photoSize(cover.image, photoWidth, fillsBubble));
@@ -310,7 +311,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
               const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
                 point ? <LocationCard point={point} sender={locationSender} visible={!!locationVisible} outgoing={outgoing} width={photoWidth}
                 onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
-                style={[message.bubble, (run?.first || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
+                style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match} />
               </View>;
@@ -349,10 +350,10 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
               </>;
               const bubble = <View ref={landing} collapsable={false} pointerEvents={grid ? 'box-none' : 'auto'} style={[!emoji && (outgoing ? message.mine : message.theirs), !!item.image && !stack && s.media,
                 media && { width: media.width }, !!media && !fillsBubble && s.bareMedia, !!target && s.hidden]}>
-                {run?.first && <Text style={[s.author, { color: color[run.colorKey] }, !!item.image && !cover.replyTo && !attribution && s.photoAuthor]}
+                {showAuthor && run && <Text style={[s.author, { color: color[run.colorKey] }, !!item.image && !cover.replyTo && !attribution && s.photoAuthor]}
                   numberOfLines={1} accessibilityLabel={sender}>{run.author.name}</Text>}
                 {!!attribution && <Text style={[s.author, { color: outgoing ? color.outgoingNote : color.primary },
-                  run?.first && s.afterAuthor, !!item.image && s.photoAuthor]} numberOfLines={2}>{attribution}</Text>}
+                  showAuthor && s.afterAuthor, !!item.image && s.photoAuthor]} numberOfLines={2}>{attribution}</Text>}
                 {pair ? <View style={{
                   flexDirection: pair.side ? outgoing ? 'row' : 'row-reverse' : 'column',
                   alignSelf: outgoing ? 'flex-end' : 'flex-start',

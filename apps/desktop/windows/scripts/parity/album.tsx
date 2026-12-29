@@ -114,7 +114,42 @@ function Screen({ id, action }: { id: number; action?: 'forward' | 'zoom' | 'vid
   </ChatContext.Provider>;
 }
 
+function GroupAlbum() {
+  const [chat] = useState(() => {
+    const [sender, other] = contacts;
+    const recipient = 'group:weekend';
+    const me = { id: 'me', name: 'Demo' };
+    const group = { id: recipient, name: 'Weekend', group: { creator: me.id, members: [sender, other, me] } };
+    // Use a local noon to avoid midnight splitting the sender run.
+    const time = new Date(2026, 11, 12, 12).getTime();
+    const photos = album().map((photo, i) => ({ ...photo, recipient, createdAt: time + i }));
+    return makeChat({ contacts: [group, sender, other], connection: 'demo', loadImage: async () => river,
+      messages: [
+        { sender: other.id, recipient, id: 'ask', createdAt: time - 1000, body: 'How was the view?', status: 'received' },
+        ...photos,
+        { sender: sender.id, recipient, id: 'later', createdAt: time + 240000, body: 'Worth the wait.', status: 'received' },
+      ],
+    });
+  });
+  useEffect(() => {
+    if (!document.querySelector('.chat-person')) document.querySelector<HTMLButtonElement>('[data-peer="group:weekend"]')!.click();
+    const timer = setTimeout(() => {
+      const rows = document.querySelectorAll('.chat-row[role=group]');
+      if (rows.length !== 3 || !rows[0].querySelector('.chat-author') ||
+          !rows[1].querySelector('.chat-bubble > .chat-stack:first-child') ||
+          !rows[1].textContent?.includes('Sunset at the river') || rows[2].querySelector('.chat-author') ||
+          rows[1].getAttribute('aria-label') !== contacts[0].name || document.querySelectorAll('button.chat-portrait').length !== 2) {
+        throw Error('Expected a captioned album and follow-up to share one portrait without an author header');
+      }
+    }, 260);
+    return () => clearTimeout(timer);
+  }, []);
+  return <ChatContext.Provider value={chat}><Inbox focused invitation={null} dismiss={() => {}} /></ChatContext.Provider>;
+}
+
 export const cases: Record<string, ComponentType> = {
+  'group-album-375': GroupAlbum,
+  'group-album-930': GroupAlbum,
   ...Object.fromEntries([...Array.from({ length: 16 }, (_, i) => i + 6), 32, 33].map(id => [id, () => <Screen id={id} />])),
   'album-forward-options-375': () => <Screen id={20} action="forward" />,
   'album-draft-375': () => <Screen id={11} action="draft" />,
