@@ -85,11 +85,11 @@ export type ConversationHandle = {
 type PendingPage = readonly AlbumRow[];
 type CellProps = { item: AlbumRow; children: React.ReactNode };
 
-function TranscriptList({ data, metrics, Cell, renderItem, hold, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
+function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
   data: readonly AlbumRow[]; metrics: ReturnType<typeof transcriptMetrics<Message>>;
   Cell: React.ComponentType<CellProps>; renderItem: (props: { item: AlbumRow; index: number }) => React.ReactNode;
   destination: string | MessageRef | null; paneHeight: number; paging: React.RefObject<PendingPage | null>;
-  top: number; hold: boolean; ref: React.Ref<ScrollView>; footer: React.ReactNode;
+  top: number; acceptsScroll: (event: NativeScrollEvent) => boolean; ref: React.Ref<ScrollView>; footer: React.ReactNode;
 }) {
   // Search, unread and scroll restoration mount the destination from
   // frame one. Keep a screen on either side even on a long archive page.
@@ -137,6 +137,7 @@ function TranscriptList({ data, metrics, Cell, renderItem, hold, paging, destina
   }} onScroll={event => {
     // AppKit owns rubber-banding. Clamp only the bookkeeping.
     const { nativeEvent } = event;
+    if (!acceptsScroll(nativeEvent)) return;
     const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
     const height = layoutMeasurement.height;
     const y = Math.max(0, Math.min(contentOffset.y, contentSize.height - height));
@@ -147,7 +148,7 @@ function TranscriptList({ data, metrics, Cell, renderItem, hold, paging, destina
     if (pending && (pending === data || (first && y + height < top + offsets[first]) ||
         (end < data.length && y > top + offsets[end]))) return;
     paging.current = null;
-    if (!hold && height > 0) {
+    if (height > 0) {
       const next = transcriptRange(metrics.offsets(data), window, y - top, height);
       if (next !== window) setWindow({ data, ...next });
     }
@@ -1039,7 +1040,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const pinned = useRef(!initial);
   const [detached, setDetached] = useState(!!initial);
   const [showJump, setShowJump] = useState(false);
-  const [jumpWindow, setJumpWindow] = useState(!!initial);
   const paging = useRef<PendingPage | null>(null);
   const lastScroll = useRef<NativeScrollEvent | null>(null);
   const animatingToLatest = useRef(false);
@@ -1136,6 +1136,11 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const { target, setTarget, center, highlight } = read;
   const { viewport, sizes, frames, dates, schedule } = read;
   const { waiting } = read;
+  // A replacement page can deliver scrolls from the previous layout.
+  // Follow the first real offset after landing, even if the search
+  // highlight is still fading or this is the only scrollbar event.
+  const acceptsScroll = useCallback((event: NativeScrollEvent) =>
+    !target.current && (!!lastScroll.current || observedPage(event, sizes.current)), [target, sizes]);
   const syncViewport = useCallback(() => {
     const { content, viewport: height } = sizes.current;
     if (!content || !height || target.current) return;
@@ -1148,12 +1153,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
       pinned.current = true;
       setReadingBack(false);
       setDetached(false);
-    }
-    // A clamped, requested offset is enough for the read tracker, but
-    // cannot release the initially mounted rows on behalf of the list.
-    const scroll = lastScroll.current;
-    if (pinned.current && scroll && observedPage(scroll, sizes.current) && distanceFromEnd(scroll) < 1) {
-      setJumpWindow(false);
     }
     setShowJump(!pinned.current && end - y >= jumpThreshold);
     dates.current?.scroll(y, false);
@@ -1218,7 +1217,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     lastScroll.current = null;
     sizes.current.content = 0;
     setTarget(destination);
-    setJumpWindow(true);
     setWindowId(value => value + 1);
   }, [setTarget, sizes, waiting]);
   const locate = useCallback((message: Message) => {
@@ -1578,8 +1576,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
     sizes.current.content = 0;
     pinned.current = true;
     setDetached(false);
-    // Keep the measured tail until AppKit reports its actual offset.
-    setJumpWindow(true);
     setShowJump(false);
     setWindowId(value => value + 1);
     history.latest();
@@ -1667,7 +1663,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
       <AvatarInset.Provider value={footerHeight}>
       <Selection.Provider value={selecting}>
       <MapPreviewsEnabled.Provider value={focused && !gifs.active && !read.restoring}>
-      <TranscriptList key={windowId} ref={list} data={thread} metrics={read.metrics} top={transcriptTop} hold={jumpWindow}
+      <TranscriptList key={windowId} ref={list} data={thread} metrics={read.metrics} top={transcriptTop} acceptsScroll={acceptsScroll}
       paging={paging} destination={read.target.current} paneHeight={paneHeight}
       maintainVisibleContentPosition={detached ? { minIndexForVisible: 1 } : undefined}
       footer={<View pointerEvents="none">
@@ -1717,7 +1713,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
           prev.contentSize.width === e.contentSize.width && prev.contentSize.height === e.contentSize.height;
         read.dates.current?.scroll(e.contentOffset.y, !!sameLayout && prev.contentOffset.y !== e.contentOffset.y);
         read.schedule(!!sameLayout);
-        if (target.current) return;
         if (moved && sameLayout && resumeUnread) setResumedVisit(notificationVisit);
         // A resize or new message can send scroll events before the content
         // settles. Only movement within the same viewport leaves the bottom.
@@ -1734,12 +1729,6 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         if (wasPinned !== pinned.current) {
           setReadingBack(!pinned.current);
           setDetached(!pinned.current);
-        }
-        // Once the reader moves beyond a jump, the measured viewport is
-        // reliable and the list can discard the rest of that page again.
-        if (jumpWindow && observedPage(e, sizes.current) &&
-            (distance < 1 || (!highlight && moved && (!prev || sameLayout)))) {
-          setJumpWindow(false);
         }
         // Even a small deliberate scroll releases the live edge. Keep the
         // jump control out of the way until there is something to jump over.
