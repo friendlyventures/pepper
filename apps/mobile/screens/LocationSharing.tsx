@@ -98,8 +98,8 @@ function MapPreview({ point }: { point: SharedLocation }) {
     scene={{ latitude, longitude, dark: navigation.dark }} /> : null;
 }
 
-export function LocationCard({ point, sender, width, outgoing, onOpen, visible }: {
-  point: SharedLocation; sender?: Person; width: number; outgoing: boolean; onOpen: () => void; visible: boolean;
+export function LocationCard({ point, sender, width, outgoing, joinTop, onOpen, visible }: {
+  point: SharedLocation; sender?: Person; width: number; outgoing: boolean; joinTop: boolean; onOpen: () => void; visible: boolean;
 }) {
   const actions = useContext(MediaCopyActions);
   const { base, color, s } = useStyles();
@@ -112,8 +112,9 @@ export function LocationCard({ point, sender, width, outgoing, onOpen, visible }
   const ink = outgoing ? color.outgoingNote : color.muted;
   return (
     <Pressable {...actions} accessibilityLabel={title + ', ' + subtitle + ', ' + locationCoordinates(point)} accessibilityHint="View on map"
-      accessibilityRole="button" onPress={onOpen} style={({ pressed }) => [{ width: size }, pressed && base.pressed]}>
-      <View style={[s.preview, { width: size - 8, height: Math.max(120, Math.round(size / 2)) }]} pointerEvents="none">
+      accessibilityRole="button" onPress={onOpen} style={({ pressed }) => [{ minWidth: size }, pressed && base.pressed]}>
+      <View style={[s.preview, joinTop ? s.underHeader : s.standalone,
+        { height: Math.max(120, Math.round(size / 2)) }]} pointerEvents="none">
         <Text style={s.coordinates} numberOfLines={1} adjustsFontSizeToFit>{locationCoordinates(point)}</Text>
         {visible && Preview && Math.abs(point.latitude) < 85 && <MapPreview point={point} />}
         <View style={s.previewMarker}><MapMarker sender={point.expiresAt ? sender : undefined} /></View>
@@ -386,7 +387,9 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   sender: { flex: 1, flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 52 },
   directions: { ...base.center, minHeight: 44, borderRadius: 22, backgroundColor: color.primary, marginTop: 3 },
   directionsText: { color: color.onPrimary, fontWeight: '600', fontSize: 16 },
-  preview: { margin: 4, borderRadius: 15, overflow: 'hidden', backgroundColor: color.surface },
+  preview: { overflow: 'hidden', backgroundColor: color.surface, marginBottom: 4 },
+  underHeader: { marginTop: 7 },
+  standalone: { borderTopLeftRadius: 18, borderTopRightRadius: 18 },
   coordinates: { ...base.note, position: 'absolute', left: 8, right: 8, top: '64%', textAlign: 'center' },
   previewMarker: { position: 'absolute', left: '50%', top: '50%' },
   caption: { ...base.bar, minHeight: 50, paddingBottom: 6 },
