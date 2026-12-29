@@ -1,8 +1,10 @@
 import type { ChatsProps, Message } from '../../../mobile/model';
 import { receiveVideo } from '../../../mobile/receivedVideo';
+import { videoReplayKey } from '../../../mobile/videoReplay';
 import { inlineMediaLimits } from '../../../mobile/mediaQuality';
 import { copyClip, largeFiles, saveFile } from './shell';
 import { temporaryVideo } from './videoStorage';
+import { cachedVideo, keepVideo } from './replayCache';
 import './receivedVideo.css';
 
 // Clipboard IPC makes a contiguous copy. Apply the shell's limit before
@@ -16,11 +18,24 @@ export async function copyVideo(blob: Blob, active: () => boolean) {
   if (active()) await copyClip(data, 'video');
 }
 
-export function downloadVideo(message: Message, loadVideo: ChatsProps['loadVideo'], active: () => boolean) {
-  return temporaryVideo(stream => receiveVideo(message, loadVideo, {
-    active,
-    write: (_, data) => stream.write(Uint8Array.fromBase64(data)),
-  }), size => size === message.image?.size && active());
+export async function downloadVideo(message: Message, loadVideo: ChatsProps['loadVideo'], active: () => boolean) {
+  const key = videoReplayKey(message, loadVideo);
+  const valid = () => active() && (!key || videoReplayKey(message, loadVideo) === key);
+  let result = key ? await cachedVideo(key, message.image!.size!, valid, 'play') : undefined;
+  if (!result) {
+    // The mailbox already checks every chunk while writing. Resolve the
+    // persistent cache identity only at the lookup and commit boundaries.
+    const clip = await temporaryVideo(stream => receiveVideo(message, loadVideo, {
+      active,
+      write: (_, data) => stream.write(Uint8Array.fromBase64(data)),
+    }), size => size === message.image?.size && valid());
+    result = key ? await keepVideo(key, clip, valid) : clip;
+  }
+  if (!valid()) {
+    await result.release();
+    throw new Error('Video unavailable.');
+  }
+  return result;
 }
 
 export async function saveVideo(blob: Blob, active: () => boolean) {

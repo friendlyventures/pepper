@@ -39,18 +39,22 @@ if (!process.versions.electron) {
     const page = win.webContents;
     page.on('render-process-gone', (_, info) => { console.error(info.reason); app.exit(1); });
     await page.loadFile(path.join(dir, 'index.html'));
-    const pid = page.getOSProcessId();
     const peak = { workingSetSize: 0 };
     const sample = () => {
-      const { memory } = app.getAppMetrics().find(process => process.pid === pid);
+      const pid = page.getOSProcessId();
+      const renderer = app.getAppMetrics().find(process => process.pid === pid);
+      if (!renderer) return {}; // Reload may briefly replace the renderer.
+      const { memory } = renderer;
       peak.workingSetSize = Math.max(peak.workingSetSize, memory.workingSetSize);
       if (memory.privateBytes !== undefined) peak.privateBytes = Math.max(peak.privateBytes ?? 0, memory.privateBytes);
       return { workingSetSize: memory.workingSetSize, privateBytes: memory.privateBytes };
     };
     const samples = { baseline: sample() };
     const timer = setInterval(sample, 75);
-    for (const [step, color] of Object.entries({ photos: null, first: 'red', next: 'blue', back: 'red',
-      warm1: 'red', warm2: 'red', cancel: 'blue', switchAccount: 'blue', close: null })) {
+    for (const [step, color] of Object.entries({ poster: null, photos: null, first: 'red', next: 'blue', back: 'red',
+      warm1: 'red', warm2: 'red', cancel: 'blue', switchAccount: 'blue', reopen: 'blue',
+      reload: 'blue', evict: 'blue', close: null })) {
+      if (step === 'reload') await page.loadFile(path.join(dir, 'index.html'));
       const state = await page.executeJavaScript('window.steps.' + step + '()', true);
       if (color) {
         // Check the compositor too. A decoded clip behind an opaque poster is not playback.

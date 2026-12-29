@@ -6,6 +6,13 @@ import type { Message } from '../../../mobile/model';
 // results mustn't evict the posters for conversations.
 export class GifPosters {
   private frames = new Map<string, string>();
+  private listeners = new Set<(key: string) => void>();
+
+  subscribe(key: string, notify: () => void) {
+    const changed = (updated: string) => { if (key === updated) notify(); };
+    this.listeners.add(changed);
+    return () => { this.listeners.delete(changed); };
+  }
 
   get(key: string) {
     return this.frames.get(key);
@@ -15,16 +22,17 @@ export class GifPosters {
     if (!frame || this.frames.has(key)) return;
     if (this.frames.size >= 96) this.frames.delete(this.frames.keys().next().value!);
     this.frames.set(key, frame);
+    for (const changed of this.listeners) changed(key);
   }
 
-  capture(key: string, source: HTMLVideoElement | HTMLImageElement) {
+  capture(key: string, source: HTMLVideoElement | HTMLImageElement, edge = 32) {
     if (this.frames.has(key)) return;
     const [w, h] = source instanceof HTMLVideoElement
       ? [source.videoWidth, source.videoHeight] : [source.naturalWidth, source.naturalHeight];
     if (!w || !h) return;
     try {
       const canvas = document.createElement('canvas');
-      const scale = 32 / Math.max(w, h);
+      const scale = Math.min(1, edge / Math.max(w, h));
       canvas.width = Math.max(1, Math.round(w * scale));
       canvas.height = Math.max(1, Math.round(h * scale));
       const ctx = canvas.getContext('2d');

@@ -67,6 +67,10 @@ On iPhone and Android, turn on **Settings → Data and media → Conserve mobile
 
 **Longer videos.** To send or play a video over 64 MiB, use Pepper 1.1.1 or later. When you send it, everyone’s node needs to be online and running Pepper Node 1.1.1 or later. If someone can’t update yet, try **Data saver** or send the original as a file.
 
+**Video previews and replays.** When a large video appears in a chat, Pepper can load a few small parts of it to show a still frame. With **Conserve mobile data** on, Pepper waits for you to play the video on metered connections unless a preview is already on this device.
+
+After playback, Pepper can reuse the downloaded video on this device. Pepper makes room by removing older videos first. It keeps up to 2 GiB of large videos, or one larger video on its own. After seven days without playback, a video is eligible for cleanup. Your device can reclaim space sooner. Save a copy if you want to keep a video offline.
+
 **Motion and HDR.** Live Photos and supported Android Motion Photos start as stills. Tap the motion icon at the top left of the draft photo to include the clip and sound. Open the sent photo to play it. Copying the still leaves out motion and sound. High quality can preserve HDR on supported media. Playback depends on the display and decoder. Windows sends standard video.
 
 **Photo sets.** Send two to six still photos together. Swipe or use the desktop arrows to browse. The caption and quoted reply belong to the first photo. Reactions, replies and deletion apply to the selected photo.

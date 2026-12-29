@@ -56,7 +56,7 @@ export async function discardFile(id: string) {
   await adapter.release(id);
 }
 
-function checkChunk(data: string, size: number) {
+export function checkChunk(data: string, size: number) {
   if (typeof data !== 'string' || data.length !== Math.ceil(size / 3) * 4 ||
       data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) !== size ||
       !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) throw new Error('Incomplete file chunk.');
@@ -149,16 +149,29 @@ export type DownloadSink = {
 
 // A queued visual is still owned by the durable outbox. Use the same
 // bounded, ordered reads as uploads and never open a user save dialog.
-export async function readStagedMedia(id: string, size: number, sink: DownloadSink) {
+function stagedReader(id: string, size: number) {
   const files = adapter;
   if (!files || !validFileId(id) || !Number.isSafeInteger(size) || size <= 4 * chunkBytes || size > MAX_LARGE_FILE_BYTES) {
     throw new StagedFileUnavailable();
   }
-  for (let offset = 0; offset < size; offset += chunkBytes) {
-    if (!sink.active()) throw new Error('Media unavailable.');
+  return async (offset: number) => {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size || offset % chunkBytes) throw new StagedFileUnavailable();
     const length = Math.min(chunkBytes, size - offset);
     const data = await files.read(id, offset, length);
     checkChunk(data, length);
+    return data;
+  };
+}
+
+export async function stagedChunk(id: string, size: number, offset: number) {
+  return stagedReader(id, size)(offset);
+}
+
+export async function readStagedMedia(id: string, size: number, sink: DownloadSink) {
+  const read = stagedReader(id, size);
+  for (let offset = 0; offset < size; offset += chunkBytes) {
+    if (!sink.active()) throw new Error('Media unavailable.');
+    const data = await read(offset);
     if (!sink.active()) throw new Error('Media unavailable.');
     await sink.write(offset, data);
   }

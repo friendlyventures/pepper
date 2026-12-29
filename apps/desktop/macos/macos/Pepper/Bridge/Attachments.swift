@@ -32,6 +32,17 @@ final class PepperVideoBytes: NSObject {
     } catch { reject("E_VIDEO", "Couldn’t write the video chunk.", nil) }
   }
 
+  @objc func cached(_ key: String, size: Double, touch: Bool,
+                    resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    resolve(clips.cached(key, size: size, touch: touch))
+  }
+
+  @objc func keep(_ token: String, key: String, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    clips.keep(token, key: key)
+    resolve(nil)
+  }
+
+  @objc func evict(_ key: String?) { clips.evict(key) }
   @objc func discard(_ token: String) { clips.discard(token) }
 }
 

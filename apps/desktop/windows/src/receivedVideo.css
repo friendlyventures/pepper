@@ -4,6 +4,7 @@
 }
 
 .chat-video-download span {
+  text-shadow: 0 1px 3px #000, 0 0 6px #000;
   position: absolute;
   left: 0;
   right: 0;
@@ -12,6 +13,8 @@
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
+
+.chat-video-poster { pointer-events: none; }
 
 .win-shared-grid .chat-video-download span { display: none; }
 

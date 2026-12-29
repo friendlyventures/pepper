@@ -7,6 +7,7 @@ import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
+import { cachedClip } from './receivedVideo';
 import { Glyph } from './ui';
 
 export const ClipSurface = requireNativeComponent<ViewProps & {
@@ -41,28 +42,35 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
   const gif = item.image?.kind === 'gif';
   const deferred = deferredVideo(item);
   const key = galleryKey(item);
-  const { account, loadImage } = useChat();
-  const fetch = useEffectEvent((live: () => boolean) => loadImage?.(item, live));
+  const { account, loadImage, loadVideo, loadVideoPreview } = useChat();
   const [uri, setUri] = useState<string | null>();
   const [attempt, setAttempt] = useState(0);
+  const fetch = useEffectEvent(async (live: () => boolean): Promise<{ uri?: string; release?: () => void }> => {
+    if (!deferredVideo(item)) return { uri: await loadImage?.(item, live) };
+    const cached = await cachedClip(item, loadVideo, live);
+    if (cached) return cached;
+    return { uri: live() ? await loadVideoPreview?.(item, live) : undefined };
+  });
   // Keep the native poster in mounted rows even before FlatList reports
   // visibility. Only visible rows need the MP4 or a player.
   useEffect(() => {
-    if (!visible || deferred) {
+    if (!visible) {
       setUri(undefined);
       return;
     }
     let live = true;
-    void (async () => {
-      const value = await fetch(() => live);
-      if (live) setUri(value?.startsWith('data:video/mp4;base64,') ? value : null);
-    })().catch(() => { if (live) setUri(null); });
-    return () => { live = false; };
-  }, [visible, deferred, attempt, key, loadImage]);
+    let release: (() => void) | undefined;
+    void fetch(() => live).then(result => {
+      if (!live) return result.release?.();
+      release = result.release;
+      setUri(release || result.uri?.startsWith('data:video/mp4;base64,') ? result.uri : null);
+    }).catch(() => { if (live) setUri(null); });
+    return () => { live = false; release?.(); };
+  }, [visible, deferred, attempt, key, loadImage, loadVideo, loadVideoPreview]);
   const interactive = deferred || uri !== undefined;
   const action = deferred ? `Play video, ${mediaBytesLabel(item.image.size)}` : gif ? 'Open GIF' : 'Open video';
   return <Pressable testID="message-photo" accessibilityRole="button" accessible={interactive} disabled={!interactive}
-    accessibilityLabel={uri === null ? 'Retry loading' : action}
+    accessibilityLabel={!deferred && uri === null ? 'Retry loading' : action}
     onPress={() => {
       if (deferred || uri) NativeModules.MacWindow.showPhoto(gallery, key);
       else { setUri(undefined); setAttempt(n => n + 1); }

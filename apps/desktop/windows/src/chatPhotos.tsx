@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactEventHandler, type ReactNode } from 'react';
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactEventHandler, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Ellipsis, Image, Pause, Play, Reply, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { photoQuote, photoQuoteSize } from '../../shared/photoReply';
 import { avatarUri } from '../../../mobile/avatarUri';
@@ -10,6 +10,8 @@ import { galleryPages } from '../../shared/galleryPages';
 import { livePhotoVideoURI } from '../../shared/livePhoto';
 import { useMediaSource } from '../../../mobile/useMediaSource';
 import { deferredVideo } from '../../../mobile/receivedVideo';
+import { videoReplayKey } from '../../../mobile/videoReplay';
+import { cachedVideo, discardReplay } from './replayCache';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
 import { copyVideo, downloadVideo, saveVideo, videoCopyLimit } from './receivedVideo';
 import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
@@ -21,19 +23,23 @@ import './album.css';
 
 export { prepareAttachment, previewVideoUrl } from './prepareMedia';
 
-function usePoster(message: Message, visible: boolean) {
+function usePoster(message: Message, visible: boolean, coverOnly = false) {
   const posters = useContext(GifPosterContext)?.messages;
   const key = message.image?.kind ? posterKey(message) : undefined;
+  const large = deferredVideo(message);
   const [decoded, setDecoded] = useState(false);
-  const frame = key && !decoded && visible && posters?.get(key);
+  const frame = useSyncExternalStore(
+    notify => large && key && visible && !decoded && posters ? posters.subscribe(key, notify) : () => {},
+    () => key && !decoded && visible && posters?.get(key),
+  );
   const onLoadStart: ReactEventHandler<HTMLVideoElement> | undefined = key ? e => {
     const player = e.currentTarget;
     // Chromium can still give canvas a black frame during loadeddata.
     // Capture only once the first frame has reached the compositor.
     player.requestVideoFrameCallback(() => {
       if (!player.isConnected) return;
-      posters?.capture(key, player);
-      setDecoded(true);
+      posters?.capture(key, player, large ? 384 : 32);
+      if (!coverOnly) setDecoded(true);
     });
   } : undefined;
   useLayoutEffect(() => { if (!visible) setDecoded(false); }, [visible]);
@@ -41,8 +47,52 @@ function usePoster(message: Message, visible: boolean) {
     onLoadStart,
     frameReady: decoded,
     lastPoster: key && decoded ? posters?.get(key) : undefined,
-    poster: frame ? <img className="chat-gif-poster" src={frame} alt="" draggable={false}/> : null,
+    poster: frame ? <img className={large ? 'chat-video-poster' : 'chat-gif-poster'} src={frame} alt="" draggable={false}/> : null,
   };
+}
+
+// Decode only the first frame. Prefer the local movie when available, so
+// even a clip without a standalone preview has a poster after playback.
+function VideoCover({ message }: { message: Message }) {
+  const { loadVideoPreview, loadVideo, connection } = useChat();
+  const pending = message.status === 'queued' || message.status === 'failed' || message.notificationPreview;
+  const { poster, onLoadStart } = usePoster(message, true, true);
+  const ready = !!poster;
+  const [src, setSrc] = useState<string>();
+  const read = useEffectEvent(async (active: () => boolean) => {
+    const key = videoReplayKey(message, loadVideo);
+    const valid = () => active() && !!key && key === videoReplayKey(message, loadVideo);
+    const cached = key && await cachedVideo(key, message.image!.size!, valid, 'poster');
+    if (cached) {
+      try {
+        return { movie: (await videoRenditions(cached.file, message.image!)).sdr, release: cached.release };
+      } catch {
+        await cached.release();
+      }
+    }
+    const uri = active() && await loadVideoPreview?.(message, active);
+    if (uri) return { movie: inlineVideo(uri) };
+  });
+  useEffect(() => {
+    if (ready || connection === 'revoked') return;
+    let current = true;
+    let url: string | undefined;
+    let release: (() => Promise<void>) | undefined;
+    void read(() => current).then(result => {
+      if (!result) return;
+      if (!current) return result.release?.();
+      release = result.release;
+      url = URL.createObjectURL(result.movie);
+      setSrc(url);
+    }).catch(() => { /* Playback remains available if a preview cannot be generated. */ });
+    return () => {
+      current = false;
+      if (url) URL.revokeObjectURL(url);
+      void release?.();
+    };
+  }, [ready, loadVideoPreview, loadVideo, connection, pending]);
+  if (connection === 'revoked') return null;
+  return poster ?? (src && <video key={src} src={src} muted playsInline disablePictureInPicture onLoadStart={onLoadStart}/>);
 }
 
 function useMedia(message: Message, enabled: boolean | 'cached', initial?: string, selected = true) {
@@ -95,14 +145,14 @@ function MotionSymbol() {
   </svg>;
 }
 
-function useNearPhoto<T extends HTMLElement>() {
+function useNearPhoto<T extends HTMLElement>(visibleOnly = false) {
   const ref = useRef<T>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '320px' });
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: visibleOnly ? '0px' : '320px' });
     observer.observe(ref.current!);
     return () => observer.disconnect();
-  }, []);
+  }, [visibleOnly]);
   return { ref, near };
 }
 
@@ -126,8 +176,8 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
   message: Message; open: (selection: PhotoSelection) => void; children?: ReactNode; showDownload?: boolean;
   menu?: MediaMenu;
 }) {
-  const { ref, near } = useNearPhoto<HTMLDivElement>();
   const deferred = deferredVideo(message);
+  const { ref, near } = useNearPhoto<HTMLDivElement>(deferred);
   const { uri, retry, failed, poster, onLoadStart } = useMedia(message, near && !deferred);
   const [decoded, setDecoded] = useState(false);
   if (!uri && decoded) setDecoded(false);
@@ -137,6 +187,7 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
     data-png={uri?.startsWith('data:image/png;') || undefined} style={{ aspectRatio: width / height }}>
     {deferred ? <button className="chat-video-download" aria-label={'Play video, ' + mediaBytesLabel(message.image!.size!)}
       onMouseDown={keepComposerFocus} onClick={() => open({ message, uri: '' })}>
+      {near && <VideoCover key={posterKey(message)} message={message}/>}
       <Play size={40} fill="currentColor"/><span>{mediaBytesLabel(message.image!.size!)}</span>
     </button> : !uri ? <button aria-label={uri === null ? 'Retry loading attachment' : 'Loading attachment'}
       disabled={uri === undefined} onClick={retry}>{uri === null ? 'Retry' : null}</button>
@@ -231,6 +282,8 @@ function VideoPage(props: PageProps & { inline?: string }) {
       return { sdr, hdr: active() && hdr && await canPlayHdr(hdr) ? hdr : undefined, release: download?.release };
     } catch (error) {
       await download?.release();
+      const key = download && videoReplayKey(props.message, loadVideo);
+      if (key) discardReplay(key);
       throw error;
     }
   });
@@ -266,7 +319,12 @@ function VideoPage(props: PageProps & { inline?: string }) {
   if (!selected) return null;
   // A positive capability probe doesn't guarantee successful playback. Keep
   // the already downloaded base and fall back exactly once, without a retry.
-  const failed = () => setClip(clip?.fallback ? { uri: clip.fallback, blob: clip.blob } : null);
+  const failed = () => {
+    if (clip?.fallback) return setClip({ uri: clip.fallback, blob: clip.blob });
+    const key = videoReplayKey(props.message, loadVideo);
+    if (key) discardReplay(key);
+    setClip(null);
+  };
   return <MediaViewer {...props} uri={clip === null ? null : clip?.uri} blob={clip?.blob}
     retry={() => setClip(undefined)} failed={failed} notificationThumbnail={props.message.notificationThumbnail} {...poster} />;
 }

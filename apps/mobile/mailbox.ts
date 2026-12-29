@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 
+import { evictVideo } from './videoReplay';
 import { isGroupId, peerId } from './groups';
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
@@ -11,7 +12,7 @@ import { validDisplayName } from './pairing';
 import { bioError } from './profileBio';
 import { albumGallery, albumIds, albumKey, isAlbumPhoto, missingAlbumParts } from './albums';
 import { attachmentInfo, MAX_ATTACHMENT_BYTES } from './attachments';
-import { discardFile, largeFilesAvailable, readChunkedPhoto, readStagedMedia, reconcileUploads, validFileId, type DownloadSink } from './largeFiles';
+import { discardFile, largeFilesAvailable, readChunkedPhoto, readStagedMedia, stagedChunk, reconcileUploads, validFileId, type DownloadSink } from './largeFiles';
 import { createSharedIndex } from './sharedIndex';
 import { createUnreadStore } from './unreadStore';
 import { createSearchIndex } from './searchIndex';
@@ -41,6 +42,10 @@ db.execSync(`
   CREATE TABLE IF NOT EXISTS history (
     sender TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(sender,id)
   );
+  CREATE TABLE IF NOT EXISTS video_replays (
+    sender TEXT NOT NULL, id TEXT NOT NULL, token TEXT UNIQUE NOT NULL,
+    poster TEXT, touched INTEGER, PRIMARY KEY(sender,id)
+  ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS group_state (
     slot INTEGER PRIMARY KEY CHECK(slot=1), cursor INTEGER NOT NULL,
     joined TEXT NOT NULL, invitations TEXT NOT NULL, unread TEXT NOT NULL
@@ -423,10 +428,11 @@ function releaseFiles() {
 }
 
 function clear() {
+  evictVideo();
   shared.invalidate();
   mediaCache = { loadImage };
   db.withTransactionSync(() => {
-    db.execSync('DELETE FROM chat_pins; DELETE FROM received_shares;');
+    db.execSync('DELETE FROM video_replays; DELETE FROM chat_pins; DELETE FROM received_shares;');
     db.execSync('DELETE FROM pending_previews; DELETE FROM pending_reactions; DELETE FROM receipts; DELETE FROM photos; DELETE FROM message_images; DELETE FROM queue; DELETE FROM notification_replies; DELETE FROM history; DELETE FROM deleted_messages; DELETE FROM group_state; DELETE FROM device;');
   });
   releaseFiles();
@@ -625,6 +631,45 @@ export function messageWindow(peer: string, { anchor = end, before, after }: Win
     after: right[after] ? decode(right[after]) : undefined,
     positions: rows.map(({ stamp, sequence }) => ({ stamp, sequence })),
   };
+}
+
+// One paired mailbox per installation. The random key is minted only if
+// the committed message still belongs to this chat, and erased with it.
+export function replayToken(account: string, message: Message) {
+  const { sender, image } = message;
+  if (image?.kind !== 'video' || !image.size || image.size <= MAX_ATTACHMENT_BYTES ||
+      message.status === 'queued' || message.status === 'failed' || message.notificationPreview) return;
+  const peer = peerId(message, account);
+  const id = storageId(peer, message.id);
+  const row = db.getFirstSync<{ token: string | null }>(`
+    SELECT token FROM history LEFT JOIN video_replays USING(sender,id)
+    WHERE sender=? AND id=? AND conversation=? AND json_extract(message,'$.image.kind')='video'
+      AND EXISTS (SELECT 1 FROM device WHERE json_extract(account,'$.id')=?)
+      AND json_extract(message,'$.image.size')=? AND json_extract(message,'$.image.hdrSize') IS ?`,
+    sender, id, peer, account, image.size, image.hdrSize ?? null);
+  if (!row) return;
+  if (row.token) return row.token;
+  db.runSync('INSERT OR IGNORE INTO video_replays(sender,id,token) VALUES (?,?,lower(hex(randomblob(32))))', sender, id);
+  return db.getFirstSync<{ token: string }>('SELECT token FROM video_replays WHERE sender=? AND id=?', sender, id)?.token;
+}
+
+export function readVideoPoster(token: string) {
+  return db.getFirstSync<{ poster: string | null }>('SELECT poster FROM video_replays WHERE token=?', token)?.poster;
+}
+
+export function cacheVideoPoster(token: string, poster: string) {
+  // Cap encoded covers separately from full-size files. Keep the identity
+  // after trimming so that an existing playback file remains addressable.
+  if (poster.length > 2 * 1024 ** 2) return;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE video_replays SET poster=?, touched=? WHERE token=?', poster, Date.now(), token);
+    db.execSync(`UPDATE video_replays SET poster=NULL WHERE token IN (
+      SELECT token FROM (
+        SELECT token, sum(length(cast(poster AS blob))) OVER (ORDER BY touched DESC,token) AS bytes
+        FROM video_replays WHERE poster IS NOT NULL
+      ) WHERE bytes > 16777216
+    )`);
+  });
 }
 
 export function locate(peer: string, { sender, id }: MessageRef) {
@@ -1467,7 +1512,14 @@ function erase(local: string, ref: Deletion, group?: string) {
   db.runSync(`UPDATE queue SET message=json_remove(message,'$.replyTo')
     WHERE json_extract(message,'$.replyTo.sender')=? AND json_extract(message,'$.replyTo.id')=?
     AND (CASE WHEN peer GLOB 'group:*' THEN peer END) IS ?`, sender, wireId, scope);
-  if (original?.image) mediaCache = { loadImage };
+  if (original?.image) {
+    const video = db.getFirstSync<{ token: string }>('SELECT token FROM video_replays WHERE sender=? AND id=?', sender, id);
+    if (video) {
+      db.runSync('DELETE FROM video_replays WHERE sender=? AND id=?', sender, id);
+      evictVideo(video.token);
+    }
+    mediaCache = { loadImage };
+  }
 }
 
 export function applyDeletion(device: Device, message: Message) {
@@ -1585,18 +1637,30 @@ export type PendingDownload = { readers: (() => boolean)[]; result: Promise<stri
 
 // Never trust handles in synced metadata. Only this account's private queue
 // can associate a staged visual with a particular submission and chat.
-export async function readQueuedMedia(message: Message, sink: DownloadSink) {
+function queuedFile(message: Message) {
   const { sender, id, recipient, image } = message;
-  const currentFile = () => db.getFirstSync<{ localFileId: string }>(
+  return db.getFirstSync<{ localFileId: string }>(
     `SELECT localFileId FROM queue WHERE submissionId=? AND peer=? AND localFileId IS NOT NULL
        AND json_extract(message,'$.sender')=? AND json_extract(message,'$.image.size')=?
        AND json_extract(message,'$.image.kind') IS ? AND json_extract(message,'$.image.motionSize') IS ?
        AND json_extract(message,'$.image.hdrSize') IS ?`,
     id, recipient, sender, image?.size ?? null, image?.kind ?? null, image?.motionSize ?? null, image?.hdrSize ?? null)?.localFileId;
-  const local = currentFile();
+}
+
+export async function queuedVideoChunk(message: Message, offset: number) {
+  const local = queuedFile(message);
+  if (!local || !message.image?.size || message.image.kind !== 'video') throw new Error('Video unavailable.');
+  const data = await stagedChunk(local, message.image.size, offset);
+  if (local !== queuedFile(message)) throw new Error('Video unavailable.');
+  return data;
+}
+
+export async function readQueuedMedia(message: Message, sink: DownloadSink) {
+  const { image } = message;
+  const local = queuedFile(message);
   if (!local || !image?.size) throw new Error('Attachment unavailable.');
   await readStagedMedia(local, image.size, {
-    active: () => sink.active() && currentFile() === local,
+    active: () => sink.active() && queuedFile(message) === local,
     write: sink.write,
   });
 }
@@ -1769,6 +1833,12 @@ function retireReceipts(peer: string) {
 }
 
 function retireConversation(id: string) {
+  const videos = db.getAllSync<{ token: string }>(`
+    SELECT token FROM video_replays JOIN history USING (sender,id) WHERE conversation=?`, id);
+  db.runSync(`DELETE FROM video_replays WHERE (sender,id) IN (
+    SELECT sender,id FROM history WHERE conversation=?
+  )`, id);
+  for (const { token } of videos) evictVideo(token);
   mediaCache = { loadImage };
   retireChatState(id);
   db.runSync('DELETE FROM pending_reactions WHERE peer=?', id);

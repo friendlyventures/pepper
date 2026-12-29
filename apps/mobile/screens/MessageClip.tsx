@@ -14,7 +14,8 @@ import { mediaBytesLabel } from '../mediaQuality';
 import { motionVideoBase64 } from '../motionPhoto';
 import { useMediaSource } from '../useMediaSource';
 import { deferredVideo } from '../receivedVideo';
-import { downloadClip, removeClip, temporaryClip } from '../receivedVideoFile';
+import { cachedClip, playClip, type ClipLease } from '../clipReplay';
+import { removeClip, temporaryClip } from '../receivedVideoFile';
 import { MediaCopyActions, type MediaCorners, MessagePhoto, type PhotoJoins, type PreviewCache, photoSize, useMediaAnchor } from '../MessagePhoto';
 import type { Message } from '../model';
 import { SymbolView } from './symbols';
@@ -78,7 +79,8 @@ function Clip({ identity, corners, message, gif, size }: {
       {deferredVideo(message) ?
         <Pressable accessibilityRole="button" accessibilityLabel={`Play video, ${mediaBytesLabel(message.image.size)}`}
           {...copyActions} testID="message-video" style={s.player} onPress={() => viewer?.present({ message, thumbnail, corners })}>
-          {poster && <Poster frame={poster} blurred />}
+          {poster ? <Poster frame={poster} /> : visible && foreground && focused && !viewer?.viewing &&
+            <DeferredPoster message={message} />}
           <View style={[s.play, compact && s.shortPlay]}>
             <SymbolView name="play.fill" tintColor={mediaControl.ink} size={compact ? 15 : 22} />
           </View>
@@ -113,7 +115,9 @@ function LocalClip({ message, width, poster, fail, children }: {
   </>;
 }
 
-function useTemporaryClip(read: (active: () => boolean) => Promise<string | undefined> | string, fail: () => void, previewUri?: string) {
+function useTemporaryClip(read: (active: () => boolean) => Promise<string | undefined> | string, fail: () => void,
+  previewUri?: string, replay?: () => ClipLease | undefined) {
+  const borrow = useEffectEvent(() => replay?.());
   const [uri, setUri] = useState<string>();
   const load = useEffectEvent(read);
   const report = useEffectEvent(fail);
@@ -122,8 +126,13 @@ function useTemporaryClip(read: (active: () => boolean) => Promise<string | unde
     if (previewUri) return;
     let active = true;
     let file: File | undefined;
-    const remove = () => removeClip(file);
+    const lease = borrow();
+    const remove = () => lease ? lease.release() : removeClip(file);
     void (async () => {
+      if (lease) {
+        if (active) setUri(lease.file.uri);
+        return;
+      }
       const data = await load(() => active);
       if (!active) return;
       if (!data) throw new Error('Missing video');
@@ -171,6 +180,8 @@ export function ClipThumbnail({ message, focused, viewing }: {
   const identity = galleryKey(message);
   const poster = useContext(ClipPosters)?.get(identity);
   const { color } = useTheme();
+  if (deferredVideo(message)) return poster ? <Poster frame={poster} /> :
+    focused && !viewing && <DeferredPoster message={message} />;
   if (failure === 'data') return <SymbolView name="video" size={24} tintColor={color.muted} />;
   if (message.image?.kind !== 'gif' || reduced || failure === 'player') return <ClipStill message={message} />;
   if (!focused) return poster && <Poster frame={poster} />;
@@ -180,6 +191,35 @@ export function ClipThumbnail({ message, focused, viewing }: {
   </LocalClip>;
 }
 
+// A single keyframe uses the same native poster decoder as small videos.
+// A fully cached replay is preferable, including when the device is offline.
+function DeferredPoster({ message, contain }: { message: Message; contain?: boolean }) {
+  const cache = useContext(ClipPosters);
+  const { connection, conservePrefetch } = useChat();
+  const key = galleryKey(message);
+  const [frame, setFrame] = useState<VideoThumbnail>();
+  if (frame) return <Poster frame={frame} contain={contain} />;
+  const attempt = [connection, conservePrefetch, message.status === 'queued'].join(':');
+  return <PreviewFrame key={attempt} message={message} onFrame={still => {
+    if (still) {
+      cache?.put(key, still);
+      setFrame(still);
+    }
+  }} />;
+}
+
+function PreviewFrame({ message, onFrame }: {
+  message: Message;
+  onFrame: (frame: VideoThumbnail | null) => void;
+}) {
+  const { loadVideo, loadVideoPreview } = useChat();
+  const uri = useTemporaryClip(async active => {
+    const data = await loadVideoPreview?.(message, active);
+    return data?.startsWith(prefix) ? data.slice(prefix.length) : undefined;
+  }, () => onFrame(null), undefined, () => cachedClip(message, loadVideo));
+  return uri ? <ExtractPoster uri={uri} onFrame={onFrame} quiet /> : null;
+}
+
 function ClipStill({ message }: { message: Message }) {
   const { color } = useTheme();
   const cache = useContext(ClipPosters);
@@ -187,7 +227,7 @@ function ClipStill({ message }: { message: Message }) {
   const cached = cache?.get(key);
   const [frame, setFrame] = useState<VideoThumbnail | null | undefined>(() =>
     cached && Math.max(cached.width, cached.height) > 48 ? cached : undefined);
-  if (frame === null || (deferredVideo(message) && !frame)) return <SymbolView name="video" size={24} tintColor={color.muted} />;
+  if (frame === null) return <SymbolView name="video" size={24} tintColor={color.muted} />;
   if (frame) return <Poster frame={frame} />;
   return <LocalClip message={message} poster={cached} fail={() => setFrame(null)}>
     {uri => <ExtractPoster uri={uri} poster={cached} onFrame={still => {
@@ -200,7 +240,8 @@ function ClipStill({ message }: { message: Message }) {
 // Downloads and file writes can overlap. Only queue decoding, so a slow
 // network request can't block another tile and no base64 payloads wait here.
 let extraction = Promise.resolve();
-function ExtractPoster({ uri, poster, onFrame }: {
+function ExtractPoster({ uri, poster, onFrame, quiet }: {
+  quiet?: boolean;
   uri: string; poster?: VideoThumbnail; onFrame: (frame: VideoThumbnail | null) => void;
 }) {
   const ready = useEffectEvent(onFrame);
@@ -238,7 +279,7 @@ function ExtractPoster({ uri, poster, onFrame }: {
     }).catch(() => { if (active) ready(null); });
     return () => { active = false; cancelWait?.(); };
   }, [uri]);
-  return poster ? <Poster frame={poster} /> : <ActivityIndicator color={mediaControl.ink} />;
+  return poster ? <Poster frame={poster} /> : !quiet && <ActivityIndicator color={mediaControl.ink} />;
 }
 
 // Cache a native frame, never a running player. Keep the paused Android
@@ -522,6 +563,7 @@ function ClipPlaceholder({ message, loading }: { message: Message; loading?: boo
     {poster ? <Poster frame={poster} contain /> :
       <View pointerEvents="none" style={{ position: 'absolute', width: image.width * fit, height: image.height * fit,
         backgroundColor: mediaControl.fill }} />}
+    {!poster && deferredVideo(message) && <DeferredPoster message={message} contain />}
     {loading && <DownloadProgress message={message} width={240} />}
   </>;
 }
@@ -531,30 +573,35 @@ function InlineFile({ source, message, current, ...props }: GalleryVideoProps & 
   return uri ? gallerySurface(message, current, { uri, ...props }) : null;
 }
 
-// Keep only completed files while their keyed pages are in the three-page
-// window. Losing selection immediately cancels an unfinished transfer.
+// Hold the file while the page is mounted. Leaving the page cancels an
+// unfinished download, but releases a completed movie back to the cache.
 function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
   const { loadVideo } = useChat();
-  const held = useRef<File | undefined>(undefined);
-  const [source, setSource] = useState<{ uri: string; loader: typeof loadVideo }>();
-  const load = useEffectEvent((active: () => boolean) => downloadClip(message, loadVideo, active));
+  const held = useRef<ClipLease | undefined>(undefined);
+  const [source, setSource] = useState<{ uri: string; invalidate: () => void; loader: typeof loadVideo }>();
+  const load = useEffectEvent((active: () => boolean) => playClip(message, loadVideo, active));
   const fail = useEffectEvent(() => props.fail());
   useEffect(() => () => {
-    removeClip(held.current);
+    held.current?.release();
     held.current = undefined;
   }, [loadVideo]);
   useEffect(() => {
-    if (!current || held.current?.exists) return;
+    if (!current || held.current?.file.exists) return;
     let active = true;
-    void load(() => active).then(file => {
-      if (!active) return removeClip(file);
-      held.current = file;
-      setSource({ uri: file.uri, loader: loadVideo });
+    held.current?.release();
+    held.current = undefined;
+    void load(() => active).then(lease => {
+      if (!active) return lease.release();
+      held.current = lease;
+      setSource({ uri: lease.file.uri, invalidate: lease.invalidate, loader: loadVideo });
     }).catch(() => { if (active) fail(); });
     return () => { active = false; };
   }, [current, loadVideo]);
   return current && source && source.loader === loadVideo
-    ? gallerySurface(message, true, { uri: source.uri, ...props })
+    ? gallerySurface(message, true, { uri: source.uri, ...props, fail: () => {
+      source.invalidate();
+      props.fail();
+    } })
     : null;
 }
 

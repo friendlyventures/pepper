@@ -7,7 +7,8 @@ import AVFoundation
 
 // The harness uses the real player and loader without a React Native host.
 enum PepperVideoBytes {
-    static let downloads = ClipDownloads()
+    static let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    static let downloads = ClipDownloads(folder: cache)
     static func take(_ id: String) -> DownloadedClip? { downloads.take(id) }
 }
 enum MacWindow {
@@ -144,6 +145,32 @@ struct ClipPlaybackTest {
         precondition(frame.width == 160 && frame.height == 96)
     }
 
+    @MainActor static func deferredPoster() async throws {
+        let path = ProcessInfo.processInfo.environment["PEPPER_TEST_POSTER"] ?? "../../node/tests/fixtures/clip.mp4"
+        let clip = try Data(contentsOf: URL(fileURLWithPath: path))
+        let cell = ClipSurface(frame: NSRect(x: 0, y: 0, width: 160, height: 96), gravity: .resizeAspectFill)
+        cell.deferred = true
+        cell.posterAccount = "poster-test"
+        cell.photoKey = "video"
+        cell.uri = "data:video/mp4;base64," + clip.base64EncodedString()
+        for _ in 0..<100 where cell.previewFrame == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(cell.previewFrame != nil && (cell.layer as? AVPlayerLayer)?.player == nil,
+                     "A deferred row must show the preview without mounting a player")
+        let window = NSWindow(contentRect: cell.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        cell.gallery = "test"
+        window.contentView!.addSubview(cell)
+        let panel = PhotoLightbox(display: NSScreen.main!, item: nil, gallery: "test", key: "video")
+        window.addChildWindow(panel, ordered: .above)
+        defer { window.removeChildWindow(panel); panel.close() }
+        let still = panel.contentView!.subviews.compactMap { $0 as? NSImageView }.first!
+        panel.refreshPreview("video")
+        try await Task.sleep(for: .milliseconds(210))
+        precondition(still.image != nil)
+        print("PASS deferred poster without player, handoff", still.image!.size)
+    }
+
     @MainActor static func downloadAndSeek() async throws {
         let downloads = PepperVideoBytes.downloads
         let files = FileManager.default
@@ -178,6 +205,8 @@ struct ClipPlaybackTest {
         let size = try input.resourceValues(forKeys: [.fileSizeKey]).fileSize!
         let reader = try FileHandle(forReadingFrom: input)
         defer { try? reader.close() }
+        let key = String(repeating: "a", count: 64)
+        let other = String(repeating: "b", count: 64)
         let token = try downloads.begin(Double(size))
         for offset in stride(from: 0, to: size, by: chunk) {
             try autoreleasepool {
@@ -185,6 +214,8 @@ struct ClipPlaybackTest {
                 if offset == 0 {
                     let early = try downloads.begin(Double(size))
                     try downloads.write(early, offset: 0, data: encoded)
+                    downloads.keep(early, key: key)
+                    precondition(downloads.cached(key, size: Double(size), touch: false) == nil)
                     precondition(downloads.take(early) == nil)
                     let gap = try downloads.begin(Double(size))
                     precondition((try? downloads.write(gap, offset: Double(chunk), data: encoded)) == nil)
@@ -192,6 +223,23 @@ struct ClipPlaybackTest {
                 try downloads.write(token, offset: Double(offset), data: encoded)
             }
         }
+        downloads.keep(token, key: key)
+        let cache = PepperVideoBytes.cache
+        let reloaded = ClipDownloads(folder: cache, budget: 1)
+        precondition(reloaded.cached(other, size: Double(size), touch: false) == nil)
+        precondition(reloaded.cached(key, size: Double(size + 1), touch: false) == nil)
+        precondition(reloaded.cached("../" + key, size: Double(size), touch: false) == nil)
+        let hit = reloaded.cached(key, size: Double(size), touch: true)!
+        reloaded.keep(hit, key: other)
+        precondition(reloaded.cached(key, size: Double(size), touch: false) == nil)
+        let playing = reloaded.take(hit)!
+        let cachedURL = cache.appendingPathComponent(other)
+        try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: cachedURL.path)
+        precondition(reloaded.cached(other, size: Double(size), touch: false) == nil)
+        reloaded.evict(other)
+        precondition(!files.fileExists(atPath: cachedURL.path))
+        precondition(files.contentsEqual(atPath: input.path, andPath: playing.url.path))
+        print("PASS replay across cache instances, expiry, eviction and active lease")
         let privateURL: URL
         do {
             let source = ClipSource.decode(token)!
@@ -229,7 +277,11 @@ struct ClipPlaybackTest {
 
     @MainActor static func main() async throws {
         _ = NSApplication.shared
-        defer { MacDraftMedia.close() }
+        defer {
+            PepperVideoBytes.downloads.evict(nil)
+            MacDraftMedia.close()
+        }
+        try await deferredPoster()
         try await downloadAndSeek()
         try await photoHandoff()
         let movie = try Data(contentsOf: URL(fileURLWithPath: "../../node/tests/fixtures/hdr.mp4"))

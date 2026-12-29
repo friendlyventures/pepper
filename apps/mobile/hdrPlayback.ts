@@ -23,8 +23,10 @@ export async function hdrPlaybackClip(uri: string, image: Message['image'], acti
   try {
     if (!await actions.canPlayHdrVideo?.(width, height) || !active()) return;
     const source = new File(uri);
-    if (source.parentDirectory.uri !== new Directory(Paths.cache, 'transcript-clips').uri ||
-        source.size !== size || Paths.availableDiskSpace < hdrSize) return;
+    const parent = source.parentDirectory.uri;
+    if (parent !== new Directory(Paths.cache, 'transcript-clips').uri &&
+        parent !== new Directory(Paths.cache, 'video-replay').uri) return;
+    if (source.size !== size || Paths.availableDiskSpace < hdrSize) return;
     const input = source.open(FileMode.ReadOnly);
     try {
       input.offset = offset - hdrHeaderSize;
