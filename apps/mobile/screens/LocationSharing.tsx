@@ -115,7 +115,7 @@ export function LocationCard({ point, sender, width, outgoing, joinTop, onOpen, 
       accessibilityRole="button" onPress={onOpen} style={({ pressed }) => [{ minWidth: size }, pressed && base.pressed]}>
       <View style={[s.preview, joinTop ? s.underHeader : s.standalone,
         { height: Math.max(120, Math.round(size / 2)) }]} pointerEvents="none">
-        <Text style={s.coordinates} numberOfLines={1} adjustsFontSizeToFit>{locationCoordinates(point)}</Text>
+        <Text style={s.coordinates} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5}>{locationCoordinates(point)}</Text>
         {visible && Preview && Math.abs(point.latitude) < 85 && <MapPreview point={point} />}
         <View style={s.previewMarker}><MapMarker sender={point.expiresAt ? sender : undefined} /></View>
       </View>
