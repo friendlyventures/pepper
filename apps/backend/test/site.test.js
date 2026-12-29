@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import worker from '../src/index.js';
+
+const origin = 'https://peppermessenger.com';
+const page = path => worker.fetch(new Request(origin + path), {});
+
+test('the public tour is opt-in and private links do not load its assets or share image', async () => {
+  const root = await page('/');
+  assert.match(root.headers.get('content-security-policy'), /media-src 'self'/);
+  const home = await root.text();
+  assert.match(home, /property="og:image" content="https:\/\/peppermessenger\.com\/site\//);
+  assert.match(home, /href="\/setup"/);
+  assert.match(home, /href="\/download"/);
+  assert.match(home, /<video[^>]+preload="none"/);
+  assert.doesNotMatch(home, /<video[^>]+src=|<source |<script[^>]+src="https?:/);
+  for (const path of ['/pair', '/invite', '/connect', '/bot', '/contact']) {
+    const response = await page(path);
+    assert.doesNotMatch(response.headers.get('content-security-policy'), /font-src|media-src/);
+    assert.doesNotMatch(await response.text(), /og:image|(?:src|href)="\/site\//);
+  }
+});
+
+test('the movie supports player probes and seeks across multiple asset chunks', async () => {
+  const env = { SITE: { fetch(request) {
+    assert.equal(request.url, origin + '/overview.mp4');
+    const body = new ReadableStream({
+      start(controller) {
+        for (const s of ['01', '23', '45', '67', '89']) controller.enqueue(new TextEncoder().encode(s));
+        controller.close();
+      },
+    });
+    return new Response(body, { headers: { 'Content-Length': '10', 'Content-Type': 'video/mp4' } });
+  } } };
+  const url = origin + '/site/overview.mp4';
+  const seek = range => worker.fetch(new Request(url, { headers: { Range: 'bytes=' + range } }), env);
+  for (const [range, expected, content] of [
+    ['0-1', '0-1', '01'], ['5-8', '5-8', '5678'], ['-2', '8-9', '89'], ['7-', '7-9', '789'],
+  ]) {
+    const response = await seek(range);
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes ' + expected + '/10');
+    assert.equal(await response.text(), content);
+  }
+  assert.equal((await seek('10-')).status, 416);
+  assert.equal((await worker.fetch(new Request(url + '?secret=1'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(origin + '/overview.mp4'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(url.replace('://', '://updates.')), env)).status, 404);
+});

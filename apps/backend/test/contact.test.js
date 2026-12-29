@@ -135,7 +135,7 @@ test('public guides preserve the selected host and never probe private setup', a
 });
 
 test('self-host examples keep setup private and share one persistent archive', async () => {
-  for (const path of ['/', '/setup']) {
+  for (const path of ['/how', '/setup']) {
     const html = await (await fetchSite(origin + path)).text();
     assert.match(html, /<input[^>]*id="compose"[^>]*checked/);
     const snippets = [...html.matchAll(/<code[^>]*>([^<]+)<\/code>\s*<button[^>]*data-copy/g)].map(m => m[1]);
