@@ -68,10 +68,35 @@ export async function deliver(env, fid, expires, challenge, { preview, badge, ba
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ message }),
   });
+  return status(response);
+}
+
+async function status(response) {
   if (response.ok) return 204;
   if (response.status === 401) cached = undefined;
   const { error } = await response.json().catch(() => ({}));
   if (error?.details?.some(d => d['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError'
       && d.errorCode === 'UNREGISTERED')) return 410;
   return 503;
+}
+
+// No auto-display or collapse. Preserve the event and its original deadline
+// even when acquiring a provider access token takes several seconds.
+export async function deliverCall(env, fid, { event, action, expires }, current, send = fetch) {
+  const token = await accessToken(env, send);
+  const remaining = expires - Date.now();
+  if (remaining <= 0 || !current()) return 204;
+  const message = {
+    fid,
+    data: { kind: 'call', action, event, expires: String(expires) },
+    android: {
+      priority: action === 'ring' ? 'HIGH' : 'NORMAL',
+      ttl: Math.min(30, Math.floor(remaining / 1000)) + 's',
+    },
+  };
+  return status(await send(target, {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(4000),
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ message }),
+  }));
 }
