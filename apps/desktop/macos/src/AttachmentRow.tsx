@@ -4,6 +4,7 @@ import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 
 import { DeviceEventEmitter, Image, Text, View } from 'react-native';
 import { useAttachmentProgress } from '../../../mobile/TransferProgress';
 import { useChat } from '../../../mobile/chatContext';
+import { CallAudio } from '../../shared/useCalls';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel, isAudioFile } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatAttachment, ChatsProps, Message } from '../../../mobile/model';
 import { canPreviewFile, fileKind, readPreviewFile, type FilePreview } from '../../../mobile/filePreview';
@@ -107,7 +108,8 @@ function AttachmentControl({ info, load, outgoing, draft, progress, download }: 
     }
   }
   const stopping = voice && state !== 'idle';
-  const disabled = (!load && !download) || (!voice && state === 'loading');
+  const callAudio = useContext(CallAudio);
+  const disabled = (!load && !download) || (voice ? callAudio : state === 'loading');
   return <View style={{ maxWidth: '100%', flexShrink: 1 }}>
     <MacPressable accessibilityRole="button" focusable={!disabled} disabled={disabled}
       accessibilityLabel={(voice ? stopping ? 'Stop ' : 'Play ' : 'Save ') + attachmentLabel(info) + (progress ? ', ' + progress : '')}

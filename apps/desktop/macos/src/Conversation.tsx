@@ -34,7 +34,7 @@ import { emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
-import { ToolbarActions, toolbarCircle } from './ChatToolbar';
+import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { chatToolbar, type SidebarAction, avatarGutter, avatarSize, bubbleInsets, compactChat, composerHeight, gifPanel, jumpThreshold, maxPhotoWidth, maxTextBubble, receiptPlacement, savingClockSize, savingClockStyle, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
 import { continuationGap, PortraitButton, PortraitStage } from '../../shared/native/PortraitButton';
@@ -987,7 +987,7 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   return { Cell, waiting, metrics, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
 }
 
-export function Conversation({ peer, active, focused, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
+export function Conversation({ peer, active, focused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
   find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, closeSearch }: {
   openQuality: (request: QualityRequest) => void;
   preview: () => void; inlineSearch: boolean; closeSearch: () => void;
@@ -995,7 +995,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   forward?: (messages: readonly Message[]) => void;
   forwarding: boolean;
   backToSearch: boolean;
-  peer: Person; active: boolean; focused: boolean; drafts: Map<string, Draft>;
+  peer: Person; active: boolean; focused: boolean; obscured?: boolean; drafts: Map<string, Draft>;
   initialPosition?: ReadingPosition;
   notificationVisit: number;
   find: () => void; searchActive: boolean; jump?: { message: Message; media?: boolean }; onJump: (found: boolean) => void;
@@ -1128,7 +1128,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
   const picker = useMentionPicker(value, mentions, peer, account, suggestions, allowGif);
   const emoji = useEmojiPicker(value, peer.id, suggestions && !command && !picker.menu &&
     paneHeight - footerHeight >= emojiStripHeight + 6, chat.quickReactions);
-  const reading = focused && !peer.saved && !peer.deleted && !gifs.active && !picker.menu && !emoji.menu;
+  const reading = focused && !obscured && !peer.saved && !peer.deleted && !gifs.active && !picker.menu && !emoji.menu;
   const arriving = chat.arrivingUnread?.[peer.id];
   // Focusing while the delivery ACK is in flight must not clear the
   // pending landing by reading the temporary tail.
@@ -1787,6 +1787,7 @@ export function Conversation({ peer, active, focused, drafts, initialPosition, n
         </MacPressable>
       </Glass>
       <View pointerEvents="none" style={s.fill} />
+      {chat.calls && <CallButton inChat key={peer.id} peer={peer} />}
       <ToolbarActions search={peer.deleted ? undefined : find} sidebar={sidebar} />
       </>}
     </Animated.View>

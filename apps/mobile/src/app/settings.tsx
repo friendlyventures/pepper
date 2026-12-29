@@ -16,6 +16,7 @@ import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
 import { notificationLabels, notificationMode } from '../../settingsDetails';
 import { MobileSettingsGroup } from '../../screens/MobileSettingsGroup';
+import { IncomingVoiceCalls } from '../../screens/IncomingVoiceCalls';
 import { ConversationSample, NotificationPicker, PinLayoutPicker } from '../../screens/SettingsPreviews';
 import { AppearancePicker, SettingSwitchRow } from '../../screens/AppearancePicker';
 import { accountInviteHint, accountInviteTitle } from '../../invitationLink';
@@ -48,11 +49,12 @@ export default function Settings() {
   const { bottom, vertical, paddingLeft, paddingRight } = useScreen();
   const { fontScale, width } = useWindowDimensions();
   const demo = connection === 'demo';
+  const incoming = !demo && connection !== 'revoked' ? chat.incomingCalls : undefined;
   const { section } = useLocalSearchParams<{ section?: string }>();
   const chats = !!chat.setPinsAsRows || news.supported;
   const privacy = !demo || !!setHideSenderByDefault;
   const page = section === 'appearance' || (section === 'chats' && chats)
-    || (section === 'notifications' && !demo && notifications)
+    || (section === 'notifications' && !demo && (notifications || incoming))
     || (section === 'account' && privacy) || (section === 'node' && !demo) ? section : undefined;
   const { active, mode: appearanceMode, endPreview } = useAppearance();
   useFocusEffect(useCallback(() => page === 'appearance' ? endPreview : undefined, [page, endPreview]));
@@ -64,7 +66,9 @@ export default function Settings() {
   const mode = notificationMode(notifications);
   const issue = notifications?.issue;
   const unavailable = issue === 'node' || issue === 'build' || (Platform.OS === 'android' && connection !== 'online');
-  const canChange = !unavailable || !!notifications?.enabled;
+  // A stalled message registration must not hide the control for revoking calls.
+  const canChange = !!incoming || !unavailable || !!notifications?.enabled;
+  const messageBusy = !incoming && !!notifications?.busy;
   const notice = issue ? notificationIssues[issue] : unavailable ? 'Reconnect to your node to change notifications.'
     : notifications && !notifications.supported ? 'Previews are currently unavailable.' : undefined;
   const summary = notifications?.busy ? 'Updating…' : notificationLabels[mode];
@@ -118,12 +122,15 @@ export default function Settings() {
       <ConversationSample />
       <AppearancePicker timestampIcon={icon('clock')} />
     </>;
-  } else if (page === 'notifications' && notifications) {
-    content = <MobileSettingsGroup title="Message notifications" note={notice}>
-      <View style={s.panel}>
-        <NotificationPicker control={notifications} unavailable={unavailable} />
-      </View>
-    </MobileSettingsGroup>;
+  } else if (page === 'notifications') {
+    content = <>
+      {notifications && <MobileSettingsGroup title="Message notifications" note={notice}>
+        <View style={s.panel}>
+          <NotificationPicker control={notifications} unavailable={unavailable} />
+        </View>
+      </MobileSettingsGroup>}
+      {incoming && <IncomingVoiceCalls key={account.id} control={incoming} />}
+    </>;
   } else if (page === 'account') {
     content = <>
       {setHideSenderByDefault && <MobileSettingsGroup title="Forwarding">
@@ -239,14 +246,14 @@ export default function Settings() {
       <View style={s.panel}>
         {chats && <>{destination('chats', 'bubble.left.and.bubble.right')}{divider}</>}
         {destination('appearance', 'paintpalette', appearanceMode === 'system' ? 'System' : themeShortNames[active])}
-        {!demo && notifications && <>
+        {!demo && (notifications || incoming) && <>
           {divider}
           <Pressable accessibilityRole="button" accessibilityLabel={settingsTitles.notifications}
             accessibilityValue={{ text: notice ? summary + '. ' + notice : summary }}
-            accessibilityState={{ busy: notifications.busy, disabled: !canChange || notifications.busy }}
-            disabled={!canChange || notifications.busy}
+            accessibilityState={{ busy: messageBusy, disabled: !canChange || messageBusy }}
+            disabled={!canChange || messageBusy}
             onPress={() => router.push({ pathname: '/settings', params: { section: 'notifications' } })}
-            style={({ pressed }) => [settingRows.mobile, (pressed || notifications.busy) && base.pressed]}>
+            style={({ pressed }) => [settingRows.mobile, (pressed || messageBusy) && base.pressed]}>
             <SettingContent icon={icon('bell')} title={settingsTitles.notifications} value={summary} detail={notice} color={color} />
             {canChange && chevron}
           </Pressable>

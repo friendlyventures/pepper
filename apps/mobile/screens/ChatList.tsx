@@ -32,6 +32,8 @@ import { PositionedList, SearchableContacts, useContactSearch } from './ContactS
 import { contactShareHint } from '../invitationLink';
 import { ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
 import { GroupEditor } from './Groups';
+import { MainDrawer } from './MainDrawer';
+import { CallHistory } from './CallHistory';
 import { PinMenu } from './PinMenu';
 import { usePinMotion } from './PinMotion';
 import { PinListDrop, usePinDrag } from './PinDrag';
@@ -378,12 +380,21 @@ export function ChatsFrame({ selected, children }: {
     </View>;
   }
 
-  const openSettings = () => router.navigate('/settings');
+  // A capability refresh must never move Settings or replace a button
+  // under a finger. Only the Calls destination depends on a working engine.
+  const mainMenu = connection !== 'demo' && connection !== 'revoked';
+  const [drawer, setDrawer] = useState(false);
+  useFocusEffect(useCallback(() => () => setDrawer(false), [setDrawer]));
+  if (drawer && (!showList || !mainMenu || chat.calls?.current && !chat.calls.current.minimized)) setDrawer(false);
+  const openMenu = () => mainMenu ? setDrawer(true) : router.navigate('/settings');
+  const menuIcon = mainMenu ? 'line.3.horizontal' : 'gearshape';
+  const menuLabel = mainMenu ? 'Main menu' : 'Settings';
+  const menuID = mainMenu ? 'open-main-menu' : 'open-settings';
   const composeMessage = () => setCompose('message');
-  const settings = <IconButton name="gearshape" label="Settings" testID="open-settings" onPress={openSettings} />;
+  const settings = <IconButton name={menuIcon} label={menuLabel} testID={menuID} onPress={openMenu} />;
   const newMessage = <IconButton name="square.and.pencil" label="New message" onPress={composeMessage} filled />;
   const { sharing, share, progress, notice: linkCreated, dismissNotice } = useContactShare(requests);
-  const menu = requests && connection !== 'revoked' && <ContactMenu requests={requests} share={share} sharing={sharing} />;
+  const menu = !mainMenu && requests && connection !== 'revoked' && <ContactMenu requests={requests} share={share} sharing={sharing} />;
   const shareContact = requests && connection !== 'revoked' && (
     <Pressable accessibilityRole="button" testID="share-my-contact" onPress={share}
       disabled={sharing} accessibilityState={{ busy: sharing, disabled: sharing }}
@@ -409,7 +420,8 @@ export function ChatsFrame({ selected, children }: {
       renderItem={({ item }) => renderRecent(item, true)} />, true)}
     {!screen.vertical && <View style={[s.tools, { marginBottom: screen.bottom }]}>{menu}{newMessage}</View>}
   </>;
-  const contactHint = menu ? 'Already have a link? Choose Add contact in More (…).' : 'Open a contact invitation to get started.';
+  const contactHint = mainMenu && requests ? 'Already have a link? Choose Add contact in Main menu → Contacts.'
+    : menu ? 'Already have a link? Choose Add contact in More (…).' : 'Open a contact invitation to get started.';
   // Extend the entire hit-test path down to the conversation. A leading
   // rail beside the sidebar still belongs to the list.
   const rail = useDetailRail(!!width);
@@ -424,9 +436,8 @@ export function ChatsFrame({ selected, children }: {
         // can badge it without adding a second chevron on the Duo rail.
         headerBackVisible: !showList && !detailBar,
         unstable_headerLeftItems: listBar ? () => [{
-          type: 'button', label: 'Settings', accessibilityLabel: 'Settings', identifier: 'open-settings',
-          icon: { type: 'sfSymbol', name: 'gearshape' },
-          onPress: openSettings,
+          type: 'button', label: menuLabel, accessibilityLabel: menuLabel, identifier: menuID,
+          icon: { type: 'sfSymbol', name: menuIcon }, onPress: openMenu,
         }] : detailBar ? () => [{
           type: 'button', label: back.label, accessibilityLabel: back.label, identifier: 'chat-back',
           icon: { type: 'sfSymbol', name: 'chevron.backward' },
@@ -456,10 +467,10 @@ export function ChatsFrame({ selected, children }: {
         {showList && <ChatSidebar panes={panes} compact={avatars}>
           <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && pane < 320 && s.tight,
             width ? { marginTop: screen.topBar?.marginTop } : screen.topBar]}>
-            {!screen.vertical && !android && settings}
+            {!screen.vertical && (!android || mainMenu) && settings}
             <ChatsTitle status={status} reduced={reduced} {...search.titleProps} />
             {!global.open && (!compactHeader || compactUpdate) && <UpdateButton compact={compactUpdate} />}
-            {!screen.vertical && (android ? <>{settings}{newMessage}{menu}</> : <>{menu}{newMessage}</>)}
+            {!screen.vertical && (android && !mainMenu ? <>{settings}{newMessage}{menu}</> : <>{menu}{newMessage}</>)}
           </View>
           {entryVisible && <SignInEntry {...entry} />}
           <LiveLocationBanner contacts={contacts} />
@@ -543,6 +554,10 @@ export function ChatsFrame({ selected, children }: {
         <Modal transparent visible onRequestClose={closeCode} animationType="none">
           <SignInMessage color={color} message={signIn} close={closeCode} insets={screen} />
         </Modal>)}
+      {mainMenu && drawer && <MainDrawer open={open} close={() => setDrawer(false)} listWidth={width ? pane : undefined}
+        share={share} newGroup={() => setCompose('group')} />}
+      {mainMenu && chat.calls?.historyOpen && (!chat.calls.current || chat.calls.current.minimized) &&
+        <CallHistory open={open} width={width ? pane : undefined} />}
       {compose && <GroupEditor creating={compose === 'group'} open={open} close={close}>
         {/* Present the iOS share sheet from the visible New message sheet. */}
         {progress}

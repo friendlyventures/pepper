@@ -4,13 +4,15 @@ import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import { useVideoPlayer, type VideoThumbnail, VideoView } from 'expo-video';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { DraftMedia } from '../draftMedia';
 import { releaseDraftSource, supportsDraftExport } from '../mobileMediaExport';
 import { showAlert } from '../showAlert';
+import { onPrepareCallAudio } from '../prepareCallAudio';
+import { CallAudio } from './CallAudio';
 import type { PickEvent } from './PhotoTray';
 import { NodeRouteMarker } from './Screen';
 import { SymbolView } from './symbols';
@@ -128,6 +130,8 @@ export function CameraTile({ enabled, videos, onPick, onDone }: Props) {
 
 function VideoReview({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri);
+  const claimed = useContext(CallAudio);
+  useLayoutEffect(() => onPrepareCallAudio(() => player.pause()), [player]);
   const [poster, setPoster] = useState<VideoThumbnail>();
   const [started, setStarted] = useState(false);
   // A paused Android player in a modal can stay black until playback starts.
@@ -146,11 +150,11 @@ function VideoReview({ uri }: { uri: string }) {
   }, [player]);
   return <View style={styles.preview}>
     <VideoView style={StyleSheet.absoluteFill} player={player} surfaceType="textureView" contentFit="contain"
-      nativeControls={started} />
-    {!started && <Pressable accessibilityRole="button" accessibilityLabel="Play video"
+      nativeControls={started && !claimed} />
+    {!started && <Pressable accessibilityRole="button" accessibilityLabel="Play video" disabled={claimed}
       style={[StyleSheet.absoluteFill, styles.center]} onPress={() => { setStarted(true); player.play(); }}>
       {poster && <Image style={StyleSheet.absoluteFill} source={poster} cachePolicy="none" contentFit="contain" />}
-      <View style={styles.play}><SymbolView name="play.fill" size={30} tintColor={cameraControl.ink} /></View>
+      {!claimed && <View style={styles.play}><SymbolView name="play.fill" size={30} tintColor={cameraControl.ink} /></View>}
     </Pressable>}
   </View>;
 }
@@ -170,6 +174,10 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
   const mounted = useRef(true);
   const safe = useSafeAreaInsets();
   const video = mode === 'video';
+  const askingMic = useRef(false);
+  useLayoutEffect(() => onPrepareCallAudio(() => {
+    if (askingMic.current || (video && !review)) throw new Error('Close the camera before starting a call.');
+  }), [video, review]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -180,6 +188,7 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
 
   function retake() {
     if (busy || !review) return;
+    if (!videos) setMode('picture');
     discard(review.uri);
     current.current = undefined;
     setReview(undefined);
@@ -189,10 +198,12 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
   async function switchMode(next: CameraMode) {
     if (next === mode || busy) return;
     if (next === 'video') {
+      if (!videos) return;
+      askingMic.current = true;
       setBusy(true);
       try { setMuted(!(await Camera.requestMicrophonePermissionsAsync()).granted); }
       catch { setMuted(true); }
-      finally { setBusy(false); }
+      finally { askingMic.current = false; setBusy(false); }
     }
     setLens('starting');
     setMode(next);
@@ -205,6 +216,7 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
       if (video) currentLens.stopRecording();
       return;
     }
+    if (video && !videos) return;
     setBusy(true);
     setElapsed(0);
     try {
@@ -263,7 +275,7 @@ function CaptureScreen({ active, videos, initial, close, accept }: {
           </View>
           : active ? <Lens key={mode + facing} style={styles.preview} ref={camera} facing={facing} mode={mode}
             ratio={video ? '16:9' : '4:3'} videoQuality={supportsDraftExport ? '1080p' : '720p'}
-            videoBitrate={supportsDraftExport ? 6_000_000 : 1_800_000} mute={!video || muted}
+            videoBitrate={supportsDraftExport ? 6_000_000 : 1_800_000} mute={!video || muted || !videos}
             onRecordingProgress={event => setElapsed(event.duration)}
             state={lens} setState={setLens} /> : <View style={styles.preview} />}
         {review ? <View style={[styles.bar, styles.controls]}>

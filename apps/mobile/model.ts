@@ -266,7 +266,16 @@ export type PairProps = {
   tryDemo: () => void;
 };
 export type NotificationMode = 'off' | 'generic' | 'preview';
+export type IncomingCalls = {
+  enabled: boolean;
+  busy: boolean;
+  change(enabled: boolean): void;
+  error?: string;
+};
+
 export type NotificationControl = {
+  incomingCalls?: IncomingCalls;
+  missingRing?(requestedAt: number): void;
   pendingMessages?: readonly import('./pushInbox').PendingPush[];
   enabled: boolean;
   issue?: 'build' | 'node' | 'blocked' | 'repair';
@@ -281,6 +290,8 @@ export type NotificationControl = {
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
 
 export type ChatsProps = {
+  calls?: import('./calling').CallActions;
+  incomingCalls?: IncomingCalls;
   nodeId?: string;
   composerDrafts?: Readonly<Record<string, ComposerDraft>>;
   saveComposerDraft?: (peer: string, draft: ComposerDraft) => void;

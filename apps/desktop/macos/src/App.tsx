@@ -13,6 +13,7 @@ import { nodeIndicatorState, useNodeIndicator } from '../../../mobile/nodeIndica
 import { irohId } from '../../../mobile/pairing';
 import { showAlert } from '../../../mobile/showAlert';
 import { useMailbox } from '../../../mobile/useMailbox';
+import { CallVideo } from './CallVideo';
 import { useNodeReleaseHint } from '../../../mobile/useNodeReleaseHint';
 import { useReleaseUpdates } from '../../../mobile/useReleaseUpdates';
 import { useInvitations } from '../../shared/useInvitations';
@@ -47,7 +48,7 @@ function Session({ device, disconnect, invitation, dismiss, focused, notify }: {
     };
   }, []);
   const present = useDesktopPresence(subscribe);
-  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, waitForChanges, present);
+  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, !!CallVideo, waitForChanges, present);
   const route = useNodeIndicator() && chat.connection !== 'revoked'
     ? nodeIndicatorState(chat.connection, chat.nodePath) : undefined;
   useEffect(() => {

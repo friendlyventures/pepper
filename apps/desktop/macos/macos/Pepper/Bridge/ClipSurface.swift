@@ -561,6 +561,16 @@ private final class GifOverlay: NSImageView {
 }
 
 final class ClipSurface: NSView, LightboxSurface {
+    static let audioChanged = Notification.Name("PepperClipCallAudioChanged")
+    private static var calls: Set<UInt64> = []
+    static var inCall: Bool { !calls.isEmpty }
+
+    static func callAudio(_ handle: UInt64, active: Bool) {
+        let previous = inCall
+        if active { calls.insert(handle) } else { calls.remove(handle) }
+        if previous != inCall { NotificationCenter.default.post(name: audioChanged, object: nil) }
+    }
+
     private let video: AVPlayerLayer
     private let poster = CALayer()
     private var spinner: NSProgressIndicator?
@@ -617,6 +627,15 @@ final class ClipSurface: NSView, LightboxSurface {
         video.videoGravity = gravity
         CATransaction.commit()
         super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(callChanged),
+            name: Self.audioChanged, object: nil)
+    }
+
+    @objc private func callChanged() {
+        if Self.inCall && !muted && !loop {
+            playing = false
+            muted = true
+        }
     }
 
     @available(*, unavailable)
@@ -732,6 +751,7 @@ final class ClipSurface: NSView, LightboxSurface {
     func showClip(_ source: ClipSource, loop: Bool, hdrSize: Int = 0) {
         if let frame = source.galleryPoster { installPoster(frame, gravity: .resizeAspect) }
         self.loop = loop
+        if Self.inCall { muted = true }
         playing = true
         hdrSource = loop ? nil : source.hdrSource(expectedSize: hdrSize)
         install(source)
@@ -906,7 +926,7 @@ final class ClipSurface: NSView, LightboxSurface {
 
     @objc private func syncPlayback() {
         guard let player = video.player else { return }
-        player.isMuted = loop || muted
+        player.isMuted = loop || muted || Self.inCall
         if playing && window?.occlusionState.contains(.visible) == true { player.play() }
         else { player.pause() }
     }

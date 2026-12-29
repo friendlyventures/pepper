@@ -12,6 +12,36 @@ Open your node’s sign-in link or scan its sign-in QR code, then use your Peppe
 
 Keep access to both the node and your passkey. A passkey alone can’t restore a lost archive. [Signing out and deleting your account](../apps/node/README.md#log-out-or-delete-an-account) have different effects. Deleting your account leaves other people’s copies of your messages intact.
 
+## Find Settings and contacts
+
+On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
+
+## Make a voice call
+
+Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The button appears when both people have compatible apps and nodes and the contact is available. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
+
+The first time you call or answer on a paired device, Pepper explains how the connection works before asking to use the microphone. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+
+Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
+
+Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission and the first-call explanation are specific to each device.
+
+## Testing camera and screen sharing
+
+These controls are in development. The phone button stays in an eligible chat, next to Search. A video call can be answered with **Audio only**. That keeps your camera off while letting you see the caller. The microphone and camera have separate permission prompts.
+
+For a presentation, turn off your camera, choose **Share screen** and select the source in the system picker. On Mac, prefer a single window when you only need to show one app. A whole display may include other apps and notifications. Pepper uses your call microphone for speech and leaves system audio out of the presentation. **Stop sharing** ends the presentation and keeps the conversation going.
+
+On a phone, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
+
+Video and screen sharing require a direct connection. If audio moves to a participant’s node, the picture stops. When a direct connection returns, choose the camera or share action again to resume. Going to the background switches the camera off. An established audio call can continue on a supported mobile build while its node keeps confirming the same call. Android also needs an ongoing call notification. Keep Pepper open on other builds.
+
+## Testing three-person voice calls
+
+When everyone in an eligible three-person group is on the same home node and has a compatible app open, tap the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**. Joining uses direct connections, so the other participants can see your IP address.
+
+Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keeping a group call in the background is currently unsupported.
+
 ## Start a conversation
 
 **If you both use Pepper**, choose **Share my contact** in New chat or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
@@ -47,7 +77,7 @@ Press and hold a message or right-click it on desktop to open its menu.
 
 ### Saved Messages
 
-Open **Saved Messages** from Settings on your phone or tablet, or from the Chats menu on desktop. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
+Open **Saved Messages** from the Chats menu. You can also find it in Settings on your phone or tablet. Send yourself a note, forward a message or save a file. The chat appears in Chats after your first save. Your signed-in devices sync it through your node, where the operator can read it.
 
 To save something from another app, share text, a link, one file or up to six photos or videos at a time.
 

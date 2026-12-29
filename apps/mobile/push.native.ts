@@ -1,3 +1,5 @@
+import { requireOptionalNativeModule } from 'expo';
+import { ringEnrollment, supportsRinging, type Registration, type RingEngine, type RingRecord } from './ringEnrollment';
 import * as Crypto from 'expo-crypto';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -9,7 +11,7 @@ import * as provider from './pushProvider';
 import { restoreForReply, snapshot as mailboxSnapshot } from './mailbox';
 import { sendNotificationReply, type NativeReply, type ReplyHandler } from './notificationReply';
 import type { ChatsProps, Device, NotificationControl, NotificationMode } from './model';
-import { disablePush, NodeError, pushTicket, setPushBadge, subscribePush } from './nodeApi';
+import { disablePush, registerRing, NodeError, pushTicket, setPushBadge, subscribePush } from './nodeApi';
 import { readInbox, readPendingMessages, sameAvatars, selectAvatars, type AddressBook, type Inbox, type PendingPush, type PushSnapshot } from './pushInbox';
 import { deferAutomaticUpdate } from './updateLifecycle';
 
@@ -100,6 +102,90 @@ async function randomKey() {
   return Array.from(await Crypto.getRandomBytesAsync(32), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+const native = mac ? undefined : requireOptionalNativeModule<Partial<RingEngine>>('PepperIroh') ?? undefined;
+const system = supportsRinging(native, !android) ? native : undefined;
+const ringKey = 'pepper.ring.v1.' + Platform.OS;
+function ringRecord(): RingRecord | undefined {
+  const stored = SecureStore.getItem(ringKey);
+  return stored ? JSON.parse(stored) : undefined;
+}
+const ringing = system && ringEnrollment({
+  engine: system, apple: !android, randomKey, post, read: ringRecord, subscription: read,
+  write: record => SecureStore.setItem(ringKey, record ? JSON.stringify(record) : '', {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  }),
+});
+
+function useIncomingCalls(device: Device, available: boolean, messages: boolean) {
+  const [enabled, setEnabled] = useState(() => !!(ringing && ringRecord()?.grant));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const active = useRef(false);
+  const update = useCallback((action: 'enable' | 'disable' | 'refresh') => {
+    if (!ringing || (action === 'enable' && active.current)) return;
+    if (action === 'refresh' && (active.current || !ringRecord())) return;
+    const start = revision;
+    const current = () => start === revision && AppState.currentState === 'active';
+    const local = action === 'disable' ? ringing.clearLocal() : undefined;
+    void local?.catch(() => {});
+    if (action !== 'refresh') {
+      active.current = true;
+      setBusy(true);
+    }
+    void run(async () => {
+      try {
+        await local;
+        const account = {
+          url: device.url, pairing: await hash(device.token), current,
+          register: (command: Registration) => registerRing(device, command),
+        };
+        if (action === 'disable') await ringing.remove(account);
+        else if (current()) await ringing.sync(account, action === 'enable');
+        setError(undefined);
+      } catch {
+        setError(action === 'enable' ? 'Couldn’t enable calls. Check permissions and keep Pepper open during setup.'
+          : 'Couldn’t confirm the change with your node. Pepper will retry when you reconnect.');
+      } finally {
+        if (action !== 'refresh') {
+          active.current = false;
+          setBusy(false);
+        }
+        if (AppState.currentState === 'active') setEnabled(!!ringRecord()?.grant);
+      }
+    });
+  }, [device]);
+  const refresh = useCallback(() => {
+    if (!ringing || AppState.currentState !== 'active') return;
+    setEnabled(!!ringRecord()?.grant);
+    update('refresh');
+  }, [update]);
+  useEffect(() => {
+    if (!system) return;
+    const listener = system.addListener('onRingChange', event => {
+      if (event.tokenChanged) update('disable');
+    });
+    return () => listener.remove();
+  }, [update]);
+  useEffect(() => {
+    if (!available) return;
+    const task = setTimeout(refresh, 0);
+    return () => clearTimeout(task);
+  }, [available, refresh]);
+  const control = ringing && (available || enabled || error) ? {
+    enabled, busy, error, change(next: boolean) {
+      if (next && (!available || !messages)) return;
+      update(next ? 'enable' : 'disable');
+    },
+  } : undefined;
+  function missing(requestedAt: number) {
+    // An in-flight page from before registration cannot revoke a fresh grant.
+    if (!enabled || active.current || AppState.currentState !== 'active') return;
+    const prior = ringRecord();
+    if (prior?.grant && (prior.installedAt ?? 0) < requestedAt) update('disable');
+  }
+  return { control, refresh, missing };
+}
+
 async function clearPrivateState(reset: boolean) {
   await provider.setKey(null);
   if (provider.supportsInbox) {
@@ -174,6 +260,7 @@ async function enroll(device: Device, token: string, pairing: string, previews: 
 async function stopLocal(subscription: Subscription | null) {
   // Keep a tombstone to retry revocation if the gateway is unavailable.
   if (subscription) save({ ...subscription, disabling: true });
+  await ringing?.clearLocal();
   await Promise.all([provider.setBadge(0).catch(() => {}), clearPrivateState(true)]);
 }
 
@@ -190,6 +277,7 @@ async function stop(subscription: Subscription) {
 
 export function revokePush() {
   revision++;
+  const cleared = ringing?.clearLocal();
   // Sign-out waits for the local erase, never for a gateway round trip.
   const local = run(async () => {
     const subscription = read();
@@ -200,7 +288,7 @@ export function revokePush() {
     const subscription = read();
     if (subscription?.disabling) await stopRemote(subscription);
   });
-  return local;
+  return Promise.all([local, cleared]).then(() => {});
 }
 
 async function reconcile(device: Device, { requested, rotated, hasCounts, onPermission, inbox, restore, current = () => true }: {
@@ -274,6 +362,7 @@ async function reconcile(device: Device, { requested, rotated, hasCounts, onPerm
     } else {
       await post('revoke', existing.management, { route: existing.route });
     }
+    await ringing?.clearLocal();
     await clearPrivateState(true);
     await SecureStore.deleteItemAsync(key);
   }
@@ -352,7 +441,7 @@ export async function submitBackgroundReply(action: NativeReply): Promise<boolea
 
 export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supported: boolean, unreadCount?: number,
   snapshot?: PushSnapshot, book?: AddressBook, _unreadByPeer?: Record<string, number>, reply?: ReplyHandler,
-  wake?: () => void): NotificationControl | undefined {
+  wake?: () => void, canRing = false): NotificationControl | undefined {
   const [enabled, setEnabled] = useState(() => {
     const current = read();
     return !!current && !current.disabling;
@@ -365,6 +454,9 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
   const [busy, setWorking] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [repairFailed, setRepairFailed] = useState(false);
+
+  const incoming = useIncomingCalls(device, canRing && provider.configured, enabled && !busy && !blocked && !repairFailed);
+  const refreshRings = incoming.refresh;
 
   // Do not queue the local read behind push enrollment or a slow network.
   // Native checks the active inbox and key. Recheck the live pairing on both
@@ -512,7 +604,10 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
           retry = setTimeout(() => { if (current() && canRestore()) sync(); }, delay);
           delay = Math.min(delay * 2, 15 * 60_000);
         } finally {
-          if (live) refresh();
+          if (live) {
+            refresh();
+            refreshRings();
+          }
         }
       });
     }
@@ -550,7 +645,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
       taps.remove();
       messages.remove();
     };
-  }, [device, wake, refresh]);
+  }, [device, wake, refresh, refreshRings]);
 
   // The first authenticated sync can arrive well after foregrounding.
   const wasSupported = useRef(supported);
@@ -680,7 +775,10 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
     if (busy || (mode === 'preview' && !supported)) return;
     revision++;
     setPending(undefined);
-    if (mode === 'off') remember(device, mode);
+    if (mode === 'off') {
+      remember(device, mode);
+      void ringing?.clearLocal().catch(() => {});
+    }
     setWorking(true);
     setBusy(true);
     void run(async () => {
@@ -706,12 +804,15 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
         setWorking(false);
         setBusy(false);
         refresh();
+        refreshRings();
       }
     });
   }
   // Keep Off selectable while an opted-in device is waiting to reconnect.
   const restoring = !enabled && (mode === 'preview' || mode === 'generic');
   return provider.configured || android ? {
+    incomingCalls: incoming.control,
+    missingRing: incoming.control?.enabled ? incoming.missing : undefined,
     enabled: enabled || restoring, previews: restoring ? mode === 'preview' : previews,
     pendingMessages, supported, busy, offer: provider.configured && supported && !mode && !enabled, change, dismiss,
     issue: !provider.configured ? 'build' : blocked ? 'blocked' : repairFailed ? 'repair' : undefined,

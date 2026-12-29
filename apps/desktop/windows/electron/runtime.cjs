@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, ipcMain, powerMonitor, safeStorage: nativeSafeStorage } = require('electron');
+const { app, ipcMain, powerMonitor, systemPreferences, safeStorage: nativeSafeStorage } = require('electron');
 const { DatabaseSync } = require('node:sqlite');
 const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
@@ -15,7 +15,7 @@ const maxMetadata = 32 * 1024;
 const idPattern = /^[0-9a-f]{64}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secretKey = /^passkey-account-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const route = /^\/v1\/(?:sync\?after=\d{1,16}(?:&unreadRevision=\d{1,16})?|(?:guests|recover|account\/delete)\/(?:start|finish)|guests\/(?:invite|cancel)|node\/updates|bots\/(?:block|group|group-posting|profile)|activity|pins|pin-layout|news|forwarding|media-quality|drafts|presence|profile|photo|image|file-preview|forward|messages(?:\/(?:image|edit|delete))?|groups|logout|contacts|push)$/;
+const route = /^\/v1\/(?:sync\?after=\d{1,16}(?:&unreadRevision=\d{1,16})?|(?:guests|recover|account\/delete)\/(?:start|finish)|guests\/(?:invite|cancel)|node\/updates|bots\/(?:block|group|group-posting|profile)|activity|calls|pins|pin-layout|news|forwarding|media-quality|drafts|presence|profile|photo|image|file-preview|forward|messages(?:\/(?:image|edit|delete))?|groups|logout|contacts|push)$/;
 
 function check(valid) {
   if (!valid) throw new Error('Invalid request.');
@@ -102,7 +102,7 @@ function binary(name) {
   return path.resolve(__dirname, '..', directory, filename);
 }
 
-function command(op, endpoint, payload, sequence) {
+function command(op, endpoint, payload, sequence, calls) {
   if (op === 'transfer' || op === 'progress' || op === 'route' || op === 'cancel') {
     check(Number.isSafeInteger(sequence) && sequence > 0);
     if (op !== 'transfer') {
@@ -180,6 +180,7 @@ function command(op, endpoint, payload, sequence) {
       }
       check(/^\/v1\/(guests|recover)\/(start|finish)$/.test(frame.path)
         ? frame.token === undefined : matches(frame.token, tokenPattern));
+      if (frame.path === '/v1/calls') calls?.(frame.body);
       if (op === 'transfer') {
         const sending = part ? part.action === 'put' : upload;
         return { op: sending ? 'upload' : 'request', endpoint, payload, transferId: sequence };
@@ -192,7 +193,7 @@ function command(op, endpoint, payload, sequence) {
 // Multiplex long-poll, preview and mailbox requests over independent lanes
 // in one Rust process. A stuck or malformed stream fails all pending calls.
 // The next sync starts a fresh process without replaying any requests here.
-function transport() {
+function transport(observe) {
   let active;
   let nextId = 0;
   function start() {
@@ -259,8 +260,9 @@ function transport() {
   }
 
   return {
-    async call(...args) {
-      const frame = command(...args);
+    async call(op, endpoint, payload, sequence) {
+      let calls;
+      const frame = command(op, endpoint, payload, sequence, body => { calls = body; });
       if (smoke) {
         // Exercise the real renderer and IPC without starting a listener in CI.
         check(frame.endpoint === 'desktop-link');
@@ -270,7 +272,9 @@ function transport() {
         return JSON.stringify({ status: 200, body });
       }
       active ??= start();
+      const sent = calls && performance.now();
       const value = await active.send(frame);
+      if (observe && calls && frame.op === 'request') observe(frame.endpoint, calls, value, sent);
       if (frame.op === 'progress' || frame.op === 'route') return Number(value);
       if (frame.op === 'cancel') return value === 'true';
       return frame.op === 'wake' ? value === 'ok' : value;
@@ -352,9 +356,36 @@ function readClock() {
   });
 }
 
-function install(win, clock = null) {
+function voiceAvailable() {
+  return process.platform === 'win32' && !smoke && require('./voice.cjs').probe(binary('transport'));
+}
+
+function install(win, clock = null, voiceEnabled = false) {
+  const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
+    () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
+    () => win.isFocused() && win.isVisible() && !win.isMinimized(),
+    live => {
+      if (win.isDestroyed()) return;
+      // Keep the unread-count overlay and avoid exposing the caller's name.
+      win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
+      win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
+    });
+  function onVoiceReady(event) {
+    event.returnValue = isTrusted(event, win) && voiceEnabled;
+  }
+  ipcMain.on('runtime:voice-ready', onVoiceReady);
+  if (voice) {
+    ipcMain.handle('runtime:voice', (event, ...args) => {
+      check(isTrusted(event, win));
+      return voice.call(...args);
+    });
+    powerMonitor.on('suspend', voice.reset);
+    powerMonitor.on('lock-screen', voice.reset);
+    // Minimize keeps the call alive. Close also covers hiding to the tray.
+    win.on('close', voice.reset);
+  }
   const db = storage(app.getPath('userData'));
-  const client = transport();
+  const client = transport((voiceEnabled === 'observation' || voiceEnabled === 'home') && voice.accountReply);
   const keys = passkeys(win);
   // Iroh already watches native IP and route changes. Resume can leave
   // those unchanged even if the previous NAT mapping has expired.
@@ -397,6 +428,7 @@ function install(win, clock = null) {
     return keys.perform(...args);
   });
   function reset() {
+    if (voice) voice.reset();
     client.close();
     keys.close();
     db.close(); // also rolls back a transaction interrupted by renderer loss
@@ -413,8 +445,14 @@ function install(win, clock = null) {
     ipcMain.removeListener('runtime:storage', onStorage);
     ipcMain.removeHandler('runtime:transport');
     ipcMain.removeHandler('runtime:passkey');
+    ipcMain.off('runtime:voice-ready', onVoiceReady);
+    if (voice) {
+      ipcMain.removeHandler('runtime:voice');
+      powerMonitor.off('suspend', voice.reset);
+      powerMonitor.off('lock-screen', voice.reset);
+    }
     reset();
   });
 }
 
-module.exports = { install, storage, passkeys, command, readClock, shortTimeClock };
+module.exports = { install, storage, passkeys, command, readClock, shortTimeClock, voiceAvailable };

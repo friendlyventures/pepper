@@ -1,0 +1,363 @@
+use super::super::tests::DEVICES;
+use super::*;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+
+const ID: &str = "aa07905b-d3b8-47e4-a991-a5172212058c";
+const EVENT: &str = "ffc6418c-7178-4c76-9bd0-5467d8d39686";
+
+struct Node {
+    requests: mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
+    deadline: u64,
+    h: u64,
+}
+impl Drop for Node {
+    fn drop(&mut self) {
+        close(self.h);
+    }
+}
+
+impl Node {
+    fn open(ttl: u64) -> Self {
+        let (tx, requests) = mpsc::unbounded_channel();
+        let paired = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
+        let relays =
+            pepper_relays::Relays::configured(vec!["http://127.0.0.1:1".parse().unwrap()]).unwrap();
+        let mut owner =
+            Owner::with_relays(&paired, &format!("ring1.{}", "f".repeat(64)), EVENT, relays)
+                .unwrap();
+        owner.mock = Some(tx);
+        let deadline = unix_ms() + ttl;
+        let h = start(owner, deadline).unwrap();
+        Self {
+            requests,
+            deadline,
+            h,
+        }
+    }
+
+    async fn expect(&mut self, action: &str) -> (Value, oneshot::Sender<Value>) {
+        let (v, reply) = timeout(Duration::from_secs(3), self.requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(v["action"], action);
+        if action != "resolve" {
+            assert_eq!(v["id"], ID);
+        }
+        (v, reply)
+    }
+
+    fn snapshot(&self, connected: bool) -> Value {
+        let peer = iroh::SecretKey::from_bytes(&[9; 32]).public().to_string();
+        json!({"status":200,"body":{"version":1,"active":{
+            "id":ID,"peer":peer,"direction":"incoming","mode":"voice","ringEvent":EVENT,
+            "state":if connected{"connected"}else{"ringing"},"startedAt":self.deadline-RING_MS,
+            "answeredAt":connected.then(unix_ms),"expiresAt":if connected{unix_ms()+LEASE_MS}else{self.deadline},"signal":null
+        }}})
+    }
+    async fn wait(&self, phase: &str) {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let raw = pepper_ring_status(self.h);
+                assert!(!raw.is_null());
+                let status: Value =
+                    unsafe { serde_json::from_slice(CStr::from_ptr(raw).to_bytes()).unwrap() };
+                unsafe { crate::pepper_iroh_free(raw) };
+                if status["state"] == phase {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+}
+
+#[test]
+fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut node = Node::open(25_000);
+        let h = node.h;
+        assert!(pepper_ring_answer(h));
+        assert!(!pepper_ring_answer(h));
+        assert_eq!(pepper_ring_audio(h, true, false), 0);
+        assert!(super::super::create(ID, true).is_none());
+        assert!(group::create().is_none());
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        drop(node.expect("accept").await);
+        node.expect("sync")
+            .await
+            .1
+            .send(node.snapshot(true))
+            .unwrap();
+        node.expect("observe")
+            .await
+            .1
+            .send(json!({"status":409}))
+            .unwrap();
+        let (offer, reply) = node.expect("signal").await;
+        let caller = Arc::new(Call::new(ID, true));
+        let mut snapshot = node.snapshot(true);
+        snapshot["body"]["active"]["signal"] =
+            json!({"generation":1,"data":caller.offer().await.unwrap()});
+        assert_eq!(pepper_ring_audio(h, true, false), 0);
+        reply.send(snapshot).unwrap();
+        caller
+            .connect(offer["data"].as_str().unwrap().as_bytes(), false)
+            .await
+            .unwrap();
+        // Either independent lane may reach the node first.
+        for _ in 0..2 {
+            let (req, reply) = timeout(Duration::from_secs(2), node.requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let response = match req["action"].as_str().unwrap() {
+                "homes" => json!({"status":200,"body":{"version":1,"homes":[]}}),
+                "lease" => node.snapshot(true),
+                _ => panic!("unexpected request"),
+            };
+            reply.send(response).unwrap();
+        }
+        node.wait("connected").await;
+        let borrowed = pepper_ring_audio(h, true, false);
+        assert_ne!(borrowed, 0);
+        assert!(!super::super::mute(borrowed, false));
+        let pcm = [100; SAMPLES];
+        assert!(super::super::capture(borrowed, &pcm));
+        assert_eq!(pepper_ring_audio(h, false, false), 0);
+        assert!(!super::super::capture(borrowed, &pcm));
+        assert_eq!(pepper_ring_audio(h, true, true), borrowed);
+        // No network response or JS timer required to close a stale lease.
+        session(h).unwrap().gate.expires.store(unix_ms(), SeqCst);
+        assert!(!super::super::capture(borrowed, &pcm));
+        node.wait("ended").await;
+        assert!(lookup(borrowed).is_none());
+        assert_eq!(pepper_ring_audio(h, true, false), 0);
+        node.expect("end")
+            .await
+            .1
+            .send(json!({"status":200}))
+            .unwrap();
+        caller.cancel.cancel();
+    });
+}
+
+#[test]
+fn no_invitation_authority_from_push_or_lost_race() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        for mismatch in ["ringEvent", "mode", "startedAt", "direction", "answeredAt"] {
+            let mut node = Node::open(28_000);
+            assert!(answer(node.h));
+            let mut response = node.snapshot(false);
+            response["body"]["active"][mismatch] = match mismatch {
+                "startedAt" => json!(node.deadline - RING_MS + 1),
+                "answeredAt" => json!(unix_ms()),
+                "mode" => json!("video"),
+                "direction" => json!("outgoing"),
+                _ => json!(ID),
+            };
+            node.expect("resolve").await.1.send(response).unwrap();
+            node.wait("ended").await;
+            assert!(node.requests.try_recv().is_err());
+        }
+        let mut node = Node::open(28_000);
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        node.wait("ringing").await;
+        assert!(answer(node.h));
+        node.expect("accept")
+            .await
+            .1
+            .send(json!({"status":409}))
+            .unwrap();
+        node.expect("sync")
+            .await
+            .1
+            .send(json!({"status":200,"body":{"version":1,"active":null}}))
+            .unwrap();
+        node.wait("ended").await;
+        assert!(audio(node.h, true, false).is_none());
+        assert!(CALLS.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn early_decline_survives_close_and_unresolved_ring_expires() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut node = Node::open(25_000);
+        let (_, pending) = node.expect("resolve").await;
+        assert!(pepper_ring_decline(node.h));
+        pepper_ring_close(node.h);
+        assert!(status(node.h).is_none());
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        assert!(pending.is_closed());
+        node.expect("decline")
+            .await
+            .1
+            .send(json!({"status":200}))
+            .unwrap();
+        let mut expiring = Node::open(200);
+        let (_, pending) = expiring.expect("resolve").await;
+        expiring.wait("ended").await;
+        assert!(!answer(expiring.h));
+        drop(pending);
+    });
+}
+
+#[test]
+fn approved_home_then_caller_retry_keeps_one_activated_pump() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(home_and_retry());
+}
+
+async fn home_and_retry() {
+    use pepper_relays::voice::home::{DeviceIds, Grant, HomeListener};
+    let mut node = Node::open(25_000);
+    let h = node.h;
+    let (listener, addr) = HomeListener::bind_loopback(iroh::SecretKey::generate())
+        .await
+        .unwrap();
+    let pin = listener.id().to_string();
+    let caller = Arc::new(Call::new(ID, true));
+    let host = node.snapshot(true)["body"]["active"]["peer"].clone();
+    assert!(answer(h));
+    node.expect("resolve")
+        .await
+        .1
+        .send(node.snapshot(false))
+        .unwrap();
+    node.expect("accept")
+        .await
+        .1
+        .send(node.snapshot(true))
+        .unwrap();
+    node.expect("observe")
+        .await
+        .1
+        .send(json!({"status":409}))
+        .unwrap();
+    let (offer, reply) = node.expect("signal").await;
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let replace_ip = |offer: &str| {
+        let mut v: Value = serde_json::from_str(offer).unwrap();
+        v["ips"] = json!([silent.local_addr().unwrap()]);
+        v.to_string()
+    };
+    let mut snapshot = node.snapshot(true);
+    snapshot["body"]["active"]["signal"] =
+        json!({"generation":1,"data":replace_ip(&caller.offer().await.unwrap())});
+    reply.send(snapshot.clone()).unwrap();
+    let remote = replace_ip(offer["data"].as_str().unwrap());
+    let first = caller.clone();
+    let connecting = tokio::spawn(async move { first.connect(remote.as_bytes(), false).await });
+    node.expect("homes")
+        .await
+        .1
+        .send(json!({"status":200,"body":{"version":1,"homes":[{"listener":pin,"host":host}]}}))
+        .unwrap();
+    let (keys, reply) = node.expect("offerHome").await;
+    assert_eq!(keys["host"], host);
+    let a: Value = serde_json::from_str(
+        &home::dispatch(
+            &caller,
+            &json!({"op":"prepare","listener":pin,"slot":1,"generation":1}).to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let b = keys["device"].clone();
+    reply
+        .send(json!({"status":200,"body":{"version":1,"host":host,"listener":pin,"peer":a}}))
+        .unwrap();
+    let (claim, reply) = node.expect("home").await;
+    assert_eq!(claim["caller"], a);
+    assert_eq!(claim["callee"], b);
+    let peers = [&a, &b].map(|v| DeviceIds {
+        leg: endpoint_id(v["leg"].as_str().unwrap()).unwrap(),
+        media: endpoint_id(v["media"].as_str().unwrap()).unwrap(),
+    });
+    let grant = Grant::new(
+        listener.id(),
+        ID,
+        1,
+        peers,
+        tokio::time::Instant::now() + Duration::from_secs(15),
+        128 * 1024,
+    )
+    .unwrap();
+    let (_tx, rx) = oneshot::channel();
+    tokio::spawn(listener.admit(grant).unwrap().run(rx));
+    let ips = addr.ip_addrs().collect::<Vec<_>>();
+    let allow = json!({"op":"allow","generation":1,"slot":1,
+        "listener":pin,"peer":b,"addresses":ips,"ttlMs":15000});
+    home::dispatch(&caller, &allow.to_string()).unwrap();
+    let approved = json!({"status":200,"body":{"version":1,"host":host,
+        "listener":pin,"ready":true,"addresses":ips,"ttlMs":15000}});
+    reply.send(approved).unwrap();
+    let mut request = timeout(Duration::from_secs(3), node.requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    if request.0["action"] == "sync" {
+        request.1.send(snapshot.clone()).unwrap();
+        request = node.expect("lease").await;
+    }
+    assert_eq!(request.0["action"], "lease");
+    request.1.send(snapshot.clone()).unwrap();
+    connecting.await.unwrap().unwrap();
+    node.wait("connected").await;
+    let pump = audio(h, true, false).unwrap();
+    let callee = lookup(pump).unwrap();
+    assert_eq!(callee.homes.selected.load(SeqCst), 1);
+    assert!(home(pump, r#"{"op":"status"}"#).is_none());
+    let retry = tokio::task::spawn_blocking({
+        let c = caller.clone();
+        move || retry::control(&c, r#"{"op":"directPrepare","generation":2}"#)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    snapshot["body"]["active"]["signal"] = json!({"generation":2,"data":retry});
+    node.expect("sync").await.1.send(snapshot.clone()).unwrap();
+    let (observer, reply) = node.expect("observe").await;
+    assert_eq!(observer["generation"], 2);
+    reply.send(json!({"status":409})).unwrap();
+    let (handshake, reply) = node.expect("signal").await;
+    assert_eq!(handshake["generation"], 2);
+    let other: Value = serde_json::from_str(handshake["data"].as_str().unwrap()).unwrap();
+    reply.send(snapshot.clone()).unwrap();
+    retry::control(
+        &caller,
+        &json!({"op":"directAllow","generation":2,"remote":other}).to_string(),
+    )
+    .unwrap();
+    timeout(Duration::from_secs(3), async {
+        while caller.homes.selected.load(SeqCst) != 0 || callee.homes.selected.load(SeqCst) != 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(audio(h, true, false), Some(pump));
+    assert!(super::super::capture(pump, &[1; SAMPLES]));
+    close(h);
+    assert!(!super::super::capture(pump, &[1; SAMPLES]));
+    caller.cancel.cancel();
+}

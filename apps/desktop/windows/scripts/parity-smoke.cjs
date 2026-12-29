@@ -122,6 +122,7 @@ async function capture() {
     await delay(800);
     if (id.startsWith('settings-nav-')) await page.executeJavaScript('window.verifySettings()');
     if (id.startsWith('sidebar-')) await page.executeJavaScript('window.verifySidebar()');
+    if (id.startsWith('calls-')) await page.executeJavaScript('window.verifyCalls()');
     const result = await page.executeJavaScript(`({
       content: !!document.querySelector('.win-app > *, dialog[open]'),
       // The transcript stays mounted underneath group details. Compare the

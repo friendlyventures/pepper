@@ -2,6 +2,13 @@
 //! same Tokio runtime so the relay and QUIC session survive between syncs.
 mod links;
 mod transfer;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "windows"
+))]
+pub mod voice;
 pub use links::link_preview;
 use transfer::Attempt;
 pub use transfer::{cancel_transfer, transfer_progress, transfer_route};
@@ -194,6 +201,9 @@ fn request_options(json: &str) -> Result<(Duration, Option<Direction>)> {
     };
     Ok((deadline, direction))
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod interop;
 
 #[test]
 fn typing_expires_behind_a_control_request_without_dropping_mixed_activity() {
@@ -620,7 +630,7 @@ pub unsafe extern "C" fn pepper_iroh_wait(
 }
 
 /// # Safety
-/// Pass a non-null `Reply.json` or `pepper_link_preview` result exactly once.
+/// Pass a non-null `Reply.json`, `pepper_link_preview` or `pepper_voice_offer` result exactly once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pepper_iroh_free(json: *mut c_char) {
     // SAFETY: sole ownership is transferred back by the caller.

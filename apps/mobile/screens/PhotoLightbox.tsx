@@ -2,7 +2,7 @@ import { requireNativeModule, requireNativeView } from 'expo';
 import { Image as AdaptiveImage } from 'expo-image';
 import type { VideoPlayer, VideoThumbnail } from 'expo-video';
 import { useGlobalSearchParams, usePathname } from 'expo-router';
-import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from 'react-native';
 import { showAlert } from '../showAlert';
 import {
@@ -18,6 +18,7 @@ import { PhotoPresentation, PreviewCache, type MediaAnchor, type PhotoReplyTarge
 import { lightboxPose } from '../lightboxPose';
 import { videoControlsIdleMs } from '../videoControls';
 import { useChat } from '../chatContext';
+import { CallAudio } from './CallAudio';
 import { peerId } from '../groups';
 import { canPreloadMedia, canShowInChat, galleryKey, galleryWindow, isReplyablePhoto } from '../mediaGallery';
 import { useMediaGallery } from '../useConversationHistory';
@@ -29,7 +30,7 @@ import { copyMedia, savePhoto } from '../savePhoto';
 import { useScreen } from './Screen';
 import { PhotoMenu, type PhotoMenuProps, useShowInChat } from './ShowInChat';
 import { SymbolView } from './symbols';
-import { themedStyles } from './theme';
+import { mediaControl, themedStyles } from './theme';
 import { ControlSurface, IconButton } from './ui';
 import { VideoControls } from './VideoControls';
 
@@ -333,6 +334,15 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     };
   }, [page.key]);
   const isVideo = image.kind === 'video';
+  const claimed = useContext(CallAudio);
+  if (claimed && isVideo) {
+    if (paused !== page.key) setPaused(page.key);
+    // The transport unmounts during a call, so a drag or focus event may
+    // never end. A subsequent explicit Play must still resume this frame.
+    if (scrubbing) setScrubbing(false);
+    if (controlFocus) setControlFocus(false);
+    if (hover) setHover(false);
+  }
   const player = isVideo && video?.key === page.key ? video.player : undefined;
   const holdControls = isVideo && (paused === page.key || scrubbing || controlFocus || hover);
   const label = mediaLabel(image);
@@ -371,7 +381,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
   const live = !inDraft && !image.kind && !!image.motionSize;
   const [motion, setMotion] = useState<{ key: string; playing: boolean; audio: boolean; sound: boolean }>();
   // Never resume sound or playback after navigating to another photo.
-  if (motion && (!live || motion.key !== page.key)) setMotion(undefined);
+  if (motion && (claimed || !live || motion.key !== page.key)) setMotion(undefined);
   const playingMotion = motion?.playing && motion.key === page.key;
   function stopMotion() {
     setMotion(previous => previous?.playing && previous.key === page.key ? { ...previous, playing: false } : previous);
@@ -743,7 +753,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
           {live && <View pointerEvents="box-none" style={[styles.controls,
             { flexDirection: 'row', top: paddingTop + 8, left: paddingLeft + 14 }]}>
             <IconButton testID="motion-play" name={playingMotion ? 'stop.fill' : 'livephoto'}
-              label={playingMotion ? 'Stop Live Photo' : 'Play Live Photo'} disabled={!available}
+              label={playingMotion ? 'Stop Live Photo' : 'Play Live Photo'} disabled={!available || claimed}
               onPress={() => {
                 if (settling.get() || closing.get()) return;
                 if (playingMotion) return stopMotion();
@@ -763,7 +773,10 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
               close();
             }} /> : (!image.kind || onShowInChat) && <PhotoOptions key={page.key} {...menuProps} />}
           </View>
-          {player && <VideoControls key={page.key} player={player} visible={visible} paused={paused === page.key}
+          {player && claimed && <View pointerEvents="none" style={[styles.footer, { bottom: bottom + 16 }]}>
+            <Text style={{ color: mediaControl.ink, backgroundColor: mediaControl.fill, padding: 10 }}>Video paused during call</Text>
+          </View>}
+          {player && !claimed && <VideoControls key={page.key} player={player} visible={visible} paused={paused === page.key}
             silent={!!(entries[1] && 'pick' in entries[1] && entries[1].pick.source?.previewMuted)}
             toggle={() => setPaused(paused === page.key ? undefined : page.key)}
             onScrub={setScrubbing} onFocus={setControlFocus} onHover={setHover} pauseIdle={pause} resumeIdle={resume} />}

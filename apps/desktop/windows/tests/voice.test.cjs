@@ -1,0 +1,379 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const { runInNewContext } = require('node:vm');
+const { readFileSync } = require('node:fs');
+const { createVoice, probe } = require('../electron/voice.cjs');
+
+const id = '5897b429-7732-493c-8b79-48361fcf95de';
+const other = 'cb17a4a6-0b00-430e-b578-17818851733a';
+
+function fixture() {
+  const state = { allowed: false, focused: true, workers: [], live: [] };
+  function launch(binary, args, options) {
+    assert.equal(binary, 'helper');
+    assert.deepEqual(args, ['--voice']);
+    assert.equal(options.stdio[2], 'ignore');
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), commands: [], killed: false,
+      kill() { this.killed = true; },
+      reply(value) { this.stdout.write(JSON.stringify(value) + '\n'); },
+    });
+    child.stdin.on('data', line => child.commands.push(JSON.parse(line)));
+    state.workers.push(child);
+    return child;
+  }
+  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch));
+}
+
+const endpoint = 'c'.repeat(64);
+const home = 'a'.repeat(64);
+const address = '203.0.113.1:5522';
+const homeOffer = JSON.stringify({ id: home, ips: ['192.0.2.44:5522'] });
+const proof = JSON.stringify({ id: endpoint, ips: [address] });
+
+function observe(state, key, action, generation = 1) {
+  const body = action === 'observe' ? { addresses: ['192.0.2.44:5522'], ttlMs: 3200 } : { address, endpoint };
+  state.accountReply(home, { action, id: key, endpoint, generation },
+    JSON.stringify({ status: 200, body: { version: 1, owner: home, ...body } }));
+}
+
+async function open(state, key = id, paired, peer, caller = true) {
+  state.allowed = true;
+  assert.equal(await state.call('permission'), true);
+  if (paired) state.accountReply(paired, { action: 'sync' }, JSON.stringify({
+    status: 200, body: { version: 1, callsHome: peer && 1, active: { id: key, peer, direction: caller ? 'outgoing' : 'incoming', state: 'connected' } },
+  }));
+  const opening = state.call('open', key, caller);
+  const child = state.workers.at(-1);
+  assert.deepEqual(child.commands, [{ op: 'open', id: key, caller }]);
+  const offer = JSON.stringify({ id: endpoint, ips: ['192.0.2.20:5522'] });
+  child.reply(offer);
+  assert.equal(await opening, offer);
+  return child;
+}
+
+test('unsupported helpers and non-user actions cannot initiate calls', async () => {
+  function run(output, error) {
+    return (_, args, options, done) => {
+      assert.deepEqual(args, ['--voice-version', '--observation', '--home']);
+      done(error, output);
+      return {};
+    };
+  }
+  assert.equal(await probe('helper', run('pepper-voice/1\r\n')), true);
+  assert.equal(await probe('helper', run('pepper-voice/1+observation')), 'observation');
+  assert.equal(await probe('helper', run('pepper-voice/1+observation+home')), 'home');
+  assert.equal(await probe('helper', run('pepper-voice/2')), false);
+  assert.equal(await probe('helper', run('pepper-voice/1', new Error())), false);
+
+  const source = readFileSync(require.resolve('../electron/runtime-preload.cjs'), 'utf8');
+  const calls = [];
+  const userActivation = { isActive: false };
+  function load(enabled) {
+    const ipcRenderer = { sendSync: () => enabled, invoke: (...args) => { calls.push(args); return true; } };
+    const module = {};
+    runInNewContext(source, {
+      module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation },
+    });
+    return module.exports.voice;
+  }
+  assert.equal(load(false), undefined);
+  assert.equal(typeof load('observation').voiceProbe, 'function');
+  assert.equal(load('observation').voiceHome, undefined);
+  assert.equal(typeof load('home').voiceHome, 'function');
+  const voice = load(true);
+  assert.equal(voice.voiceProbe, undefined);
+  assert.equal(await voice.voicePermission(), false);
+  assert.equal(calls.length, 0);
+  userActivation.isActive = true;
+  assert.equal(await voice.voicePermission(), true);
+  assert.deepEqual(calls, [['runtime:voice', 'permission']]);
+});
+
+test('permission is foreground only, single use and revoked on reset', async () => {
+  const f = fixture();
+  assert.equal(await f.call('permission'), false);
+  f.allowed = true;
+  f.focused = false;
+  assert.equal(await f.call('permission'), false);
+  await assert.rejects(f.call('open', id, false));
+  f.focused = true;
+  assert.equal(await f.call('permission'), true);
+  f.reset();
+  await assert.rejects(f.call('open', id, false));
+  assert.equal(f.workers.length, 0);
+  const worker = await open(f);
+  f.allowed = false;
+  await assert.rejects(f.call('connect', id, 'remote', true));
+  assert.equal(worker.killed, true);
+  f.allowed = true;
+  await assert.rejects(f.call('open', id, true));
+  assert.equal(f.workers.length, 1);
+});
+
+test('hangup interrupts a handshake and delayed worker events cannot touch the next call', async () => {
+  const f = fixture();
+  const first = await open(f);
+  const connecting = f.call('connect', id, 'remote', true);
+  await assert.rejects(f.call('mute', id, false));
+  const rejected = assert.rejects(connecting);
+  await f.call('close', id);
+  await rejected;
+  assert.equal(first.killed, true);
+
+  assert.deepEqual(f.live, []);
+  const second = await open(f, other);
+  first.reply(true);
+  first.emit('exit', 0);
+  await f.call('close', id);
+  await assert.rejects(f.call('connect', id, 'remote', true));
+  const connected = f.call('connect', other, 'remote', true);
+  assert.deepEqual(second.commands.at(-1), { op: 'connect', offer: 'remote', muted: true });
+  second.reply(true);
+  assert.equal(await connected, true);
+  const lost = f.call('alive', other);
+  second.reply(false);
+  assert.equal(await lost, false);
+  assert.equal(second.killed, false);
+  assert.deepEqual(f.live, [true]);
+  const muted = f.call('mute', other, false);
+  second.reply(true);
+  assert.equal(await muted, true);
+  const stopped = f.call('alive', other);
+  second.emit('exit', 1);
+  await assert.rejects(stopped);
+  await f.call('close', other);
+  assert.equal(second.killed, true);
+  assert.deepEqual(f.live, [true, false]);
+});
+
+test('observation belongs to the accepted call and paired home, never opens audio by itself', async () => {
+  const wrong = 'b'.repeat(64);
+  const f = fixture();
+  const child = await open(f, id, home);
+  observe(f, id, 'observe', 2);
+  assert.equal(await f.call('probe', id, home, homeOffer), false);
+  observe(f, id, 'observe');
+  assert.equal(await f.call('probe', id, wrong, homeOffer), false);
+  assert.equal(await f.call('probe', id, home, proof), false);
+  await assert.rejects(f.call('probe', other, home, homeOffer));
+  const pending = f.call('probe', id, home, homeOffer);
+  await assert.rejects(f.call('connectObserved', id, 'remote', true));
+  child.reply(true);
+  assert.equal(await pending, true);
+  assert.equal(await f.call('confirm', id, home, proof), '');
+  observe(f, id, 'observation');
+  assert.equal(await f.call('confirm', id, wrong, proof), '');
+  assert.equal(await f.call('confirm', id, home, homeOffer), '');
+  const confirming = f.call('confirm', id, home, proof);
+  child.reply('revised');
+  assert.equal(await confirming, 'revised');
+  assert.equal(await f.call('confirm', id, home, proof), '');
+  assert.deepEqual(child.commands.slice(1), [
+    { op: 'probe', paired: home, home: homeOffer },
+    { op: 'confirm', paired: home, report: proof },
+  ]);
+  assert.deepEqual(f.live, []);
+  const connecting = f.call('connectObserved', id, 'remote', true);
+  assert.deepEqual(child.commands.at(-1), { op: 'connectObserved', offer: 'remote', muted: true });
+  child.reply(true);
+  assert.equal(await connecting, true);
+  await f.call('close', id);
+  const second = await open(f, other);
+  observe(f, other, 'observe');
+  assert.equal(await f.call('probe', other, home, homeOffer), false);
+  await assert.rejects(f.call('connectObserved', other, 'remote', true));
+  assert.equal(second.commands.length, 1);
+  f.reset();
+});
+
+test('failed discovery keeps direct setup available and hangup aborts an outstanding probe', async () => {
+  const f = fixture();
+  for (const success of [false, true]) {
+    const child = await open(f, id, home);
+    observe(f, id, 'observe');
+    const pending = f.call('probe', id, home, homeOffer);
+    child.reply(success);
+    assert.equal(await pending, success);
+    observe(f, id, 'observation');
+    const confirming = f.call('confirm', id, home, proof);
+    if (success) child.reply('');
+    assert.equal(await confirming, '');
+    await assert.rejects(f.call('connectObserved', id, 'remote', true));
+    const direct = f.call('connect', id, 'remote', true);
+    child.reply(true);
+    assert.equal(await direct, true);
+    await f.call('close', id);
+  }
+  const child = await open(f, other, home);
+  observe(f, other, 'observe');
+  const canceled = assert.rejects(f.call('probe', other, home, homeOffer));
+  await f.call('close', other);
+  await canceled;
+  assert.equal(child.killed, true);
+  child.reply(true);
+  await assert.rejects(f.call('confirm', other, home, proof));
+});
+
+test('home control runs during a direct handshake and only spends authenticated leases', async () => {
+  const f = fixture();
+  const peer = 'b'.repeat(64);
+  const listener = 'd'.repeat(64);
+  const own = { leg: '1'.repeat(64), media: '2'.repeat(64) };
+  const remote = { leg: '3'.repeat(64), media: '4'.repeat(64) };
+  const addresses = ['[2001:db8::2]:5012', '192.0.2.12:5012'];
+  const child = await open(f, id, home, peer);
+  const connecting = f.call('connect', id, 'remote', true);
+  function account(command, reply, owner = home, elapsed = 0) {
+    f.accountReply(owner, { id, ...command }, JSON.stringify({ status: 200, body: { version: 1, ...reply } }),
+      performance.now() - elapsed);
+  }
+  const control = cmd => f.call('home', id, JSON.stringify(cmd));
+  function respond(reply) {
+    const { op, sequence, json } = child.commands.at(-1);
+    assert.equal(op, 'home');
+    child.reply({ sequence, result: JSON.stringify(reply) });
+    return JSON.parse(json);
+  }
+  const nomination = { host: peer, listener };
+  const prepare = { op: 'prepare', generation: 1, slot: 2, listener };
+  account({ action: 'homes' }, { homes: [nomination] }, peer);
+  assert.equal(await control(prepare), '');
+  const first = { host: home, listener: 'f'.repeat(64) };
+  account({ action: 'homes' }, { homes: [first] });
+  account({ action: 'homes' }, { homes: [{ ...first, listener: 'e'.repeat(64) }, nomination] });
+  assert.equal(await control(prepare), '');
+  account({ action: 'homes' }, { homes: [first, nomination] });
+  assert.equal(await control({ ...prepare, listener: peer }), '');
+  assert.equal(await control({ ...prepare, slot: 1 }), '');
+  const preparing = control(prepare);
+  respond(own);
+  assert.deepEqual(JSON.parse(await preparing), own);
+
+  const offer = { action: 'offerHome', generation: 1, host: peer, device: own };
+  const request = { action: 'home', generation: 1, ...nomination, caller: own, callee: remote };
+  const grant = { ...nomination, ready: true, addresses, ttlMs: 12000 };
+  const allow = { ...prepare, op: 'allow', addresses, ttlMs: 12000, peer: remote };
+  account(offer, { ...nomination, peer: remote });
+  account(offer, { ...nomination, peer: own });
+  account({ ...request, callee: own }, grant);
+  assert.equal(await control(allow), '');
+  account(request, grant, home, 15000);
+  assert.equal(await control(allow), '');
+  account(request, grant, home, 2000);
+  assert.equal(await control({ ...allow, addresses: ['127.0.0.1:4444'] }), '');
+  assert.equal(await control({ ...allow, peer: own }), '');
+  assert.equal(await control({ ...allow, ttlMs: 12001 }), '');
+  const allowed = control(allow);
+  const sent = respond({ ok: true });
+  assert.ok(sent.ttlMs > 0 && sent.ttlMs <= 10000);
+  assert.deepEqual(sent.addresses, addresses);
+  assert.equal(JSON.parse(await allowed).ok, true);
+  assert.equal(await control(allow), '');
+  assert.deepEqual(f.live, []);
+  child.reply(true);
+  assert.equal(await connecting, true);
+
+  account(request, grant);
+  const renewal = control(allow);
+  respond({ ok: true });
+  assert.equal(JSON.parse(await renewal).ok, true);
+  const revoke = control({ op: 'revoke', generation: 1, slot: 2 });
+  respond({ ok: true });
+  assert.equal(JSON.parse(await revoke).ok, true);
+  account({ action: 'homes' }, { homes: [first, nomination] });
+  assert.equal(await control(prepare), '');
+  account(request, grant);
+  assert.equal(await control(allow), '');
+  const status = control({ op: 'status' });
+  await f.call('close', id);
+  assert.equal(await status, '');
+  assert.equal(child.killed, true);
+  assert.equal(await control(prepare), '');
+});
+
+async function retryFixture(caller) {
+  const f = fixture();
+  const peer = 'b'.repeat(64);
+  const child = await open(f, id, home, peer, caller);
+  const connected = f.call('connect', id, 'remote', true);
+  child.reply(true);
+  await connected;
+  const control = command => f.call('home', id, JSON.stringify(command));
+  function answer(value, request = child.commands.at(-1)) {
+    child.reply({ sequence: request.sequence, result: JSON.stringify(value) });
+  }
+  function account(command, body, owner = home) {
+    f.accountReply(owner, { id, ...command }, JSON.stringify({ status: 200, body: { version: 1, ...body } }), performance.now());
+  }
+  function exchange(generation, local, remote, owner = home) {
+    account(local ? { action: 'signal', generation, data: JSON.stringify(local) } : { action: 'sync' }, {
+      active: { id, peer, state: 'connected', direction: caller ? 'outgoing' : 'incoming',
+        signal: { generation, data: JSON.stringify(remote) } },
+    }, owner);
+  }
+  const status = control({ op: 'status' });
+  answer({ direct: 'lost', retry: 1, route: 2 });
+  await status;
+  return { child, control, answer, account, exchange, reset: f.reset };
+}
+
+test('retry uses only the new socket, the authenticated owner proof and the exact acknowledged signal pair', async () => {
+  const { child, control, answer, account, exchange, reset } = await retryFixture(true);
+  const local = { id: '1'.repeat(64), ips: ['192.0.2.50:6000'] };
+  const remote = { id: '2'.repeat(64), ips: ['192.0.2.51:6001'] };
+  const cmd = (op, extra) => control({ op, generation: 2, ...extra });
+  const preparing = cmd('directPrepare');
+  assert.equal(child.commands.at(-1).op, 'retry');
+  answer(local);
+  assert.deepEqual(JSON.parse(await preparing), local);
+  assert.equal(await cmd('directPrepare'), '');
+  const probe = { paired: home, home: JSON.parse(homeOffer) };
+  const token = { generation: 2, endpoint: local.id };
+  const grant = { owner: home, addresses: probe.home.ips, ttlMs: 4000 };
+  account({ action: 'observe', ...token, generation: 1 }, grant);
+  assert.equal(await cmd('directProbe', probe), '');
+  account({ action: 'observe', ...token }, grant);
+  const probing = cmd('directProbe', probe);
+  answer({ ok: true });
+  await probing;
+  const confirm = { paired: home, report: { id: local.id, ips: [address] } };
+  account({ action: 'observation', ...token }, { owner: home, endpoint: local.id, address });
+  assert.equal(await cmd('directConfirm', { ...confirm, report: remote }), '');
+  const confirming = cmd('directConfirm', confirm);
+  const revised = { id: local.id, ips: [...local.ips, address] };
+  answer(revised);
+  await confirming;
+  assert.equal(await cmd('directConfirm', confirm), '');
+  exchange(2, local, remote);
+  exchange(2, revised, remote, remote.id);
+  assert.equal(await cmd('directAllow', { remote }), '');
+  exchange(2, revised, remote);
+  assert.equal(await cmd('directAllow', { remote: { ...remote, ips: [address] } }), '');
+  const allowed = cmd('directAllow', { remote });
+  answer({ ok: true });
+  assert.equal(JSON.parse(await allowed).ok, true);
+  assert.equal(await cmd('directAllow', { remote }), '');
+  reset();
+});
+
+test('only the caller initiates a retry and revoke bypasses a blocked prepare', async () => {
+  const { child, control, answer, exchange, reset } = await retryFixture(false);
+  const prepare = { op: 'directPrepare', generation: 3 };
+  const remote = { id: '2'.repeat(64), ips: ['192.0.2.51:6001'] };
+  assert.equal(await control(prepare), '');
+  exchange(3, null, remote);
+  const pending = control(prepare);
+  const first = child.commands.at(-1);
+  const revoke = control({ op: 'directRevoke', generation: 3 });
+  assert.equal(child.commands.at(-1).op, 'home');
+  answer({ ok: true });
+  assert.equal(JSON.parse(await revoke).ok, true);
+  answer(remote, first);
+  assert.equal(await pending, '');
+  assert.equal(await control(prepare), '');
+  assert.equal(await control({ ...prepare, generation: 2 }), '');
+  reset();
+});

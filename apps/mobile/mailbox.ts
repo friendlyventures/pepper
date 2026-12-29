@@ -136,6 +136,16 @@ export function writeDebugMode(enabled: boolean) {
   else db.runSync('DELETE FROM transfer_debug');
 }
 
+// Each installation explains IP disclosure before its first call. A new
+// pairing must see the explanation even if this device was used before.
+export function acknowledgedCallPrivacy() {
+  return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='call_privacy_v1'");
+}
+
+export function acknowledgeCallPrivacy() {
+  db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('call_privacy_v1')");
+}
+
 // The route depends on this device's network. Persist only the opt-in.
 // Network plans belong to this device, independently of the paired account.
 export function readConserveMobileData() {
@@ -435,6 +445,7 @@ function clear() {
   shared.invalidate();
   mediaCache = { loadImage };
   db.withTransactionSync(() => {
+    db.runSync("DELETE FROM device_flags WHERE name='call_privacy_v1'");
     db.execSync('DELETE FROM video_replays; DELETE FROM chat_pins; DELETE FROM received_shares;');
     db.execSync('DELETE FROM pending_previews; DELETE FROM pending_reactions; DELETE FROM receipts; DELETE FROM photos; DELETE FROM message_images; DELETE FROM queue; DELETE FROM notification_replies; DELETE FROM history; DELETE FROM deleted_messages; DELETE FROM group_state; DELETE FROM device;');
   });

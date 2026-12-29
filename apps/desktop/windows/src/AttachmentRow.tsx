@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { CallAudio } from '../../shared/useCalls';
 import { CircleArrowDown, File, FileArchive, Music2, Play, Square } from 'lucide-react';
 import { canPreviewFile, fileKind } from '../../../mobile/filePreview';
 import { DocumentCard } from './DocumentCard';
@@ -28,6 +29,7 @@ export function AttachmentControl({ info, load, save, preview, upload, download 
 }) {
   const [state, setState] = useState<'ready' | 'loading' | 'playing' | 'failed'>('ready');
   const request = useRef<AbortController | undefined>(undefined);
+  const callAudio = useContext(CallAudio);
   const voice = info.kind === 'voice';
   const stopping = voice && (state === 'playing' || state === 'loading');
   const name = attachmentLabel(info);
@@ -97,7 +99,8 @@ export function AttachmentControl({ info, load, save, preview, upload, download 
   if (preview && !voice) return <div className="chat-attachment" title={name}>{content}</div>;
   const primary = <button type="button" className="chat-attachment" onClick={activate}
     style={archive ? { width: documentCard.width } : undefined}
-    aria-label={label + ' · ' + (progress ? transferDescription(progress) : details)} title={label} disabled={(!load && !save) || (!voice && state === 'loading')}>
+    aria-label={label + ' · ' + (progress ? transferDescription(progress) : details)} title={label}
+    disabled={(!load && !save) || (voice ? callAudio : state === 'loading')}>
     {content}{!voice && <CircleArrowDown size={17}/>}
   </button>;
   return upload?.cancel ? <div className="chat-attachment-actions">

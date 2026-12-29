@@ -1,1 +1,5 @@
 -keep class com.friendlyventures.pepper.iroh.PepperIrohModule { native <methods>; }
+-keep class com.friendlyventures.pepper.iroh.VoiceNative { native <methods>; }
+-keep class com.friendlyventures.pepper.iroh.GroupNative { native <methods>; }
+-keep class com.friendlyventures.pepper.iroh.RingNative { native <methods>; }
+-keepnames class com.friendlyventures.pepper.iroh.RingReceiver
