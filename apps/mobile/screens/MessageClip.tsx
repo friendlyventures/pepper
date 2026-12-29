@@ -472,10 +472,10 @@ export function GalleryClip({ message, uri, startTime, current = true, ...playba
   const [failed, setFailed] = useState<'preload' | 'playback'>();
   const [frame, setFrame] = useState<FrameState>();
   const [retry, setRetry] = useState(false);
-  const { connection, nodePath } = useChat();
+  const { connection, nodePath, conservePrefetch } = useChat();
   const borrowed = retry ? undefined : uri;
   const inline = !borrowed && !deferredVideo(message);
-  const preload = canPreloadMedia(message, connection === 'online' ? nodePath : undefined);
+  const preload = !conservePrefetch && canPreloadMedia(message, connection === 'online' ? nodePath : undefined);
   const { source, retry: retryDownload } = useMediaSource(message, inline && (current || preload ? true : 'cached'));
   const [wasCurrent, setWasCurrent] = useState(current);
   if (wasCurrent !== current) {

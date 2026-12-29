@@ -179,9 +179,9 @@ function PhotoPage({ message, ready, current, onReady, menu, motion }: {
   message: Message; ready?: string; current: boolean;
   onReady: (uri: string | undefined) => void;
 }) {
-  const { connection, nodePath } = useChat();
-  const mode = current || canPreloadMedia(message, connection === 'online' ? nodePath : undefined) ? true : 'cached';
-  const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, mode);
+  const { connection, nodePath, conservePrefetch } = useChat();
+  const preload = !conservePrefetch && canPreloadMedia(message, connection === 'online' ? nodePath : undefined);
+  const { source, failed, retry, notificationThumbnail } = usePhotoSource(message, ready, current || preload ? true : 'cached');
   // The route can improve while this page is offscreen. Promote its existing
   // request on selection, retrying only a completed speculative failure.
   const [wasCurrent, setWasCurrent] = useState(current);
