@@ -10,7 +10,7 @@ import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
 import { useTypingHeads } from '../../../mobile/useTypingHeads';
-import { groupMemberProfile, groupRun, peerId, reactionPills } from '../../../mobile/groups';
+import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
 import { messageContent } from '../../../mobile/links/preview';
 import { emojiReplyMetrics, largeEmoji } from '../../../mobile/largeEmoji';
 import type { WebLink } from '../../../mobile/links/messageLinks';
@@ -710,9 +710,10 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   const emoji = !album && largeEmoji(message);
   const reference = quote ? <button className="chat-ref" inert={!!selection} onClick={() => locate(quote)}>
     <Quote message={quote} peer={peer}/></button> :
-    message.replyTo ? <span className="chat-ref"><Quote peer={peer}/></span> : undefined;
+    row.replyTo ? <span className="chat-ref"><Quote peer={peer}/></span> : undefined;
   const glyph = emoji && <div className="chat-text chat-large-emoji">{emoji}</div>;
   const point = messageLocation(message);
+  const showAuthor = showGroupAuthor(run, row, { map: !!point, emoji: !!emoji });
   const { status, createdAt } = message;
   const content = useMemo(() => messageContent(body, linkPreviewRemoved ? undefined : linkPreview,
     mentions && validMentions(body, mentions).filter(token => mentionMember(token.id, peer, account))),
@@ -749,7 +750,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   const prefix = receiptPrefix(!point && !!message.editedAt, label, readTime,
     emoji && inlineTimes ? localTime(createdAt) : undefined);
   return <div className="chat-row" data-key={albumKey(row)} data-search-hit={match !== undefined || undefined} data-mine={mine} data-end={end}
-    role={run ? 'group' : undefined} aria-label={run?.author.name}>
+    role={run ? 'group' : undefined} aria-label={run && run.author.name + (run.author.bot ? ', Bot' : '')}>
     <RowCheck selection={selection} message={message} album={album}/>
     <div className="chat-group" inert={!!selection && !album} data-stack={album?.length}>
       <div className="chat-bubble" data-photo={!!message.image} data-emoji={emoji ? true : undefined} data-incoming={mine ? undefined : albumKey(row)}
@@ -770,7 +771,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           e.preventDefault();
           show(e.clientX, e.clientY, e.target);
         }}>
-        {run?.first && <bdi className="chat-author" style={{ color: 'var(--' + run.colorKey + ')' }}>{run.author.name}{run.author.bot && <span className="win-sr-only">, Bot</span>}</bdi>}
+        {run && showAuthor && <bdi className="chat-author" style={{ color: 'var(--' + run.colorKey + ')' }}>{run.author.name}</bdi>}
         {message.forwardedFrom && <ForwardLabel name={message.forwardedFrom}/>}
         {!emoji && reference}
         {album && selection ? <AlbumGrid album={album} selection={selection}/> :

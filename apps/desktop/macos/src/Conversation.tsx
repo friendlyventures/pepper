@@ -10,7 +10,7 @@ import { PhotoStack, stackSize, stackWidth } from './PhotoStack';
 import { RowCheck, Selection, SelectionBar, SelectionTitle, useChatSelection, useSelectionMotion } from './SelectionBar';
 import { galleryKey, hasChatMessage, inConversation } from '../../../mobile/mediaGallery';
 import { canForward } from '../../../mobile/forwarding';
-import { groupRun, peerId, reactionPills } from '../../../mobile/groups';
+import { groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
 import { reactionPillHeight, ReactionPills } from '../../../mobile/ReactionPills';
 import { renderPhoto, usePhotoGallery } from './PhotoGallery';
 import { photoQuote, photoQuoteSize, photoReplyTarget } from '../../shared/photoReply';
@@ -409,6 +409,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const separateCaption = !!caption.body && isAlbumPhoto(caption);
   const content = useMessageContent(caption);
   const point = messageLocation(item);
+  const showAuthor = showGroupAuthor(run, row, { map: !!point, emoji: !!emoji });
   const showMention = React.useContext(MentionProfile);
   const onMention = picked || moving ? undefined : showMention;
   const [hover, setHover] = useState(false);
@@ -427,7 +428,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const captionPills = useMemo(() => separateCaption ? reactionPills(caption, account, peer, 'caption') : [],
     [separateCaption, caption, account, peer]);
   const plainText = !point && !item.image && !item.attachment && !row.replyTo && !content.links.length && !content.codes.length && !caption.mentions?.length;
-  const hasHeader = !!row.replyTo || !!run?.first || !!item.forwardedFrom;
+  const hasHeader = !!row.replyTo || showAuthor || !!item.forwardedFrom;
   const expandPhoto = !!item.body || hasHeader;
   const size = album ? stackSize(row, photoWidth) : item.image && photoSize(item.image, photoWidth, expandPhoto);
   // On shallow videos keep a 40pt play target and its inset clear, even
@@ -576,7 +577,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       quote ? 'Show original message' : 'Message unavailable'}
     focusable={!picked && !!quote} onPress={() => quote && locate(quote)} style={[quotedPhoto && !picked && { cursor: 'pointer' }, item.image && textSurface,
       pair && { ...emojiQuoteInsets, width: pair.width },
-      album && !run?.first && { borderTopLeftRadius: 15, borderTopRightRadius: 15, overflow: 'hidden' }]}>
+      album && !showAuthor && { borderTopLeftRadius: 15, borderTopRightRadius: 15, overflow: 'hidden' }]}>
     {pair && <EmojiQuoteBackground />}
     <Quote peer={peer} message={quote} />
   </MacPressable>;
@@ -618,7 +619,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
         {run?.last && <GroupPortrait run={run} reduce={reduceMotion} />}
         <Animated.View ref={moving?.target.bubble} testID={picked ? undefined : menuId} focusable={!picked} enableFocusRing={false}
           pointerEvents={picked ? album && !preview ? 'box-none' : 'none' : 'auto'} accessibilityElementsHidden={!!selecting?.active && !album}
-          accessibilityLabel={preview ? [waiting ? `Loading photo ${waiting.index + 1} of ${waiting.count}` :
+          accessibilityLabel={preview ? [run?.author.name, waiting ? `Loading photo ${waiting.index + 1} of ${waiting.count}` :
             item.image && 'Loading photo', content.text].filter(Boolean).join(', ') : undefined}
           keyDownEvents={picked ? [] : [{ key: 'F10', shiftKey: true }, ...(album ? [{ key: 'ArrowLeft' }, { key: 'ArrowRight' }] : [])]}
           onKeyDown={({ nativeEvent }) => {
@@ -638,7 +639,11 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
             expandPhoto && item.image && !item.image.kind && !album && { backgroundColor: textSurface.backgroundColor },
             album && { marginHorizontal: (photoWidth - size!.width) / 2 }]}>
           {!picked && menuAnchor()}
-          {run?.first && <Text numberOfLines={1} accessibilityLabel={run.author.bot ? run.author.name + ', Bot' : undefined} style={[s.note,
+          {/* Preserve VoiceOver attribution without grouping or disabling media controls. */}
+          {run?.first && !showAuthor && !plainText && !preview && <View accessible
+            accessibilityLabel={run.author.name + (run.author.bot ? ', Bot' : '')}
+            style={{ position: 'absolute', width: 1, height: 1 }} />}
+          {run && showAuthor && <Text numberOfLines={1} accessibilityLabel={run.author.bot ? run.author.name + ', Bot' : undefined} style={[s.note,
             { color: c[run.colorKey], fontWeight: '600' },
             item.image && { backgroundColor: c.surface, paddingHorizontal: 12, paddingVertical: 6,
               width: size?.width ?? photoWidth },
@@ -648,8 +653,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
           {!!item.forwardedFrom && <View accessible accessibilityLabel={'Forwarded from ' + item.forwardedFrom}
             style={[s.row, { gap: 4, paddingBottom: 4 },
             item.image && { backgroundColor: textSurface.backgroundColor, paddingHorizontal: 10,
-              paddingTop: run?.first ? 0 : 7, paddingBottom: 7 },
-            album && !run?.first && { borderTopLeftRadius: 15, borderTopRightRadius: 15, overflow: 'hidden' }]}>
+              paddingTop: showAuthor ? 0 : 7, paddingBottom: 7 },
+            album && !showAuthor && { borderTopLeftRadius: 15, borderTopRightRadius: 15, overflow: 'hidden' }]}>
             <Glyph name="arrowshape.turn.up.right.fill" color={mine ? c.onOutgoing : c.primary} size={12} />
             <Text numberOfLines={1} style={[s.note, { flexShrink: 1, color: mine ? c.onOutgoing : c.primary, fontWeight: '600' }]}>
               Forwarded from {item.forwardedFrom}
