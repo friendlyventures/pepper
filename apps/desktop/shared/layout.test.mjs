@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { receiptPlacement } from './transcript.ts';
 import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
-import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset } from './layout.ts';
+import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
 import { accountNavigation, filterLayout, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
 
@@ -182,4 +182,33 @@ test('settings pages return to the index without losing the chat behind it', asy
   assert.equal(accountNavigation('profile').parent, null);
   assert.equal(isSettingsSection('constructor'), false);
   assert.equal(isSettingsSection(['account']), false);
+});
+
+test('tall link cards and new short messages only change their own reserved heights', () => {
+  const rows = Array.from({ length: 50 }, (_, i) => String(i));
+  const metrics = transcriptMetrics(String);
+  const before = metrics.offsets(rows);
+  metrics.measure('46', 441);
+  metrics.measure('39', 33);
+  const after = metrics.offsets(rows);
+  assert.equal(after[39], before[39]);
+  assert.equal(after[46] - after[39], 33 + before[46] - before[40]);
+  assert.equal(after[47] - after[46], 441);
+  const initial = { first: 40, end: 50 };
+  const range = transcriptRange(after, initial, after[41], 478);
+  assert.ok(range.first < 40 && range.end === 50);
+  assert.equal(transcriptRange(after, range, after[41] - 15, 478), range);
+});
+
+test('a rolling 200-message page keeps mounted identities through prepends and appends', () => {
+  const ids = Array.from({ length: 250 }, (_, i) => String(i));
+  const newer = ids.slice(50), older = ids.slice(0, 200);
+  const visible = { first: 2, end: 23 };
+  const moved = rebaseTranscript(newer, older, visible, String);
+  assert.deepEqual(older.slice(moved.first, moved.end), newer.slice(2, 23));
+  assert.deepEqual(rebaseTranscript(older, newer, moved, String), visible);
+  const deleted = older.filter(id => id !== '52' && id !== '72');
+  const kept = rebaseTranscript(newer, deleted, visible, String);
+  assert.equal(kept.end - kept.first, 21);
+  assert.ok(deleted.slice(kept.first, kept.end).includes('62'));
 });
