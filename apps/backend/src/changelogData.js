@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'location-messages', builds: { ios: 'App update', android: 'App update', mac: '1.1.15', windows: '1.1.14' },
+    changes: [
+      'Shared locations now show the map across the full width of the bubble, with location details below.',
+      'On iOS and Android, this change requires Pepper 1.1.2 or later.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'transcript-scrolling', builds: { ios: 'App update', android: 'App update', mac: '1.1.14', windows: '1.1.13' },
     changes: [
       'On iOS and Android, these changes require Pepper 1.1.2 or later.',
