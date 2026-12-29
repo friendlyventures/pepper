@@ -6,6 +6,31 @@ import UIKit
 import AudioToolbox
 import AVFoundation
 
+// CallKit and successive app bridges have independent control queues but
+// share one physical microphone. Never hold this lock across an OS call.
+final class AppleAudioClaim {
+  private static let lock = NSLock()
+  private static weak var owner: AppleAudioClaim?
+  private init() {}
+
+  static func acquire(system: Bool = false) -> AppleAudioClaim? {
+    let claim = AppleAudioClaim()
+    guard lock.withLock({
+      guard owner == nil else { return false }
+      owner = claim
+      return true
+    }) else { return nil }
+    #if os(iOS)
+    guard claim.configure(system: system) else { return nil }
+    #endif
+    return claim
+  }
+
+  #if os(iOS)
+  var restore: (() -> Void)?
+  #endif
+}
+
 /// One call per bridge. State, Core Audio setup and teardown are serialized.
 /// Waiting on a remote peer never occupies this queue, so Close always runs.
 final class AppleVoiceSession {
@@ -35,9 +60,7 @@ final class AppleVoiceSession {
     var group: Group?
     var expiry: DispatchSourceTimer?
     var observers = [NSObjectProtocol]()
-    #if os(iOS)
-    var restoreAudio: (() -> Void)?
-    #endif
+    var claim: AppleAudioClaim?
 
     init(id: String, handle: UInt64) {
       self.id = id
@@ -249,7 +272,8 @@ final class AppleVoiceSession {
   }
 
   private func startAudio(_ pending: Call, muted: Bool) -> Bool {
-    guard activate(pending), authorized(),
+    pending.claim = AppleAudioClaim.acquire()
+    guard pending.claim != nil, authorized(),
           pending.lease.map({ $0 > .now }) ?? (pending.group == nil),
           let audio = PepperVoiceStart(pending.handle, muted, pending.group != nil) else { return false }
     pending.audio = audio
@@ -262,20 +286,14 @@ final class AppleVoiceSession {
     let timer = DispatchSource.makeTimerSource(queue: self.queue)
     timer.setEventHandler { [weak self, weak pending = pending] in
       guard let self, let pending, self.call === pending, let io = pending.audio else { return }
-      if let deadline = pending.lease {
-        let now = ContinuousClock.now
-        guard deadline > now else { self.stop(pending); return }
-        if now >= pending.checkAudio {
-          pending.checkAudio = now + .seconds(1)
-          guard self.authorized() else { self.stop(pending); return }
-          #if os(iOS)
-          let session = AVAudioSession.sharedInstance()
-          guard session.category == .playAndRecord, session.mode == .voiceChat else {
-            self.stop(pending)
-            return
-          }
-          #endif
-        }
+      let now = ContinuousClock.now
+      if let deadline = pending.lease, deadline <= now { self.stop(pending); return }
+      if now >= pending.checkAudio {
+        pending.checkAudio = now + .seconds(1)
+        guard self.authorized() else { self.stop(pending); return }
+        #if os(iOS)
+        guard AppleAudioClaim.configured else { self.stop(pending); return }
+        #endif
       }
       if !PepperVoicePump(io) { self.stop(pending) }
     }
@@ -397,34 +415,11 @@ final class AppleVoiceSession {
       notifications().addObserver(forName: name, object: nil, queue: nil) { [weak self, weak pending] event in
         guard let self, let pending else { return }
         #if os(iOS)
-        if event.name == AVAudioSession.interruptionNotification,
-           event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue { return }
-        // Do not move a private call to the speaker when headphones disconnect.
-        if event.name == AVAudioSession.routeChangeNotification,
-           event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt != AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { return }
+        guard AppleAudioClaim.interrupted(by: event) else { return }
         #endif
         self.queue.async { self.stop(pending) }
       }
     }
-  }
-
-  private func activate(_ pending: Call) -> Bool {
-    #if os(iOS)
-    let session = AVAudioSession.sharedInstance()
-    let saved = (session.category, session.mode, session.categoryOptions)
-    do {
-      try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
-      pending.restoreAudio = {
-        guard session.category == .playAndRecord, session.mode == .voiceChat else { return }
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        try? session.setCategory(saved.0, mode: saved.1, options: saved.2)
-      }
-      try session.setActive(true)
-    } catch {
-      return false
-    }
-    #endif
-    return true
   }
 
   // A system permission sheet can make the app inactive. Only an actual
@@ -481,9 +476,9 @@ final class AppleVoiceSession {
       audioFocus(current.handle, false)
     }
     #if os(iOS)
-    current.restoreAudio?()
-    current.restoreAudio = nil
+    current.claim?.restore?()
     #endif
+    current.claim = nil
   }
 }
 

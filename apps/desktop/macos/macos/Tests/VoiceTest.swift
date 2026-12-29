@@ -315,6 +315,26 @@ import AppKit
     wait()
     precondition(start_count() == before + 3)
     print("Group consent, concurrent slots, roster, cancellation, one mixer, revoke and lease expiry passed")
+    // Simulate a foreground bridge surviving a reload. Losing the
+    // microphone grant must stop the pump without waiting for a JS poll.
+    let released = DispatchSemaphore(value: 0)
+    let revoked = DispatchSemaphore(value: 0)
+    let unleased = AppleVoiceSession(authorized: { revoked.wait(timeout: .now()) == .timedOut },
+      requestAccess: { $0(false) }, audioFocus: { _, active in if !active { released.signal() } },
+      notifications: { center })
+    unleased.permission(result(true))
+    wait()
+    unleased.open(id, caller: true, resolve: reply("local"), reject: reject)
+    wait()
+    unleased.connect(id, offer: "peer", muted: false, resolve: result(true))
+    wait()
+    precondition(AppleAudioClaim.acquire(system: true) == nil)
+    revoked.signal()
+    precondition(released.wait(timeout: .now() + 1.5) == .success)
+    unleased.close(id) { _ in done.signal() }
+    wait()
+    precondition(AppleAudioClaim.acquire(system: true) != nil)
+    print("Exclusive audio ownership and foreground permission loss passed")
     testVisualSession(id)
     print("PCM, mute, consent, cancellation, paired discovery, home commands, LAN fallback, sleep, background and teardown passed")
   }

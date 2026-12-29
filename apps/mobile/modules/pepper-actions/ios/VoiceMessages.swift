@@ -6,11 +6,30 @@ final class VoiceMessages: NSObject, AVAudioPlayerDelegate {
   private let session = AVAudioSession.sharedInstance()
   private var savedSession: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
   private var recorder: AVAudioRecorder?
+  private var interruptedRecording: URL?
   private var player: AVAudioPlayer?
   private var onEnd: (() -> Void)?
 
+  // PepperIroh announces a winning answer on the same main queue as
+  // start/play. A queued voice-message action must not undo that transfer.
+  private weak var call: AnyObject?
+
+  override init() {
+    super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(yieldAudio(_:)),
+      name: Notification.Name("com.pepper.call.claimAudio"), object: nil)
+  }
+
+  @objc private func yieldAudio(_ event: Notification) {
+    call = event.object as AnyObject?
+    // CallKit may win before React's prepareCallAudio finishes the
+    // voice note. Stop capture now and leave its file for that one stop.
+    if let url = stop() { interruptedRecording = url }
+    stopPlayback()
+  }
+
   private func activate(_ category: AVAudioSession.Category) throws {
-    guard savedSession == nil else { throw VoiceError.unavailable }
+    guard call == nil, session.mode != .voiceChat, savedSession == nil else { throw VoiceError.unavailable }
     savedSession = (session.category, session.mode, session.categoryOptions)
     try session.setCategory(category, mode: .default)
     try session.setActive(true)
@@ -19,6 +38,7 @@ final class VoiceMessages: NSObject, AVAudioPlayerDelegate {
   private func deactivate() {
     guard let savedSession else { return }
     self.savedSession = nil
+    guard session.mode == .default, session.category == .record || session.category == .playback else { return }
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
     try? session.setCategory(savedSession.0, mode: savedSession.1, options: savedSession.2)
   }
@@ -31,6 +51,7 @@ final class VoiceMessages: NSObject, AVAudioPlayerDelegate {
       try activate(.record)
       let recorder = try AVAudioRecorder(url: url, settings: VoiceWave.settings)
       guard recorder.record(forDuration: Double(VoiceWave.seconds)) else { throw VoiceError.unavailable }
+      discardInterrupted()
       self.recorder = recorder
     } catch {
       try? FileManager.default.removeItem(at: url)
@@ -47,12 +68,19 @@ final class VoiceMessages: NSObject, AVAudioPlayerDelegate {
     return recorder.url
   }
 
+  private func discardInterrupted() {
+    if let url = interruptedRecording { try? FileManager.default.removeItem(at: url) }
+    interruptedRecording = nil
+  }
+
   func cancel() {
     if let url = stop() { try? FileManager.default.removeItem(at: url) }
+    discardInterrupted()
   }
 
   func finish(_ completion: @escaping ([String: Any]?) -> Void) {
-    guard let url = stop() else { completion(nil); return }
+    guard let url = stop() ?? interruptedRecording else { completion(nil); return }
+    interruptedRecording = nil
     DispatchQueue.global(qos: .userInitiated).async {
       defer { try? FileManager.default.removeItem(at: url) }
       guard let data = try? VoiceWave.encode(url) else { completion(nil); return }
