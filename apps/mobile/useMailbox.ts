@@ -1595,15 +1595,18 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     return posters.load(message, () => session.current === 'open' && generation === transfers.generation && visible(), cachedPostersOnly);
   }, [posters, transfers, cachedPostersOnly]);
 
+  // Playback outlives poster invalidation, but never a device session.
+  const replayForSession = useCallback((message: Message) =>
+    session.current === 'open' ? replayToken(message) : undefined, [replayToken]);
   const loadVideo = useMemo(() => {
     async function load(message: Message, sink: DownloadSink) {
       if (message.image?.kind !== 'video' || (message.image.size ?? 0) <= maxVideoBytes ||
           session.current !== 'open') throw new Error('Video unavailable.');
       await posters.download(message, sink, target => saveLargeFile(message, target));
     }
-    load.replayToken = (message: Message) => session.current === 'open' ? replayToken(message) : undefined;
+    load.replayToken = replayForSession;
     return load;
-  }, [saveLargeFile, replayToken, posters]);
+  }, [saveLargeFile, replayForSession, posters]);
 
   const deleteMessage = useCallback(async (message: Message, scope: DeleteScope) => {
     if (session.current !== 'open') throw new Error('This session has ended.');
