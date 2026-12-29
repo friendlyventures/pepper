@@ -72,7 +72,7 @@ before(async () => {
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (mocks.includes(name)) return { url: import.meta.url, shortCircuit: true };
-      if (name === './showAlert' || name === './pushInbox' || name === './updateLifecycle') return next(name + '.ts', context);
+      if (name === './settingsDetails' || name === './showAlert' || name === './pushInbox' || name === './updateLifecycle') return next(name + '.ts', context);
       return next(name, context);
     },
   });

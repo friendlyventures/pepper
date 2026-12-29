@@ -2,6 +2,13 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.10 beta
+
+- Choose Circles or Rows in Settings → Chats to see how pinned chats will look.
+- Preview your theme and timestamps together in Appearance.
+- Compare photo and video resolutions in Data and media before choosing a default.
+- Notifications explains what each option shows on your lock screen.
+
 ## Pepper 1.1.9 beta
 
 - Settings now groups chat options, appearance, notifications and media quality by topic. Open Account and privacy to change forwarding defaults or log out.

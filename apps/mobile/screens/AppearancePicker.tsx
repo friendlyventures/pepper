@@ -3,7 +3,7 @@ import { Platform, Switch, useWindowDimensions, View, type PressableProps, type 
 
 import { colorsById, useAppearance } from '../appearance';
 import { setShowTimestamps, useShowTimestamps } from '../showTimestamps';
-import { ThemeDisclosure } from './ThemePicker';
+import { ThemePicker } from './ThemePicker';
 import { SettingContent, settingRows } from './SettingRow';
 
 export function SettingsSwitch(props: SwitchProps) {
@@ -30,20 +30,19 @@ export function SettingSwitchRow({ desktop, icon, title, detail, ...props }: Swi
   </View>;
 }
 
-export function AppearancePicker({ desktop = false, pressable, open, themeIcon, timestampIcon }: {
+export function AppearancePicker({ desktop = false, pressable, timestampIcon }: {
   desktop?: boolean;
   pressable?: React.ComponentType<PressableProps>;
-  open?: () => void;
-  themeIcon?: React.ReactNode;
   timestampIcon?: React.ReactNode;
 }) {
   const appearance = useAppearance();
   const showTimestamps = useShowTimestamps();
   const c = colorsById[appearance.active];
   return <>
-    <ThemeDisclosure {...appearance} desktop={desktop} pressable={pressable} open={open} icon={themeIcon} />
-    <View style={[desktop ? settingRows.desktopDivider : settingRows.divider, { backgroundColor: c.line }]} />
-    <SettingSwitchRow title="Show timestamps" desktop={desktop} icon={timestampIcon} testID="show-timestamps"
-      value={showTimestamps} onValueChange={setShowTimestamps} />
+    <View style={{ backgroundColor: c.surface, borderRadius: 16, paddingHorizontal: desktop ? 12 : 0 }}>
+      <SettingSwitchRow title="Show timestamps" desktop={desktop} icon={timestampIcon} testID="show-timestamps"
+        value={showTimestamps} onValueChange={setShowTimestamps} />
+    </View>
+    <ThemePicker {...appearance} desktop={desktop} pressable={pressable} />
   </>;
 }

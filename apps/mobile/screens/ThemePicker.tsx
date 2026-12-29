@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Pressable as NativePressable, StyleSheet, Text as NativeText, useWindowDimensions, View, type PressableProps, type TextProps } from 'react-native';
 
 import { colorsById, themeIds, themeNames, themeShortNames, type AppearanceMode, type ThemeId, type ThemeSettings } from '../../../packages/brand/themes';
-import { SettingContent, settingRows } from './SettingRow';
 
 type PickerProps = ThemeSettings & {
   active: ThemeId;
@@ -45,7 +44,7 @@ export function ThemePicker({ mode, active, light, dark, setMode, choose, deskto
   // Measure the actual pane, excluding the Duo rail or desktop sidebar.
   // Prefer two balanced rows over leaving one preview on a row by itself.
   const space = width ? (width + 10) / (fontScale * (desktop ? 87 : 95) + 10) : 3;
-  const columns = space >= 5 ? 5 : space >= 3 ? 3 : space >= 2 ? 2 : 1;
+  const columns = space >= 6 ? 6 : space >= 3 ? 3 : space >= 2 ? 2 : 1;
   const horizontal = columns === 1;
   const fullNames = horizontal && (width * 0.68 - 12) >= fontSize * fontScale * 6;
   const cardWidth = width ? Math.floor((width + 10) / columns) - 10 : '30%';
@@ -91,38 +90,9 @@ export function ThemePicker({ mode, active, light, dark, setMode, choose, deskto
   </View>;
 }
 
-// Mobile pushes a full screen. Desktop keeps the preview alongside Settings.
-export function ThemeDisclosure({ endPreview, open, icon, ...props }: PickerProps & {
-  endPreview: () => void; open?: () => void; icon?: React.ReactNode;
-}) {
-  const { mode, active, light, dark, desktop, pressable: Pressable = NativePressable, label: Text = NativeText } = props;
-  const [expanded, setExpanded] = useState(false);
-  const c = colorsById[active];
-  const summary = mode === 'system' ? 'System · ' + themeShortNames[light] + ' / ' + themeShortNames[dark] : themeNames[active];
-  const compactSummary = mode === 'system' ? 'System · ' + themeShortNames[active] : themeShortNames[active];
-  function toggle() {
-    if (open) return open();
-    if (expanded) endPreview();
-    setExpanded(!expanded);
-  }
-  return <>
-    <Pressable testID="open-themes" accessibilityRole="button" accessibilityLabel="Themes"
-      accessibilityValue={{ text: summary }} accessibilityState={open ? undefined : { expanded }}
-      focusable onPress={toggle}
-      style={({ pressed }) => [desktop ? settingRows.desktop : settingRows.mobile, s.disclosure, pressed && s.pressed]}>
-      <SettingContent title="Themes" value={desktop ? summary : compactSummary} icon={icon} color={c}
-        desktop={desktop} label={Text} />
-      <View style={[s.chevron, { borderColor: c.muted, transform: [{ rotate: expanded ? '45deg' : '-45deg' }] }]} />
-    </Pressable>
-    {expanded && <View style={{ paddingVertical: 10 }}><ThemePicker {...props} /></View>}
-  </>;
-}
-
 const s = StyleSheet.create({
   picker: { gap: 18 },
   section: { gap: 9 },
-  disclosure: { cursor: 'pointer' },
-  chevron: { width: 8, height: 8, borderRightWidth: 1.6, borderBottomWidth: 1.6, marginRight: 4 },
   segments: { flexDirection: 'row', borderRadius: 18, padding: 3 },
   segment: { alignItems: 'center', justifyContent: 'center', borderRadius: 15, cursor: 'pointer' },
   column: { flexDirection: 'column' },

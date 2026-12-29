@@ -1,7 +1,7 @@
 import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { connectLink } from '../../nodeLink';
 import { showAlert } from '../../showAlert';
 
@@ -14,7 +14,9 @@ import { setDebugMode, useDebugMode } from '../../debugMode';
 import { setNodeIndicator, useNodeIndicator } from '../../nodeIndicator';
 import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
-import { chooseNotifications, notificationLabels, notificationMode } from '../../notificationChoice';
+import { notificationLabels, notificationMode } from '../../settingsDetails';
+import { MobileSettingsGroup } from '../../screens/MobileSettingsGroup';
+import { ConversationSample, NotificationPicker, PinLayoutPicker } from '../../screens/SettingsPreviews';
 import { AppearancePicker, SettingSwitchRow } from '../../screens/AppearancePicker';
 import { accountInviteHint, accountInviteTitle } from '../../invitationLink';
 import { NodeInvitationSheet } from '../../screens/AddPerson';
@@ -43,14 +45,17 @@ export default function Settings() {
   const media = mediaQualitySettings(chat);
   const saved = contacts.find(person => person.saved);
   const [action, setAction] = useState<'delete' | 'logout' | 'invite'>();
-  const { bottom, vertical } = useScreen();
+  const { bottom, vertical, paddingLeft, paddingRight } = useScreen();
+  const { fontScale, width } = useWindowDimensions();
   const demo = connection === 'demo';
   const { section } = useLocalSearchParams<{ section?: string }>();
   const chats = !!chat.setPinsAsRows || news.supported;
   const privacy = !demo || !!setHideSenderByDefault;
   const page = section === 'appearance' || (section === 'chats' && chats)
+    || (section === 'notifications' && !demo && notifications)
     || (section === 'account' && privacy) || (section === 'node' && !demo) ? section : undefined;
-  const appearance = useAppearance();
+  const { active, mode: appearanceMode, endPreview } = useAppearance();
+  useFocusEffect(useCallback(() => page === 'appearance' ? endPreview : undefined, [page, endPreview]));
   const route = nodeConnectionLabel(connection, chat.nodePath);
   const [adminExpanded, setAdminExpanded] = useState(false);
   const debug = useDebugMode();
@@ -98,31 +103,43 @@ export default function Settings() {
 
   let content: ReactNode;
   if (page === 'chats') {
-    content = <View style={s.panel}>
-      {chat.setPinsAsRows && <SettingSwitchRow testID="pins-as-rows" title="Show pins as chat rows" icon={icon('pin.fill')}
-        detail={chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined}
-        value={!!chat.pinsAsRows} onValueChange={chat.setPinsAsRows} />}
-      {chat.setPinsAsRows && news.supported && divider}
-      {news.supported && <SettingSwitchRow testID="pepper-news-switch" title="Pepper News" detail="Show new features and release notes in Chats."
-        icon={icon('megaphone.fill')} value={news.subscribed} onValueChange={news.setSubscribed} />}
-    </View>;
+    content = <>
+      {chat.setPinsAsRows && <MobileSettingsGroup title="Pinned chats"
+        note={chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined}>
+        <PinLayoutPicker value={!!chat.pinsAsRows} onValueChange={chat.setPinsAsRows} />
+      </MobileSettingsGroup>}
+      {news.supported && <View style={s.panel}>
+        <SettingSwitchRow testID="pepper-news-switch" title="Pepper News" detail="Show new features and release notes in Chats."
+          icon={icon('megaphone.fill')} value={news.subscribed} onValueChange={news.setSubscribed} />
+      </View>}
+    </>;
   } else if (page === 'appearance') {
-    content = <View style={s.panel}>
-      <AppearancePicker open={() => router.navigate('/themes')} themeIcon={icon('paintpalette')} timestampIcon={icon('clock')} />
-    </View>;
+    content = <>
+      <ConversationSample />
+      <AppearancePicker timestampIcon={icon('clock')} />
+    </>;
+  } else if (page === 'notifications' && notifications) {
+    content = <MobileSettingsGroup title="Message notifications" note={notice}>
+      <View style={s.panel}>
+        <NotificationPicker control={notifications} unavailable={unavailable} />
+      </View>
+    </MobileSettingsGroup>;
   } else if (page === 'account') {
     content = <>
-      <View style={s.panel}>
-        {!demo && <Pressable accessibilityRole="button" onPress={recovery} style={row}>
-          <SettingContent icon={icon('person.badge.key.fill')} title="Account recovery" color={color} />
-          {chevron}
-        </Pressable>}
-        {!demo && setHideSenderByDefault && divider}
-        {setHideSenderByDefault && <SettingSwitchRow testID="hide-sender-by-default" title={hideSenderLabel}
-          detail={hideSenderHint(canSyncForwarding)} icon={icon('arrowshape.turn.up.right.fill')}
-          value={!!hideSenderByDefault} onValueChange={setHideSenderByDefault} />}
-      </View>
+      {setHideSenderByDefault && <MobileSettingsGroup title="Forwarding">
+        <View style={s.panel}>
+          <SettingSwitchRow testID="hide-sender-by-default" title={hideSenderLabel}
+            detail={hideSenderHint(canSyncForwarding)} icon={icon('arrowshape.turn.up.right.fill')}
+            value={!!hideSenderByDefault} onValueChange={setHideSenderByDefault} />
+        </View>
+      </MobileSettingsGroup>}
       {!demo && <>
+        <View style={s.panel}>
+          <Pressable accessibilityRole="button" onPress={recovery} style={row}>
+            <SettingContent icon={icon('person.badge.key.fill')} title="Account recovery" color={color} />
+            {chevron}
+          </Pressable>
+        </View>
         {logout}
         <Pressable accessibilityRole="button" testID="delete-account" onPress={() => setAction('delete')}
           style={({ pressed }) => [s.panel, settingRows.mobile, pressed && base.pressed]}>
@@ -131,12 +148,19 @@ export default function Settings() {
       </>}
     </>;
   } else if (page === 'node') {
-    const versionRow = nodeUpdates || chat.nodeVersion;
+    // The compact connection badge is single-line. Let long status text wrap
+    // below the route label in narrow windows and at accessibility sizes.
+    const wrapRoute = Math.min(width - paddingLeft - paddingRight, 560) < 280 * fontScale;
+    const privacyNote = 'Each account has its own ID and chat history. Node operators can read messages stored on their node.';
     content = <>
-      <View style={s.section}>
-        <View style={s.connection}><Connection state={connection} path={chat.nodePath} /></View>
-        {relayed && <Text style={s.footer}>{relayDetail}</Text>}
-        {!!(versionRow || chat.webAdmin || people) && <View style={s.panel}>
+      <MobileSettingsGroup title="Connection" note={relayed ? relayDetail : undefined}>
+        <View style={s.panel}>
+          <View style={settingRows.mobile}>
+            <SettingContent icon={icon('antenna.radiowaves.left.and.right')} title="Route"
+              value={wrapRoute ? route : undefined} color={color} />
+            {!wrapRoute && <Connection state={connection} path={chat.nodePath} />}
+          </View>
+          {!!(nodeUpdates || chat.nodeVersion) && divider}
           {nodeUpdates ? <Pressable accessibilityRole="button" testID="node-updates" onPress={nodeUpdates.show} style={row}>
             <SettingContent icon={icon('arrow.down.circle.fill')} title="Node updates" value={chat.nodeVersion || nodeUpdates.current}
               detail={nodeUpdates.summary} color={color} />
@@ -144,8 +168,11 @@ export default function Settings() {
           </Pressable> : !!chat.nodeVersion && <View style={settingRows.mobile} testID="node-version">
             <SettingContent icon={icon('server.rack')} title="Node version" value={chat.nodeVersion} color={color} />
           </View>}
+        </View>
+      </MobileSettingsGroup>
+      {chat.webAdmin || people ? <MobileSettingsGroup title="Access" note={privacyNote}>
+        <View style={s.panel}>
           {chat.webAdmin && <>
-            {!!versionRow && divider}
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: adminExpanded }}
               onPress={() => setAdminExpanded(open => !open)} style={row}>
               <SettingContent icon={icon('server.rack')} title={chat.webAdmin.title} value={chat.webAdmin.value} color={color} />
@@ -154,17 +181,15 @@ export default function Settings() {
             {adminExpanded && <Text style={s.footer}>{chat.webAdmin.detail}</Text>}
           </>}
           {people && <>
-            {!!(versionRow || chat.webAdmin) && divider}
+            {chat.webAdmin && divider}
             <Pressable accessibilityRole="button" testID="invite-someone" onPress={() => setAction('invite')} style={row}>
               <SettingContent icon={icon('person.badge.plus')} title={accountInviteTitle} detail={accountInviteHint} color={color} />
               {chevron}
             </Pressable>
           </>}
-        </View>}
-        <Text style={s.footer}>Each account has its own ID and chat history. Node operators can read messages stored on their node.</Text>
-      </View>
-      <View style={s.section}>
-        <Text accessibilityRole="header" style={s.heading}>Diagnostics</Text>
+        </View>
+      </MobileSettingsGroup> : <Text style={s.footer}>{privacyNote}</Text>}
+      <MobileSettingsGroup title="Diagnostics">
         <View style={s.panel}>
           <SettingSwitchRow title="Show node route" detail="Green for direct, amber for relay, gray when unknown or offline."
             icon={icon('antenna.radiowaves.left.and.right')} value={showNodeRoute} onValueChange={setNodeIndicator} />
@@ -172,7 +197,7 @@ export default function Settings() {
           <SettingSwitchRow title="Debug mode" detail="Show route and latency during uploads and downloads."
             icon={icon('waveform.path.ecg')} value={debug} onValueChange={setDebugMode} />
         </View>
-      </View>
+      </MobileSettingsGroup>
     </>;
   } else {
     content = <>
@@ -213,13 +238,14 @@ export default function Settings() {
       </View>
       <View style={s.panel}>
         {chats && <>{destination('chats', 'bubble.left.and.bubble.right')}{divider}</>}
-        {destination('appearance', 'paintpalette', appearance.mode === 'system' ? 'System' : themeShortNames[appearance.active])}
+        {destination('appearance', 'paintpalette', appearanceMode === 'system' ? 'System' : themeShortNames[active])}
         {!demo && notifications && <>
           {divider}
           <Pressable accessibilityRole="button" accessibilityLabel={settingsTitles.notifications}
             accessibilityValue={{ text: notice ? summary + '. ' + notice : summary }}
             accessibilityState={{ busy: notifications.busy, disabled: !canChange || notifications.busy }}
-            disabled={!canChange || notifications.busy} onPress={() => chooseNotifications(notifications, unavailable, notice)}
+            disabled={!canChange || notifications.busy}
+            onPress={() => router.push({ pathname: '/settings', params: { section: 'notifications' } })}
             style={({ pressed }) => [settingRows.mobile, (pressed || notifications.busy) && base.pressed]}>
             <SettingContent icon={icon('bell')} title={settingsTitles.notifications} value={summary} detail={notice} color={color} />
             {canChange && chevron}
@@ -267,12 +293,9 @@ export default function Settings() {
 
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 8, gap: 18 },
-  section: { gap: 7 },
   panel: { borderRadius: 16, backgroundColor: color.surface },
   profile: { paddingVertical: 12, gap: 12 },
   name: { ...base.title, fontSize: 19 },
-  connection: { paddingHorizontal: 10 },
-  heading: { ...base.title, fontSize: 15, paddingLeft: 10 },
   footer: { ...base.note, paddingHorizontal: 10 },
   version: { ...base.note, color: color.muted, textAlign: 'center' },
   demo: { borderRadius: 16, backgroundColor: color.surface, padding: 14, gap: 4 },

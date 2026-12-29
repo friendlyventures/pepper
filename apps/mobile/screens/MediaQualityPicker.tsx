@@ -13,10 +13,10 @@ export function MediaQualityPicker({ settings, desktop, icon, pressable: Pressab
   const c = colorsById[useAppearance().active];
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const stacked = width > 0 && (width - (desktop ? 0 : 28)) / fontScale < 240;
+  const stacked = width > 0 && (width - (desktop ? 0 : 28)) / fontScale < 288;
   const note = { color: c.muted, fontSize: desktop ? 13 : 14, lineHeight: desktop ? 18 : 20 };
   return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ gap: desktop ? 14 : 16 }}>
-    {settings.groups.map(({ kind, title, value, detail, change }) =>
+    {settings.groups.map(({ kind, title, value, change }) =>
       <View key={kind} style={[styles.section, !desktop && { backgroundColor: c.surface, padding: 14 }]}>
         <View style={styles.title}>
           {icon(kind)}
@@ -31,14 +31,17 @@ export function MediaQualityPicker({ settings, desktop, icon, pressable: Pressab
               accessibilityLabel={title + ', ' + mediaQualityLabels[quality]}
               accessibilityHint={mediaQualityDetail(kind, quality)}
               onPress={() => { if (!selected) change(quality); }}
-              style={({ pressed }) => [styles.option, !stacked && styles.fill, { minHeight: desktop ? 28 : 44,
+              style={({ pressed }) => [styles.option, !stacked && styles.fill, { minHeight: desktop ? 44 : 52,
                 backgroundColor: selected ? c.background : undefined, opacity: pressed ? 0.65 : 1 }]}>
               <Text style={{ fontSize: desktop ? 13 : 14, fontWeight: selected ? '600' : '500',
                 textAlign: 'center', color: selected ? c.primary : c.muted }}>{mediaQualityLabels[quality]}</Text>
+              <Text style={{ fontSize: desktop ? 11 : 12, color: c.muted, textAlign: 'center' }}>
+                {mediaQualityDetail(kind, quality)}
+              </Text>
             </Pressable>;
           })}
         </View>
-        <Text style={note}>{detail}</Text>
+        {kind === 'photo' && <Text style={note}>Photo size is measured along the long edge.</Text>}
       </View>)}
     <Text style={note}>{desktop ? settings.scope + ' ' : ''}{settings.hint}</Text>
   </View>;
@@ -49,6 +52,6 @@ const styles = StyleSheet.create({
   title: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   track: { flexDirection: 'row', borderRadius: 15, padding: 3 },
   column: { flexDirection: 'column' },
-  option: { alignItems: 'center', justifyContent: 'center', borderRadius: 12, cursor: 'pointer', paddingHorizontal: 2 },
+  option: { alignItems: 'center', justifyContent: 'center', borderRadius: 12, cursor: 'pointer', paddingHorizontal: 2, paddingVertical: 5, gap: 2 },
   fill: { flex: 1 },
 });
