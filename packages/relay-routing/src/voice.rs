@@ -19,6 +19,7 @@ use tokio::{
     time::{Instant, sleep_until, timeout_at},
 };
 
+mod call_dns;
 #[cfg(feature = "approved-home")]
 pub mod home;
 pub mod observation;
@@ -110,6 +111,7 @@ impl VoiceEndpoint {
     fn builder() -> iroh::endpoint::Builder {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .dns_resolver(call_dns::resolver())
             .net_report_config(iroh::endpoint::NetReportConfig::minimal())
             .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
     }
