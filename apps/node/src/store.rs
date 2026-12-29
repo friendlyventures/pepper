@@ -29,6 +29,8 @@ mod accounts;
 pub use accounts::{NewAccount, SessionFinish};
 #[path = "activity.rs"]
 pub mod activity;
+#[path = "calls.rs"]
+pub(crate) mod calls;
 #[path = "deletions.rs"]
 mod deletions;
 #[path = "drafts.rs"]
@@ -287,6 +289,8 @@ impl Message {
 
 #[derive(Serialize)]
 pub struct Page {
+    #[serde(rename = "callsVersion")]
+    calls_version: u8,
     #[serde(rename = "nodeRole")]
     node_role: crate::bots::roles::Role,
     #[serde(rename = "adminNodeUpdates", skip_serializing_if = "Option::is_none")]
@@ -428,16 +432,21 @@ pub struct Store {
 // Run SQLite operations on blocking threads. Never hold the connection over a network await.
 #[derive(Clone)]
 pub struct Shared {
+    calls: Arc<Mutex<calls::Hub>>,
     store: Arc<Mutex<Store>>,
     probe: Option<crate::federation::CapabilityProbe>,
 }
 
-pub(crate) struct WeakShared(std::sync::Weak<Mutex<Store>>);
+pub(crate) struct WeakShared(
+    std::sync::Weak<Mutex<Store>>,
+    std::sync::Weak<Mutex<calls::Hub>>,
+);
 
 impl WeakShared {
     pub(crate) fn upgrade(&self) -> Option<Shared> {
         Some(Shared {
             store: self.0.upgrade()?,
+            calls: self.1.upgrade()?,
             probe: None,
         })
     }
@@ -445,11 +454,16 @@ impl WeakShared {
 
 impl Shared {
     pub(crate) fn downgrade(&self) -> WeakShared {
-        WeakShared(Arc::downgrade(&self.store))
+        WeakShared(Arc::downgrade(&self.store), Arc::downgrade(&self.calls))
     }
 
     pub fn new(store: Store) -> Self {
         Self {
+            calls: store
+                .inviter
+                .as_ref()
+                .map(|(_, owner)| owner.calls.clone())
+                .unwrap_or_default(),
             store: Arc::new(Mutex::new(store)),
             probe: None,
         }
@@ -674,6 +688,8 @@ impl Shared {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Denied {
+    #[error("Call unavailable")]
+    CallUnavailable,
     #[error("Registration is closed")]
     Closed,
     #[error("Registration password required")]
@@ -891,6 +907,7 @@ impl Store {
             tx.commit()?;
         }
         db.execute_batch(drafts::SCHEMA)?;
+        db.execute_batch(include_str!("calls.sql"))?;
         db.execute_batch(bot_messages::SCHEMA)?;
         db.execute_batch(group_contacts::SCHEMA)?;
         db.execute_batch(bot_messages::feedback::SCHEMA)?;
@@ -1480,6 +1497,7 @@ impl Store {
         let mut typing_remaining_ms = self.typing();
         self.append_bot_typing(&mut typing_remaining_ms, time)?;
         let mut page = Page {
+            calls_version: 1,
             node_role: crate::bots::roles::Role::Member,
             admin_node_updates: None,
             node_updates: None,

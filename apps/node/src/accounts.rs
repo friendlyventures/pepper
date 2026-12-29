@@ -720,6 +720,8 @@ impl Store {
           DELETE FROM devices;
           DELETE FROM chat_pins;
           DELETE FROM composer_drafts;
+          DELETE FROM call_history;
+          DELETE FROM call_cursor;
           DELETE FROM passkey;
           DELETE FROM portraits;
           DELETE FROM shared_portraits;

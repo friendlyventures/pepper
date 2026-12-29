@@ -64,6 +64,7 @@ impl From<anyhow::Error> for Failure {
             | CaptionReactionsUnavailable
             | ForwardsUnavailable
             | Conflict
+            | CallUnavailable
             | StaleBotProfile
             | StaleEdit
             | NameTaken
@@ -105,6 +106,7 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/pins",
     "/v1/pin-layout",
     "/v1/drafts",
+    "/v1/calls",
     "/v1/profile",
     "/v1/photo",
     "/v1/image",
@@ -362,6 +364,7 @@ async fn account_request(
             db.file_preview(token, group, MessageRef { sender, id })
                 .await?
         }
+        "/v1/calls" => db.calls(bearer(&headers)?, account_body(body)?).await?,
         "/v1/drafts" => {
             let token = bearer(&headers)?;
             let request = account_body(body)?;
@@ -2182,3 +2185,7 @@ mod group_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "call_tests.rs"]
+mod call_tests;
