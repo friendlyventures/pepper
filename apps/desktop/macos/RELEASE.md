@@ -4,7 +4,9 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 ## Pepper 1.1.13 beta
 
-- Play, pause, mute or drag the timeline at the bottom of the video. More and Close stay separate at the top.
+- Check the length of a video in the top left of its preview.
+- Use the bar at the bottom of the video to play, pause, mute or skip to another point.
+- The timeline no longer covers More or Close.
 
 ## Pepper 1.1.12 beta
 
