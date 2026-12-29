@@ -3,3 +3,4 @@
 -keep class com.friendlyventures.pepper.iroh.GroupNative { native <methods>; }
 -keep class com.friendlyventures.pepper.iroh.RingNative { native <methods>; }
 -keepnames class com.friendlyventures.pepper.iroh.RingReceiver
+-keep class com.friendlyventures.pepper.actions.VoiceMessages { public static java.lang.Runnable claimForCall(); }

@@ -28,7 +28,7 @@ internal object IncomingCalls {
     val alerts = RingAlerts(app)
     val lease = CallLease(ticket.event, SystemClock::elapsedRealtime)
     var service: RingService? = null
-    var audio: VoiceAudio? = null
+    var audio: VoiceAudioIO? = null
     var posted = false
     var visibleAfter = Long.MAX_VALUE
     var renewAt = 0L
@@ -72,7 +72,13 @@ internal object IncomingCalls {
 
   fun status(app: Context): String {
     val available = supportsRinging && runCatching { RingAlerts(app).allowed() }.getOrDefault(false)
-    if (!available) abort()
+    // Turning off future rings does not revoke an answered call. Its own
+    // channel and microphone permission remain mandatory.
+    if (!available) session?.let { active ->
+      val ongoing = active.service != null &&
+        runCatching { active.alerts.allowed(answered = true) }.getOrDefault(false)
+      if (!ongoing) finish(active)
+    }
     val s = session
     val config = s?.inbox?.config ?: RingStore(app).read(now())?.config
     return JSONObject().put("active", s != null).put("available", available)
@@ -94,7 +100,8 @@ internal object IncomingCalls {
   }
 
   private fun open(app: Context, inbox: RingInbox, ticket: Invitation): Session? {
-    if (session != null || !ticket.valid(now()) || !RingAlerts(app).allowed()) return null
+    if (session != null || !ticket.valid(now()) || !RingAlerts(app).allowed() ||
+      !VoiceAudioIO.available(app)) return null
     val config = inbox.config
     val handle = RingNative.open(config.owner.encodeToByteArray(), config.credential.encodeToByteArray(),
       ticket.event.encodeToByteArray(), ticket.expires)
@@ -115,7 +122,8 @@ internal object IncomingCalls {
     if (service.stopped) return false
     val s = fromButton(service.applicationContext, nonce) ?: return false
     if (s.service != null) return false
-    if (!s.alerts.allowed() || !s.progress.answer(now()) || !RingNative.answer(s.handle)) {
+    if (!s.alerts.allowed() || !VoiceAudioIO.available(s.app) ||
+      !s.progress.answer(now()) || !RingNative.answer(s.handle)) {
       finish(s)
       return false
     }
@@ -209,7 +217,7 @@ internal object IncomingCalls {
     val ms = s.progress.update(status, now())
     val service = s.service
     val elapsed = SystemClock.elapsedRealtime()
-    if (ms <= 0 || !s.alerts.allowed() || service?.stopped == true ||
+    if (ms <= 0 || !s.alerts.allowed(answered = service != null) || service?.stopped == true ||
         now() >= s.inbox.config.expires || elapsed >= s.visibleAfter && !s.alerts.visible(service != null)) return false
     if (service == null && s.progress.state == "ringing" && !s.posted) {
       RingStore(s.app).write(s.inbox)
@@ -223,12 +231,19 @@ internal object IncomingCalls {
         service.renew(ms)
         s.renewAt = elapsed + minOf(10000L, ms / 2)
       }
-      if (s.progress.connected && s.audio == null) {
+      if (s.audio == null) {
         val io = VoiceAudioIO(s.app, 0L, s.lease, {
           worker.execute { if (session === s) finish(s) }
-        }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) })
+        }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) },
+          retained = { !service.stopped })
         s.audio = io
-        if (!io.start()) return false
+        // The authenticated winner stops a voice note for handoff now.
+        // Wait for media connectivity before opening the call microphone.
+        if (!io.reserve()) return false
+      }
+      if (s.progress.connected && !s.lease.running) {
+        if (s.audio?.start() != true) return false
+        s.lease.running = true
       }
     }
     if (before != s.progress.state) {
