@@ -434,7 +434,7 @@ export function QuotedMessage({ ref, item, name, outgoing, jump, floating }: {
   return (
     <Pressable disabled={!item} testID={photo ? 'photo-quote' : undefined} accessibilityRole="button"
       accessibilityHint={photo ? 'Open original photo' : 'Go to original message'}
-      onPress={open} style={({ pressed }) => [style, pressed && base.pressed]}>
+      onPress={open} style={({ pressed }) => [style, !photo && pressed && base.pressed]}>
       <Quote item={item} name={name} outgoing={outgoing} thumbnail={thumbnail} />
     </Pressable>
   );
@@ -445,14 +445,14 @@ export function ReplyBar({ ref, item, name, cancel, thumbnail, openPhoto }: {
   openPhoto?: () => void;
   ref: Ref<React.ComponentRef<typeof View>>; item: Message; name: string; cancel: () => void;
 }) {
-  const { base, color, s } = useStyles();
+  const { color, s } = useStyles();
   const quote = <Quote item={item} name={name} thumbnail={thumbnail} />;
   return (
     <View ref={ref} collapsable={false} style={s.reply}>
       <ControlSurface radius={20} fallback={color.panel} />
       {openPhoto ? <Pressable testID="composer-photo-quote" accessibilityRole="button"
         accessibilityLabel={`Open ${photoReplyLabel(item)} from ${name}`} onPress={openPhoto}
-        style={({ pressed }) => [s.preview, pressed && base.pressed]} hitSlop={4}>{quote}</Pressable>
+        style={s.preview} hitSlop={4}>{quote}</Pressable>
         : <View style={s.preview}>{quote}</View>}
       <IconButton label="Cancel reply" name="xmark" onPress={cancel} />
     </View>

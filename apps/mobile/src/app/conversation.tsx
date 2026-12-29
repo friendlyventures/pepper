@@ -1296,7 +1296,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     input.current?.setSelection(insertAt.current, insertAt.current);
     insertAt.current = undefined;
   }, [text, editTarget]);
-  const attributed = contact && mentions?.length ? <Text>{mentionParts(text, mentions, contact, account).map(part =>
+  // A hardware keyboard can still edit a focused input under the photo.
+  // Keep mention layout intact unless a keystroke needs to be rolled back.
+  const [lockText, setLockText] = useState(false);
+  if (lockText && !viewingPhoto) setLockText(false);
+  const attributed = !lockText && contact && mentions?.length ? <Text>{mentionParts(text, mentions, contact, account).map(part =>
     part.person ? <Text key={part.start} style={{ fontWeight: '700' }}>{part.text}</Text> : part.text)}</Text> : undefined;
   const { bottom } = useScreen();
   const [dockHeight, setDockHeight] = useState(actionSize + 2 * composerPadding + bottom);
@@ -1388,8 +1392,6 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const focusAfterQuote = useRef<string | null>(null);
   const quotedKey = reply && isReplyablePhoto(reply) ? galleryKey(reply) : undefined;
   const openQuotedPhoto = reply && quotedKey && present ? () => {
-    // Previewing the draft's quote does not change the draft or request a new keyboard.
-    focusAfterQuote.current = input.current?.isFocused() ? quotedKey : null;
     present({ message: reply, thumbnail: replyThumbnail, corners: photoQuoteCorners, fromQuote: true });
   } : undefined;
   useLayoutEffect(() => {
@@ -1398,12 +1400,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       setReply(item);
     } });
   }, [allowViewerReply, registerReply, peer, quotedKey, setReply]);
-  // Keep the keyboard out of the photo's return path, even if it was previously open.
+  // Only an explicit Reply can request focus, after the viewer has closed.
   useLayoutEffect(() => {
     if (viewingPhoto || !focusAfterQuote.current) return;
-    if (allowViewerReply && (!reply || quotedKey === focusAfterQuote.current)) input.current?.focus();
+    if (allowViewerReply && quotedKey === focusAfterQuote.current && !input.current?.isFocused()) input.current?.focus();
     focusAfterQuote.current = null;
-  }, [viewingPhoto, allowViewerReply, reply, quotedKey]);
+  }, [viewingPhoto, allowViewerReply, quotedKey]);
   const gif = useInlineGif(text, gifMode && !!chat.canSendVideos && !slots.length && inChat && !viewingPhoto, peer, focused);
   const suggest = interactive && inputFocused && writable && !editing?.saving && !draft.active &&
     !draft.previewing && !file.pending && !gifMode;
@@ -1860,7 +1862,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         </Text>}
                         <TextInput ref={input} testID="composer" accessibilityLabel={editing ? 'Edit message' : gifMode ? 'Search GIFs' : 'Message'}
                           multiline submitBehavior={gifMode ? 'submit' : 'newline'}
-                          onKeyPress={gifMode || menu || emojis ? event => {
+                          onKeyPress={!viewingPhoto && (gifMode || menu || emojis) ? event => {
                             if (event.nativeEvent.key === 'Escape') {
                               if (gifMode) edit('');
                               else setCaret(undefined);
@@ -1875,11 +1877,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                             setInputFocused(true);
                             draft.focus();
                           }}
-                          onSelectionChange={({ nativeEvent }) => updateSelection(nativeEvent.selection)}
+                          onSelectionChange={viewingPhoto ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}
                           scrollEnabled={Platform.OS !== 'ios' || scrollDraft}
                           onScroll={Platform.OS === 'ios' ? event => { draftScroll.current = event.nativeEvent.contentOffset.y; } : undefined}
                           value={attributed ? undefined : text}
-                          onChange={({ nativeEvent }) => changeText(nativeEvent.text, nativeEvent.selection)}
+                          onChange={viewingPhoto ? () => setLockText(true) : ({ nativeEvent }) => changeText(nativeEvent.text, nativeEvent.selection)}
                           onBlur={() => {
                             // Send can receive focus before its press handler runs.
                             if (!emoticon.current?.undo?.pending) emoticon.current = undefined;

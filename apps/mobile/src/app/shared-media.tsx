@@ -40,7 +40,7 @@ function Tile({ message, anchors, focused, jump }: { message: Message; anchors: 
     style={[StyleSheet.absoluteFill, { opacity: viewer?.active === key ? 0 : 1 }]}>
     {message.image?.kind ? (
       <MediaButton tile onShowInChat={jump} accessibilityRole="button" accessibilityLabel={'Open ' + mediaLabel(message.image)}
-        onPress={() => open()} style={({ pressed }) => [base.center, s.fill, pressed && base.pressed]}>
+        onPress={() => open()} style={[base.center, s.fill]}>
         <ClipThumbnail message={message} focused={focused} viewing={!!viewer?.viewing} />
         <View style={s.play}>
           {message.image.kind === 'gif' ? <Text style={s.gif}>GIF</Text> :
@@ -58,7 +58,7 @@ function Photo({ message, open, jump }: { message: Message; open: (uri: string) 
   return <MediaButton tile onShowInChat={jump} accessibilityRole="button"
     accessibilityLabel={source === undefined ? 'Loading photo' : source ? label : 'Retry loading photo'}
     onPress={source === undefined ? undefined : () => source ? open(source) : retry()}
-    style={({ pressed }) => [s.fill, base.center, pressed && base.pressed]}>
+    style={({ pressed }) => [s.fill, base.center, !source && pressed && base.pressed]}>
     {source === undefined ? <DownloadProgress message={message} /> : source ?
       <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" onError={failed} />
       : <Text style={base.copy}>Retry</Text>}

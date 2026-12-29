@@ -106,8 +106,8 @@ export function focusMacControl(view: View | null) {
   if (tag != null) UIManager.dispatchViewManagerCommand(tag, 'focus', []);
 }
 
-// Reuse the hover fill for keyboard focus. For images and custom surfaces,
-// change opacity instead of drawing a rectangle over their artwork.
+// Reuse the hover fill for keyboard focus, or dim custom artwork.
+// Transcript media uses Pressable's native focus ring to keep its colors intact.
 export function MacPressable({ style, highlight, idleOpacity, onFocus, onBlur, ...props }: PressableProps & {
   highlight?: string; idleOpacity?: number; ref?: React.Ref<View>;
 }) {

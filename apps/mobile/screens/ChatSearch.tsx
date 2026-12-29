@@ -5,6 +5,7 @@ import { createContext, type ComponentRef, type ReactNode, useCallback, useConte
 import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useChat } from '../chatContext';
+import { PhotoPresentation } from '../MessagePhoto';
 import type { MessageRef } from '../model';
 import { useChatTimestamp } from '../useChatTimestamp';
 import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../useChatSearch';
@@ -107,6 +108,7 @@ export function SearchDock({ session }: { session: ConversationSearchSession }) 
 
 export function SearchPanel(props: PanelProps) {
   const { session, close, visible = true, scoped } = props;
+  const viewingPhoto = useContext(PhotoPresentation)?.viewing;
   const { base, s, color } = useStyles();
   const { bottom, vertical, chatBar } = useScreen();
   const timestamp = useChatTimestamp();
@@ -124,7 +126,7 @@ export function SearchPanel(props: PanelProps) {
   // route. Only the visible route can claim the keyboard.
   const autofocus = useRef(!selection);
   useFocusEffect(useCallback(() => {
-    if (visible && autofocus.current) {
+    if (visible && !viewingPhoto && autofocus.current) {
       autofocus.current = false;
       input.current?.focus();
       // UIKit can refuse a responder change while popping the profile.
@@ -132,16 +134,16 @@ export function SearchPanel(props: PanelProps) {
         if (!data.closing && !input.current?.isFocused()) input.current?.focus();
       });
     }
-  }, [visible, scoped, navigation]));
+  }, [visible, viewingPhoto, scoped, navigation]));
   useFocusEffect(useCallback(() => {
-    if (!visible) return;
+    if (!visible || viewingPhoto) return;
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (scoped && session.list) session.setList(false);
       else close();
       return true;
     });
     return () => handler.remove();
-  }, [visible, close, scoped, session]));
+  }, [visible, viewingPhoto, close, scoped, session]));
 
   function type(text: string) {
     localOffset.current = 0;
@@ -163,9 +165,9 @@ export function SearchPanel(props: PanelProps) {
             const tag = findNodeHandle(input.current);
             if (tag != null) void actions.resumeComposer(tag);
           } : undefined}
-          value={query} onChangeText={type} autoCorrect={false} autoCapitalize="none"
+          value={query} onChangeText={viewingPhoto ? undefined : type} autoCorrect={false} autoCapitalize="none"
           placeholder={scoped ? 'Search this chat' : 'Search'} placeholderTextColor={color.muted} returnKeyType="search"
-          onKeyPress={event => { if (event.nativeEvent.key === 'Escape') close(); }} style={s.input} />
+          onKeyPress={viewingPhoto ? undefined : event => { if (event.nativeEvent.key === 'Escape') close(); }} style={s.input} />
         {!!query && <Pressable style={base.action} accessibilityRole="button" accessibilityLabel="Clear search"
           onPress={() => { type(''); input.current?.focus(); }}>
           <SymbolView name="xmark" size={16} weight="semibold" tintColor={color.muted} />

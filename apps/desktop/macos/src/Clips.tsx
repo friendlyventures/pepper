@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
-import { NativeModules, requireNativeComponent, StyleSheet, Text, View, type ViewProps } from 'react-native';
+import { NativeModules, Pressable, requireNativeComponent, StyleSheet, Text, View, type ViewProps } from 'react-native';
 
 import { DownloadProgress } from '../../../mobile/TransferProgress';
 import { useChat } from '../../../mobile/chatContext';
@@ -7,7 +7,7 @@ import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
 import { deferredVideo } from '../../../mobile/receivedVideo';
 import { mediaBytesLabel } from '../../../mobile/mediaQuality';
-import { Glyph, MacPressable } from './ui';
+import { Glyph } from './ui';
 
 export const ClipSurface = requireNativeComponent<ViewProps & {
   gallery?: string; photoKey?: string; posterAccount?: string; loading?: boolean; deferred?: boolean;
@@ -61,7 +61,7 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
   }, [visible, deferred, attempt, key, loadImage]);
   const interactive = deferred || uri !== undefined;
   const action = deferred ? `Play video, ${mediaBytesLabel(item.image.size)}` : gif ? 'Open GIF' : 'Open video';
-  return <MacPressable testID="message-photo" accessibilityRole="button" accessible={interactive} disabled={!interactive}
+  return <Pressable testID="message-photo" accessibilityRole="button" accessible={interactive} disabled={!interactive}
     accessibilityLabel={uri === null ? 'Retry loading' : action}
     onPress={() => {
       if (deferred || uri) NativeModules.MacWindow.showPhoto(gallery, key);
@@ -76,7 +76,7 @@ function TranscriptClip({ item, size, sidePlay, visible, reduce, gallery, tile }
     </View>}
     {deferred && !tile && !sidePlay && size.height >= 96 && size.width >= 100 &&
       <Text style={styles.bytes}>{mediaBytesLabel(item.image.size)}</Text>}
-  </MacPressable>;
+  </Pressable>;
 }
 
 const styles = StyleSheet.create({

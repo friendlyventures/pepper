@@ -43,18 +43,24 @@ function Screen({ id, action }: { id: number; action?: 'forward' | 'zoom' | 'vid
         const scroll = document.querySelector<HTMLElement>('.chat-scroll')!;
         const offset = scroll.scrollTop;
         const composer = document.querySelector<HTMLTextAreaElement>('.chat-compose textarea')!;
+        const photo = document.querySelector<HTMLButtonElement>('.chat-slide:not([inert]) [aria-label="Open photo"]')!;
         if (action === 'draft') {
+          composer.focus();
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'Unsent draft');
           composer.dispatchEvent(new Event('input', { bubbles: true }));
+          composer.setSelectionRange(2, 6);
+          // click() alone skips Chromium's default focus transfer on mouse down.
+          if (photo.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))) photo.focus();
         }
-        document.querySelector<HTMLButtonElement>('.chat-slide:not([inert]) [aria-label="Open photo"]')!.click();
+        photo.click();
         setTimeout(() => {
           if (!document.querySelector('.chat-dialog[open]')) throw Error('Album did not open gallery');
           if (action === 'draft') document.querySelector<HTMLElement>('.chat-viewer-stage')!.click();
           else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
           setTimeout(() => {
             if (document.querySelector('.chat-dialog[open]') || !composer.isConnected || Math.abs(scroll.scrollTop - offset) > 1 ||
-                (action === 'draft' && composer.value !== 'Unsent draft')) {
+                (action === 'draft' && (composer.value !== 'Unsent draft' || document.activeElement !== composer ||
+                  composer.selectionStart !== 2 || composer.selectionEnd !== 6))) {
               throw Error('Gallery did not restore the conversation in place');
             }
           }, 120);

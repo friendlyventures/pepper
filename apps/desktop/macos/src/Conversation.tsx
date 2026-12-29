@@ -671,7 +671,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
               header={hasHeader} caption={!!caption.body} direction={reduceMotion ? 0 : slide?.direction ?? 0} select={selectPhoto} /> :
               item.image?.kind ? <MessageClip item={item} size={size} sidePlay={sidePlay}
                 gallery={gallery} visible={visible} reduce={reduceMotion} /> :
-              item.image && <MessagePhoto message={item} width={photoWidth} fillWidth={expandPhoto} pressable={MacPressable}
+              item.image && <MessagePhoto message={item} width={photoWidth} fillWidth={expandPhoto}
                 joinTop={hasHeader} joinBottom={!!caption.body}
                 onOpen={() => NativeModules.MacWindow.showPhoto(gallery, galleryKey(item))}
                 renderImage={(uri, onError, _, preview) => renderPhoto(gallery, galleryKey(item), uri, onError, item.image?.motionSize, preview)} />}

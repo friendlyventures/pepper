@@ -1,5 +1,5 @@
 import { requireNativeModule } from 'expo';
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, BackHandler, Keyboard, Platform, TextInput, findNodeHandle, useWindowDimensions } from 'react-native';
 import { showAlert } from '../showAlert';
 import { KeyboardController, KeyboardEvents } from 'react-native-keyboard-controller';
@@ -7,6 +7,7 @@ import Animated, { Easing, FadeIn, type DerivedValue, useAnimatedStyle, useDeriv
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useChat } from '../chatContext';
+import { PhotoPresentation } from '../MessagePhoto';
 import { attachmentHeights } from '../conversationLayout';
 import { attachmentLimit, type DraftMedia, fullDraft, prepareAttachments } from '../draftMedia';
 import { mediaQualityFor, normalizeMediaQuality } from '../mediaQuality';
@@ -173,7 +174,8 @@ export function usePhotoDraft(input: Input, enabled: boolean, bottom: number, ke
     if (warning) showAlert(added.length ? 'Some attachments couldn’t be added' : 'Couldn’t add attachment', warning);
   }
   const original = !!photos[0]?.asFile;
-  useImagePaste(input, enabled && !original, append);
+  const viewingPhoto = useContext(PhotoPresentation)?.viewing;
+  useImagePaste(input, enabled && !original && !viewingPhoto, append);
 
   const onAttach = attach ? (kind: TrayAction) => {
     if (staged.current.length || (kind === 'gif' && !gifEnabled)) return;
