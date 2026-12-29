@@ -115,6 +115,18 @@ struct ClipPlaybackTest {
         for _ in 0..<200 where clip.galleryPoster == nil { try await Task.sleep(for: .milliseconds(10)) }
         precondition(clip.galleryPoster != nil)
         precondition(player.layer?.sublayers?.contains { $0.contents != nil } == true)
+        // AppKit also reports display changes during playback. Fit the new
+        // screen without tearing down the panel, replacing the player or
+        // resetting controls when adjacent messages arrive.
+        window.addChildWindow(movie, ordered: .above)
+        let video = (player.layer as! AVPlayerLayer).player!
+        movie.setContentSize(NSSize(width: 375, height: 640))
+        player.muted = true
+        movie.select(["movie", "new"], canReply: false, canShow: true)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        precondition(movie.parent === window && movie.frame == (window.screen ?? NSScreen.main)?.frame)
+        precondition((player.layer as! AVPlayerLayer).player === video && player.playing && player.muted)
+        player.muted = false
         // The old timeline occupied the same rectangle as More and Close.
         // Check actual hit areas in both portrait and wide desktop layouts.
         let canvas = movie.contentView!
@@ -154,6 +166,8 @@ struct ClipPlaybackTest {
         precondition(photoView.image != nil)
         movie.select(["movie", "other"], canReply: false, canShow: true)
         precondition(photoView.subviews.contains { $0 is ClipSurface })
+        key(53, "\u{1b}")
+        precondition(movie.parent == nil && movie.contentView == nil)
 
         deck.sources = [:]
         precondition(layer.contents == nil)

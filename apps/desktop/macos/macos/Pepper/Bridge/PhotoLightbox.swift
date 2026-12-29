@@ -110,12 +110,14 @@ extension AppDelegate {
         _ = showPhoto(nil, gallery: gallery, key: key)
     }
 
-    private var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
+    var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
 
     func showPhoto(_ item: LightboxItem?, gallery: String, key: String) -> Bool {
         guard chats.isKeyWindow, !gallery.isEmpty, lightbox == nil, let screen = chats.screen else { return false }
         let viewer = PhotoLightbox(display: screen, item: item, gallery: gallery, key: key)
         chats.addChildWindow(viewer, ordered: .above)
+        NotificationCenter.default.addObserver(viewer, selector: #selector(PhotoLightbox.parentMoved),
+            name: NSWindow.didMoveNotification, object: chats)
         // The source thumbnail is only reachable after attaching to its window.
         if item == nil { viewer.refreshPreview(key) }
         viewer.makeKeyAndOrderFront(nil)
@@ -648,8 +650,21 @@ final class PhotoLightbox: NSPanel {
         items[key] = item
         preparePreview(key)
         refresh(key, reset: true)
-        NotificationCenter.default.addObserver(self, selector: #selector(performClose(_:)),
+        NotificationCenter.default.addObserver(self, selector: #selector(fitScreen),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    // Display changes and automatic repositioning of the parent can move
+    // a child window. Keep its Space and the running player intact.
+    @objc fileprivate func parentMoved(_ notification: Notification) {
+        // AppKit offsets its child windows after notifying the parent.
+        DispatchQueue.main.async { [weak self] in self?.fitScreen() }
+    }
+
+    @objc private func fitScreen(_ notification: Notification? = nil) {
+        guard let parent, let screen = parent.screen ?? self.screen ?? NSScreen.main else { return }
+        if frame != screen.frame { setFrame(screen.frame, display: true) }
+        canvas?.needsLayout = true
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -980,6 +995,8 @@ final class PhotoLightbox: NSPanel {
 
     override func close() {
         guard let chat = parent else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: chat)
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let restoreFocus = isKeyWindow && NSApp.isActive
         send(["closed": true])
         if let sheet = attachedSheet { endSheet(sheet, returnCode: .cancel) }

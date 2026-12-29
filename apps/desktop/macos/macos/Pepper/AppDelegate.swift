@@ -174,6 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // The Dock should bring the current viewer or its save sheet forward.
+        if let lightbox {
+            (lightbox.attachedSheet ?? lightbox).makeKeyAndOrderFront(nil)
+            return false
+        }
         Self.showConversationWindow()
         return true
     }
