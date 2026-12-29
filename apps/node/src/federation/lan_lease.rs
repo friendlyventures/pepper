@@ -108,6 +108,8 @@ mod tests {
         anyhow::bail!("endpoint closed before candidate changed")
     }
 
+    const TEST_LAN: [u8; 4] = [192, 168, 34, 23];
+
     #[tokio::test]
     async fn updates_and_withdraws_on_disconnect_then_releases_on_shutdown() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -120,7 +122,7 @@ mod tests {
             .find(|a| a.is_ipv4())
             .context("IPv4")?
             .port();
-        let first = SocketAddr::from(([192, 168, 34, 23], port));
+        let first = SocketAddr::from((TEST_LAN, port));
         let next = SocketAddr::from(([10, 11, 12, 13], port));
         let broker = async {
             let (mut stream, _) = listener.accept().await?;
@@ -196,14 +198,15 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_untrusted_or_truncated_lease_responses() -> Result<()> {
+        let lan = std::net::Ipv4Addr::from(TEST_LAN);
         for line in [
             "OK 8.8.8.8:45000\n",
             "OK 127.0.0.1:45000\n",
             "OK 169.254.1.3:45000\n",
-            "OK 192.168.1.1:45001\n",
-            "OK 192.168.1.1:45000",
+            &format!("OK {lan}:45001\n"),
+            &format!("OK {lan}:45000"),
             "ERR request refused\n",
-            "OK 192.168.1.1:45000               \n",
+            &format!("OK {lan}:45000               \n"),
         ] {
             let (mut broker, client) = UnixStream::pair()?;
             broker.write_all(line.as_bytes()).await?;
