@@ -80,8 +80,10 @@ export function VideoControls({ player, playing, toggle }: {
     </button>
     <input type="range" aria-label="Volume" min={0} max={100} value={Math.round(100 * volume)}
       style={fill(volume)} onChange={e => {
-        player.volume = e.currentTarget.valueAsNumber / 100;
-        player.muted = false;
+        const level = e.currentTarget.valueAsNumber / 100;
+        // Keep the last audible setting for M, just as the Mac player does.
+        if (level > 0) player.volume = level;
+        player.muted = level === 0;
       }}/>
   </div>;
 }

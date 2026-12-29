@@ -221,6 +221,14 @@ window.steps = {
     const clip = video();
     const seek = document.querySelector('input[aria-label="Seek"]');
     await until(() => seek && Number(seek.max) === clip.duration, 'Seek bar did not load');
+    // Lowering volume to zero should never turn a quiet movie up to full volume on unmute.
+    const volume = document.querySelector('input[aria-label="Volume"]');
+    for (const value of [32, 0]) {
+      volume.valueAsNumber = value;
+      volume.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    check(!clip.muted && clip.volume === 0.32, 'Unmute lost the previous volume');
     seek.focus();
     // A 5s step clamps at either end of this 4s fixture. It must not page
     // the gallery or trigger a new download.
