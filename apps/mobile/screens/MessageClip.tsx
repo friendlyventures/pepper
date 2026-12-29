@@ -10,7 +10,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { useChat } from '../chatContext';
 import { hdrPlaybackClip } from '../hdrPlayback';
 import { canPreloadMedia, galleryKey } from '../mediaGallery';
-import { mediaBytesLabel } from '../mediaQuality';
+import { VideoBadge, useVideoBadge } from './VideoBadge';
 import { motionVideoBase64 } from '../motionPhoto';
 import { useMediaSource } from '../useMediaSource';
 import { deferredVideo } from '../receivedVideo';
@@ -59,7 +59,7 @@ function Clip({ identity, corners, message, gif, size }: {
   const { viewer, thumbnail, hidden } = useMediaAnchor(message, corners);
   const expanded = viewer?.origin === thumbnail;
   const copyActions = useContext(MediaCopyActions);
-  const compact = shortVideo(message, size);
+  const compact = shortVideo(message, size) || (size.height < 110 && size.width >= 84);
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [failed, setFailed] = useState(false);
@@ -72,29 +72,30 @@ function Clip({ identity, corners, message, gif, size }: {
     return () => sub.remove();
   }, []);
 
+  const badge = useVideoBadge(message, visible && foreground && focused && !viewer?.viewing);
+
   // Only visible clips get native players, temporary files or a place in
   // the media download queue, even when FlatList keeps other rows mounted.
   return (
     <View ref={thumbnail} collapsable={false} style={[s.clip, size, { backgroundColor: color.panel, opacity: hidden ? 0 : 1 }]}>
       {deferredVideo(message) ?
-        <Pressable accessibilityRole="button" accessibilityLabel={`Play video, ${mediaBytesLabel(message.image.size)}`}
+        <Pressable accessibilityRole="button" accessibilityLabel={badge ? `Play video, ${badge}` : 'Play video'}
           {...copyActions} testID="message-video" style={s.player} onPress={() => viewer?.present({ message, thumbnail, corners })}>
           {poster ? <Poster frame={poster} /> : visible && foreground && focused && !viewer?.viewing &&
             <DeferredPoster message={message} />}
           <View style={[s.play, compact && s.shortPlay]}>
             <SymbolView name="play.fill" tintColor={mediaControl.ink} size={compact ? 15 : 22} />
           </View>
-          {!compact && size.height >= 96 && size.width >= 100 &&
-            <Text style={s.bytes}>{mediaBytesLabel(message.image.size)}</Text>}
         </Pressable>
         : failed ? <Pressable accessibilityRole="button" onPress={() => setFailed(false)}>
         <Text style={{ color: color.primary }}>Retry</Text>
       </Pressable>
         : expanded || (visible && foreground && focused) ?
           <LocalClip message={message} width={size.width} poster={poster} fail={() => setFailed(true)}>
-            {uri => <Playback uri={uri} identity={identity} gif={gif} compact={compact} viewing={!!viewer?.viewing}
+            {uri => <Playback uri={uri} identity={identity} gif={gif} compact={compact} badge={badge} viewing={!!viewer?.viewing}
               fail={() => setFailed(true)} open={startTime => viewer?.present({ message, thumbnail, corners, uri, startTime })} />}
           </LocalClip> : poster && <Poster frame={poster} blurred />}
+      {!failed && <VideoBadge label={badge} compact={compact} />}
     </View>
   );
 }
@@ -212,12 +213,21 @@ function PreviewFrame({ message, onFrame }: {
   message: Message;
   onFrame: (frame: VideoThumbnail | null) => void;
 }) {
-  const { loadVideo, loadVideoPreview } = useChat();
+  const { loadVideo, loadVideoPreview, videoDurations } = useChat();
+  const replay = useRef<string>(undefined);
   const uri = useTemporaryClip(async active => {
     const data = await loadVideoPreview?.(message, active);
     return data?.startsWith(prefix) ? data.slice(prefix.length) : undefined;
-  }, () => onFrame(null), undefined, () => cachedClip(message, loadVideo));
-  return uri ? <ExtractPoster uri={uri} onFrame={onFrame} quiet /> : null;
+  }, () => onFrame(null), undefined, () => {
+    const lease = cachedClip(message, loadVideo);
+    replay.current = lease?.file.uri;
+    return lease;
+  });
+  return uri ? <ExtractPoster uri={uri} onFrame={(frame, seconds) => {
+    // Sparse previews are single-frame movies. Only a full replay has a real clock.
+    if (seconds && replay.current === uri) videoDurations?.set(message, seconds);
+    onFrame(frame);
+  }} quiet /> : null;
 }
 
 function ClipStill({ message }: { message: Message }) {
@@ -242,7 +252,7 @@ function ClipStill({ message }: { message: Message }) {
 let extraction = Promise.resolve();
 function ExtractPoster({ uri, poster, onFrame, quiet }: {
   quiet?: boolean;
-  uri: string; poster?: VideoThumbnail; onFrame: (frame: VideoThumbnail | null) => void;
+  uri: string; poster?: VideoThumbnail; onFrame: (frame: VideoThumbnail | null, seconds?: number) => void;
 }) {
   const ready = useEffectEvent(onFrame);
   useEffect(() => {
@@ -274,7 +284,7 @@ function ExtractPoster({ uri, poster, onFrame, quiet }: {
           if (!loaded) return ready(null);
         }
         const [still] = await player.generateThumbnailsAsync([0], { maxWidth: 320, maxHeight: 320 });
-        if (active) ready(still ?? null);
+        if (active) ready(still ?? null, player.duration);
       } finally { player.release(); }
     }).catch(() => { if (active) ready(null); });
     return () => { active = false; cancelWait?.(); };
@@ -341,8 +351,8 @@ function useClipStatus(player: VideoPlayer) {
   return useSyncExternalStore(subscribe, () => player.status);
 }
 
-function Playback({ uri, identity, gif, compact, viewing, open, fail }: {
-  uri: string; identity: string; gif: boolean; compact: boolean; viewing: boolean; open?: (startTime: number) => void; fail: () => void;
+function Playback({ uri, identity, gif, compact, badge, viewing, open, fail }: {
+  uri: string; identity: string; gif: boolean; compact: boolean; badge?: string; viewing: boolean; open?: (startTime: number) => void; fail: () => void;
 }) {
   const reduced = useReducedMotion();
   const player = useClipPlayer(uri, gif);
@@ -364,7 +374,7 @@ function Playback({ uri, identity, gif, compact, viewing, open, fail }: {
     </>
   );
   if (!open) return surface;
-  return <Pressable accessibilityRole="button" accessibilityLabel={gif ? 'Open GIF' : 'Play video'} {...copyActions}
+  return <Pressable accessibilityRole="button" accessibilityLabel={gif ? 'Open GIF' : badge ? `Play video, ${badge}` : 'Play video'} {...copyActions}
     testID="message-video" onPress={() => open(player.currentTime)} style={s.player}>{surface}</Pressable>;
 }
 
@@ -439,12 +449,18 @@ type SurfaceProps = ClipPage & {
 };
 
 export function ClipSurface({ uri, gif, loop = gif, startTime, previewMuted, playing, onEnd, onReady, fail, contentFit = 'contain', hdr, galleryMessage, current = true, onFrameState, connectControls }: SurfaceProps) {
+  const { videoDurations } = useChat();
   const player = useClipPlayer(uri, loop, startTime, previewMuted);
   // The controls belong to the viewer, outside the zooming/paging surface.
   // Drop their binding before Expo releases or replaces this decoder.
   useLayoutEffect(() => connectControls?.(player), [connectControls, player]);
   const status = useClipStatus(player);
   const [rendered, setRendered] = useState(false);
+  useEffect(() => {
+    if (status === 'readyToPlay' && galleryMessage?.image?.kind === 'video' && !videoDurations?.get(galleryMessage)) {
+      videoDurations?.set(galleryMessage, player.duration);
+    }
+  }, [galleryMessage, player, status, videoDurations]);
   const poster = usePoster(player, galleryMessage && galleryKey(galleryMessage),
     status === 'readyToPlay' && (playing || (Platform.OS === 'android' && !current && !gif)), true);
   // A paused Android texture can report its first frame while still black offscreen.
@@ -612,8 +628,6 @@ function SelectedVideo({ message, current, ...props }: GalleryVideoProps) {
 }
 
 const s = StyleSheet.create({
-  bytes: { marginTop: 6, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12,
-    overflow: 'hidden', color: mediaControl.ink, backgroundColor: mediaControl.fill },
   clip: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   player: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   loading: { width: 46, height: 46, borderRadius: 23, overflow: 'hidden', backgroundColor: mediaControl.fill },

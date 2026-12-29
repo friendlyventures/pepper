@@ -83,7 +83,11 @@ export function cachedClip(message: Message, load: Loader) {
   return borrow(message, videoReplayKey(message, load), false);
 }
 
-function borrow(message: Message, key: string | undefined, playback: boolean): ClipLease | undefined {
+export function hasCachedClip(message: Message, load: Loader) {
+  return !!availableClip(message, videoReplayKey(message, load));
+}
+
+function availableClip(message: Message, key: string | undefined) {
   if (!key) return;
   try {
     index();
@@ -93,9 +97,15 @@ function borrow(message: Message, key: string | undefined, playback: boolean): C
       discard(entry);
       return;
     }
-    if (playback) entry.touched = Date.now();
-    return hold(entry);
+    return entry;
   } catch { return; }
+}
+
+function borrow(message: Message, key: string | undefined, playback: boolean): ClipLease | undefined {
+  const entry = availableClip(message, key);
+  if (!entry) return;
+  if (playback) entry.touched = Date.now();
+  return hold(entry);
 }
 
 export async function playClip(message: Message, load: Loader, active: () => boolean): Promise<ClipLease> {

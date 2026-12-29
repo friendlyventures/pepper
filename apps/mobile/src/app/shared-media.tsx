@@ -10,6 +10,7 @@ import { type MediaAnchor, PhotoPresentation, usePhotoSource } from '../../Messa
 import { DownloadProgress } from '../../TransferProgress';
 import { mediaLabel, type Message } from '../../model';
 import { AttachmentRow } from '../../screens/AttachmentRow';
+import { VideoBadge, useVideoBadge } from '../../screens/VideoBadge';
 import { ClipThumbnail } from '../../screens/MessageClip';
 import { MotionBadge } from '../../screens/MotionBadge';
 import { Screen, useScreen } from '../../screens/Screen';
@@ -27,6 +28,7 @@ function Tile({ message, anchors, focused, jump }: { message: Message; anchors: 
   const viewer = useContext(PhotoPresentation);
   const thumbnail = useRef<React.ComponentRef<typeof View>>(null);
   const key = galleryKey(message);
+  const badge = useVideoBadge(message, focused && !viewer?.viewing);
   useLayoutEffect(() => {
     anchors.set(key, { thumbnail });
     return () => { anchors.delete(key); };
@@ -39,9 +41,10 @@ function Tile({ message, anchors, focused, jump }: { message: Message; anchors: 
   return <View ref={thumbnail} collapsable={false}
     style={[StyleSheet.absoluteFill, { opacity: viewer?.active === key ? 0 : 1 }]}>
     {message.image?.kind ? (
-      <MediaButton tile onShowInChat={jump} accessibilityRole="button" accessibilityLabel={'Open ' + mediaLabel(message.image)}
+      <MediaButton tile onShowInChat={jump} accessibilityRole="button" accessibilityLabel={badge ? `Open video, ${badge}` : 'Open ' + mediaLabel(message.image)}
         onPress={() => open()} style={[base.center, s.fill]}>
         <ClipThumbnail message={message} focused={focused} viewing={!!viewer?.viewing} />
+        <VideoBadge label={badge} tile />
         <View style={s.play}>
           {message.image.kind === 'gif' ? <Text style={s.gif}>GIF</Text> :
             <SymbolView name="play.fill" size={12} tintColor={mediaControl.ink} />}
