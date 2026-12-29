@@ -420,6 +420,7 @@ impl Hub {
             started,
             answered: None,
             signals: [None, None],
+            observations: Default::default(),
             remote: Some(Session::new(home, peer, id, started, 1)),
         });
         member.wake();

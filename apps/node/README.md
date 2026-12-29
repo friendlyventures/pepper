@@ -392,7 +392,7 @@ Both sync feeds can return `deletions` with `{sender,id,submissionId?}`. Group d
 
 ### Foreground voice signaling
 
-Check authenticated sync for `callsVersion: 1`. This flag describes the signaling API only. A device with a working voice engine sends `POST /v1/calls` with `{"action":"sync"}` on foreground and every 15 seconds. The node grants a 45-second foreground lease. Both normal sync and calls responses carry a device-independent `callsRevision`, an opaque safe integer that changes on restart. Refresh call state when normal sync returns a different value from the last call snapshot. Ignore ordinary message wakes with the same value. Never use this revision as a history cursor.
+Check authenticated sync for `callsVersion: 1`. This flag describes the signaling API only. A device with a working voice engine sends `POST /v1/calls` with `{"action":"sync"}` on foreground and every 15 seconds. The node grants a 45-second foreground lease. Both normal sync and call state pages carry a device-independent `callsRevision`, an opaque safe integer that changes on restart. Refresh call state when normal sync returns a different value from the last call snapshot. Ignore ordinary message wakes with the same value. Never use this revision as a history cursor.
 
 On subsequent refreshes include `after` with the last completed history sequence. To check an open conversation, include `probe` with its peer ID on entry and during refreshes. The `peers` array includes only the eligible requested contact and the peer of a call visible to the requesting device. Other actions do not take `probe`. Peers on another home must negotiate `pepper/calls/1`. The node caches successful checks for 30 seconds and negative checks for 5 seconds. Never scan a whole address book.
 
@@ -400,6 +400,16 @@ On subsequent refreshes include `after` with the last completed history sequence
 - Only the initiating and first answering devices see the connected `active` call. Connected here means the invitation was accepted. Verify the media path separately before starting a call timer. The `signal` action takes the same call ID, an increasing positive safe integer `generation` and up to 16 KiB of UTF-8 `data`. Only the latest remote generation is available in `active.signal`, so send a complete negotiation snapshot. Address changes and candidate exchange belong here after consent. Signaling may use ordinary relays and is visible to the participating homes. Never send audio, video, screen contents or private keys through this interface.
 - The response includes `active`, `history`, `more`, `seen` and `missed`. Times are Unix milliseconds. With no `after` cursor the latest 100 completed rows arrive in ascending sequence order. For catch-up supply `after: 0` then request each next page using its last `seq` while `more` is true. Send `action: seen` with `through` set to a displayed sequence. Retrying the same or an earlier cursor cannot move it backwards. This cursor is shared across paired devices and separate from message unread counts.
 - A device losing authorization loses access to the call. A restart interrupts transient calls. History contains peer IDs, direction, call IDs, timestamps and outcomes. Negotiation data stays in memory. Deleting the account clears that account’s call history.
+
+#### Optional address observation
+
+Only an authenticated Iroh device session gets `callsObservation: 1` in call state pages. After acceptance, the two participating devices can each ask their own paired home how a fresh voice socket appears to it. Use the endpoint ID from the paired device URL and verify that the authenticated owner matches that ID. Ignore any observer suggested by another caller. Skip observation if the flag is absent.
+
+1. Before publishing a signal, send `{"action":"observe","id":"<call UUID>","generation":1,"endpoint":"<voice endpoint ID>"}` to `/v1/calls`. Use a fresh endpoint and an increasing local generation. The reply contains `version`, `owner`, up to eight IP socket `addresses` and `ttlMs` of at most 5000. The peer never receives this reply.
+2. Dial only that authenticated owner from the voice socket with `pepper/voice-observe/1`. Require an IP path, send no application data and hold the connection open.
+3. Repeat the owner request with `action: observation`. A null `address` means the handshake is pending. Retry briefly within the original deadline. A successful report contains `version`, `owner`, `endpoint` and a single observed IP socket `address`. Confirm it once against the open connection and generation. An observation does not establish Internet reachability.
+
+Each participant has one slot, with at most 64 outstanding permits across the process. Expiration, ending the call, losing authorization or publishing that generation invalidates an outstanding permit. A stale request returns 409 and capacity limits return 429. These two requests never return history or advance call revisions. Keep addresses and proofs transient.
 
 ### Media quality
 

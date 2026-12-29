@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use uuid::Uuid;
 
+#[path = "call_observer.rs"]
+pub(crate) mod observer;
 #[path = "call_peer.rs"]
 pub(crate) mod peer;
 
@@ -24,6 +26,16 @@ pub(crate) enum Request {
     Sync {
         after: Option<i64>,
         probe: Option<EndpointId>,
+    },
+    Observe {
+        id: Uuid,
+        generation: i64,
+        endpoint: EndpointId,
+    },
+    Observation {
+        id: Uuid,
+        generation: i64,
+        endpoint: EndpointId,
     },
     Invite {
         peer: EndpointId,
@@ -113,6 +125,7 @@ struct Call {
     started: i64,
     answered: Option<i64>,
     signals: [Option<(i64, String)>; 2],
+    observations: [observer::Slot; 2],
     remote: Option<peer::Session>,
 }
 
@@ -267,6 +280,9 @@ impl Hub {
     }
 
     fn expire_at(&mut self, i: usize, time: i64) -> Result<()> {
+        for slot in &mut self.live[i].observations {
+            slot.expire();
+        }
         let call = &self.live[i];
         if call.remote.as_ref().is_some_and(|r| r.until <= time) {
             self.complete(i, time, "interrupted")?;
@@ -370,6 +386,7 @@ impl Hub {
             started: time,
             answered: None,
             signals: [None, None],
+            observations: Default::default(),
             remote: (!local).then(|| peer::Session::new(home, peer, id, time, 0)),
         });
         self.members[&me].wake();
@@ -390,6 +407,7 @@ impl Hub {
         use Request::*;
         let id = match request {
             Sync { after, .. } => return Ok(after),
+            Observe { .. } | Observation { .. } => unreachable!(),
             Seen { through } => {
                 self.members[&me].with(|s| {
                     let latest: i64 = s.db.query_row(
@@ -474,6 +492,7 @@ impl Hub {
                     }
                     ensure!(generation > *seq, Denied::CallUnavailable);
                 }
+                call.observations[side].published(generation);
                 call.signals[side] = Some((generation, data));
                 if let Some(remote) = &call.remote {
                     remote.update(call);
@@ -511,6 +530,12 @@ impl Hub {
             s.account.id
         };
         self.expire_for(me, time)?;
+        if matches!(
+            request,
+            Request::Observe { .. } | Request::Observation { .. }
+        ) {
+            return self.observation(home, me, device, request, time);
+        }
         let probe = match &request {
             Request::Sync { probe, .. } => *probe,
             _ => None,
@@ -569,6 +594,13 @@ impl Hub {
             }
         }
         response["peers"] = json!(peers);
+        if home
+            .observer
+            .as_ref()
+            .is_some_and(|owner| owner.id() == me && !owner.is_closed())
+        {
+            response["callsObservation"] = json!(1);
+        }
         Ok(response)
     }
 }

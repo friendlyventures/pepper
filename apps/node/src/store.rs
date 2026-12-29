@@ -439,6 +439,8 @@ pub struct Shared {
     calls: Arc<Mutex<calls::Hub>>,
     store: Arc<Mutex<Store>>,
     probe: Option<crate::federation::CapabilityProbe>,
+    // Installed only on the authenticated device protocol listener.
+    pub(crate) observer: Option<iroh::Endpoint>,
 }
 
 pub(crate) struct WeakShared(
@@ -452,6 +454,7 @@ impl WeakShared {
             store: self.0.upgrade()?,
             calls: self.1.upgrade()?,
             probe: None,
+            observer: None,
         })
     }
 }
@@ -470,6 +473,7 @@ impl Shared {
                 .unwrap_or_default(),
             store: Arc::new(Mutex::new(store)),
             probe: None,
+            observer: None,
         }
     }
 

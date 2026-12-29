@@ -12,7 +12,7 @@ use iroh::{
     endpoint::{BindOpts, ConnectOptions, Connection, presets},
 };
 use iroh_relay::server::{Access, AccessControl, ClientRequest, RelayConfig, Server, ServerConfig};
-use pepper_relays::{Relays, endpoint_builder};
+use pepper_relays::{Relays, endpoint_builder, voice::observation};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -261,6 +261,7 @@ fn inbound_alpns(writes: MediaWrites, iroh_devices: bool, primary: bool) -> Vec<
             alpns.push(bot::ALPN.to_vec());
             alpns.extend(peer_alpns(PROFILE_PROTOCOLS));
         }
+        alpns.push(observation::PROTOCOL.to_vec());
         alpns.push(device::PROTOCOL.to_vec());
         alpns.push(device::WAKE_PROTOCOL.to_vec());
     }
@@ -563,6 +564,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
     let devices = Arc::new(Semaphore::new(16));
     let watchers = Arc::new(Semaphore::new(16));
     let calls = Arc::new(Semaphore::new(6));
+    let observers = Arc::new(Semaphore::new(4));
     let contacts = Arc::new(Semaphore::new(8));
     let repairs = Arc::new(Semaphore::new(4));
     let group_slots = Arc::new(Semaphore::new(10));
@@ -577,6 +579,9 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
         let devices = devices.clone();
         let watchers = watchers.clone();
         let calls = calls.clone();
+        let observers = observers.clone();
+        let owner = endpoint.clone();
+        let received = Instant::now();
         let contacts = contacts.clone();
         let repairs = repairs.clone();
         let group_slots = group_slots.clone();
@@ -585,6 +590,17 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                 return;
             };
             match peer_protocol(connection.alpn()) {
+                observation::PROTOCOL => {
+                    drop(slot);
+                    let Ok(_slot) = observers.try_acquire_owned() else {
+                        return;
+                    };
+                    let _ = timeout(
+                        Duration::from_secs(5),
+                        crate::store::calls::observer::accept(db, local, connection, received),
+                    )
+                    .await;
+                }
                 crate::store::calls::peer::PROTOCOL => {
                     drop(slot);
                     let Ok(_call) = calls.try_acquire_owned() else {
@@ -669,6 +685,10 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     let watch = connection.alpn() == device::WAKE_PROTOCOL;
                     let pool = if watch { watchers } else { devices };
                     if let Ok(_device) = pool.try_acquire_owned() {
+                        let mut db = db;
+                        if !watch {
+                            db.observer = Some(owner);
+                        }
                         let _ = device::serve_iroh(db, connection).await;
                     }
                 }
@@ -1442,12 +1462,18 @@ fn call_alpn_is_peer_only_with_no_legacy_alias() {
     let call = crate::store::calls::peer::PROTOCOL;
     let alias = b"codename/calls/1";
     assert_eq!(peer_alpns(&[call]), vec![call.to_vec()]);
+    assert_eq!(
+        peer_alpns(&[observation::PROTOCOL]),
+        vec![observation::PROTOCOL.to_vec()]
+    );
     assert_eq!(peer_protocol(alias), alias);
     for devices in [false, true] {
         let names = inbound_alpns(MediaWrites::LargeVideo, devices, true);
         assert!(names.contains(&call.to_vec()));
         assert!(!names.contains(&alias.to_vec()));
         assert_eq!(names.contains(&device::PROTOCOL.to_vec()), devices);
+        assert_eq!(names.contains(&observation::PROTOCOL.to_vec()), devices);
+        assert!(!names.contains(&b"codename/voice-observe/1".to_vec()));
         assert_eq!(names.contains(&device::WAKE_PROTOCOL.to_vec()), devices);
     }
 }
