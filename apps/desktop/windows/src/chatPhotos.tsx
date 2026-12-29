@@ -1,5 +1,5 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactEventHandler, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Ellipsis, Image, Pause, Play, Reply, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Ellipsis, Image, Play, Reply, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { photoQuote, photoQuoteSize } from '../../shared/photoReply';
 import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
@@ -18,6 +18,8 @@ import { canPlayHdr, inlineVideo, videoRenditions } from './videoRenditions';
 import { copyClip, copyPhoto, photoMenu, sharedMediaMenu, saveFile, savePhoto } from './shell';
 import { GifPosterContext, posterKey } from './gifPosters';
 import { Glass } from './Glass';
+import { videoControlsIdleMs } from '../../../mobile/videoControls';
+import { toggleMute, VideoControls } from './VideoControls';
 import { PhotoDownload } from './TransferProgress';
 import './album.css';
 
@@ -205,9 +207,8 @@ export function BubblePhoto({ message, open, children, menu, showDownload = true
   </div>;
 }
 
-// Stop audio synchronously when the keyed page leaves the DOM.
-function stopOnDetach(player: HTMLVideoElement | null) {
-  if (player) return player.loop ? watchGif(player, false) : () => player.pause();
+function watchGalleryGif(player: HTMLVideoElement | null) {
+  if (player) return watchGif(player, false);
 }
 
 // Mount only on explicit playback. The still stays underneath through decode
@@ -348,6 +349,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
   const [muted, setMuted] = useState(true);
   const [visible, setVisible] = useState(true);
   const [zoom, setZoom] = useState(1);
+  const [player, setPlayer] = useState<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [decoded, setDecoded] = useState<string>();
@@ -387,8 +389,15 @@ function MediaViewer(props: GalleryPage | Portrait) {
     window.clearTimeout(timer.current);
     setVisible(true);
     if (!menuOpen.current) timer.current = window.setTimeout(() => {
-      if (!controls.current?.matches(':hover, :has(:focus-visible)')) hide();
-    }, 2500);
+      const hud = controls.current;
+      if (!hud || hud.matches(':hover, :has(:focus-visible, :active)')) return;
+      // A mouse click can leave the seek bar focused without a focus ring.
+      // Don't let an invisible slider consume gallery arrows.
+      if (video && document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      hide();
+    }, video ? videoControlsIdleMs : 2500);
   };
   const finishMotion = (failed: boolean) => {
     setMotion(undefined);
@@ -407,7 +416,6 @@ function MediaViewer(props: GalleryPage | Portrait) {
       } catch { finishMotion(true); }
       return;
     }
-    const player = surface.current?.querySelector('video');
     if (!player) return;
     if (player.paused) void player.play().catch(() => {});
     else player.pause();
@@ -468,12 +476,18 @@ function MediaViewer(props: GalleryPage | Portrait) {
   });
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
     const command = event.ctrlKey || event.metaKey;
+    // Native sliders own their arrow keys. The rest of the viewer pages the gallery.
+    if (event.target instanceof HTMLInputElement && event.target.type === 'range' && event.key.startsWith('Arrow')) return;
     if (event.key === 'ArrowLeft') navigate?.(-1);
     else if (event.key === 'ArrowRight') navigate?.(1);
     else if (command && event.key.toLowerCase() === 'r' && reply) reply();
     else if (command && event.key.toLowerCase() === 's') void act('save');
     else if (command && event.key.toLowerCase() === 'c') void act('copy');
     else if (command && event.key.toLowerCase() === 'w') dismiss();
+    else if (player && !command && !event.altKey && event.key.toLowerCase() === 'm') {
+      show();
+      if (!event.repeat) toggleMute(player);
+    }
     else if (event.key === 'Enter' && uri === null) retry?.();
     else if (event.key === ' ' && (video || motionSize) && !(event.target instanceof HTMLButtonElement)) {
       if (!event.repeat) togglePlayback();
@@ -523,7 +537,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
   // Match the active DOM hierarchy so promotion keeps the very same img.
   // No hidden HUD, player, shortcuts, or document listeners.
   if (!selected) return <div hidden><div>{still}</div></div>;
-  return <div className="chat-viewer" onMouseMove={show} onFocus={show} data-hud={visible || !!error} data-video={video}>
+  return <div className="chat-viewer" onMouseMove={show} onFocus={show} data-hud={visible || !!error || (video && !playing)} data-video={video}>
     <div className="chat-viewer-stage" ref={surface} data-zoom={zoom > 1}
       style={{ '--aspect': aspect, '--zoom': zoom } as CSSProperties}
       onClick={e => {
@@ -545,9 +559,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
       onPointerDown={e => {
         dragged.current = false;
         const stage = e.currentTarget;
-        // Leave native video seek and volume controls at fit-to-screen scale.
-        if (!e.isPrimary || e.button !== 0 || (video && zoom === 1 && e.target instanceof HTMLVideoElement &&
-            e.clientY > e.target.getBoundingClientRect().bottom - 64)) return;
+        if (!e.isPrimary || e.button !== 0) return;
         touch.current = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
         if (zoom > 1) stage.setPointerCapture(e.pointerId);
       }}
@@ -574,9 +586,10 @@ function MediaViewer(props: GalleryPage | Portrait) {
         if (zoom === 1 && !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) onWheel?.(e.deltaX);
       }}>
       {uri === null ? <button onClick={retry}>Retry</button> : !uri ? null
-        : gif || video ? <video ref={stopOnDetach} aria-label={caption || (gif ? 'GIF' : 'Video')} src={uri}
-          autoPlay={video && initial !== undefined} controls={video && zoom === 1} muted={gif} loop={gif} playsInline disablePictureInPicture
-          controlsList="nofullscreen nodownload noremoteplayback" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={failed} onLoadStart={onLoadStart}/>
+        : gif || video ? <video ref={video ? setPlayer : watchGalleryGif} aria-label={caption || (gif ? 'GIF' : 'Video')} src={uri}
+          autoPlay={video && initial !== undefined} muted={gif} loop={gif} playsInline disablePictureInPicture
+          disableRemotePlayback onPlay={video ? () => { setPlaying(true); show(); } : undefined}
+          onPause={video ? () => setPlaying(false) : undefined} onError={failed} onLoadStart={onLoadStart}/>
         : still}
       {preview && <img alt="" src={preview} inert draggable={false} style={{ pointerEvents: 'none' }}
         className={previous ? 'chat-previous-frame' : undefined}/>}
@@ -599,9 +612,6 @@ function MediaViewer(props: GalleryPage | Portrait) {
       <div data-glass="toolbar" role="group" aria-label={total > 1 ? 'Media ' + (position + 1) + ' of ' + total : 'Media'}>
         <Glass/>
         {reply && <button aria-label="Reply" title="Reply (Ctrl+R)" aria-keyshortcuts="Control+R" onClick={reply}><Reply/></button>}
-        {video && <button aria-label={playing ? 'Pause' : 'Play'} disabled={!uri} onClick={togglePlayback}>
-          {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}
-        </button>}
         <button aria-label="More actions" aria-haspopup="menu" title="More actions" disabled={!canOpenMenu}
           onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
@@ -609,6 +619,7 @@ function MediaViewer(props: GalleryPage | Portrait) {
           }}><Ellipsis/></button>
         <button aria-label="Close" onClick={dismiss}><X/></button>
       </div>
+      {player && <VideoControls player={player} playing={playing} toggle={togglePlayback}/>}
       {position > 0 && <button aria-label="Previous media" onClick={() => navigate?.(-1)}><ChevronLeft/></button>}
       {position < total - 1 && <button aria-label="Next media" onClick={() => navigate?.(1)}><ChevronRight/></button>}
       {error && <p role="alert">{error}</p>}

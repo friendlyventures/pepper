@@ -218,6 +218,17 @@ window.steps = {
     open(1);
     await until(() => video()?.readyState >= 2, 'First AVC clip failed to decode');
     check(reads.join() === '1A', 'Fetched adjacent video');
+    const clip = video();
+    const seek = document.querySelector('input[aria-label="Seek"]');
+    await until(() => seek && Number(seek.max) === clip.duration, 'Seek bar did not load');
+    seek.focus();
+    // A 5s step clamps at either end of this 4s fixture. It must not page
+    // the gallery or trigger a new download.
+    for (const [key, time] of [['ArrowRight', clip.duration], ['ArrowLeft', 0]]) {
+      seek.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await until(() => !clip.seeking && clip.currentTime === time, 'Seek failed');
+      check(clip === video() && clip.paused && reads.length === 1, 'Seek changed media or resumed playback');
+    }
     return play();
   },
   async next() { await next(); return play(); },
