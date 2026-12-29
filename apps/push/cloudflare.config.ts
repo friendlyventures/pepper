@@ -1,7 +1,7 @@
 import { bindings, defineConfig, exports } from 'cf/config';
 import * as entrypoint from './worker.js' with { type: 'cf-worker' };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   accountId: '43bb1a2dabe2753e57c828c042d42796',
   worker: {
     name: 'pepper-push',
@@ -17,10 +17,18 @@ export default defineConfig({
       PEPPER_APNS_KEY: bindings.secret(),
       PEPPER_APNS_KEY_ID: bindings.secret(),
       PEPPER_ROUTE_KEY: bindings.secret(),
+      PEPPER_CALL_BUILD: bindings.text(mode === 'ringing' ? 'production' : 'off'),
+      // This release mode declares only the production verification path.
+      // The owner supplies the values separately. Never ship a device list.
+      ...(mode === 'ringing' ? {
+        PEPPER_CALL_RINGS: bindings.secret(),
+        PEPPER_CALL_APP_ATTEST: bindings.secret(),
+        PEPPER_CALL_APP_ID_PREFIX: bindings.secret(),
+      } : {}),
     },
     domains: ['push.peppermessenger.com'],
     workersDev: false,
     previewUrls: false,
     observability: { enabled: false, logs: { enabled: false }, traces: { enabled: false } },
   },
-});
+}));

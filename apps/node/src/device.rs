@@ -64,6 +64,7 @@ impl From<anyhow::Error> for Failure {
             | CaptionReactionsUnavailable
             | ForwardsUnavailable
             | Conflict
+            | CallUnavailable
             | StaleBotProfile
             | StaleEdit
             | NameTaken
@@ -105,6 +106,7 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/pins",
     "/v1/pin-layout",
     "/v1/drafts",
+    "/v1/calls",
     "/v1/profile",
     "/v1/photo",
     "/v1/image",
@@ -362,6 +364,7 @@ async fn account_request(
             db.file_preview(token, group, MessageRef { sender, id })
                 .await?
         }
+        "/v1/calls" => db.calls(bearer(&headers)?, account_body(body)?).await?,
         "/v1/drafts" => {
             let token = bearer(&headers)?;
             let request = account_body(body)?;
@@ -812,6 +815,21 @@ fn sync_route(route: &str) -> bool {
 // a proxy target or access static files, health checks or administrative tools.
 async fn dispatch(db: Shared, frame: Frame<'_>) -> Result<Response> {
     let Frame { path, token, body } = frame;
+    // Intentionally absent from the HTTP account router and watch protocol.
+    if path == "/v1/calls/ring" {
+        let Some(value) = body else {
+            return Ok(StatusCode::BAD_REQUEST.into_response());
+        };
+        let Ok(command) = serde_json::from_str(value.get()) else {
+            return Ok(StatusCode::BAD_REQUEST.into_response());
+        };
+        return Ok(
+            match db.call_ring(token.unwrap_or_default(), command).await {
+                Ok(page) => Json(page).into_response(),
+                Err(err) => Failure::from(err).into_response(),
+            },
+        );
+    }
     let mut request = Request::builder().uri(&path);
     if let Some(token) = token {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -2182,3 +2200,7 @@ mod group_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "call_tests.rs"]
+mod call_tests;

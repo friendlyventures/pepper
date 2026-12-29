@@ -1,14 +1,10 @@
+import { utf8, hex, bytes, hash, random, valid, routeKey, seal, open } from './route.js';
+import { validateCall, handleCall } from './calls.js';
 import { deliver as apns } from './apns.js';
 import { deliver as fcm } from './fcm.js';
 
 const provider = platform => platform === 'android' ? fcm : apns;
 
-const utf8 = value => new TextEncoder().encode(value);
-const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
-const bytes = value => Uint8Array.from(value.match(/../g), b => parseInt(b, 16));
-const hash = async value => hex(await crypto.subtle.digest('SHA-256', utf8(value)));
-const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
-const valid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const fresh = expires => Number.isSafeInteger(expires) && expires > Date.now() && expires < Date.now() + 90_000;
 const lease = 30 * 86400_000;
 
@@ -33,15 +29,6 @@ function validInbox(inbox, control) {
       !Array.isArray(active) || active.length > 16 || !active.every(tag) ||
       new Set(active).size !== active.length) return false;
   return control ? !Object.hasOwn(inbox, 'id') : tag(id) && active.includes(id);
-}
-
-function routeKey(env) {
-  if (!valid(env.PEPPER_ROUTE_KEY)) throw Error('Route configuration');
-  return bytes(env.PEPPER_ROUTE_KEY);
-}
-
-async function encryptionKey(env) {
-  return crypto.subtle.importKey('raw', routeKey(env), 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
 async function ticketKey(env) {
@@ -73,6 +60,7 @@ const shapes = {
 
 // Validate at the edge before dispatching any calls to a Durable Object.
 export async function validate(action, body, bearer, env) {
+  if (action.startsWith('call-')) return validateCall(action, body, bearer, env);
   if (!Object.hasOwn(shapes, action) || !valid(bearer) || !body || typeof body !== 'object') return;
   const preview = action === 'send' && Object.hasOwn(body, 'preview');
   const badge = action === 'send' && Object.hasOwn(body, 'badge');
@@ -108,13 +96,17 @@ export async function validate(action, body, bearer, env) {
 
 // All read/modify/write sequences use synchronous SQLite-backed KV. Never hold
 // a lock over provider I/O. A late response cannot affect a replacement route.
-export async function handle(storage, env, request, { notify, waitUntil } = {}) {
+export async function handle(storage, env, request, hooks = {}) {
+  if (request.action.startsWith('call-')) {
+    const result = await handleCall(storage, env, request, hooks);
+    if (result !== 410 && result !== 404) await schedule(storage);
+    return result;
+  }
+  const { notify, waitUntil } = hooks;
   const { kv } = storage;
   const { action, token, route, credential, event, expires } = request;
   if (action === 'challenge') {
-    const key = await encryptionKey(env);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(route) }, key, utf8(token));
+    const { iv, ciphertext } = await seal(env, route, token);
     const challenge = random();
     const digest = await hash(challenge);
     const now = Date.now();
@@ -157,8 +149,7 @@ export async function handle(storage, env, request, { notify, waitUntil } = {}) 
     return 204;
   }
   if (action !== 'send' || active.sender !== credential) return 410;
-  const key = await encryptionKey(env);
-  const decrypted = await crypto.subtle.decrypt({ name:'AES-GCM', iv:active.iv, additionalData:utf8(route) }, key, active.ciphertext);
+  const decrypted = await open(env, route, active);
   const current = kv.get('active');
   if (current?.sender !== credential || current.until <= Date.now()) return 410;
   const now = Date.now();
@@ -178,7 +169,7 @@ export async function handle(storage, env, request, { notify, waitUntil } = {}) 
   const busyUntil = now + 10_000;
   kv.put('active', { ...current, busyUntil });
   const result = await (notify ?? provider(active.platform))(
-    env, new TextDecoder().decode(decrypted), expires, undefined, request,
+    env, decrypted, expires, undefined, request,
   ).catch(() => 503);
   const latest = kv.get('active');
   if (latest?.sender === credential && latest.busyUntil === busyUntil) {
@@ -203,9 +194,24 @@ export async function expire(storage) {
   const { kv } = storage;
   const now = Date.now();
   if (kv.get('pending')?.deadline <= now) kv.delete('pending');
-  if (kv.get('active')?.until <= now) kv.delete('active');
+  const active = kv.get('active');
+  if (active?.until <= now) kv.delete('active');
+  else if (active) {
+    if (active.binding?.expires <= now) delete active.binding;
+    if (active.call?.until <= now) delete active.call;
+    if (active.callEvents) active.callEvents = active.callEvents.filter(e => e.expires + 60_000 > now);
+    kv.put('active', active);
+  }
   if (kv.get('cooldown') <= now) kv.delete('cooldown');
   if (kv.get('attempts')?.until <= now) kv.delete('attempts');
-  const due = Math.min(kv.get('cooldown') ?? Infinity, kv.get('attempts')?.until ?? Infinity, kv.get('active')?.until ?? Infinity);
+  await schedule(storage);
+}
+
+async function schedule(storage) {
+  const { kv } = storage;
+  const active = kv.get('active');
+  const due = Math.min(kv.get('cooldown') ?? Infinity, kv.get('attempts')?.until ?? Infinity,
+    active?.until ?? Infinity, active?.binding?.expires ?? Infinity, active?.call?.until ?? Infinity,
+    ...(active?.callEvents ?? []).map(e => e.expires + 60_000));
   if (Number.isFinite(due)) await storage.setAlarm(due);
 }

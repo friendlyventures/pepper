@@ -1,0 +1,956 @@
+//! One optional visual track in each direction on an authenticated direct call.
+//! The controller negotiates capability before binding and must drop the track
+//! on route replacement. No listener, candidate exchange or home path here.
+//!
+//! A dedicated bidirectional stream exchanges a version hello, source changes
+//! and requests for a fresh random access point. Each uni stream is exactly one
+//! upright, low-delay H.264 Annex B access unit. All integers are big endian.
+//! Audio alone uses DATAGRAM, which the pinned noq scheduler writes before
+//! stream frames. Congestion is still shared. Limit video at the encoder too.
+
+use super::*;
+use iroh::endpoint::{QuicTransportConfigBuilder, RecvStream, SendStream, Side};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+use tokio::{
+    sync::{Notify, watch},
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+
+pub const MAX_AU: usize = 512 * 1024;
+const HELLO: &[u8] = b"pepper/avc/1";
+const BAD: ErrorKind = ErrorKind::InvalidData;
+const LOST: ErrorKind = ErrorKind::NotConnected;
+const DELTA: Duration = Duration::from_millis(120);
+const IDR: Duration = Duration::from_millis(320);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Camera,
+    Screen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Off,
+    Paused(Kind),
+    Live(Kind),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub kind: Kind,
+    pub width: u16,
+    pub height: u16,
+    pub timestamp_us: u64,
+    pub keyframe: bool,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    Ready,
+    Source(Source),
+    Frame(Frame),
+    KeyframeRequested,
+}
+
+pub(super) fn configure(config: QuicTransportConfigBuilder) -> QuicTransportConfigBuilder {
+    // No inbound uni credit until both peers agree on the control version.
+    config
+        .stream_receive_window((128u32 << 10).into())
+        .receive_window((256u32 << 10).into())
+        .send_window(64 << 10)
+}
+
+impl VoiceEndpoint {
+    pub async fn bind_video(id: &str, generation: u64, lifetime: Duration) -> Result<Self> {
+        Self::create(id, generation, lifetime, false, true).await
+    }
+    pub async fn bind_video_loopback(
+        id: &str,
+        generation: u64,
+        lifetime: Duration,
+    ) -> Result<Self> {
+        Self::create(id, generation, lifetime, true, true).await
+    }
+}
+
+// A source change invalidates queued frames, even when cycling back to
+// the same camera. Source changes and frames can arrive in either order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct State {
+    epoch: u64,
+    source: Source,
+}
+const OFF: State = State {
+    epoch: 0,
+    source: Source::Off,
+};
+
+struct Packet {
+    sequence: u64,
+    epoch: u64,
+    frame: Frame,
+    deadline: Instant,
+}
+
+// One producer, one consumer. Replace a stale frame instead of queueing
+// behind a slow decoder or congested network. Never hold across an await.
+#[derive(Default)]
+struct Latest {
+    item: Mutex<Option<Packet>>,
+    changed: Notify,
+}
+impl Latest {
+    fn replace(&self, packet: Packet) {
+        *self.item.lock().unwrap() = Some(packet);
+        self.changed.notify_one();
+    }
+    async fn next(&self) -> Packet {
+        loop {
+            self.changed.notified().await;
+            if let Some(p) = self.item.lock().unwrap().take() {
+                return p;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Buffers {
+    closed: AtomicBool,
+    outgoing: Latest,
+    incoming: Latest,
+    force_encoder: Notify,
+    ask_peer: Notify,
+}
+
+pub struct VideoTrack {
+    worker: JoinHandle<()>,
+    sender: VideoSender,
+    remote: watch::Receiver<Option<State>>,
+    announced: Option<State>,
+    decoded: Decoder,
+    next_request: Instant,
+}
+
+#[derive(Clone)]
+pub struct VideoSender {
+    buffers: Arc<Buffers>,
+    local: watch::Sender<State>,
+    remote: watch::Receiver<Option<State>>,
+    next: Arc<AtomicU64>,
+    expires: Instant,
+}
+
+impl VoiceSession {
+    /// Start at most once. Audio starts independently of this handshake.
+    pub fn start_video(&self) -> Result<VideoTrack> {
+        self.endpoint.check_live()?;
+        if !self.endpoint.visual {
+            return Err(ErrorKind::Unsupported.into());
+        }
+        let conn = self.connection.clone();
+        let path = conn
+            .paths()
+            .iter()
+            .find(|p| p.is_selected() && p.is_ip())
+            .ok_or(LOST)?
+            .id();
+        if self.video_started.swap(true, Ordering::Relaxed) {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        let (local, source) = watch::channel(OFF);
+        let (peer, remote) = watch::channel(None);
+        let buffers = Arc::new(Buffers::default());
+        let io = buffers.clone();
+        let expires = self.endpoint.expires;
+        let worker = tokio::spawn(async move {
+            let mut paths = conn.paths_stream();
+            tokio::select! {
+                biased;
+                _ = sleep_until(expires) => (),
+                _ = conn.closed() => (),
+                _ = paths.wait_none(|p| p.is_selected() && p.id()==path && p.is_ip()) => (),
+                _ = run(&conn, source, peer, &io) => (),
+            }
+        });
+        Ok(VideoTrack {
+            worker,
+            sender: VideoSender {
+                buffers,
+                local,
+                remote: remote.clone(),
+                next: Arc::new(AtomicU64::new(1)),
+                expires,
+            },
+            remote,
+            announced: None,
+            decoded: Decoder::default(),
+            next_request: Instant::now(),
+        })
+    }
+}
+
+impl Drop for VideoTrack {
+    fn drop(&mut self) {
+        self.buffers.closed.store(true, Ordering::Release);
+        self.worker.abort();
+    }
+}
+
+impl std::ops::Deref for VideoTrack {
+    type Target = VideoSender;
+    fn deref(&self) -> &VideoSender {
+        &self.sender
+    }
+}
+impl VideoSender {
+    fn ended(&self) -> bool {
+        Instant::now() >= self.expires
+            || self.buffers.closed.load(Ordering::Acquire)
+            || self.local.is_closed()
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.ended() {
+            return Err(LOST.into());
+        }
+        if self.remote.borrow().is_none() {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        Ok(())
+    }
+
+    /// State applies to the local encoder only. Both directions start off.
+    /// Each Live starts a new epoch, including a restart of the same source.
+    /// Serialize native encoder callbacks with source changes and discard
+    /// callbacks from an old encoder before handing them to this track.
+    pub fn set_source(&self, source: Source) -> Result<()> {
+        self.check()?;
+        self.local.send_if_modified(|s| {
+            if s.source == source && !matches!(source, Source::Live(_)) {
+                return false;
+            }
+            self.buffers.outgoing.item.lock().unwrap().take();
+            *s = State {
+                epoch: s.epoch + 1,
+                source,
+            };
+            true
+        });
+        Ok(())
+    }
+
+    /// Nonblocking. A newer queued frame can supersede this one. Supply
+    /// strictly increasing presentation timestamps within each epoch and
+    /// start with an IDR including SPS and PPS. No reordered B frames.
+    pub fn send(&self, frame: Frame) -> Result<()> {
+        self.check()?;
+        let state = *self.local.borrow();
+        if state.source != Source::Live(frame.kind) || !valid(&frame) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        self.buffers.outgoing.replace(Packet {
+            sequence: self.next.fetch_add(1, Ordering::Relaxed),
+            epoch: state.epoch,
+            deadline: Instant::now() + if frame.keyframe { IDR } else { DELTA },
+            frame,
+        });
+        Ok(())
+    }
+
+    pub fn request_keyframe(&self) -> Result<()> {
+        self.check()?;
+        self.buffers.ask_peer.notify_one();
+        Ok(())
+    }
+}
+
+impl VideoTrack {
+    pub fn sender(&self) -> VideoSender {
+        self.sender.clone()
+    }
+    /// Cancel safe. An error is terminal for video, never for audio.
+    pub async fn recv(&mut self) -> Result<Event> {
+        loop {
+            if self.ended() {
+                return Err(LOST.into());
+            }
+            let state = *self.remote.borrow_and_update();
+            if let Some(s) = state {
+                if self.announced.is_none() {
+                    self.announced = Some(OFF);
+                    return Ok(Event::Ready);
+                }
+                if self.announced != Some(s) {
+                    self.announced = Some(s);
+                    self.decoded = Decoder::default();
+                    return Ok(Event::Source(s.source));
+                }
+            }
+            tokio::select! {
+                biased;
+                update = self.remote.changed() => { update.map_err(|_| LOST)?; }
+                // A congested camera may drop several deltas in succession.
+                // Bound requests from both local drops and remote feedback.
+                _ = async {
+                    if Instant::now() < self.next_request { sleep_until(self.next_request).await; }
+                    self.sender.buffers.force_encoder.notified().await
+                } => {
+                    if matches!(self.local.borrow().source, Source::Live(_)) {
+                        self.next_request = Instant::now() + DELTA;
+                        return Ok(Event::KeyframeRequested);
+                    }
+                }
+                p = self.sender.buffers.incoming.next() => {
+                    if Some(p.epoch) != state.map(|s| s.epoch) { continue; }
+                    if self.decoded.accept(&p) { return Ok(Event::Frame(p.frame)); }
+                    self.buffers.ask_peer.notify_one();
+                }
+            }
+        }
+    }
+}
+
+// The codec owner must additionally validate the SPS and actual decode size.
+// Here we enforce Annex B framing and independent entry at each IDR.
+fn valid(f: &Frame) -> bool {
+    let (w, h) = (f.width, f.height);
+    if w == 0
+        || h == 0
+        || w % 2 != 0
+        || h % 2 != 0
+        || w.max(h) > 1920
+        || w.min(h) > 1080
+        || f.data.len() > MAX_AU
+    {
+        return false;
+    }
+    let mut rest = f.data.as_slice();
+    let (mut sps, mut pps, mut picture) = (false, false, false);
+    for _ in 0..256 {
+        if rest.is_empty() {
+            return picture;
+        }
+        let Some(nal) = rest
+            .strip_prefix(&[0, 0, 0, 1])
+            .or_else(|| rest.strip_prefix(&[0, 0, 1]))
+        else {
+            return false;
+        };
+        // Find the next prefix, skipping bytes which can't end one.
+        let mut i = 2;
+        while i < nal.len() {
+            if nal[i] > 1 {
+                i += 3;
+                continue;
+            }
+            if nal[i] == 1 && nal[i - 1] == 0 && nal[i - 2] == 0 {
+                break;
+            }
+            i += 1;
+        }
+        let end = if i < nal.len() { i - 2 } else { nal.len() };
+        let end = if i < nal.len() && end > 0 && nal[end - 1] == 0 {
+            end - 1
+        } else {
+            end
+        };
+        if end < 2 || nal[0] & 0x80 != 0 {
+            return false;
+        }
+        match nal[0] & 31 {
+            7 if !picture && end >= 5 => sps = true,
+            8 if !picture && sps => pps = true,
+            5 if f.keyframe && sps && pps => picture = true,
+            1 if !f.keyframe => picture = true,
+            6 | 9 | 12 => (),
+            _ => return false,
+        }
+        rest = &nal[end..];
+    }
+    false
+}
+
+#[derive(Default)]
+struct Decoder {
+    last: Option<(u64, u16, u16)>,
+    time: Option<u64>,
+}
+
+impl Decoder {
+    // A gap breaks the reference chain. Never deliver dependent deltas.
+    fn accept(&mut self, p: &Packet) -> bool {
+        let f = &p.frame;
+        if p.deadline <= Instant::now()
+            || self.time.is_some_and(|t| t >= f.timestamp_us)
+            || (!f.keyframe && self.last != Some((p.sequence.wrapping_sub(1), f.width, f.height)))
+        {
+            self.last = None;
+            return false;
+        }
+        self.last = Some((p.sequence, f.width, f.height));
+        self.time = Some(f.timestamp_us);
+        true
+    }
+}
+
+fn code(source: Source) -> u8 {
+    match source {
+        Source::Off => 0,
+        Source::Live(Kind::Camera) => 1,
+        Source::Live(Kind::Screen) => 2,
+        Source::Paused(Kind::Camera) => 3,
+        Source::Paused(Kind::Screen) => 4,
+    }
+}
+
+async fn negotiate(conn: &Connection) -> Result<(SendStream, RecvStream)> {
+    let (mut tx, mut rx) = match conn.side() {
+        Side::Client => conn.open_bi().await,
+        Side::Server => conn.accept_bi().await,
+    }
+    .map_err(|_| LOST)?;
+    tx.set_priority(1).map_err(|_| LOST)?;
+    tx.write_all(HELLO).await.map_err(|_| LOST)?;
+    let mut hello = [0; HELLO.len()];
+    rx.read_exact(&mut hello).await.map_err(|_| LOST)?;
+    if hello != HELLO {
+        return Err(BAD.into());
+    }
+    Ok((tx, rx))
+}
+
+async fn run(
+    conn: &Connection,
+    local: watch::Receiver<State>,
+    peer: watch::Sender<Option<State>>,
+    io: &Buffers,
+) -> Result<()> {
+    let (tx, rx) = timeout(Duration::from_secs(3), negotiate(conn))
+        .await
+        .map_err(|_| LOST)??;
+    conn.set_max_concurrent_uni_streams(2u32.into());
+    peer.send_replace(Some(OFF));
+    tokio::select! {
+        r = controls(tx, local.clone(), io) => r,
+        r = updates(rx, &peer, io) => r,
+        r = transmit(conn, local, io) => r,
+        r = receive(conn, peer.subscribe(), io) => r,
+    }
+}
+
+// The state stream supersedes intermediate source transitions. Requests for
+// decoder refresh are coalesced, independent of frame delivery or backpressure.
+async fn controls(
+    mut tx: SendStream,
+    mut local: watch::Receiver<State>,
+    io: &Buffers,
+) -> Result<()> {
+    let mut next = Instant::now();
+    loop {
+        let mut msg = [0; 9];
+        tokio::select! {
+            biased;
+            state = local.changed() => {
+                state.map_err(|_| LOST)?;
+                let s = *local.borrow_and_update();
+                msg[0] = code(s.source);
+                msg[1..].copy_from_slice(&s.epoch.to_be_bytes());
+            }
+            _ = async { sleep_until(next).await; io.ask_peer.notified().await } => {
+                msg[0] = 5;
+                next = Instant::now() + DELTA;
+            }
+        }
+        timeout(IDR, tx.write_all(&msg))
+            .await
+            .map_err(|_| LOST)?
+            .map_err(|_| LOST)?;
+    }
+}
+
+struct Budget {
+    start: Instant,
+    frames: usize,
+    bytes: usize,
+}
+impl Budget {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            frames: 0,
+            bytes: 0,
+        }
+    }
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        if self.start.elapsed() >= Duration::from_secs(1) {
+            *self = Self::new();
+        }
+        self.bytes += bytes;
+        self.frames += 1;
+        if self.frames > 90 || self.bytes > 4 * 1024 * 1024 {
+            return Err(BAD.into());
+        }
+        Ok(())
+    }
+}
+
+async fn updates(
+    mut rx: RecvStream,
+    peer: &watch::Sender<Option<State>>,
+    io: &Buffers,
+) -> Result<()> {
+    let mut rate = Budget::new();
+    let mut last = 0;
+    loop {
+        let mut msg = [0; 9];
+        rx.read_exact(&mut msg).await.map_err(|_| LOST)?;
+        rate.charge(0)?;
+        let epoch = u64::from_be_bytes(msg[1..].try_into().unwrap());
+        let source = match msg[0] {
+            0 => Source::Off,
+            1 => Source::Live(Kind::Camera),
+            2 => Source::Live(Kind::Screen),
+            3 => Source::Paused(Kind::Camera),
+            4 => Source::Paused(Kind::Screen),
+            5 if epoch == 0 => {
+                io.force_encoder.notify_one();
+                continue;
+            }
+            _ => return Err(BAD.into()),
+        };
+        if epoch <= last {
+            return Err(BAD.into());
+        }
+        last = epoch;
+        peer.send_replace(Some(State { epoch, source }));
+    }
+}
+
+const HEADER: usize = 33;
+
+fn header(p: &Packet) -> [u8; HEADER] {
+    let f = &p.frame;
+    let mut h = [0; HEADER];
+    h[..8].copy_from_slice(&p.epoch.to_be_bytes());
+    h[8..16].copy_from_slice(&p.sequence.to_be_bytes());
+    h[16..24].copy_from_slice(&f.timestamp_us.to_be_bytes());
+    h[24..26].copy_from_slice(&f.width.to_be_bytes());
+    h[26..28].copy_from_slice(&f.height.to_be_bytes());
+    h[28] = u8::from(f.keyframe);
+    h[29..].copy_from_slice(&(f.data.len() as u32).to_be_bytes());
+    h
+}
+
+// Cancelled writes must RESET_STREAM. Plain Drop would finish and keep
+// retransmitting an expired picture. Keep ACK waits out of the encoder path.
+struct Writing(SendStream);
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let _ = self.0.reset(1u32.into());
+    }
+}
+
+async fn write(conn: &Connection, p: &Packet) -> Result<Writing> {
+    let mut stream = Writing(conn.open_uni().await.map_err(|_| LOST)?);
+    let tx = &mut stream.0;
+    tx.set_priority(if p.frame.keyframe { -1 } else { -2 })
+        .map_err(|_| LOST)?;
+    tx.write_all(&header(p)).await.map_err(|_| LOST)?;
+    // Let the audio producer and cancellation run during IDR bursts even
+    // when a local socket never exhausts its send window.
+    for chunk in p.frame.data.chunks(16 * 1024) {
+        tx.write_all(chunk).await.map_err(|_| LOST)?;
+        tokio::task::yield_now().await;
+    }
+    tx.finish().map_err(|_| LOST)?;
+    Ok(stream)
+}
+
+async fn transmit(
+    conn: &Connection,
+    mut local: watch::Receiver<State>,
+    io: &Buffers,
+) -> Result<()> {
+    let mut pending = JoinSet::new();
+    let mut encoder = Decoder::default();
+    let mut rate = Budget::new();
+    loop {
+        tokio::select! {
+            biased;
+            r = local.changed() => {
+                r.map_err(|_| LOST)?;
+                pending.abort_all();
+                encoder = Decoder::default();
+            }
+            Some(result) = pending.join_next(), if !pending.is_empty() => {
+                if matches!(result, Ok(false)) { io.force_encoder.notify_one(); }
+            }
+            p = io.outgoing.next(), if pending.len() < 8 => {
+                if p.epoch != local.borrow().epoch { continue; }
+                if !encoder.accept(&p) || rate.charge(p.frame.data.len()).is_err() {
+                    encoder.last = None;
+                    io.force_encoder.notify_one();
+                    continue;
+                }
+                let result = tokio::select! {
+                    biased;
+                    r = local.changed() => {
+                        r.map_err(|_| LOST)?;
+                        pending.abort_all();
+                        encoder = Decoder::default();
+                        continue;
+                    }
+                    r = timeout_at(p.deadline, write(conn, &p)) => r,
+                };
+                if let Ok(Ok(stream)) = result {
+                    let deadline = p.deadline;
+                    pending.spawn(async move {
+                        let ack = timeout_at(deadline, stream.0.stopped()).await;
+                        drop(stream);
+                        matches!(ack, Ok(Ok(None)))
+                    });
+                } else {
+                    encoder.last = None;
+                    io.force_encoder.notify_one();
+                }
+            }
+        }
+    }
+}
+
+async fn read(
+    rx: &mut RecvStream,
+    peer: &mut watch::Receiver<Option<State>>,
+    rate: &mut Budget,
+    start: Instant,
+) -> Result<Option<Packet>> {
+    let mut h = [0u8; HEADER];
+    rx.read_exact(&mut h).await.map_err(|_| LOST)?;
+    let epoch = u64::from_be_bytes(h[..8].try_into().unwrap());
+    let sequence = u64::from_be_bytes(h[8..16].try_into().unwrap());
+    let keyframe = match h[28] {
+        0 => false,
+        1 => true,
+        _ => return Err(BAD.into()),
+    };
+    let len = u32::from_be_bytes(h[29..].try_into().unwrap()) as usize;
+    if epoch == 0 || sequence == 0 || !(1..=MAX_AU).contains(&len) {
+        return Err(BAD.into());
+    }
+    rate.charge(len)?;
+    let deadline = start + if keyframe { IDR } else { DELTA };
+    timeout_at(deadline, async {
+        // Source updates have higher priority but travel independently.
+        let s = peer
+            .wait_for(|v| v.is_some_and(|s| s.epoch >= epoch))
+            .await
+            .map_err(|_| LOST)?
+            .unwrap();
+        if s.epoch != epoch {
+            return Ok(None);
+        }
+        let Source::Live(kind) = s.source else {
+            return Err(BAD.into());
+        };
+        let mut data = vec![0; len];
+        rx.read_exact(&mut data).await.map_err(|_| LOST)?;
+        if rx.read(&mut [0]).await.map_err(|_| LOST)?.is_some() {
+            return Err(BAD.into());
+        }
+        let frame = Frame {
+            kind,
+            data,
+            keyframe,
+            timestamp_us: u64::from_be_bytes(h[16..24].try_into().unwrap()),
+            width: u16::from_be_bytes(h[24..26].try_into().unwrap()),
+            height: u16::from_be_bytes(h[26..28].try_into().unwrap()),
+        };
+        if !valid(&frame) {
+            return Err(BAD.into());
+        }
+        Ok(Some(Packet {
+            sequence,
+            epoch,
+            deadline,
+            frame,
+        }))
+    })
+    .await
+    .map_err(|_| LOST)?
+}
+
+async fn receive(
+    conn: &Connection,
+    mut peer: watch::Receiver<Option<State>>,
+    io: &Buffers,
+) -> Result<()> {
+    let mut rate = Budget::new();
+    let mut streams = Budget::new();
+    let mut seq = 0;
+    loop {
+        let mut rx = conn.accept_uni().await.map_err(|_| LOST)?;
+        streams.charge(0)?;
+        let start = Instant::now();
+        match timeout(IDR, read(&mut rx, &mut peer, &mut rate, start)).await {
+            Ok(Ok(Some(p))) => {
+                if p.sequence <= seq {
+                    return Err(BAD.into());
+                }
+                seq = p.sequence;
+                io.incoming.replace(p);
+            }
+            Ok(Ok(None)) => (),
+            Ok(Err(e)) if e.kind() == BAD => return Err(e),
+            _ => {
+                let _ = rx.stop(1u32.into());
+                io.ask_peer.notify_one();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::sleep;
+
+    const ID: &str = "123456781234423481230123456789ab";
+
+    async fn pair(life: Duration) -> Result<(VoiceSession, VoiceSession)> {
+        let a = VoiceEndpoint::bind_video_loopback(ID, 1, life).await?;
+        let b = VoiceEndpoint::bind_video_loopback(ID, 1, life).await?;
+        let (left, right) = (a.addr(), b.addr());
+        tokio::try_join!(
+            a.connect(Role::Caller, right.id, right),
+            b.connect(Role::Answerer, left.id, left)
+        )
+    }
+
+    async fn tracks(a: &VoiceSession, b: &VoiceSession) -> Result<(VideoTrack, VideoTrack)> {
+        let mut sender = a.start_video()?;
+        let mut receiver = b.start_video()?;
+        assert_eq!(event(&mut sender).await?, Event::Ready);
+        assert_eq!(event(&mut receiver).await?, Event::Ready);
+        assert!(a.start_video().is_err());
+        Ok((sender, receiver))
+    }
+
+    async fn event(track: &mut VideoTrack) -> Result<Event> {
+        timeout(Duration::from_secs(2), track.recv()).await.unwrap()
+    }
+
+    // Synthetic Annex B envelopes. No codec or capture hardware involved.
+    fn au(kind: Kind, timestamp_us: u64, keyframe: bool, size: usize) -> Frame {
+        let mut data = if keyframe {
+            vec![
+                0, 0, 0, 1, 0x67, 100, 0, 40, 255, 0, 0, 0, 1, 0x68, 23, 0, 0, 1, 0x65, 45,
+            ]
+        } else {
+            vec![0, 0, 1, 0x41, 45]
+        };
+        data.resize(size, 0xad);
+        let (width, height) = if kind == Kind::Camera {
+            (1280, 720)
+        } else {
+            (1920, 1080)
+        };
+        Frame {
+            kind,
+            width,
+            height,
+            timestamp_us,
+            keyframe,
+            data,
+        }
+    }
+
+    async fn audio(a: &VoiceSession, b: &VoiceSession) -> Result<()> {
+        let mut samples = Vec::new();
+        let base = Instant::now();
+        for i in 0..50 {
+            sleep_until(base + Duration::from_millis(i * 20)).await;
+            let start = Instant::now();
+            let buf = [i as u8; 192];
+            a.send(&buf)?;
+            b.send(&b.recv().await?)?;
+            assert_eq!(a.recv().await?, buf);
+            samples.push(start.elapsed());
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "50 voice RTTs p50 {:?}, p95 {:?}, worst {:?}",
+            samples[24], samples[47], samples[49]
+        );
+        assert!(samples[47] < Duration::from_millis(80));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn full_bursts_in_both_directions_alongside_voice() -> Result<()> {
+        let (a, b) = pair(SETUP).await?;
+        let (mut left, mut right) = tracks(&a, &b).await?;
+        let visuals = async {
+            let start = Instant::now();
+            for (track, kind) in [(&left, Kind::Camera), (&right, Kind::Screen)] {
+                track.set_source(Source::Live(kind))?;
+                assert!(track.send(au(kind, 0, true, MAX_AU + 1)).is_err());
+                track.send(au(kind, 1, true, MAX_AU))?;
+            }
+            assert_eq!(
+                event(&mut left).await?,
+                Event::Source(Source::Live(Kind::Screen))
+            );
+            assert_eq!(
+                event(&mut right).await?,
+                Event::Source(Source::Live(Kind::Camera))
+            );
+            assert_eq!(
+                event(&mut left).await?,
+                Event::Frame(au(Kind::Screen, 1, true, MAX_AU))
+            );
+            assert_eq!(
+                event(&mut right).await?,
+                Event::Frame(au(Kind::Camera, 1, true, MAX_AU))
+            );
+            eprintln!("two simultaneous 512KiB frames {:?}", start.elapsed());
+            let begin = Instant::now();
+            for i in 2..27 {
+                sleep_until(begin + Duration::from_millis((i - 2) * 33)).await;
+                left.send(au(Kind::Camera, i, false, 8192))?;
+                right.send(au(Kind::Screen, i, false, 16384))?;
+                assert_eq!(
+                    event(&mut left).await?,
+                    Event::Frame(au(Kind::Screen, i, false, 16384))
+                );
+                assert_eq!(
+                    event(&mut right).await?,
+                    Event::Frame(au(Kind::Camera, i, false, 8192))
+                );
+            }
+            Ok::<_, std::io::Error>(())
+        };
+        timeout(Duration::from_secs(4), async {
+            tokio::try_join!(audio(&a, &b), visuals)
+        })
+        .await
+        .unwrap()?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reset_stall_latest_only_and_source_change_recover_at_idr() -> Result<()> {
+        let (a, b) = pair(SETUP).await?;
+        let (mut left, mut right) = tracks(&a, &b).await?;
+        let sender = left.sender();
+        let live = Source::Live(Kind::Camera);
+        sender.set_source(live)?;
+        assert_eq!(event(&mut right).await?, Event::Source(live));
+        sender.send(au(Kind::Camera, 1, true, 37))?;
+        assert_eq!(
+            event(&mut right).await?,
+            Event::Frame(au(Kind::Camera, 1, true, 37))
+        );
+        // Force one lost access unit and one receive deadline on real QUIC streams.
+        for reset in [true, false] {
+            let mut incomplete = a.connection.open_uni().await.unwrap();
+            incomplete.write_all(&[1; 8]).await.unwrap();
+            sleep(Duration::from_millis(10)).await;
+            if reset {
+                incomplete.reset(1u32.into()).unwrap();
+            }
+            assert_eq!(event(&mut left).await?, Event::KeyframeRequested);
+        }
+        // The producer overruns a single-slot queue without yielding.
+        sender.send(au(Kind::Camera, 2, false, 30))?;
+        sender.send(au(Kind::Camera, 3, false, 30))?;
+        assert_eq!(event(&mut left).await?, Event::KeyframeRequested);
+        sender.send(au(Kind::Camera, 4, true, 63))?;
+        assert_eq!(
+            event(&mut right).await?,
+            Event::Frame(au(Kind::Camera, 4, true, 63))
+        );
+        for source in [
+            Source::Paused(Kind::Camera),
+            live,
+            Source::Live(Kind::Screen),
+            Source::Off,
+        ] {
+            sender.set_source(source)?;
+            assert_eq!(event(&mut right).await?, Event::Source(source));
+        }
+        assert!(sender.send(au(Kind::Camera, 5, true, 37)).is_err());
+        drop(left);
+        assert!(sender.set_source(live).is_err());
+        assert!(event(&mut right).await.is_err());
+        a.send(b"still talking")?;
+        assert_eq!(b.recv().await?, b"still talking");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn truncated_idr_and_oversize_header_never_reach_decoder() -> Result<()> {
+        let (a, b) = pair(SETUP).await?;
+        let (left, mut right) = tracks(&a, &b).await?;
+        let live = Source::Live(Kind::Camera);
+        left.set_source(live)?;
+        assert_eq!(event(&mut right).await?, Event::Source(live));
+        let mut f = au(Kind::Camera, 1, true, 63);
+        f.data.drain(..15);
+        assert!(left.send(f).is_err());
+        let mut f = au(Kind::Camera, 1, true, 63);
+        f.height = 2160;
+        assert!(left.send(f).is_err());
+        let mut h = header(&Packet {
+            epoch: 1,
+            sequence: 1,
+            deadline: Instant::now() + IDR,
+            frame: au(Kind::Camera, 1, true, 63),
+        });
+        h[29..].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut bad = a.connection.open_uni().await.unwrap();
+        bad.write_all(&h).await.unwrap();
+        bad.finish().unwrap();
+        assert!(event(&mut right).await.is_err());
+        b.send(b"audio")?;
+        assert_eq!(a.recv().await?, b"audio");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_no_probe_and_expiry() -> Result<()> {
+        let a = VoiceEndpoint::bind_loopback(ID, 1, SETUP).await?;
+        let b = VoiceEndpoint::bind_video_loopback(ID, 1, SETUP).await?;
+        let (left, right) = (a.addr(), b.addr());
+        let (a, b) = tokio::try_join!(
+            a.connect(Role::Caller, right.id, right),
+            b.connect(Role::Answerer, left.id, left)
+        )?;
+        assert!(a.start_video().is_err());
+        assert!(
+            timeout(Duration::from_millis(50), b.connection.accept_bi())
+                .await
+                .is_err()
+        );
+        // A non-participating peer cannot cause the audio path to hang.
+        let _waiting = b.start_video()?;
+        b.send(b"voice first")?;
+        assert_eq!(a.recv().await?, b"voice first");
+        let (a, b) = pair(Duration::from_millis(450)).await?;
+        let (mut left, _right) = tracks(&a, &b).await?;
+        assert!(
+            timeout(Duration::from_secs(1), left.recv())
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(left.set_source(Source::Live(Kind::Screen)).is_err());
+        Ok(())
+    }
+}
