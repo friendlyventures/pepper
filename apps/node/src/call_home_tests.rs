@@ -13,10 +13,11 @@ use pepper_relays::{
 #[test]
 fn a_separate_key_is_created_only_on_opt_in_and_dies_with_the_account() -> Result<()> {
     assert!(valid_addresses(&[
-        "10.0.0.3:9090".parse()?,
+        ([10, 0, 0, 3], 9090).into(),
         "198.51.100.3:3030".parse()?
     ]));
-    assert!(valid_addresses(&["[fd00::1]:8101".parse()?]));
+    let ula = SocketAddr::from(([0xfd00, 0, 0, 0, 0, 0, 0, 1], 8101));
+    assert!(valid_addresses(&[ula]));
     assert!(!valid_addresses(&["0.0.0.0:3030".parse()?]));
     let tmp = tempfile::tempdir()?;
     let path = tmp.path().join("fixture");

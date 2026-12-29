@@ -374,7 +374,7 @@ fn late_approval_cannot_escape_release_or_generation_change() -> Result<()> {
         callee,
     };
     let ready = Reply::Ready {
-        addresses: vec!["10.0.0.1:9991".parse()?],
+        addresses: vec!["192.0.2.1:9991".parse()?],
         ttl_ms: 12000,
     };
     proxy(&mut call, 0, Op::Home(approval), None)?;

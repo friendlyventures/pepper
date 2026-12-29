@@ -77,8 +77,10 @@ fn network_mode_rejects_local_only_and_non_unicast_candidates() {
     ] {
         assert!(!usable(&ip.parse().unwrap(), false));
     }
-    for ip in ["192.168.1.5:9000", "[2001:db8::1234]:9000"] {
-        let candidate = ip.parse().unwrap();
+    for candidate in [
+        SocketAddr::from(([192, 168, 1, 5], 9000)),
+        "[2001:db8::1234]:9000".parse().unwrap(),
+    ] {
         assert!(usable(&candidate, false));
         assert!(!usable(&candidate, true));
     }

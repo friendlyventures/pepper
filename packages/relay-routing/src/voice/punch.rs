@@ -97,13 +97,20 @@ mod tests {
 
     #[test]
     fn filters_non_wan_probe_targets() {
+        // Synthetic range representatives only. These are never dialed.
+        for ip in [
+            [10, 0, 0, 2],
+            [172, 16, 0, 1],
+            [192, 168, 0, 2],
+            [100, 64, 0, 1],
+        ] {
+            assert!(!wan(&SocketAddr::from((ip, 1234))));
+        }
+        let ula = SocketAddr::from(([0xfc00, 0, 0, 0, 0, 0, 0, 1], 1234));
+        assert!(!wan(&ula));
         for address in [
-            "10.0.0.2:1234",
-            "192.168.0.2:1234",
-            "100.75.8.9:3456",
             "0.1.2.3:1234",
             "1.1.1.1:53",
-            "[fc00::1]:1234",
             "[64:ff9b::a00:1]:1234",
             "[2002:7f00:1::1]:1234",
             "[2001:db8::1]:1234",
@@ -130,7 +137,7 @@ mod tests {
         assert!(matches!(invalid, Err(e) if e.kind() == ErrorKind::InvalidInput));
 
         // Exercise production filtering without sending to any external IP.
-        let lan = EndpointAddr::new(a.id).with_ip_addr("192.168.0.2:1234".parse().unwrap());
+        let lan = EndpointAddr::new(a.id).with_ip_addr(([192, 168, 0, 2], 1234).into());
         assert!(reverse_targets(&lan, false).is_none());
         let public = "1.1.1.1:1234".parse().unwrap();
         let mixed = lan.with_ip_addr(public);
