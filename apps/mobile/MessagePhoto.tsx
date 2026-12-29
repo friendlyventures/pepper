@@ -63,7 +63,6 @@ export class PreviewCache<T> {
 }
 
 export const PhotoPresentation = createContext<{
-  photos: PreviewCache<string>;
   registerReply: (target: PhotoReplyTarget) => () => void;
   present: (photo: PhotoRequest) => void;
   register: (key: string, anchor: MediaAnchor) => () => void;
@@ -85,10 +84,7 @@ export function useMediaAnchor(message: Message, corners?: MediaCorners) {
 }
 
 export function usePhotoSource(message: Message, ready?: string, enabled: boolean | 'cached' = true) {
-  const cache = useContext(PhotoPresentation)?.photos;
-  // Extended photos can be 8 MiB before base64. Let the byte-budgeted
-  // mailbox cache own them instead of pinning another dozen in the viewer.
-  return useMediaSource(message, deferredVideo(message) ? false : enabled, ready, message.image?.size ? undefined : cache);
+  return useMediaSource(message, deferredVideo(message) ? false : enabled, ready);
 }
 
 // A notification thumbnail is only a transfer background. Never copy or save it.

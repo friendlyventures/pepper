@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from 'expo-router/native-stack';
 import { createContext, type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { chatListPosition } from '../chatPanes';
 import { useChat } from '../chatContext';
 import { PhotoPresentation } from '../MessagePhoto';
 import type { MessageRef } from '../model';
@@ -38,6 +39,11 @@ function useSession() {
 // search cursor above the stack, with only an opaque ticket in route params.
 function useGlobalState() {
   const session = useSession();
+  // Routes can mount independent copies of the same account's sidebar.
+  const [chats] = useState(chatListPosition);
+  const [tablet] = useState(chatListPosition);
+  const [rail] = useState(chatListPosition);
+  const [recents] = useState(chatListPosition);
   const [open, setOpen] = useState(false);
   const { setBusy } = useChat();
   useEffect(() => {
@@ -45,7 +51,7 @@ function useGlobalState() {
     setBusy(true, 'automatic');
     return () => setBusy(false, 'automatic');
   }, [open, setBusy]);
-  return { session, open, setOpen };
+  return { session, open, setOpen, chats, tablet, rail, recents };
 }
 
 type Target = { peer: string; ref: MessageRef; ticket?: string; scoped?: boolean };

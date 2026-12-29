@@ -1,14 +1,24 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, NativeModules, StyleSheet, View } from 'react-native';
+import { NativeModules, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native';
 
+import { chatSlideCurve, chatSlideDuration } from '../../shared/chatSlide';
 import { s, useColors } from './ui';
+
+const idle = { id: 0 } as const;
+type Settled = { nativeEvent: { id: number } };
+const PaneSlide = requireNativeComponent<ViewProps & {
+  motion: typeof idle | { id: number; front: boolean; pop: boolean; compact: boolean; reverse: boolean;
+    travel: number; duration: number; curve: readonly number[] };
+  onSettled: (event: Settled) => void;
+}>('PepperPaneSlide');
 
 type Route = { id: string; depth: number };
 type Stack<T> = {
   route: T;
   shell: string;
   width: number;
-  slide?: { from: T; progress: Animated.Value; pop: boolean };
+  sequence: number;
+  slide?: { from: T; pop: boolean; reverse: boolean };
 };
 
 // A pane is always laid out at its final size. Only move the layers after
@@ -22,7 +32,8 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
   // Only a newly mounted pane and its slide need the measured width. Live
   // panes already receive native layout and measure their own content.
   const measuredWidth = useRef(0);
-  const [{ route: previous, slide, shell: oldShell, width }, setStack] = useState<Stack<T>>({ route, shell, width: 0 });
+  const [{ route: previous, slide, shell: oldShell, width, sequence }, setStack] =
+    useState<Stack<T>>({ route, shell, width: 0, sequence: 0 });
 
   // Back dismisses the drawer across the whole window, including the root list.
   const canGoBack = route.depth > 0;
@@ -37,52 +48,42 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
   // in-flight progress if Back reverses a push before it has settled.
   if (shell !== oldShell || previous.id !== route.id || (reduce && slide)) {
     const pop = route.depth < previous.depth;
-    const reverse = slide && slide.from.id === route.id && slide.pop !== pop;
+    const reverse = !!slide && slide.from.id === route.id && slide.pop !== pop;
     const nextWidth = measuredWidth.current;
     setStack({
-      route, shell, width: nextWidth,
+      route, shell, width: nextWidth, sequence: sequence + 1,
       slide: reduce || shell !== oldShell || !nextWidth ? undefined : {
-        from: previous, pop, progress: reverse ? slide.progress : new Animated.Value(pop ? 1 : 0),
+        from: previous, pop, reverse,
       },
     });
   }
 
   const short = !!slide && (shell === 'split' || slide.from.depth === route.depth);
+  const settle = useCallback((id: number) => {
+    setStack(state => state.slide && state.sequence === id ? { ...state, slide: undefined } : state);
+  }, []);
+  const onSettled = useCallback((event: Settled) => settle(event.nativeEvent.id), [settle]);
   useLayoutEffect(() => {
     if (!slide) return;
-    // RN macOS 0.83's native driver can stall on the first frame and never
-    // call completion, leaving the departing chat covering the list.
-    const animation = Animated.timing(slide.progress, {
-      toValue: slide.pop ? 0 : 1, duration: short ? 155 : 240,
-      easing: short ? Easing.bezier(0.16, 0.8, 0.28, 1) : Easing.out(Easing.circle), useNativeDriver: false,
-    });
-    const start = () => animation.start(({ finished }) => {
-      if (finished) setStack(state => state.slide === slide ? { ...state, slide: undefined } : state);
-    });
-    if (short) {
-      start();
-      return () => animation.stop();
-    }
-    // Let the newly mounted pane finish layout before starting its clock.
-    const frame = requestAnimationFrame(start);
-    return () => {
-      cancelAnimationFrame(frame);
-      animation.stop();
-    };
-  }, [slide, short]);
+    // A window can disappear before Core Animation delivers completion.
+    // Never leave a departing pane mounted if that happens.
+    const timeout = setTimeout(() => settle(sequence), 1000);
+    return () => clearTimeout(timeout);
+  }, [sequence, slide, settle]);
 
-  // Keep the animation graph intact through mailbox and focus updates.
-  const progress = slide?.progress;
+  // Keep the native animation intact through mailbox and focus updates.
   const motion = useMemo(() => {
-    if (!progress) return;
-    const interpolate = (start: number, end: number) =>
-      progress.interpolate({ inputRange: [0, 1], outputRange: [start, end] });
-    return {
-      front: { transform: [{ translateX: interpolate(short ? 12 : width, 0) }], opacity: short ? progress : 1 },
-      back: { transform: [{ translateX: interpolate(0, short ? -5 : -100) }] },
-      shade: { backgroundColor: 'black', opacity: interpolate(0, 60 / 255) },
+    if (!slide) return;
+    const common = {
+      id: sequence, pop: slide.pop, compact: short, reverse: slide.reverse,
+      duration: short ? 155 : chatSlideDuration,
+      curve: short ? [0.16, 0.8, 0.28, 1] : chatSlideCurve,
     };
-  }, [progress, short, width]);
+    return {
+      front: { ...common, front: true, travel: short ? 12 : width },
+      back: { ...common, front: false, travel: short ? -5 : -100 },
+    };
+  }, [slide, sequence, short, width]);
   const panes = !slide ? [route] : slide.pop ? [route, slide.from] : [slide.from, route];
   // Keep the chat's native scroll position and editor alive while browsing
   // its profile. Reuse the same keyed pane when the back animation starts.
@@ -98,16 +99,15 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
       const active = pane === route;
       const covered = index < hidden.length;
       const front = index === hidden.length + 1;
-      return <Animated.View key={pane.id} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
-        style={[StyleSheet.absoluteFill, { backgroundColor: c.background, flexDirection: 'row' },
-          covered ? { opacity: 0 } : front ? motion?.front : motion?.back]}>
-        {/* Focus and hit testing follow navigation immediately. Defer expensive
-            media work until the actual slide completes, including reversals. */}
-        {children(pane, active, width, !!slide && !covered)}
-        {slide && !short && !covered && !front && <Animated.View pointerEvents="none"
-          style={[StyleSheet.absoluteFill, motion?.shade]} />}
-        {slide && !short && front && <View pointerEvents="none" style={styles.edge} />}
-      </Animated.View>;
+      return <View key={pane.id} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+        style={[StyleSheet.absoluteFill, covered && { opacity: 0 }]}>
+        <PaneSlide motion={!motion || covered ? idle : front ? motion.front : motion.back} onSettled={onSettled} style={s.fill}>
+          <View style={[s.fill, { backgroundColor: c.background, flexDirection: 'row' }]}>
+            {children(pane, active, width, !!slide && !covered)}
+            {slide && !short && front && <View pointerEvents="none" style={styles.edge} />}
+          </View>
+        </PaneSlide>
+      </View>;
     })}
   </View>;
 }

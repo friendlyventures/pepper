@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.8 beta
+
+- Returning from a conversation keeps your place in Chats, even when you open several chats in a row.
+- Chats slide into view more smoothly and reuse recent photos when you return.
+
 ## Pepper 1.1.7 beta
 
 - Photos keep their original colors when you click them or move keyboard focus to them.

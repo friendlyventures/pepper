@@ -76,7 +76,6 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
   const path = usePathname();
   const { peer } = useGlobalSearchParams();
   const { account: { id: account }, loadImage } = useChat();
-  const photos = useMemo(() => new PreviewCache<string>(12), [loadImage]);
   const posters = useMemo(() => new PreviewCache<VideoThumbnail>(32), [loadImage]);
   const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean; returning?: MediaAnchor } | null>(null);
   // A gallery can outlive its source cell, or the chat's permission to reply.
@@ -119,8 +118,8 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
   }
   // A quote has its own anchor. Never hide or advance the original album behind it.
   const active = open?.ready && !open.returning && !open.photo.fromQuote ? open.page.key : undefined;
-  const viewer = useMemo(() => ({ present, register, photos, registerReply, viewing: !!photo, origin: photo?.thumbnail, active }),
-    [present, register, photos, registerReply, photo, active]);
+  const viewer = useMemo(() => ({ present, register, registerReply, viewing: !!photo, origin: photo?.thumbnail, active }),
+    [present, register, registerReply, photo, active]);
   return (
     <ClipPosters.Provider value={posters}>
       <PhotoPresentation.Provider value={viewer}>

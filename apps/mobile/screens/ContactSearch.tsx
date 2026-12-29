@@ -1,9 +1,11 @@
 import { requireNativeView } from 'expo';
-import { type ComponentRef, type ReactNode, useRef, useState } from 'react';
-import { FlatList, type FlatListProps, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { type ComponentRef, type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
+import { FlatList, type FlatListProps, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useScrollOffset, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import type { chatListPosition } from '../chatPanes';
 import { SymbolView } from './symbols';
 import { actionSize, themedStyles } from './theme';
 import { noScrollIndicators } from './ui';
@@ -25,8 +27,49 @@ export function useContactSearch<Item>(rows: Item[], label = 'Search contacts') 
   return { enabled, query, setQuery, list, titleProps };
 }
 
-export function SearchableContacts<Item>({ search, onOpenSearch, contentContainerStyle, header, bottomClearance = 0, persistent = false, ...props }:
+type Position = ReturnType<typeof chatListPosition>;
+
+// Keep the native offset fixed for the lifetime of a mount. A hidden
+// route may still receive scroll events as the keyboard changes size.
+function useListPosition<Item>(position: Position, listRef: RefObject<FlatList<Item> | null>, fallback?: { x: number; y: number }) {
+  const [contentOffset] = useState(() => {
+    const y = position.read();
+    return y === undefined ? fallback : { x: 0, y };
+  });
+  const positioned = useRef(false);
+  const local = useRef(contentOffset?.y ?? 0);
+  useFocusEffect(useCallback(() => {
+    const saved = position.read();
+    if (saved !== undefined && local.current !== saved) {
+      local.current = saved;
+      listRef.current?.scrollToOffset({ offset: saved, animated: false });
+    }
+    return position.focus(listRef);
+  }, [position, listRef]));
+  return {
+    contentOffset,
+    onContentSizeChange() {
+      if (positioned.current) return;
+      positioned.current = true;
+      if (local.current > 0) listRef.current?.scrollToOffset({ offset: local.current, animated: false });
+    },
+    onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+      if (!positioned.current) return;
+      local.current = Math.max(0, event.nativeEvent.contentOffset.y);
+      position.scroll(listRef, local.current);
+    },
+  };
+}
+
+export function PositionedList<Item>({ position, ...props }: FlatListProps<Item> & { position: Position }) {
+  const list = useRef<FlatList<Item>>(null);
+  const scroll = useListPosition(position, list);
+  return <FlatList {...props} {...noScrollIndicators} ref={list} {...scroll} scrollEventThrottle={16} />;
+}
+
+export function SearchableContacts<Item>({ position, search, onOpenSearch, contentContainerStyle, header, bottomClearance = 0, persistent = false, ...props }:
   Omit<FlatListProps<Item>, 'ListHeaderComponent'> & {
+    position: Position;
     header: ReactNode;
     bottomClearance?: number;
     persistent?: boolean;
@@ -37,9 +80,8 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
   const { enabled, query, setQuery, list } = search;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const filtering = query.length > 0;
-  const [initialOffset] = useState(filtering || persistent ? undefined : collapsedOffset);
+  const scroll = useListPosition(position, list, filtering || persistent ? undefined : collapsedOffset);
   const [hidden, setHidden] = useState(!filtering && !persistent);
-  const positioned = useRef(false);
   const collapsible = enabled && !filtering && !persistent;
   // Keep clearance out of the measured content. Otherwise a list that fits
   // by a few points can scroll past Search solely to reveal empty space.
@@ -47,7 +89,7 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
   const [content, setContent] = useState(0);
   const available = viewport - (enabled && persistent ? height : 0);
   const overflows = available > 0 && content > available + (collapsible ? height : 0) + 0.5;
-  const offset = useSharedValue(initialOffset?.y ?? 0);
+  const offset = useSharedValue(scroll.contentOffset?.y ?? 0);
   useScrollOffset(list, offset);
   // Keep the field in the viewport's hit-test tree even when the first rows
   // are recycled. An empty field follows the list's leading space exactly.
@@ -92,12 +134,11 @@ export function SearchableContacts<Item>({ search, onOpenSearch, contentContaine
         </View>}
       </Animated.View>}
       <FlatList {...props} {...noScrollIndicators} ref={list}
-        contentOffset={enabled ? initialOffset : undefined}
+        contentOffset={enabled ? scroll.contentOffset : undefined} onScroll={scroll.onScroll}
         contentInset={bottomClearance ? { bottom: overflows ? bottomClearance : 0 } : props.contentInset}
         onContentSizeChange={(_, size) => {
           if (bottomClearance) setContent(size);
-          if (!positioned.current && collapsible) list.current?.scrollToOffset({ offset: height, animated: false });
-          positioned.current = true;
+          if (enabled) scroll.onContentSizeChange();
         }}
         ListHeaderComponent={<>
           {SearchSnap && collapsible && <SearchSnap distance={height} />}

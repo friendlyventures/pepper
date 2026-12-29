@@ -424,6 +424,7 @@ function releaseFiles() {
 
 function clear() {
   shared.invalidate();
+  mediaCache = { loadImage };
   db.withTransactionSync(() => {
     db.execSync('DELETE FROM chat_pins; DELETE FROM received_shares;');
     db.execSync('DELETE FROM pending_previews; DELETE FROM pending_reactions; DELETE FROM receipts; DELETE FROM photos; DELETE FROM message_images; DELETE FROM queue; DELETE FROM notification_replies; DELETE FROM history; DELETE FROM deleted_messages; DELETE FROM group_state; DELETE FROM device;');
@@ -1768,6 +1769,7 @@ function retireReceipts(peer: string) {
 }
 
 function retireConversation(id: string) {
+  mediaCache = { loadImage };
   retireChatState(id);
   db.runSync('DELETE FROM pending_reactions WHERE peer=?', id);
   db.runSync('DELETE FROM pending_previews WHERE peer=?', id);

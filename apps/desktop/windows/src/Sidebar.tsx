@@ -307,6 +307,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (layout === 'detail') return chatBackLabel(chat.unreadByPeer, current.id);
   }, [page, current, layout, resultOpen, searching, chat.unreadByPeer]);
   const showSearch = searching && !page && (layout === 'split' || layout === 'list');
+  const fullList = (layout === 'list' || (layout === 'split' && !scoped)) && !showSearch;
   const { results, more, loading, refreshing, showProgress, loadMore } = useChatSearch(chat, query, filter);
   const recents = !query.trim() && (filter === 'all' || filter === 'chats');
   const prompt = !query.trim() && filter === 'messages';
@@ -354,7 +355,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       setStale(false);
     }
     menu.current?.close();
-    if (layout === 'list' && list.current && !showSearch) listTop.current = list.current.scrollTop;
+    if (fullList && list.current) listTop.current = list.current.scrollTop;
     if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : page === 'requests' ? requestRowKey : current?.id;
     const update = () => {
       if (hit) {
@@ -483,20 +484,31 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (showSearch && list.current) list.current.scrollTop = 0;
   }, [query, filter, scope]);
   useLayoutEffect(() => {
+    // The narrow pane remounts on Back. Search and the compact rail
+    // reuse this element with a different collection and scroll range.
+    if (fullList && list.current) list.current.scrollTop = listTop.current;
+  }, [fullList]);
+  useLayoutEffect(() => {
     // Changing layouts can wrap the pins, moving the focused row out of view.
     const node = list.current;
     const row = node?.querySelector('.win-chat-row:focus-visible') ?? node?.querySelector('[aria-current="true"]');
-    row?.scrollIntoView({ block: 'nearest' });
-  }, [active, layout, inlinePins]);
+    if (!node || !row) return;
+    // Picking an already visible chat (even part of a row) shouldn't
+    // move the split sidebar. Keyboard movement has its own reveal.
+    if (fullList) {
+      const bounds = node.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) return;
+    }
+    row.scrollIntoView({ block: 'nearest' });
+  }, [active, layout, inlinePins, fullList]);
   useLayoutEffect(() => {
     if (!list.current || page || current || showSearch || !returnRow.current) return;
     const id = returnRow.current;
     returnRow.current = undefined;
     if (document.activeElement !== document.body) return;
-    if (layout === 'list') list.current.scrollTop = listTop.current;
-    // Restore the viewport without giving a button an invisible Enter action.
+    // Restore the keyboard anchor without scrolling or focusing the row.
     anchor.current = id;
-    chatButton(list.current, id)?.scrollIntoView({ block: 'nearest' });
   }, [current, page, showSearch, layout]);
 
   useLayoutEffect(() => {
@@ -674,6 +686,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       <div className="win-list" ref={list} data-testid="chat-list" onBlur={event => {
         if (cursor.current && chatButton(event.currentTarget, cursor.current)?.isSameNode(event.target)) cursor.clear();
       }} onScroll={({ currentTarget: node }) => {
+        if (fullList) listTop.current = node.scrollTop;
         if (showSearch && more && node.scrollHeight - node.scrollTop - node.clientHeight < 140) loadMore();
       }}>
         <OverlayScrollbar />

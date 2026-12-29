@@ -28,7 +28,7 @@ import { SearchPanel, useGlobalSearch, useSearchJump } from './ChatSearch';
 import { ChatSidebar, useChatPanes } from './ChatSidebar';
 import { ChatsTitle, RailConnection } from './ChatsTitle';
 import { LiveLocationBanner } from './LocationSharing';
-import { SearchableContacts, useContactSearch } from './ContactSearch';
+import { PositionedList, SearchableContacts, useContactSearch } from './ContactSearch';
 import { contactShareHint } from '../invitationLink';
 import { ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
 import { GroupEditor } from './Groups';
@@ -211,6 +211,7 @@ export function ChatsFrame({ selected, children }: {
   }, [favorites, recents, columns, pinsAsRows]);
   const search = useContactSearch(chats.length || publishedAt ? items : [], 'Search chats and messages');
   const global = useGlobalSearch();
+  const persistent = !!panes && !panes.fixed && panes.tablet;
   const jump = useSearchJump();
   const timestamp = useChatTimestamp();
 
@@ -403,7 +404,7 @@ export function ChatsFrame({ selected, children }: {
     {status && <RailConnection status={status} reduced={reduced} />}
     <UpdateButton compact />
     {entryVisible && <SignInEntry {...entry} rail />}
-    {listStage(<FlatList {...noScrollIndicators} data={[...favorites, ...recents]} keyExtractor={recentKey} scrollEnabled={scrollEnabled}
+    {listStage(<PositionedList position={global.rail} data={[...favorites, ...recents]} keyExtractor={recentKey} scrollEnabled={scrollEnabled}
       keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
       renderItem={({ item }) => renderRecent(item, true)} />, true)}
     {!screen.vertical && <View style={[s.tools, { marginBottom: screen.bottom }]}>{menu}{newMessage}</View>}
@@ -470,11 +471,11 @@ export function ChatsFrame({ selected, children }: {
               global.setOpen(false);
             }}
             choose={({ person, message }) => open(person, message)}>
-            <FlatList {...noScrollIndicators} data={rows} keyExtractor={person => person.id} renderItem={renderRow}
+            <PositionedList position={global.recents} data={rows} keyExtractor={person => person.id} renderItem={renderRow}
               keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
               contentInset={{ bottom: screen.bottom }} contentContainerStyle={s.content} />
           </SearchPanel> : listStage(<SearchableContacts search={search} onOpenSearch={() => global.setOpen(true)}
-            persistent={panes && !panes.fixed && panes.tablet}
+            persistent={persistent} position={persistent ? global.tablet : global.chats}
             scrollEnabled={scrollEnabled}
             automaticallyAdjustKeyboardInsets bottomClearance={android ? 0 : screen.bottom}
             contentContainerStyle={android ? s.content : { flexGrow: 1 }}
