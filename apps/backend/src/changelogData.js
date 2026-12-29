@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-29', id: 'video-replay', builds: { ios: 'App update', android: 'App update', mac: '1.1.12', windows: '1.1.11' },
+    changes: [
+      'On iOS and Android, these changes require Pepper 1.1.2 or later.',
+      'See a still frame from a large video before you play it. On metered connections, Conserve mobile data limits previews to what’s on your device.',
+      'Return to a chat and replay a video without downloading it again while it’s still cached on this device.',
+    ],
+  },
+  {
+    date: '2026-12-29', id: 'desktop-slash-search', builds: { mac: '1.1.11', windows: '1.1.10' },
+    changes: [
+      'Press / in the chat list to search all chats. In a text field, / still types a slash.',
+      'Press Escape to return to the same spot in the chat list.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'settings-previews', builds: { ios: 'App update', android: 'App update', mac: '1.1.10', windows: '1.1.9' },
     changes: [
       'On iOS and Android, these changes require Pepper 1.1.2 or later.',
