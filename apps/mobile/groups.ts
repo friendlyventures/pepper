@@ -157,7 +157,7 @@ export function groupRun(peer: Person, messages: readonly Message[], index: numb
   const message = messages[index];
   if (!peer.group || !message || message.botNotice || message.recipient !== peer.id || message.sender === local) return;
   const sameRun = (other?: Message) => !other?.botNotice && other?.sender === message.sender && other.recipient === peer.id &&
-    Math.abs(other.createdAt - message.createdAt) <= 180_000 &&
+    Math.abs(other.createdAt - message.createdAt) < 600_000 &&
     new Date(other.createdAt).toDateString() === new Date(message.createdAt).toDateString();
   return {
     author: groupAuthor(peer, message.sender, message.botAuthorName),
@@ -166,6 +166,14 @@ export function groupRun(peer: Person, messages: readonly Message[], index: numb
     first: !sameRun(messages[index - 1]),
     last: !sameRun(messages[index + 1]),
   };
+}
+
+// The portrait belongs to the whole run. Omitting a name above media must
+// neither split the run nor move that name to a later text bubble.
+export function showGroupAuthor(run: ReturnType<typeof groupRun>, cover: Message,
+  { map, emoji }: { map: boolean; emoji: boolean }) {
+  if (!run?.first || emoji) return false;
+  return !!cover.replyTo || !!cover.forwardedFrom || (!cover.image && !map);
 }
 
 // Resolve on every snapshot. Group membership alone never grants a DM,
