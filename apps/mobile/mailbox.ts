@@ -132,6 +132,16 @@ export function writeDebugMode(enabled: boolean) {
 }
 
 // The route depends on this device's network. Persist only the opt-in.
+// Network plans belong to this device, independently of the paired account.
+export function readConserveMobileData() {
+  return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='conserve_mobile_data'");
+}
+
+export function writeConserveMobileData(enabled: boolean) {
+  if (enabled) db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('conserve_mobile_data')");
+  else db.runSync("DELETE FROM device_flags WHERE name='conserve_mobile_data'");
+}
+
 export function readNodeIndicator() {
   return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='node_indicator'");
 }

@@ -65,7 +65,7 @@ export function galleryWindow(items: readonly Message[], key: string) {
 // The viewer mounts exactly three pages. Beyond those, warm only the byte
 // cache, one small still at a time, in the direction of an actual step.
 export function createGalleryPrefetch() {
-  type Focus = { key: string; direction: number; neighbors: string[]; ahead: Message[] };
+  type Focus = { key: string; direct: boolean; direction: number; neighbors: string[]; ahead: Message[] };
   let focus: Focus | undefined;
   let previous: Focus | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,12 +86,12 @@ export function createGalleryPrefetch() {
         if (item && canShowInChat(item) && canPreloadPhoto(item)) ahead.push(item);
       }
     }
-    const current = { key, direction, neighbors, ahead };
+    const current = { key, direct: path === 'direct', direction, neighbors, ahead };
     focus = current;
     // A second swipe can promote a speculative read before the newly
     // mounted page subscribes. Let that page inherit the existing request.
     const wanted = (id: string) => !!focus && foreground() && (focus.key === id ||
-      focus.neighbors.includes(id) || focus.ahead.some(item => galleryKey(item) === id));
+      (focus.direct && focus.neighbors.includes(id)) || focus.ahead.some(item => galleryKey(item) === id));
     async function warm() {
       for (const item of ahead) {
         if (focus !== current || !foreground() || !spareCapacity()) return;

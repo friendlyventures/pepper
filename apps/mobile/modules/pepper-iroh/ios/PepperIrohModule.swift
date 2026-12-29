@@ -9,6 +9,12 @@ public final class PepperIrohModule: Module {
 
   deinit { monitor?.cancel() }
 
+  private func reportCost(_ path: NWPath) {
+    let unmetered = path.status == .satisfied && !path.usesInterfaceType(.cellular)
+      && !path.isExpensive && !path.isConstrained
+    sendEvent("onNetworkCost", ["unmetered": unmetered])
+  }
+
   private func startMonitoring() {
     guard monitor == nil else { return }
     let observer = NWPathMonitor()
@@ -17,6 +23,7 @@ public final class PepperIrohModule: Module {
       guard let self, let observer, self.monitor === observer else { return }
       let previous = self.previousPath
       self.previousPath = path
+      self.reportCost(path)
       // The initial report establishes a baseline. A satisfied path can
       // change directly to another one on a Wi-Fi to cellular handoff.
       if let previous, path.status == .satisfied, path != previous {
@@ -37,7 +44,13 @@ public final class PepperIrohModule: Module {
     let sending = SendWindow()
     Name("PepperIroh")
     Constant("hasReconnectEvents") { true }
-    Events("onReconnect")
+    Constant("hasNetworkCost") { true }
+    Events("onReconnect", "onNetworkCost")
+    OnStartObserving("onNetworkCost") { [weak self] in
+      DispatchQueue.main.async {
+        if let self, let path = self.previousPath { self.reportCost(path) }
+      }
+    }
     OnStartObserving("onReconnect") { [weak self] in
       DispatchQueue.main.async { self?.startMonitoring() }
     }

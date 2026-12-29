@@ -278,6 +278,14 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
+  const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
+  const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
+  const [unmetered, setUnmetered] = useState(false);
+  const conservePrefetch = conserveMobileData && !unmetered;
+  const setConserveMobileData = useCallback((enabled: boolean) => {
+    mail.writeConserveMobileData(enabled);
+    setConserve(enabled);
+  }, []);
   const publishDrafts = useCallback(() => {
     const composerDrafts = mail.composerDrafts();
     setData(previous => ({ ...previous, composerDrafts }));
@@ -1340,7 +1348,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       }, () => mail.stopRetryingUpload(message));
     };
     reconnectRef.current = resume;
-    const unsubscribe = subscribeReconnect(networkChanged);
+    const unsubscribe = subscribeReconnect(networkChanged, setUnmetered);
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') setSignIn(undefined);
       if (!waitForChanges) presence.focus(state === 'active');
@@ -1834,7 +1842,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }), [device]);
 
   const currentTransport = connection === 'online' && transport?.device === device ? transport : undefined;
-  const path = currentTransport?.path;
+  const path = conservePrefetch ? undefined : currentTransport?.path;
   const prioritizeMedia = useCallback((key: string, items: readonly Message[] = []) =>
     downloads.viewer.select(key, items, path, loadImage, downloads.spareCapacity,
       () => session.current === 'open' && AppState.currentState !== 'background'),
@@ -1844,6 +1852,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',
     nodePath: currentTransport?.path,
+    ...(mobile && { conserveMobileData, setConserveMobileData, conservePrefetch }),
     refreshNodePath: waitForChanges ? refreshNodePath : undefined,
     relayed: syncPhase === 'current' && !!currentTransport?.warn,
     catchingUp: syncPhase === 'updating',

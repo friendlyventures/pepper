@@ -341,6 +341,9 @@ export type ChatsProps = {
   catchingUp?: boolean;
   // This device's mailbox route, independent of media transfers and other devices.
   nodePath?: NodePath;
+  conserveMobileData?: boolean;
+  setConserveMobileData?: (enabled: boolean) => void;
+  conservePrefetch?: boolean;
   refreshNodePath?: () => void;
   // The chat list warns only after a sustained relay. Both paths are online.
   relayed?: boolean;

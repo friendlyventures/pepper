@@ -125,6 +125,8 @@ test('rapid gallery navigation warms only in the current direction and hands off
   assert.deepEqual(calls.map(c => c.id), ['5']);
   select(4);
   assert.ok(calls[0].active());
+  select(4, 'relay');
+  assert.equal(calls[0].active(), false); // End speculative ownership when direct prefetch is disabled.
   select(3);
   assert.equal(calls[0].active(), false);
   t.mock.timers.tick(200);
