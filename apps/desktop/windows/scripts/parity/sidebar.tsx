@@ -36,7 +36,24 @@ async function exercise() {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await settle();
     }
-    if (index === 2 && input.value !== 'Unsent draft') throw Error('Draft lost on return');
+    if (index === 2) {
+      if (input.value !== 'Unsent draft') throw Error('Draft lost on return');
+      // The selected row may be offscreen when / expands a rail into search.
+      const sidebar = list();
+      if (sidebar) sidebar.scrollTop = 261;
+      await settle();
+      input.blur();
+      key('/');
+      await settle();
+      if (!document.activeElement?.matches('.win-search input')) throw Error('Search did not focus');
+      key('Escape');
+      await settle();
+      if (sidebar && list().scrollTop !== 261) throw Error('Search moved the sidebar');
+      const draft = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+      if (draft?.value !== 'Unsent draft') throw Error('Search lost the draft');
+      if (sidebar) list().scrollTop = offset;
+      await settle();
+    }
     key('Escape');
     await settle();
     if (list().scrollTop !== offset) throw Error(`Back changed Chats offset from ${offset} to ${list().scrollTop}`);

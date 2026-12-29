@@ -244,6 +244,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const settingsBack = useRef<() => boolean>(null);
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const searchKey = useRef<string | null>(null);
   const menu = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listTop = useRef(0);
@@ -304,6 +305,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const browsing = searching && !page && (!resultOpen || !current);
   const layout = inboxLayout(mode, hidden, !!(current || page), browsing);
   const rail = layout === 'rail';
+  const searchOrigin = useRef<{ layout: typeof layout; top: number; selected: string | null } | null>(null);
   const backTarget = useMemo(() => {
     if (page || !current || layout === 'split' || layout === 'list') return;
     if (resultOpen && searching) return { label: 'Back to search results' };
@@ -413,6 +415,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   function select(id: string) {
     open(null, id);
   }
+  function beginSearch() {
+    if (!searching && list.current) searchOrigin.current = { layout, top: list.current.scrollTop, selected };
+    setSearching(true);
+  }
   function find(peer?: string) {
     dismiss();
     setPanel(null);
@@ -432,7 +438,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       setQuery(session.query);
       setScope(undefined);
     }
-    setSearching(true);
+    beginSearch();
     search.current?.focus();
     search.current?.select();
   }
@@ -492,8 +498,18 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (fullList && list.current) list.current.scrollTop = listTop.current;
   }, [fullList]);
   useLayoutEffect(() => {
-    // Changing layouts can wrap the pins, moving the focused row out of view.
     const node = list.current;
+    // Returning from global search should restore the viewport, even if
+    // the selected chat was offscreen on the compact rail.
+    if (!searching && searchOrigin.current) {
+      const origin = searchOrigin.current;
+      searchOrigin.current = null;
+      if (node && !page && origin.layout === layout && origin.selected === selected) {
+        node.scrollTop = origin.top;
+        return;
+      }
+    }
+    // Changing layouts can wrap the pins, moving the focused row out of view.
     const row = node?.querySelector('.win-chat-row:focus-visible') ?? node?.querySelector('[aria-current="true"]');
     if (!node || !row) return;
     // Picking an already visible chat (even part of a row) shouldn't
@@ -504,7 +520,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (rect.bottom > bounds.top && rect.top < bounds.bottom) return;
     }
     row.scrollIntoView({ block: 'nearest' });
-  }, [active, layout, inlinePins, fullList]);
+  }, [active, layout, inlinePins, fullList, searching, page, selected]);
   useLayoutEffect(() => {
     if (!list.current || page || current || showSearch || !returnRow.current) return;
     const id = returnRow.current;
@@ -533,6 +549,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
+      if (!e.repeat) searchKey.current = null;
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
       const key = e.key.toLowerCase();
       if (e.ctrlKey && key === 'k' && !e.shiftKey && !e.altKey && !e.metaKey) {
@@ -549,6 +566,19 @@ export function Inbox({ focused, invitation, dismiss }: {
         else if (current) back();
         else if (cursor.current) cursor.clear();
         else return;
+      } else if (key === '/') {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.keyCode === 229) return;
+        // Focus moves to a text input while the shortcut can still be held.
+        if (e.repeat) {
+          if (searchKey.current === e.code) e.preventDefault();
+          return;
+        }
+        if (page || scoped || switcher || signIn.message || !(e.target instanceof HTMLElement) ||
+            e.target.isContentEditable || e.target.closest('input, textarea, select, [role="textbox"]') ||
+            document.querySelector('[data-pin-drag], [data-switch-blocked="true"]')) return;
+        searchKey.current = e.code;
+        // A compact rail has no input until search expands the sidebar.
+        flushSync(() => find());
       } else if (e.ctrlKey && key === 'f') {
         find(!e.shiftKey && layout !== 'list' && !page && !current?.deleted ? current?.id : undefined);
       } else if (e.ctrlKey && key === 'n') newChat();
@@ -640,15 +670,16 @@ export function Inbox({ focused, invitation, dismiss }: {
       style={rail ? { width: railWidth } : layout === 'split' ? splitSidebar : undefined}>
       <div className="win-toolbar">
         {menuButton}
-        {rail ? <button className="win-icon" data-glass="control" aria-label="Search" title={['Search (Ctrl+Shift+F)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
+        {rail ? <button className="win-icon" data-glass="control" aria-label="Search" aria-keyshortcuts="Control+Shift+F /"
+          title={['Search (Ctrl+Shift+F or /)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
           <Glass /><Search size={17} />{hint && <ConnectionHint status={hint} rail />}</button> :
           <div className="win-search" data-glass="pill"
             onClick={e => { if (!(e.target as Element).closest('button')) search.current?.focus(); }}>
             <Glass />
             <Search size={13} />
-            <input ref={search} placeholder="Search" aria-label="Search chats and messages"
+            <input ref={search} placeholder="Search" aria-label="Search chats and messages" aria-keyshortcuts="Control+Shift+F /"
               value={query} spellCheck={false}
-              onFocus={() => { dismiss(); setPanel(null); setSearching(true); }}
+              onFocus={() => { dismiss(); setPanel(null); beginSearch(); }}
               onChange={e => { setResultOpen(false); setQuery(e.target.value); setStale(false); setHighlight(null); }}
               onKeyDown={e => {
                 if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
@@ -756,7 +787,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       {!page && !current && <div className="win-center"><div className="win-form win-empty-inbox">
           <Mark size={56} />
           <h1>{sorted.length ? 'Select a chat' : 'Start a conversation'}</h1>
-          {sorted.length ? <p>Press Ctrl+K to switch chats or Ctrl+F to search.</p> :
+          {sorted.length ? <p>Press Ctrl+K to switch chats or / to search.</p> :
             <button className="win-action primary" onClick={newChat}>New chat</button>}
         </div></div>}
     </div>}

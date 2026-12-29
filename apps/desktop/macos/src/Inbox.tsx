@@ -322,6 +322,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const listFocus = useRef<View>(null);
   const [keyboardRow, setKeyboardRow] = useState<string>();
   const [revealChat, setRevealChat] = useState<string>();
+  const railTop = useRef(0);
+  const [restoreRail, setRestoreRail] = useState(false);
   const [cursor] = useState(() => createChatListCursor(() => setKeyboardRow(undefined)));
   function focusRow(id: string) {
     // Native Tab focus has its own styling and Return action.
@@ -406,6 +408,9 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [preview, mentioned]);
   const incoming = pendingRequests(chat);
   const layout = inboxLayout(mode, hidden, !!(current || panel || invitation), searching && !scope && !invitation);
+  useLayoutEffect(() => {
+    if (layout !== 'rail') setRestoreRail(false);
+  }, [layout]);
   const page = invitation ? 'invite' : isMember(panel) ? (panel.kind ?? 'member') : panel;
   const inviteToast = useInvitationToast(page, focused);
   const accountNav = accountNavigation(page);
@@ -503,6 +508,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     else if (scope) return closeFind();
     else if (filter !== 'all') changeSearch('', 'all');
     else {
+      // Cancelling search is not a selection. Restore the sidebar, even
+      // when the search list temporarily replaced the compact rail.
+      setRevealChat(undefined);
+      if (current && mode === 'compact' && !hidden) setRestoreRail(true);
       stopSearch();
       conversation.current?.focus();
       return;
@@ -532,6 +541,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     else positions.current.delete(current.id);
   }
   function open(next: Panel) {
+    setRestoreRail(false);
     if (next === 'requests') {
       if (conversation.current?.switchBlocked) return;
       rememberPosition();
@@ -681,7 +691,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   // A click already came from a visible row. Only follow explicit navigation
   // in the full sidebar. The compact rail has its own geometry and selection.
   const sidebarTarget = searching || hasSearch || browse ? active : split && active === revealChat ? active : undefined;
-  const target = showingRail ? (page === 'news' || page === 'requests' ? active : selected) : sidebarTarget;
+  const railTarget = page === 'news' || page === 'requests' ? active : selected;
+  const target = showingRail ? (restoreRail ? undefined : railTarget) : sidebarTarget;
   const index = visibleRows.findIndex(p => 'tiles' in p ? p.tiles.some(person => person.id === target) : p.key === target);
   // A new rail needs its own layout. Reversing a push can instead reattach
   // the same list without another layout event, so keep its measurement.
@@ -762,6 +773,11 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (signIn.message) {
         if (command === 'escape' || command === 'back') signIn.close();
         if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
+      if (command === 'searchShortcut') {
+        if (!scope && !menu && !panel && !invitation && !preview && !forwarding && !switchSession.current &&
+            !cancelPinDrag.current && !conversation.current?.switchBlocked) find();
         return;
       }
       if (command === 'switchChat') {
@@ -966,10 +982,11 @@ export function Inbox({ focused, invitation, dismiss }: {
             setKeyboardRow(id);
           }
         }}>
-      <FlatList ref={visible ? list : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
+      <FlatList key={showFilters ? 'search' : 'chats'} ref={visible ? list : null} data={data} keyExtractor={p => p.key} contentContainerStyle={{ paddingHorizontal: 6 }}
         showsVerticalScrollIndicator={false} onScrollBeginDrag={visible ? cursor.clear : undefined}
-        onScroll={visible && !rail && !showFilters ? ({ nativeEvent: e }) => {
-          listTop.current = Math.max(0, Math.min(e.contentOffset.y, e.contentSize.height - e.layoutMeasurement.height));
+        onScroll={visible && !showFilters ? ({ nativeEvent: e }) => {
+          const offset = rail ? railTop : listTop;
+          offset.current = Math.max(0, Math.min(e.contentOffset.y, e.contentSize.height - e.layoutMeasurement.height));
         } : undefined}
         onLayout={visible ? ({ nativeEvent }) => {
           const { height } = nativeEvent.layout;
@@ -980,8 +997,9 @@ export function Inbox({ focused, invitation, dismiss }: {
           listHeights.set(node, height);
           // Single-pane navigation unmounts the list after the push. Restore
           // the exact offset once, without reapplying it on resize or reflow.
-          if (!previous && !rail && !showFilters && !target && listTop.current > 0) {
-            node.scrollToOffset({ offset: listTop.current, animated: false });
+          const top = rail ? railTop.current : listTop.current;
+          if (!previous && !showFilters && !target && top > 0) {
+            node.scrollToOffset({ offset: top, animated: false });
           } else revealSelection();
         } : undefined}
         getItemLayout={(_, i) => ({ length: !i && gridHeight ? gridHeight : i === requestIndex ? requestRowHeight :
@@ -1108,7 +1126,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           : <View style={[s.page, { gap: 12 }]}>
             <Mark />
             <Text style={[s.title, { color: c.text }]}>{sorted.length ? 'Select a chat' : 'Start a conversation'}</Text>
-            {sorted.length ? <Note>Press ⌘K to switch chats or ⌘F to search.</Note>
+            {sorted.length ? <Note>Press ⌘K to switch chats or / to search.</Note>
               : <Button primary label="New chat" onPress={newChat} />}
           </View>}
         {inline && visible && !panel && !invitation && sidebar('list', true, true)}
