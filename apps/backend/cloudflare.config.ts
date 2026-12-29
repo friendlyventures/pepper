@@ -9,8 +9,10 @@ export default defineConfig({
   worker: {
     name: 'pepper',
     entrypoint,
+    assets: { runWorkerFirst: true, htmlHandling: 'none' },
     compatibilityDate: '2026-12-16',
     env: {
+      SITE: bindings.assets(),
       PEPPER_REPOSITORY_ID: bindings.text(deployment.PEPPER_REPOSITORY_ID),
       PEPPER_TESTFLIGHT_LINK_ID: bindings.text(deployment.PEPPER_TESTFLIGHT_LINK_ID),
       // Optional first-party apps with passkey access only.

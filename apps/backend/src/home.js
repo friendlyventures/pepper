@@ -1,0 +1,166 @@
+const brand = `<a class="brand" href="#top" aria-label="Pepper home"><img alt="" src="/mark.svg" width="36" height="36"><svg aria-hidden="true"><use href="#pepper-sans"/></svg></a>`;
+const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
+const down = `<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 2v14m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>`;
+
+export const home = /* HTML */ `
+  <header>
+    <div class="in">
+      ${brand}
+      <nav id="links" aria-label="Pepper">
+        <a href="#tour">The app</a>
+        <a href="#network">How it works</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/setup">Self-host ${go}</a>
+        <button class="pw-theme" type="button" aria-label="Use dark theme">
+          <svg class="icon">
+            <use href="#pw-moon" />
+          </svg>
+        </button>
+      </nav>
+      <a class="get action" href="/download">Download ${down}</a>
+      <button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links">
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section class="cover">
+      <div class="in intro">
+        <h1>A messaging app<br />you can <em>host yourself.</em></h1>
+        <p>We keep years of our lives in our messages. You should be able to store yours on a computer you own.</p>
+        <div class="actions">
+          <a class="action watch" href="/site/overview.mp4" aria-haspopup="dialog"> <span></span>Watch Pepper</a>
+          <a class="line" href="/setup">Host Pepper ${go}</a>
+          <a class="line source" href="https://github.com/friendlyventures/pepper">Open source</a>
+        </div>
+      </div>
+      <div class="story" role="group" aria-label="A conversation with Maya">
+        <div class="firstmsg"><strong>Maya</strong>Who jumped in first?</div>
+        <div class="answer">
+          <img src="/site/splash.webp" alt="A dog racing down the dock" />
+          <div>Guess. <span aria-hidden="true">✓✓</span></div>
+          <i>❤️</i>
+        </div>
+      </div>
+    </section>
+    <section id="tour" class="in">
+      <div class="tourtext">
+        <h2>Pepper on all<br /><em>your devices</em></h2>
+
+        <small>iOS, Android, macOS and Windows</small>
+        <a class="line" href="/download">Download Pepper ${down}</a>
+      </div>
+      <div class="spread">
+        <img
+          class="wide-screen"
+          loading="lazy"
+          width="930"
+          height="630"
+          src="/site/group.webp"
+          alt="Pepper on Windows with the Weekend group sharing a sunset album"
+        />
+        <div class="phone">
+          <img
+            loading="lazy"
+            width="804"
+            height="1748"
+            src="/site/reply.webp"
+            alt="Pepper on iPhone with a reaction to Maya’s photos"
+          />
+        </div>
+      </div>
+    </section>
+    <section class="friends" id="network">
+      <img
+        loading="lazy"
+        src="/site/friends.webp"
+        alt="Two friends framing the sunset with their hands as someone takes a photo"
+      />
+      <div class="connection">
+        <div>
+          <h2>Who can I <em>message?</em></h2>
+          <p>Anyone on Pepper, even if they use a different server.</p>
+          <p>Invite friends and family to join your server. If they already use Pepper, share your contact link.</p>
+        </div>
+        <div class="notes">
+          <div class="hosts">
+            <h3>How do servers connect?</h3>
+            <p>
+              Pepper is decentralized. Each server runs independently and exchanges messages with other servers.
+              That’s called federation.
+            </p>
+            <a class="line" href="/why">Why we built Pepper ${go}</a>
+          </div>
+          <div class="trust" id="trust">
+            <h3>Where are my messages saved?</h3>
+            <p>Your Pepper server stores your messages and photos.</p>
+            <a class="line" href="/privacy.html">How privacy works ${go}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="start">
+      <div class="in">
+        <div>
+          <h2>Join Pepper</h2>
+          <p>Download Pepper on your phone and open your invitation to set up your account.</p>
+          <a class="action" href="/download">Download Pepper ${down}</a>
+        </div>
+        <div>
+          <h2>Host Pepper</h2>
+          <p>Install Pepper on your computer with Docker, then invite friends and family.</p>
+          <a class="action" href="/setup">Set up with Docker ${go}</a>
+        </div>
+      </div>
+      <small
+        >Pepper is a new open source project under active development.
+        <a href="https://github.com/friendlyventures/pepper">View on GitHub ↗</a>
+      </small>
+    </section>
+    <dialog class="movie" aria-label="Watch Pepper">
+      <button class="close" aria-label="Close">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 4l16 16m0-16L4 20" /></svg>
+      </button>
+      <div class="cinema" role="group" aria-label="Pepper overview">
+        <div class="stage">
+          <video
+            muted
+            playsinline
+            preload="none"
+            aria-label="A look inside Pepper"
+            aria-describedby="demo-summary"
+          ></video>
+          <button class="toggle" tabindex="-1" aria-label="Play video">
+            <span></span>
+          </button>
+        </div>
+        <p role="alert" hidden>Video unavailable. <a href="/site/overview.mp4">Open the film</a></p>
+        <div class="console">
+          <button class="simple" autofocus aria-label="Play video">
+            <span></span>
+          </button>
+          <time class="elapsed">0:00</time>
+          <input aria-label="Video position" type="range" min="0" value="0" max="100" step="any" />
+          <time class="total"> </time>
+        </div>
+        <span class="sr" id="demo-summary"
+          >Friends swap messages, share photos and react. The view pulls back to show how to navigate chats and
+          settings.</span
+        >
+      </div>
+    </dialog>
+  </main>
+  <footer>
+    <div class="in">
+      ${brand}
+      <div>
+        <a href="/why">Why Pepper?</a>
+        <a href="https://docs.peppermessenger.com/bots/">Bots</a>
+        <a href="/changelog">Changelog</a>
+        <a href="/support.html">Support</a>
+        <a href="/privacy.html">Privacy</a>
+        <span>© Friendly Ventures</span>
+      </div>
+    </div>
+  </footer>`;

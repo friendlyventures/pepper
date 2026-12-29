@@ -9,7 +9,9 @@ import { readReleases } from '../../mobile/releases.ts';
 import { guide } from './guide.js';
 import { why } from './why.js';
 import { privacy, support } from './help.js';
-import { symbols, home, details } from './siteArt.js';
+import { symbols, details } from './siteArt.js';
+import { home } from './home.js';
+import { byteRange } from './byteRange.js';
 import { style } from './siteStyle.js';
 
 const script = `
@@ -64,7 +66,8 @@ const help = (title, content) => `<article><h1>${title}</h1>${content}</article>
 
 function page(path, remote, downloads) {
   if (path === '/why') return ['Why Pepper?', why];
-  if (path === '/' || path === '/how') return ['Self-hosted messaging', home + guide('/setup', false, 'h2') + details];
+  if (path === '/') return ['A messaging app you can host yourself', home];
+  if (path === '/how') return ['Self-hosted messaging', guide('/setup', false) + details];
   if (path === '/invited') return ['Node invitations', downloadPage(downloads)];
   if (path === '/release-notes') return changelog('/changelog');
   if (path === '/download') return ['Downloads', downloadPage(downloads)];
@@ -79,7 +82,9 @@ function page(path, remote, downloads) {
 function html(path, remote, downloads) {
   const [title, content, privateLink] = page(path, remote, downloads);
   if (!content) return;
+  const landing = path === '/';
   const description = privateLink ? 'Open this private Pepper link on your own device.'
+    : landing ? 'Pepper is an open source messaging app you can host yourself. Keep your chats and photos on a computer you own and talk to friends on other servers.'
     : path === '/why' ? 'Why we built a personal messenger you can host yourself, how independent servers connect and what you can do with your own chat history.'
     : path.startsWith('/changelog') || path === '/release-notes' ? 'Release notes for Pepper on iOS, Android, macOS and Windows, and for Pepper Node.'
     : 'Host your own chats with Docker. Pepper connects independent servers for direct messages, group chats and file sharing.';
@@ -93,20 +98,27 @@ function html(path, remote, downloads) {
   <title>Pepper · ${title}</title>
   <meta property="og:title" content="Pepper · ${title}">
   <meta property="og:description" content="${description}">
+  ${landing ? `<meta property="og:image" content="https://peppermessenger.com/site/jump-small.webp">
+  <meta property="og:image:type" content="image/webp">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="960">
+  <meta property="og:image:alt" content="A swimmer jumping from a cliff into Flathead Lake at sunset.">` : ''}
   <meta name="description" content="${description}">
   ${privateLink ? '<meta name="robots" content="noindex,nofollow">' : ''}
   ${path === '/release-notes' ? '<link rel="canonical" href="https://peppermessenger.com/changelog">' : ''}
   <link rel="alternate" type="application/rss+xml" title="Pepper changelog" href="/changelog.xml">
   <link rel="icon" href="/mark.svg">
-  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="${landing ? '/site/home.css' : '/site.css'}">
+  ${!landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
   <script defer src="/site.js"></script>
+  ${landing ? '<script defer src="/site/home.js"></script>' : ''}
   ${privateLink ? '<script defer src="/contact.js"></script>' : ''}
 </head>
-<body id="pw-site" data-theme="cayenne">
+<body id="${landing ? 'top' : 'pw-site'}" data-theme="cayenne"${privateLink || landing ? '' : ' class="public-page"'}>
   ${symbols}
-  <nav class="pw-nav" aria-label="Pepper">
+  ${landing ? content : `<nav class="pw-nav" aria-label="Pepper">
     <a class="pw-brand" href="/" aria-label="Pepper home"><svg><use href="#pepper-cayenne"/></svg><svg><use href="#pepper-sans"/></svg></a>
-    ${nav.map(([href, label]) => `<a href="${href === '/setup' && path === '/' ? '#setup' : href}" ${path.startsWith(href) ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+    ${nav.map(([href, label]) => `<a href="${href}" ${path.startsWith(href) ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
     <button class="pw-theme" type="button" aria-label="Use dark theme"><svg class="ic"><use href="#pw-moon"/></svg></button>
   </nav>
   <main>${content}</main>
@@ -117,7 +129,7 @@ function html(path, remote, downloads) {
     <a href="/changelog">Changelog</a>
     <a href="/support.html">Support</a>
     <a href="/privacy.html">Privacy</a>
-  </footer>
+  </footer>`}
 </body>
 </html>`;
 }
@@ -144,6 +156,68 @@ async function siteDownloads(path, env) {
   return availableDownloads(releases, env.PEPPER_TESTFLIGHT_LINK_ID);
 }
 
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+// The static asset binding may return a complete response even for a player
+// probe. Stream just the requested interval without buffering the whole movie.
+function sliceStream(body, { offset, length }) {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      let chunk;
+      do {
+        const { done, value } = await reader.read();
+        if (done) return controller.error(new Error('Incomplete movie'));
+        chunk = value;
+        if (offset < chunk.length) break;
+        offset -= chunk.length;
+      } while (true);
+      const part = chunk.subarray(offset, offset + length);
+      offset = 0;
+      length -= part.length;
+      controller.enqueue(part);
+      if (!length) {
+        controller.close();
+        await reader.cancel();
+      }
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+}
+
+// Keep static assets behind the primary site's host, method, query and HTTPS checks.
+async function siteAsset(request, binding, pathname) {
+  const name = pathname.slice('/site/'.length);
+  if (!binding || !/^(?:[a-z0-9-]+\.(?:css|js|webp|woff2|mp4)|OFL\.txt)$/.test(name)) return new Response(null, { status: 404 });
+  const asset = await binding.fetch(new Request(new URL('/' + name, request.url), request));
+  const headers = new Headers(asset.headers);
+  headers.set('Content-Security-Policy', policy);
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  if (name === 'overview.mp4' && asset.status === 200) {
+    headers.set('Accept-Ranges', 'bytes');
+    const requested = request.headers.get('Range');
+    const validator = request.headers.get('If-Range');
+    // The binding can omit Content-Length. Vite reads it from the bundled video.
+    const size = Number(headers.get('Content-Length')) || __PEPPER_TOUR_BYTES__;
+    headers.set('Content-Length', String(size));
+    if (requested && size && request.method === 'GET' && (!validator || validator === headers.get('ETag'))) {
+      const range = byteRange(requested, size);
+      if (!range) {
+        await asset.body.cancel();
+        headers.set('Content-Range', 'bytes */' + size);
+        headers.delete('Content-Length');
+        return new Response(null, { status: 416, headers });
+      }
+      headers.set('Content-Length', String(range.length));
+      headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
+      const body = range.length === size ? asset.body : sliceStream(asset.body, range);
+      return new Response(body, { status: 206, headers });
+    }
+  }
+  return new Response(request.method === 'HEAD' ? null : asset.body, { status: asset.status, headers });
+}
+
 export async function publicSite(request, env = {}) {
   const { protocol, pathname, search } = new URL(request.url);
   if (!['GET', 'HEAD'].includes(request.method)) {
@@ -154,6 +228,7 @@ export async function publicSite(request, env = {}) {
   }
   // Bare domains can start on HTTP. Leave private fragments in the browser.
   if (protocol === 'http:') return Response.redirect('https://peppermessenger.com' + pathname + search, 308);
+  if (pathname.startsWith('/site/')) return siteAsset(request, env.SITE, pathname);
   const links = association(pathname, env);
   const [mime, body] = links ? ['application/json', JSON.stringify(links)]
     : assets.get(pathname) ?? ['text/html', html(pathname, !!search, await siteDownloads(pathname, env))];
@@ -162,7 +237,8 @@ export async function publicSite(request, env = {}) {
     headers: {
       'content-type': mime === 'application/json' ? mime : mime + '; charset=utf-8',
       'cache-control': links ? 'public, max-age=3600' : 'private, no-store',
-      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      'content-security-policy': policy + (mime !== 'text/html' || appPaths.includes(pathname) || pathname === '/bot' ? ''
+        : pathname === '/' ? "; font-src 'self'; media-src 'self'" : "; font-src 'self'"),
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
     },

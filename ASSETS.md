@@ -17,3 +17,21 @@ from Lucide. They retain the separate ISC and Feather-derived MIT terms in
 
 The Liquid Glass component retains its separate MIT notice in
 `apps/desktop/windows/public/liquid-glass-LICENSE.txt`.
+
+## Website
+
+The files in [site-media](apps/backend/site-media/) include Pepper screenshots
+(`group.webp` and `reply.webp`), a silent tour (`overview.mp4`) and its poster
+(`overview.webp`). They show fictional accounts and conversations. The
+first-party artwork and video edit use the repository’s Apache License 2.0.
+System symbols and emoji shown in the interface retain their original rights.
+
+The photographs use the [Unsplash License](https://unsplash.com/license).
+
+- `jump.webp` and `jump-small.webp` show [Flathead Lake by Josiah Gardner](https://unsplash.com/photos/Tb9FJ4Znz-U).
+- `splash.webp` shows [a dog on a dock by Roberto Nickson](https://unsplash.com/photos/aZox57cA-eI).
+- `friends.webp` shows [a sunset by Derek Lee](https://unsplash.com/photos/WX80LrTECKU).
+
+[Newsreader](https://github.com/productiontype/Newsreader) is copyright 2020
+The Newsreader Project Authors. The upright and italic WOFF2 files use the
+[SIL Open Font License 1.1](apps/backend/site-media/OFL.txt).

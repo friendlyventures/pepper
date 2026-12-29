@@ -1,20 +1,11 @@
 import { newsLimit, parseNews } from '../../mobile/pepperNews.ts';
+import { byteRange } from './byteRange.js';
 
 const common = {
   'Access-Control-Allow-Origin': '*',
   'X-Content-Type-Options': 'nosniff',
 };
 const types = { jpg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4' };
-
-// A single range covers native player probes and seeking. Reject ambiguous
-// ranges instead of silently downloading the full video on every seek.
-function byteRange(value, size) {
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value);
-  if (!match || (!match[1] && !match[2])) return;
-  const offset = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-  if (offset <= end) return { offset, length: end - offset + 1 };
-}
 
 export async function news(request, bucket, path) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
