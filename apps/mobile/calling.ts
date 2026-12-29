@@ -1,6 +1,11 @@
 import type { ChatsProps, Person } from './model';
 
 export type CallKind = 'voice' | 'video';
+export type AudioRoute = 'speaker' | 'receiver' | 'bluetooth' | 'wired' | 'other';
+export function audioRouteLabel(route: AudioRoute = 'other') {
+  return { speaker: 'Speaker', receiver: 'Phone', bluetooth: 'Bluetooth', wired: 'Headphones', other: 'Audio' }[route];
+}
+
 export type VisualSource = 'off' | 'camera' | 'screen';
 export type VisualState = {
   ready: boolean;
@@ -33,6 +38,7 @@ export type LiveCall = {
   room?: { starter: string; members: string[]; joining: string[] };
   muted: boolean;
   minimized: boolean;
+  audioRoute?: AudioRoute;
   route?: 'direct' | 'localHome' | 'peerHome';
 };
 export type CallActions = {
@@ -54,6 +60,7 @@ export type CallActions = {
   flipCamera?: (id: string) => void;
   screen?: (id: string, enabled: boolean) => void;
   audioClaimed?: boolean;
+  chooseAudioRoute?(id: string): void;
   openHistory: () => void;
   closeHistory: () => void;
   historyOpen: boolean;

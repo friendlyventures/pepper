@@ -10,8 +10,21 @@ final class PepperIroh: NSObject {
     DispatchQueue.main.sync { ClipSurface.callAudio(handle, active: active) }
   })
 
-  @objc func invalidate() { voice.invalidate() }
-  deinit { voice.invalidate() }
+  private let toneOwner = UUID()
+
+  @objc(voiceTone:cue:resolve:reject:)
+  func voiceTone(_ id: String, cue: String, resolve: @escaping RCTPromiseResolveBlock,
+                 reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { [toneOwner] in
+      resolve(CallTones.shared.play(toneOwner, id: id, name: cue))
+    }
+  }
+
+  @objc func invalidate() {
+    DispatchQueue.main.async { [toneOwner] in CallTones.shared.invalidate(toneOwner) }
+    voice.invalidate()
+  }
+  deinit { invalidate() }
 
   @objc(waitForChanges:token:revision:resolve:reject:)
   func waitForChanges(_ endpointID: String, token: String, revision: NSNumber,

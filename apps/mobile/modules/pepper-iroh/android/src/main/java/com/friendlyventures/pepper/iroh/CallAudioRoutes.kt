@@ -1,0 +1,161 @@
+package com.friendlyventures.pepper.iroh
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+
+// The ID exposed to React is the call ID, not the one-use invitation nonce.
+// Keep platform device names and IDs in this process and scope every request
+// to the audio owner which displayed the picker.
+@Suppress("DEPRECATION")
+internal class CallAudioRoutes(
+  private val manager: AudioManager,
+  private val playing: () -> AudioDeviceInfo?,
+  private val active: () -> Boolean,
+) {
+  private val main = Handler(Looper.getMainLooper())
+  private var dialog: AlertDialog? = null
+  private var selected = false
+  private var sco = false
+  private var oldSpeaker = false
+
+  private fun kind(type: Int) = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "receiver"
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "speaker"
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    AudioDeviceInfo.TYPE_HEARING_AID -> "bluetooth"
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "wired"
+    else -> "other"
+  }
+
+  private fun current() =
+    if (Build.VERSION.SDK_INT >= 31) manager.communicationDevice ?: playing() else playing()
+
+  fun route(): String = runCatching {
+    if (!active()) return "other"
+    current()?.let { kind(it.type) }
+  }.getOrNull() ?: "other"
+
+  private fun label(device: AudioDeviceInfo): String = when (kind(device.type)) {
+    "receiver" -> "Phone"
+    "speaker" -> "Speaker"
+    "wired" -> "Wired headphones"
+    "bluetooth" -> if (Build.VERSION.SDK_INT < 31) "Bluetooth"
+      else device.productName.toString().ifBlank { "Bluetooth" }
+    else -> device.productName.toString().ifBlank { "Audio device" }
+  }
+
+  private fun devices(): List<AudioDeviceInfo> {
+    if (Build.VERSION.SDK_INT >= 31) return manager.availableCommunicationDevices
+    // Legacy SCO selects a profile, not a particular Bluetooth headset.
+    // Wired takes precedence over the earpiece when speakerphone is off.
+    val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    return listOfNotNull(
+      outputs.firstOrNull { kind(it.type) == "wired" }
+        ?: outputs.firstOrNull { kind(it.type) == "receiver" },
+      outputs.firstOrNull { kind(it.type) == "speaker" },
+      outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && manager.isBluetoothScoAvailableOffCall },
+    )
+  }
+
+  @Synchronized private fun select(device: AudioDeviceInfo): Boolean {
+    if (!active()) return false
+    val target = devices().firstOrNull { it.id == device.id && it.type == device.type } ?: return false
+    if (!active()) return false
+    if (Build.VERSION.SDK_INT >= 31) {
+      val accepted = manager.setCommunicationDevice(target)
+      if (accepted) selected = true
+      return accepted
+    }
+    if (!selected) oldSpeaker = manager.isSpeakerphoneOn
+    selected = true
+    val bluetooth = kind(target.type) == "bluetooth"
+    if (!bluetooth && sco) stopSco()
+    manager.isSpeakerphoneOn = kind(target.type) == "speaker"
+    if (bluetooth && !sco) {
+      manager.startBluetoothSco()
+      sco = true
+      manager.isBluetoothScoOn = true
+    }
+    return true
+  }
+
+  // Called on main. Resolve only when dismissed so the caller can refresh
+  // the route without racing the user's choice. Query the actual output
+  // separately because Android may still be negotiating a Bluetooth link.
+  fun choose(activity: Activity, complete: (Boolean) -> Unit) {
+    if (!active() || dialog != null || activity.isFinishing || activity.isDestroyed) return complete(false)
+    val adapter = ArrayAdapter<String>(activity, android.R.layout.select_dialog_singlechoice)
+    var options = emptyList<AudioDeviceInfo>()
+    var accepted = false
+    val sheet = AlertDialog.Builder(activity).setTitle("Audio output")
+      .setSingleChoiceItems(adapter, -1) { view, index ->
+        accepted = runCatching { options.getOrNull(index)?.let(::select) == true }.getOrDefault(false)
+        view.dismiss()
+      }
+      .setNegativeButton(android.R.string.cancel, null).create()
+    dialog = sheet
+    fun update() {
+      if (dialog !== sheet) return
+      if (!active()) return sheet.dismiss()
+      runCatching {
+        options = devices()
+        if (options.isEmpty()) return sheet.dismiss()
+        val id = current()?.id
+        adapter.clear()
+        adapter.addAll(options.map(::label))
+        sheet.listView.clearChoices()
+        val index = options.indexOfFirst { it.id == id }
+        if (index >= 0) sheet.listView.setItemChecked(index, true)
+      }.onFailure { sheet.dismiss() }
+    }
+    val observer = object : AudioDeviceCallback() {
+      override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = update()
+      override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = update()
+    }
+    sheet.setOnDismissListener {
+      if (dialog === sheet) {
+        dialog = null
+        runCatching { manager.unregisterAudioDeviceCallback(observer) }
+        complete(accepted)
+      }
+    }
+    try {
+      sheet.show()
+      manager.registerAudioDeviceCallback(observer, main)
+      update()
+    } catch (_: RuntimeException) {
+      dialog = null
+      runCatching { manager.unregisterAudioDeviceCallback(observer) }
+      runCatching { sheet.dismiss() }
+      complete(false)
+    }
+  }
+
+  fun dismiss() { main.post { dialog?.dismiss() } }
+
+  private fun stopSco() {
+    runCatching { manager.isBluetoothScoOn = false }
+    runCatching { manager.stopBluetoothSco() }
+    sco = false
+  }
+
+  @Synchronized fun close() {
+    dismiss()
+    if (!selected) return
+    selected = false
+    if (Build.VERSION.SDK_INT >= 31) runCatching { manager.clearCommunicationDevice() }
+    else {
+      if (sco) stopSco()
+      runCatching { manager.isSpeakerphoneOn = oldSpeaker }
+    }
+  }
+}

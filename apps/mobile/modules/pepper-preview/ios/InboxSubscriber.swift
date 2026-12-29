@@ -17,6 +17,10 @@ private final class ReplyDelegate: NSObject, UNUserNotificationCenterDelegate {
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                               withCompletionHandler complete: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if notification.request.trigger == nil, notification.request.identifier == "com.pepper.calls.foreground-ring" {
+      complete([.sound])
+      return
+    }
     let body = notification.request.content.userInfo["body"] as? [String: Any]
     if notification.request.content.userInfo["inbox"] != nil {
       NotificationCenter.default.post(name: NotificationInbox.changed, object: nil)

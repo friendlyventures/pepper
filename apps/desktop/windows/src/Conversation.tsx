@@ -1176,7 +1176,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         </span>
         <strong>{peer.name}</strong><ChevronRight size={14}/>
       </button>
-      {chat.calls && <CallButton inChat key={peer.id} peer={peer}/>}
+      <CallButton source="chat" key={peer.id} peer={peer}/>
       <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar}/>
     </header>}
     <footer className="chat-foot" ref={timeline.foot} inert={details}>

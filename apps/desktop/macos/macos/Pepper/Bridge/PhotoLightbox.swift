@@ -1168,6 +1168,7 @@ private final class MovieBar: NSView {
 private final class ViewerCallBar: NSView {
     private let name = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
+    private let notice = NSTextField(wrappingLabelWithString: "")
     private let id: String
     private let action: (String, String) -> Void
     private let commands: [String]
@@ -1202,6 +1203,9 @@ private final class ViewerCallBar: NSView {
         }
         name.font = .systemFont(ofSize: 14, weight: .semibold)
         status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        notice.font = .systemFont(ofSize: 12)
+        notice.textColor = .white
+        addSubview(notice)
         let green = NSColor(srgbRed: 0.08, green: 0.46, blue: 0.29, alpha: 1)
         let red = NSColor(srgbRed: 0.78, green: 0.20, blue: 0.16, alpha: 1)
         for command in commands {
@@ -1246,6 +1250,18 @@ private final class ViewerCallBar: NSView {
     func updateLabels(_ call: [String: Any]) {
         name.stringValue = call["name"] as? String ?? "Unknown contact"
         status.stringValue = call["status"] as? String ?? ""
+        let text = commands.contains("answer") ? call["connectionNotice"] as? String ?? "" : ""
+        if text != notice.stringValue {
+            notice.stringValue = text
+            superview?.needsLayout = true
+        }
+        notice.isHidden = text.isEmpty
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        guard !notice.isHidden else { return 56 }
+        let area = NSRect(x: 0, y: 0, width: max(1, width - 32), height: 1000)
+        return 64 + ceil(notice.cell?.cellSize(forBounds: area).height ?? 0)
     }
 
     @objc private func press(_ sender: NSButton) {
@@ -1259,16 +1275,18 @@ private final class ViewerCallBar: NSView {
 
     override func layout() {
         super.layout()
+        let extra = max(0, bounds.height - 56)
+        notice.frame = NSRect(x: 16, y: 10, width: max(0, bounds.width - 32), height: max(0, extra - 8))
         var left = bounds.width - 12
         for (command, button) in zip(commands, buttons).reversed() {
             let width: CGFloat = command == "stopSharing" ? 96 : 36
             left -= width
-            button.frame = NSRect(x: left, y: 10, width: width, height: 36)
+            button.frame = NSRect(x: left, y: 10 + extra, width: width, height: 36)
             left -= 8
         }
         let width = max(0, left - 16)
-        name.frame = NSRect(x: 16, y: 28, width: width, height: 18)
-        status.frame = NSRect(x: 16, y: 10, width: width, height: 16)
+        name.frame = NSRect(x: 16, y: 28 + extra, width: width, height: 18)
+        status.frame = NSRect(x: 16, y: 10 + extra, width: width, height: 16)
     }
 }
 
@@ -1768,7 +1786,8 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             let width = min(400, max(0, bounds.width - 32))
             let x = bounds.midX - width / 2
             let top = x + width + 12 <= controls.frame.minX ? controls.frame.maxY : controls.frame.minY - 10
-            bar.frame = NSRect(x: x, y: top - 56, width: width, height: 56)
+            let height = bar.height(for: width)
+            bar.frame = NSRect(x: x, y: top - height, width: width, height: height)
         }
         positionPhoto()
     }

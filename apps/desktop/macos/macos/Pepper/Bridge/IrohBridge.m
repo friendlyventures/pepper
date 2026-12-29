@@ -75,6 +75,12 @@ RCT_EXTERN_METHOD(voiceConnect:(NSString *)callID remoteOffer:(NSString *)offer 
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceMute:(NSString *)callID muted:(BOOL)muted
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceTone:(NSString *)callID cue:(NSString *)cue
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceChooseAudioRoute:(NSString *)callID
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceAudioRoute:(NSString *)callID
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceAlive:(NSString *)callID
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceClose:(NSString *)callID

@@ -215,3 +215,52 @@ test('a route sample taken before reconnect cannot restore a stale Direct label'
   await d.tick();
   assert.equal(d.view.current.route, 'localHome');
 });
+
+test('foreground tones follow transitions once, with silent sibling answer and teardown', async t => {
+  const played = [];
+  const voiceTone = async (id, cue) => { played.push(cue); return true; };
+  const sibling = device(t, { voiceTone });
+  await sibling.wake();
+  await sibling.wake();
+  sibling.page.active = null;
+  await sibling.wake();
+  assert.deepEqual(played, ['incoming', 'stop']);
+  played.length = 0;
+  const d = device(t, { voiceTone });
+  await d.wake();
+  d.view.answer('call', 'voice');
+  await settle();
+  await d.wake();
+  assert.deepEqual(played, ['incoming', 'stop', 'connecting', 'connected']);
+  d.view.end('call');
+  await settle();
+  assert.deepEqual(played.slice(4), ['disconnected']);
+  const last = device(t, { voiceTone });
+  await last.wake();
+  last.calls.dispose();
+  assert.deepEqual(played.slice(5), ['incoming', 'stop']);
+});
+
+test('route picker follows OS selection and ignores a stale pre-selection query', async t => {
+  const stale = Promise.withResolvers();
+  let selected = false, taps = 0;
+  const d = device(t, {
+    async voiceAudioRoute() { return selected ? 'bluetooth' : stale.promise; },
+    async voiceChooseAudioRoute() { taps++; selected = true; return true; },
+  });
+  await d.wake();
+  assert.equal(d.view.chooseAudioRoute, undefined);
+  d.view.answer('call', 'voice');
+  await settle();
+  const choose = d.view.chooseAudioRoute;
+  choose('call');
+  choose('call');
+  await settle();
+  assert.equal(d.view.current.audioRoute, 'bluetooth');
+  stale.resolve('speaker');
+  await settle();
+  assert.equal(d.view.current.audioRoute, 'bluetooth');
+  d.view.end('call');
+  choose('call');
+  assert.equal(taps, 1);
+});

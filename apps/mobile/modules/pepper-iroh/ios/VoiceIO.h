@@ -52,6 +52,10 @@ void PepperVoiceResetMix(PepperVoiceIO * _Nonnull io);
 void PepperVoiceStop(PepperVoiceIO * _Nonnull io);
 
 #include <TargetConditionals.h>
+#if TARGET_OS_OSX
+uint32_t PepperVoiceOutput(PepperVoiceIO * _Nonnull io);
+bool PepperVoiceChooseOutput(PepperVoiceIO * _Nonnull io, uint32_t device);
+#endif
 #if TARGET_OS_IOS
 // The ring engine exclusively owns its voice handle. Only borrow it for
 // PepperVoiceStart while CallKit is active. Release status with pepper_iroh_free.

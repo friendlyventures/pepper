@@ -3,6 +3,12 @@
 set -eu
 cd "$(dirname "$0")"
 
+# CocoaPods only matches resource globs inside the module directory.
+mkdir -p ios/CallTones
+for cue in incoming connecting ringback connected busy reconnecting disconnected; do
+  cp "../../../../packages/call-tones/$cue.wav" ios/CallTones/
+done
+
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export IPHONEOS_DEPLOYMENT_TARGET=16.4
 # The self-hosted runner can have a non-Apple cc first on PATH.

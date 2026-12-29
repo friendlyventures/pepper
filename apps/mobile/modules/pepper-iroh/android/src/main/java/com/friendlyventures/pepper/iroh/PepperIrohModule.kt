@@ -523,6 +523,8 @@ class PepperIrohModule : Module() {
       }
     }
     OnActivityEntersBackground {
+      CallTones.dismiss(this@PepperIrohModule)
+      VoiceAudioIO.dismissPicker()
       group.close()
       val request = upgrade
       val lease = voice.lease()
@@ -531,11 +533,15 @@ class PepperIrohModule : Module() {
       else voice.suspendAudio()
     }
     OnActivityDestroys {
+      CallTones.dismiss(this@PepperIrohModule)
+      VoiceAudioIO.dismissPicker()
       group.close()
       voice.suspendAudio()
       main.post { upgrade?.finish(false) }
     }
     OnDestroy {
+      CallTones.dismiss(this@PepperIrohModule)
+      VoiceAudioIO.dismissPicker()
       if (IncomingCalls.listener.get() === this@PepperIrohModule) IncomingCalls.listener.clear()
       group.close()
       voice.suspendAudio(destroy = true)
@@ -664,12 +670,23 @@ class PepperIrohModule : Module() {
       connectVoice(id, remote, muted, observed = false)
     }
     AsyncFunction("voiceAlive") { id: String -> voice.alive(id) }
+    AsyncFunction("voiceTone") { id: String, cue: String ->
+      CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, cue) { foreground }
+    }
+    AsyncFunction("voiceAudioRoute") { id: String -> VoiceAudioIO.routes(id)?.route() ?: "other" }
+    AsyncFunction("voiceChooseAudioRoute") { id: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      val routes = VoiceAudioIO.routes(id)
+      if (activity == null || routes == null || !foreground) promise.resolve(false)
+      else routes.choose(activity) { promise.resolve(it) }
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("voiceMute") { id: String, muted: Boolean ->
       voice.mute(id, muted).also { ok ->
         if (ok) main.post { ongoing?.takeIf { it.lease.id == id }?.let { it.service?.refresh(it) } }
       }
     }
     AsyncFunction("voiceClose") Coroutine { id: String ->
+      CallTones.closing(id)
       val prompt = upgrade?.takeIf { it.id == id }
       if (prompt != null) main.post { prompt.finish(false) }
       withContext(Dispatchers.IO) { voice.close(id) }

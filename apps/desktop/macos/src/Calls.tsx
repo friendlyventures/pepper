@@ -98,7 +98,7 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   const { calls, call, dismiss, screenKey } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave } = useCallStatus(props, !!CallVideo);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, notice, output } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing } = callVisual(call, calls);
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -133,8 +133,10 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
     };
   }, [ended]);
   useLayoutEffect(() => {
-    if (!ended) NativeModules.MacWindow.setViewerCall?.({ id, name, status, incoming, canMute, muted, sharing, cameraOn });
-  }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended]);
+    if (!ended) NativeModules.MacWindow.setViewerCall?.({
+      id, name, status, incoming, canMute, muted, sharing, cameraOn, connectionNotice: notice ?? '',
+    });
+  }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended, notice]);
   function control(label: string, symbol: string, press: () => void, color: string, active = false, caption = label) {
     const tint = active ? '#201e23' : 'white';
     return <MacPressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable
@@ -197,11 +199,16 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
         onPress={dismiss} style={[styles.round, s.center]}>
         <Glyph name="chevron.down" color="white" size={16}/>
       </MacPressable>
-      <View style={[s.fill, s.center, { paddingRight: !floating && local ? 0 : 44 }]}>
+      <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
         {showing && <Text numberOfLines={1} style={styles.name}>{remote === 'screen' ? name + ' is sharing' : name}</Text>}
         <Text numberOfLines={1} style={styles.status}>{status}</Text>
       </View>
       {!floating && local}
+      {output && <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Audio output, ' + output.label}
+        onPress={output.open} style={[styles.output, s.center]}>
+        <Glyph name={output.headphones ? 'headphones' : 'speaker.wave.2.fill'} color="white" size={14}/>
+        <Text numberOfLines={1} style={styles.status}>{output.label}</Text>
+      </MacPressable>}
     </View>
     {screen ? <Presentation callId={id} name={name} width={width} height={height} screenKey={screenKey} saved={saved}/>
     : showing && CallVideo ? <View style={[s.fill, { backgroundColor: 'black', overflow: 'hidden' }]}>
@@ -209,8 +216,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
         style={s.fill} pointerEvents="none" accessibilityLabel={name + ' camera'}/>
       {floating && local}
     </View> : <View style={[s.center, s.fill, { backgroundColor: '#493439', borderRadius: 14, gap: 10, padding: 12 }]}>
-      {peer && !roster.length && <Avatar person={peer} size={88}/>}
-      <Text numberOfLines={roster.length ? 1 : 2} style={[styles.name, { fontSize: 22, textAlign: 'center' }]}>{name}</Text>
+      {peer && !roster.length && <Avatar person={peer} size={notice ? 56 : 88}/>}
+      <Text numberOfLines={roster.length || notice ? 1 : 2} style={[styles.name, { fontSize: 22, textAlign: 'center' }]}>{name}</Text>
       {roster.length ? roster.map(member =>
         <View key={member.person.id} style={[s.row, { width: '100%', maxWidth: 340 }]}>
           <Avatar person={member.person} size={30}/>
@@ -218,6 +225,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
           <Text style={styles.status}>{member.status}</Text>
         </View>) : !ended && <Text style={styles.status}>{subtitle}</Text>}
     </View>}
+    {notice && <Text style={styles.notice}>{notice}</Text>}
     <View style={[s.row, { paddingTop: 10, gap: 6, justifyContent: 'center' }]}>{controls}</View>
   </View>;
 }
@@ -227,7 +235,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#1b191f', justifyContent: 'center' },
   name: { color: 'white', fontSize: 13, fontWeight: '600' },
   status: { color: 'white', fontSize: 12, fontVariant: ['tabular-nums'] },
+  notice: { color: 'white', fontSize: 12, textAlign: 'center', alignSelf: 'center', maxWidth: 420, marginTop: 8 },
   round: { width: 36, height: 36, borderRadius: 18, cursor: 'pointer' },
+  output: { width: 86, height: 38, borderRadius: 19, backgroundColor: '#ffffff1f', cursor: 'pointer' },
   action: { width: 68, height: 60, gap: 6, borderRadius: 30, cursor: 'pointer' },
   stop: { width: 94, height: 60, gap: 6, borderRadius: 30, backgroundColor: '#ffd18d', cursor: 'pointer' },
   stripStop: { width: 94, height: 36, borderRadius: 18, backgroundColor: '#ffd18d', cursor: 'pointer' },

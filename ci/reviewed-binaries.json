@@ -42,5 +42,12 @@
   "apps/mobile/assets/splash-icon.png": "0094f68bdb8ca85d145fd7f9d3be87b6b7503bfe161d01753e43402c6a1f86ea",
   "apps/mobile/assets/wordmark.png": "bb0c19125046892eac4ea4a2f9b6789e2475e45094a236f10bed7215b14a1b43",
   "apps/node/tests/fixtures/clip.mp4": "538788f18f688053ef3b48d7622ad15120650976de87903b698305c9f7674613",
-  "apps/node/tests/fixtures/hdr.mp4": "93b8dd599879624f65736b5c632edc8595e94e6720d2a626286428d304d05f32"
+  "apps/node/tests/fixtures/hdr.mp4": "93b8dd599879624f65736b5c632edc8595e94e6720d2a626286428d304d05f32",
+  "packages/call-tones/busy.wav": "a4d2d03cae5938e5ececd269dea3c3151ce01ad14f6eaf57c5cac322571565da",
+  "packages/call-tones/connected.wav": "6ec10c124161b63a44383821159ee1eb6b93cec6327ae52e3d7ccebc876c73e0",
+  "packages/call-tones/connecting.wav": "9b592234b41d88946715f945dfeb493b88afb564efd2146f5ee7016b332ecb77",
+  "packages/call-tones/disconnected.wav": "73d6c9ffca78ff55d7b311c2e62721b038aa607846ac152e9aeb9da630107ce6",
+  "packages/call-tones/incoming.wav": "dfdc37b42970b477989f4754816a24fc5a4299f394125d6efa8e6ac46426b322",
+  "packages/call-tones/reconnecting.wav": "d60a0cd8f5781b074a4b76212ac6e8d2975cf96a537b6c9ebb2c17a8440d6ddc",
+  "packages/call-tones/ringback.wav": "c1d3686a49d3fa17161eecf26df2192d1a0c071dfadb1e7179e2f3d48ac7210a"
 }

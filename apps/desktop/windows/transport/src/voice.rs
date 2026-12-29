@@ -1,7 +1,13 @@
 //! One disposable process owns one accepted call. The parent kills this
 //! process on Close even if the worker is blocked in offer or connect.
 //! Only the local control pipe is read here. No PCM crosses that pipe.
+mod devices;
+pub(super) mod tones;
 mod wasapi;
+
+pub(super) fn ready() -> bool {
+    devices::ready().is_ok()
+}
 
 use pepper_iroh_native::voice as engine;
 use serde::Deserialize;
@@ -23,6 +29,10 @@ enum Command {
     Connect { offer: String, muted: bool },
     ConnectObserved { offer: String, muted: bool },
     Mute { muted: bool },
+    Route,
+    Tone { cue: String },
+    Outputs,
+    Select { index: usize },
     Alive,
 }
 
@@ -189,6 +199,10 @@ fn session(
                     heartbeat = Instant::now();
                     replies.send(engine::alive(call.0))?;
                 }
+                Command::Route => replies.send(audio.route())?,
+                Command::Tone { cue } => replies.send(audio.tone(&cue))?,
+                Command::Outputs => replies.send(audio.outputs())?,
+                Command::Select { index } => replies.send(audio.select(index))?,
                 _ => return None,
             }
         }

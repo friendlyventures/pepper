@@ -328,10 +328,27 @@ import AppKit
     wait()
     unleased.connect(id, offer: "peer", muted: false, resolve: result(true))
     wait()
+    var dismissed = false
+    unleased.withAudio("other-call") { claim, io in
+      precondition(claim == nil && io == nil)
+      done.signal()
+    }
+    wait()
+    unleased.withAudio(id) { claim, io in
+      precondition(claim != nil && io != nil)
+      claim?.dismissRoute = { dismissed = true }
+      done.signal()
+    }
+    wait()
     precondition(AppleAudioClaim.acquire(system: true) == nil)
     revoked.signal()
     precondition(released.wait(timeout: .now() + 1.5) == .success)
     unleased.close(id) { _ in done.signal() }
+    wait()
+    unleased.withAudio(id) { claim, io in
+      precondition(claim == nil && io == nil && dismissed)
+      done.signal()
+    }
     wait()
     precondition(AppleAudioClaim.acquire(system: true) != nil)
     print("Exclusive audio ownership and foreground permission loss passed")

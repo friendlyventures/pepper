@@ -7,7 +7,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 // Both controllers see a normal completed history entry after either sends
 // end. Only the device that sent it knows why. Completing the other native
 // dial later must neither resurrect that call nor produce a second notice.
-function pair(t) {
+function pair(t, unmute) {
   let active, seq = 0, rev = 0;
   const history = [];
   const ended = [];
@@ -50,7 +50,7 @@ function pair(t) {
         async voicePermission() { return true; },
         async voiceOpen() { return me; },
         async voiceConnect() { dial = Promise.withResolvers(); return dial.promise; },
-        async voiceMute() { return true; },
+        async voiceMute() { return unmute?.promise ?? true; },
         async voiceClose() {},
       },
     });
@@ -119,4 +119,20 @@ test('local hangup during setup and losing sibling never report a local failure'
   assert.equal(a.view.current, undefined);
   assert.deepEqual(a.errors, []);
   assert.deepEqual(sibling.errors, []);
+});
+
+test('native dial success alone cannot hide an interruption before audio starts', async t => {
+  const unmute = Promise.withResolvers();
+  const { a, b, sync, answer } = pair(t, unmute);
+  await answer();
+  a.dial.resolve(true);
+  await flush();
+  assert.equal(a.view.current.phase, 'connecting');
+  b.dial.resolve(false);
+  await flush();
+  await sync();
+  unmute.resolve(true);
+  await flush();
+  assert.equal(a.view.current, undefined);
+  assert.equal(a.errors.length, 1);
 });

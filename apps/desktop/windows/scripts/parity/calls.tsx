@@ -7,7 +7,9 @@ import { Inbox } from '../../src/Sidebar';
 import { makeChat } from './fixtures';
 
 const log: string[] = [];
+const notice = 'Your contact can see your IP address. Either person’s node can forward encrypted audio if needed.';
 const calls: CallActions = {
+  connectionNotice: notice,
   canCall: id => id === 'river', busy: false, missed: 2,
   start: (id, kind) => log.push(id + '/' + kind),
   openHistory: () => log.push('history'),
@@ -20,10 +22,11 @@ const calls: CallActions = {
   answer: (id, kind) => log.push('answer/' + id + '/' + kind),
   end: id => log.push('end/' + id),
   mute: (id, on) => log.push('mute/' + id + '/' + on),
+  chooseAudioRoute: id => log.push('output/' + id),
   minimize: (id, on) => log.push('mini/' + id + '/' + on),
 };
 const chat = makeChat({
-  connection: 'demo',
+  connection: 'online',
   messages: Array.from({ length: 48 }, (_, i) => ({
     id: 'row' + i, recipient: 'me', sender: 'river', createdAt: Date.now() - (50 - i) * 1000,
     status: 'received', body: 'Message ' + i,
@@ -74,6 +77,7 @@ async function exercise(update: (value: CallActions) => void) {
   handset().click();
   await settle();
   if (get('dialog[open]').textContent?.includes('Video call')) throw Error('Unimplemented camera advertised');
+  if (!get('dialog[open]').textContent?.includes(notice)) throw Error('No disclosure before calling');
   (get('dialog[open]') as HTMLDialogElement).requestClose();
   await settle();
   if (document.activeElement !== editor || editor.value !== 'Keep my draft' || list.scrollTop !== 95 ||
@@ -83,7 +87,15 @@ async function exercise(update: (value: CallActions) => void) {
   await settle();
   update({ ...calls, busy: true });
   await settle();
-  if (handset() || get('dialog[open]')) throw Error('Stale chooser during an active call');
+  if (!handset() || get('dialog[open]')) throw Error('Stale chooser or missing handset during an active call');
+  handset().click();
+  await settle();
+  if (!get('dialog[open] [role=status]') || get('dialog[open]').textContent?.includes('Voice call')) throw Error('Missing busy reason');
+  update(calls);
+  await settle();
+  click('dialog[open]', 'OK');
+  await settle();
+  if (log.length !== 1 || get('dialog[open]')) throw Error('Availability changed the meaning of OK');
   const call: LiveCall = { id: 'abc', peer: 'river', kind: 'video', phase: 'incoming', muted: false, minimized: false };
   function live(fields: Partial<LiveCall>) {
     update({ ...calls, video: true, busy: true, current: { ...call, ...fields } });
@@ -94,6 +106,8 @@ async function exercise(update: (value: CallActions) => void) {
   video.pause = () => pauses.push('pause');
   document.body.appendChild(video);
   live({});
+  if (!get('.voice-call').textContent?.includes(notice) ||
+      get('.voice-call .answer').getBoundingClientRect().bottom > innerHeight) throw Error('Disclosure or answer missing');
   video.dispatchEvent(new Event('play'));
   if (pauses.length) throw Error('Incoming ring interrupted playback');
   if (get('.voice-call .answer').textContent !== 'Audio only' ||
@@ -104,7 +118,8 @@ async function exercise(update: (value: CallActions) => void) {
     incoming: true, peer: call.peer, title: 'Before your first call', message: 'Check the disclosure',
     cancel: () => decisions.push('cancel'), continue: () => decisions.push('continue'),
   };
-  update({ ...calls, current: call, privacy, busy: true });
+  // A controller on the previous privacy flow still requests confirmation.
+  update({ ...calls, connectionNotice: undefined, current: call, privacy, busy: true });
   if (!get('.call-privacy')?.textContent?.includes('River Park') || document.activeElement?.textContent !== 'Cancel')
     throw Error('Expected the named call disclosure with safe initial focus');
   const back = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -112,20 +127,28 @@ async function exercise(update: (value: CallActions) => void) {
   live({});
   if (!back.defaultPrevented || !get('.voice-call .answer') || decisions.join() !== 'cancel' || pauses.length)
     throw Error('Escape must cancel only the disclosure and keep ringing');
-  update({ ...calls, current: call, privacy, busy: true });
+  update({ ...calls, connectionNotice: undefined, current: call, privacy, busy: true });
   click('.call-privacy', 'Continue');
   if (decisions.join() !== 'cancel,continue') throw Error('Continue lost the synchronous click');
   await prepareCallAudio();
   if (pauses.join() !== 'pause') throw Error('Answer did not pause video');
   live({ phase: 'connecting' });
+  if (get('.voice-call').textContent?.includes(notice)) throw Error('Lingering disclosure');
   video.dispatchEvent(new Event('play'));
   video.muted = true;
   video.dispatchEvent(new Event('play'));
   video.remove();
   if (pauses.join() !== 'pause,pause') throw Error('Call must block audible playback only');
-  live({ phase: 'active', connectedAt: Date.now(), route: 'direct' });
+  if (get('.call-output')) throw Error('Output picker available before connection');
+  live({ phase: 'active', connectedAt: Date.now(), route: 'direct', audioRoute: 'wired' });
+  const output = get('.call-output');
+  if (output.textContent !== 'Headphones' || output.scrollWidth > output.clientWidth) throw Error('Audio route missing or clipped');
+  output.focus();
+  output.click();
+  if (log.pop() !== 'output/abc') throw Error('Wrong call for output picker');
   click('.voice-call', 'Mute');
   live({ phase: 'reconnecting', muted: true, route: 'direct' });
+  if (get('.call-output')) throw Error('Stale picker during reconnect');
   if (get('.voice-call').textContent?.includes('Direct')) throw Error('Stale call route');
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   get('.voice-call').dispatchEvent(escape);
@@ -154,8 +177,11 @@ async function exercise(update: (value: CallActions) => void) {
   await settle();
   get('.chat-person').click();
   await settle();
-  click('.win-peer-profile', 'Voice call');
-  if (get('.win-peer-profile').textContent?.includes('Video call')) throw Error('Profile offered an unsupported call');
+  click('.win-peer-profile', 'Call');
+  await settle();
+  if (!get('dialog[open]').textContent?.includes(notice)) throw Error('Profile bypassed disclosure');
+  if (get('dialog[open]').textContent?.includes('Video call')) throw Error('Profile offered an unsupported call');
+  click('dialog[open]', 'Voice call');
   if (log.join() !== 'history,river/voice,river/voice') throw Error('Unexpected call dispatch ' + log);
 }
 

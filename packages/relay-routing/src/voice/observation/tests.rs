@@ -163,7 +163,7 @@ async fn callback_proof_cannot_be_moved_to_another_socket() -> Result<()> {
 }
 
 #[tokio::test]
-async fn confirmed_answerer_probes_first_but_only_caller_opens_media() -> Result<()> {
+async fn observed_answerer_still_accepts_a_legacy_caller_refusing_the_reverse_dial() -> Result<()> {
     let home = observer().await;
     let caller = device().await?;
     let mut answerer = device().await?;
@@ -186,5 +186,84 @@ async fn confirmed_answerer_probes_first_but_only_caller_opens_media() -> Result
     assert_eq!(a.recv().await?, b"answerer");
     assert_eq!(b.recv().await?, b"caller");
     tokio::join!(a.close(), b.close(), home.close());
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_sided_reachability_binds_only_the_callers_choice() -> Result<()> {
+    let home = observer().await;
+    let mut caller = VoiceEndpoint::bind_video_loopback(CALL, 1, SETUP).await?;
+    let mut answerer = VoiceEndpoint::bind_video_loopback(CALL, 1, SETUP).await?;
+    let mut offers = Vec::new();
+    for device in [&mut caller, &mut answerer] {
+        let (pending, received) = probe(device, &home).await?;
+        let report =
+            Permit::new(received.remote_id(), Instant::now() + SETUP).observe(&received)?;
+        offers.push(pending.confirm(home.id(), CALL, 1, report)?);
+    }
+    // Only the caller's address works. Simulate an unreachable mapping by
+    // retaining a silent UDP socket, never contacting any external address.
+    let blocked = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    let b = EndpointAddr::new(offers[1].id).with_ip_addr(blocked.local_addr()?);
+    let a = offers.remove(0);
+    let (caller, answerer) = timeout(Duration::from_secs(2), async {
+        tokio::try_join!(
+            caller.connect_observed(Role::Caller, b.id, b),
+            answerer.connect_observed(Role::Answerer, a.id, a)
+        )
+    })
+    .await
+    .expect("no reverse route")?;
+    assert_eq!(caller.connection.side(), iroh::endpoint::Side::Server);
+    for (sender, receiver) in [(&caller, &answerer), (&answerer, &caller)] {
+        sender.send(b"voice")?;
+        assert_eq!(
+            timeout(Duration::from_secs(1), receiver.recv())
+                .await
+                .unwrap()?,
+            b"voice"
+        );
+    }
+    let mut first = caller.start_video()?;
+    let mut second = answerer.start_video()?;
+    for track in [&mut first, &mut second] {
+        assert_eq!(
+            timeout(Duration::from_secs(2), track.recv())
+                .await
+                .unwrap()?,
+            video::Event::Ready
+        );
+    }
+    tokio::join!(caller.close(), answerer.close(), home.close());
+    Ok(())
+}
+
+#[tokio::test]
+async fn simultaneous_and_legacy_answerers_agree_on_one_media_connection() -> Result<()> {
+    for legacy in [true, false] {
+        let caller = device().await?;
+        let answerer = device().await?;
+        caller.observed_socket.set(()).unwrap();
+        if !legacy {
+            answerer.observed_socket.set(()).unwrap();
+        }
+        let (a, b) = (caller.addr(), answerer.addr());
+        let (left, right) = tokio::try_join!(
+            caller.connect_observed(Role::Caller, b.id, b),
+            answerer.connect_observed(Role::Answerer, a.id, a),
+        )?;
+        assert_ne!(left.connection.side(), right.connection.side());
+        if legacy {
+            assert_eq!(left.connection.side(), iroh::endpoint::Side::Client);
+        }
+        left.send(b"one")?;
+        assert_eq!(
+            timeout(Duration::from_secs(1), right.recv())
+                .await
+                .unwrap()?,
+            b"one"
+        );
+        tokio::join!(left.close(), right.close());
+    }
     Ok(())
 }

@@ -369,7 +369,7 @@ function install(win, clock = null, voiceEnabled = false) {
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
-    });
+    }, spawn, voiceEnabled === 'audio' ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && voiceEnabled;
   }
@@ -385,7 +385,7 @@ function install(win, clock = null, voiceEnabled = false) {
     win.on('close', voice.reset);
   }
   const db = storage(app.getPath('userData'));
-  const client = transport((voiceEnabled === 'observation' || voiceEnabled === 'home') && voice.accountReply);
+  const client = transport((voiceEnabled === 'observation' || voiceEnabled === 'home' || voiceEnabled === 'audio') && voice.accountReply);
   const keys = passkeys(win);
   // Iroh already watches native IP and route changes. Resume can leave
   // those unchanged even if the previous NAT mapping has expired.

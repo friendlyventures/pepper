@@ -1,0 +1,89 @@
+'use strict';
+
+// Only fixed cue names go to the output-only helper. It owns the WAVs and
+// checks system quiet modes. Never give it a call ID, device or account data.
+const loop = new Set(['incoming', 'ringback', 'connecting', 'reconnecting']);
+const finish = new Set(['busy', 'disconnected']);
+
+function callTones(binary, launch, audible) {
+  let current;
+  let ringing;
+  let recent;
+
+  function stop(id) {
+    if (!current || (id && id !== current.id)) return;
+    const player = current;
+    current = undefined;
+    clearTimeout(player.timer);
+    player.done(false);
+    player.proc.stdin.destroy();
+    player.proc.kill();
+  }
+
+  function close(id) {
+    if (current?.id === id && !finish.has(current.cue)) stop(id);
+    if (ringing?.id === id) ringing = undefined;
+    recent = { id, until: performance.now() + 3000 };
+  }
+
+  function snapshot(body) {
+    if (!Object.hasOwn(body, 'active')) return;
+    const active = body.active;
+    ringing = active?.state === 'ringing' && !active.ringEvent && Number.isSafeInteger(active.expiresAt)
+      ? { id: active.id, incoming: active.direction === 'incoming', until: active.expiresAt }
+      : undefined;
+    if (current && (current.cue === 'incoming' || current.cue === 'ringback') &&
+        (ringing?.id !== current.id || ringing.incoming !== (current.cue === 'incoming'))) stop();
+  }
+
+  function play(id, cue, session, granted) {
+    if (cue === 'stop') {
+      stop(id);
+      if (session?.id === id && session.phase === 'live')
+        return session.worker.send({ op: 'tone', cue }).catch(() => false);
+      return true;
+    }
+    if (!audible() || (session && session.id !== id)) return false;
+    let ms = loop.has(cue) ? 30000 : 2000;
+    if (cue === 'incoming' || cue === 'ringback') {
+      if (session || ringing?.id !== id || (cue === 'incoming') !== ringing.incoming) return false;
+      ms = Math.min(ms, ringing.until - Date.now());
+      if (ms <= 0) return false;
+    } else if (cue === 'connecting') {
+      if (!session && !granted) return false;
+    } else if (cue === 'connected' || cue === 'reconnecting') {
+      if (session?.phase !== 'live') return false;
+      stop(id);
+      return session.worker.send({ op: 'tone', cue }).catch(() => false);
+    } else if (finish.has(cue)) {
+      if (current && current.id !== id) return false;
+      if (!session && !granted && (recent?.id !== id || performance.now() >= recent.until)) return false;
+      recent = undefined;
+    } else return false;
+    if (current?.id === id && current.cue === cue) return current.ready;
+    stop();
+    const proc = launch(binary, ['--voice-tone', cue], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const { promise, resolve } = Promise.withResolvers();
+    const player = { id, cue, proc, done: resolve, ready: promise };
+    current = player;
+    const ended = () => {
+      if (current === player) current = undefined;
+      clearTimeout(player.timer);
+      resolve(false);
+    };
+    proc.once('exit', ended);
+    proc.on('error', ended);
+    proc.stdin.on('error', ended);
+    proc.stdout.on('error', ended);
+    proc.stdout.once('data', () => resolve(current === player));
+    player.timer = setTimeout(() => { if (current === player) stop(); }, ms);
+    return promise;
+  }
+  function reset() {
+    stop();
+    recent = ringing = undefined;
+  }
+  return { play, snapshot, close, reset };
+}
+
+module.exports = { callTones };

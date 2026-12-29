@@ -104,7 +104,9 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
   }
 
   func notify(rotation: Bool = false) {
+    let active = call != nil
     DispatchQueue.main.async {
+      CallTones.shared.systemCall(active)
       NotificationCenter.default.post(name: Self.changed, object: nil,
                                       userInfo: rotation ? ["tokenChanged": true] : nil)
     }

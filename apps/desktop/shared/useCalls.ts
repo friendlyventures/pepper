@@ -1,5 +1,5 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { callable, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
+import { audioRouteLabel, callable, callUnavailable, isCallContact, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
 import type { Person } from '../../mobile/model';
@@ -22,7 +22,8 @@ export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' =
   const observe = chat.calls?.observe;
   // Groups can only be called from their chat, after previewing the roster.
   const groupChat = !!peer?.group && source === 'chat' && !!chat.calls?.canGroupCall;
-  const id = source !== 'history' && (!peer?.group || groupChat) ? peer?.id : undefined;
+  const direct = !!peer && isCallContact(chat, peer);
+  const id = source !== 'history' && (direct || groupChat) ? peer?.id : undefined;
   const roster = groupChat ? groupCallRoster(peer, chat.account.id) : [];
   useEffect(() => id ? observe?.(id) : undefined, [id, observe]);
   const latest = useRef<{ chat: typeof chat; peer?: Person } | null>(null);
@@ -31,7 +32,15 @@ export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' =
     return () => { latest.current = null; };
   }, [chat, peer]);
 
+  function unavailable() {
+    const current = latest.current;
+    if (!direct || !current?.peer || current.peer.id !== peer?.id || current.chat.account.id !== chat.account.id) return;
+    return callUnavailable(current.chat, current.peer);
+  }
+
   function start(kind: CallKind) {
+    const reason = unavailable();
+    if (reason) return reason;
     const current = latest.current;
     if (current?.chat.account.id === chat.account.id && current.peer && current.peer.id === peer?.id &&
         !current.chat.calls?.current && callable(current.chat, current.peer) &&
@@ -50,9 +59,11 @@ export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' =
     if (current?.account.id === chat.account.id && current.connection !== 'revoked') current.calls?.openHistory();
   }
 
-  const eligible = peer && (!peer.group || roster.length > 0) && !chat.calls?.current && callable(chat, peer);
+  const eligible = peer && (direct || roster.length > 0) && !chat.calls?.current && callable(chat, peer);
   return {
-    start: eligible ? start : undefined,
+    start: direct || eligible ? start : undefined,
+    notice: direct ? chat.calls?.connectionNotice : undefined,
+    unavailable, eligible: !!eligible,
     roster,
     callChoices: groupChat ? [{ kind: 'voice', label: 'Start voice call' }] as const
       : hasRenderer && eligible && callable(chat, peer, 'video') ? choices : choices.slice(0, 1),
@@ -114,14 +125,23 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   const ended = !calls.current;
   const [now, tick] = useState(Date.now);
   const timing = !ended && call.phase === 'active' && call.connectedAt !== undefined;
+  const output = calls.current?.id === call.id && call.phase === 'active' && !call.minimized && calls.chooseAudioRoute
+    ? {
+        label: audioRouteLabel(call.audioRoute),
+        headphones: call.audioRoute === 'wired' || call.audioRoute === 'bluetooth',
+        // Keep native device selection in the user gesture that opened it.
+        open: () => calls.chooseAudioRoute?.(call.id),
+      }
+    : undefined;
   useEffect(() => {
     if (!timing) return;
     const timer = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [timing]);
   return {
-    peer, name: peer?.name ?? 'Unknown contact', ended,
+    peer, name: peer?.name ?? 'Unknown contact', ended, output,
     incoming: !ended && call.phase === 'incoming',
+    notice: !ended && call.phase === 'incoming' && !call.room ? calls.connectionNotice : undefined,
     canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
     roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room) : [],
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',

@@ -48,6 +48,10 @@ android.sourceSets.main.assets.srcDir(notices.get().asFile)
 def voiceNotices = tasks.register("voiceNotices", Sync) {
   inputs.file("../ios/LICENSE-VOICE.txt")
   from("../ios/LICENSE-VOICE.txt")
+  from("../../../../../packages/call-tones") {
+    include "*.wav"
+    into "pepper-call-tones"
+  }
   into(notices)
 }
 tasks.named('preBuild').configure { dependsOn nativeIroh, voiceNotices }

@@ -169,10 +169,16 @@ impl Proof {
         {
             return Err(ErrorKind::InvalidData.into());
         }
-        if endpoint.loopback || punch::wan(observed) {
-            let _ = endpoint.observed_wan.set(());
-        }
+        // The paired grant proves which local socket was observed, even
+        // when the owner is on the same LAN. Remote targets remain filtered.
+        let _ = endpoint.observed_socket.set(());
         let mut result = report;
+        // Preserve verified public candidates even on multi-interface devices.
+        if let Some(discovery) = &endpoint.discovery {
+            for addr in &discovery.reflexive {
+                result = result.with_ip_addr(*addr);
+            }
+        }
         for local in endpoint.addr().ip_addrs() {
             if result.addrs.len() == MAX_CANDIDATES {
                 break;

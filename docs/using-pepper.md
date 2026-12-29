@@ -18,9 +18,11 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 ## Make a voice call
 
-Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. On a phone, the button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
+Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The phone button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
-On your phone, the first call or answer shows connection details beside the call controls. If your phone asks, allow microphone access. Your contact can see your IP address. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+The first call or answer shows connection details beside the call controls. Allow microphone access when asked. Your contact can see your IP address. After answer, Pepper can ask Iroh’s address discovery service how to reach your device. The service sees your network address and may stay connected until the call ends. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+
+During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
@@ -32,7 +34,7 @@ With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default
 
 Each phone has its own switch. Turning off incoming calls keeps message notifications on. Turning off message notifications also stops background calls. Calls can appear on the lock screen. Your microphone stays off until you answer.
 
-You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
+You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
 ## Testing camera and screen sharing
 

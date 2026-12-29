@@ -61,6 +61,7 @@ test('a system invitation has one owner through answer, mute, end and foreground
   const active = { ...invite, ringEvent: 'event', expiresAt: Date.now() + 29000 };
   let releases = 0;
   const d = device({ active, prepare: async () => { releases++; }, visual: {
+    voiceTone: async (_, cue) => { actions.push(cue); return true; },
     incomingCallsSupported: true, ringStatus: async () => JSON.stringify(status),
     ringPresent: async event => { actions.push(event); return true; },
     ringAction: async (id, action) => { actions.push([id, action]); return true; },
@@ -89,6 +90,22 @@ test('a system invitation has one owner through answer, mute, end and foreground
   assert.equal(releases, 1);
   assert.deepEqual(d.media, []);
   assert.ok(d.requests.every(request => request.action === 'sync'));
+});
+
+test('outgoing ringing never restarts on sync and a decline has one terminal cue', async t => {
+  const heard = [];
+  const d = device({ visual: { voiceTone: async (_, cue) => { heard.push(cue); return true; } } });
+  t.after(() => d.calls.dispose());
+  await d.wake();
+  d.view.start('other', 'voice');
+  await settle();
+  await d.wake();
+  assert.deepEqual(heard, ['connecting', 'ringback']);
+  d.page.history.push({ ...d.page.active, outcome: 'declined', answeredAt: null, seq: 1 });
+  d.page.active = null;
+  await d.wake();
+  await d.wake();
+  assert.deepEqual(heard, ['connecting', 'ringback', 'busy']);
 });
 
 test('older runtimes and voice-only peers never offer or dispatch camera calls', async () => {
@@ -211,10 +228,15 @@ test('an unanswered fresh offer is revoked without ending a healthy private rout
   d.page.active.state = 'connected';
   d.page.active.signal = { generation: 1, data: 'original' };
   await d.wake();
+  // The peer starts discovery after receiving our offer. IPv4 can take
+  // three seconds on each side while Iroh waits for IPv6.
   t.mock.timers.tick(8100);
   await d.tick(true);
+  assert.deepEqual(ops, ['directPrepare']);
+  t.mock.timers.tick(5000);
+  await d.tick(true);
   assert.deepEqual(ops, ['directPrepare', 'directRevoke']);
-  t.mock.timers.tick(2000);
+  t.mock.timers.tick(1000);
   await d.tick(true);
   assert.equal(d.requests.at(-1).generation, 3);
   assert.equal(d.view.current.route, 'peerHome');

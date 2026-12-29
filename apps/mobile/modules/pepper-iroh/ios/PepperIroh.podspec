@@ -11,9 +11,9 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
   s.source_files = '*.{swift,h,c}', 'Video/*.swift'
-  s.resources = 'LICENSE-VOICE.txt'
+  s.resources = 'LICENSE-VOICE.txt', 'CallTones/*.wav'
   s.vendored_frameworks = 'PepperIrohNative.xcframework'
-  s.frameworks = 'Security', 'SystemConfiguration', 'CoreFoundation', 'Network', 'AudioToolbox', 'AVFoundation', 'VideoToolbox', 'PushKit', 'CallKit', 'DeviceCheck'
+  s.frameworks = 'Security', 'SystemConfiguration', 'CoreFoundation', 'Network', 'AudioToolbox', 'AVFoundation', 'UserNotifications', 'VideoToolbox', 'PushKit', 'CallKit', 'DeviceCheck'
   s.weak_frameworks = 'ScreenCaptureKit'
   s.libraries = 'iconv', 'resolv'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }

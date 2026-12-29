@@ -33,6 +33,10 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler complete: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    if notification.request.trigger == nil, notification.request.identifier == CallTones.alert {
+      complete([.sound])
+      return
+    }
     let content = notification.request.content
     let body = content.userInfo["body"] as? [String: Any]
     if body?["kind"] as? String == "replyStatus" {
