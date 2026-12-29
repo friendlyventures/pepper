@@ -148,6 +148,47 @@ pub struct Worker {
     job: Option<Owned>,
 }
 
+// CreateProcessW needs profile paths to initialize an AppContainer. Build a
+// sorted, double-NUL-terminated Unicode block without PATH or CI credentials.
+fn worker_environment(root: &[u16]) -> Check<Vec<u16>> {
+    let windows = String::from_utf16(root).map_err(|_| "Invalid Windows directory")?;
+    let mut block = Vec::new();
+    for name in [
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SystemDrive",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "windir",
+    ] {
+        let value = match name {
+            "SystemDrive" => windows.get(..2).ok_or("Invalid system drive")?.to_owned(),
+            "SystemRoot" | "windir" => windows.clone(),
+            _ => env::var(name).map_err(|_| format!("Missing worker variable {name}"))?,
+        };
+        // Accept only local drive paths, with no embedded controls, alternate
+        // streams, or unresolved variable references. Never log a value.
+        let bytes = value.as_bytes();
+        if !matches!(bytes, [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+            || (name != "SystemDrive" && bytes.get(2) != Some(&b'\\'))
+            || value[2..].contains([':', '%', '"'])
+            || value.chars().any(char::is_control)
+        {
+            return Err(format!("Invalid worker variable {name}").into());
+        }
+        block.extend(
+            name.encode_utf16()
+                .chain([b'=' as u16])
+                .chain(value.encode_utf16())
+                .chain([0]),
+        );
+    }
+    block.push(0);
+    Ok(block)
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         // Also on verification failure or timeout, kill before waiting so the
@@ -180,11 +221,7 @@ impl Worker {
         if n == 0 || n >= root.len() {
             return Err("No Windows directory".into());
         }
-        let environment = "SystemRoot="
-            .encode_utf16()
-            .chain(root[..n].iter().copied())
-            .chain([0, 0])
-            .collect::<Vec<_>>();
+        let environment = worker_environment(&root[..n])?;
         let sid = Sid::new()?;
         let caps = SECURITY_CAPABILITIES {
             AppContainerSid: sid.0,
