@@ -38,3 +38,20 @@ export function sidebarWidth(bounds: SidebarBounds, saved?: number) {
   if (!saved || !Number.isFinite(saved) || saved < bounds.minimum) return bounds.preferred;
   return Math.min(bounds.maximum, saved);
 }
+
+// Keep only the foreground route's scroll position. A previous copy of
+// the sidebar may still receive keyboard/layout events during navigation.
+export function chatListPosition() {
+  let offset: number | undefined;
+  let owner: object | undefined;
+  return {
+    read: () => offset,
+    focus(list: object) {
+      owner = list;
+      return () => { if (owner === list) owner = undefined; };
+    },
+    scroll(list: object, y: number) {
+      if (owner === list) offset = Math.max(0, y);
+    },
+  };
+}

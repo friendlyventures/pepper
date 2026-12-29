@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatPanes, sidebarPreference, sidebarWidth } from '../chatPanes.ts';
+import { chatListPosition, chatPanes, sidebarPreference, sidebarWidth } from '../chatPanes.ts';
 
 const screen = { paddingLeft: 0, paddingRight: 0, fold: null };
 const layout = (width, height, insets = screen, fontScale = 1) =>
@@ -36,4 +36,23 @@ test('Duo keeps the physical division clear and its original resizable layout el
   assert.deepEqual(chatPanes(window, { ...duo, fold: { start: 320, gap: 20 } }, false),
     { preferred: 320, gap: 20, fixed: true });
   assert.equal(chatPanes({ ...window, width: 390 }, screen, false), undefined);
+});
+
+test('only the visible Chats pane can change the position restored on return', () => {
+  const position = chatListPosition();
+  const home = {}, detail = {};
+  assert.equal(position.read(), undefined);
+  const blur = position.focus(home);
+  position.scroll(home, 283);
+  const close = position.focus(detail);
+  position.scroll(home, 0);
+  assert.equal(position.read(), 283);
+  blur();
+  position.scroll(detail, 415);
+  close();
+  position.scroll(detail, 0);
+  position.focus(home);
+  assert.equal(position.read(), 415);
+  position.scroll(home, -12);
+  assert.equal(position.read(), 0);
 });
