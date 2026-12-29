@@ -191,3 +191,22 @@ PepperVoiceIO *PepperVoiceStart(uint64_t handle, bool muted, bool group) {
   }
   return io;
 }
+
+#if TARGET_OS_OSX
+// The output element belongs to this call. Never redirect system audio.
+// Only the owning control queue can access the unit outside its callbacks.
+uint32_t PepperVoiceOutput(PepperVoiceIO *io) {
+  UInt32 device = 0, bytes = sizeof(device);
+  if (!io->unit || AudioUnitGetProperty(io->unit, kAudioOutputUnitProperty_CurrentDevice,
+                                       kAudioUnitScope_Global, 0, &device, &bytes)) return 0;
+  return device;
+}
+
+bool PepperVoiceChooseOutput(PepperVoiceIO *io, uint32_t device) {
+  if (!device || !io->unit) return false;
+  if (PepperVoiceOutput(io) == device) return true;
+  return !AudioUnitSetProperty(io->unit, kAudioOutputUnitProperty_CurrentDevice,
+                               kAudioUnitScope_Global, 0, &device, sizeof(device)) &&
+         PepperVoiceOutput(io) == device;
+}
+#endif

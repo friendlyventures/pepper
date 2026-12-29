@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.18 beta
+
+- Hear when a call is ringing, connects or ends. Use the audio button during a call to choose where you hear the other person.
+- Calls can connect across more home networks. If audio can’t connect, Pepper explains what happened.
+- The phone button stays in your contact’s chat even when they’re offline.
+
 ## Pepper 1.1.17 beta
 
 - Start a voice call from a contact’s chat or profile. Both people need a compatible app and Pepper Node. Keep Pepper running to receive calls.

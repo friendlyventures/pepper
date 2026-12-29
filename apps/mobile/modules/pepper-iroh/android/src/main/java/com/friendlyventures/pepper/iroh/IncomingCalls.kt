@@ -35,7 +35,8 @@ internal object IncomingCalls {
     var muted = false
   }
 
-  private var session: Session? = null
+  @Volatile private var session: Session? = null
+  val ownsAlert get() = session != null
   private fun now() = System.currentTimeMillis()
   private fun changed(token: Boolean = false) {
     runCatching { listener.get()?.ringChanged(token) }
@@ -106,7 +107,11 @@ internal object IncomingCalls {
     val handle = RingNative.open(config.owner.encodeToByteArray(), config.credential.encodeToByteArray(),
       ticket.event.encodeToByteArray(), ticket.expires)
     if (handle == 0L) return null
-    return Session(app, inbox, ticket, handle).also { session = it; changed() }
+    return Session(app, inbox, ticket, handle).also {
+      session = it
+      CallTones.systemRing()
+      changed()
+    }
   }
 
   // A notification can outlive its process. Re-resolve from scratch using
@@ -235,7 +240,7 @@ internal object IncomingCalls {
         val io = VoiceAudioIO(s.app, 0L, s.lease, {
           worker.execute { if (session === s) finish(s) }
         }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) },
-          retained = { !service.stopped })
+          retained = { !service.stopped }, callId = checkNotNull(s.progress.callId))
         s.audio = io
         // The authenticated winner stops a voice note for handoff now.
         // Wait for media connectivity before opening the call microphone.

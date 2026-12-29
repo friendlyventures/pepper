@@ -174,7 +174,8 @@ fn prepare(call: &Call, generation: u64) -> Option<String> {
         }
         let next = Arc::new(Attempt {
             generation,
-            offer_deadline: Instant::now() + Duration::from_secs(10),
+            // Both sides may need serialized QAD, owner observation and signaling.
+            offer_deadline: Instant::now() + Duration::from_secs(15),
             cancel: call.cancel.child_token(),
             phase: Mutex::new(Phase::Binding),
         });
@@ -185,7 +186,7 @@ fn prepare(call: &Call, generation: u64) -> Option<String> {
         tokio::select! {
             biased;
             _=attempt.cancel.cancelled()=>None,
-            result=timeout(Duration::from_secs(3),call.bind(generation))=>result.ok().flatten(),
+            result=timeout(OFFER_WAIT,call.bind(generation))=>result.ok().flatten(),
         }
     });
     let Some((socket, json)) = result else {

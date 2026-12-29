@@ -21,7 +21,7 @@ import java.util.UUID
 import android.os.Handler
 import android.os.Looper
 
-private const val INCOMING = "incoming-voice"
+internal const val INCOMING = "incoming-voice"
 private const val ACTIVE = "answered-voice"
 private const val NOTICE = 1704
 internal const val RING_TAG = "pepper.native.voice"

@@ -21,7 +21,7 @@ impl Frames {
         self.data.fill(0);
     }
 
-    pub fn capture(&mut self, mut input: &[i16], mut send: impl FnMut(&Frame) -> bool) -> bool {
+    pub fn capture(&mut self, mut input: &[i16], mut send: impl FnMut(&Frame) -> bool) {
         while !input.is_empty() {
             let count = input.len().min(N - self.offset);
             self.data[self.offset..self.offset + count].copy_from_slice(&input[..count]);
@@ -30,11 +30,13 @@ impl Frames {
             if self.offset == N {
                 self.offset = 0;
                 if !send(&self.data) {
-                    return false;
+                    // Capture is best effort. Contention and route recovery
+                    // both decline frames. Drop the tail too, never replay it.
+                    self.discard();
+                    return;
                 }
             }
         }
-        true
     }
 
     pub fn render(&mut self, mut output: &mut [i16], mut receive: impl FnMut() -> Option<Frame>) {
@@ -61,16 +63,29 @@ mod tests {
     #[test]
     fn no_partial_speech_crosses_a_mute_boundary() {
         let mut queue = Frames::new();
-        assert!(queue.capture(&[9; 600], |_| panic!()));
+        queue.capture(&[9; 600], |_| panic!());
         queue.discard();
         let mut sent = Vec::new();
         for count in [117, 1003, 800] {
-            assert!(queue.capture(&vec![3; count], |f| {
+            queue.capture(&vec![3; count], |f| {
                 sent.push(*f);
                 true
-            }));
+            });
         }
         assert_eq!(sent, [[3; N]; 2]);
+    }
+
+    #[test]
+    fn a_declined_frame_does_not_end_capture_or_leak_into_recovery() {
+        let mut queue = Frames::new();
+        queue.capture(&[1; N - 10], |_| panic!());
+        queue.capture(&[1; 480], |_| false);
+        let mut sent = Vec::new();
+        queue.capture(&[2; N], |f| {
+            sent.push(*f);
+            true
+        });
+        assert_eq!(sent, [[2; N]]);
     }
 
     #[test]

@@ -123,7 +123,7 @@ impl Session {
         if !self.gate.valid() || !calls.is_empty() || state.phase != Phase::Answering {
             return None;
         }
-        let mut call = Call::new(id, false);
+        let mut call = Call::individual(id, false);
         call.audio.mute(true);
         call.ring = Some(self.gate.clone());
         let voice = Arc::new(call);

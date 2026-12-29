@@ -293,12 +293,29 @@ fn main() {
                 .is_some_and(|a| a == "--observation")
             {
                 if std::env::args_os().nth(3).is_some_and(|a| a == "--home") {
-                    println!("pepper-voice/1+observation+home");
+                    if std::env::args_os().nth(4).is_some_and(|a| a == "--audio") {
+                        println!("pepper-voice/1+observation+home+audio");
+                    } else {
+                        println!("pepper-voice/1+observation+home");
+                    }
                 } else {
                     println!("pepper-voice/1+observation");
                 }
             } else {
                 println!("pepper-voice/1");
+            }
+            return;
+        } else if mode == "--voice-tone" {
+            if let Some(cue) = std::env::args_os()
+                .nth(2)
+                .and_then(|s| s.into_string().ok())
+            {
+                voice::tones::play(&cue);
+            }
+            return;
+        } else if mode == "--voice-input" {
+            if voice::ready() {
+                println!("ready");
             }
             return;
         } else if mode == "--voice" {

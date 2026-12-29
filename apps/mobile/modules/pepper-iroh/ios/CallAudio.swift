@@ -15,10 +15,12 @@ extension AppleAudioClaim {
     do {
       try DispatchQueue.main.sync {
         NotificationCenter.default.post(name: Notification.Name("com.pepper.call.claimAudio"), object: self)
+        preferredUID = audio.preferredInput?.uid
         let saved = (audio.category, audio.mode, audio.categoryOptions)
         try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
-        restore = {
+        restore = { [weak self] in
           guard Self.configured else { return }
+          self?.resetRoute?()
           // Only CallKit may activate or deactivate a system call.
           if !system { try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
           try? audio.setCategory(saved.0, mode: saved.1, options: saved.2)

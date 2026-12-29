@@ -58,6 +58,7 @@ public final class PepperIrohModule: Module {
   public func definition() -> ModuleDefinition {
     let sending = SendWindow()
     let voice = self.voice
+    let toneOwner = UUID()
     Name("PepperIroh")
     Constant("groupVoiceSupported") { AppleVoiceSession.groupVoiceSupported }
     Constant("voiceContinuationSupported") {
@@ -164,11 +165,13 @@ public final class PepperIrohModule: Module {
     OnAppEntersBackground { voice.setForeground(false) }
     OnAppContextDestroys {
       AppleRing.shared?.cancelEnrollment()
+      Task { @MainActor in CallTones.shared.invalidate(toneOwner) }
       voice.invalidate()
       sending.end()
     }
     OnDestroy {
       AppleRing.shared?.cancelEnrollment()
+      Task { @MainActor in CallTones.shared.invalidate(toneOwner) }
       voice.invalidate()
       sending.end()
     }
@@ -246,6 +249,15 @@ public final class PepperIrohModule: Module {
     }
     AsyncFunction("voiceMute") { (id: String, muted: Bool, promise: Promise) in
       voice.mute(id, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceTone") { (id: String, cue: String, promise: Promise) in
+      DispatchQueue.main.async { promise.resolve(CallTones.shared.play(toneOwner, id: id, name: cue)) }
+    }
+    AsyncFunction("voiceChooseAudioRoute") { (id: String, promise: Promise) in
+      voice.chooseAudioRoute(id) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceAudioRoute") { (id: String, promise: Promise) in
+      voice.withAudio(id) { claim, _ in promise.resolve(claim == nil ? "other" : CallRoute.current) }
     }
     AsyncFunction("voiceAlive") { (id: String, promise: Promise) in
       voice.alive(id, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }

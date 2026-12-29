@@ -1,5 +1,5 @@
-Open Pepper on both devices. In a contact’s chat, tap the phone button and choose Voice call. Both people need a compatible app and Pepper Node.
+Try a voice call with a contact on another network. Both of you should update Pepper first. Listen for ringing and the sound when audio connects. During the call, switch between your phone, speaker and a Bluetooth headset.
 
-Try muting, switching to Bluetooth, and returning to the chat during a call. Cancel a second call before anyone answers. Check Calls in the Chats menu on both devices.
+To receive calls while your phone is locked, check Settings → Notifications → Incoming voice calls. You’ll need message notifications, microphone access and Pepper Node 1.1.4 or later.
 
-If you don’t have an account, tap Try a demo to explore messaging in Echo. Calls require a real contact.
+You can try messaging in the Echo demo. Voice calls require a contact on Pepper.

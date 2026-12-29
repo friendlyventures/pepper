@@ -23,6 +23,14 @@
 		3EE5D97FA6D1389474F8395B /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2171305D8FB48DAB485F8FD5 /* NotificationService.swift */; };
 		4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */; };
 		4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */; };
+		8193B056E17A3900A10209A0 /* incoming.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B0 /* incoming.wav */; };
+		8193B056E17A3900A10209A1 /* connecting.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B1 /* connecting.wav */; };
+		8193B056E17A3900A10209A2 /* ringback.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B2 /* ringback.wav */; };
+		8193B056E17A3900A10209A3 /* connected.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B3 /* connected.wav */; };
+		8193B056E17A3900A10209A4 /* busy.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B4 /* busy.wav */; };
+		8193B056E17A3900A10209A5 /* reconnecting.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B5 /* reconnecting.wav */; };
+		8193B056E17A3900A10209A6 /* disconnected.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B6 /* disconnected.wav */; };
+		8193B056E17A3900A10209A7 /* CallTones.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8193B056E17A3900A10209B7 /* CallTones.swift */; };
 		AAA0011E62307D70D744A81F /* VoiceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */; };
 		ACA0711E62307D70D744A81F /* ScreenFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */; };
 		ACA0111E62307D70D744A81F /* AppleVisualSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */; };
@@ -94,6 +102,14 @@
 		4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasskeyHandle.swift; path = "../../../mobile/modules/pepper-passkeys/ios/PasskeyHandle.swift"; sourceTree = "<group>"; };
 		50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LinkPreview.swift; path = "../../../mobile/modules/pepper-iroh/ios/LinkPreview.swift"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B0 /* incoming.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "incoming.wav"; path = "../../../../packages/call-tones/incoming.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B1 /* connecting.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "connecting.wav"; path = "../../../../packages/call-tones/connecting.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B2 /* ringback.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "ringback.wav"; path = "../../../../packages/call-tones/ringback.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B3 /* connected.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "connected.wav"; path = "../../../../packages/call-tones/connected.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B4 /* busy.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "busy.wav"; path = "../../../../packages/call-tones/busy.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B5 /* reconnecting.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "reconnecting.wav"; path = "../../../../packages/call-tones/reconnecting.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B6 /* disconnected.wav */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = audio.wav; name = "disconnected.wav"; path = "../../../../packages/call-tones/disconnected.wav"; sourceTree = "<group>"; };
+		8193B056E17A3900A10209B7 /* CallTones.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "CallTones.swift"; path = "../../../mobile/modules/pepper-iroh/ios/CallTones.swift"; sourceTree = "<group>"; };
 		BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoiceSession.swift; path = "../../../mobile/modules/pepper-iroh/ios/VoiceSession.swift"; sourceTree = "<group>"; };
 		BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ScreenFrames.swift; path = "../../../mobile/modules/pepper-iroh/ios/ScreenFrames.swift"; sourceTree = "<group>"; };
 		BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleVisualSession.swift; path = "../../../mobile/modules/pepper-iroh/ios/AppleVisualSession.swift"; sourceTree = "<group>"; };
@@ -262,6 +278,14 @@
 				D4CC4CDDF99D80892B6816D1 /* Pepper */,
 				506446CEF1B16A569AAE8B35 /* PasskeyHandle.swift */,
 				50B8CA299BA0669E9DC21A52 /* LinkPreview.swift */,
+				8193B056E17A3900A10209B0 /* incoming.wav */,
+				8193B056E17A3900A10209B1 /* connecting.wav */,
+				8193B056E17A3900A10209B2 /* ringback.wav */,
+				8193B056E17A3900A10209B3 /* connected.wav */,
+				8193B056E17A3900A10209B4 /* busy.wav */,
+				8193B056E17A3900A10209B5 /* reconnecting.wav */,
+				8193B056E17A3900A10209B6 /* disconnected.wav */,
+				8193B056E17A3900A10209B7 /* CallTones.swift */,
 				BBB00A299BA0669E9DC21A52 /* VoiceSession.swift */,
 				BCB07A299BA0669E9DC21A52 /* ScreenFrames.swift */,
 				BCB01A299BA0669E9DC21A52 /* AppleVisualSession.swift */,
@@ -401,6 +425,13 @@
 				FDF4CB392EF8C6382AEC52BD /* pepper.json in Resources */,
 				2712B8F8AAF81B093CBD49F2 /* reactions.json in Resources */,
 				D349398BE9454A9B85DB20BF /* LICENSE-UNICODE.txt in Resources */,
+				8193B056E17A3900A10209A0 /* incoming.wav in Resources */,
+				8193B056E17A3900A10209A1 /* connecting.wav in Resources */,
+				8193B056E17A3900A10209A2 /* ringback.wav in Resources */,
+				8193B056E17A3900A10209A3 /* connected.wav in Resources */,
+				8193B056E17A3900A10209A4 /* busy.wav in Resources */,
+				8193B056E17A3900A10209A5 /* reconnecting.wav in Resources */,
+				8193B056E17A3900A10209A6 /* disconnected.wav in Resources */,
 				CCC1398BE9454A9B85DB20BF /* LICENSE-VOICE.txt in Resources */,
 				01876FD819AB772EB37ED60D /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -522,6 +553,7 @@
 				F43DCA1CA7994317B93D4E49 /* NotificationReply.swift in Sources */,
 				4DE1259D61266C6CD633D159 /* PasskeyHandle.swift in Sources */,
 				4DF2611E62307D70D744A81F /* LinkPreview.swift in Sources */,
+				8193B056E17A3900A10209A7 /* CallTones.swift in Sources */,
 				AAA0011E62307D70D744A81F /* VoiceSession.swift in Sources */,
 				ACA0711E62307D70D744A81F /* ScreenFrames.swift in Sources */,
 				ACA0111E62307D70D744A81F /* AppleVisualSession.swift in Sources */,
@@ -592,7 +624,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Share/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -623,7 +655,7 @@
 					"$(BUILT_PRODUCTS_DIR)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -659,7 +691,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Preview/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
 				SDKROOT = macosx;
 				SDK_VARIANT = iosmac;
@@ -682,7 +714,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Share/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -701,7 +733,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Preview/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
 				SDKROOT = macosx;
 				SDK_VARIANT = iosmac;
@@ -863,7 +895,7 @@
 					"$(BUILT_PRODUCTS_DIR)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.17;
+				MARKETING_VERSION = 1.1.18;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

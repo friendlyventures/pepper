@@ -15,9 +15,10 @@ approved-home-loopback = ["approved-home"]
 iroh-base = { version = "=1.7.0", default-features = false, optional = true }
 n0-watcher = { version = "=1.0.1", optional = true }
 noq-udp = { version = "=1.7.0", default-features = false, optional = true }
-iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "unstable-net-report"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time", "macros", "rt", "sync"] }
 
 [dev-dependencies]
-iroh-relay = { version = "=1.7.0", features = ["server"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["metrics"] }
+iroh-relay = { version = "=1.7.0", features = ["server", "test-utils"] }

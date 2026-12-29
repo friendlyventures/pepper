@@ -19,11 +19,16 @@ module.exports = {
     voice: {
       voicePermission: async () => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'permission'),
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
-      ...(voice === 'home' && {
+      ...(voice === 'audio' && {
+        voiceTone: (id, cue) => ipcRenderer.invoke('runtime:voice', 'tone', id, cue),
+        voiceAudioRoute: id => ipcRenderer.invoke('runtime:voice', 'route', id),
+        voiceChooseAudioRoute: async id => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'choose', id),
+      }),
+      ...((voice === 'home' || voice === 'audio') && {
         voiceHome: (id, json) => typeof json === 'string' && json.length <= 4096 && !json.includes('\0')
           ? ipcRenderer.invoke('runtime:voice', 'home', id, json) : Promise.resolve(''),
       }),
-      ...((voice === 'observation' || voice === 'home') && {
+      ...((voice === 'observation' || voice === 'home' || voice === 'audio') && {
         voiceProbe: (id, paired, home) => ipcRenderer.invoke('runtime:voice', 'probe', id, paired, home),
         voiceConfirm: (id, paired, report) => ipcRenderer.invoke('runtime:voice', 'confirm', id, paired, report),
         voiceConnectObserved: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connectObserved', id, offer, muted),

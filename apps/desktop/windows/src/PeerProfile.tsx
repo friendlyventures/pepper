@@ -103,32 +103,37 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </>;
 }
 
-export function CallButton({ peer, inChat = false }: { peer: Person; inChat?: boolean }) {
-  const { start, callChoices, roster } = useCalls(peer, inChat ? 'chat' : 'history');
-  const [choosing, choose] = useState(false);
-  if (!start) {
-    if (choosing) choose(false);
-    return null;
-  }
+export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
+  const { start, callChoices, roster, unavailable, eligible, notice } = useCalls(peer, source);
+  const [dialog, show] = useState<{ reason?: string }>();
+  // An unavailable explanation never becomes a live call action underneath
+  // the pointer. A new tap checks availability again.
+  if (dialog && (!start || (!dialog.reason && !eligible))) show(undefined);
+  if (!start) return null;
   const label = `Call ${peer.name}`;
+  const profile = source === 'profile';
   return <>
-    <button className="chat-round chat-glass" aria-label={label} title={label}
-      aria-haspopup="dialog" aria-expanded={choosing} onMouseDown={event => event.preventDefault()}
-      onClick={() => choose(true)}><Glass/><Phone size={17}/></button>
-    {choosing && <Dialog data-glass="panel" className="chat-confirm" aria-label={label} dismiss={() => choose(false)}>
+    <button className={profile ? 'win-action' : 'chat-round chat-glass'} aria-label={label} title={label}
+      aria-haspopup="dialog" aria-expanded={!!dialog} onMouseDown={event => event.preventDefault()}
+      onClick={() => show({ reason: unavailable() })}>
+      {!profile && <Glass/>}<Phone size={17}/>{profile && 'Call'}
+    </button>
+    {dialog && <Dialog data-glass="panel" className="chat-confirm" aria-label={label} dismiss={() => show(undefined)}>
       <div className="win-form">
         <h2 className="win-truncate" tabIndex={-1} data-initial-focus>{label}</h2>
+        {dialog.reason && <p role="status">{dialog.reason}</p>}
+        {!dialog.reason && notice && <p>{notice}</p>}
         {roster.map(({ person, name }) => <div className="call-member" key={person.id}>
           <Avatar person={person} size={28}/><bdi className="win-truncate">{name}</bdi>
         </div>)}
-        {callChoices.map(({ kind, label }) =>
+        {!dialog.reason && callChoices.map(({ kind, label }) =>
           <button key={kind} className="win-action" onClick={() => {
-            choose(false);
-            start(kind);
+            const reason = start(kind);
+            show(reason ? { reason } : undefined);
           }}>
             {kind === 'voice' ? <Phone size={16}/> : <Video size={16}/>}{label}
           </button>)}
-        <button className="win-action" onClick={() => choose(false)}>Cancel</button>
+        <button className="win-action" onClick={() => show(undefined)}>{dialog.reason ? 'OK' : 'Cancel'}</button>
       </div>
     </Dialog>}
   </>;
@@ -167,7 +172,6 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const body = useRef<HTMLDivElement>(null);
   const previous = useRef<{ kind: SharedKind; scroll: number } | undefined>(undefined);
   const [kind, select] = useState<SharedKind>();
-  const { start, callChoices } = useCalls(kind || member === 'member' ? undefined : peer);
   const [portrait, setPortrait] = useState<string>();
   const [draft, setDraft] = useState<string | null>();
   const [selected, setSelected] = useState<string>();
@@ -350,10 +354,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
     <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
       <OverlayScrollbar/>
       <div className="win-profile-body" data-overview={!kind || undefined}>
-        {start && <div className="win-buttons">
-          {callChoices.map(({ kind, label }) =>
-            <button className="win-action" key={kind} onClick={() => start(kind)}>{label}</button>)}
-        </div>}
+        {!kind && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile"/>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
           <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}

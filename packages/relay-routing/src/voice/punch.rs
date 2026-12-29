@@ -1,51 +1,77 @@
-//! Optional simultaneous dial for accepted peers advertising WAN candidates.
-//! No discovery, relay, audio or alternate session on the reverse dial.
+//! Simultaneous direct setup. The logical caller elects one connection
+//! regardless of which side initiated the winning QUIC handshake.
 use super::*;
 
-const PROBE: &[u8] = b"pepper/voice-punch/1";
-
 impl VoiceEndpoint {
-    /// Keep every validated IP for the canonical call, including same-LAN
-    /// routes. Only a confirmed observation of our own socket can enable a
-    /// reverse probe. Remote candidates are untrusted, even after consent.
+    /// Only local verified observation enables simultaneous setup. The
+    /// answerer dials only public high ports from accepted signaling.
     pub async fn connect_observed(
         self,
         role: Role,
         approved_peer: EndpointId,
         candidates: EndpointAddr,
     ) -> Result<VoiceSession> {
-        self.validate(approved_peer, &candidates)?;
-        let Some(peer) = self
-            .observed_wan
-            .get()
-            .and_then(|_| reverse_targets(&candidates, self.loopback))
-        else {
-            return self.connect(role, approved_peer, candidates).await;
-        };
-        let endpoint = self.endpoint.clone();
-        let canonical = self.connect(role, approved_peer, candidates);
-        tokio::pin!(canonical);
-        // A non-listening ALPN prevents a second media connection. The caller
-        // refuses the reverse connection. Only the ordinary, authenticated caller
-        // dial can carry data. Both futures are dropped together on hangup.
-        let probe = async {
-            match role {
-                Role::Caller => {
-                    if let Some(incoming) = endpoint.accept().await {
-                        incoming.refuse();
-                    }
-                }
-                Role::Answerer => {
-                    if let Ok(conn) = endpoint.connect(peer, PROBE).await {
-                        conn.close(0u32.into(), b"");
-                    }
+        let simultaneous = self.has_verified_observation();
+        self.setup(role, approved_peer, candidates, simultaneous)
+            .await
+    }
+
+    pub fn has_verified_observation(&self) -> bool {
+        self.observed_socket.get().is_some()
+    }
+
+    pub(super) async fn establish(
+        &self,
+        role: Role,
+        peer: EndpointAddr,
+        simultaneous: bool,
+    ) -> Result<Connection> {
+        let id = peer.id;
+        match role {
+            Role::Caller => {
+                let outgoing = self.handshake(id, Some(peer));
+                // Elect only after peer ID, ALPN and datagram capability
+                // checks. Open exactly one call-binding stream on the winner.
+                let winner = if simultaneous {
+                    first_valid(outgoing, self.handshake(id, None)).await?
+                } else {
+                    outgoing.await?
+                };
+                self.bind_connection(role, winner).await
+            }
+            Role::Answerer => {
+                // A completed handshake alone is insufficient: the caller
+                // might choose the other socket. Wait for its binding.
+                let accept = |target| async move {
+                    let conn = self.handshake(id, target).await?;
+                    self.bind_connection(role, conn).await
+                };
+                if simultaneous && let Some(public) = reverse_targets(&peer, self.loopback) {
+                    first_valid(accept(None), accept(Some(public))).await
+                } else {
+                    accept(None).await
                 }
             }
-        };
-        tokio::select! {
-            biased;
-            () = probe => canonical.await,
-            session = &mut canonical => session,
+        }
+    }
+}
+
+// Refusal by an older peer or a failed alternate must not kill the original
+// attempt. Both futures still share the outer timeout and cancellation.
+async fn first_valid(
+    primary: impl Future<Output = Result<Connection>>,
+    alternate: impl Future<Output = Result<Connection>>,
+) -> Result<Connection> {
+    tokio::pin!(primary, alternate);
+    tokio::select! {
+        biased;
+        result = &mut primary => match result {
+            Ok(conn) => Ok(conn),
+            Err(error) => alternate.await.map_err(|_|error),
+        },
+        result = &mut alternate => match result {
+            Ok(conn) => Ok(conn),
+            Err(_) => primary.await,
         }
     }
 }

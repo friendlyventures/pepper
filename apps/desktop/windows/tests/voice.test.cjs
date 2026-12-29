@@ -9,11 +9,11 @@ const { createVoice, probe } = require('../electron/voice.cjs');
 const id = '5897b429-7732-493c-8b79-48361fcf95de';
 const other = 'cb17a4a6-0b00-430e-b578-17818851733a';
 
-function fixture() {
-  const state = { allowed: false, focused: true, workers: [], live: [] };
+function fixture(audio) {
+  const state = { allowed: false, focused: true, workers: [], live: [], tones: [] };
   function launch(binary, args, options) {
     assert.equal(binary, 'helper');
-    assert.deepEqual(args, ['--voice']);
+    if (args[0] !== '--voice-tone') assert.deepEqual(args, ['--voice']);
     assert.equal(options.stdio[2], 'ignore');
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(), stdout: new PassThrough(), commands: [], killed: false,
@@ -21,10 +21,13 @@ function fixture() {
       reply(value) { this.stdout.write(JSON.stringify(value) + '\n'); },
     });
     child.stdin.on('data', line => child.commands.push(JSON.parse(line)));
-    state.workers.push(child);
+    if (args[0] === '--voice-tone') {
+      state.tones.push({ args, child });
+      queueMicrotask(() => child.stdout.write('playing\n'));
+    } else state.workers.push(child);
     return child;
   }
-  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch));
+  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, audio));
 }
 
 const endpoint = 'c'.repeat(64);
@@ -57,7 +60,7 @@ async function open(state, key = id, paired, peer, caller = true) {
 test('unsupported helpers and non-user actions cannot initiate calls', async () => {
   function run(output, error) {
     return (_, args, options, done) => {
-      assert.deepEqual(args, ['--voice-version', '--observation', '--home']);
+      assert.deepEqual(args, ['--voice-version', '--observation', '--home', '--audio']);
       done(error, output);
       return {};
     };
@@ -65,6 +68,7 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(await probe('helper', run('pepper-voice/1\r\n')), true);
   assert.equal(await probe('helper', run('pepper-voice/1+observation')), 'observation');
   assert.equal(await probe('helper', run('pepper-voice/1+observation+home')), 'home');
+  assert.equal(await probe('helper', run('pepper-voice/1+observation+home+audio')), 'audio');
   assert.equal(await probe('helper', run('pepper-voice/2')), false);
   assert.equal(await probe('helper', run('pepper-voice/1', new Error())), false);
 
@@ -83,6 +87,9 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(typeof load('observation').voiceProbe, 'function');
   assert.equal(load('observation').voiceHome, undefined);
   assert.equal(typeof load('home').voiceHome, 'function');
+  assert.equal(load('home').voiceChooseAudioRoute, undefined);
+  assert.equal(typeof load('audio').voiceHome, 'function');
+  assert.equal(await load('audio').voiceChooseAudioRoute(id), false);
   const voice = load(true);
   assert.equal(voice.voiceProbe, undefined);
   assert.equal(await voice.voicePermission(), false);
@@ -90,6 +97,116 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   userActivation.isActive = true;
   assert.equal(await voice.voicePermission(), true);
   assert.deepEqual(calls, [['runtime:voice', 'permission']]);
+});
+
+test('missing endpoints or a late device check cannot authorize capture', async () => {
+  let complete;
+  const f = fixture({ ready: () => new Promise(resolve => { complete = resolve; }) });
+  f.allowed = true;
+  const missing = f.call('permission');
+  complete(false);
+  assert.equal(await missing, false);
+  const delayed = f.call('permission');
+  f.reset();
+  complete(true);
+  assert.equal(await delayed, false);
+  await assert.rejects(f.call('open', id, false));
+  assert.equal(f.workers.length, 0);
+});
+
+test('ringing needs a live account invitation and expires on answer or reset without opening the mic', async () => {
+  const f = fixture({ audible: () => true });
+  const snapshot = active => f.accountReply(home, { action: 'sync' },
+    JSON.stringify({ status: 200, body: { version: 1, active } }));
+  const incoming = { id, direction: 'incoming', state: 'ringing', expiresAt: Date.now() + 15000 };
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  snapshot({ ...incoming, expiresAt: Date.now() - 1 });
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  snapshot({ ...incoming, ringEvent: 'system-handled' });
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  snapshot(incoming);
+  assert.equal(await f.call('tone', id, 'incoming'), true);
+  assert.equal(await f.call('tone', id, 'incoming'), true);
+  assert.equal(f.tones.length, 1);
+  assert.deepEqual(f.tones[0].args, ['--voice-tone', 'incoming']);
+  await f.call('tone', other, 'stop');
+  assert.equal(f.tones[0].child.killed, false);
+  snapshot({ ...incoming, state: 'connected' });
+  assert.equal(f.tones[0].child.killed, true);
+  snapshot({ ...incoming, id: other });
+  assert.equal(await f.call('tone', other, 'incoming'), true);
+  f.reset();
+  assert.equal(f.tones[1].child.killed, true);
+  assert.equal(await f.call('tone', other, 'incoming'), false);
+  assert.equal(f.workers.length, 0);
+});
+
+test('one fixed call cue at a time, including a single disconnect after voice close', async () => {
+  const audio = { audible: () => true, ready: async () => true };
+  const f = fixture(audio);
+  assert.equal(await f.call('tone', id, 'connecting'), false);
+  const worker = await open(f);
+  assert.equal(await f.call('tone', id, 'connecting'), true);
+  assert.equal(await f.call('tone', id, 'arbitrary.wav'), false);
+  assert.equal(await f.call('tone', other, 'connected'), false);
+  const connect = f.call('connect', id, 'remote', false);
+  worker.reply(true);
+  await connect;
+  const liveCue = async cue => {
+    const pending = f.call('tone', id, cue);
+    assert.deepEqual(worker.commands.at(-1), { op: 'tone', cue });
+    worker.reply(true);
+    assert.equal(await pending, true);
+  };
+  await liveCue('connected');
+  assert.equal(f.tones[0].child.killed, true);
+  await liveCue('reconnecting');
+  await liveCue('stop');
+  assert.equal(f.tones.length, 1);
+  await f.call('close', id);
+  assert.equal(worker.killed, true);
+  assert.equal(await f.call('tone', id, 'disconnected'), true);
+  assert.equal(await f.call('tone', id, 'disconnected'), false);
+  await f.call('tone', id, 'stop');
+  assert.equal(f.tones[1].child.killed, true);
+});
+
+test('audio menu owns output selection and a late choice cannot cross hangup', async () => {
+  let choose;
+  const audio = {
+    ready: async () => true,
+    pick: list => new Promise(resolve => { assert.equal(list.selected, 0); choose = resolve; }),
+    cancel: () => choose(1),
+  };
+  const f = fixture(audio);
+  const child = await open(f);
+  await assert.rejects(f.call('choose', id));
+  const pending = f.call('connect', id, 'offer', true);
+  child.reply(true);
+  await pending;
+  const route = f.call('route', id);
+  child.reply('bluetooth');
+  assert.equal(await route, 'bluetooth');
+  f.focused = false;
+  assert.equal(await f.call('choose', id), false);
+  f.focused = true;
+  const menu = async () => {
+    const selection = f.call('choose', id, 42);
+    assert.deepEqual(child.commands.at(-1), { op: 'outputs' });
+    child.reply({ names: ['Headphones', 'Speakers'], selected: 0 });
+    assert.equal(await f.call('choose', id), false);
+    return { selection };
+  };
+  const first = await menu();
+  choose(2);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(child.commands.at(-1), { op: 'select', index: 2 });
+  child.reply(true);
+  assert.equal(await first.selection, true);
+  const last = await menu();
+  await f.call('close', id);
+  assert.equal(await last.selection, false);
+  assert.equal(child.commands.filter(c => c.op === 'select').length, 1);
 });
 
 test('permission is foreground only, single use and revoked on reset', async () => {

@@ -380,7 +380,7 @@ fn pending_retry_proof_and_revoke_leave_home_audio_running() {
     // polls via try_lock, so allow a missed tick under contention.
     let call = lookup(a.0).unwrap();
     wait(|| {
-        call.retry.take(Instant::now() + Duration::from_secs(11));
+        call.retry.take(Instant::now() + Duration::from_secs(16));
         command(a.0, json!({"op":"directPrepare","generation":4})).is_none()
     });
     assert_eq!(status(a.0), 1);

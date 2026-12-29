@@ -563,7 +563,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           engine,
           uuid: randomUUID,
           prepareAudio: prepareCallAudio,
-          inlinePrivacy: Platform.OS === 'ios' || Platform.OS === 'android',
+          inlinePrivacy: true,
           acknowledgePrivacy: mail.acknowledgedCallPrivacy() ? undefined : mail.acknowledgeCallPrivacy,
           approved: peer => open() && (active || retainingCall || AppState.currentState !== 'background') && peer !== device.account.id && callPeers.has(peer) && !retired.current.has(peer),
           mediaVersion: () => mediaVersion,

@@ -1787,7 +1787,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
         </MacPressable>
       </Glass>
       <View pointerEvents="none" style={s.fill} />
-      {chat.calls && <CallButton inChat key={peer.id} peer={peer} />}
+      <CallButton source="chat" key={peer.id} peer={peer} />
       <ToolbarActions search={peer.deleted ? undefined : find} sidebar={sidebar} />
       </>}
     </Animated.View>

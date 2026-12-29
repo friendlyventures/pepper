@@ -112,6 +112,7 @@ extension AppleRing: CXProviderDelegate {
     let allowed = authorized && (registration?.expiresAt ?? 0) > now
     switch session.state.advance(status, now: now, elapsed: session.elapsed, allowed: allowed) {
     case .stop:
+      if status.state != .ended { AppleAudioClaim.log.error("callkit-activation-or-lease-lost") }
       end(session, status.state == .ended ? .remoteEnded : .failed)
       return
     case .fulfill:
@@ -150,6 +151,7 @@ extension AppleRing: CXProviderDelegate {
           session.state.won, session.state.activated else { end(session, .failed); return }
     let borrowed = pepper_ring_audio(session.handle, true, session.muted)
     guard borrowed != 0, let io = PepperVoiceStart(borrowed, session.muted, false) else {
+      AppleAudioClaim.log.error("callkit-audio-start-failed")
       end(session, .failed)
       return
     }
@@ -174,6 +176,7 @@ extension AppleRing: CXProviderDelegate {
     if session.handle != 0 {
       _ = pepper_ring_audio(session.handle, false, true)
       if let io = session.audio { PepperVoiceStop(io); session.audio = nil }
+      session.claim?.dismissRoute?()
       session.claim?.restore?()
       session.claim = nil
       pepper_ring_close(session.handle)

@@ -10,9 +10,10 @@ const unavailable = () => new Error('Voice unavailable.');
 // Old or non-voice helpers must never cause the renderer to advertise calling.
 function probe(binary, run = execFile) {
   return new Promise(resolve => {
-    const child = run(binary, ['--voice-version', '--observation', '--home'],
+    const child = run(binary, ['--voice-version', '--observation', '--home', '--audio'],
       { windowsHide: true, timeout: 1500, maxBuffer: 64 }, (error, output) => {
         const version = error ? '' : output.trim();
+        if (version === 'pepper-voice/1+observation+home+audio') return resolve('audio');
         if (version === 'pepper-voice/1+observation+home') return resolve('home');
         resolve(version === 'pepper-voice/1+observation' ? 'observation' : version === 'pepper-voice/1');
       });
@@ -72,7 +73,9 @@ function worker(binary, launch, onExit) {
       if (!item) return stop();
       const valid = item.op === 'open' ? bounded(value)
         : item.op === 'confirm' ? value === '' || bounded(value)
-        : item.op === 'alive' || item.op === 'probe' ? typeof value === 'boolean'
+        : item.op === 'route' ? ['speaker', 'bluetooth', 'wired', 'receiver', 'other'].includes(value)
+        : item.op === 'outputs' ? Array.isArray(value?.names) && value.names.length <= 16 && value.names.every(bounded)
+        : ['alive', 'probe', 'select', 'tone'].includes(item.op) ? typeof value === 'boolean'
         : value === true;
       if (!valid) return stop();
       pending.shift();
@@ -82,6 +85,7 @@ function worker(binary, launch, onExit) {
   });
 
   function send(command, timeout = 3000) {
+    if (command.op === 'tone' && (closed || pending.length >= 4)) return Promise.resolve(false);
     const line = JSON.stringify(command) + '\n';
     if (closed || pending.length >= 4 || Buffer.byteLength(line) > 4096) {
       stop();
@@ -100,7 +104,7 @@ function worker(binary, launch, onExit) {
     const line = JSON.stringify({ op: retry ? 'retry' : 'home', sequence: id, json }) + '\n';
     if (Buffer.byteLength(line) > 8192) return Promise.resolve('');
     return new Promise(resolve => {
-      const timer = setTimeout(() => { controls.delete(id); resolve(''); }, retry ? 5000 : 2000);
+      const timer = setTimeout(() => { controls.delete(id); resolve(''); }, retry ? 6000 : 2000);
       controls.set(id, { resolve, timer, retry });
       proc.stdin.write(line);
     });
@@ -108,16 +112,49 @@ function worker(binary, launch, onExit) {
   return { send, stop, home };
 }
 
-function createVoice(binary, allowed, focused, onLive, launch = spawn) {
+function audioControls(binary, win) {
+  let picker;
+  return {
+    audible: () => !win.isDestroyed() && !win.webContents.isAudioMuted(),
+    // Check active endpoints on the explicit dial/answer gesture. The
+    // subprocess never opens a stream or receives account credentials.
+    ready: () => new Promise(resolve => {
+      const child = execFile(binary, ['--voice-input'], { windowsHide: true, timeout: 3000, maxBuffer: 64 },
+        (error, text) => resolve(!error && text.trim() === 'ready'));
+      child.stdin?.end();
+    }),
+    pick: ({ names, selected }) => new Promise(resolve => {
+      const { Menu } = require('electron');
+      const rows = ['Follow system default', ...names];
+      const menu = Menu.buildFromTemplate(rows.map((name, index) => ({
+        label: name.replace(/[\p{Cc}\p{Cf}]/gu, '').replaceAll('&', '&&'),
+        type: 'radio', checked: index === selected,
+        click: () => resolve(index),
+      })));
+      picker = menu;
+      menu.popup({ window: win, callback: () => {
+        if (picker === menu) picker = undefined;
+        resolve(-1);
+      } });
+    }),
+    cancel: () => { if (!win.isDestroyed()) picker?.closePopup(win); },
+  };
+}
+
+function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
+  const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible);
   let grant = 0;
+  let revision = 0;
   let active;
   let accepted;
   // Pin the connection used for the authenticated account response independently
   // of any candidate, peer signaling or observation report supplied later.
   function accountReply(endpoint, command, raw, sent) {
-    if (!active && grant <= performance.now()) return;
+    if (!tones && !active && grant <= performance.now()) return;
     const { status, body } = JSON.parse(raw);
     if (status !== 200 || body?.version !== 1) return;
+    tones?.snapshot(body);
+    if (!active && grant <= performance.now()) return;
     if (!active) {
       accepted = body.active?.state === 'connected' ? {
         id: body.active.id, endpoint, peer: body.active.peer, direction: body.active.direction,
@@ -140,6 +177,11 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn) {
     }
   }
   function reset() {
+    tones?.reset();
+    close();
+  }
+  function close() {
+    revision++;
     accepted = undefined;
     grant = 0;
     active?.worker.stop();
@@ -148,13 +190,18 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn) {
     if (op === 'permission') {
       // Activated in the isolated preload on an explicit dial or answer.
       accepted = undefined;
-      grant = !active && focused() && allowed() ? performance.now() + 45_000 : 0;
+      grant = 0;
+      const check = ++revision;
+      if (active || !focused() || !allowed() || (audio && !await audio.ready())) return false;
+      if (check !== revision || active || !focused() || !allowed()) return false;
+      grant = performance.now() + 45_000;
       return grant !== 0;
     }
     if (op === 'home' && (!active || active.id !== id)) return '';
     if (typeof id !== 'string' || !callId.test(id)) throw unavailable();
+    if (op === 'tone') return tones?.play(id, value, active, grant > performance.now()) ?? false;
     if (op === 'close') {
-      if (!active || active.id === id) reset();
+      if (!active || active.id === id) close();
       return;
     }
     if (op === 'open') {
@@ -166,10 +213,13 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn) {
       accepted = undefined;
       session.worker = worker(binary, launch, () => {
         active = undefined;
+        tones?.close(id);
+        if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
       });
       active = session;
-      const offer = await session.worker.send({ op, id, caller: value }, 5000);
+      // Process startup plus a bounded 4.5s native bind and discovery.
+      const offer = await session.worker.send({ op, id, caller: value }, 6500);
       if (active !== session) throw unavailable();
       session.endpoint = JSON.parse(offer).id;
       if (account?.homes) session.homes = homeRoutes(account, value, session.worker.home);
@@ -212,6 +262,23 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn) {
       return true;
     }
     if (session.phase === 'live') {
+      if (audio && op === 'route') {
+        session.reading ??= session.worker.send({ op }).finally(() => { session.reading = undefined; });
+        return session.reading;
+      }
+      if (audio && op === 'choose') {
+        if (!focused() || session.picking) return false;
+        session.picking = true;
+        const eligible = () => active === session && focused() && allowed();
+        try {
+          const list = await session.worker.send({ op: 'outputs' });
+          if (!eligible() || !list.names.length) return false;
+          const index = await audio.pick(list);
+          if (!eligible() || !Number.isInteger(index) || index < 0 || index > list.names.length) return false;
+          return await session.worker.send({ op: 'select', index });
+        } catch { return false; }
+        finally { session.picking = false; }
+      }
       if (op === 'alive') return session.worker.send({ op });
       if (op === 'mute' && typeof value === 'boolean') return session.worker.send({ op, muted: value });
     }
@@ -220,4 +287,4 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn) {
   return { call, reset, accountReply };
 }
 
-module.exports = { probe, createVoice };
+module.exports = { probe, createVoice, audioControls };

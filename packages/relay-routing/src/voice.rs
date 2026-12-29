@@ -2,8 +2,8 @@
 //!
 //! Bind only after consent. Authenticated signaling must associate each fresh
 //! endpoint ID with the accepted device and generation, independently of the
-//! supplied candidates. Never log or persist addresses. No public discovery,
-//! NAT traversal service or home forwarding is provided here.
+//! supplied candidates. Never log or persist addresses. Accepted 1:1 calls may
+//! request TLS address discovery on the IP-only socket before signaling.
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr,
@@ -19,10 +19,12 @@ use tokio::{
     time::{Instant, sleep_until, timeout_at},
 };
 
+mod call_dns;
 #[cfg(feature = "approved-home")]
 pub mod home;
 pub mod observation;
 mod punch;
+mod qad;
 pub mod video;
 
 const ALPN: &[u8] = b"pepper/voice/1";
@@ -44,8 +46,9 @@ pub struct VoiceEndpoint {
     loopback: bool,
     observation_started: bool,
     visual: bool,
-    // Set only by a verified owner callback for this socket, never by a peer.
-    observed_wan: std::sync::OnceLock<()>,
+    discovery: Option<qad::Discovery>,
+    // Set only by local authenticated observation of this socket, never a peer.
+    observed_socket: std::sync::OnceLock<()>,
     // Dropping the endpoint (including cancelling connect) triggers cleanup.
     _cancel: oneshot::Sender<()>,
 }
@@ -105,6 +108,14 @@ impl VoiceEndpoint {
         Self::create(call_id, generation, lifetime, true, false).await
     }
 
+    fn builder() -> iroh::endpoint::Builder {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .dns_resolver(call_dns::resolver())
+            .net_report_config(iroh::endpoint::NetReportConfig::minimal())
+            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+    }
+
     async fn create(
         id: &str,
         generation: u64,
@@ -131,8 +142,7 @@ impl VoiceEndpoint {
         } else {
             config
         };
-        let mut builder = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
+        let mut builder = Self::builder()
             .alpns(vec![ALPN.to_vec()])
             .transport_config(config.build());
         if loopback {
@@ -161,8 +171,9 @@ impl VoiceEndpoint {
             expires,
             loopback,
             observation_started: false,
+            discovery: None,
             visual,
-            observed_wan: Default::default(),
+            observed_socket: Default::default(),
             _cancel: cancel,
         })
     }
@@ -171,6 +182,9 @@ impl VoiceEndpoint {
     pub fn addr(&self) -> EndpointAddr {
         let mut addr = EndpointAddr::new(self.endpoint.id());
         if self.check_live().is_ok() {
+            if let Some(discovery) = &self.discovery {
+                return discovery.offer.clone();
+            }
             for ip in self
                 .endpoint
                 .addr()
@@ -217,9 +231,19 @@ impl VoiceEndpoint {
         approved_peer: EndpointId,
         candidates: EndpointAddr,
     ) -> Result<VoiceSession> {
+        self.setup(role, approved_peer, candidates, false).await
+    }
+
+    async fn setup(
+        self,
+        role: Role,
+        approved_peer: EndpointId,
+        candidates: EndpointAddr,
+        simultaneous: bool,
+    ) -> Result<VoiceSession> {
         self.validate(approved_peer, &candidates)?;
         let deadline = self.expires.min(Instant::now() + SETUP);
-        let connection = timeout_at(deadline, self.establish(role, candidates))
+        let connection = timeout_at(deadline, self.establish(role, candidates, simultaneous))
             .await
             .map_err(|_| ErrorKind::TimedOut)??;
         self.check_live()?;
@@ -230,16 +254,15 @@ impl VoiceEndpoint {
         })
     }
 
-    async fn establish(&self, role: Role, peer: EndpointAddr) -> Result<Connection> {
+    async fn handshake(&self, id: EndpointId, dial: Option<EndpointAddr>) -> Result<Connection> {
         let failed = ErrorKind::ConnectionAborted;
-        let id = peer.id;
-        let conn = match role {
-            Role::Caller => self
+        let conn = match dial {
+            Some(peer) => self
                 .endpoint
                 .connect(peer, ALPN)
                 .await
                 .map_err(|_| failed)?,
-            Role::Answerer => self
+            None => self
                 .endpoint
                 .accept()
                 .await
@@ -254,6 +277,11 @@ impl VoiceEndpoint {
         if conn.max_datagram_size().unwrap_or(0) < MAX_FRAME {
             return Err(ErrorKind::Unsupported.into());
         }
+        Ok(conn)
+    }
+
+    async fn bind_connection(&self, role: Role, conn: Connection) -> Result<Connection> {
+        let failed = ErrorKind::ConnectionAborted;
         // One authenticated stream binds this single-use connection to the
         // accepted call before either side can access unordered audio frames.
         let (mut tx, mut rx) = match role {

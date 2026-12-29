@@ -1,5 +1,6 @@
-import type { CallActions, CallKind, CallRecord, LiveCall, VisualSource } from './calling';
+import type { AudioRoute, CallActions, CallKind, CallRecord, LiveCall, VisualSource } from './calling';
 
+type Cue = 'incoming' | 'connecting' | 'ringback' | 'connected' | 'busy' | 'reconnecting' | 'disconnected' | 'stop';
 type Capabilities = { video: boolean; screenSend: boolean; screenReceive: boolean };
 type VisualStatus = {
   generation: number;
@@ -63,6 +64,9 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceScreenPermissionPending?(id: string): boolean;
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
+  voiceTone?(id: string, cue: Cue): Promise<boolean>;
+  voiceAudioRoute?(id: string): Promise<string>;
+  voiceChooseAudioRoute?(id: string): Promise<boolean>;
   voicePermission(): Promise<boolean>;
   voiceOpen(id: string, caller: boolean): Promise<string>;
   voiceConnect(id: string, remoteOffer: string, muted: boolean): Promise<boolean>;
@@ -187,6 +191,7 @@ export function createCalls(binding: Binding) {
       const phase = status.state === 'connected' ? 'active' : 'reconnecting';
       if (current?.id === live.id && current.phase === phase && current.muted === status.muted) return;
       current = { id: live.id, peer: live.peer, kind: 'voice', phase, connectedAt: live.answeredAt ?? live.startedAt,
+        audioRoute: current?.id === live.id ? current.audioRoute : undefined,
         muted: status.muted === true, minimized: current?.id === live.id && current.minimized };
       emit();
     } catch {
@@ -265,9 +270,79 @@ export function createCalls(binding: Binding) {
     if (last?.opening) void engine.voiceClose(last.id).catch(() => {});
   }
 
+  // Output selection follows the device, including native lock-screen calls.
+  // A picker result only requests a refresh. The OS owns the actual route.
+  let routeQuery: symbol | undefined;
+  let picker: string | undefined;
+  function readOutput() {
+    if (disposed || inBackground || current?.phase !== 'active' || !engine.voiceAudioRoute || routeQuery) return;
+    const { id } = current;
+    const token = routeQuery = Symbol();
+    void engine.voiceAudioRoute(id).catch(() => 'other').then(value => {
+      if (routeQuery !== token) return;
+      routeQuery = undefined;
+      if (disposed || inBackground || current?.id !== id || current.phase !== 'active') return;
+      const route: AudioRoute = value === 'speaker' || value === 'receiver' || value === 'bluetooth' ||
+        value === 'wired' ? value : 'other';
+      if (current.audioRoute === route) return;
+      current = { ...current, audioRoute: route };
+      emit();
+    });
+  }
+
+  function chooseAudioRoute(id: string) {
+    if (disposed || inBackground || picker || current?.phase !== 'active' || current.id !== id ||
+        !engine.voiceChooseAudioRoute) return;
+    picker = id;
+    void engine.voiceChooseAudioRoute(id).catch(() => false).then(() => {
+      if (picker !== id) return;
+      picker = undefined;
+      routeQuery = undefined;
+      readOutput();
+    });
+  }
+
+  // Local effects only. Native owns focus, quiet mode and system incoming
+  // calls. A mailbox refresh must never restart a loop or replay a chime.
+  let sounding: { id: string; phase: LiveCall['phase'] } | undefined;
+  let reconnectTone: ReturnType<typeof setTimeout> | undefined;
+  function play(id: string, cue: Cue) {
+    void engine.voiceTone?.(id, cue).catch(() => false);
+  }
+
+  function feedback() {
+    if (!engine.voiceTone) return;
+    const next = disposed || paused || inBackground || systemCall || permission ? undefined : current;
+    const last = sounding;
+    if (last?.id === next?.id && last?.phase === next?.phase) return;
+    clearTimeout(reconnectTone);
+    sounding = next && { id: next.id, phase: next.phase };
+    if (last && last.id !== next?.id) {
+      const declined = last.phase === 'ringing' && history.some(row => row.id === last.id && row.outcome === 'declined');
+      if (disposed || inBackground || next || systemCall || last.phase === 'incoming') play(last.id, 'stop');
+      else if (declined) play(last.id, 'busy');
+      else play(last.id, 'disconnected');
+    }
+    if (!next) return;
+    const { id, phase } = next;
+    if (phase === 'reconnecting') {
+      reconnectTone = setTimeout(() => {
+        if (sounding?.id === id && sounding.phase === phase) play(id, 'reconnecting');
+      }, 500);
+    } else if (phase === 'active') {
+      play(id, last?.phase === 'reconnecting' || !last ? 'stop' : 'connected');
+    } else play(id, phase === 'ringing' ? 'ringback' : phase === 'calling' ? 'connecting' : phase);
+  }
+
   function emit() {
     if (disposed || !snapshot) return;
+    feedback();
+    if (current?.phase !== 'active') {
+      picker = undefined;
+      routeQuery = undefined;
+    } else if (!current.audioRoute) readOutput();
     const actions: CallActions = {
+      chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
       observe, video: !!capabilities()?.video, audioClaimed: !!(attempt || permission?.preparing || systemCall?.state === 'connected'),
       current, history, historyOpen, missed: snapshot.missed,
       privacy,
@@ -510,14 +585,16 @@ export function createCalls(binding: Binding) {
     const now = Date.now();
     const signal = snapshot?.active?.signal;
     const previous = a.retry;
-    if (previous && !previous.revoked && !previous.dialing && now - previous.at >= 8000)
+    // Reoffers are sequential. Budget for both peers' address discovery
+    // and signaling inside the native 15-second offer lifetime.
+    if (previous && !previous.revoked && !previous.dialing && now - previous.at >= 13000)
       revokeDirect(a, previous);
     if (previous && !previous.revoked && previous.sent && !previous.dialing && signal?.generation === previous.generation) {
       previous.dialing = true;
       void allowDirect(a, previous, signal.data);
       return;
     }
-    if (a.caller && state !== 'lost') return;
+    if (a.caller && (state !== 'lost' || (previous && !previous.revoked && !previous.dialing))) return;
     const generation = a.caller ? (previous?.generation ?? 1) + 1 : signal?.generation;
     if (generation === undefined || !Number.isSafeInteger(generation) || generation > 10000 ||
         generation <= (previous?.generation ?? 1)) return;
@@ -995,6 +1072,7 @@ export function createCalls(binding: Binding) {
       sync();
       return;
     }
+    readOutput();
     if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a, 'lease');
     if (privacy && !approved(privacy.peer)) privacy.cancel();
@@ -1063,6 +1141,7 @@ export function createCalls(binding: Binding) {
       try { if (engine.voiceBackgroundReady && !engine.voiceBackgroundReady(a.id)) return false; }
       catch { return false; }
       inBackground = true;
+      feedback();
       const visual = current.visual;
       if (a.wantCamera || visual?.local === 'camera' || visual?.pendingSource === 'camera') turnOff(a, 'camera');
       if (visual?.pendingSource === 'screen') {
@@ -1080,6 +1159,7 @@ export function createCalls(binding: Binding) {
     foreground() {
       if (!inBackground) return;
       inBackground = false;
+      feedback();
       sync();
     },
     // Android reports the OS camera permission dialog as a pause. Only
@@ -1107,6 +1187,7 @@ export function createCalls(binding: Binding) {
     tick,
     dispose() {
       disposed = true;
+      feedback();
       privacy = undefined;
       permission = undefined;
       resumePermission?.();

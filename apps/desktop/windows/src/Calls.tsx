@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { ChevronDown, ChevronLeft, Mic, MicOff, Phone, PhoneOff, Video } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, Phone, PhoneOff, Video, Volume2 } from 'lucide-react';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, privacyAction, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
@@ -110,7 +110,7 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay) {
   const { calls, call, dismiss } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave } = useCallStatus(props);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, notice, output } = useCallStatus(props);
   const strip = call.minimized;
   const controls = <>
     {canMute && <button aria-pressed={call.muted} aria-label={call.muted ? 'Unmute' : 'Mute'}
@@ -146,10 +146,14 @@ export function VoiceCall(props: CallDisplay) {
     <header>
       <button aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
       <span>{status}</span>
+      {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
+        title="Choose audio output" onClick={output.open}>
+        {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
+      </button>}
     </header>
     <section className={roster.length ? 'call-roster' : undefined}>
-      {peer && !roster.length && <Avatar person={peer} size={88}/>}
-      <h2>{name}</h2>
+      {peer && !roster.length && <Avatar person={peer} size={notice ? 56 : 88}/>}
+      <h2 className={notice ? 'win-truncate' : undefined}>{name}</h2>
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
           <Avatar person={member.person} size={30}/>
@@ -157,6 +161,7 @@ export function VoiceCall(props: CallDisplay) {
           <span>{member.status}</span>
         </div>) : !ended && <p>{call.kind === 'video' && (incoming || video) ? 'Video call' : 'Voice call'}</p>}
     </section>
+    {notice && <p className="call-notice">{notice}</p>}
     <footer>{controls}</footer>
   </Dialog>;
 }

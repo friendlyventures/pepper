@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colorsById } from '../appearance';
-import type { CallActions, LiveCall } from '../calling';
+import { audioRouteLabel, type CallActions, type LiveCall } from '../calling';
 import { useChat } from '../chatContext';
 import { callDuration } from './CallHistory';
 import { CallLayer } from './CallMenu';
@@ -46,6 +46,17 @@ function status(call: LiveCall) {
       return call.kind === 'video' && (!CallVideo || !video?.ready) ? 'Video unavailable · Voice call' : 'Voice call';
     }
   }
+}
+
+function AudioOutput({ calls, call, compact }: Props & { compact: boolean }) {
+  const route = call.audioRoute ?? 'other';
+  const label = audioRouteLabel(route);
+  const icon = route === 'receiver' ? 'phone' : route === 'wired' || route === 'bluetooth' ? 'headphones' : 'speaker.wave.2.fill';
+  return <Pressable accessibilityRole="button" accessibilityLabel="Change audio output" accessibilityValue={{ text: label }}
+    onPress={() => calls.chooseAudioRoute?.(call.id)} style={({ pressed }) => [s.output, compact ? s.small : s.outputLabel, pressed && s.pressed]}>
+    <SymbolView name={icon} tintColor={ink.text} size={21} />
+    {!compact && <Text style={s.outputText} numberOfLines={1}>{label}</Text>}
+  </Pressable>;
 }
 
 function Controls({ calls, call, compact = false, rail = false }: Props & { compact?: boolean; rail?: boolean }) {
@@ -162,14 +173,26 @@ export function VoiceCall({ call, calls }: Props) {
   // In phone landscape the short edge limits the fitted screen. Keep its
   // full height and move controls into the spare space on either side.
   const available = height - top - bottom;
-  const rail = available >= 280 && available < 500 && (fold?.start ?? width - paddingLeft - paddingRight) > height * 1.25;
+  const paneWidth = fold?.start ?? width - paddingLeft - paddingRight;
+  const rail = available >= 280 && available < 500 && paneWidth > height * 1.25;
+  // Keep the output picker out of the bottom tray so it never displaces
+  // End or Stop sharing on a narrow pane. The device owns the route list.
+  const output = call.phase === 'active' && calls.chooseAudioRoute &&
+    <AudioOutput calls={calls} call={call} compact={compact || rail || paneWidth < 320} />;
+  const stacked = compact && paneWidth < 320 && !!output && !!infoButton;
+  const tools = stacked
+    ? <View style={s.stacked}>{output}{infoButton}</View>
+    : <>{output}{infoButton}</>;
   return <CallLayer full close={details ? () => setDetails(false) : minimize}>
     <View testID="live-call" style={[s.screen, { paddingTop: top, paddingLeft, paddingRight, paddingBottom: bottom }]}>
       {remote && CallVideo && <CallVideo style={fold
         ? { position: 'absolute', top: 0, bottom: 0, left: paddingLeft, width: fold.start } : StyleSheet.absoluteFill}
         pointerEvents="none" callId={call.id} local={false} contentFit="cover" />}
       {call.room ? <View style={[pane, s.room, rail && s.landscape]}>
-        {minimizeButton}
+        <View style={[s.roomHeader, rail && s.roomRail]}>
+          {minimizeButton}
+          {output}
+        </View>
         <ScrollView {...noScrollIndicators} style={s.flex} contentContainerStyle={s.identity}
           keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
           {identity}
@@ -188,7 +211,7 @@ export function VoiceCall({ call, calls }: Props) {
             </Text>}
           </View>
           {preview && !fold && <Preview calls={calls} call={call} compact />}
-          {infoButton}
+          {tools}
         </View>
         <SharedCallScreen key={call.id} id={call.id} name={name} visual={live} rail={rail}>
           <Controls calls={calls} call={call} compact rail={rail} />
@@ -198,10 +221,10 @@ export function VoiceCall({ call, calls }: Props) {
         <View style={s.header}>
           {minimizeButton}
           {compact && <View style={s.badge}>{identity}</View>}
-          {infoButton}
+          {tools}
         </View>
         {path && details && <Text style={s.detail}>{path}</Text>}
-        <View style={[s.stage, preview && !fold && !remote && width > height && s.sideBySide]}>
+        <View style={[s.stage, stacked && remote && s.tightStage, preview && !fold && !remote && width > height && s.sideBySide]}>
           {preview && !fold && <Preview calls={calls} call={call} />}
           {!remote && <View style={s.identity}>
             {peer && <Avatar person={peer} size={compact ? 88 : 144} />}
@@ -225,10 +248,18 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: ink.background },
   content: { flexGrow: 1, padding: 12 },
   room: { paddingHorizontal: 12, paddingTop: 8, gap: 8 },
+  roomHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  roomRail: { flexDirection: 'column', justifyContent: 'flex-start' },
+  stacked: { gap: 8 },
   roomActions: { width: 94, justifyContent: 'center' },
+  output: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    borderRadius: 24, backgroundColor: ink.surface },
+  outputLabel: { flexShrink: 1, gap: 8, paddingHorizontal: 14 },
+  outputText: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: ink.text },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
   badge: { flexShrink: 1, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 20, backgroundColor: ink.panel + 'EB' },
   stage: { flexGrow: 1, paddingVertical: 12, gap: 12 },
+  tightStage: { paddingVertical: 4 },
   sideBySide: { flexDirection: 'row-reverse' },
   sharingHeader: { flexDirection: 'row', alignItems: 'center', padding: 6, gap: 8 },
   landscape: { flexDirection: 'row' },

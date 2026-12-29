@@ -37,6 +37,8 @@ use std::{
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
+// Includes socket bind and the bounded 3.6s same-socket discovery window.
+const OFFER_WAIT: Duration = Duration::from_millis(4500);
 const LIFETIME: Duration = Duration::from_secs(12 * 3600);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static CALLS: LazyLock<Mutex<HashMap<u64, Arc<Call>>>> = LazyLock::new(Mutex::default);
@@ -50,6 +52,7 @@ struct Call {
     id: String,
     role: Role,
     offered: AtomicBool,
+    discovery: bool,
     ring: Option<Arc<ring::Gate>>,
     visual: std::sync::OnceLock<visual::Visual>,
     endpoint: Mutex<Option<Prepared>>,
@@ -124,6 +127,7 @@ impl Call {
             id: id.to_owned(),
             role: if caller { Role::Caller } else { Role::Answerer },
             offered: AtomicBool::new(false),
+            discovery: false,
             ring: None,
             visual: Default::default(),
             endpoint: Mutex::new(None),
@@ -133,6 +137,13 @@ impl Call {
             homes: home::Homes::new(),
             retry: retry::Retry::default(),
             expires: std::time::Instant::now() + LIFETIME,
+        }
+    }
+
+    fn individual(id: &str, caller: bool) -> Self {
+        Self {
+            discovery: true,
+            ..Self::new(id, caller)
         }
     }
 
@@ -162,18 +173,24 @@ impl Call {
             }
         }
         .ok()?;
-        loop {
-            if let Some(json) = Offer::encode(&endpoint.addr()) {
-                return Some((
-                    Prepared {
-                        socket: endpoint,
-                        proof: None,
-                    },
-                    json,
-                ));
-            }
+        // Group legs are prepared before admission and remain local-only.
+        while endpoint.addr().addrs.is_empty() {
             sleep(Duration::from_millis(25)).await;
         }
+        let endpoint = if self.discovery {
+            endpoint.discover(&pepper_relays::Relays::default()).await
+        } else {
+            endpoint
+        };
+        let json = Offer::encode(&endpoint.addr())?;
+
+        Some((
+            Prepared {
+                socket: endpoint,
+                proof: None,
+            },
+            json,
+        ))
     }
 
     async fn connect(self: &Arc<Self>, raw: &[u8], allow_probe: bool) -> Option<()> {
@@ -182,7 +199,7 @@ impl Call {
         let endpoint = self.endpoint.lock().ok()?.take()?.socket;
         let role = self.role;
         let direct = async move {
-            if allow_probe {
+            if allow_probe || endpoint.has_verified_observation() {
                 endpoint.connect_observed(role, peer, addr).await
             } else {
                 endpoint.connect(role, peer, addr).await
@@ -223,7 +240,7 @@ pub fn create(id: &str, caller: bool) -> Option<u64> {
         return None;
     }
     let handle = NEXT.fetch_add(1, SeqCst);
-    let call = Call::new(id, caller);
+    let call = Call::individual(id, caller);
     calls.insert(handle, Arc::new(call));
     Some(handle)
 }
@@ -235,7 +252,7 @@ pub fn offer(handle: u64) -> Option<String> {
         tokio::select! {
             biased;
             _ = call.cancel.cancelled() => None,
-            result = timeout(Duration::from_secs(3), call.offer()) => result.ok().flatten(),
+            result = timeout(OFFER_WAIT, call.offer()) => result.ok().flatten(),
         }
     })?;
     (!call.cancel.is_cancelled()).then_some(json)

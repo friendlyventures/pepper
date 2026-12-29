@@ -3,6 +3,7 @@ import AppKit
 #else
 import UIKit
 #endif
+import os
 import AudioToolbox
 import AVFoundation
 
@@ -12,6 +13,9 @@ final class AppleAudioClaim {
   private static let lock = NSLock()
   private static weak var owner: AppleAudioClaim?
   private init() {}
+  // Static stage names only. No peer identifiers, endpoints, or device names.
+  static let log = Logger(subsystem: "com.pepper.calls", category: "audio")
+  var dismissRoute: (() -> Void)?
 
   static func acquire(system: Bool = false) -> AppleAudioClaim? {
     let claim = AppleAudioClaim()
@@ -19,14 +23,22 @@ final class AppleAudioClaim {
       guard owner == nil else { return false }
       owner = claim
       return true
-    }) else { return nil }
+    }) else {
+      log.error("audio-device-busy")
+      return nil
+    }
     #if os(iOS)
-    guard claim.configure(system: system) else { return nil }
+    guard claim.configure(system: system) else {
+      log.error("audio-session-configuration-failed")
+      return nil
+    }
     #endif
     return claim
   }
 
   #if os(iOS)
+  var preferredUID: String?
+  var resetRoute: (() -> Void)?
   var restore: (() -> Void)?
   #endif
 }
@@ -257,7 +269,11 @@ final class AppleVoiceSession {
         let connected = observed ? pepper_voice_connect_observed(pending.handle, offer)
                                  : pepper_voice_connect(pending.handle, offer)
         self.queue.async {
-          guard self.call === pending, connected, self.foreground, self.authorized(),
+          guard self.call === pending else { resolve(false); return }
+          if !connected { AppleAudioClaim.log.error("media-transport-unavailable") }
+          else if !self.foreground || !self.authorized() { AppleAudioClaim.log.error("media-authorization-lost") }
+          else if let deadline = pending.lease, deadline <= .now { AppleAudioClaim.log.error("media-lease-expired") }
+          guard connected, self.foreground, self.authorized(),
                 pending.lease.map({ $0 > .now }) ?? true,
                 pepper_voice_mute(pending.handle, muted),
                 self.startAudio(pending, muted: muted) else {
@@ -265,9 +281,38 @@ final class AppleVoiceSession {
             resolve(false)
             return
           }
+          AppleAudioClaim.log.debug("media-audio-started")
           resolve(true)
         }
       }
+    }
+  }
+
+  // The pointer is borrowed only within the owning control queue. Always
+  // resolve again after a picker returns, including the identity of the claim.
+  func withAudio(_ id: String, dismissing: Bool = false, perform: @escaping (AppleAudioClaim?, OpaquePointer?) -> Void) {
+    queue.async { [self] in
+      guard !invalid, foreground || dismissing, authorized() else { perform(nil, nil); return }
+      if let call, call.id == id, let io = call.audio, let claim = call.claim,
+         call.lease.map({ $0 > .now }) ?? true {
+        perform(claim, io)
+        return
+      }
+      #if os(iOS)
+      if let ring = AppleRing.shared {
+        ring.queue.async {
+          guard let call = ring.call, call.state.callID?.uuidString.lowercased() == id,
+                call.state.activated, let claim = call.claim, let io = call.audio,
+                ring.authorized, (ring.registration?.expiresAt ?? 0) > ring.now else {
+            perform(nil, nil)
+            return
+          }
+          perform(claim, io)
+        }
+        return
+      }
+      #endif
+      perform(nil, nil)
     }
   }
 
@@ -275,7 +320,10 @@ final class AppleVoiceSession {
     pending.claim = AppleAudioClaim.acquire()
     guard pending.claim != nil, authorized(),
           pending.lease.map({ $0 > .now }) ?? (pending.group == nil),
-          let audio = PepperVoiceStart(pending.handle, muted, pending.group != nil) else { return false }
+          let audio = PepperVoiceStart(pending.handle, muted, pending.group != nil) else {
+      AppleAudioClaim.log.error("audio-start-failed")
+      return false
+    }
     pending.audio = audio
     self.audioFocus(pending.handle, true)
     if pending.visualEnabled {
@@ -475,6 +523,7 @@ final class AppleVoiceSession {
       current.audio = nil
       audioFocus(current.handle, false)
     }
+    current.claim?.dismissRoute?()
     #if os(iOS)
     current.claim?.restore?()
     #endif

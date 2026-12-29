@@ -33,10 +33,14 @@ internal class VoiceAudioIO(
   private val group: Boolean = false,
   private val activate: (() -> Long)? = null,
   private val retained: (() -> Boolean)? = null,
+  private val callId: String = lease.id,
 ) : VoiceAudio {
   companion object {
     // Focus is granted to the app. One session within the app must own it.
     private val owner = AtomicReference<VoiceAudioIO?>()
+    val ownerId get() = owner.get()?.callId
+    fun routes(id: String) = owner.get()?.takeIf { it.callId == id && it.live() && it.lease.running }?.routes
+    fun dismissPicker() { owner.get()?.routes?.dismiss() }
     fun available(context: Context) = owner.get() == null && runCatching {
       context.getSystemService(AudioManager::class.java)?.mode == AudioManager.MODE_NORMAL
     }.getOrDefault(false)
@@ -55,7 +59,10 @@ internal class VoiceAudioIO(
   private var communication = false
   private var noteClaim: Runnable? = null
   private var mic: AudioRecord? = null
-  private var output: AudioTrack? = null
+  @Volatile private var output: AudioTrack? = null
+  private val routes = CallAudioRoutes(manager, { output?.routedDevice }) {
+    owner.get() === this && lease.running && live()
+  }
   private var echo: AcousticEchoCanceler? = null
   private val stopped = AtomicBoolean()
   @Volatile private var captured = 0L
@@ -133,6 +140,7 @@ internal class VoiceAudioIO(
   fun reserve(): Boolean {
     if (owner.get() === this) return live() && noteClaim != null
     if (!live() || !owner.compareAndSet(null, this)) return false
+    CallTones.takingFocus()
     if (manager.mode != AudioManager.MODE_NORMAL || !takeFocus() || !live()) return false
     // Both Expo modules are bundled independently. A missing or busy note
     // owner fails closed. No note is interrupted before a deliberate answer.
@@ -242,6 +250,8 @@ internal class VoiceAudioIO(
   private fun release() {
     if (owner.get() !== this) return
     main.removeCallbacks(watchdog)
+    CallTones.closing(callId)
+    routes.close()
     stopInput()
     stopOutput()
     runCatching {

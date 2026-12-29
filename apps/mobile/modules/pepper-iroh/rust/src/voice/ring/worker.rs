@@ -330,7 +330,7 @@ impl Owner {
         }
         self.update(s, json!({"action":"accept","id":id})).await?;
         let (handle, call) = s.install(&id)?;
-        let local = timeout(Duration::from_secs(3), call.offer()).await.ok()??;
+        let local = timeout(OFFER_WAIT, call.offer()).await.ok()??;
         let revised = self.observe(handle, &call, &local, 1).await;
         let observed = revised.is_some();
         let local = revised.unwrap_or(local);
