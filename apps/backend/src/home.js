@@ -128,7 +128,7 @@ export const home = /* HTML */ `
             muted
             playsinline
             preload="none"
-            aria-label="A look inside Pepper"
+            aria-label="Pepper on iPhone"
             aria-describedby="demo-summary"
           ></video>
           <button class="toggle" tabindex="-1" aria-label="Play video">
@@ -145,8 +145,8 @@ export const home = /* HTML */ `
           <time class="total"> </time>
         </div>
         <span class="sr" id="demo-summary"
-          >Friends swap messages, share photos and react. The view pulls back to show how to navigate chats and
-          settings.</span
+          >In Pepper’s iPhone demo, a heart appears on a photo of a dog. The sender swipes to the second photo,
+          replies “That face!” and switches the chat to dark mode.</span
         >
       </div>
     </dialog>
