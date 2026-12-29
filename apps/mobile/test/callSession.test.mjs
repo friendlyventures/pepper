@@ -27,7 +27,7 @@ function device(options = {}) {
     })),
     mediaVersion: options.mediaVersion, continuation: options.continuation,
     ownerURL: options.ownerURL, observation: options.observation,
-    acknowledgePrivacy: options.acknowledgePrivacy,
+    acknowledgePrivacy: options.acknowledgePrivacy, inlinePrivacy: options.inlinePrivacy,
     publish: actions => { view = actions; }, failed: error => failures.push(error), engine,
     request: async command => {
       requests.push(command);
@@ -421,6 +421,27 @@ test('first-call disclosure blocks microphone and dialing until an explicit, cur
   assert.equal(d.view.privacy, undefined);
   assert.deepEqual(d.media, ['permission', 'permission']);
   d.calls.dispose();
+});
+
+test('inline connection notice needs just the call or answer tap and still honors microphone denial', async () => {
+  for (const incoming of [false, true]) {
+    let accepted = 0;
+    const d = device({ active: incoming ? invite : null, inlinePrivacy: true, permission: false,
+      acknowledgePrivacy: () => { accepted++; } });
+    await d.wake();
+    assert.match(d.view.connectionNotice, /IP address/);
+    assert.equal(accepted, 0);
+    assert.deepEqual(d.media, []);
+    if (incoming) d.view.answer('call', 'voice');
+    else d.view.start('other', 'voice');
+    await settle();
+    assert.equal(accepted, 1);
+    assert.equal(d.view.privacy, undefined);
+    assert.equal(d.view.connectionNotice, undefined);
+    assert.deepEqual(d.media, ['permission']);
+    assert.deepEqual(d.requests.map(r => r.action), ['sync']);
+    d.calls.dispose();
+  }
 });
 
 test('a dismissed or expired incoming disclosure never answers the call', async () => {

@@ -267,7 +267,10 @@ export type PairProps = {
 };
 export type NotificationMode = 'off' | 'generic' | 'preview';
 export type IncomingCalls = {
+  // The phone's preference and a working registration are separate.
+  wanted: boolean;
   enabled: boolean;
+  ready: boolean;
   busy: boolean;
   change(enabled: boolean): void;
   error?: string;
@@ -284,7 +287,7 @@ export type NotificationControl = {
   supported: boolean;
   offer: boolean;
   dismiss: () => void;
-  change: (mode: NotificationMode) => void;
+  change: (mode: NotificationMode, includeCalls?: boolean) => void;
 };
 
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];

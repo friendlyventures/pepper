@@ -94,6 +94,7 @@ type Binding = {
   uuid(): string;
   prepareAudio?(): Promise<void>;
   acknowledgePrivacy?(): void;
+  inlinePrivacy?: boolean;
   publish(actions: CallActions | undefined): void;
   failed(message: string): void;
 };
@@ -269,6 +270,9 @@ export function createCalls(binding: Binding) {
       observe, video: !!capabilities()?.video, audioClaimed: !!(attempt || permission?.preparing || systemCall?.state === 'connected'),
       current, history, historyOpen, missed: snapshot.missed,
       privacy,
+      connectionNotice: binding.inlinePrivacy && acknowledge
+        ? 'Your contact can see your IP address. Either person’s node can forward encrypted audio if needed.'
+        : undefined,
       busy: !!(current || systemCall || privacy || permission || attempt || closing),
       canCall: canStart,
       start(peer, kind) {
@@ -329,6 +333,12 @@ export function createCalls(binding: Binding) {
 
   function begin(peer: string, kind: CallKind, incoming?: string) {
     if (disposed || !approved(peer)) return;
+    if (acknowledge && binding.inlinePrivacy) {
+      // The same action that follows the inline disclosure starts permission
+      // checks. Never record a choice just for viewing a profile or ringing.
+      try { acknowledge(); acknowledge = undefined; } catch { /* show it again next time */ }
+      return void consent(peer, kind, incoming);
+    }
     if (!acknowledge) return void consent(peer, kind, incoming);
     const notice = {
       peer, incoming: !!incoming, title: 'Before your first call',

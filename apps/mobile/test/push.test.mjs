@@ -67,7 +67,10 @@ export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) 
 };
 
 let system, useRingPush;
-export const requireOptionalNativeModule = () => system;
+let acknowledged = false, microphone = false, failEnrollment = false;
+export const acknowledgedCallPrivacy = () => acknowledged;
+export const requireOptionalNativeModule = name => name === 'ExpoCamera'
+  ? { async getMicrophonePermissionsAsync() { return { granted: microphone }; } } : system;
 export const registerRing = async (_, command) => {
   calls.push('ring-' + command.action);
   return { version: 1, expiresAt: command.expires ?? 0 };
@@ -116,6 +119,7 @@ beforeEach(t => {
   badgeWrites.length = prompts.length = 0;
   stored.clear();
   launchTag = undefined;
+  acknowledged = microphone = failEnrollment = false;
   expired = false;
   offline = false;
   granted = true;
@@ -125,6 +129,7 @@ beforeEach(t => {
     gateway.push(JSON.parse(options.body));
     const action = new URL(url).pathname.split('/').at(-1);
     calls.push(action);
+    if (action === 'call-enroll' && failEnrollment) throw new Error('offline');
     if (action === 'call-enroll') return Response.json({
       callRoute: hash('call'), trigger: hash('call-trigger'), expires: Date.now() + 20 * 86400_000,
     });
@@ -133,6 +138,95 @@ beforeEach(t => {
     if (action === 'confirm') return Response.json({ management: hash('new owner'), trigger: hash('new trigger') });
     return new Response(null, { status: expired ? 410 : 204 });
   });
+});
+
+const mountCalls = (who = device) => useRingPush({ ...who, url: 'iroh://' + hash('home') }, () => {}, true,
+  undefined, undefined, undefined, undefined, undefined, undefined, true);
+const ringKey = 'pepper.ring.v1.android';
+
+test('no background enrollment with permission alone, a different pairing, or an explicit opt-out', async () => {
+  microphone = true;
+  const first = mountCalls();
+  await setImmediate();
+  assert.equal(first.incomingCalls.wanted, true);
+  assert.ok(!calls.includes('permission'));
+  acknowledged = true;
+  mountCalls({ token: 'other', account: { id: 'other' } });
+  await setImmediate();
+  assert.ok(!calls.includes('permission'));
+  save(true);
+  first.incomingCalls.change(false);
+  mountCalls();
+  await setImmediate();
+  assert.ok(!calls.includes('permission'));
+});
+
+test('default ringing enrolls an authorized pairing once without asking for OS access', async () => {
+  acknowledged = true;
+  assert.equal(mountCalls().incomingCalls.wanted, true);
+  await setImmediate();
+  assert.ok(!calls.includes('permission'));
+  microphone = true;
+  mountCalls();
+  await setImmediate();
+  assert.equal(mountCalls().incomingCalls.enabled, true);
+  await setImmediate();
+  assert.equal(calls.filter(x => x === 'call-enroll').length, 1);
+  assert.deepEqual(prompts, []);
+});
+
+test('legacy removal, an explicit off and a failed automatic install survive remounts', async () => {
+  acknowledged = microphone = true;
+  setItem(ringKey, '');
+  assert.equal(mountCalls().incomingCalls.wanted, false);
+  await setImmediate();
+  assert.equal(mountCalls().incomingCalls.wanted, false);
+  assert.ok(!calls.includes('permission'));
+  stored.clear();
+  save(true);
+  mountCalls().incomingCalls.change(false);
+  await setImmediate();
+  assert.equal(mountCalls().incomingCalls.wanted, false);
+  assert.equal(mountCalls({ token: 'other', account: { id: 'other' } }).incomingCalls.wanted, true);
+  await setImmediate();
+  assert.ok(!calls.includes('permission'));
+  stored.clear();
+  save(true);
+  failEnrollment = true;
+  mountCalls();
+  await setImmediate();
+  failEnrollment = false;
+  const next = mountCalls().incomingCalls;
+  assert.equal(next.enabled, false);
+  await setImmediate();
+  assert.equal(calls.filter(x => x === 'call-enroll').length, 1);
+  next.change(true);
+  await setImmediate();
+  assert.ok(mountCalls().incomingCalls.enabled);
+});
+
+test('initial message setup includes selected ringing only after the disclosed choice', async t => {
+  stored.clear();
+  let choose;
+  t.after(() => { Platform.OS = 'android'; });
+  t.mock.method(ActionSheetIOS, 'showActionSheetWithOptions', ({ message }, select) => {
+    assert.match(message, /IP address/);
+    assert.match(message, /microphone/);
+    choose = select;
+  });
+  const first = mountCalls();
+  assert.equal(first.incomingCalls.wanted, true);
+  assert.equal(first.incomingCalls.ready, false);
+  assert.ok(!calls.includes('permission'));
+  Platform.OS = 'ios';
+  chooseNotifications(first);
+  Platform.OS = 'android';
+  assert.ok(!calls.includes('permission'));
+  choose(1);
+  await setImmediate();
+  assert.equal(mountCalls().incomingCalls.enabled, true);
+  assert.equal(calls.filter(x => x === 'permission').length, 1);
+  assert.ok(calls.indexOf('confirm') < calls.indexOf('permission'));
 });
 
 test('only a fresh missing registration retires the native call grant, leaving messages intact', async () => {
@@ -154,7 +248,7 @@ test('only a fresh missing registration retires the native call grant, leaving m
   assert.equal(calls.includes('ring-disable'), false);
   next.missingRing(saved.installedAt + 1);
   await setImmediate();
-  assert.equal(getItem('pepper.ring.v1.android'), '');
+  assert.equal(JSON.parse(getItem('pepper.ring.v1.android')), null);
   assert.equal(calls.filter(action => action === 'call-unbind').length, 1);
   assert.equal(calls.includes('revoke'), false);
   assert.equal(JSON.parse(getItem(key)).route, route);

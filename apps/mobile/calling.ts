@@ -36,6 +36,7 @@ export type LiveCall = {
   route?: 'direct' | 'localHome' | 'peerHome';
 };
 export type CallActions = {
+  connectionNotice?: string;
   privacy?: {
     peer: string;
     incoming: boolean;

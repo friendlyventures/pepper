@@ -14,7 +14,7 @@ import { setDebugMode, useDebugMode } from '../../debugMode';
 import { setNodeIndicator, useNodeIndicator } from '../../nodeIndicator';
 import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
-import { notificationLabels, notificationMode } from '../../settingsDetails';
+import { incomingDetails, notificationLabels, notificationMode } from '../../settingsDetails';
 import { MobileSettingsGroup } from '../../screens/MobileSettingsGroup';
 import { IncomingVoiceCalls } from '../../screens/IncomingVoiceCalls';
 import { ConversationSample, NotificationPicker, PinLayoutPicker } from '../../screens/SettingsPreviews';
@@ -126,7 +126,11 @@ export default function Settings() {
     content = <>
       {notifications && <MobileSettingsGroup title="Message notifications" note={notice}>
         <View style={s.panel}>
-          <NotificationPicker control={notifications} unavailable={unavailable} />
+          {incoming?.wanted && !notifications.enabled &&
+            <Text style={[base.note, { padding: 14 }]}>{incomingDetails}</Text>}
+          <NotificationPicker control={!incoming?.wanted || notifications.enabled ? notifications : {
+            ...notifications, change: mode => notifications.change(mode, true),
+          }} unavailable={unavailable} />
         </View>
       </MobileSettingsGroup>}
       {incoming && <IncomingVoiceCalls key={account.id} control={incoming} />}

@@ -93,6 +93,8 @@ export default function ChatInfo() {
           {group && <Text style={[base.copy, s.centered]}>{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</Text>}
         </View>
         {!group && !limited && callable(chat, contact) && <View style={s.calls}>
+          {chat.calls?.connectionNotice &&
+            <Text style={[base.note, s.centered, { width: '100%' }]}>{chat.calls.connectionNotice}</Text>}
           {callKinds.map(kind => {
             if (!callable(chat, contact, kind)) return null;
             const label = kind === 'voice' ? 'Voice call' : 'Video call';

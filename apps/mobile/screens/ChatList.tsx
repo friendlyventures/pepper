@@ -16,6 +16,8 @@ import { chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } 
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
+import { incomingDetails } from '../settingsDetails';
+import { SettingSwitchRow } from './AppearancePicker';
 import { PinnedPreview, pinnedPreviewLabel } from '../PinnedPreview';
 import { pinnedPreview, splitPinned } from '../pins';
 import { pinBoxShadow, pinDiameter } from '../pinShadow';
@@ -163,6 +165,7 @@ export function ChatsFrame({ selected, children }: {
     return () => { listener.remove(); back.remove(); };
   }, [closeCode, signIn]);
   const { account, messages, contacts, groups, connection, requests, notifications, unreadByPeer, pinned, setPinned } = chat;
+  const incoming = notifications?.incomingCalls;
   const { columns, diameter, stride } = pinLayout(pane);
   const [compose, setCompose] = useState<'message' | 'group'>();
   const close = () => setCompose(undefined);
@@ -495,6 +498,8 @@ export function ChatsFrame({ selected, children }: {
               {compactHeader && !compactUpdate && <UpdateButton />}
               {notifications?.offer && <View style={s.offer}>
                 <Text style={base.copy}>Get notified about new messages on this device, with or without previews.</Text>
+                {incoming && <SettingSwitchRow title="Incoming voice calls" value={incoming.wanted}
+                  disabled={notifications.busy || incoming.busy} onValueChange={incoming.change} />}
                 <Pressable accessibilityRole="button" disabled={notifications.busy}
                   style={({ pressed }) => [s.primary, pressed && base.pressed]} onPress={() => chooseNotifications(notifications)}>
                   <Text style={[base.title, { color: color.onPrimary }]}>Set up notifications</Text>
@@ -503,6 +508,20 @@ export function ChatsFrame({ selected, children }: {
                   <Text style={base.copy}>Not now</Text>
                 </Pressable>
               </View>}
+              {!notifications?.offer && incoming?.wanted && !incoming.enabled && incoming.ready &&
+                !chat.calls?.current && <View style={s.offer}>
+                  <Text style={base.title}>Incoming voice calls</Text>
+                  <Text style={base.copy}>{incomingDetails}</Text>
+                  {incoming.error && <Text accessibilityRole="alert" style={base.copy}>{incoming.error}</Text>}
+                  <Pressable accessibilityRole="button" disabled={incoming.busy} onPress={() => incoming.change(true)}
+                    style={({ pressed }) => [s.primary, pressed && base.pressed]}>
+                    <Text style={[base.title, { color: color.onPrimary }]}>{incoming.busy ? 'Setting up…'
+                      : incoming.error ? 'Try again' : 'Allow calls'}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" disabled={incoming.busy} style={s.choice} onPress={() => incoming.change(false)}>
+                    <Text style={base.copy}>Turn off</Text>
+                  </Pressable>
+                </View>}
               {!chats.length && !requestCount && shareContact && <>
                 {!requests?.outgoing.length && <View style={s.garden}><WelcomeArt /></View>}
                 {shareContact}
