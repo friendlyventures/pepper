@@ -116,6 +116,8 @@ extension AppDelegate {
         guard chats.isKeyWindow, !gallery.isEmpty, lightbox == nil, let screen = chats.screen else { return false }
         let viewer = PhotoLightbox(display: screen, item: item, gallery: gallery, key: key)
         chats.addChildWindow(viewer, ordered: .above)
+        // The source thumbnail is only reachable after attaching to its window.
+        if item == nil { viewer.refreshPreview(key) }
         viewer.makeKeyAndOrderFront(nil)
         if case let .photo(image, uri, _)? = item,
            max(image.width, image.height) < PhotoLightbox.maxEdge || viewer.canDisplayHDR {
@@ -123,6 +125,10 @@ extension AppDelegate {
         }
         viewer.send(["open": key, "deferred": item == nil])
         return true
+    }
+
+    func refreshVideoPreview(_ gallery: String, key: String) {
+        if lightbox?.gallery == gallery { lightbox?.refreshPreview(key) }
     }
 
     func galleryWindow(_ viewer: String, keys: [String]) {
@@ -754,6 +760,12 @@ final class PhotoLightbox: NSPanel {
         if key == keys.first { refresh(key, reset: false) }
     }
 
+    func refreshPreview(_ key: String) {
+        guard keys.first == key, items[key] == nil, !failed.contains(key), let frame = preview(key) else { return }
+        remember(frame, key: key)
+        canvas?.placeholder(failed: false, preview: frame, previous: nil)
+    }
+
     private func preview(_ key: String) -> CGImage? {
         if let image = previews.object(forKey: key as NSString) { return image }
         // A mounted album can already have decoded the next card, even
@@ -793,6 +805,10 @@ final class PhotoLightbox: NSPanel {
             guard let self, !Task.isCancelled, let frame = source.galleryPoster else { return }
             remember(frame, key: key)
             if keys.first == key { canvas?.installPoster(for: source) }
+            if let root = parent?.contentView,
+               let cell = PhotoSurface.find(in: root, gallery: gallery, key: key) as? ClipSurface {
+                cell.showDeferredPoster(frame)
+            }
         }
     }
 

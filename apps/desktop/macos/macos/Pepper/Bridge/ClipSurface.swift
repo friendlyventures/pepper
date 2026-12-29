@@ -13,11 +13,17 @@ final class DownloadedClip {
     private var output: FileHandle?
     var complete: Bool { output == nil }
 
-    fileprivate init(size: Int) throws {
+    fileprivate init(size: Int, replay: URL? = nil) throws {
         self.size = size
         let folder = try MacDraftMedia.privateFolder()
         url = folder.appendingPathComponent("Video.mp4")
         do {
+            if let replay {
+                // Give each reader a private lease. Evicting the cache name must
+                // never interrupt AVFoundation, Save As or a clipboard copy.
+                guard link(replay.path, url.path) == 0 else { throw CocoaError(.fileReadUnknown) }
+                return
+            }
             let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
             if let free, free < size + 32 * 1024 * 1024 { throw CocoaError(.fileWriteOutOfSpace) }
             let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -44,13 +50,119 @@ final class DownloadedClip {
     }
 }
 
+// Only complete validated downloads are linked into the application's private
+// cache. An unsupported volume or an OS purge simply makes the next read cold.
+private struct ClipReplay {
+    let folder: URL
+    let budget: Int
+    private let lifetime: TimeInterval = 7 * 24 * 60 * 60
+
+    static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "PepperTests", isDirectory: true)
+            .appendingPathComponent("VideoReplay", isDirectory: true)
+    }
+
+    private func valid(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private func metadata(_ url: URL, directory: Bool = false) -> (size: Int, modified: TimeInterval)? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0,
+              info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
+        return (Int(info.st_size), Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9)
+    }
+
+    func get(_ key: String, size: Int, touch: Bool) -> DownloadedClip? {
+        guard valid(key), metadata(folder, directory: true) != nil else { return nil }
+        let url = folder.appendingPathComponent(key)
+        guard let file = metadata(url), file.size == size,
+              Date().timeIntervalSince1970 - file.modified < lifetime,
+              let clip = try? DownloadedClip(size: size, replay: url) else { return nil }
+        if touch { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path) }
+        return clip
+    }
+
+    func keep(_ clip: DownloadedClip, key: String) {
+        guard clip.complete, valid(key) else { return }
+        let files = FileManager.default
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard metadata(folder, directory: true) != nil else { return }
+        let url = folder.appendingPathComponent(key)
+        if metadata(url) != nil { try? files.removeItem(at: url) }
+        guard link(clip.url.path, url.path) == 0 else { return }
+        trim(newest: key)
+    }
+
+    func evict(_ key: String?) {
+        guard metadata(folder, directory: true) != nil else { return }
+        if let key {
+            guard valid(key) else { return }
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(key))
+        } else {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    func trim(newest: String? = nil) {
+        let files = FileManager.default
+        guard metadata(folder, directory: true) != nil,
+              let urls = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
+        let now = Date().timeIntervalSince1970
+        var entries: [(url: URL, size: Int, modified: TimeInterval)] = []
+        for url in urls where valid(url.lastPathComponent) {
+            guard let file = metadata(url) else { continue }
+            let age = now - file.modified
+            if age >= lifetime {
+                try? files.removeItem(at: url)
+            } else {
+                entries.append((url, file.size, url.lastPathComponent == newest ? .infinity : file.modified))
+            }
+        }
+        // Keep the newest even if a single supported movie exceeds the budget.
+        var total = 0
+        for entry in entries.sorted(by: { $0.modified > $1.modified }) {
+            if total > 0 && total + entry.size > budget {
+                try? files.removeItem(at: entry.url)
+            } else { total += entry.size }
+        }
+    }
+}
+
 final class ClipDownloads {
     private var pending: [String: DownloadedClip] = [:]
     private let lock = NSLock()
 
+    private let replay: ClipReplay
+
+    init(folder: URL = ClipReplay.directory, budget: Int = 2 * 1024 * 1024 * 1024) {
+        replay = ClipReplay(folder: folder, budget: budget)
+        replay.trim()
+    }
+
+    func cached(_ key: String, size: Double, touch: Bool) -> String? {
+        lock.withLock {
+            guard pending.count < 32, let size = Int(exactly: size),
+                  size > AttachmentData.maxSize, size <= LargeFileStore.limit,
+                  let clip = replay.get(key, size: size, touch: touch) else { return nil }
+            let token = "pepper-video:" + UUID().uuidString
+            pending[token] = clip
+            return token
+        }
+    }
+
+    func keep(_ token: String, key: String) {
+        lock.withLock { if let clip = pending[token] { replay.keep(clip, key: key) } }
+    }
+
+    func evict(_ key: String?) { lock.withLock { replay.evict(key) } }
+
     func begin(_ size: Double) throws -> String {
         try lock.withLock {
-            guard pending.count < 3, let size = Int(exactly: size),
+            // Cached poster leases do not occupy the three network writer slots.
+            guard pending.count < 32, pending.values.filter({ !$0.complete }).count < 3,
+                  let size = Int(exactly: size),
                   size > AttachmentData.maxSize, size <= LargeFileStore.limit else {
                 throw CocoaError(.fileWriteUnknown)
             }
@@ -428,19 +540,21 @@ private final class GifOverlay: NSImageView {
     init(account: String) {
         self.account = account
         frames.countLimit = 48
-        frames.totalCostLimit = 2 * 1024 * 1024
+        frames.totalCostLimit = 8 * 1024 * 1024
     }
 
     // These tiny, one-off blurs don't need a GPU pipeline or texture cache.
     private nonisolated static let context = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
 
-    nonisolated static func firstFrame(_ asset: AVAsset) async -> CGImage? {
+    nonisolated static func firstFrame(_ asset: AVAsset, thumbnail: Bool = false) async -> CGImage? {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 112, height: 112)
+        let edge: CGFloat = thumbnail ? 384 : 112
+        generator.maximumSize = CGSize(width: edge, height: edge)
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
         guard !Task.isCancelled, let frame = try? await generator.image(at: .zero).image,
               !Task.isCancelled else { return nil }
+        if thumbnail { return frame }
         let image = CIImage(cgImage: frame)
         return context.createCGImage(image.clampedToExtent().applyingGaussianBlur(sigma: 1), from: image.extent)
     }
@@ -635,9 +749,33 @@ final class ClipSurface: NSView, LightboxSurface {
         video.player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    func showDeferredPoster(_ frame: CGImage) {
+        guard deferred, let posters, let photoKey else { return }
+        posters.frames.setObject(frame, forKey: photoKey as NSString, cost: frame.bytesPerRow * frame.height)
+        installPoster(frame, gravity: .resizeAspectFill)
+    }
+
     private func install(_ clip: ClipSource?) {
         guard !Task.isCancelled else { return }
         guard let clip else { onDecodeError?([:]); return }
+        // A deferred cell receives either a one-frame preview or a read-only
+        // replay lease. Never retain the clip or attach a player to the row.
+        if deferred {
+            if posters == nil { bindPoster() }
+            guard previewFrame == nil else { return }
+            snapshot = Task(priority: .utility) { [weak self] in
+                let image = await ClipPosters.firstFrame(clip.asset(), thumbnail: true)
+                // Keep the resource loader or file lease alive through decode.
+                withExtendedLifetime(clip) {}
+                guard !Task.isCancelled, let self else { return }
+                guard let frame = image else { onDecodeError?([:]); return }
+                showDeferredPoster(frame)
+                if let gallery, let photoKey, let app = window?.delegate as? AppDelegate {
+                    app.refreshVideoPreview(gallery, key: photoKey)
+                }
+            }
+            return
+        }
         source = clip
         installAsset((hdrSource ?? clip).asset())
     }

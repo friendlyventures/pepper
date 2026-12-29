@@ -4,6 +4,11 @@
 RCT_EXTERN_METHOD(begin:(double)size resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(write:(NSString *)token offset:(double)offset data:(NSString *)data
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cached:(NSString *)key size:(double)size touch:(BOOL)touch
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(keep:(NSString *)token key:(NSString *)key
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(evict:(NSString * _Nullable)key)
 RCT_EXTERN_METHOD(discard:(NSString *)token)
 @end
 
