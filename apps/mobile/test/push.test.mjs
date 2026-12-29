@@ -175,6 +175,21 @@ test('default ringing enrolls an authorized pairing once without asking for OS a
   assert.deepEqual(prompts, []);
 });
 
+test('offline logout tombstones cannot transfer a call preference to the next account', async () => {
+  const next = { token: 'new-session', account: { id: 'other' } };
+  setItem(key, JSON.stringify({ ...JSON.parse(getItem(key)), disabling: true }));
+  setItem(ringKey, JSON.stringify({ pairing: hash(device.token), route }));
+  assert.equal(mountCalls(next).incomingCalls.wanted, true);
+  await setImmediate();
+  assert.equal(getItem('pepper.ring.choice.other'), undefined);
+  assert.ok(!calls.includes('permission'));
+
+  // The same pending legacy removal still belongs to its original pairing.
+  mountCalls();
+  await setImmediate();
+  assert.equal(getItem('pepper.ring.choice.me'), 'off');
+});
+
 test('legacy removal, an explicit off and a failed automatic install survive remounts', async () => {
   acknowledged = microphone = true;
   setItem(ringKey, '');

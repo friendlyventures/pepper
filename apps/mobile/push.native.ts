@@ -119,7 +119,7 @@ const ringing = system && ringEnrollment({
 // A preference may survive signing out of this account. A route, secret or
 // permission to enroll must never transfer to a different pairing.
 const ringChoice = (device: Device) => 'pepper.ring.choice.' + device.account.id;
-function ringPreference(device: Device) {
+function ringPreference(device: Device, pairing?: string) {
   const choice = SecureStore.getItem(ringChoice(device));
   if (choice) return choice !== 'off';
   // Older clients left an empty string after disabling and an ungranted
@@ -127,7 +127,7 @@ function ringPreference(device: Device) {
   const prior = SecureStore.getItem(ringKey);
   if (prior === '') return false;
   const stored = ringRecord();
-  return !stored || stored.pairing !== read()?.pairing || !!stored.grant;
+  return !stored || stored.pairing !== pairing || !!stored.grant;
 }
 
 function rememberRinging(device: Device, wanted: boolean) {
@@ -138,8 +138,8 @@ function rememberRinging(device: Device, wanted: boolean) {
 
 function useIncomingCalls(device: Device, available: boolean, messages: boolean) {
   const [wanted, setWanted] = useState(() => !!ringing && ringPreference(device));
-  const [enabled, setEnabled] = useState(() => !!(ringing && wanted && ringRecord()?.grant &&
-    ringRecord()?.pairing === read()?.pairing));
+  const [enabled, setEnabled] = useState(() => !!(ringing && wanted && SecureStore.getItem(ringChoice(device)) &&
+    ringRecord()?.grant && !read()?.disabling && ringRecord()?.pairing === read()?.pairing));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const active = useRef(false);
@@ -155,10 +155,12 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
       setBusy(true);
     }
     void run(async () => {
+      let pairing: string | undefined;
       try {
         await local;
+        pairing = await hash(device.token);
         const account = {
-          url: device.url, pairing: await hash(device.token), current,
+          url: device.url, pairing, current,
           register: (command: Registration) => registerRing(device, command),
         };
         // A queued refresh can outlive a sign-out and a subsequent pairing.
@@ -168,7 +170,7 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
           const prior = ringRecord();
           if (action === 'enable' && prior && (!prior.grant || prior.pairing !== account.pairing ||
               prior.route !== read()?.route || prior.grant.expires <= Date.now())) await ringing.remove(account);
-          if (current() && ringPreference(device)) await ringing.sync(account, action === 'enable');
+          if (current() && ringPreference(device, pairing)) await ringing.sync(account, action === 'enable');
           else if (current() && ringRecord()) await ringing.remove(account);
         }
         setError(undefined);
@@ -180,13 +182,16 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
           active.current = false;
           setBusy(false);
         }
-        if (AppState.currentState === 'active') setEnabled(!!ringRecord()?.grant);
+        if (current()) {
+          const stored = ringRecord();
+          setEnabled(!!stored?.grant && stored.pairing === pairing);
+        }
       }
     });
   }, [device]);
   const refresh = useCallback(() => {
     if (!ringing || AppState.currentState !== 'active') return;
-    setEnabled(!!ringRecord()?.grant);
+    if (!ringRecord()?.grant) setEnabled(false);
     update('refresh');
   }, [update]);
   useEffect(() => {
@@ -199,8 +204,18 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
   useEffect(() => {
     if (!available || !ringing) return;
     const previous = ringRecord();
-    if (previous && !SecureStore.getItem(ringChoice(device)) && previous.pairing === read()?.pairing)
-      rememberRinging(device, wanted);
+    // Both stored records can belong to an earlier login after offline
+    // logout. Only this device's token identifies the current pairing.
+    if (previous && !SecureStore.getItem(ringChoice(device))) {
+      const start = revision;
+      void run(async () => {
+        if (previous.pairing !== await hash(device.token) || start !== revision ||
+            SecureStore.getItem(ringChoice(device))) return;
+        const keep = !!previous.grant;
+        rememberRinging(device, keep);
+        setWanted(keep);
+      });
+    }
     // Attribute the old anonymous removal marker once, before a new
     // account can inherit it. No new choice creates this marker.
     if (SecureStore.getItem(ringKey) === '' && !wanted) {
@@ -255,8 +270,8 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
     const prior = ringRecord();
     if (prior?.grant && (prior.installedAt ?? 0) < requestedAt) update('disable');
   }
-  function afterMessages() {
-    if (!available || !wanted || !ringing || !ringPreference(device) || active.current) return;
+  function afterMessages(pairing: string) {
+    if (!available || !wanted || !ringing || !ringPreference(device, pairing) || active.current) return;
     rememberRinging(device, true);
     update('enable');
   }
@@ -868,7 +883,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
             // Only the disclosed first setup action can start the OS flow.
             // Never prompt on restore, a preview change or an automatic sync.
             if (includeCalls && !enabled && AppState.currentState === 'active' &&
-                saved.pairing === await hash(device.token) && revision === start) incoming.afterMessages();
+                saved.pairing === await hash(device.token) && revision === start) incoming.afterMessages(saved.pairing);
           }
         }
         else {
