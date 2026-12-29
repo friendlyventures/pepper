@@ -3,6 +3,8 @@ package com.friendlyventures.pepper.iroh
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
@@ -105,7 +107,7 @@ class PepperIrohModule : Module() {
     Events("onReconnect", "onNetworkCost")
     OnStartObserving("onNetworkCost") {
       // Another subscriber may have already received the initial route.
-      appContext.reactContext?.runOnUiQueueThread {
+      Handler(Looper.getMainLooper()).post {
         sendEvent("onNetworkCost", mapOf("unmetered" to unmetered))
       }
     }
