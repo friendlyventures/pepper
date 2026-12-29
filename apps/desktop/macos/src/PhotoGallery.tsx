@@ -46,17 +46,19 @@ function Preview({ uri, motionSize, photoKey, thumbnail, ...props }: Surface & {
 }
 
 type Request = { gallery: string; viewer: string; open?: string; deferred?: boolean; step?: number; closed?: boolean; reply?: string; showInChat?: string };
-type Reader = { phase: 'cache' | 'downloading' | 'missed' };
+type Reader = { phase: 'cache' | 'downloading' | 'missed'; cachedOnly: boolean };
 type Session = {
   viewer: string;
   key: string;
   pending: Map<string, Reader | null>; // null once handed to the panel
   items: Message[];
   unsubscribe?: () => void;
+  priority?: { release: () => void; key: string; owner: NonNullable<ReturnType<typeof useChat>['prioritizeMedia']> };
   clips: Map<string, () => void>;
 };
 
 function close(current: Session | null) {
+  current?.priority?.release();
   current?.unsubscribe?.();
   current?.clips.forEach(release => release());
 }
@@ -65,8 +67,9 @@ function close(current: Session | null) {
 // here, independent of the rows that FlatList happens to have mounted.
 export function usePhotoGallery(peer: string, active: boolean, loadGallery: () => Message[],
   onShowInChat: (item: Message) => void, onReply?: (item: Message) => void) {
-  const { account, loadImage, readCachedPhoto, loadVideo, transfers, prioritizeMedia, connection } = useChat();
+  const { account, loadImage, readCachedPhoto, loadVideo, transfers, prioritizeMedia, connection, nodePath } = useChat();
   const revoked = connection === 'revoked';
+  const path = connection === 'online' ? nodePath : undefined;
   const gallery = useId();
   const session = useRef<Session | null>(null);
 
@@ -89,15 +92,27 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
       current.key = galleryKey(target);
       cursor = galleryWindow(items, current.key);
     }
+    // Keep the selection prioritized even when its bytes are already native.
+    // The mailbox owns speculative work until navigation, route change or close.
+    if (current.priority?.key !== current.key || current.priority.owner !== prioritizeMedia) {
+      current.priority?.release();
+      current.priority = prioritizeMedia && {
+        key: current.key, owner: prioritizeMedia, release: prioritizeMedia(current.key, items),
+      };
+    }
     // The panel owns decoded bytes once handed off. Keep completed clips
     // adjacent, cancel partial transfers, and drop tokens on retry or eviction.
-    const pages = galleryPages(cursor).filter(({ item, mode }) =>
+    const pages = galleryPages(cursor, path).filter(({ item, mode }) =>
       mode !== 'retain' || current.clips.has(galleryKey(item)));
     const keys = pages.map(({ item }) => galleryKey(item));
     for (const key of pending.keys()) {
       const mode = pages.find(page => galleryKey(page.item) === key)?.mode;
-      const phase = pending.get(key)?.phase;
-      const cancel = (mode === 'cached' && phase === 'downloading') || (mode === 'selected' && phase === 'missed');
+      const reader = pending.get(key);
+      // A direct route can appear during or after a cache-only miss. Promote
+      // the live lookup and retry only actual misses, never a failed prefetch.
+      const cancel = (mode === 'cached' && reader?.phase === 'downloading') ||
+        (reader?.phase === 'missed' && (mode === 'selected' || (mode === 'preload' && reader.cachedOnly)));
+      if (reader && reader.phase === 'cache') reader.cachedOnly = mode === 'cached';
       if (mode && !cancel && !(step === 0 && key === current.key)) continue;
       current.clips.get(key)?.();
       current.clips.delete(key);
@@ -112,7 +127,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     for (const { item, mode } of pages) {
       const key = galleryKey(item);
       if (pending.has(key)) continue;
-      const token: Reader = { phase: 'cache' };
+      const token: Reader = { phase: 'cache', cachedOnly: mode === 'cached' };
       pending.set(key, token);
       const live = () => session.current === current && pending.get(key) === token;
       void (async () => {
@@ -129,7 +144,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
             // that same request on a miss instead of launching a second reader.
             const cached = mode === 'cached' ? await readCachedPhoto?.(item, live).catch(() => undefined) : undefined;
             if (!live()) return;
-            if (!cached && mode === 'cached' && current.key !== key) {
+            if (!cached && token.cachedOnly) {
               // Don't re-read absent files for every unrelated mailbox update.
               token.phase = 'missed';
               return;
@@ -173,9 +188,7 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
         const state = downloadState(transfers.get(download));
         if (state) NativeModules.MacWindow.galleryProgress(viewer, key, transferDescription(state), state.fraction ?? -1);
       };
-      const release = prioritizeMedia?.(key);
-      const unsubscribe = transfers.subscribe(download, update);
-      current.unsubscribe = () => { release?.(); unsubscribe(); };
+      current.unsubscribe = transfers.subscribe(download, update);
       update();
     }
   });
@@ -225,6 +238,6 @@ export function usePhotoGallery(peer: string, active: boolean, loadGallery: () =
     if (!session.current) return;
     session.current.items = loadGallery();
     navigate();
-  }, [loadGallery, !!onReply]);
+  }, [loadGallery, !!onReply, path, prioritizeMedia]);
   return active && !revoked ? gallery : '';
 }

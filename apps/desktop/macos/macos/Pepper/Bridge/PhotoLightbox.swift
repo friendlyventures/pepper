@@ -607,6 +607,9 @@ final class PhotoLightbox: NSPanel {
     private var keys: [String]
     // Save the original attachment even when displaying a downsampled image.
     private var items: [String: LightboxItem] = [:]
+    // Keep cheap pixels for reversals beyond the three full attachments. This
+    // cache lives and dies with one viewer, never across chats or accounts.
+    private let previews = NSCache<NSString, CGImage>()
     private var failed = Set<String>()
     private var decoding: [String: Task<Void, Never>] = [:]
     private var posters: [String: Task<Void, Never>] = [:]
@@ -634,8 +637,10 @@ final class PhotoLightbox: NSPanel {
         let canvas = PhotoCanvas(frame: NSRect(origin: .zero, size: display.frame.size))
         contentView = canvas
         initialFirstResponder = canvas
+        previews.countLimit = 16
+        previews.totalCostLimit = 8 * 1024 * 1024
         items[key] = item
-        preparePoster(key)
+        preparePreview(key)
         refresh(key, reset: true)
         NotificationCenter.default.addObserver(self, selector: #selector(performClose(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -672,7 +677,7 @@ final class PhotoLightbox: NSPanel {
         allowsReply = canReply
         canvas?.chatKey = canShow ? key : nil
         let moved = key != keys.first
-        let keepFrame = keys.first.map { next.contains($0) && items[$0] != nil } ?? false
+        let previous = keys.first.flatMap { next.contains($0) ? items[$0] : nil }
         keys = next
         for (id, task) in decoding where !keys.contains(id) {
             task.cancel()
@@ -685,7 +690,7 @@ final class PhotoLightbox: NSPanel {
         items = items.filter { keys.contains($0.key) }
         failed.formIntersection(keys)
         if moved {
-            refresh(key, reset: true, keepFrame: keepFrame)
+            refresh(key, reset: true, previous: previous)
             canvas?.showControls()
         } else {
             canvas?.canReply = self.canReply
@@ -718,12 +723,30 @@ final class PhotoLightbox: NSPanel {
         }
     }
 
+    nonisolated private static func smallPreview(_ image: CGImage) -> CGImage? {
+        let scale = min(1, 384 / CGFloat(max(image.width, image.height)))
+        let w = max(1, Int(CGFloat(image.width) * scale))
+        let h = max(1, Int(CGFloat(image.height) * scale))
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .low
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return context.makeImage()
+    }
+
+    private func remember(_ image: CGImage, key: String) {
+        let cost = image.bytesPerRow * image.height
+        guard !Task.isCancelled, cost <= 1024 * 1024 else { return }
+        previews.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
     private func finish(_ item: LightboxItem?, key: String) {
         guard !Task.isCancelled, keys.contains(key) else { return }
         decoding[key] = nil
         if let item {
             items[key] = item
-            preparePoster(key)
+            preparePreview(key)
             failed.remove(key)
         } else if items[key] == nil {
             failed.insert(key)
@@ -732,6 +755,7 @@ final class PhotoLightbox: NSPanel {
     }
 
     private func preview(_ key: String) -> CGImage? {
+        if let image = previews.object(forKey: key as NSString) { return image }
         // A mounted album can already have decoded the next card, even
         // though keyboard activation belongs exclusively to its front card.
         guard let root = parent?.contentView else { return nil }
@@ -743,14 +767,36 @@ final class PhotoLightbox: NSPanel {
         }
     }
 
-    private func preparePoster(_ key: String) {
+    private func preparePreview(_ key: String) {
         posters[key]?.cancel()
-        guard case let .clip(source, _, _, _) = items[key], source.galleryPoster == nil else { return }
-        if let frame = preview(key) { source.galleryPoster = frame; return }
-        posters[key] = Task(priority: .utility) { await source.prepareGalleryPoster() }
+        if case let .photo(image, _, _) = items[key] {
+            // Never make first paint wait for a smaller backup. Avoid a
+            // second decode, and cancel resampling when the page leaves.
+            if image.bytesPerRow * image.height <= 512 * 1024 {
+                remember(image, key: key)
+            } else if previews.object(forKey: key as NSString) == nil {
+                posters[key] = Task.detached(priority: .utility) { [weak self] in
+                    guard !Task.isCancelled, let frame = Self.smallPreview(image) else { return }
+                    await self?.remember(frame, key: key)
+                }
+            }
+            return
+        }
+        guard case let .clip(source, _, _, _) = items[key] else { return }
+        if let frame = source.galleryPoster ?? preview(key) {
+            source.galleryPoster = frame
+            remember(frame, key: key)
+            return
+        }
+        posters[key] = Task(priority: .utility) { [weak self] in
+            await source.prepareGalleryPoster()
+            guard let self, !Task.isCancelled, let frame = source.galleryPoster else { return }
+            remember(frame, key: key)
+            if keys.first == key { canvas?.installPoster(for: source) }
+        }
     }
 
-    private func refresh(_ key: String, reset: Bool, keepFrame: Bool = false) {
+    private func refresh(_ key: String, reset: Bool, previous: LightboxItem? = nil) {
         canvas?.canReply = canReply
         switch items[key] {
         case let .photo(image, _, motion):
@@ -758,7 +804,7 @@ final class PhotoLightbox: NSPanel {
             canvas?.show(NSImage(cgImage: image, size: .zero), reset: reset, motion: motion)
         case let .clip(source, size, loop, hdrSize):
             title = loop ? "GIF" : "Video"
-            canvas?.show(source, size: size, loop: loop, hdrSize: hdrSize) { [weak self] in
+            canvas?.show(source, size: size, loop: loop, hdrSize: hdrSize, reset: reset, previous: previous) { [weak self] in
                 guard let self, keys.first == key else { return }
                 items[key] = nil
                 failed.insert(key)
@@ -766,7 +812,7 @@ final class PhotoLightbox: NSPanel {
             }
         case nil:
             title = "Media"
-            canvas?.placeholder(failed: failed.contains(key), preview: preview(key), keepFrame: keepFrame)
+            canvas?.placeholder(failed: failed.contains(key), preview: preview(key), previous: previous)
         }
     }
 
@@ -826,7 +872,8 @@ final class PhotoLightbox: NSPanel {
     }
 
     fileprivate func copyMedia(to board: NSPasteboard = .general) {
-        guard attachedSheet == nil, let key = keys.first, let item = items[key] else { return }
+        guard attachedSheet == nil, canvas?.mediaReady == true,
+              let key = keys.first, let item = items[key] else { return }
         let media: MediaClipboard?
         switch item {
         case let .photo(_, uri, _): media = MediaClipboard(uri, kind: "photo")
@@ -836,7 +883,8 @@ final class PhotoLightbox: NSPanel {
     }
 
     fileprivate func savePhoto() {
-        guard attachedSheet == nil, let key = keys.first, let item = items[key] else { return }
+        guard attachedSheet == nil, canvas?.mediaReady == true,
+              let key = keys.first, let item = items[key] else { return }
         let panel = NSSavePanel()
         switch item {
         case let .photo(_, uri, _):
@@ -919,8 +967,9 @@ final class PhotoLightbox: NSPanel {
         for task in decoding.values { task.cancel() }
         for task in posters.values { task.cancel() }
         keys.removeAll()
-        canvas?.stopClip()
+        canvas?.stopViewing()
         items.removeAll()
+        previews.removeAllObjects()
         chat.removeChildWindow(self)
         super.close()
         contentView = nil
@@ -954,7 +1003,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
     private let more = NSButton()
     // Visible pixels alone can be a thumbnail or the previous page.
-    private var mediaReady = false {
+    private(set) var mediaReady = false {
         didSet { updateMore() }
     }
     // An unavailable message can still be located, but a held frame belongs to a different page.
@@ -1170,7 +1219,13 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
 
     override func mouseMoved(with event: NSEvent) { showControls() }
 
-    func stopClip() {
+    func stopViewing() {
+        idle?.invalidate()
+        hideProgress()
+        stopClip()
+    }
+
+    private func stopClip() {
         guard clip != nil || motion != nil else { return }
         progressTimer?.invalidate()
         progressTimer = nil
@@ -1190,6 +1245,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     func progress(_ label: String, fraction: Double) {
         if loadingDelay != nil { pendingProgress = (label, fraction); return }
         status.stringValue = label
+        indicator.setAccessibilityLabel(label)
         let spinning = fraction < 0
         if indicator.isHidden || indicator.isIndeterminate != spinning {
             indicator.stopAnimation(nil)
@@ -1209,7 +1265,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         status.isHidden = true
     }
 
-    func placeholder(failed: Bool, preview: CGImage? = nil, keepFrame: Bool = false) {
+    func placeholder(failed: Bool, preview: CGImage? = nil, previous: LightboxItem? = nil) {
         hideProgress()
         stopClip()
         zoom = 1
@@ -1229,19 +1285,27 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         if let preview {
             photo.image = NSImage(cgImage: preview, size: .zero)
             positionPhoto()
-        } else if !keepFrame {
+        } else if case let .clip(source, _, _, _) = previous, let poster = source.galleryPoster {
+            photo.image = NSImage(cgImage: poster, size: .zero)
+            positionPhoto()
+        } else if previous == nil {
             photo.image = nil
         }
         updateMore()
         let hasPreview = preview != nil
         loadingDelay = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(160))
+            try? await Task.sleep(for: .milliseconds(hasPreview ? 500 : 160))
             guard !Task.isCancelled, let self else { return }
             loadingDelay = nil
             if !hasPreview { photo.image = nil; updateMore() }
+            // A slow transfer with usable pixels needs only a small progress
+            // bar along the bottom. Reserve the central label for empty pages.
+            indicator.style = hasPreview ? .bar : .spinning
+            needsLayout = true
             status.stringValue = "Loading…"
-            status.isHidden = false
+            status.isHidden = hasPreview
             if let (label, fraction) = pendingProgress { progress(label, fraction: fraction) }
+            else if hasPreview { progress("Loading…", fraction: -1) }
         }
     }
 
@@ -1257,21 +1321,40 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         positionPhoto()
     }
 
-    func show(_ source: ClipSource, size: CGSize, loop: Bool, hdrSize: Int, onFailure: @escaping () -> Void) {
-        stopClip()
+    func installPoster(for source: ClipSource) {
+        clip?.installGalleryPoster(for: source)
+    }
+
+    func show(_ source: ClipSource, size: CGSize, loop: Bool, hdrSize: Int,
+              reset: Bool, previous: LightboxItem?, onFailure: @escaping () -> Void) {
+        // Selecting an already-decoded clip can still race poster extraction.
+        // Keep the same short, non-actionable handoff until either side wins.
+        if source.galleryPoster == nil {
+            if reset || mediaReady { placeholder(failed: false, previous: previous) }
+        } else {
+            stopClip()
+            hideProgress()
+            photo.image = nil
+            mediaReady = true
+        }
         zoom = 1
         offset = .zero
-        photo.image = nil
         clipSize = size
         photo.setAccessibilityLabel(loop ? "Message GIF" : "Message video")
-        hideProgress()
-        mediaReady = true
         positionPhoto()
         let clip = ClipSurface(frame: photo.bounds, gravity: .resizeAspect)
         self.clip = clip
         clip.autoresizingMask = [.width, .height]
         clip.onDecodeError = { [weak self, weak clip] _ in
             if let clip, self?.clip === clip { onFailure() }
+        }
+        if !mediaReady {
+            clip.onFirstFrame = { [weak self, weak clip] in
+                guard let clip, let self, self.clip === clip else { return }
+                hideProgress()
+                photo.image = nil
+                mediaReady = true
+            }
         }
         photo.addSubview(clip)
         clip.showClip(source, loop: loop, hdrSize: hdrSize > 0 && clip.canPlayHDR ? hdrSize : 0)
@@ -1291,7 +1374,9 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
     override func layout() {
         super.layout()
         status.frame = NSRect(x: 0, y: bounds.midY - 12, width: bounds.width, height: 24)
-        indicator.frame = NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
+        indicator.frame = indicator.style == .bar
+            ? NSRect(x: bounds.midX - 60, y: 16, width: 120, height: 8)
+            : NSRect(x: bounds.midX - 16, y: bounds.midY + 20, width: 32, height: 32)
         if let clip, !clip.loop, motion == nil {
             let width = min(220, bounds.width - 174)
             timeline.isHidden = width < 60
