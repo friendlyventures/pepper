@@ -1,5 +1,5 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "minimum": "0.66.0",
-  "notes": "This node accepts Linux pairing requests from compatible phones. It also lets the phone that answered a voice call on the lock screen request video or screen sharing after you open Pepper. Both clients must support the switch."
+  "notes": "Show place details for supported map links shared from updated Pepper apps. The original link still opens when a preview is unavailable."
 }

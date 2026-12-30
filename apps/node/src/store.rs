@@ -55,6 +55,7 @@ pub mod images;
 pub(crate) mod large_files;
 #[path = "link_previews.rs"]
 mod link_previews;
+pub(crate) use link_previews::LegacyPreview;
 #[path = "media.rs"]
 mod media;
 #[path = "media_quality.rs"]
@@ -349,6 +350,8 @@ pub struct Page {
     pub can_saved_link_preview: bool,
     #[serde(rename = "canSocialLinkPreview")]
     pub can_social_link_preview: bool,
+    #[serde(rename = "canMapLinkPreview")]
+    pub can_map_link_preview: bool,
     #[serde(rename = "canSendImages")]
     pub can_send_images: bool,
     #[serde(rename = "canSendPngPhotos")]
@@ -1546,6 +1549,7 @@ impl Store {
             can_rich_link_preview: true,
             can_saved_link_preview: true,
             can_social_link_preview: true,
+            can_map_link_preview: true,
             can_send_images: true,
             can_send_png_photos: true,
             can_read_edit_alerts: true,

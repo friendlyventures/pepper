@@ -304,7 +304,7 @@ On upload, `image.size` is the total. Device sync and message responses give the
 
 ## Link previews
 
-For groups, update every member’s node so any member can relay the complete card. Older nodes can still relay text or the original link. Message delivery works independently of previews.
+For Google Maps share links, update both nodes so the recipient can see the card. Older peers still receive the original link and subsequent messages. For groups, update every member’s node so any member can relay the complete card. Older nodes can still relay text or the original link. Message delivery works independently of previews.
 
 For eligible public HTTPS links in new messages, the sending device requests the page or the site’s own metadata endpoint. It uses oEmbed for supported X, Reddit and YouTube links and reads public page metadata for TikTok and Instagram. It leaves out tracking parameters when looking up these posts. If the site doesn’t provide usable metadata, the link still works.
 
@@ -312,7 +312,7 @@ The site and its image host can see the sender’s IP address and the time of th
 
 Only the author can remove a preview. Removal syncs across devices and nodes, leaving the original text and clickable link intact. It cannot undo the initial request to the site.
 
-When `canLinkPreview` is true, a synced message may include `linkPreview: {href,title,description?}`. When `canRichLinkPreview` is also true, a card may include `image: {jpeg,width,height}`. Social post URLs with share parameters or an `@` handle also require `canSocialLinkPreview`. Use standard base64 JPEG data up to 16,384 characters with the actual image dimensions, at most 640 pixels per side. The node checks that the URL matches a complete link in the original text, including any permitted query. A later update with `linkPreviewRemoved: true` permanently clears that message’s preview, even if an older update arrives out of order.
+When `canLinkPreview` is true, a synced message may include `linkPreview: {href,title,description?}`. When `canRichLinkPreview` is also true, a card may include `image: {jpeg,width,height}`. Social post URLs with share parameters or an `@` handle also require `canSocialLinkPreview`. Map URLs with share parameters or encoded place names require `canMapLinkPreview`. Use standard base64 JPEG data up to 16,384 characters with the actual image dimensions, at most 640 pixels per side. The node checks that the URL matches a complete link in the original text, including any permitted query. A later update with `linkPreviewRemoved: true` permanently clears that message’s preview, even if an older update arrives out of order.
 
 ## Publish the image
 
@@ -363,7 +363,7 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/profile` during signup | Send `{photo,initial:true}` for the optional signup photo and its retries. If any photo was ever set or removed, the node leaves the photo and version unchanged. Either outcome returns `{ok:true}`. For ordinary edits omit `initial` or send `false`. Non-boolean values return 400. Older nodes ignore this flag and treat retries as ordinary photo edits. |
 | `POST /v1/profile` with `{bio}` | When sync includes `bios`, send up to 160 Unicode scalar values. The node trims whitespace and returns `{ok:true,bio}`. Send an empty string to remove the bio. Sync returns a map of visible nonempty bios keyed by account ID. |
 | `POST /v1/photo` | `{id}` returns `{version,photo}` for yourself, a confirmed contact or a member of a shared joined group. Use the version in the sync response’s `photos` map to refresh a cached photo. |
-| `GET /v1/sync?after=0` | `{account,canInviteGuest,canLinkPreview,canRichLinkPreview,canSavedLinkPreview,canSocialLinkPreview,canSendImages,canSendVideos,canEdit,canForward,canDelete,canEnablePush,canPreviewPush,canSyncInbox,inbox?,typing,online,photos,contacts,incoming,outgoing,messages,deletions?,cursor,more}`. Contact lists and requests refresh independently of the message cursor. Up to 100 changes per page. Persist the cursor with the merged messages and deletions and repeat using `after=cursor` while `more` is true |
+| `GET /v1/sync?after=0` | `{account,canInviteGuest,canLinkPreview,canRichLinkPreview,canSavedLinkPreview,canSocialLinkPreview,canMapLinkPreview,canSendImages,canSendVideos,canEdit,canForward,canDelete,canEnablePush,canPreviewPush,canSyncInbox,inbox?,typing,online,photos,contacts,incoming,outgoing,messages,deletions?,cursor,more}`. Contact lists and requests refresh independently of the message cursor. Up to 100 changes per page. Persist the cursor with the merged messages and deletions and repeat using `after=cursor` while `more` is true |
 
 When sync reports `canSyncInbox: true`, clients can include `inbox: true` with `subscribe` or `badge`. The response includes `{ok:true,inbox:{scope,revision,active}}`. Subsequent syncs include the same snapshot for that device. Compare revisions within one subscription scope only. The active tags describe which alerts to keep. Use the account unread count for badges.
 
