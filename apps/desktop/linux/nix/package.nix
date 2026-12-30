@@ -81,6 +81,8 @@ pkgs.stdenv.mkDerivation {
     # NixOS uses the user-namespace sandbox, as in the AppImage.
     rm opt/Pepper/chrome-sandbox
     mv opt/Pepper "$out/lib/pepper"
+    # The desktop lock monitor must never look up executables on the user's PATH.
+    ln -s "${pkgs.glib.bin}/bin/gdbus" "$out/lib/pepper/resources/gdbus"
     mv usr/share "$out/share"
     desktop=$out/share/applications/com.friendlyventures.pepper.desktop
     substituteInPlace "$desktop" --replace-fail "Exec=pepper-messenger " "Exec=$out/bin/pepper-messenger "
@@ -103,6 +105,7 @@ pkgs.stdenv.mkDerivation {
     test -x "$out/bin/pepper-messenger"
     test -x "$out/lib/pepper/pepper"
     test -s "$out/lib/pepper/resources/app.asar"
+    test -x "$out/lib/pepper/resources/gdbus"
     "$out/lib/pepper/resources/pepper-transport" </dev/null
     runHook postInstallCheck
   '';
