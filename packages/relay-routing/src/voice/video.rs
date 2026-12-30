@@ -178,12 +178,17 @@ impl VoiceSession {
             return Err(ErrorKind::Unsupported.into());
         }
         let conn = self.connection.clone();
-        let path = conn
-            .paths()
-            .iter()
-            .find(|p| p.is_selected() && p.is_ip())
-            .ok_or(LOST)?
-            .id();
+        // Iroh can select a faster direct address during the video handshake.
+        // The connection is already bound to this peer, call and generation.
+        // Losing a selected, usable IP still ends the track permanently.
+        let loopback = self.endpoint.loopback;
+        let direct = move |p: &iroh::endpoint::Path<'_>| {
+            p.is_selected()
+                && matches!(p.remote_addr(), TransportAddr::Ip(addr) if usable(addr, loopback))
+        };
+        if !conn.paths().iter().any(|p| direct(&p)) {
+            return Err(LOST.into());
+        }
         if self.video_started.swap(true, Ordering::Relaxed) {
             return Err(ErrorKind::AlreadyExists.into());
         }
@@ -198,7 +203,7 @@ impl VoiceSession {
                 biased;
                 _ = sleep_until(expires) => (),
                 _ = conn.closed() => (),
-                _ = paths.wait_none(|p| p.is_selected() && p.id()==path && p.is_ip()) => (),
+                _ = paths.wait_none(direct) => (),
                 _ = run(&conn, source, peer, &io) => (),
             }
         });
@@ -826,6 +831,73 @@ mod tests {
             stream.finish().unwrap();
             assert_eq!(event(&mut right).await?, Event::Frame(frame));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn visual_handshake_survives_a_faster_direct_path_on_the_same_connection() -> Result<()> {
+        use tokio::net::UdpSocket;
+        let a = VoiceEndpoint::bind_video_loopback(ID, 1, SETUP).await?;
+        let b = VoiceEndpoint::bind_video_loopback(ID, 1, SETUP).await?;
+        let left = *a.addr().ip_addrs().next().unwrap();
+        let right = *b.addr().ip_addrs().next().unwrap();
+        let proxy = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+        let start = proxy.local_addr()?;
+        let toward_a = EndpointAddr::new(a.addr().id).with_ip_addr(start);
+        let toward_b = EndpointAddr::new(b.addr().id).with_ip_addr(start);
+        // Start on a slow local path. Once authenticated, Iroh can discover
+        // the peers' faster loopback addresses on the same QUIC connection.
+        let pump = tokio::spawn(async move {
+            let mut buffer = [0u8; 65535];
+            while let Ok((n, peer)) = proxy.recv_from(&mut buffer).await {
+                let dest = if peer == left {
+                    right
+                } else if peer == right {
+                    left
+                } else {
+                    continue;
+                };
+                let data = buffer[..n].to_vec();
+                let socket = proxy.clone();
+                tokio::spawn(async move {
+                    sleep(Duration::from_millis(40)).await;
+                    let _ = socket.send_to(&data, dest).await;
+                });
+            }
+        });
+        let connect = |endpoint: VoiceEndpoint, role, peer: EndpointAddr| async move {
+            let session = endpoint.connect(role, peer.id, peer).await?;
+            let mut track = session.start_video()?;
+            assert_eq!(event(&mut track).await?, Event::Ready);
+            Ok::<_, std::io::Error>((session, track))
+        };
+        let ((a, left_track), (_b, mut right_track)) = tokio::try_join!(
+            connect(a, Role::Caller, toward_b),
+            connect(b, Role::Answerer, toward_a),
+        )?;
+        timeout(Duration::from_secs(3), async {
+            while !a
+                .connection
+                .paths()
+                .iter()
+                .any(|p| p.is_selected() && p.remote_addr() == &TransportAddr::Ip(right))
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        pump.abort();
+        left_track.set_source(Source::Live(Kind::Camera))?;
+        left_track.send(au(Kind::Camera, 1, true, 8192))?;
+        assert_eq!(
+            event(&mut right_track).await?,
+            Event::Source(Source::Live(Kind::Camera))
+        );
+        assert_eq!(
+            event(&mut right_track).await?,
+            Event::Frame(au(Kind::Camera, 1, true, 8192))
+        );
         Ok(())
     }
 
