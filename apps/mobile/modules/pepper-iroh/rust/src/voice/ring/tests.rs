@@ -189,7 +189,7 @@ fn no_invitation_authority_from_push_or_lost_race() {
             .unwrap();
         node.wait("ended").await;
         assert!(audio(node.h, true, false).is_none());
-        assert!(CALLS.lock().unwrap().is_empty());
+        assert!(CALLS.read().unwrap().is_empty());
     });
 }
 

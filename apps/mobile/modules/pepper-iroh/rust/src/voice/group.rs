@@ -98,7 +98,7 @@ pub(super) fn active() -> bool {
 }
 
 pub fn create() -> Option<u64> {
-    let calls = CALLS.lock().ok()?;
+    let calls = CALLS.write().ok()?;
     if !calls.is_empty() || super::ring::active() {
         return None;
     }

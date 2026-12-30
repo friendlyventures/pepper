@@ -29,7 +29,7 @@ use std::{
     panic::catch_unwind,
     ptr,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
     },
     time::Duration,
@@ -41,7 +41,8 @@ use tokio_util::sync::CancellationToken;
 const OFFER_WAIT: Duration = Duration::from_millis(4500);
 const LIFETIME: Duration = Duration::from_secs(12 * 3600);
 static NEXT: AtomicU64 = AtomicU64::new(1);
-static CALLS: LazyLock<Mutex<HashMap<u64, Arc<Call>>>> = LazyLock::new(Mutex::default);
+// Direct, group and system call admission must stay mutually exclusive.
+static CALLS: LazyLock<RwLock<HashMap<u64, Arc<Call>>>> = LazyLock::new(RwLock::default);
 
 struct Prepared {
     socket: VoiceEndpoint,
@@ -208,12 +209,12 @@ impl Call {
 }
 
 fn lookup(handle: u64) -> Option<Arc<Call>> {
-    CALLS.lock().ok()?.get(&handle).cloned()
+    CALLS.read().ok()?.get(&handle).cloned()
 }
 
-// Audio callbacks drop a frame rather than waiting for a concurrent teardown.
+// Audio and picture lookups may overlap. Never wait on admission or teardown.
 fn ready(handle: u64) -> Option<Arc<Call>> {
-    let call = CALLS.try_lock().ok()?.get(&handle).cloned()?;
+    let call = CALLS.try_read().ok()?.get(&handle).cloned()?;
     (call.alive.load(SeqCst) && call.ring.as_ref().is_none_or(|gate| gate.audio_allowed()))
         .then_some(call)
 }
@@ -223,7 +224,7 @@ pub fn create(id: &str, caller: bool) -> Option<u64> {
     if !matches!(id.len(), 32 | 36) {
         return None;
     }
-    let mut calls = CALLS.lock().ok()?;
+    let mut calls = CALLS.write().ok()?;
     if calls.len() >= 4 || group::active() || ring::active() {
         return None;
     }
@@ -305,7 +306,7 @@ pub fn mute(handle: u64, muted: bool) -> bool {
 /// Interrupt pending setup and stop capture/playout on this handle.
 pub fn close(handle: u64) {
     let call = CALLS
-        .lock()
+        .write()
         .ok()
         .and_then(|mut calls| calls.remove(&handle));
     if let Some(call) = call {

@@ -119,7 +119,7 @@ impl Session {
     // response. It cannot be used to activate a home route or unmute directly.
     fn install(&self, id: &str) -> Option<(u64, Arc<Call>)> {
         let mut state = self.state.lock().ok()?;
-        let mut calls = CALLS.lock().ok()?;
+        let mut calls = CALLS.write().ok()?;
         if !self.gate.valid() || !calls.is_empty() || state.phase != Phase::Answering {
             return None;
         }
@@ -182,7 +182,7 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
         wake: Notify::new(),
     });
     {
-        let calls = CALLS.lock().ok()?;
+        let calls = CALLS.write().ok()?;
         if !calls.is_empty() || group::active() {
             return None;
         }

@@ -66,6 +66,24 @@ fn amplitude(frame: &Frame, freq: f32) -> f32 {
 }
 
 #[test]
+fn capture_survives_a_concurrent_lookup_but_yields_to_teardown() {
+    let _guard = DEVICES.lock().unwrap();
+    let handle = create(ID.to_str().unwrap(), true).unwrap();
+    lookup(handle).unwrap().alive.store(true, SeqCst);
+    let frame = tone(600.0);
+    {
+        let _reader = CALLS.read().unwrap();
+        assert!(capture(handle, &frame));
+    }
+    {
+        let _writer = CALLS.write().unwrap();
+        assert!(!capture(handle, &frame));
+    }
+    close(handle);
+    assert!(!capture(handle, &frame));
+}
+
+#[test]
 fn duplex_opus_over_loopback() {
     let _guard = DEVICES.lock().unwrap();
     let setup = Instant::now();
