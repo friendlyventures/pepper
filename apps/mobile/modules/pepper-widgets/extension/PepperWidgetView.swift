@@ -84,6 +84,7 @@ struct PepperWidgetView: View {
           Image(systemName: kind == .pins ? "pin.fill" : "bolt.fill")
             .font(.footnote).foregroundStyle(palette.accent).widgetAccentable().accessibilityHidden(true)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 5)
         if entries.isEmpty {
           Text("Pin a chat in Pepper to see it here.")
@@ -128,7 +129,9 @@ struct PepperWidgetView: View {
         }
       }
       .frame(width: size, height: size).clipShape(Circle())
-      Text(verbatim: item.label).font(.caption.weight(.medium)).minimumScaleFactor(0.8)
+      Text(verbatim: item.label).font(.caption.weight(.medium))
+        .allowsTightening(item.pin == nil)
+        .minimumScaleFactor(item.pin == nil ? 0.56 : 0.8)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
