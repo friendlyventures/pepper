@@ -228,7 +228,8 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const split = !!caption.body && isAlbumPhoto(item);
   const content = useMessageContent(caption);
   const emoji = largeEmoji(item);
-  const match = searchNeedle && !linkCard(content)?.standalone ? matchRange(content.text, searchNeedle) : undefined;
+  const card = linkCard(content);
+  const match = searchNeedle && !card?.standalone ? matchRange(content.text, searchNeedle) : undefined;
   const textStyle = [message.type, outgoing && message.sentText];
   const failed = item.status === 'failed' ? item : stack?.photos.find(photo => photo.status === 'failed');
   const failure = retry && !(contact && botSendError(contact)) && failed?.submissionId;
@@ -272,7 +273,9 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
     album: stack?.photos, reactionWidth: media && stack ? media.width : photoWidth,
     parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
-  const label = [sender, attribution, mediaLabel(item.image, item.attachment), point ? locationLabel(point) : content.text, showEdited && 'Edited', time, readTime ? `${delivery} ${readTime}` : delivery,
+  // VoiceOver and TalkBack group the whole bubble into one accessible element.
+  const bodyLabel = card?.place ? (card.standalone ? card.label : content.text + ', ' + card.label) : content.text;
+  const label = [sender, attribution, mediaLabel(item.image, item.attachment), point ? locationLabel(point) : bodyLabel, showEdited && 'Edited', time, readTime ? `${delivery} ${readTime}` : delivery,
     original && `In reply to ${author}, ${quotedPhoto ?? messagePreview(original)}`].filter(Boolean).join(', ');
   const divider = unreadStart && <View ref={unreadLanding} collapsable={false} style={s.unreadStart}>
     <View style={s.unreadLine} />
@@ -345,7 +348,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                   {!grid && pending && media && <MediaReactions item={item}>
                     <UploadBadge row={row} size={media} />
                   </MediaReactions>}
-                  {split ? <MessageActions {...actions} item={caption} region="caption" label={content.text} selecting={!!selection}
+                  {split ? <MessageActions {...actions} item={caption} region="caption" label={bodyLabel} selecting={!!selection}
                     onSelect={onSelect && (() => onSelect(item))}>
                     {footer => <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
                       {body}

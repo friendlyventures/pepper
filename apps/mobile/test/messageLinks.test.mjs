@@ -297,6 +297,7 @@ test('shared places open the original URL and never fetch while rendering or on 
     const result = linkCard(messageContent(body, { href, title: 'Cafe · 4.5★ (20) · Coffee', description: '10 Main St' }));
     assert.equal(result.standalone, false);
     assert.equal(result.link.href, href);
+    assert.equal(result.label, 'Cafe, 10 Main St, 4.5★ (20) · Coffee, ' + new URL(href).host);
     assert.deepEqual(result.place, { name: 'Cafe', details: '4.5★ (20) · Coffee', address: '10 Main St' });
     assert.equal(messageContent(body + ' ' + social, { href: social, title: 'Post' }).card.link.href, social);
     assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
