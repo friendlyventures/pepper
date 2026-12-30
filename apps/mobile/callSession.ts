@@ -13,7 +13,7 @@ type VisualStatus = {
 const noPicture = { remote: 'off', remoteWidth: undefined, remoteHeight: undefined } as const;
 
 export type CallCommand =
-  | { action: 'sync'; holding?: string; probe?: string; after?: number; media?: Capabilities }
+  | { action: 'sync'; holding?: string; adoptVisual?: { id: string; event: string }; probe?: string; after?: number; media?: Capabilities }
   | { action: 'seen'; through: number }
   | { action: 'ringing'; id: string }
   | { action: 'invite'; id: string; peer: string; mode?: 'video' }
@@ -26,10 +26,11 @@ export type Observation = { action: 'observe' | 'observation'; id: string; endpo
 export type ObservationReply = { version: 1; owner: string; addresses?: string[]; ttlMs?: number; endpoint?: string; address?: string | null };
 
 type Party = { mode?: CallKind; id: string; peer: string; direction: 'incoming' | 'outgoing'; startedAt: number; answeredAt: number | null };
-type Active = Party & { ringing?: boolean; ringEvent?: string; camera?: boolean; screen?: boolean; screenPending?: boolean; peerMedia?: Capabilities; peerScreen?: boolean; peerCamera?: boolean; state: 'ringing' | 'connected'; expiresAt: number; signal: null | { generation: number; data: string } };
+type Active = Party & { ringing?: boolean; adoptVisual?: boolean; ringEvent?: string; camera?: boolean; screen?: boolean; screenPending?: boolean; peerMedia?: Capabilities; peerScreen?: boolean; peerCamera?: boolean; state: 'ringing' | 'connected'; expiresAt: number; signal: null | { generation: number; data: string } };
 export type CallPage = {
   version: 1;
   callsRevision?: number;
+  callsAdoptVisual?: number;
   callsRingback?: number;
   videoPeers?: string[];
   callsObservation?: number;
@@ -55,6 +56,8 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   screenSendSupported?: boolean;
   screenReceiveSupported?: boolean;
   voiceMediaPermission?(): Promise<boolean>;
+  voiceAdoptVisual?(id: string, event: string): Promise<boolean>;
+  voiceDetachVisual?(id: string, event: string): Promise<boolean>;
   voiceOpenMedia?(id: string, caller: boolean): Promise<string>;
   voiceCamera?(id: string, enabled: boolean): Promise<boolean>;
   flipCameraSupported?: boolean;
@@ -115,6 +118,9 @@ type Attempt = {
   leaseUntil?: number;
   wantCamera?: boolean;
   visual?: Capabilities;
+  adopting?: boolean;
+  retryAdoption?: number;
+  adopted?: boolean;
   checkingVisual?: boolean;
   generation?: number;
   operation: number;
@@ -150,6 +156,9 @@ export function createCalls(binding: Binding) {
   let current: LiveCall | undefined;
   // The system owns the answer and audio even after React remounts. A
   // paired snapshot alone never adopts that audio or opens a second call.
+  // A system answer can borrow visual controls after foreground verification.
+  // Keep it out of the attempt that owns mic, liveness, mute and hangup.
+  let systemVisual: (Attempt & { event: string; nextGrant: number }) | undefined;
   let systemCall: Active | undefined;
   let checkingSystem: Active | undefined;
   let refresh = 0;
@@ -200,6 +209,7 @@ export function createCalls(binding: Binding) {
       }
       if (!status.active || status.callId !== live.id ||
           (status.state !== 'connected' && status.state !== 'reconnecting')) {
+        releaseSystemVisual();
         if (current) {
           current = undefined;
           emit();
@@ -207,11 +217,23 @@ export function createCalls(binding: Binding) {
         return;
       }
       const phase = status.state === 'connected' ? 'active' : 'reconnecting';
-      if (current?.id === live.id && current.phase === phase && current.muted === status.muted) return;
-      current = { id: live.id, peer: live.peer, kind: 'voice', phase, connectedAt: live.answeredAt ?? live.startedAt,
-        audioRoute: current?.id === live.id ? current.audioRoute : undefined,
-        muted: status.muted === true, minimized: current?.id === live.id && current.minimized };
-      emit();
+      if (current?.id !== live.id || current.phase !== phase || current.muted !== status.muted) {
+        current = { id: live.id, peer: live.peer, kind: 'voice', phase, connectedAt: live.answeredAt ?? live.startedAt,
+          visual: current?.id === live.id ? current.visual : undefined,
+          audioRoute: current?.id === live.id ? current.audioRoute : undefined,
+          muted: status.muted === true, minimized: current?.id === live.id && current.minimized };
+        emit();
+      }
+      if (phase === 'active' && !paused && !inBackground && live.ringEvent && snapshot?.callsAdoptVisual === 1 &&
+          engine.voiceAdoptVisual && capabilities()) {
+        if (!systemVisual) {
+          systemVisual = { id: live.id, peer: live.peer, caller: false, event: live.ringEvent,
+            connected: true, startedAt: live.startedAt, operation: 0, muteRevision: 0, nextGrant: 0 };
+          if (!live.adoptVisual) sync();
+        }
+        adoptVisual(systemVisual, systemVisual.event);
+      }
+      if (systemVisual) inspectVisual(systemVisual);
     } catch {
       // An unavailable bridge cannot authorize a second answer.
     } finally {
@@ -255,7 +277,7 @@ export function createCalls(binding: Binding) {
     return () => { observed.delete(key); };
   }
 
-  const valid = (a: Attempt) => !disposed && attempt === a && approved(a.peer);
+  const valid = (a: Attempt) => !disposed && (attempt === a || systemVisual === a) && approved(a.peer);
   const available = (peer: string) => !disposed && !inBackground && !closing && !current && !systemCall &&
     !attempt && Date.now() - renewedAt < 45000 && !!snapshot?.peers.includes(peer) && approved(peer);
 
@@ -419,6 +441,7 @@ export function createCalls(binding: Binding) {
     } else if (!current.audioRoute) readOutput();
     const media = capabilities();
     publishedVideo = !!media?.video;
+    const owner = attempt ?? systemVisual;
     const actions: CallActions = {
       presented,
       chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
@@ -434,10 +457,10 @@ export function createCalls(binding: Binding) {
           void consent(current.peer, kind, id);
       },
       end,
-      camera: (attempt?.visual?.video || attempt?.wantCamera) ? (id, enabled) => chooseVisual(id, 'camera', enabled) : undefined,
-      screen: attempt?.visual?.screenSend ? (id, enabled) => chooseVisual(id, 'screen', enabled) : undefined,
-      flipCamera: attempt?.visual?.video && engine.flipCameraSupported !== false && engine.voiceFlipCamera ? id => {
-        if (attempt?.id === id && visualView(attempt)?.local === 'camera' && current?.phase === 'active')
+      camera: (owner?.visual?.video || owner?.wantCamera) ? (id, enabled) => chooseVisual(id, 'camera', enabled) : undefined,
+      screen: owner?.visual?.screenSend ? (id, enabled) => chooseVisual(id, 'screen', enabled) : undefined,
+      flipCamera: owner?.visual?.video && engine.flipCameraSupported !== false && engine.voiceFlipCamera ? id => {
+        if (owner?.id === id && visualView(owner)?.local === 'camera' && current?.phase === 'active')
           void engine.voiceFlipCamera!(id).catch(() => {});
       } : undefined,
       mute(id, muted) {
@@ -459,8 +482,9 @@ export function createCalls(binding: Binding) {
       },
       minimize(id, minimized) {
         if (!disposed && current?.id === id) {
-          if (minimized && attempt && current.visual?.pendingSource) {
-            turnOff(attempt, current.visual.pendingSource);
+          const active = attempt ?? systemVisual;
+          if (minimized && active && current.visual?.pendingSource) {
+            turnOff(active, current.visual.pendingSource);
             if (current?.id !== id) return;
           }
           current = { ...current, minimized };
@@ -700,6 +724,84 @@ export function createCalls(binding: Binding) {
     if (video || screenSend || screenReceive) return { video, screenSend, screenReceive };
   }
 
+  function releaseSystemVisual() {
+    const a = systemVisual;
+    systemVisual = undefined;
+    if (a?.adopted || a?.adopting) void engine.voiceDetachVisual?.(a.id, a.event).catch(() => {});
+  }
+
+  function eligiblePair(a: Attempt, event: string) {
+    const live = snapshot?.active;
+    if (!valid(a) || !a.connected || paused || inBackground || current?.id !== a.id ||
+        current.phase !== 'active' || snapshot?.callsAdoptVisual !== 1 ||
+        live?.id !== a.id || live.peer !== a.peer || live.state !== 'connected' || live.mode === 'video') return;
+    if (event ? systemVisual !== a || live.ringEvent !== event || !live.adoptVisual
+      : !a.caller || live.direction !== 'outgoing') return;
+    return visualPair(live.peerMedia);
+  }
+
+  // Opening a second audio session would lose the original OS answer. Only
+  // add a dormant visual track, then wait for mutual native readiness.
+  function adoptVisual(a: Attempt, event: string) {
+    if (a.visual || a.adopting || a.adopted || !engine.voiceAdoptVisual ||
+        Date.now() < (a.retryAdoption ?? 0) || !eligiblePair(a, event)) return;
+    a.adopting = true;
+    a.retryAdoption = Date.now() + 2000;
+    void engine.voiceAdoptVisual(a.id, event).then(ok => {
+      if (!ok) return;
+      const pair = eligiblePair(a, event);
+      if (!pair || !current) {
+        void engine.voiceDetachVisual?.(a.id, event).catch(() => {});
+        return;
+      }
+      a.adopted = true;
+      a.visual = pair;
+      current = { ...current, visual: { ready: false, pending: false, camera: pair.video,
+        screen: pair.screenSend, local: 'off', remote: 'off' } };
+      emit();
+      inspectVisual(a);
+    }).catch(() => {}).finally(() => { a.adopting = false; });
+  }
+
+  function reconcileVisual(a: Attempt, live: Active, command: CallCommand, refreshPending: boolean) {
+    if (current?.id !== a.id) return;
+    const pair = visualPair(live.peerMedia);
+    if (a.visual && current.visual) {
+      // A disappearing capability retires the source for this negotiation.
+      if (a.visual.video && !pair?.video) {
+        a.visual.video = false;
+        if (a.wantCamera || current.visual.pendingSource === 'camera' || current.visual.local === 'camera')
+          turnOff(a, 'camera');
+        updateView(a, { camera: false });
+      }
+      if (a.visual.screenSend && !pair?.screenSend) {
+        a.visual.screenSend = false;
+        if (current.visual.pendingSource === 'screen' || current.visual.local === 'screen') turnOff(a, 'screen');
+        updateView(a, { screen: false });
+      }
+      if (!pair?.screenReceive) a.visual.screenReceive = false;
+    }
+    if (a.requested) {
+      // Only this tap's reply can arm subsequent presenter updates. An
+      // earlier grant may still be arriving after Stop and a second tap.
+      if (command === a.requested || a.awaitingPresenter) {
+        if (live.screen && !live.peerScreen && Date.now() - (a.requestedAt ?? 0) < 10000) {
+          // A delayed grant can arrive after a cancel or redial wake.
+          // Let the newer owner read confirm it before opening a picker.
+          if (refreshPending) a.awaitingPresenter = true;
+          else void publishVisual(a, 'screen');
+        } else if (live.peerScreen || !live.screenPending) turnOff(a, 'screen');
+        else a.awaitingPresenter = true;
+      }
+    } else if ((current.visual?.local === 'screen' || current.visual?.pendingSource === 'screen') &&
+        (!live.screen || live.peerScreen)) turnOff(a, 'screen');
+    if (a.adopted && a.visual && !pair) {
+      a.visual = undefined;
+      current = { ...current, visual: undefined };
+      void engine.voiceDetachVisual?.(a.id, live.ringEvent ?? '').catch(() => {});
+    }
+  }
+
   function visualView(a: Attempt) {
     return valid(a) && current?.id === a.id ? current.visual : undefined;
   }
@@ -753,7 +855,7 @@ export function createCalls(binding: Binding) {
   }
 
   function chooseVisual(id: string, source: 'camera' | 'screen', enabled: boolean) {
-    const a = attempt;
+    const a = attempt ?? systemVisual;
     if (!a || id !== a.id || !valid(a)) return;
     const view = visualView(a);
     if (!enabled) {
@@ -986,22 +1088,29 @@ export function createCalls(binding: Binding) {
     consentPending = false;
     if (ring && live?.ringEvent && live.direction === 'incoming' && live.mode !== 'video' &&
         approved(live.peer) && !attempt && !(current?.id === live.id && current.phase === 'incoming')) {
-      const changed = systemCall?.ringEvent !== live.ringEvent || systemCall?.id !== live.id;
+      const changed = systemCall?.peer !== live.peer || systemCall?.ringEvent !== live.ringEvent || systemCall?.id !== live.id;
+      if (changed || live.state !== 'connected' || page.callsAdoptVisual !== 1 ||
+          (systemVisual?.adopted && !live.adoptVisual)) {
+        releaseSystemVisual();
+        if (current?.visual) current = { ...current, visual: undefined };
+      }
       if (changed) {
         current = undefined;
         presentations = 0;
         presentAfter = 0;
       }
-      if (changed || live.state !== systemCall?.state) {
+      if (changed || live.state === 'connected' || live.state !== systemCall?.state) {
         systemCall = live;
       }
       if (live.state === 'ringing' && presentations < 3)
         nextSync = Math.min(nextSync, Date.now() + 900);
+      if (systemVisual && live.adoptVisual) reconcileVisual(systemVisual, live, command, refreshPending);
       void inspectSystem();
       emit();
       markSeen();
       return;
     }
+    releaseSystemVisual();
     systemCall = undefined;
     if (!live || !approved(live.peer)) {
       // A local cancel already retired the attempt. An unanswered
@@ -1028,36 +1137,8 @@ export function createCalls(binding: Binding) {
         if (live.state === 'connected') {
           // A late answer still gets the full connection budget, once.
           a.setupAt ??= Date.now();
-          const pair = visualPair(live.peerMedia);
-          if (a.visual && current.visual) {
-            // A disappearing capability retires the source for this negotiation.
-            if (a.visual.video && !pair?.video) {
-              a.visual.video = false;
-              if (a.wantCamera || current.visual.pendingSource === 'camera' || current.visual.local === 'camera')
-                turnOff(a, 'camera');
-              updateView(a, { camera: false });
-            }
-            if (a.visual.screenSend && !pair?.screenSend) {
-              a.visual.screenSend = false;
-              if (current.visual.pendingSource === 'screen' || current.visual.local === 'screen') turnOff(a, 'screen');
-              updateView(a, { screen: false });
-            }
-            if (!pair?.screenReceive) a.visual.screenReceive = false;
-          }
-          if (a.requested) {
-            // Only this tap's reply can arm subsequent presenter updates. An
-            // earlier grant may still be arriving after Stop and a second tap.
-            if (command === a.requested || a.awaitingPresenter) {
-              if (live.screen && !live.peerScreen && Date.now() - (a.requestedAt ?? 0) < 10000) {
-                // A delayed grant can arrive after a cancel or redial wake.
-                // Let the newer owner read confirm it before opening a picker.
-                if (refreshPending) a.awaitingPresenter = true;
-                else void publishVisual(a, 'screen');
-              } else if (live.peerScreen || !live.screenPending) turnOff(a, 'screen');
-              else a.awaitingPresenter = true;
-            }
-          } else if ((current.visual?.local === 'screen' || current.visual?.pendingSource === 'screen') &&
-              (!live.screen || live.peerScreen)) turnOff(a, 'screen');
+          reconcileVisual(a, live, command, refreshPending);
+          if (a.caller) adoptVisual(a, '');
           void negotiate(a, live.signal);
         }
       } else current = undefined;
@@ -1085,14 +1166,15 @@ export function createCalls(binding: Binding) {
   }
 
   function enqueue(command: CallCommand) {
-    const operation = attempt?.operation;
+    const owner = command.action === 'camera' || command.action === 'screen' ? attempt ?? systemVisual : attempt;
+    const operation = owner?.operation;
     chain = chain.then(async () => {
       if (disposed) return;
       // A sync can replace End with Decline or retire it on redial.
       if ((command.action === 'end' || command.action === 'decline' || command.action === 'cancel') &&
           command !== closing) return;
       if (['accept', 'invite', 'signal', 'camera', 'screen'].includes(command.action) &&
-          (!attempt || !valid(attempt) || !('id' in command) || attempt.id !== command.id)) return;
+          (!owner || !valid(owner) || !('id' in command) || owner.id !== command.id)) return;
       // Reconcile a wake queued behind this decision. Once a read started
       // after consent confirms it, duplicate hints must not starve Answer.
       if (syncing && (command.action === 'accept' || command.action === 'invite') &&
@@ -1118,6 +1200,13 @@ export function createCalls(binding: Binding) {
         }
         const media = capabilities();
         if (media) command.media = media;
+        const a = systemVisual;
+        if (a && media && !paused && !inBackground && !command.probe && !command.holding &&
+            current?.phase === 'active' && current.id === a.id && valid(a) &&
+            !systemCall?.adoptVisual && Date.now() >= a.nextGrant) {
+          command.adoptVisual = { id: a.id, event: a.event };
+          a.nextGrant = Date.now() + 10000;
+        }
       }
       if (command.action === 'sync' && snapshot) {
         if (!reloadHistory) command.after = snapshot.history.at(-1)?.seq ?? 0;
@@ -1160,7 +1249,7 @@ export function createCalls(binding: Binding) {
       } catch {
         if (disposed) return;
         if (command.action === 'camera' || command.action === 'screen') {
-          if (command.enabled && attempt?.id === command.id && attempt.operation === operation) turnOff(attempt, command.action);
+          if (command.enabled && owner?.id === command.id && valid(owner) && owner.operation === operation) turnOff(owner, command.action);
           return;
         }
         if (command.action === 'seen') pendingSeen = 0;
@@ -1264,6 +1353,7 @@ export function createCalls(binding: Binding) {
         }
         if (valid(a)) {
           refreshRoute(a);
+          if (a.caller) adoptVisual(a, '');
           inspectVisual(a);
         }
       }, () => fail(a, 'lost')).finally(() => { checking = false; });
@@ -1285,6 +1375,8 @@ export function createCalls(binding: Binding) {
 
   return {
     nativeAction(event: VoiceAction) {
+      if (event.action === 'stopScreen' && systemVisual?.id === event.id)
+        return chooseVisual(event.id, 'screen', false);
       if (disposed || !attempt?.connected || event.id !== attempt.id || current?.id !== event.id) return;
       if (event.action === 'end') end(event.id);
       else if (event.action === 'stopScreen') chooseVisual(event.id, 'screen', false);
@@ -1295,9 +1387,10 @@ export function createCalls(binding: Binding) {
       }
     },
     background() {
-      const a = attempt;
+      const a = attempt ?? systemVisual;
       if (disposed || !canRetain() || !a?.connected || current?.id !== a.id ||
-          !a.leaseUntil || performance.now() >= a.leaseUntil ||
+          (a === systemVisual ? !a.adopted || !engine.voiceBackgroundReady
+            : !a.leaseUntil || performance.now() >= a.leaseUntil) ||
           (current.phase !== 'active' && current.phase !== 'reconnecting')) return false;
       if (inBackground) return true;
       try { if (engine.voiceBackgroundReady && !engine.voiceBackgroundReady(a.id)) return false; }
@@ -1315,7 +1408,7 @@ export function createCalls(binding: Binding) {
         if (!picker) turnOff(a, 'screen');
       }
       sync();
-      void pulse(a);
+      if (a === attempt) void pulse(a);
       return true;
     },
     foreground() {
@@ -1328,9 +1421,10 @@ export function createCalls(binding: Binding) {
     // Android reports the OS camera permission dialog as a pause. Only
     // native code can distinguish its own prompt from a real stop.
     pauseForPermission() {
-      if (!disposed && attempt?.connected && current?.id === attempt.id &&
+      const a = attempt ?? systemVisual;
+      if (!disposed && a?.connected && current?.id === a.id &&
           current.phase === 'active' && current.visual?.pendingSource === 'camera') {
-        try { return engine.voiceCameraPermissionPending?.(attempt.id) === true; }
+        try { return engine.voiceCameraPermissionPending?.(a.id) === true; }
         catch { return false; }
       }
       if (disposed || attempt || !permission || permission.preparing) return false;
@@ -1357,6 +1451,7 @@ export function createCalls(binding: Binding) {
       resumePermission?.();
       resumePermission = undefined;
       foreground = undefined;
+      releaseSystemVisual();
       closeMedia();
       binding.publish(undefined);
     },
