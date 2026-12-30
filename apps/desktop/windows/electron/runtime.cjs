@@ -397,10 +397,12 @@ function install(win, clock = null, capabilities = false) {
   const voiceEnabled = capabilities.mode ?? capabilities;
   const visuals = voiceEnabled === 'visual' && require('./voice-visual.cjs').readiness(
     () => require('./voice.cjs').visualProbe(binary('transport')),
-    ready => {
+    (ready, camera) => {
       if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
-        win.webContents.send('runtime:visual-ready', ready);
-    });
+        win.webContents.send('runtime:visual-ready', ready, camera === true);
+    },
+    async () => systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
+      require('./voice.cjs').cameraProbe(binary('transport')));
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
@@ -420,6 +422,8 @@ function install(win, clock = null, capabilities = false) {
       check(isTrusted(event, win));
       if (['mediaPermission', 'openMedia', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
         check(visuals && visuals.ready());
+      if (args[0] === 'mediaPermission' || (args[0] === 'camera' && args[2] === true))
+        check(visuals && visuals.camera());
       return voice.call(...args);
     });
     powerMonitor.on('suspend', voice.reset);

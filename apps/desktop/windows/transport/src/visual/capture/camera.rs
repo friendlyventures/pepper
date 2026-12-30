@@ -23,7 +23,16 @@ fn attributes() -> Result<IMFAttributes> {
     attrs.ok_or_else(|| E_FAIL.into())
 }
 
-fn first_camera() -> Result<IMFActivate> {
+// Enumerating activation objects does not start a media source. The
+// eligibility path returns only presence, without reading any attribute.
+pub(super) fn present() -> bool {
+    let Ok(_mf) = super::super::Foundation::start() else {
+        return false;
+    };
+    enumerate(false).is_ok_and(|(count, _)| count > 0)
+}
+
+fn enumerate(select: bool) -> Result<(u32, Option<IMFActivate>)> {
     let attrs = attributes()?;
     unsafe {
         attrs.SetGUID(
@@ -38,10 +47,14 @@ fn first_camera() -> Result<IMFActivate> {
         }
         // This entire array of owned COM references is allocated by MF.
         let devices = std::slice::from_raw_parts_mut(list, count as usize);
-        let first = devices.first_mut().and_then(Option::take);
+        let first = if select {
+            devices.first_mut().and_then(Option::take)
+        } else {
+            None
+        };
         ptr::drop_in_place(devices);
         CoTaskMemFree(Some(list.cast()));
-        first.ok_or_else(|| E_FAIL.into())
+        Ok((count, first))
     }
 }
 
@@ -223,7 +236,7 @@ pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()>
     if !live() {
         return Err(E_ABORT.into());
     }
-    let activation = first_camera()?;
+    let activation = enumerate(true)?.1.ok_or(E_FAIL)?;
     let attrs = attributes()?;
     let (tx, rx) = mpsc::sync_channel(1);
     let layout = Arc::new(OnceLock::new());

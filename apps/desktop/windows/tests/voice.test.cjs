@@ -98,7 +98,11 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(visual.voiceVisualReady(), false);
   publish(null, true);
   assert.equal(visual.voiceVisualReady(), true);
+  assert.equal(visual.voiceCameraReady(), false);
+  publish(null, true, true);
+  assert.equal(visual.voiceCameraReady(), true);
   publish(null, false);
+  assert.equal(visual.voiceCameraReady(), false);
   assert.equal(visual.voiceVisualReady(), false);
   assert.equal(typeof visual.voiceHome, 'function');
   assert.equal(typeof visual.voiceChooseAudioRoute, 'function');
@@ -129,6 +133,14 @@ test('a failed, missing or incompatible helper proof never advertises a visual c
   assert.equal(await result(''), false);
   assert.equal(await result('pepper-visual/2'), false);
   assert.equal(await result('pepper-presenter/1'), false);
+  const { cameraProbe } = require('../electron/voice.cjs');
+  for (const present of [true, false]) {
+    assert.equal(await cameraProbe('helper', (_, args, options, done) => {
+      assert.deepEqual(args, ['--camera-present']);
+      done(present ? null : new Error(), 'pepper-camera/1');
+      return {};
+    }), present);
+  }
 });
 
 test('missing endpoints or a late device check cannot authorize capture', async () => {

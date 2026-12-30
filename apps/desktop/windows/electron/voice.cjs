@@ -25,10 +25,16 @@ function probe(binary, run = execFile) {
 
 // The normal version probe stays byte-compatible with voice-only packages.
 function visualProbe(binary, run = execFile) {
+  return probeFeature(binary, run, '--visual-version', 'pepper-visual/1', 15000);
+}
+function cameraProbe(binary, run = execFile) {
+  return probeFeature(binary, run, '--camera-present', 'pepper-camera/1', 2000);
+}
+function probeFeature(binary, run, argument, version, timeout) {
   return new Promise(resolve => {
-    const child = run(binary, ['--visual-version'],
-      { windowsHide: true, timeout: 15000, maxBuffer: 64 }, (error, output) =>
-        resolve(!error && output.trim() === 'pepper-visual/1'));
+    const child = run(binary, [argument],
+      { windowsHide: true, timeout, maxBuffer: 64 }, (error, output) =>
+        resolve(!error && output.trim() === version));
     child.stdin?.end();
   }).catch(() => false);
 }
@@ -370,4 +376,4 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
   return { call, reset, accountReply, hide: () => active?.media?.hide() };
 }
 
-module.exports = { probe, visualProbe, createVoice, audioControls };
+module.exports = { probe, visualProbe, cameraProbe, createVoice, audioControls };

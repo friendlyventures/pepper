@@ -35,7 +35,7 @@ function canPreview(raw: string) {
 }
 
 const voice = (runtime as typeof runtime & {
-  voice?: import('../../../../mobile/callSession').VoiceEngine & { voiceVisualReady?(): boolean };
+  voice?: import('../../../../mobile/callSession').VoiceEngine & { voiceVisualReady?(): boolean; voiceCameraReady?(): boolean };
 }).voice;
 
 const modules = {
@@ -49,7 +49,7 @@ const modules = {
     ...voice,
     // contextBridge freezes values. Read the proof through a function so
     // the next capability sync sees it without restarting the renderer.
-    get videoSupported() { return voice?.voiceVisualReady?.() === true; },
+    get videoSupported() { return voice?.voiceCameraReady?.() === true; },
     get screenSendSupported() { return voice?.voiceVisualReady?.() === true; },
     get screenReceiveSupported() { return voice?.voiceVisualReady?.() === true; },
     request: runtime.request, preview: runtime.preview, canPreview,

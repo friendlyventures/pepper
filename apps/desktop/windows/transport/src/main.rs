@@ -302,7 +302,13 @@ fn main() {
             return;
         }
         #[cfg(all(windows, feature = "visual-call"))]
-        if mode == "--visual-version" {
+        if mode == "--camera-present" {
+            if visual::capture::camera_present() {
+                println!("pepper-camera/1");
+                return;
+            }
+            std::process::exit(2);
+        } else if mode == "--visual-version" {
             if voice::visual::available() {
                 println!("pepper-visual/1");
                 return;

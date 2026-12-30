@@ -35,6 +35,10 @@ impl Drop for Apartment {
     }
 }
 
+pub fn camera_present() -> bool {
+    camera::present()
+}
+
 /// Sensor-free platform check. Never open a picker or enumerate cameras here.
 pub fn supported() -> bool {
     let Ok(_apt) = Apartment::start(RO_INIT_MULTITHREADED) else {

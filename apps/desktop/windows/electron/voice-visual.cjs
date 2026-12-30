@@ -178,7 +178,7 @@ function mediaSession(account, caller, host, send, cameraConsent) {
 // A capable binary is not proof that the restricted worker can render from
 // this install. Check once on the first authenticated sync. A late result
 // cannot activate a different session, and no credentials enter the probe.
-function readiness(check, publish) {
+function readiness(check, publish, camera) {
   let current;
   let newest = 0;
   function reset() {
@@ -198,13 +198,16 @@ function readiness(check, publish) {
     if (current?.ready) publish(false);
     const attempt = { key, ready: false };
     current = attempt;
-    void check().then(ok => {
+    void check().then(async ok => {
       if (current !== attempt || !ok) return;
+      // A computer without a camera can still send and receive screens.
+      if (camera) attempt.camera = await camera().catch(() => false);
+      if (current !== attempt) return;
       attempt.ready = true;
-      publish(true);
+      publish(true, attempt.camera === true);
     });
   }
-  return { reset, sync, ready: () => current?.ready === true };
+  return { reset, sync, ready: () => current?.ready === true, camera: () => current?.camera === true };
 }
 
 module.exports = { mediaSession, readiness };

@@ -17,7 +17,11 @@ const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runti
 const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 let visualReady = false;
-if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready) => { visualReady = ready === true; });
+let cameraReady = false;
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera) => {
+  visualReady = ready === true;
+  cameraReady = visualReady && camera === true;
+});
 module.exports = {
   ...(voice && {
     voice: {
@@ -37,6 +41,7 @@ module.exports = {
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
       ...(voice === 'visual' && {
         voiceVisualReady: () => visualReady,
+        voiceCameraReady: () => cameraReady,
         voiceMediaPermission: async () => navigator.userActivation.isActive &&
           ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
