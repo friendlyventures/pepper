@@ -140,7 +140,10 @@ def verify(args, now):
         authenticate(key, pages / signature, pages / target)
         del files[signature]
     inline = SUITE / "InRelease"
-    require(authenticate(key, pages / inline) == release.read_bytes(), "Mismatched InRelease")
+    # Older gpgv includes the separator LF before the cleartext signature.
+    signed = authenticate(key, pages / inline)
+    expected = release.read_bytes()
+    require(signed in (expected, expected + b"\n"), "Mismatched InRelease")
     del files[inline]
 
     date = parsedate_to_datetime(re.search(rb"^Date: (.+)$", release.read_bytes(), re.M)[1].decode())
