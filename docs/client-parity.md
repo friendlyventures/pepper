@@ -16,6 +16,12 @@ Start with the outcome a person expects. A keyboard shortcut, a native sheet, or
 | Open a group containing two people with the same name | The roster distinguishes joined members by stable ID prefixes. Check the target in the removal confirmation and cancel. |
 | Browse Shared links | Check a rich card, a broken thumbnail, a removed preview, and two links in one post. Verify the destination and date for each. Opening the list should make no requests to those sites. |
 
+## Deleting messages
+
+On iOS, Android, macOS, Windows and Linux, send five short test messages in Saved Messages. Delete the third. At the live end, the first two should slide down together and the last two should stay still. Then delete the last message. Try two separated selections and deleting the last message on a day. The transcript should close only the space that disappeared, including any date label that went away. Check with reduced motion and after scrolling into older history. Paging alone should never look like a deletion.
+
+The slide follows the change in the transcript. The particle effect needs a visible bubble. Mobile captures one bubble from the message menu. For a selection or a deletion arriving from another device, mobile closes the gaps without keeping snapshots through a series of network requests. Desktop can capture several visible bubbles just before the rows disappear. Canceling or failing a deletion should leave the remaining messages and draft in place.
+
 ## Other screens
 
 Compare pins, search and result jumps, unread counts, reply and reaction actions, forwarding options, group editing, invitation controls and account settings. Check the same actions after backgrounding, including an unsent draft. For updates, distinguish signed mobile bundles, desktop installers and store-managed builds.
