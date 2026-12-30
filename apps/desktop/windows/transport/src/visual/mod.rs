@@ -1,9 +1,13 @@
 //! Opt-in Windows codec stage. Synchronous inbox transforms only, owned by a
-//! dedicated MTA worker. No camera, audio, capture, IPC, or device enumeration.
+//! dedicated MTA worker. Capture and presentation are separately gated.
 //! Construct fresh codecs on a source/epoch change. Discard a codec after an
 //! error and restart decoding at a validated IDR.
 mod annex_b;
+#[cfg(feature = "visual-capture")]
+pub mod capture;
 mod decoder;
+#[cfg(feature = "visual-present")]
+pub mod present;
 pub use decoder::{Decoder, Frame};
 #[cfg(test)]
 mod tests;
