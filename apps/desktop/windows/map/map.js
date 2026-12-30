@@ -43,6 +43,11 @@ function cameraChanged() {
 
 function createMap() {
   if (map || failed) return;
+  // A cached SDK can initialize before Electron lays out the new frame.
+  if (!innerWidth || !innerHeight) {
+    window.addEventListener('resize', createMap, { once: true });
+    return;
+  }
   try {
     const center = coordinate();
     map = new mapkit.Map(viewport, {

@@ -35,14 +35,14 @@ function frame(innerWidth = 300) {
       setCenterAnimated(center) { this.center = center; }
     },
   });
-  vm.runInNewContext(fs.readFileSync(require.resolve('../map/map.js'), 'utf8'), {
-    window, document, mapkit, innerWidth, innerHeight: 200, matchMedia: () => ({ matches: false }),
-  });
+  const context = { window, document, mapkit, innerWidth, innerHeight: 200, matchMedia: () => ({ matches: false }) };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../map/map.js'), 'utf8'), context);
   return {
     scripts, messages, cameras, parent, get map() { return map; },
     post(data, sender = {}) {
       window.dispatchEvent(Object.assign(new Event('message'), { origin, source: parent, data }, sender));
     },
+    resize(width) { context.innerWidth = width; window.dispatchEvent(new Event('resize')); },
     start() { scripts[0].onload(); mapkit.dispatchEvent(new Event('configuration-change')); },
   };
 }
@@ -86,12 +86,15 @@ test('transfer a panned view once without moving the marker or overriding later 
   sheet.map.cameraDistance = 200;
   sheet.map.dispatchEvent(new Event('region-change-end'));
   const camera = sheet.cameras.at(-1);
-  const detached = frame(600);
+  const detached = frame(0);
   detached.post({ ...scene, camera });
   detached.start();
+  assert.equal(detached.map, undefined);
+  detached.post({ ...scene, camera, latitude: 51.5 });
+  detached.resize(600);
   assert.equal(detached.map.center.latitude, 50);
   assert.equal(detached.map.cameraDistance, 400);
-  assert.equal(detached.map.pin.coordinate.latitude, 51);
+  assert.equal(detached.map.pin.coordinate.latitude, 51.5);
   detached.map.center = { latitude: 49, longitude: 0 };
   detached.post({ ...scene, camera, latitude: 52 });
   assert.equal(detached.map.center.latitude, 49);
