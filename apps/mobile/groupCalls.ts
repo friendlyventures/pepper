@@ -174,20 +174,31 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     void begin(a, !!incoming);
   }
   async function begin(a: Attempt, incoming: boolean) {
+    const deadline = Date.now() + 30000;
+    const fresh = () => valid(a) && !base?.busy && Date.now() < deadline && (incoming
+      ? room?.id === a.id && room.state === 'invited' && room.expiresAt > Date.now()
+      : !room && eligible === a.group && performance.now() < synced + 45000);
+    function cancel() {
+      if (attempt !== a) return;
+      attempt = undefined;
+      if (incoming && room && room.expiresAt <= Date.now()) clear();
+      emit();
+    }
     try {
+      if (!fresh()) return cancel();
       const ok = await engine.voicePermission();
       if (attempt !== a) return;
       a.waitingPermission = false;
-      if (!ok || !valid(a) || base?.busy) {
-        attempt = undefined;
-        emit();
-        return;
-      }
+      if (!ok || !fresh()) return cancel();
       a.preparing = true;
       emit();
       await binding.prepareAudio?.();
-      if (!valid(a) || base?.busy || !await engine.groupOpen(a.id)) throw Error();
-      if (!valid(a)) { void engine.groupClose(a.id).catch(() => {}); return; }
+      if (!fresh()) return cancel();
+      if (!await engine.groupOpen(a.id)) throw Error();
+      if (!fresh()) {
+        void engine.groupClose(a.id).catch(() => {});
+        return cancel();
+      }
       a.opened = true;
       live = { id: a.id, peer: a.group, phase: 'connecting', muted: false, minimized: false,
         kind: 'voice', room: room ?? { starter: self, members: [], joining: [self] } };
@@ -311,7 +322,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       if (page.more && command.op === 'sync' && command.after !== undefined) { cursor = 0; dirty = true; }
     }
     const r = page.active;
-    if (!r) {
+    if (!r || (r.state === 'invited' && r.expiresAt <= Date.now())) {
       if (room || (attempt && (attempt.lease || (command.op !== 'sync' && command.op !== 'seen')))) clear();
       return;
     }
@@ -392,7 +403,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     syncing = true;
     dirty = false;
     next = performance.now() + (live ? 10000 : 15000);
-    post({ op: 'sync', probe: !busy() && probe() || undefined, after: cursor || undefined });
+    post({ op: 'sync', probe: !live && !closing ? attempt?.group ?? probe() : undefined, after: cursor || undefined });
   }
   const direct = create({ ...binding, publish(actions) {
     base = actions;

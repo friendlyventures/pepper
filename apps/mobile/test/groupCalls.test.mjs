@@ -132,3 +132,28 @@ test('leaving during discovery cancels the pending address exchange', async t =>
   await settle();
   assert.ok(!d.requests.some(c => c.op === 'signal'));
 });
+
+test('delayed microphone consent cannot start a stale group call or join an expired invitation', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  for (const incoming of [false, true]) {
+    const d = fixture(incoming ? { ...room, starter: 'bob', state: 'invited', edges: [],
+      joining: ['bob'], expiresAt: Date.now() + 1000 } : null);
+    const pending = Promise.withResolvers();
+    d.engine.voicePermission = () => pending.promise;
+    await d.wake();
+    d.view.observe(group);
+    await settle();
+    if (incoming) d.view.answer('call', 'voice');
+    else d.view.start(group, 'voice');
+    assert.equal(d.calls.pauseForPermission(), true);
+    t.mock.timers.tick(incoming ? 1100 : 47000);
+    d.calls.foreground();
+    await settle();
+    pending.resolve(true);
+    await settle();
+    assert.equal(d.actions.includes('open'), false);
+    assert.equal(d.requests.some(c => c.op === 'start' || c.op === 'join'), false);
+    assert.equal(d.view.busy, false);
+    d.calls.dispose();
+  }
+});
