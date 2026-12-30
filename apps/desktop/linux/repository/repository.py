@@ -61,12 +61,12 @@ def package_index(deb, version, arch, sha):
     # dpkg-deb reads the control document without installing or executing the package.
     control = subprocess.check_output(["dpkg-deb", "--field", deb]).decode().rstrip()
     require("\n\n" not in control, "Unexpected package control paragraph")
-    for field, value in (("Package", "pepper"), ("Version", version), ("Architecture", arch)):
+    for field, value in (("Package", "pepper-messenger"), ("Version", version), ("Architecture", arch)):
         actual = re.findall(rf"^{field}:[ \t]*(.*)$", control, re.I | re.M)
         require(actual == [value], f"Unexpected {field} in {deb.name}")
     require(not re.search(r"^(Filename|Size|SHA\d+|MD5sum):", control, re.I | re.M),
             "Package cannot supply repository fields")
-    return (f"{control}\nFilename: pool/main/p/pepper/{deb.name}\n"
+    return (f"{control}\nFilename: pool/main/p/pepper-messenger/{deb.name}\n"
             f"Size: {deb.stat().st_size}\nSHA256: {sha}\n\n").encode()
 
 
@@ -82,7 +82,7 @@ def generate(args, date, pages):
     require(archs, "No Pepper packages")
     sums = []
     indexes = []
-    pool = pages / "pool/main/p/pepper"
+    pool = pages / "pool/main/p/pepper-messenger"
     pool.mkdir(parents=True)
     if args.previous:
         for arch, deb in previous_packages(args.previous, key, version).items():

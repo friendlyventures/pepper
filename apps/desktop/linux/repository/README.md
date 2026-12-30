@@ -1,6 +1,8 @@
 # Pepper Linux beta repository
 
-Publish one version of Pepper for each supported architecture. The portable
+The Debian package and launcher are both named `pepper-messenger` to avoid
+a name collision with Ubuntu’s `pepper` package. Install with
+`sudo apt install pepper-messenger`. The portable
 AppImage and the Debian package are GitHub release assets in
 `friendlyventures/pepper-linux`. A separate GitHub Pages deployment of the
 Debian package and its signed index lets APT handle subsequent upgrades.
