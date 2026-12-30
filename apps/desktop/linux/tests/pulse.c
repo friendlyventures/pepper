@@ -6,6 +6,22 @@
 int main(void) {
     const char *server = getenv("PULSE_SERVER");
     assert(server && !strncmp(server, "unix:/", 6));
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    // Reserve the same inherited descriptors as Electron. The child
+    // process starts without any other inherited application handles.
+    int fd = sockets[0] == 4 ? 4 : 3;
+    assert(dup2(sockets[0], fd) == fd);
+    int copy = pepper_media_socket(fd);
+    assert(copy >= 5 && (fcntl(copy, F_GETFD) & FD_CLOEXEC));
+    assert(pepper_media_socket(1) == -1);
+    char byte;
+    assert(write(sockets[1], "a", 1) == 1 && read(copy, &byte, 1) == 1 && byte == 'a');
+    close(copy);
+    if (fd != sockets[0]) close(fd);
+    close(sockets[0]);
+    close(sockets[1]);
+
     Audio *a = pepper_pcm_open(1);
     assert(a && !strcmp(a->source, "pepper_test") && !strcmp(a->sink, "pepper_out"));
     assert(!a->mic);

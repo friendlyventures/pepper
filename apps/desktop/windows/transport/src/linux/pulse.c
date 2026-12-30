@@ -3,8 +3,26 @@
 #include <pulse/pulseaudio.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+// Electron's extra stdio channels on Linux are anonymous socket pairs.
+// Only duplicate them when a mutually authorized media call opts in.
+int pepper_media_socket(int fd) {
+    int type = 0;
+    struct sockaddr_un peer = {0};
+    socklen_t len = sizeof type, size = sizeof peer;
+    if ((fd != 3 && fd != 4) ||
+        getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) || type != SOCK_STREAM ||
+        getpeername(fd, (struct sockaddr *)&peer, &size) ||
+        peer.sun_family != AF_UNIX || size > offsetof(struct sockaddr_un, sun_path))
+        return -1;
+    return fcntl(fd, F_DUPFD_CLOEXEC, 5);
+}
 
 #define OUTPUTS 16
 #define FRAME 1920u   // 20 ms of 48 kHz S16 mono in bytes
