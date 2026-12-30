@@ -341,6 +341,8 @@ test('losing the last route gives thirty seconds from the first loss report', as
   assert.equal(d.media.includes('close'), false);
   t.mock.timers.tick(1);
   await d.tick(false);
+  assert.equal(d.view.current.failure, 'Connection lost');
+  d.view.end('call');
   assert.equal(d.view.current, undefined);
   assert.equal(d.media.at(-1), 'close');
   assert.equal(d.requests.at(-1).action, 'end');
@@ -708,6 +710,8 @@ test('only a leased call keeps background audio and camera always stops', async 
   assert.equal(actions.filter(x => x === 'startCamera').length, 1);
   d.engine.voiceLease = async () => false;
   await d.wake();
+  assert.equal(d.view.current.failure, 'Connection lost');
+  d.view.end('call');
   assert.equal(d.view.current, undefined);
   assert.ok(d.media.includes('close'));
   d.calls.dispose();
@@ -819,4 +823,41 @@ test('an external camera can attach and detach between calls without changing sc
   }
   assert.deepEqual(actions, []);
   d.calls.dispose();
+});
+
+test('cancel while permission is pending never dials or plays a cue', async t => {
+  const grant = Promise.withResolvers();
+  const heard = [];
+  const d = device({ permission: grant.promise, visual: { voiceTone: async (_, cue) => heard.push(cue) } });
+  t.after(() => d.calls.dispose());
+  await d.wake();
+  d.view.start('other', 'voice');
+  assert.equal(d.view.current.phase, 'calling');
+  d.view.end(d.view.current.id);
+  grant.resolve(true);
+  await settle();
+  assert.equal(d.view.current, undefined);
+  assert.deepEqual(d.requests.map(r => r.action), ['sync']);
+  assert.deepEqual(heard, []);
+});
+
+test('unanswered video gives one terminal cue before returning to its outcome', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const heard = [];
+  const { d } = visualDevice();
+  t.after(() => d.calls.dispose());
+  d.engine.voiceTone = async (_, cue) => heard.push(cue);
+  await d.wake();
+  d.view.start('other', 'video');
+  await settle();
+  d.page.history.push({ ...d.page.active, mode: 'video', outcome: 'missed', answeredAt: null, seq: 1 });
+  d.page.active = null;
+  await d.wake();
+  await d.wake();
+  assert.equal(d.view.current.failure, 'No answer');
+  assert.deepEqual(heard, ['connecting', 'busy']);
+  t.mock.timers.tick(2300);
+  assert.equal(d.view.current, undefined);
+  assert.equal(d.view.history[0].kind, 'video');
+  assert.deepEqual(heard, ['connecting', 'busy']);
 });

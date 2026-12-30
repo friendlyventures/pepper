@@ -13,7 +13,7 @@ function pair(t, unmute) {
   const ended = [];
   function device(me, peer, sibling = false) {
     const direction = me === 'a' ? 'outgoing' : 'incoming';
-    const errors = [];
+    const errors = [], cues = [];
     let view, dial;
     const controller = createCalls({
       approved: id => id === peer, uuid: () => 'call-' + ++seq,
@@ -47,6 +47,7 @@ function pair(t, unmute) {
           } };
       },
       engine: {
+        async voiceTone(_, cue) { cues.push(cue); return true; },
         async voicePermission() { return true; },
         async voiceOpen() { return me; },
         async voiceConnect() { dial = Promise.withResolvers(); return dial.promise; },
@@ -55,7 +56,7 @@ function pair(t, unmute) {
       },
     });
     t.after(() => controller.dispose());
-    return { errors, controller, get view() { return view; }, get dial() { return dial; } };
+    return { errors, cues, controller, get view() { return view; }, get dial() { return dial; } };
   }
   const a = device('a', 'b'), b = device('b', 'a'), sibling = device('b', 'a', true);
   async function sync() {
@@ -93,16 +94,16 @@ test('both devices explain interrupted setup once even when the other dial fails
     assert.deepEqual(ended.at(-1), [first === b ? 'b' : 'a', id]);
     assert.equal(ended.length, i + 1);
     for (const d of [a, b]) {
-      assert.equal(d.view.current, undefined);
+      assert.equal(d.view.current.failure, 'Couldn’t connect');
       assert.equal(d.view.history[0].id, id);
-      assert.equal(d.errors.length, i + 1);
-      assert.equal(d.errors[i].retryPeer, d === a ? 'b' : undefined);
-      assert.match(d.errors[i].message, d === first ? /between these devices/ : /before audio connected/);
+      assert.deepEqual(d.errors, []);
+      assert.equal(d.cues.filter(c => c === 'busy').length, i + 1);
+      d.view.end(id);
+      assert.equal(d.view.current, undefined);
     }
     (first === b ? a : b).dial.resolve(false);
     await sync();
-    assert.equal(a.errors.length, i + 1);
-    assert.equal(b.errors.length, i + 1);
+    for (const d of [a, b]) assert.equal(d.cues.filter(c => c === 'busy').length, i + 1);
     assert.deepEqual(sibling.errors, []);
   }
 });
@@ -133,6 +134,6 @@ test('native dial success alone cannot hide an interruption before audio starts'
   await sync();
   unmute.resolve(true);
   await flush();
-  assert.equal(a.view.current, undefined);
-  assert.equal(a.errors.length, 1);
+  assert.equal(a.view.current.failure, 'Couldn’t connect');
+  assert.deepEqual(a.errors, []);
 });

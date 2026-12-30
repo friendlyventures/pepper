@@ -68,7 +68,9 @@ test('repeat connected snapshots cannot extend the 30-second setup deadline', as
   t.mock.timers.tick(1000);
   d.calls.tick();
   await flush();
-  assert.equal(d.errors.length, 1);
+  assert.deepEqual(d.errors, []);
+  assert.equal(d.view.current.failure, 'Couldn’t connect');
+  d.view.end('call');
   assert.equal(d.view.current, undefined);
   d.connect.resolve(true);
   await flush();

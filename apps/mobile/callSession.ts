@@ -105,7 +105,7 @@ type Binding = {
   uuid(): string;
   prepareAudio?(): Promise<void>;
   publish(actions: CallActions | undefined): void;
-  failed(message: string, retryPeer?: string): void;
+  failed(message: string): void;
 };
 type VoiceAction = { id: string; action: 'end' | 'stopScreen' | 'mute'; muted?: boolean };
 type Retry = { generation: number; at: number; sent: boolean; dialing: boolean; revoked?: boolean };
@@ -224,7 +224,7 @@ export function createCalls(binding: Binding) {
   }
   let history: CallRecord[] = [];
   let historyOpen = false;
-  let permission: { preparing: boolean } | undefined;
+  let permission: { preparing: boolean; outgoing?: LiveCall } | undefined;
   let resumePermission: (() => void) | undefined;
   let foreground: Promise<void> | undefined;
   let paused = false;
@@ -341,6 +341,25 @@ export function createCalls(binding: Binding) {
 
   // Local effects only. Native owns focus, quiet mode and system incoming
   // calls. A mailbox refresh must never restart a loop or replay a chime.
+  // Media and signaling end immediately. Keep only the outcome visible
+  // long enough to hear the terminal cue, without blocking a new ring.
+  let outcome: LiveCall | undefined;
+  let dismissal: ReturnType<typeof setTimeout> | undefined;
+  function clearOutcome() {
+    clearTimeout(dismissal);
+    outcome = undefined;
+  }
+  function finish(call: LiveCall, failure: string) {
+    if (disposed || inBackground || !approved(call.peer)) return;
+    clearOutcome();
+    outcome = { id: call.id, peer: call.peer, kind: call.kind, phase: 'failed',
+      failure, muted: false, minimized: call.minimized };
+    dismissal = setTimeout(() => {
+      outcome = undefined;
+      emit();
+    }, 2200);
+  }
+
   let sounding: { id: string; phase: LiveCall['phase'] } | undefined;
   let reconnectTone: ReturnType<typeof setTimeout> | undefined;
   function play(id: string, cue: Cue) {
@@ -360,11 +379,8 @@ export function createCalls(binding: Binding) {
     clearTimeout(reconnectTone);
     sounding = next && { id: next.id, phase: next.phase };
     if (last && last.id !== next?.id) {
-      const declined = (last.phase === 'calling' || last.phase === 'ringing') &&
-        history.some(row => row.id === last.id && row.outcome === 'declined');
       if (disposed || inBackground || next || systemCall || last.phase === 'incoming') play(last.id, 'stop');
-      else if (declined) play(last.id, 'busy');
-      else play(last.id, 'disconnected');
+      else play(last.id, outcome?.id === last.id ? 'busy' : 'disconnected');
     }
     if (!next) return;
     const { id, phase } = next;
@@ -374,7 +390,11 @@ export function createCalls(binding: Binding) {
       }, 500);
     } else if (phase === 'active') {
       play(id, last?.phase === 'reconnecting' || !last ? 'stop' : 'connected');
-    } else play(id, phase === 'ringing' ? 'ringback' : phase === 'calling' ? 'connecting' : phase);
+    } else if (phase !== 'failed') {
+      // A quick answer may go from Calling directly to Connecting.
+      if (phase === 'connecting' && last?.id === id && last.phase === 'calling') return;
+      play(id, phase === 'ringing' ? 'ringback' : phase === 'calling' ? 'connecting' : phase);
+    }
   }
 
   // Only a mounted incoming call surface can acknowledge presentation.
@@ -391,6 +411,7 @@ export function createCalls(binding: Binding) {
 
   function emit() {
     if (disposed || !snapshot) return;
+    if (outcome && (current || permission || systemCall || !approved(outcome.peer))) clearOutcome();
     feedback();
     if (current?.phase !== 'active') {
       picker = undefined;
@@ -402,8 +423,8 @@ export function createCalls(binding: Binding) {
       presented,
       chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
       observe, video: publishedVideo, audioClaimed: !!(attempt || permission?.preparing || systemCall?.state === 'connected'),
-      current, history, historyOpen, missed: snapshot.missed,
-      busy: !!(current || systemCall || permission || attempt || closing),
+      current: current ?? permission?.outgoing ?? outcome, history, historyOpen, missed: snapshot.missed,
+      busy: !!(outcome || current || systemCall || permission || attempt || closing),
       canCall: canStart,
       start(peer, kind) {
         if (canStart(peer, kind)) void consent(peer, kind);
@@ -468,7 +489,10 @@ export function createCalls(binding: Binding) {
   async function consent(peer: string, kind: CallKind, incoming?: string) {
     if (disposed || !approved(peer)) return;
     const requestedAt = Date.now();
-    const ticket = { preparing: false };
+    const id = incoming ?? binding.uuid();
+    const ticket = { preparing: false, outgoing: incoming ? undefined : {
+      id, peer, kind, phase: 'calling' as const, muted: false, minimized: false,
+    } };
     permission = ticket;
     emit();
     const video = kind === 'video';
@@ -498,7 +522,6 @@ export function createCalls(binding: Binding) {
       }
     }
     permission = undefined;
-    const id = incoming ?? binding.uuid();
     consentPending = true;
     attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video,
       operation: 0, muteRevision: 0 };
@@ -513,6 +536,19 @@ export function createCalls(binding: Binding) {
   }
 
   function end(id: string) {
+    if (disposed) return;
+    if (outcome?.id === id) {
+      clearOutcome();
+      return emit();
+    }
+    if (permission?.outgoing?.id === id) {
+      permission = undefined;
+      return emit();
+    }
+    endCall(id);
+  }
+
+  function endCall(id: string) {
     if (systemCall) return systemAction(id, 'end');
     if (disposed || current?.id !== id) return;
     permission = undefined;
@@ -526,21 +562,14 @@ export function createCalls(binding: Binding) {
   }
 
   const failure = {
-    invite: 'Couldn’t reach your contact to start the call.',
-    accept: 'Couldn’t confirm your answer. The call may have ended.',
-    open: 'This device couldn’t start call audio. Check your microphone and audio output.',
-    signal: 'The devices couldn’t exchange connection details.',
-    connect: 'Audio couldn’t connect between these devices. Try switching networks.',
-    ended: 'The call ended before audio connected.',
-    lease: 'Lost contact with your node. Check your connection.',
-    mute: 'Couldn’t update the microphone. The call ended.',
-    lost: 'The audio connection was lost.',
+    invite: 'Call failed', accept: 'Couldn’t answer', open: 'Audio unavailable',
+    signal: 'Call failed', connect: 'Couldn’t connect', lease: 'Connection lost',
+    mute: 'Microphone unavailable', lost: 'Connection lost',
   };
   function fail(a: Attempt, stage: keyof typeof failure) {
-    if (disposed || attempt !== a) return;
-    const retry = a.caller && current?.kind === 'voice' && current.connectedAt === undefined;
-    end(a.id);
-    binding.failed(failure[stage], retry ? a.peer : undefined);
+    if (disposed || attempt !== a || current?.id !== a.id) return;
+    finish(current, failure[stage]);
+    endCall(a.id);
   }
 
   // The observer is the device's authenticated account endpoint. A peer
@@ -974,15 +1003,17 @@ export function createCalls(binding: Binding) {
       return;
     }
     systemCall = undefined;
-    // Nodes record an answered invitation as completed even when one device
-    // closes before the other can start audio. Local hangup already retired
-    // the attempt. A ringing sibling never owned one.
-    const pending = attempt;
-    const interrupted = pending && current && current.connectedAt === undefined &&
-      (!live || live.id !== pending.id) && (pending.setupAt !== undefined ||
-        (pending.caller && page.history.some(row => row.id === pending.id && row.answeredAt != null)));
-    const retryVoice = current?.kind === 'voice' && !live;
     if (!live || !approved(live.peer)) {
+      // A local cancel already retired the attempt. An unanswered
+      // sibling never owned it. Neither should hear a failure.
+      if (!live && current && attempt && current.connectedAt === undefined) {
+        const row = history.find(item => item.id === attempt?.id);
+        if (attempt.caller || attempt.setupAt !== undefined) {
+          finish(current, row?.outcome === 'declined' ? 'Call declined'
+            : row?.outcome === 'missed' ? 'No answer'
+            : attempt.setupAt !== undefined ? 'Couldn’t connect' : 'Call failed');
+        }
+      }
       closeMedia();
       current = undefined;
     } else {
@@ -1033,8 +1064,6 @@ export function createCalls(binding: Binding) {
     }
     emit();
     markSeen();
-    if (interrupted && approved(pending.peer))
-      binding.failed(failure.ended, pending.caller && retryVoice ? pending.peer : undefined);
   }
 
   // Only a fresh, authenticated reply for this accepted pair can extend
@@ -1322,6 +1351,7 @@ export function createCalls(binding: Binding) {
     tick,
     dispose() {
       disposed = true;
+      clearOutcome();
       feedback();
       permission = undefined;
       resumePermission?.();
