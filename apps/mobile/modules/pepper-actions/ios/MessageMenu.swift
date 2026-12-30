@@ -137,7 +137,22 @@ final class MessageMenu: UIView, UITextViewDelegate {
   private var previewText: PreviewText?
   private var croppedTop = false
   private var croppedBottom = false
-  private let edgeFade = CAGradientLayer()
+  private static let edgeDepth: CGFloat = 12
+  // Stretch only the opaque centre. The two ramps stay twelve points deep
+  // regardless of the height of the keyboard, the picker or the message.
+  private static let edgeFade: UIImage = {
+    let size = CGSize(width: 1, height: 2 * edgeDepth + 1)
+    let ramp = CAGradientLayer()
+    ramp.frame = CGRect(origin: .zero, size: size)
+    let black = UIColor.black.cgColor
+    let clear = UIColor.clear.cgColor
+    ramp.colors = [clear, black, black, clear]
+    let stop = edgeDepth / size.height
+    ramp.locations = [0, NSNumber(value: stop), NSNumber(value: 1 - stop), 1]
+    return UIGraphicsImageRenderer(size: size).image { ramp.render(in: $0.cgContext) }
+      .resizableImage(withCapInsets: UIEdgeInsets(top: edgeDepth, left: 0, bottom: edgeDepth, right: 0),
+                      resizingMode: .stretch)
+  }()
   private let backdrop = UIVisualEffectView()
   private let dim = UIControl()
   private let strip = UIStackView()
@@ -399,7 +414,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
   }
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    if scrollView === preview { updateFade() }
+    if scrollView === preview, !closing { updateFade() }
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {
@@ -414,29 +429,17 @@ final class MessageMenu: UIView, UITextViewDelegate {
     menu.isHidden = selecting
   }
 
-  // Only soften cut edges. As the user scrolls to either end of a tall
-  // preview the first and last lines should become completely readable.
-  private func updateFade() {
-    // A mask sized to the model layer would clip the in-flight snapshot
-    // to its destination height before the viewport gets there.
-    guard !opening, !closing else { return }
+  // Move the ramps outside the viewport at a readable edge. Animating the
+  // mask's frame alongside the scroll view gives both the same spring,
+  // including when a dismissal reverses the lift partway through.
+  private func updateFade(uncovered: Bool = false) {
+    guard let mask = preview.mask else { return }
     let rect = preview.bounds
-    let top = croppedTop || rect.minY > 0.5
-    let bottom = croppedBottom || rect.maxY < source.height - 0.5
-    guard rect.height > 0, top || bottom else {
-      preview.layer.mask = nil
-      return
-    }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    let full = UIColor.black.cgColor
-    let clear = UIColor.clear.cgColor
-    let fade = min(0.4, 12 / rect.height)
-    edgeFade.frame = rect
-    edgeFade.colors = [top ? clear : full, full, full, bottom ? clear : full]
-    edgeFade.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
-    preview.layer.mask = edgeFade
-    CATransaction.commit()
+    let depth = Self.edgeDepth
+    let top = uncovered ? 0 : croppedTop ? depth : min(depth, max(0, rect.minY))
+    let bottom = uncovered ? 0 : croppedBottom ? depth : min(depth, max(0, source.height - rect.maxY))
+    mask.frame = rect.insetBy(dx: -depth, dy: -depth)
+      .inset(by: UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0))
   }
 
   func show(in window: UIWindow, pressedScale: CGFloat) {
@@ -469,6 +472,8 @@ final class MessageMenu: UIView, UITextViewDelegate {
     } else {
       preview.alpha = 0
     }
+    preview.mask = UIImageView(image: Self.edgeFade)
+    updateFade(uncovered: true)
     bubble?.alpha = 0.01
     let menuEffect = menu.effect
     menu.effect = nil
@@ -483,11 +488,11 @@ final class MessageMenu: UIView, UITextViewDelegate {
       self.preview.alpha = 1
       self.preview.transform = .identity
       self.preview.frame = destination
+      self.updateFade()
       self.menu.transform = .identity
     } completion: { _ in
       guard !self.closing else { return }
       self.opening = false
-      self.updateFade()
     }
     UIAccessibility.post(notification: .screenChanged, argument: tray.isHidden ? actions.arrangedSubviews.first : strip.arrangedSubviews.first)
   }
@@ -667,7 +672,6 @@ final class MessageMenu: UIView, UITextViewDelegate {
       self.tray.effect = nil
       self.menu.effect = nil
     }
-    preview.layer.mask = nil
     bringSubviewToFront(preview)
     var returnFrame: CGRect?
     var backdropTravel: CGAffineTransform?
@@ -704,6 +708,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
         self.preview.transform = .identity
         self.preview.contentOffset = .zero
         self.preview.frame = returnFrame
+        self.updateFade(uncovered: true)
         self.tray.transform = CGAffineTransform(translationX: 0, y: travel)
           .scaledBy(x: 0.9, y: 0.9)
         self.menu.transform = CGAffineTransform(translationX: 0, y: returnFrame.maxY - self.menu.center.y)
