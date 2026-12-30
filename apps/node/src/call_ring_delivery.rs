@@ -5,7 +5,7 @@ use super::*;
 pub(in crate::store::calls) enum Sender {
     Gateway(reqwest::Client),
     #[cfg(test)]
-    Synthetic(tokio::sync::mpsc::UnboundedSender<Value>),
+    Synthetic(tokio::sync::mpsc::UnboundedSender<Value>, u16),
 }
 
 pub(super) struct Target {
@@ -18,6 +18,8 @@ pub(super) struct Target {
 pub(in crate::store::calls) struct Rings {
     pub(super) targets: Vec<Target>,
     pub(super) native: bool,
+    // Aggregate evidence of presentation. No per-device receipts or history.
+    pub(in crate::store::calls) ringing: bool,
 }
 
 impl Rings {
@@ -36,7 +38,7 @@ impl Rings {
             .collect();
         Ok(Self {
             targets,
-            native: false,
+            ..Self::default()
         })
     }
 
@@ -111,7 +113,11 @@ impl Target {
         tokio::spawn(async move {
             let body = json!({"route":route.route,"callRoute":route.call_route,"event":event,
                 "action":if stop {"stop"}else{"ring"},"expires":expires});
-            for delay in [0, 350, 1200, 3000] {
+            // Cross both the 5s federation clock allowance and the gateway's
+            // 8s in-flight lease after an ambiguous send. Reuse the exact
+            // event and deadline so the gateway can deduplicate each try.
+            let started = std::time::Instant::now();
+            for delay in [0, 350, 1200, 3500, 4000] {
                 if delay > 0 {
                     tokio::time::sleep(Duration::from_millis(delay)).await;
                 }
@@ -141,9 +147,9 @@ impl Target {
                 }
                 let status = match &sender {
                     #[cfg(test)]
-                    Sender::Synthetic(tx) => {
-                        let _ = tx.send(body);
-                        return;
+                    Sender::Synthetic(tx, initial) => {
+                        let _ = tx.send(body.clone());
+                        if delay == 0 && !stop { *initial } else { 204 }
                     }
                     Sender::Gateway(client) => client
                         .post(format!("{}/call-send", push::GATEWAY))
@@ -159,6 +165,13 @@ impl Target {
                     410 => {
                         let _ = db.with_store(move |s| s.reject_ring_route(&route)).await;
                         return;
+                    }
+                    // Older gateways use 400 when a fresh deadline looks
+                    // more than 30s away. Never extend or rewrite it.
+                    400 if started.elapsed() < Duration::from_secs(5)
+                        && expires - now() > RING_MS - 5000 =>
+                    {
+                        continue;
                     }
                     0 | 429 | 500..=599 => continue,
                     _ => return,

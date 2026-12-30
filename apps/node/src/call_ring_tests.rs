@@ -39,6 +39,70 @@ async fn next(sink: &mut Sink) -> Result<Value> {
 }
 
 #[tokio::test]
+async fn ring_retry_with_foreground_sibling_preserves_event_and_stops_on_answer() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = Store::open(&root.path().join("a"), Some("A"))?;
+    let mut b = Store::open(&root.path().join("b"), Some("B"))?;
+    let (alice, bob) = (a.account.id, b.account.id);
+    let caller = a.test_device()?;
+    let mac = b.test_device()?;
+    a.peer(bob, "B")?;
+    b.peer(alice, "A")?;
+    let a = Shared::new(a);
+    b.set_inviter(alice, a.clone());
+    let b = Shared::new(b);
+    // Legacy gateways return 400 if the originating clock is slightly ahead.
+    let mut sink = b.test_ring_gateway(400).await?;
+    let phone = Phone::new(&b, 4).await?;
+    let sync = json!({"action":"sync"});
+    call(&a, &caller, sync.clone()).await?;
+    call(&b, &mac, sync.clone()).await?;
+    let invite = |id| json!({"action":"invite","peer":bob,"id":id});
+    assert_eq!(
+        ring(&b, &phone.token, phone.registration.clone()).await?["status"],
+        200
+    );
+    let id = Uuid::new_v4();
+    assert_eq!(call(&a, &caller, invite(id)).await?["status"], 200);
+    let first = next(&mut sink).await?;
+    assert_eq!(first["action"], "ring");
+    let page = call(&b, &mac, sync).await?;
+    let active = &page["body"]["active"];
+    assert_eq!(active["id"], id.to_string());
+    assert!(active.get("ringEvent").is_none());
+    assert_eq!(first["expires"], active["expiresAt"]);
+    assert_eq!(next(&mut sink).await?, first);
+    let resolve = json!({"action":"resolve"});
+    assert_eq!(
+        phone.act(&b, &first["event"], resolve.clone()).await?["body"]["active"]["id"],
+        id.to_string()
+    );
+    call(&a, &caller, json!({"action":"cancel","id":id})).await?;
+    let stopped = next(&mut sink).await?;
+    assert_eq!(stopped["action"], "stop");
+    assert_eq!(stopped["event"], first["event"]);
+
+    // Redial. The Mac wins before the phone's pending retry.
+    let id = Uuid::new_v4();
+    assert_eq!(call(&a, &caller, invite(id)).await?["status"], 200);
+    let second = next(&mut sink).await?;
+    assert_eq!(second["action"], "ring");
+    assert_ne!(first["event"], second["event"]);
+    let answer = call(&b, &mac, json!({"action":"accept","id":id})).await?;
+    assert_eq!(answer["body"]["active"]["state"], "connected");
+    let stopped = next(&mut sink).await?;
+    assert_eq!(stopped["action"], "stop");
+    assert_eq!(stopped["event"], second["event"]);
+    assert!(phone.act(&b, &second["event"], resolve).await?["body"]["active"].is_null());
+    assert!(
+        timeout(Duration::from_millis(500), sink.recv())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
     let root = tempfile::tempdir()?;
     let path = root.path().join("receiver");
@@ -114,13 +178,16 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
     assert!(sink.try_recv().is_err());
     let resolve = json!({"action":"resolve"});
     let accept = json!({"action":"accept","id":id});
+    let ringing = json!({"action":"ringing","id":id});
+    assert_eq!(left.act(&db, l, ringing.clone()).await?["status"], 409);
     assert_eq!(left.act(&db, l, accept.clone()).await?["status"], 409);
     assert!(left.act(&db, r, resolve.clone()).await?["body"]["active"].is_null());
     for (phone, event) in [(&left, l), (&right, r)] {
         let resolved = phone.act(&db, event, resolve.clone()).await?;
         assert_eq!(resolved["body"]["active"]["ringEvent"], *event);
         assert_eq!(resolved["body"]["active"]["state"], "ringing");
-        assert_eq!(resolved["body"].as_object().unwrap().len(), 2);
+        assert_eq!(resolved["body"]["callsRingback"], 1);
+        assert_eq!(resolved["body"].as_object().unwrap().len(), 3);
         assert_eq!(phone.act(&db, event, resolve.clone()).await?, resolved);
         assert_eq!(
             phone
@@ -139,6 +206,22 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
             409
         );
     }
+    let pending = call(&caller, &primary, json!({"action":"sync"})).await?;
+    assert_eq!(pending["body"]["active"]["ringing"], false);
+    assert!(left.act(&db, r, ringing.clone()).await?["body"]["active"].is_null());
+    assert_eq!(
+        left.act(&db, l, json!({"action":"ringing","id":Uuid::new_v4()}))
+            .await?["status"],
+        409
+    );
+    assert_eq!(left.act(&db, l, ringing.clone()).await?["status"], 200);
+    let presented = call(&caller, &primary, json!({"action":"sync"})).await?;
+    assert_eq!(presented["body"]["active"]["ringing"], true);
+    assert_eq!(right.act(&db, r, ringing.clone()).await?["status"], 200);
+    assert_eq!(
+        call(&caller, &primary, json!({"action":"sync"})).await?,
+        presented
+    );
     let (x, y) = tokio::try_join!(
         left.act(&db, l, accept.clone()),
         right.act(&db, r, accept.clone())
@@ -176,6 +259,11 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
     )
     .await?;
     let (p, q) = (next(&mut sink).await?, next(&mut sink).await?);
+    assert!(winner.act(&db, win, ringing).await?["body"]["active"].is_null());
+    assert_eq!(
+        call(&caller, &primary, json!({"action":"sync"})).await?["body"]["active"]["ringing"],
+        false
+    );
     let event = if p["route"] == winner.route {
         &p["event"]
     } else {

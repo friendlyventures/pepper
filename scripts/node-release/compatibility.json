@@ -1,5 +1,5 @@
 {
-  "version": "1.1.4",
+  "version": "1.1.5",
   "minimum": "0.66.0",
-  "notes": "Everyone on this node can now choose to receive voice calls while their phone is locked. In Pepper on a compatible phone, turn on message notifications and Incoming voice calls under Settings → Notifications. Each phone has its own switch. No node setup is needed."
+  "notes": "Fix missed incoming voice calls when someone hangs up and calls again right away. Updated apps can tell when a device has shown the incoming call. For calls between different homes, update both nodes to get that confirmation."
 }

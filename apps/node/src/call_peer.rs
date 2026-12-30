@@ -11,9 +11,45 @@ use tokio::{
 
 pub(crate) const PROTOCOL: &[u8] = b"pepper/calls/1";
 pub(crate) const MEDIA_PROTOCOL: &[u8] = b"pepper/calls/2";
+pub(crate) const RINGBACK_PROTOCOL: &[u8] = b"pepper/calls/3";
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum Protocol {
+    Voice,
+    Media,
+    Ringback,
+}
+
+impl Protocol {
+    fn negotiated(connection: &Connection) -> Result<Self> {
+        match connection.alpn() {
+            PROTOCOL => Ok(Self::Voice),
+            MEDIA_PROTOCOL => Ok(Self::Media),
+            RINGBACK_PROTOCOL => Ok(Self::Ringback),
+            _ => anyhow::bail!("unknown call protocol"),
+        }
+    }
+}
+
 const DEADLINE: Duration = Duration::from_secs(3);
 const MAX_FRAME: usize = 100 * 1024; // 16 KiB of UTF-8 after worst-case JSON escaping
 const LEASE: i64 = 35_000;
+const CLOCK_SKEW: i64 = 5_000;
+
+// Per account. Attempts and incoming calls are rate-limited. Neither the
+// ordering guard nor the canceled-ID cache retains any signaling payloads.
+#[derive(Default)]
+pub(super) struct Delivery {
+    pending: HashMap<EndpointId, watch::Sender<()>>,
+    canceled: HashMap<(EndpointId, Uuid), i64>,
+}
+
+async fn after_previous(previous: Option<watch::Sender<()>>) {
+    if let Some(previous) = previous {
+        // Give a cancellation one round trip, never its entire retry budget.
+        let _ = timeout(Duration::from_secs(1), previous.closed()).await;
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
@@ -26,6 +62,9 @@ enum Frame {
         mode: Option<Mode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<media::Track>,
+    },
+    Ringing {
+        id: Uuid,
     },
     Connected {
         id: Uuid,
@@ -43,19 +82,21 @@ async fn exchange(
     route: &CapabilityProbe,
     peer: EndpointId,
     frame: &Frame,
-    extended: bool,
-) -> Result<(bool, u8)> {
-    // A probe may negotiate either version in one handshake. Every subsequent
+    protocol: Protocol,
+) -> Result<(Protocol, u8)> {
+    // A probe may negotiate a version in one handshake. Every subsequent
     // exchange pins the version chosen for that call, including finalization.
     let protocols: &[&[u8]] = if matches!(frame, Frame::Probe) {
-        &[MEDIA_PROTOCOL, PROTOCOL]
-    } else if extended {
-        &[MEDIA_PROTOCOL]
+        &[RINGBACK_PROTOCOL, MEDIA_PROTOCOL, PROTOCOL]
     } else {
-        &[PROTOCOL]
+        match protocol {
+            Protocol::Voice => &[PROTOCOL],
+            Protocol::Media => &[MEDIA_PROTOCOL],
+            Protocol::Ringback => &[RINGBACK_PROTOCOL],
+        }
     };
     let connection = connect_peer(&route.0, route.1.address(peer), protocols).await?;
-    let extended = connection.alpn() == MEDIA_PROTOCOL;
+    let protocol = Protocol::negotiated(&connection)?;
     ensure!(connection.remote_id() == peer);
     let (mut send, mut recv) = connection.open_bi().await?;
     send.write_all(&serde_json::to_vec(frame)?).await?;
@@ -63,8 +104,10 @@ async fn exchange(
     let reply = recv.read_to_end(1).await?;
     connection.close(0u32.into(), b"done");
     match reply.as_slice() {
-        [code @ 0..=1] => Ok((extended, *code)),
-        [code @ 2..=31] if extended && matches!(frame, Frame::Probe) => Ok((true, *code)),
+        [code @ 0..=1] => Ok((protocol, *code)),
+        [code @ 2..=31] if protocol != Protocol::Voice && matches!(frame, Frame::Probe) => {
+            Ok((protocol, *code))
+        }
         _ => anyhow::bail!("invalid call response"),
     }
 }
@@ -72,14 +115,24 @@ async fn exchange(
 pub(super) struct Capability {
     expires: i64,
     ready: bool,
-    pub(super) extended: bool,
+    protocol: Protocol,
     video_until: i64,
 }
 impl Capability {
+    pub(super) fn protocol(&self, has_media: bool) -> Protocol {
+        // Preserve the old v2-to-v1 fallback for a voice-only device.
+        // With v3 both homes can explicitly represent absent capabilities.
+        match self.protocol {
+            Protocol::Media if !has_media => Protocol::Voice,
+            other => other,
+        }
+    }
+
     pub(super) fn ready(&self, time: i64, mode: Mode) -> bool {
         self.ready
             && self.expires > time
-            && (mode == Mode::Voice || (self.extended && self.video_until > time))
+            && (mode == Mode::Voice
+                || (self.protocol != Protocol::Voice && self.video_until > time))
     }
 }
 
@@ -90,7 +143,7 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
     let me = route.0.id();
     let token = token.to_owned();
     let local = home.clone();
-    let should_probe = home
+    let attempt = home
         .with_calls(move |hub| {
             let time = now();
             let local_contact = hub.members.contains_key(&peer);
@@ -101,12 +154,13 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
             s.authorize(&token)?;
             if me == peer
                 || hub.in_room(me)
+                || hub.position(me).is_some()
                 || local_contact
                 || !s.trusted(peer)?
                 || s.is_bot(peer)?
                 || s.retired(peer)?
             {
-                return Ok(false);
+                return Ok(None);
             }
             drop(s);
             if !hub.members.contains_key(&me) {
@@ -126,24 +180,28 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
             member.probes.retain(|_, probe| probe.expires > time);
             // Cache negative answers too. Limit concurrent work per authenticated home.
             if member.probes.contains_key(&peer) || member.probes.len() >= 16 {
-                return Ok(false);
+                return Ok(None);
             }
             member.probes.insert(
                 peer,
                 Capability {
                     expires: time + 5000,
                     ready: false,
-                    extended: false,
+                    protocol: Protocol::Voice,
                     video_until: 0,
                 },
             );
-            Ok(true)
+            Ok(Some(member.delivery.pending.get(&peer).cloned()))
         })
         .await?;
-    if should_probe {
+    if let Some(previous) = attempt {
+        after_previous(previous).await;
         let start = now();
-        if let Ok(Ok((extended, code @ 1..))) =
-            timeout(DEADLINE, exchange(&route, peer, &Frame::Probe, false)).await
+        if let Ok(Ok((protocol, code @ 1..))) = timeout(
+            DEADLINE,
+            exchange(&route, peer, &Frame::Probe, Protocol::Voice),
+        )
+        .await
         {
             home.with_calls(move |hub| {
                 if let Some(member) = hub.members.get_mut(&me) {
@@ -151,9 +209,14 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
                     member.probes.insert(
                         peer,
                         Capability {
-                            expires: start + if extended { 15_000 } else { 30_000 },
+                            expires: start
+                                + if protocol != Protocol::Voice {
+                                    15_000
+                                } else {
+                                    30_000
+                                },
                             ready: true,
-                            extended,
+                            protocol,
                             video_until: start + i64::from(code - 1) * 1000,
                         },
                     );
@@ -169,7 +232,7 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
 pub(super) struct Session {
     pub(super) local: usize,
     pub(super) until: i64,
-    extended: bool,
+    protocol: Protocol,
     tx: watch::Sender<Option<Frame>>,
 }
 
@@ -179,18 +242,35 @@ impl Session {
         peer: EndpointId,
         id: Uuid,
         local: usize,
-        extended: bool,
+        protocol: Protocol,
+        delivery: &mut Delivery,
     ) -> Self {
         let (tx, rx) = watch::channel(None);
-        tokio::spawn(pump(home.clone(), peer, id, rx, extended));
+        // Register under the hub lock, wait only on the network task. An
+        // immediate redial must not race the prior Finished for this peer.
+        delivery.pending.retain(|_, sender| !sender.is_closed());
+        let (waiter, guard) = watch::channel(());
+        let previous = delivery.pending.insert(peer, waiter);
+        let home = home.clone();
+        tokio::spawn(async move {
+            if local == 0 {
+                after_previous(previous).await;
+            }
+            pump(home, peer, id, rx, protocol).await;
+            drop(guard);
+        });
         Self {
             local,
             until: now() + LEASE,
-            extended,
+            protocol,
             tx,
         }
     }
+    pub(super) fn supports_ringing(&self) -> bool {
+        self.protocol == Protocol::Ringback
+    }
     pub(super) fn update(&self, call: &Call) {
+        let extended = self.protocol != Protocol::Voice;
         if call.answered.is_none() {
             // Send the selected caller's current intent with the invitation.
             // A later camera-off tap supersedes any ring still in flight.
@@ -198,16 +278,24 @@ impl Session {
                 self.tx.send_replace(Some(Frame::Ring {
                     id: call.id,
                     started: call.started,
-                    mode: self.extended.then_some(call.media.mode),
-                    media: self.extended.then_some(call.media.tracks[0]),
+                    mode: extended.then_some(call.media.mode),
+                    media: extended.then_some(call.media.tracks[0]),
                 }));
+            } else if self.supports_ringing() && call.rings.ringing {
+                self.tx.send_if_modified(|pending| {
+                    if pending.is_some() {
+                        return false;
+                    }
+                    *pending = Some(Frame::Ringing { id: call.id });
+                    true
+                });
             }
             return;
         }
         self.tx.send_replace(Some(Frame::Connected {
             id: call.id,
             signal: call.signals[self.local].clone(),
-            media: self.extended.then_some(call.media.tracks[self.local]),
+            media: extended.then_some(call.media.tracks[self.local]),
         }));
     }
     pub(super) fn finish(&self, id: Uuid, outcome: &str) {
@@ -225,7 +313,7 @@ async fn pump(
     peer: EndpointId,
     id: Uuid,
     mut rx: watch::Receiver<Option<Frame>>,
-    extended: bool,
+    protocol: Protocol,
 ) {
     let Some(route) = &home.probe else { return };
     let me = route.0.id();
@@ -252,7 +340,30 @@ async fn pump(
             }
         }
         let terminal = matches!(frame, Frame::Finished { .. });
-        let result = timeout(DEADLINE, exchange(route, peer, &frame, extended)).await;
+        // A terminal update must not wait behind a stalled invitation or
+        // a retry sleep. A separate cursor preserves ordinary watch updates.
+        let mut priority = rx.clone();
+        // A presentation receipt is advisory. It never delays an answer,
+        // refreshes a lease, or terminates a call if refused.
+        let receipt = matches!(frame, Frame::Ringing { .. });
+        let superseded = |f: &Option<Frame>| {
+            matches!(f, Some(Frame::Finished { .. }))
+                || (receipt && matches!(f, Some(Frame::Connected { .. })))
+        };
+        let result = tokio::select! {
+            biased;
+            stop = priority.wait_for(superseded), if !terminal => {
+                if stop.is_err() { return; }
+                continue;
+            }
+            result = timeout(DEADLINE, exchange(route, peer, &frame, protocol)) => result,
+        };
+        if receipt && matches!(result, Ok(Ok(_))) {
+            if rx.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
         if terminal {
             if matches!(result, Ok(Ok(_))) || retries >= 2 {
                 return;
@@ -284,7 +395,7 @@ async fn pump(
         };
         // A stalled delivery must not spin while hundreds of updates are coalescing.
         if delay == Duration::from_secs(1) {
-            sleep(delay).await;
+            let _ = timeout(delay, priority.wait_for(superseded)).await;
             continue;
         }
         if matches!(timeout(delay, rx.changed()).await, Ok(Err(_))) {
@@ -294,7 +405,7 @@ async fn pump(
 }
 
 pub(crate) async fn accept(db: Shared, connection: Connection) -> Result<()> {
-    let extended = connection.alpn() == MEDIA_PROTOCOL;
+    let protocol = Protocol::negotiated(&connection)?;
     let peer = connection.remote_id();
     let me = db
         .run(move |s| {
@@ -309,7 +420,7 @@ pub(crate) async fn accept(db: Shared, connection: Connection) -> Result<()> {
     let frame: Frame = serde_json::from_slice(&recv.read_to_end(MAX_FRAME).await?)?;
     let local = db.clone();
     let accepted = db
-        .with_calls(move |hub| hub.receive(&local, me, peer, frame, extended, now()))
+        .with_calls(move |hub| hub.receive(&local, me, peer, frame, protocol, now()))
         .await;
     // An unavailable account, stale invitation and unsupported mode are indistinguishable.
     let ok = match accepted {
@@ -330,7 +441,7 @@ impl Hub {
         me: EndpointId,
         peer: EndpointId,
         frame: Frame,
-        extended: bool,
+        protocol: Protocol,
         time: i64,
     ) -> Result<u8> {
         ensure!(
@@ -338,6 +449,7 @@ impl Hub {
             Denied::Unknown
         );
         let account = self.members.get(&me).ok_or(Denied::CallUnavailable)?;
+        let extended = protocol != Protocol::Voice;
         let id = match frame {
             Frame::Probe => {
                 ensure!(
@@ -381,22 +493,48 @@ impl Hub {
                 }
                 self.expire_for(me, time)?;
                 return self
-                    .incoming(home, me, peer, id, started, mode, media, time)
+                    .incoming(home, me, peer, id, started, mode, media, protocol, time)
                     .map(|()| 1);
             }
-            Frame::Connected { id, .. } | Frame::Finished { id, .. } => id,
+            Frame::Ringing { id } | Frame::Connected { id, .. } | Frame::Finished { id, .. } => id,
         };
         self.expire_for(me, time)?;
-        let account = self.members.get(&me).ok_or(Denied::CallUnavailable)?;
-        let i = self.position(me).ok_or(Denied::CallUnavailable)?;
+        let current = self.position(me);
+        let account = self.members.get_mut(&me).ok_or(Denied::CallUnavailable)?;
+        if let Frame::Finished { outcome, .. } = &frame
+            && matches!(outcome.as_str(), "canceled" | "missed" | "interrupted")
+            && id.get_version_num() == 4
+            && current.is_none_or(|i| self.live[i].id != id)
+            && account.with(|s| s.prior(id))?.is_none()
+        {
+            // A delayed invitation may still arrive on a different stream.
+            // Do not create history or wake a device for an unseen call.
+            let canceled = &mut account.delivery.canceled;
+            canceled.retain(|_, until| *until > time);
+            if canceled.len() < 64 {
+                canceled.insert((peer, id), time + RING_MS + CLOCK_SKEW);
+            }
+            return Err(Denied::CallUnavailable.into());
+        }
+        let i = current.ok_or(Denied::CallUnavailable)?;
         let call = &mut self.live[i];
         let remote = call.remote.as_mut().ok_or(Denied::CallUnavailable)?;
         let side = remote.local;
         ensure!(
-            remote.extended == extended && call.id == id && call.parties[1 - side] == peer,
+            remote.protocol == protocol && call.id == id && call.parties[1 - side] == peer,
             Denied::CallUnavailable
         );
         match frame {
+            Frame::Ringing { .. } => {
+                ensure!(
+                    remote.supports_ringing() && side == 0 && call.answered.is_none(),
+                    Denied::CallUnavailable
+                );
+                if !call.rings.ringing {
+                    call.rings.ringing = true;
+                    account.wake();
+                }
+            }
             Frame::Connected { signal, media, .. } => {
                 ensure!(media.is_some() == extended, Denied::Invalid);
                 // Only the callee's home can choose a winning device. A caller
@@ -473,10 +611,11 @@ impl Hub {
         started: i64,
         mode: Mode,
         initial: Option<media::Track>,
+        protocol: Protocol,
         time: i64,
     ) -> Result<()> {
         ensure!(
-            id.get_version_num() == 4 && started > time - RING_MS && started <= time + 5_000,
+            id.get_version_num() == 4 && started > time - RING_MS && started <= time + CLOCK_SKEW,
             Denied::Invalid
         );
         self.expire_rooms(Some(me), time)?;
@@ -487,10 +626,7 @@ impl Hub {
             if call.id == id && call.parties == [peer, me] && call.started == started {
                 ensure!(
                     call.media.mode == mode
-                        && call
-                            .remote
-                            .as_ref()
-                            .is_some_and(|r| r.extended == initial.is_some()),
+                        && call.remote.as_ref().is_some_and(|r| r.protocol == protocol),
                     Denied::CallUnavailable
                 );
                 if call.answered.is_none()
@@ -508,7 +644,12 @@ impl Hub {
         }
         let member = self.members.get_mut(&me).ok_or(Denied::CallUnavailable)?;
         ensure!(
-            member.eligible(peer, None, time, mode)?,
+            member
+                .delivery
+                .canceled
+                .get(&(peer, id))
+                .is_none_or(|until| *until <= time)
+                && member.eligible(peer, None, time, mode)?,
             Denied::CallUnavailable
         );
         member.inbound.retain(|t| *t > time - 60_000);
@@ -551,9 +692,20 @@ impl Hub {
             signals: [None, None],
             observations: Default::default(),
             routes: Default::default(),
-            remote: Some(Session::new(home, peer, id, 1, initial.is_some())),
+            remote: Some(Session::new(
+                home,
+                peer,
+                id,
+                1,
+                protocol,
+                &mut member.delivery,
+            )),
         });
         member.wake();
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "call_peer_tests.rs"]
+mod tests;
