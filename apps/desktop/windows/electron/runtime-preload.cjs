@@ -13,14 +13,16 @@ function statement(kind, sql, args = []) {
   return sync(kind, index, args);
 }
 
-const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const capabilities = ['win32', 'linux'].includes(process.platform) && ipcRenderer.sendSync('runtime:voice-ready');
 const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 let visualReady = false;
 let cameraReady = false;
-if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera) => {
+let screenReady = false;
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera, screen = process.platform === 'win32') => {
   visualReady = ready === true;
   cameraReady = visualReady && camera === true;
+  screenReady = visualReady && screen === true;
 });
 module.exports = {
   ...(voice && {
@@ -42,6 +44,7 @@ module.exports = {
       ...(voice === 'visual' && {
         voiceVisualReady: () => visualReady,
         voiceCameraReady: () => cameraReady,
+        voiceScreenReady: () => screenReady,
         voiceMediaPermission: async () => navigator.userActivation.isActive &&
           ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
@@ -60,7 +63,7 @@ module.exports = {
           return true;
         },
         voiceScreenIntent(id) {
-          if (!visualReady || !navigator.userActivation.isActive) return false;
+          if (!screenReady || !navigator.userActivation.isActive) return false;
           void ipcRenderer.invoke('runtime:voice', 'screenIntent', id).catch(() => {});
           return true;
         },
@@ -90,6 +93,7 @@ module.exports = {
   exec: sql => statement('exec', sql),
   run: (sql, args) => statement('run', sql, args),
   rows: (sql, args) => statement('rows', sql, args),
+  credentialsAvailable: () => sync('credentialsAvailable'),
   readSecret: key => sync('readSecret', key),
   writeSecret: (key, value) => sync('writeSecret', key, value),
   deleteSecret: key => sync('deleteSecret', key),

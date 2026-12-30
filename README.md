@@ -2,7 +2,7 @@
 
 Pepper is a self-hosted messenger for one-to-one conversations and small groups. You can run a node for your family, a friend can run another, and everyone can share a group chat.
 
-[Download Pepper for iOS, Android, macOS or Windows](https://peppermessenger.com/download) · [Run a node with Docker Compose](https://github.com/friendlyventures/pepper-node) · [Build a bot](docs/bots/v1/start.md)
+[Download Pepper for iOS, Android, macOS, Windows or Linux](https://peppermessenger.com/download) · [Run a node with Docker Compose](https://github.com/friendlyventures/pepper-node) · [Build a bot](docs/bots/v1/start.md)
 
 ## How it works
 

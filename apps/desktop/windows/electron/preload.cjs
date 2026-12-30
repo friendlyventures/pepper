@@ -2,6 +2,12 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 ipcRenderer.on('runtime:resume', () => window.dispatchEvent(new Event('pepper-resume')));
+if (process.platform === 'linux') ipcRenderer.on('picture:pan', (_event, type, x, y) => {
+  document.dispatchEvent(new CustomEvent('pepper-picture-pan', { detail: { type, x, y } }));
+});
+if (process.platform === 'linux') ipcRenderer.on('picture:preview', (_event, type, x, y) => {
+  document.dispatchEvent(new CustomEvent('pepper-preview-pan', { detail: { type, x, y } }));
+});
 window.addEventListener('online', event => {
   if (event.isTrusted) ipcRenderer.send('runtime:online');
 });
@@ -35,6 +41,7 @@ contextBridge.exposeInMainWorld('pepper', {
   notifications: require('./notifications-preload.cjs'),
   updater: require('./updater-preload.cjs'),
   shell: {
+    isLinux: process.platform === 'linux',
     ...(runtime.voice?.voiceVisualReady && {
       setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
     }),

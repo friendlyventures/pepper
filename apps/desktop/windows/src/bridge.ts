@@ -8,6 +8,7 @@ type Runtime = {
   exec(sql: string): void;
   rows<T>(sql: string, values: Bind[]): T[];
   run(sql: string, values: Bind[]): { changes: number };
+  credentialsAvailable(): boolean;
   readSecret(key: string): string | null;
   writeSecret(key: string, value: string): void;
   deleteSecret(key: string): void;

@@ -225,7 +225,9 @@ function attach(win, { app, dialog, ipcMain }, source, launch) {
   // A public, fixed metadata endpoint for node versions only. Leave the
   // renderer network policy and the signed Windows release path independent.
   handle('updates:releases', async () => {
-    if (!source) return {};
+    // Linux packages update externally, but connected nodes still need
+    // their own release metadata.
+    if (!source && !(process.platform === 'linux' && app.isPackaged && !process.argv.includes('--smoke-test'))) return {};
     const response = await fetch('https://updates.peppermessenger.com/releases', {
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
@@ -250,6 +252,35 @@ function attach(win, { app, dialog, ipcMain }, source, launch) {
     nodeGate = value === 'waiting' || value === 'failed' ? value : null;
   });
 
+  // Close quits on Linux even on systems that do not provide a tray.
+  // Reuse the same pending-work signal as restart, including local media.
+  if (process.platform === 'linux' && !source && !process.argv.includes('--smoke-test')) {
+    // A synchronous prompt can starve the native call and screen leases.
+    // Cancel this attempt immediately, then issue one fresh close on approval.
+    let confirming = false;
+    let approval;
+    win.on('close', async event => {
+      const approved = approval === workRevision;
+      approval = undefined;
+      if (approved || (!busy && !confirming)) return;
+      event.preventDefault();
+      if (confirming) return;
+      confirming = true;
+      const revision = workRevision;
+      try {
+        const choice = await dialog.showMessageBox(win, {
+          type: 'question', message: 'Quit Pepper?',
+          detail: 'Unsent attachments and changes in progress may be lost.',
+          buttons: ['Keep open', 'Quit'], defaultId: 0, cancelId: 0,
+        });
+        if (choice.response !== 1 || win.isDestroyed() || (busy && revision !== workRevision)) return;
+        approval = workRevision;
+        win.close();
+      } catch {
+        approval = undefined;
+      } finally { confirming = false; }
+    });
+  }
   if (source) {
     win.on('blur', stageInBackground);
     win.on('hide', stageInBackground);

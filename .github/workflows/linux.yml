@@ -1,0 +1,132 @@
+name: Linux desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/linux.yml'
+      - 'apps/desktop/linux/**'
+      - 'apps/desktop/shared/**'
+      - 'apps/desktop/windows/**'
+      - 'apps/mobile/**'
+      - 'packages/call-tones/**'
+      - 'packages/brand/**'
+      - 'packages/relay-routing/**'
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify temporary APT signing, installation and upgrade
+        run: bash apps/desktop/linux/repository/test.sh
+
+  desktop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Linux build and isolated desktop dependencies
+        run: |
+          # Only Ubuntu's signed Jammy archive supplies these build tools.
+          # Other repositories in the runner image are unrelated to this job.
+          list="$RUNNER_TEMP/jammy.list"
+          for suite in jammy jammy-updates jammy-security; do
+            echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu $suite main universe"
+          done > "$list"
+          apt=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get
+               -o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2
+               -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+          timeout 135 "${apt[@]}" update
+          timeout 180 "${apt[@]}" install -y --no-install-recommends \
+            xdotool openbox dbus-x11 libglib2.0-bin gnome-keyring libsecret-tools xvfb xauth fonts-liberation \
+            desktop-file-utils dpkg-dev file binutils squashfs-tools xz-utils \
+            libpulse-dev pulseaudio pulseaudio-utils libgtk-3-0 libgbm1 libxtst6 libnotify4
+      - name: Build and check the shared desktop renderer
+        working-directory: apps/desktop/windows
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          node --test ../shared/*.test.mjs
+          npm test
+      - name: Build and exercise the native helper
+        working-directory: apps/desktop/windows/transport
+        run: |
+          cargo test --locked --release --features linux-visual
+          cargo build --locked --release --features linux-visual
+      - name: Exercise isolated PulseAudio capture, mute and recovery
+        run: bash apps/desktop/linux/tests/audio.sh apps/desktop/windows/transport/target/release/pepper-transport
+      - name: Verify moving camera frames across isolated capture and presentation surfaces
+        working-directory: apps/desktop/windows
+        run: xvfb-run -a dbus-run-session -- timeout 35 env HOME="$(mktemp -d)" ./node_modules/.bin/electron scripts/linux-video-smoke.cjs
+      - name: Check explicit screen selection in a private virtual display
+        working-directory: apps/desktop/windows
+        run: |
+          env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY HOME="$(mktemp -d)" TMPDIR=/tmp \
+            XDG_SESSION_TYPE=x11 RUNNER_ENVIRONMENT="${{ runner.environment }}" \
+            xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- bash -ec '
+              openbox >/dev/null 2>&1 & wm=$!
+              trap "kill $wm || true" EXIT
+              sleep 1
+              timeout 40 ./node_modules/.bin/electron scripts/linux-screen-smoke.cjs
+            '
+      - name: Assemble both Linux packages
+        run: bash apps/desktop/linux/package.sh
+      - name: Install and exercise the packaged apps with a disposable keyring
+        run: |
+          timeout 120 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+            -o "Dir::Etc::sourcelist=$RUNNER_TEMP/jammy.list" -o Dir::Etc::sourceparts=- \
+            -o Acquire::Retries=2 -o Acquire::https::Timeout=15 \
+            install -y --no-install-recommends ./apps/desktop/linux/out/pepper_*_amd64.deb
+          xvfb-run -a dbus-run-session -- bash apps/desktop/linux/verify.sh
+      - name: Exercise voice, upgrade and visual revocation on isolated loopback helpers
+        run: bash apps/desktop/linux/tests/loopback.sh
+      - name: Preserve synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-screenshots
+          path: ${{ runner.temp }}/pepper-smoke-*/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Preserve exact verified artifacts for independent release review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-amd64
+          path: |
+            apps/desktop/linux/out/*.AppImage
+            apps/desktop/linux/out/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  installed:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-amd64
+          path: apps/desktop/linux/out
+      - name: Exercise the same Debian package under Ubuntu's namespace restrictions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dbus-x11 gnome-keyring libsecret-tools xvfb xauth fonts-liberation \
+            desktop-file-utils ./apps/desktop/linux/out/pepper_*_amd64.deb
+          xvfb-run -a dbus-run-session -- bash apps/desktop/linux/verify.sh --installed
