@@ -188,6 +188,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     // Group sync also returns an active field. It must never replace a
     // one-to-one ringing, screen-sharing or observation authorization.
     if (command.action === 'group') {
+      if (groups && !active) tones?.snapshot(body, true);
       active?.group?.reply(endpoint, command, body, sent);
       return;
     }
@@ -229,6 +230,36 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     cameraConsent = false;
     active?.worker.stop();
   }
+  async function output(session, op) {
+    const eligible = () => {
+      if (active !== session || session.phase !== 'live' || !allowed()) return false;
+      if (session.group) return focused() && session.group.hasOutput();
+      return op === 'route' || focused();
+    };
+    if (op === 'route') {
+      if (!eligible() || session.picking) return 'other';
+      // A pre-picker read must not report the old output after a choice.
+      if (!session.reading) {
+        const read = session.worker.send({ op }).then(route =>
+          session.reading === read && eligible() ? route : 'other'
+        ).finally(() => { if (session.reading === read) session.reading = undefined; });
+        session.reading = read;
+      }
+      return session.reading;
+    }
+    if (!eligible() || session.picking) return false;
+    session.picking = true;
+    session.reading = undefined;
+    try {
+      const list = await session.worker.send({ op: 'outputs' });
+      if (!eligible() || !list.names.length) return false;
+      const index = await audio.pick(list);
+      if (!eligible() || !Number.isInteger(index) || index < 0 || index > list.names.length) return false;
+      return await session.worker.send({ op: 'select', index }) && eligible();
+    } catch { return false; }
+    finally { session.picking = false; }
+  }
+
   async function call(op, id, value, detail) {
     if (op === 'permission' || op === 'mediaPermission') {
       const ticket = ++revision;
@@ -254,11 +285,14 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       return true;
     }
     if (active?.group) {
-      if (op !== 'group' || active.id !== id) return false;
+      const unavailableResult = op === 'route' ? 'other' : false;
+      if (active.id !== id) return unavailableResult;
       if (!allowed()) {
         reset();
-        return false;
+        return unavailableResult;
       }
+      if (audio && (op === 'route' || op === 'choose')) return output(active, op);
+      if (op !== 'group') return false;
       return active.group.call(value?.op, value?.value, value?.detail);
     }
     if (op === 'tone') return tones?.play(id, value, active, grant > performance.now()) ?? false;
@@ -349,23 +383,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       return true;
     }
     if (session.phase === 'live') {
-      if (audio && op === 'route') {
-        session.reading ??= session.worker.send({ op }).finally(() => { session.reading = undefined; });
-        return session.reading;
-      }
-      if (audio && op === 'choose') {
-        if (!focused() || session.picking) return false;
-        session.picking = true;
-        const eligible = () => active === session && focused() && allowed();
-        try {
-          const list = await session.worker.send({ op: 'outputs' });
-          if (!eligible() || !list.names.length) return false;
-          const index = await audio.pick(list);
-          if (!eligible() || !Number.isInteger(index) || index < 0 || index > list.names.length) return false;
-          return await session.worker.send({ op: 'select', index });
-        } catch { return false; }
-        finally { session.picking = false; }
-      }
+      if (audio && (op === 'route' || op === 'choose')) return output(session, op);
       if (session.media && ['visualStatus', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
         return session.media.call(op, value, detail);
       if (op === 'alive') return session.worker.send({ op });

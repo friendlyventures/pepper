@@ -134,7 +134,14 @@ function groupSession(id, worker, live) {
     return legs.get(slot) === leg && leg.connected;
   }
 
-  return { call, reply, dispose() { deadline = 0; clearTimeout(timer); } };
+  // The session stays reserved during a failed join. Output belongs only
+  // to an admitted, still-leased mixer, never to an invitation or empty seat.
+  function hasOutput() {
+    return leased && current() && room?.state === 'connected' &&
+      [...legs.values()].some(leg => leg.admitted);
+  }
+
+  return { call, reply, hasOutput, dispose() { deadline = 0; clearTimeout(timer); } };
 }
 
 module.exports = { groupProbe, groupSession };

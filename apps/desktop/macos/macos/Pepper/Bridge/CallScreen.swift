@@ -22,8 +22,12 @@ import ScreenCaptureKit
   }
 
   nonisolated static var available: Bool {
-    if #available(macOS 27, *) { return SCContentSharingPicker.shared.isAvailable }
-    return true
+    guard #available(macOS 27, *) else { return true }
+    // The public Boolean getter was added in SDK 27. Keep the runtime
+    // check when the app is built with the macOS 26 SDK.
+    let picker = SCContentSharingPicker.shared
+    guard picker.responds(to: NSSelectorFromString("isAvailable")) else { return false }
+    return picker.value(forKey: "available") as? Bool ?? false
   }
 
   func present() {

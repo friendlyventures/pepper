@@ -42,6 +42,14 @@ export type LiveCall = {
   audioRoute?: AudioRoute;
   route?: 'direct' | 'localHome' | 'peerHome';
 };
+
+// The starter can leave while the other two participants keep talking.
+export function participantStatus(room: NonNullable<LiveCall['room']>, id: string, phase: LiveCall['phase']) {
+  if (room.members.includes(id)) return id === room.starter ? 'Started call' : 'In call';
+  if (room.joining.includes(id)) return 'Joining…';
+  return phase === 'incoming' || phase === 'ringing' || phase === 'calling' ? 'Invited' : 'Not in call';
+}
+
 export type CallActions = {
   observe?: (peer: string) => () => void;
   canGroupCall?: (group: string) => boolean;

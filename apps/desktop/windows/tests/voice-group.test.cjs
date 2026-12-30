@@ -16,7 +16,7 @@ const first = { id: edge, peer: bob, role: 'caller', ready: false, signal: {gene
 const room = { id, group, state: 'joining', members: [], joining: [self, bob], edges: [first] };
 const pair = { ...room, state: 'connected', members: [self, bob], joining: [], edges: [{...first, ready: true}] };
 
-function fixture(t, enabled = true) {
+function fixture(t, enabled = true, audio = {}) {
   const state = { focused: true, allowed: true, commands: [], live: [], activation: {isActive: true} };
   const launch = (_, args) => {
     assert.deepEqual(args, ['--voice']);
@@ -24,7 +24,15 @@ function fixture(t, enabled = true) {
       stdin: new PassThrough(), stdout: new PassThrough(), kill() { state.killed = true; },
     });
     child.stdin.on('data', line => {
-      const {op, json, sequence} = JSON.parse(line);
+      const {op, json, sequence, index} = JSON.parse(line);
+      if (['route', 'outputs', 'select'].includes(op)) {
+        state.commands.push({op, index});
+        const answer = value => child.stdout.write(JSON.stringify(value) + '\n');
+        if (op === 'route') state.route = answer;
+        else if (op === 'outputs') answer({names: ['Headphones'], selected: 0});
+        else answer(true);
+        return;
+      }
       if (op === 'groupOpen') return void child.stdout.write('true\n');
       assert.equal(op, 'group');
       const command = JSON.parse(json);
@@ -37,7 +45,7 @@ function fixture(t, enabled = true) {
     return child;
   };
   const main = createVoice('helper', () => state.allowed, () => state.focused,
-    live => state.live.push(live), launch, { ready: async () => true }, undefined, enabled);
+    live => state.live.push(live), launch, { ready: async () => true, ...audio }, undefined, enabled);
   t.after(main.reset);
   const ipcRenderer = {
     on() {},
@@ -171,4 +179,55 @@ test('group lease expires even while no media is playing or renderer timers are 
   assert.ok(f.killed);
   assert.ok(await f.voice.groupClose(id));
   assert.equal(await f.voice.groupOpen(id), false);
+});
+
+test('group output requires live admission and a foreground gesture, and expires with the mixer', async t => {
+  let choose;
+  const f = fixture(t, true, {
+    pick: list => new Promise(resolve => {
+      assert.deepEqual(list.names, ['Headphones']);
+      choose = resolve;
+    }),
+    cancel: () => choose(1),
+  });
+  const v = f.voice;
+  await f.join();
+  assert.equal(await v.voiceAudioRoute(id), 'other');
+  assert.equal(await v.voiceChooseAudioRoute(id), false);
+  await v.groupOffer(id, 1, edge, true);
+  f.page('signal', room, {peer:bob, edge, data:'local', generation:1});
+  await v.groupConnect(id, 1, edge, 'remote');
+  f.page('ready', pair);
+  assert.ok(await v.groupAdmit(id, edge, '', true));
+  f.activation.isActive = false;
+  assert.equal(await v.voiceChooseAudioRoute(id), false);
+  f.activation.isActive = true;
+  f.focused = false;
+  assert.equal(await v.voiceChooseAudioRoute(id), false);
+  assert.equal(await v.voiceAudioRoute(id), 'other');
+  f.focused = true;
+  assert.equal(await v.voiceChooseAudioRoute(third), false);
+  assert.equal(f.commands.at(-1).op, 'admit');
+  const read = v.voiceAudioRoute(id);
+  f.route('bluetooth');
+  assert.equal(await read, 'bluetooth');
+  const stale = v.voiceAudioRoute(id);
+  f.route('wired');
+  const picking = v.voiceChooseAudioRoute(id);
+  assert.equal(await stale, 'other');
+  assert.equal(await v.voiceChooseAudioRoute(id), false);
+  choose(1);
+  assert.ok(await picking);
+  assert.deepEqual(f.commands.at(-1), {op:'select', index:1});
+  const lostFocus = v.voiceChooseAudioRoute(id);
+  await new Promise(resolve => setImmediate(resolve));
+  f.focused = false;
+  choose(0);
+  assert.equal(await lostFocus, false);
+  f.focused = true;
+  const last = v.voiceChooseAudioRoute(id);
+  await new Promise(resolve => setImmediate(resolve));
+  f.page('sync', null);
+  assert.equal(await last, false);
+  assert.equal(f.commands.filter(c => c.op === 'select').length, 1);
 });

@@ -1,7 +1,8 @@
-//! Only the zero-capability worker owns the decoder, render target and pixels.
+//! The zero-capability worker decodes. Only exact-sized NV12 crosses to the trusted HWND.
 //! Broker holds a bounded encoded feed and a kill-on-close job. No graphics
 //! handles, media bytes, or untrusted window handles pass through Electron.
 mod display;
+mod pixels;
 mod profile;
 pub use profile::serve;
 mod probe;
@@ -25,10 +26,7 @@ use std::{
 use windows::Win32::{
     Foundation::{GetHandleInformation, HANDLE},
     Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
-    System::{
-        SystemInformation::GetTickCount64,
-        Threading::{GetCurrentProcess, SetEvent},
-    },
+    System::{SystemInformation::GetTickCount64, Threading::GetCurrentProcess},
 };
 use wire::{Header, Track, View};
 
@@ -105,10 +103,9 @@ struct State {
 }
 
 pub struct Presenter {
-    child: Mutex<Option<worker::Worker>>,
+    child: Arc<Mutex<Option<worker::Worker>>>,
     state: Arc<Mutex<State>>,
-    event: std::os::windows::io::OwnedHandle,
-    serial: Mutex<()>,
+    ack: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Presenter {
@@ -121,29 +118,78 @@ impl Presenter {
         if handle == 0 || !display::valid_host(hwnd, pid) {
             return Err("Invalid host".into());
         }
-        let (child, mut pipe, event) = worker::Worker::connect()?;
-        Header::Host { hwnd, pid }.send(&mut pipe, &[])?;
-        if !worker::acknowledged(&event, 3000) || !child.running() {
-            return Err("Worker startup failed".into());
-        }
+        let (child, mut link) = worker::Worker::connect()?;
         let state = Arc::new(Mutex::new(State {
             progress: clock(),
             ..Default::default()
         }));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (signal, ack) = std::sync::mpsc::sync_channel(1);
         let feed = state.clone();
+        let (ready, started) = std::sync::mpsc::sync_channel(0);
         thread::Builder::new()
             .name("visual-feed".into())
             .spawn(move || {
-                let _ = pump(handle, pipe, &feed);
+                if link.check().is_ok() && ready.send(()).is_ok() {
+                    let _ = pump(handle, link, tx, &feed);
+                }
                 if let Ok(mut s) = feed.lock() {
                     s.stopped = true;
                 }
             })?;
+        started.recv_timeout(Duration::from_secs(3))?;
+        let child = Arc::new(Mutex::new(Some(child)));
+        let pane = state.clone();
+        let guard = Arc::downgrade(&child);
+        thread::Builder::new()
+            .name("visual-surface".into())
+            .spawn(move || {
+                let live = || {
+                    guard.upgrade().is_some_and(|c| {
+                        c.lock()
+                            .is_ok_and(|w| w.as_ref().is_some_and(worker::Worker::running))
+                    }) && pane
+                        .lock()
+                        .is_ok_and(|s| !s.stopped && clock().saturating_sub(s.progress) < 1500)
+                };
+                let visible = || {
+                    pane.lock().is_ok_and(|s| {
+                        !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until)
+                    })
+                };
+                // Pipe delivery does not imply display. The surface can expire
+                // during a decode, or lose its bitmap when the host hides.
+                let painted = |picture: Option<(Track, Size)>| {
+                    let mut s = pane.lock().map_err(|_| "Presentation state")?;
+                    s.dimensions = picture
+                        .filter(|_| !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until))
+                        .map(|(key, size)| (key, size.width, size.height));
+                    Ok(())
+                };
+                let _ = display::run(
+                    hwnd,
+                    pid,
+                    rx,
+                    live,
+                    visible,
+                    || Ok(signal.try_send(())?),
+                    painted,
+                );
+                if let Ok(mut s) = pane.lock() {
+                    s.stopped = true;
+                }
+                // Closing the kill-on-close job unblocks a stalled pipe read.
+                if let Some(child) = guard.upgrade()
+                    && let Ok(mut lock) = child.lock()
+                {
+                    lock.take();
+                }
+            })?;
+        ack.recv_timeout(Duration::from_secs(3))?;
         Ok(Self {
-            child: Mutex::new(Some(child)),
+            child,
             state,
-            event,
-            serial: Mutex::new(()),
+            ack: Mutex::new(ack),
         })
     }
 
@@ -169,7 +215,7 @@ impl Presenter {
     }
 
     pub fn layout(&self, rect: Option<Bounds>) -> bool {
-        let Ok(_guard) = self.serial.lock() else {
+        let Ok(ack) = self.ack.lock() else {
             return false;
         };
         let valid = rect.is_none_or(Bounds::valid);
@@ -190,7 +236,7 @@ impl Presenter {
             }
         }
         // Do not let an overlay open over a still-visible native child.
-        if rect.is_none() && !worker::acknowledged(&self.event, 350) {
+        if rect.is_none() && ack.recv_timeout(Duration::from_millis(350)).is_err() {
             self.close();
             return false;
         }
@@ -262,10 +308,15 @@ impl Status {
     }
 }
 
-fn pump(handle: u64, mut out: File, shared: &Mutex<State>) -> Check<()> {
+type Surface = std::sync::mpsc::SyncSender<(Header, Vec<u8>)>;
+fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<State>) -> Check<()> {
     let mut hidden = 0;
     let mut last = None;
     let mut renew = 0;
+    // A valid IDR permits dependent pictures, but the display can still be
+    // blank until the decoder returns pixels. Keep asking for a fresh IDR
+    // on stationary sources until it does.
+    let mut admitted = None;
     let mut resync = 0;
     loop {
         let now = clock();
@@ -289,7 +340,8 @@ fn pump(handle: u64, mut out: File, shared: &Mutex<State>) -> Check<()> {
             if s.hide != hide || s.stopped {
                 continue;
             }
-            if remote != last.and_then(|v: View| v.remote) {
+            if hide != hidden || remote != last.and_then(|v: View| v.remote) {
+                admitted = None;
                 s.dimensions = None;
                 resync = 0;
             }
@@ -298,12 +350,17 @@ fn pump(handle: u64, mut out: File, shared: &Mutex<State>) -> Check<()> {
         };
         if view != last || hide != hidden || (view.is_some() && now >= renew) {
             let until = scene.map_or(0, |(_, lease)| lease.min(now + 400));
-            Header::Scene {
-                view,
-                until,
-                ack: hide != hidden,
+            surface.send((
+                Header::Scene {
+                    view,
+                    until,
+                    ack: hide != hidden,
+                },
+                Vec::new(),
+            ))?;
+            if view.is_none() && last.is_some() {
+                out.reset()?;
             }
-            .send(&mut out, &[])?;
             hidden = hide;
             last = view;
             renew = now + 120;
@@ -318,21 +375,22 @@ fn pump(handle: u64, mut out: File, shared: &Mutex<State>) -> Check<()> {
                     let valid = annex_b::validate(&bytes, size, m.keyframe == 1);
                     let mut s = shared.lock().map_err(|_| "Presentation state")?;
                     let dims = Some((track, size.width, size.height));
-                    if !valid || (m.keyframe != 1 && s.dimensions != dims) {
+                    if !valid || (m.keyframe != 1 && admitted != dims) {
+                        admitted = None;
                         s.dimensions = None;
                     } else if s.hide == hide && !s.stopped {
-                        s.dimensions = dims;
+                        if admitted != dims {
+                            admitted = dims;
+                            s.dimensions = None;
+                        }
                         drop(s);
-                        send_picture(&mut out, track, m, false, &bytes)?;
+                        send_picture(&mut out, &surface, track, m, false, &bytes)?;
                     }
                 }
             }
             if now >= resync
-                && shared
-                    .lock()
-                    .map_err(|_| "Presentation state")?
-                    .dimensions
-                    .is_none()
+                && (admitted.is_none()
+                    || shared.lock().map_err(|_| "Presentation state")?.dimensions != admitted)
             {
                 let _ = voice::video(
                     handle,
@@ -344,7 +402,7 @@ fn pump(handle: u64, mut out: File, shared: &Mutex<State>) -> Check<()> {
         if let (Some(track), Some((m, bytes))) = (view.and_then(|v| v.local), local)
             && matches_track(track, m)
         {
-            send_picture(&mut out, track, m, true, &bytes)?;
+            send_picture(&mut out, &surface, track, m, true, &bytes)?;
         }
         thread::sleep(Duration::from_millis(if view.is_some() { 6 } else { 25 }));
     }
@@ -354,8 +412,15 @@ fn matches_track(track: Track, m: Metadata) -> bool {
         && track.epoch == m.epoch
         && m.kind == if track.screen { 2 } else { 1 }
 }
-fn send_picture(out: &mut File, track: Track, m: Metadata, local: bool, bytes: &[u8]) -> Check<()> {
-    Header::Picture {
+fn send_picture(
+    out: &mut pixels::Link,
+    surface: &Surface,
+    track: Track,
+    m: Metadata,
+    local: bool,
+    bytes: &[u8],
+) -> Check<()> {
+    let header = Header::Picture {
         local,
         track,
         width: m.width,
@@ -363,15 +428,20 @@ fn send_picture(out: &mut File, track: Track, m: Metadata, local: bool, bytes: &
         idr: m.keyframe == 1,
         timestamp: m.timestamp_us,
         len: bytes.len(),
+    };
+    if let Some(frame) = out.decode(header, bytes)? {
+        surface.send((header, frame))?;
     }
-    .send(out, bytes)
+    Ok(())
 }
 
 pub fn run_worker() -> ! {
-    std::process::exit(if restricted().is_ok() { 0 } else { 1 })
+    let mut stage = 1;
+    let _ = restricted(&mut stage);
+    std::process::exit(stage)
 }
 
-fn restricted() -> Check<()> {
+fn restricted(stage: &mut i32) -> Check<()> {
     let mut args = std::env::args_os().skip(2);
     let nonce = args.next().ok_or("Missing profile")?;
     worker::verify(
@@ -386,47 +456,21 @@ fn restricted() -> Check<()> {
             .map(|n| HANDLE(n as _))
     };
     let input = next().ok_or("No pipe")?;
-    let signal = next().ok_or("No signal")?;
-    if input == signal || input.is_invalid() || signal.is_invalid() || args.next().is_some() {
+    let output = next().ok_or("No output pipe")?;
+    if input == output || input.is_invalid() || output.is_invalid() || args.next().is_some() {
         return Err("Invalid IPC".into());
     }
     unsafe {
-        GetHandleInformation(input, &mut 0)?;
-        GetHandleInformation(signal, &mut 0)?;
-        if GetFileType(input) != FILE_TYPE_PIPE {
-            return Err("Expected input pipe".into());
+        for handle in [input, output] {
+            GetHandleInformation(handle, &mut 0)?;
+            if GetFileType(handle) != FILE_TYPE_PIPE {
+                return Err("Expected pipe".into());
+            }
         }
+        pixels::serve(
+            File::from_raw_handle(input.0),
+            File::from_raw_handle(output.0),
+            stage,
+        )
     }
-    let mut pipe = unsafe { File::from_raw_handle(input.0) };
-    let (hwnd, pid) = match Header::read(&mut pipe)?.0 {
-        Header::Host { hwnd, pid } => (hwnd, pid),
-        Header::Check { hwnd, pid } => {
-            // Only report fixed startup stages during the local probe.
-            let mut stage = 1;
-            if display::check(hwnd, pid, &mut stage).is_err() {
-                std::process::exit(stage);
-            }
-            unsafe {
-                SetEvent(signal)?;
-            }
-            return Ok(());
-        }
-        _ => return Err("Expected host".into()),
-    };
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("visual-reader".into())
-        .spawn(move || {
-            while let Ok(packet) = Header::read(&mut pipe) {
-                if tx.send(packet).is_err() {
-                    break;
-                }
-            }
-        })?;
-    display::run(hwnd, pid, rx, || {
-        unsafe {
-            SetEvent(signal)?;
-        }
-        Ok(())
-    })
 }

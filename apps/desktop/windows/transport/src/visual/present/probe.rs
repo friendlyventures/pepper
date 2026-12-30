@@ -1,11 +1,32 @@
-//! Synthetic broker host for the actual worker, including the token checks,
-//! job limits and ACK pipe. Keep pumping while the child creates its HWND.
-use super::{Header, worker};
-use std::time::{Duration, Instant};
+//! Exercise the real decoder worker, bounded reply and trusted offscreen HWND.
+//! No renderer, camera or user screen participates.
+use super::{display, worker};
+use std::{sync::mpsc::sync_channel, thread, time::Duration};
 use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
 
 pub fn self_test() -> super::Check<()> {
-    let (child, mut pipe, event) = worker::Worker::connect()?;
+    let (child, mut link) = worker::Worker::connect()?;
+    let (tx, rx) = sync_channel(1);
+    thread::Builder::new()
+        .name("visual-proof".into())
+        .spawn(move || {
+            if let Ok(first) = link.check()
+                && let Ok(restored) = link.check()
+            {
+                let _ = tx.send((first, restored));
+            }
+        })?;
+    let result = rx.recv_timeout(Duration::from_secs(4));
+    let exit = child.exit_code();
+    child.finish().map_err(|_| "decoder or profile cleanup")?;
+    let (first, restored) = result.map_err(|_| match exit {
+        Some(1) => "token or pipe",
+        Some(10) => "Media Foundation",
+        Some(12) => "decoder initialization",
+        Some(13) => "static decode or reply",
+        Some(259) => "decoder timeout or malformed pixels",
+        _ => "worker failed",
+    })?;
     let owner = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -26,56 +47,16 @@ pub fn self_test() -> super::Check<()> {
     unsafe {
         let _ = ShowWindow(owner, SW_SHOWNOACTIVATE);
     }
-    let sent = Header::Check {
-        hwnd: owner.0 as u64,
-        pid: std::process::id(),
-    }
-    .send(&mut pipe, &[])
-    .is_ok();
-    drop(pipe);
-    let deadline = Instant::now() + Duration::from_secs(4);
-    let mut painted = false;
-    while sent && Instant::now() < deadline {
-        unsafe {
-            let mut msg = MSG::default();
-            for _ in 0..32 {
-                if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    break;
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        if worker::acknowledged(&event, 5) {
-            painted = true;
-            break;
-        }
-        if !child.running() {
-            painted = worker::acknowledged(&event, 0);
-            break;
-        }
-    }
-    let exit = child.exit_code();
-    let closed = child.finish();
+    let mut stage = 0;
+    let paint = display::check(
+        owner.0 as u64,
+        std::process::id(),
+        &first,
+        &restored,
+        &mut stage,
+    );
     unsafe {
         let _ = DestroyWindow(owner);
     }
-    closed.map_err(|_| "worker or profile cleanup")?;
-    if !painted {
-        let stage = match exit {
-            Some(1) => "worker token or inherited pipe",
-            Some(10) => "Media Foundation",
-            Some(11) => "child window or Direct2D",
-            Some(12) => "decoder initialization",
-            Some(13) => "synthetic frame decoding",
-            Some(14) => "synthetic pixel upload",
-            Some(15) => "paint",
-            Some(16) => "resize",
-            Some(17) => "hide",
-            Some(259) => "timeout",
-            _ => "startup or acknowledgement",
-        };
-        return Err(format!("{stage} (exit {exit:?})").into());
-    }
-    Ok(())
+    paint.map_err(|e| format!("trusted display {stage} ({e})").into())
 }

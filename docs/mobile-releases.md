@@ -36,6 +36,10 @@ Check the live feed against store availability. Use client tests or a simulator 
 
 ## TestFlight
 
+Screen sharing on iOS 16.4 through 26 requires the embedded PepperBroadcast upload extension. Build a new native runtime. Verify the app and extension have access to their dedicated broadcast App Group, and check that PepperShare and NotificationPreview retain their original grants. Verify all three extension IDs, versions and build numbers in the archive. Repeat after extraction before export.
+
+Check both a clean install and an upgrade from a build without PepperBroadcast. Sign-in, the phone’s incoming call choice, notification previews and the share sheet should survive the upgrade. Test the system broadcast button, cancellation and stopping from Pepper or iOS during a direct call. A separate system broadcast launch must never attach to a call without an active request. On iOS 27 and later the system ScreenCaptureKit picker remains the in-app path.
+
 The private `pepper-ops` iOS workflow runs on request from main. Leave **TestFlight** unchecked for unsigned validation. For a release, update [What to Test](../apps/mobile/TESTFLIGHT.md), review export compliance if encryption changed, select an increasing build number, and run (replace the SHA with the exact reviewed public main commit):
 
 ```sh

@@ -1,6 +1,6 @@
-//! This module runs only in the AppContainer. Direct2D owns a borderless,
+//! Trusted broker only. Direct2D owns a borderless,
 //! disabled child in the space reserved between the call controls.
-use super::super::{Decoder, Foundation, Picture, Size};
+use super::super::Size;
 use super::{
     Bounds, Check, clock,
     wire::{Header, Track, View},
@@ -251,15 +251,14 @@ fn draw(target: &ID2D1HwndRenderTarget, bitmap: &ID2D1Bitmap, r: Bounds, screen:
 }
 
 #[derive(Default)]
-struct Channel<'a> {
+struct Channel {
     track: Option<Track>,
-    decoder: Option<Decoder<'a>>,
     bitmap: Option<ID2D1Bitmap>,
     size: Option<Size>,
     buffer: Vec<u8>,
 }
 
-impl<'a> Channel<'a> {
+impl Channel {
     fn select(&mut self, track: Option<Track>) {
         if self.track != track {
             *self = Self {
@@ -269,30 +268,11 @@ impl<'a> Channel<'a> {
         }
     }
 
-    fn receive(
-        &mut self,
-        rt: &'a Foundation,
-        target: &ID2D1HwndRenderTarget,
-        size: Size,
-        picture: Picture,
-    ) -> Check<bool> {
+    fn upload(&mut self, target: &ID2D1HwndRenderTarget, size: Size, nv12: &[u8]) -> Check<()> {
         if self.size != Some(size) {
-            if !picture.keyframe {
-                return Ok(false);
-            }
-            self.decoder = Some(Decoder::new(rt, size)?);
             self.bitmap = None;
             self.size = Some(size);
         }
-        let decoder = self.decoder.as_mut().ok_or("No decoder")?;
-        let Some(frame) = decoder.push(&picture)?.pop() else {
-            return Ok(false);
-        };
-        self.upload(target, size, &frame.nv12)?;
-        Ok(true)
-    }
-
-    fn upload(&mut self, target: &ID2D1HwndRenderTarget, size: Size, nv12: &[u8]) -> Check<()> {
         convert(nv12, size, &mut self.buffer)?;
         let data = self.buffer.as_ptr().cast();
         let pitch = size.width * 4;
@@ -392,9 +372,11 @@ pub fn run(
     hwnd: u64,
     pid: u32,
     rx: Receiver<(Header, Vec<u8>)>,
+    live: impl Fn() -> bool,
+    visible: impl Fn() -> bool,
     ack: impl Fn() -> Check<()>,
+    painted: impl Fn(Option<(Track, Size)>) -> Check<()>,
 ) -> Check<()> {
-    let rt = Foundation::start()?;
     let mut panel = Panel::new(hwnd, pid)?;
     let mut remote = Channel::default();
     let mut local = Channel::default();
@@ -402,6 +384,10 @@ pub fn run(
     let mut until = 0;
     ack()?;
     loop {
+        if !live() {
+            panel.hide()?;
+            return Ok(());
+        }
         let mut repaint = false;
         let mut msg = MSG::default();
         unsafe {
@@ -437,6 +423,7 @@ pub fn run(
                 view = next;
                 if view.is_none() {
                     panel.hide()?;
+                    painted(None)?;
                 }
                 if hide {
                     ack()?;
@@ -448,27 +435,21 @@ pub fn run(
                     track,
                     width,
                     height,
-                    idr,
-                    timestamp,
                     ..
                 },
-                annex_b,
+                pixels,
             )) => {
                 let channel = if is_local { &mut local } else { &mut remote };
-                if clock() < until && channel.track == Some(track) {
-                    repaint |= channel.receive(
-                        &rt,
+                if clock() < until && channel.track == Some(track) && visible() {
+                    channel.upload(
                         &panel.target,
                         Size {
                             width: width.into(),
                             height: height.into(),
                         },
-                        Picture {
-                            timestamp_us: timestamp,
-                            keyframe: idr,
-                            annex_b,
-                        },
+                        &pixels,
                     )?;
+                    repaint = true;
                 }
             }
             Ok(_) => return Err("Unexpected owner change".into()),
@@ -476,52 +457,43 @@ pub fn run(
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
         if let Some(v) = view {
-            if clock() >= until || !panel.visible(v.rect)? {
+            if !visible() || clock() >= until || !panel.visible(v.rect)? {
                 panel.hide()?;
                 remote.select(None);
                 local.select(None);
                 view = None;
+                painted(None)?;
             } else if repaint {
                 panel.paint(v, &remote, &local)?;
+                painted(remote.track.zip(remote.size))?;
             }
         }
     }
 }
 
-// Run only in the verified worker, against the broker's offscreen test HWND.
-// Decode a fixed, local 160x90 IDR. Never open a media source or accept pixels.
-pub(super) fn check(hwnd: u64, pid: u32, stage: &mut i32) -> Check<()> {
-    *stage = 10;
-    let rt = Foundation::start()?;
+// The synthetic test uses the same trusted target, layout, hide and
+// upload path with images decoded only inside the restricted worker.
+pub(super) fn check(
+    hwnd: u64,
+    pid: u32,
+    first: &[u8],
+    restored: &[u8],
+    stage: &mut i32,
+) -> Check<()> {
     *stage = 11;
     let mut panel = Panel::new(hwnd, pid)?;
-    let size = Size {
-        width: 160,
-        height: 90,
-    };
-    *stage = 12;
-    let mut decoder = Decoder::new(&rt, size)?;
-    *stage = 13;
-    let mut frames = decoder.push(&Picture {
-        timestamp_us: 0,
-        keyframe: true,
-        annex_b: super::annex_b::RED.to_vec(),
-    })?;
-    frames.extend(decoder.finish()?);
-    let [frame] = frames.as_slice() else {
-        return Err("Invalid frame count".into());
-    };
+    let size = super::pixels::PROOF;
     let track = Some(Track {
         generation: 1,
         epoch: 1,
-        screen: false,
+        screen: true,
     });
     let mut remote = Channel {
         track,
         ..Default::default()
     };
     *stage = 14;
-    remote.upload(&panel.target, size, &frame.nv12)?;
+    remote.upload(&panel.target, size, first)?;
     if !remote
         .buffer
         .as_chunks::<4>()
@@ -564,5 +536,31 @@ pub(super) fn check(hwnd: u64, pid: u32, stage: &mut i32) -> Check<()> {
         }
     }
     *stage = 17;
+    panel.hide()?;
+    *stage = 18;
+    remote.select(None);
+    remote.select(track);
+    remote.upload(&panel.target, size, restored)?;
+    let rect = Bounds {
+        x: 0,
+        y: 0,
+        width: 160,
+        height: 90,
+        zoom: 1.,
+        pan_x: 0.,
+        pan_y: 0.,
+    };
+    panel.paint(
+        View {
+            rect,
+            local: None,
+            remote: track,
+        },
+        &remote,
+        &Channel::default(),
+    )?;
+    if panel.bounds != Some(rect) || first != restored {
+        return Err("Static restore failed".into());
+    }
     panel.hide()
 }

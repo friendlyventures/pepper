@@ -49,6 +49,7 @@ type Leg = {
 };
 type Attempt = {
   id: string; group: string; roster: string[]; legs: Map<string, Leg>; lease: number;
+  picking?: boolean; readingRoute?: symbol;
   preparing?: boolean; opened?: boolean; admitted?: string; waitingPermission?: boolean;
 };
 type Options = {
@@ -83,6 +84,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   let missed = 0, seen = 0, pendingSeen = 0;
   let disposed = false, away = false, syncing = false, dirty = false;
   let closing: string | undefined;
+  let lastInvite: string | undefined;
+  let ringing: string | undefined;
   let revision: number | undefined;
   let chain = Promise.resolve();
   const watched = new Map<object, string>();
@@ -107,6 +110,36 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     if (eligible !== id) sync();
     return () => { watched.delete(key); };
   }
+  function hasOutput(a: Attempt) {
+    return valid(a) && !!a.admitted && a.lease > performance.now() &&
+      live?.id === a.id && live.phase === 'active';
+  }
+
+  function readOutput(a: Attempt) {
+    if (!engine.voiceAudioRoute || a.picking || a.readingRoute || !hasOutput(a)) return;
+    const token = a.readingRoute = Symbol();
+    void engine.voiceAudioRoute(a.id).catch(() => 'other').then(value => {
+      if (a.readingRoute !== token) return;
+      a.readingRoute = undefined;
+      if (!live || !hasOutput(a)) return;
+      const audioRoute = value === 'speaker' || value === 'receiver' || value === 'bluetooth' ||
+        value === 'wired' ? value : 'other';
+      if (live.audioRoute === audioRoute) return;
+      live = { ...live, audioRoute };
+      emit();
+    });
+  }
+
+  function chooseOutput(a: Attempt, id: string) {
+    if (!engine.voiceChooseAudioRoute || id !== a.id || a.picking || !hasOutput(a)) return;
+    a.picking = true;
+    a.readingRoute = undefined;
+    void engine.voiceChooseAudioRoute(id).catch(() => false).then(() => {
+      a.picking = false;
+      readOutput(a);
+    });
+  }
+
   function emit() {
     if (disposed || !base) return;
     if (base.historyOpen && missed > 0 && cursor > Math.max(seen, pendingSeen) && !away && options.supported()) {
@@ -114,11 +147,15 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       post({ op: 'seen', through: cursor });
     }
     const active = live;
+    const owner = attempt;
+    const chooser = owner && engine.voiceChooseAudioRoute && hasOutput(owner)
+      ? (id: string) => chooseOutput(owner, id) : undefined;
     const groupBusy = busy();
     binding.publish({
       ...base, observe, canGroupCall: allowed, missed: base.missed + missed,
       busy: base.busy || groupBusy, audioClaimed: base.audioClaimed || !!attempt?.preparing,
       current: active ?? base.current,
+      chooseAudioRoute: active ? chooser : base.chooseAudioRoute,
       history: [...history, ...base.history].sort((a, b) => b.startedAt - a.startedAt).slice(0, 100),
       canCall: (peer, kind) => !busy() && !!base?.canCall(peer, kind),
       start(peer, kind) {
@@ -152,7 +189,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       },
     });
   }
+  function silence() {
+    if (ringing) void engine.voiceTone?.(ringing, 'stop').catch(() => false);
+    ringing = undefined;
+  }
   function clear() {
+    silence();
     const a = attempt;
     attempt = live = room = undefined;
     if (a) void engine.groupClose(a.id).catch(() => {});
@@ -169,6 +211,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     if (disposed || away || !people || !options.supported() || base?.busy || attempt || closing) return;
     const a: Attempt = { group, id: incoming ?? binding.uuid(), roster: people.map(p => p.id),
       lease: 0, legs: new Map(), waitingPermission: true };
+    silence();
     attempt = a;
     emit();
     void begin(a, !!incoming);
@@ -338,6 +381,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       else await reconcile(a, r, sent, false);
       if (!valid(a)) return;
     } else if (a?.opened) return;
+    // Only an authenticated invitation may ring. Never restart on a sync,
+    // foreground return or a denied Join, even if the native sound was quiet.
+    if (r.state === 'invited' && !a && r.id !== lastInvite && Number.isSafeInteger(r.expiresAt)) {
+      lastInvite = ringing = r.id;
+      void engine.voiceTone?.(r.id, 'incoming').catch(() => false);
+    }
     room = r;
     const connected = r.state === 'connected';
     live = {
@@ -345,8 +394,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       phase: r.state === 'invited' ? 'incoming' : connected ? 'active' : r.state === 'waiting' ? 'ringing' : 'connecting',
       muted: live?.muted ?? false, minimized: live?.minimized ?? false,
       room: { starter: r.starter, joining: r.joining, members: r.members },
-      ...(connected ? { route: 'direct', connectedAt: live?.connectedAt ?? Date.now() } : {}),
+      ...(connected ? {
+        audioRoute: live?.id === r.id ? live.audioRoute : undefined,
+        route: 'direct', connectedAt: live?.connectedAt ?? Date.now(),
+      } : {}),
     };
+    if (connected && a && !live.audioRoute) readOutput(a);
   }
 
   function post(command: Command, fresh?: () => boolean) {
@@ -412,7 +465,10 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   }
   const direct = create({ ...binding, publish(actions) {
     base = actions;
-    if (!base) return binding.publish(undefined);
+    if (!base) {
+      silence();
+      return binding.publish(undefined);
+    }
     if (!options.supported() || base.busy) {
       if (busy()) clear();
       eligible = undefined;
@@ -442,6 +498,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       if (a && (!valid(a) || (a.lease && performance.now() >= a.lease))) return leave(a.id);
       if (performance.now() >= next) sync();
       if (!a) return;
+      readOutput(a);
       for (const leg of a.legs.values()) {
         if (leg.state !== 'connected' || leg.checking) continue;
         leg.checking = true;

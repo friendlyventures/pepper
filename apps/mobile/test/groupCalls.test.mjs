@@ -222,3 +222,68 @@ test('a failed start from a disposed account cannot alert the next account', asy
   await settle();
   assert.deepEqual(failures, []);
 });
+
+test('only admitted group audio owns the output picker and a delayed choice cannot reopen a call', async () => {
+  const d = fixture();
+  let route = 'speaker', finish, count = 0;
+  d.engine.voiceAudioRoute = async id => { assert.equal(id, 'call'); return route; };
+  d.engine.voiceChooseAudioRoute = id => {
+    assert.equal(id, 'call');
+    count++;
+    return new Promise(resolve => { finish = resolve; });
+  };
+  await d.wake();
+  d.view.observe(group);
+  await settle();
+  d.view.start(group, 'voice');
+  await settle();
+  assert.equal(d.view.chooseAudioRoute, undefined);
+  await d.wake({ ...room, edges: [{ ...first, signal }] });
+  await d.wake({ ...room, state: 'connected', members: ['alice', 'bob'], joining: [],
+    edges: [{ ...first, signal, ready: true }] });
+  assert.equal(d.view.current.audioRoute, 'speaker');
+  const choose = d.view.chooseAudioRoute;
+  choose('other');
+  choose('call');
+  choose('call');
+  assert.equal(count, 1);
+  route = 'bluetooth';
+  finish(true);
+  await settle();
+  assert.equal(d.view.current.audioRoute, 'bluetooth');
+  await d.wake();
+  assert.equal(d.view.current.audioRoute, 'bluetooth');
+  choose('call');
+  d.view.end('call');
+  finish(true);
+  await settle();
+  choose('call');
+  assert.equal(count, 2);
+  assert.equal(d.view.current, undefined);
+  d.calls.dispose();
+});
+
+test('one foreground invitation rings once, stopping before Join even when permission is denied', async t => {
+  const invite = { ...room, starter: 'bob', state: 'invited', edges: [], joining: ['bob'], expiresAt: Date.now() + 20000 };
+  const d = fixture(invite);
+  t.after(() => d.calls.dispose());
+  d.engine.voiceTone = async (id, cue) => { d.actions.push([id, cue]); return true; };
+  d.engine.voicePermission = async () => { d.actions.push('permission'); return false; };
+  await d.wake();
+  await d.wake();
+  assert.deepEqual(d.actions, [['call', 'incoming']]);
+  d.view.answer('call', 'voice');
+  await settle();
+  await d.wake();
+  assert.deepEqual(d.actions, [['call', 'incoming'], ['call', 'stop'], 'permission']);
+  await d.wake({ ...invite, id: 'other' });
+  d.calls.background();
+  assert.deepEqual(d.actions.slice(3), [['other', 'incoming'], ['other', 'stop']]);
+  d.calls.foreground();
+  await d.wake();
+  assert.equal(d.actions.length, 5);
+  await d.wake({ ...invite, id: 'last' });
+  await d.wake(null);
+  assert.deepEqual(d.actions.slice(5), [['last', 'incoming'], ['last', 'stop']]);
+  assert.ok(d.requests.every(request => request.op === 'sync'));
+});

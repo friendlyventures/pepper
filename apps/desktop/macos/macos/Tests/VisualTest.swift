@@ -83,8 +83,10 @@ private final class Source: AppleCameraSource {
   var permission = AVAuthorizationStatus.notDetermined
   var grant: ((Bool) -> Void)?
   var results = [Bool]()
+  let events = NotificationCenter()
   let session = AppleVisualSession(id: id, handle: 10,
-    permission: .init(present: { _ in true }, status: { permission }, request: { grant = $0 }), makeSource: { source })
+    permission: .init(present: { _ in true }, status: { permission }, request: { grant = $0 }),
+    notifications: events, makeSource: { source })
   func start() { session.setCamera(true) { results.append($0 as! Bool) } }
   func until(_ ok: () -> Bool) {
     let end = Date().addingTimeInterval(3)
@@ -187,6 +189,36 @@ private final class Source: AppleCameraSource {
   grant!(true)
   RunLoop.main.run(until: Date().addingTimeInterval(0.05))
   precondition(results.last == false && session.status()["local"] as? String == "off")
+  func post(_ name: Notification.Name) { events.post(name: name, object: nil) }
+  let locked = Notification.Name("com.apple.screenIsLocked")
+  for (interrupt, resume) in [(locked, NSApplication.didBecomeActiveNotification),
+                              (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification),
+                              (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification)] {
+    results.removeAll()
+    start()
+    until { results == [true] }
+    post(NSWindow.didMiniaturizeNotification)
+    post(NSApplication.didResignActiveNotification)
+    precondition(session.status()["local"] as? String == "camera")
+    post(interrupt)
+    precondition(source.stopped.wait(timeout: .now() + 1) == .success)
+    start()
+    precondition(results == [true, false])
+    post(resume)
+    precondition(!lock.withLock { camera } && session.status()["local"] as? String == "off")
+  }
+  permission = .notDetermined
+  results.removeAll()
+  start()
+  post(locked)
+  post(NSWorkspace.sessionDidResignActiveNotification)
+  post(NSApplication.didBecomeActiveNotification)
+  permission = .authorized
+  grant!(true)
+  start()
+  post(NSWorkspace.sessionDidBecomeActiveNotification)
+  RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  precondition(results == [false, false] && !lock.withLock { camera })
   session.close()
   print("Video consent cancellation, native encode → decode, view rebinding and route retirement passed")
 }

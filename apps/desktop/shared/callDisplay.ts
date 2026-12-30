@@ -1,20 +1,20 @@
 import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
 export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
-import type { CallActions, LiveCall } from '../../mobile/calling';
+import { participantStatus, type CallActions, type LiveCall } from '../../mobile/calling.ts';
 import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
 export const callStripHeight = 52;
 
-export function groupCallRoster(peer: Person | undefined, local: string, room?: LiveCall['room']) {
+export function groupCallRoster(peer: Person | undefined, local: string, room?: LiveCall['room'],
+  phase: LiveCall['phase'] = 'active') {
   if (!peer?.group) return [];
   const members = peer.group.members.filter(p => !p.deleted);
   if (members.length !== 3 || !members.some(p => p.id === local) ||
       new Set(members.map(p => p.id)).size !== 3 || members.some(p => p.bot)) return [];
   return members.map(person => {
     const name = person.id === local ? 'You' : groupAuthor(peer, person.id).name;
-    const status = !room ? '' : room.starter === person.id ? 'Started call'
-      : room.members.includes(person.id) ? 'In call' : room.joining.includes(person.id) ? 'Joining…' : 'Invited';
+    const status = room ? participantStatus(room, person.id, phase) : '';
     return { person, name, status };
   });
 }
