@@ -20,6 +20,7 @@ const baseline = streams();
 // Use the same small synthetic red Baseline IDR as the native geometry proof.
 const fixture = readFileSync(new URL('../../windows/transport/src/visual/annex_b.rs', import.meta.url), 'utf8');
 const red = Buffer.from(fixture.match(/pub const RED:[^=]+= &\[([^\]]+)\]/)[1].match(/0x[0-9a-f]+/gi).map(Number));
+const late = process.argv[3] === '--upgrade';
 const id = randomUUID();
 const clients = [];
 async function until(check, reason) {
@@ -74,7 +75,8 @@ function peer(caller) {
     child.stdio[3].write(packet);
     return packet;
   }
-  const offer = send({ op: 'open', id, caller, media: { linux: true } });
+  const media = late && caller ? undefined : { linux: true };
+  const offer = send({ op: 'open', id, caller, media });
   return { send, offer, status, visual, frame, frames };
 }
 
@@ -95,6 +97,12 @@ try {
   await until(() => streams() === baseline + 1, 'no microphone');
   assert.equal(await a.send({ op: 'mute', muted: true }), true);
   await until(() => streams() === baseline, 'microphone remained open');
+  if (late) {
+    assert.equal((await a.status()).ok, false);
+    assert.equal((await a.visual({ op: 'source', generation: 1, source: 'camera' })).ok, false);
+    assert.equal((await b.status()).ready, false);
+    assert.equal((await a.visual({ op: 'upgrade', media: { linux: true } })).ok, true);
+  }
   for (const device of [a, b]) {
     await until(async () => (await device.status()).ready, 'visual negotiation');
   }
@@ -118,11 +126,18 @@ try {
   assert.equal(screen.ok, true);
   a.frame(generation, camera.epoch, 2000, 1);
   await sendPicture(2, screen.epoch, 3000);
-  await wait(3250); // stop refreshing the capture lease
-  assert.equal((await a.status()).local, 'off');
-  assert.equal((await b.status()).remote, 'off');
+  if (late) {
+    assert.equal((await a.visual({ op: 'detach' })).ok, true);
+    assert.equal((await a.visual({ op: 'upgrade', media: { linux: true } })).ok, false);
+    assert.equal((await a.status()).ok, false);
+    console.log('Linux late grant, detach and stale control rejection passed');
+  } else {
+    await wait(3250); // stop refreshing the capture lease
+    assert.equal((await a.status()).local, 'off');
+    await until(async () => (await b.status()).remote === 'off', 'lease failed to expire');
+  }
   for (const peer of [a, b]) assert.equal(await peer.send({ op: 'alive' }), true);
-  console.log('Linux native loopback passed: microphone, mute, camera, revoke, screen, expiry, voice survival');
+  console.log('Linux native loopback passed: microphone, mute, camera, revoke, screen, voice survival');
 } finally {
   await Promise.all(clients.map(async child => {
     if (child.exitCode !== null || child.signalCode) return;
