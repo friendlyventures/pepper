@@ -15,7 +15,7 @@ head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=se
 printf 'test-value' | timeout 10 secret-tool store --label=PepperSmoke pepper fixture
 test "$(secret-tool lookup pepper fixture)" = test-value
 desktop-file-validate /usr/share/applications/com.friendlyventures.pepper.desktop
-test "$(readlink -f /usr/bin/pepper)" = /opt/Pepper/pepper
+test "$(readlink -f /usr/bin/pepper-messenger)" = /opt/Pepper/pepper
 test "$(stat -c '%u:%g:%a' /opt/Pepper/chrome-sandbox)" = 0:0:4755
 helper=/opt/Pepper/resources/pepper-transport
 cmp ../windows/transport/target/release/pepper-transport "$helper"
@@ -33,6 +33,6 @@ NODE
 
 # These run the production renderer and disposable chat fixtures. Never disable
 # the Chromium sandbox or change runner policy for the portable app.
-timeout 65 /usr/bin/pepper --smoke-test
+timeout 65 /usr/bin/pepper-messenger --smoke-test
 timeout 65 out/Pepper-*.AppImage --appimage-extract-and-run --smoke-test
 sha256sum out/*.deb out/*.AppImage

@@ -7,7 +7,9 @@ on:
       - 'apps/desktop/linux/**'
       - 'apps/desktop/shared/**'
       - 'apps/desktop/windows/**'
-      - 'apps/mobile/modules/pepper-iroh/rust/**'
+      - 'apps/mobile/**'
+      - 'packages/brand/**'
+      - 'packages/relay-routing/**'
 permissions:
   contents: read
 
@@ -47,12 +49,14 @@ jobs:
           npm run typecheck
           npm run build
           node --test ../shared/*.test.mjs
-          node --test tests/*.test.cjs
+          npm test
       - name: Build and exercise the native helper
         working-directory: apps/desktop/windows/transport
         run: |
           cargo test --locked --release --features linux-audio
           cargo build --locked --release --features linux-audio
+      - name: Exercise isolated PulseAudio capture, mute and recovery
+        run: bash apps/desktop/linux/tests/audio.sh apps/desktop/windows/transport/target/release/pepper-transport
       - name: Assemble both Linux packages
         run: bash apps/desktop/linux/package.sh
       - name: Install and exercise the packaged apps with a disposable keyring
