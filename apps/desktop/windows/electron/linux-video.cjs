@@ -23,6 +23,16 @@ const canShare = () => wayland()
   ? !!process.env.WAYLAND_DISPLAY && app.commandLine.getSwitchValue('ozone-platform') !== 'x11'
   : !!process.env.DISPLAY;
 
+// The portal and native menus can finish before window activation returns.
+// Wait only for this grant, never force focus or revive a dismissed picker.
+async function refocused(win, signal) {
+  for (let n = 0; n <= 10 && !signal.aborted && visible(win); n++) {
+    if (win.isFocused()) return true;
+    if (n < 10) await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
 async function pick(win, current, signal) {
   if (!canShare()) return null;
   const list = await desktopCapturer.getSources({
@@ -34,8 +44,8 @@ async function pick(win, current, signal) {
   // require explicit confirmation even for that single source.
   if (wayland() && (list.length !== 1 || !/^window:\d+:0$/.test(list[0].id))) return null;
   const eligible = list.filter(item => /^(screen|window):\d+:0$/.test(item.id));
-  if (!eligible.length || !win.isFocused()) return null;
-  return new Promise(resolve => {
+  if (!eligible.length || !await refocused(win, signal) || !current()) return null;
+  const selected = await new Promise(resolve => {
     const menu = Menu.buildFromTemplate([
       { label: 'Share with your caller', enabled: false },
       { type: 'separator' },
@@ -46,13 +56,14 @@ async function pick(win, current, signal) {
       })),
       { type: 'separator' }, { label: 'Cancel', click: () => resolve(null) },
     ]);
-    const abort = () => { resolve(null); menu.closePopup(win); };
+    const abort = () => { resolve(null); if (!win.isDestroyed()) menu.closePopup(win); };
     signal.addEventListener('abort', abort, { once: true });
     menu.popup({ window: win, callback: () => {
       signal.removeEventListener('abort', abort);
       setImmediate(() => resolve(null));
     } });
   });
+  return selected && await refocused(win, signal) && current() ? selected : null;
 }
 
 // Camera access was confirmed by the caller. If more than one device is
@@ -80,10 +91,7 @@ async function chooseCamera(win, task) {
     } });
   });
   if (index < 0) return false;
-  // The menu can finish before the window manager restores activation.
-  for (let n = 0; n < 10 && !task.signal.aborted && visible(win) && !focused(); n++)
-    await new Promise(resolve => setTimeout(resolve, 25));
-  if (!focused()) return false;
+  if (!await refocused(win, task.signal)) return false;
   return task.openCamera(index);
 }
 
@@ -318,7 +326,8 @@ function create({ window, send, fault, keyframe }) {
         if (mouse.type === 'mouseDown') dragging = mouse.button === 'left' && rect.zoom > 1;
         if (dragging && ['mouseDown', 'mouseMove', 'mouseUp'].includes(mouse.type)) {
           event.preventDefault();
-          window.webContents.send('picture:pan', mouse.type, mouse.x, mouse.y);
+          const factor = window.webContents.getZoomFactor();
+          window.webContents.send('picture:pan', mouse.type, mouse.x / factor, mouse.y / factor);
         }
         if (mouse.type === 'mouseUp') {
           dragging = false;
