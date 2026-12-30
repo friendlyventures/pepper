@@ -1399,7 +1399,7 @@ export function createCalls(binding: Binding) {
     background() {
       const a = attempt ?? systemVisual;
       if (disposed || !canRetain() || !a?.connected || current?.id !== a.id ||
-          (a === systemVisual ? !a.adopted || a.event !== systemCall?.ringEvent
+          (a === systemVisual ? !a.adopted || systemVisual.event !== systemCall?.ringEvent
             : !a.leaseUntil || performance.now() >= a.leaseUntil) ||
           (current.phase !== 'active' && current.phase !== 'reconnecting')) return false;
       if (inBackground) return true;
