@@ -389,11 +389,11 @@ export function ChatsFrame({ selected, children }: {
   const [drawer, setDrawer] = useState(false);
   useFocusEffect(useCallback(() => () => setDrawer(false), [setDrawer]));
   if (drawer && (!showList || !mainMenu || chat.calls?.current && !chat.calls.current.minimized)) setDrawer(false);
-  const openMenu = () => mainMenu ? setDrawer(true) : router.navigate('/settings');
+  const openMenu = () => mainMenu ? setDrawer(!drawer) : router.navigate('/settings');
   const menuIcon = mainMenu ? 'line.3.horizontal' : 'gearshape';
   const menuLabel = mainMenu ? 'Main menu' : 'Settings';
   const menuID = mainMenu ? 'open-main-menu' : 'open-settings';
-  const composeMessage = () => setCompose('message');
+  const composeMessage = () => { setDrawer(false); setCompose('message'); };
   const settings = <IconButton name={menuIcon} label={menuLabel} testID={menuID} onPress={openMenu} />;
   const newMessage = <IconButton name="square.and.pencil" label="New message" onPress={composeMessage} filled />;
   const { sharing, share, progress, notice: linkCreated, dismissNotice } = useContactShare(requests);
@@ -465,8 +465,10 @@ export function ChatsFrame({ selected, children }: {
           return items;
         } : undefined,
       }} />
-      <View style={[base.screen, { flexDirection: 'row' },
-        !!selected && { marginLeft: -rail.left, marginRight: -rail.right }]}>
+      <MainDrawer visible={drawer} close={() => setDrawer(false)} open={open}
+        share={share} newGroup={() => setCompose('group')} listWidth={width}
+        style={selected ? { marginLeft: -rail.left, marginRight: -rail.right } : undefined}
+        detail={children(width > 0, screen.vertical)}>
         {showList && <ChatSidebar panes={panes} compact={avatars}>
           <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && pane < 320 && s.tight,
             width ? { marginTop: screen.topBar?.marginTop } : screen.topBar]}>
@@ -553,8 +555,7 @@ export function ChatsFrame({ selected, children }: {
             }
           />)}
         </ChatSidebar>}
-        {children(width > 0, screen.vertical)}
-      </View>
+      </MainDrawer>
       {/* Android lifts the pin over both panes in window coordinates. UIKit owns the iOS preview. */}
       {android && drag && <View style={s.pinLift} pointerEvents="none">
         {drag.pickup && <PinShade band={drag.pickup.band} reduced={reduced} />}
@@ -573,8 +574,6 @@ export function ChatsFrame({ selected, children }: {
         <Modal transparent visible onRequestClose={closeCode} animationType="none">
           <SignInMessage color={color} message={signIn} close={closeCode} insets={screen} />
         </Modal>)}
-      {mainMenu && drawer && <MainDrawer open={open} close={() => setDrawer(false)} listWidth={width ? pane : undefined}
-        share={share} newGroup={() => setCompose('group')} />}
       {mainMenu && chat.calls?.historyOpen && (!chat.calls.current || chat.calls.current.minimized) &&
         <CallHistory open={open} width={width ? pane : undefined} />}
       {compose && <GroupEditor creating={compose === 'group'} open={open} close={close}>

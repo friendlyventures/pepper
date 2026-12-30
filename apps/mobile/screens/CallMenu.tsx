@@ -36,9 +36,8 @@ export function CallCoverProvider({ children }: { children: ReactNode }) {
   </SetCovers.Provider>;
 }
 
-// Android needs its own dialog touch dispatcher, including for a second
-// layer over a call. On iOS keep the composer's native responder and insets.
-export function CallLayer({ close, children, full }: { close: () => void; children: ReactNode; full?: boolean }) {
+// The inline drawer also guards the focused composer and read receipts.
+export function useCover(close: Dismiss) {
   const setCovers = useContext(SetCovers);
   const top = useContext(TopCover);
   const id = useId();
@@ -52,6 +51,13 @@ export function CallLayer({ close, children, full }: { close: () => void; childr
       setCovers?.(layers => layers.filter(layer => layer.id !== id));
     };
   }, [setCovers, id]);
+  return covered;
+}
+
+// Android needs its own dialog touch dispatcher, including for a second
+// layer over a call. On iOS keep the composer's native responder and insets.
+export function CallLayer({ close, children, full }: { close: () => void; children: ReactNode; full?: boolean }) {
+  const covered = useCover(close);
   const content = <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered} accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} onAccessibilityEscape={close}>
       {!full && <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={shade} onPress={close} />}
