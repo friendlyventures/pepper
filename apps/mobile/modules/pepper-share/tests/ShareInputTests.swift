@@ -36,6 +36,46 @@ struct ShareInputTests {
     let web = try await ShareInput.read([item(link, [page])])
     precondition(web.media.isEmpty && web.text == link && web.mediaAsFile == nil)
 
+    // Safari supplies the title either on the page or on a separate canonical URL.
+    let bare = "https://example.com/page"
+    let www = "https://www.example.com/page"
+    func urlProvider(_ href: String) -> NSItemProvider {
+      NSItemProvider(object: URL(string: href)! as NSURL)
+    }
+    func pageItem(_ href: String) -> NSExtensionItem {
+      let current = NSExtensionItem()
+      current.userInfo = ["supportsJavaScript": true]
+      current.attachments = [urlProvider(href)]
+      return current
+    }
+    let single = pageItem(www)
+    single.attributedContentText = NSAttributedString(string: "A page title")
+    let standalone = try await ShareInput.read([single])
+    precondition(standalone.text == www)
+    let titled = item("A page title", [urlProvider(bare)])
+    for current in [www, bare] {
+      let shared = try await ShareInput.read([titled, pageItem(current)])
+      precondition(shared.text == current, "Expected just the page URL, got \(shared.text)")
+    }
+    for title in [bare, www, "example.com"] {
+      let shared = try await ShareInput.read([item(title, [urlProvider(bare)]), pageItem(www)])
+      precondition(shared.text == www)
+    }
+
+    // Keep different links, including two URLs chosen independently, and notes.
+    for current in [www + "?id=1", www + "#heading", www + "/other", "https://other.invalid/page"] {
+      let pair = try await ShareInput.read([titled, pageItem(current)])
+      precondition(pair.text == "A page title\n\(bare)\n\(current)")
+    }
+    for note in ["Read this\nfirst", "Compare https://other.invalid/"] {
+      let shared = try await ShareInput.read([item(note, [urlProvider(bare)]), pageItem(www)])
+      precondition(shared.text == "\(note)\n\(www)")
+    }
+    let independent = try await ShareInput.read([
+      item("Compare", [urlProvider(bare)]), item("", [urlProvider(www)])
+    ])
+    precondition(independent.text == "Compare\n\(bare)\n\(www)")
+
     // A share host can return a string from a legacy URL handler, or offer
     // a working plain-text representation alongside an unreadable URL.
     let map = "https://maps.google.com/?q=Golden+Gate+Park&entry=tts"
