@@ -57,6 +57,7 @@ fn remote_sharing_removes_the_local_camera_and_unready_calls_hide() {
         zoom: 2.,
         pan_x: 5.,
         pan_y: -15.,
+        preview: None,
     };
     assert!(rect.valid());
     assert!(
