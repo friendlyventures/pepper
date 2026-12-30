@@ -138,6 +138,7 @@ type Attempt = {
   observed?: boolean;
   queryingRoute?: symbol;
   setupAt?: number;
+  unconfirmedAccept?: boolean;
   lostAt?: number; opening?: boolean; local?: string; connected?: boolean; connecting?: boolean; startedAt: number;
 };
 
@@ -218,7 +219,8 @@ export function createCalls(binding: Binding) {
           // Either this installation has no system registration or native
           // explicitly retired this ticket before handing anything to the OS.
           systemCall = undefined;
-          current = { id: live.id, peer: live.peer, kind: 'voice', phase: 'incoming', muted: false, minimized: false };
+          current = { id: live.id, peer: live.peer, kind: live.mode === 'video' ? 'video' : 'voice',
+            phase: 'incoming', muted: false, minimized: false };
           emit();
         } else if (presentations < 3 && Date.now() >= presentAfter) {
           // Native deduplicates by event, including OS-filtered reports.
@@ -1147,6 +1149,16 @@ export function createCalls(binding: Binding) {
       nextSync = Math.min(nextSync, Date.now() + 2500);
     if ((current?.phase === 'incoming' && current.id !== live?.id) ||
         (live?.direction === 'incoming' && live.id !== current?.id)) permission = undefined;
+    const phoneVideo = live?.mode === 'video' && page.callsRingVideo === 1 && ring?.ringVideoSupported;
+    // A connected ticket belongs to the system even if a simultaneous
+    // in-app Answer returned first. Never signal, end or open audio for it.
+    if (phoneVideo && live.ringEvent && live.direction === 'incoming' && live.state === 'connected') {
+      if (closing?.id === live.id) closing = undefined;
+      if (attempt?.id === live.id && !attempt.caller) closeMedia();
+    } else if (attempt?.unconfirmedAccept && live?.state === 'ringing' && live.id === attempt.id) {
+      closeMedia();
+      current = undefined;
+    }
     if (closing) {
       if (live?.id === closing.id) {
         if (command.action === 'sync') {
@@ -1170,7 +1182,6 @@ export function createCalls(binding: Binding) {
     consentPending = false;
     // A foreground video offer has no event until the owner dispatches
     // the phone wake. Yield once then, keeping a retired fallback local.
-    const phoneVideo = live?.mode === 'video' && page.callsRingVideo === 1 && ring?.ringVideoSupported;
     if (ring && live?.ringEvent && live.direction === 'incoming' && (live.mode !== 'video' || phoneVideo) &&
         approved(live.peer) && !attempt && (systemCall || current?.id !== live.id || current.phase !== 'incoming' ||
           (phoneVideo && previous?.active?.ringEvent !== live.ringEvent))) {
@@ -1356,6 +1367,13 @@ export function createCalls(binding: Binding) {
         if (command.action === 'signal' && command.generation > 1) {
           if (command.id === attempt?.id && attempt.retry?.generation === command.generation)
             revokeDirect(attempt, attempt.retry);
+        } else if (command.action === 'accept' && attempt?.id === command.id && ring?.ringVideoSupported &&
+            snapshot?.callsRingVideo === 1 && snapshot.active?.mode === 'video') {
+          // A lost reply is ambiguous. Reconcile the winner without
+          // repeating Accept or sending End to a concurrent system answer.
+          attempt.unconfirmedAccept = true;
+          consentPending = false;
+          return sync();
         } else if ('id' in command && attempt?.id === command.id) {
           fail(attempt, command.action === 'invite' || command.action === 'accept' ? command.action : 'signal');
         }
