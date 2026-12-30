@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'public-testflight-22', builds: { ios: '1.1.3 · Public TestFlight build 22' },
+    changes: [
+      'Public TestFlight testers can make one-to-one voice calls when both people have Pepper 1.1.3 or later on their devices and nodes.',
+      'To receive calls on a locked iPhone, use Pepper Node 1.1.4 or later and finish setup in Settings → Notifications.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'call-controls', builds: { ios: '1.1.9 · Internal TestFlight build 28', android: '1.1.9 · Google Play internal build 18', mac: '1.1.25', windows: '1.1.23' },
     changes: [
       'Starting or answering a call on a slow connection no longer gets stuck waiting for repeated updates.',
