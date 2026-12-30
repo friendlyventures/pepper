@@ -140,6 +140,8 @@ function worker(binary, launch, onExit) {
         .finally(() => { stopping = undefined; });
       return stopping;
     }
+    if (command.op === 'upgrade')
+      return control('visual', JSON.stringify(command), 1, 8000, 'upgrade');
     const start = command.op === 'source';
     if (start && stopping) return Promise.resolve('');
     const lane = command.rect === null ? 'dismiss' : command.op;
@@ -218,7 +220,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
     if (active.paired === endpoint) {
       active.homes?.reply(command, body, sent);
-      active.media?.reply(command, body, sent, active.local);
+      (active.media ?? active.dormant)?.reply(command, body, sent, active.local);
     }
     // Only the exact, short-lived offers issued by this device's own home
     // can be used. The raw payload, token and device history are never saved.
@@ -344,12 +346,16 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       const open = { op: 'open', id, caller: value };
       if (op === 'openMedia') {
         session.media = account && Number.isFinite(account.sent) && performance.now() - account.sent < 30_000 &&
-          mediaSession(account, value, host, session.worker.visual, cameraConsent);
+          mediaSession(account, value, host, session.worker.visual, { cameraConsent });
         if (!session.media) {
           reset();
           throw unavailable();
         }
         open.media = host.owner();
+      } else if (account && value && host && Number.isFinite(account.sent)) {
+        // The answering device may still be in its native audio call.
+        // Pin the offer exchange now, before the peer acquires visuals.
+        session.dormant = mediaSession(account, value, host, session.worker.visual, { dormant: true });
       }
       const offer = await session.worker.send(open, 6500);
       if (active !== session) throw unavailable();
@@ -389,6 +395,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     if ((op === 'connect' || (op === 'connectObserved' && session.observed)) &&
       session.phase === 'offered' && bounded(value) && typeof muted === 'boolean') {
       if (session.media && !session.media.accepts(value)) throw unavailable();
+      if (!session.dormant?.accepts(value)) session.dormant = undefined;
       session.phase = 'connecting';
       await session.worker.send({ op, offer: value, muted }, 15_000);
       if (active !== session) throw unavailable();
@@ -398,6 +405,13 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       return true;
     }
     if (session.phase === 'live') {
+      if (op === 'adoptVisual') {
+        if (value !== '' || !session.dormant || !await session.dormant.upgrade() || active !== session)
+          return false;
+        session.media = session.dormant;
+        session.dormant = undefined;
+        return true;
+      }
       if (audio && (op === 'route' || op === 'choose')) return output(session, op);
       if (session.media && ['visualStatus', 'cameraIntent', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
         return session.media.call(op, value, detail);

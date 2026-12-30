@@ -94,9 +94,12 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(await load('audio').voiceChooseAudioRoute(id), false);
   assert.equal(load('audio').voiceScreenIntent, undefined);
   assert.equal(load('audio').voiceOpenMedia, undefined);
+  assert.equal(load('audio').voiceAdoptVisual, undefined);
   const visual = load('visual');
   assert.equal(visual.voiceVisualReady(), false);
+  assert.equal(await visual.voiceAdoptVisual(id, ''), false);
   publish(null, true);
+  assert.equal(await visual.voiceAdoptVisual(id, 'foreign-event'), false);
   assert.equal(visual.voiceVisualReady(), true);
   assert.equal(visual.voiceCameraReady(), false);
   publish(null, true, true);
@@ -744,6 +747,64 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   assert.equal(commands.at(-2).source, 'off');
   assert.equal(commands.at(-1).rect, null);
   assert.ok(await state.call('alive', id));
+});
+
+test('an ordinary caller can upgrade only the same authenticated audio session without starting a camera', async t => {
+  const peer = 'b'.repeat(64);
+  const host = { visible: () => true, focused: () => true, cameraAllowed: () => true,
+    confirmCamera: assert.fail, owner: () => ({ hwnd: '42', pid: 123 }) };
+  const f = fixture(undefined, host);
+  t.after(f.reset);
+  f.allowed = true;
+  const remote = JSON.stringify({ id: 'e'.repeat(64), ips: [address] });
+  const active = { id, peer, state: 'connected', direction: 'outgoing', mode: 'voice' };
+  const page = (command, node = home) => f.accountReply(node, command,
+    JSON.stringify({ status: 200, body: { version: 1, active } }), performance.now());
+  const sync = { action: 'sync' };
+  await f.call('permission');
+  page(sync);
+  const opening = f.call('open', id, true);
+  const child = f.workers[0];
+  child.reply(proof);
+  assert.equal(await opening, proof);
+  active.signal = { generation: 1, data: remote };
+  page({ action: 'signal', id, data: proof, generation: 1 });
+  const connect = f.call('connect', id, remote, false);
+  child.reply(true);
+  assert.ok(await connect);
+  const upgrade = (event = '') => f.call('adoptVisual', id, event);
+  assert.equal(await upgrade(), false);
+  active.peerMedia = { video: true, screenSend: true, screenReceive: true };
+  page(sync, peer);
+  assert.equal(await upgrade(), false);
+  page(sync);
+  assert.equal(await upgrade('forged-event'), false);
+  assert.equal(child.commands.length, 2);
+  const answer = result => child.reply({ sequence: child.commands.at(-1).sequence, result: JSON.stringify(result) });
+  const waiting = upgrade();
+  assert.deepEqual(JSON.parse(child.commands.at(-1).json), { op: 'upgrade', media: host.owner() });
+  assert.equal(await upgrade(), false);
+  answer({ ok: false });
+  assert.equal(await waiting, false);
+  const pending = upgrade();
+  answer({ ok: true });
+  assert.ok(await pending);
+  const checking = f.call('visualStatus', id);
+  answer({ ready: true, generation: 1, local: 'off', remote: 'off' });
+  assert.equal((await checking).ready, true);
+  assert.equal(await f.call('camera', id, true, false), false);
+  assert.equal(f.workers.length, 1);
+  assert.equal(child.commands.length, 5);
+  const stop = child.commands.length;
+  active.peer = home;
+  page(sync);
+  const revoked = child.commands.slice(stop);
+  assert.deepEqual(revoked.map(command => JSON.parse(command.json).op), ['source', 'scene', 'detach']);
+  for (const command of revoked) child.reply({ sequence: command.sequence, result: '{"ok":true}' });
+  assert.equal(await f.call('camera', id, true, true), false);
+  const alive = f.call('alive', id);
+  child.reply(true);
+  assert.ok(await alive);
 });
 
 test('camera arrival refreshes on idle sync without repeating the presenter proof', async () => {

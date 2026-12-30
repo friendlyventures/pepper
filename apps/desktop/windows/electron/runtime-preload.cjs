@@ -45,6 +45,8 @@ module.exports = {
         voiceMediaPermission: async () => navigator.userActivation.isActive &&
           ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
+        voiceAdoptVisual: async (id, event) => visualReady && event === '' &&
+          ipcRenderer.invoke('runtime:voice', 'adoptVisual', id, event),
         voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
         voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
         // Only a fresh in-call click can authorize the next source. The

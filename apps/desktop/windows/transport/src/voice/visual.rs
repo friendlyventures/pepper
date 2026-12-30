@@ -57,6 +57,12 @@ pub(super) struct Owner {
 
 impl Media {
     pub(super) fn enable(self, handle: u64) -> Option<Owner> {
+        let owner = self.owner()?;
+        engine::video(handle, r#"{"op":"enable"}"#)?;
+        Some(owner)
+    }
+
+    fn owner(self) -> Option<Owner> {
         let hwnd = self.hwnd.parse::<u64>().ok()?;
         if hwnd == 0
             || hwnd.to_string() != self.hwnd
@@ -65,7 +71,6 @@ impl Media {
         {
             return None;
         }
-        engine::video(handle, r#"{"op":"enable"}"#)?;
         Some(Owner {
             hwnd,
             pid: self.pid,
@@ -76,6 +81,10 @@ impl Media {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    Upgrade {
+        media: Media,
+    },
+    Detach {},
     Status {},
     Source {
         generation: u64,
@@ -353,13 +362,51 @@ fn valid(rect: &Bounds) -> bool {
         && rect.pan_y.is_finite()
 }
 
+// Audio-only callers wait for an owner supplied by Electron main after
+// the authenticated offer exchange. No window, decoder or source exists yet.
+fn await_upgrade(
+    handle: u64,
+    requests: &Receiver<(u32, String, Instant)>,
+    replies: &Replies,
+) -> Option<(Owner, u32)> {
+    for (sequence, json, at) in requests {
+        if at.elapsed() < POLL
+            && let Ok(Command::Upgrade { media }) = serde_json::from_str(&json)
+            && let Some(owner) = media.owner()
+            && let Some(result) = engine::video(handle, r#"{"op":"upgrade"}"#)
+            && serde_json::from_str::<Value>(&result).is_ok_and(|v| v["ok"] == true)
+        {
+            return Some((owner, sequence));
+        }
+        replies.send(json!({"sequence":sequence,"result":""}))?;
+    }
+    None
+}
+
 pub(super) fn run(
     handle: u64,
-    owner: Owner,
+    owner: Option<Owner>,
     requests: Receiver<(u32, String, Instant)>,
     replies: Replies,
 ) {
-    let Ok(presenter) = Presenter::start(handle, owner.hwnd, owner.pid) else {
+    let (owner, upgraded) = match owner {
+        Some(owner) => (owner, None),
+        None => {
+            let Some((owner, sequence)) = await_upgrade(handle, &requests, &replies) else {
+                return;
+            };
+            (owner, Some(sequence))
+        }
+    };
+    let presenter = Presenter::start(handle, owner.hwnd, owner.pid);
+    if let Some(sequence) = upgraded {
+        let result = json!({"ok":presenter.is_ok()}).to_string();
+        let _ = replies.send(json!({"sequence":sequence,"result":result}));
+        if presenter.is_err() {
+            let _ = engine::video(handle, r#"{"op":"detach"}"#);
+        }
+    }
+    let Ok(presenter) = presenter else {
         // A presentation failure cannot terminate an otherwise good audio call.
         for (sequence, _, _) in requests {
             let _ = replies.send(json!({"sequence":sequence,"result":""}));
@@ -385,6 +432,17 @@ pub(super) fn run(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         let result = match serde_json::from_str::<Command>(&json) {
+            Ok(Command::Detach {}) if upgraded.is_some() => {
+                session.stop();
+                session.presenter.close();
+                let _ = engine::video(handle, r#"{"op":"detach"}"#);
+                let _ = session.reply(sequence, json!({"ok":true}));
+                // No late control may resurrect a retired grant or terminate audio.
+                for (sequence, _, _) in requests {
+                    let _ = session.reply(sequence, json!({"ok":false}));
+                }
+                return;
+            }
             Ok(Command::Status {}) if at.elapsed() < POLL => {
                 let (result, observed) = session.poll(at);
                 poll = observed;

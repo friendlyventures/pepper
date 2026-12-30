@@ -22,15 +22,17 @@ function bounds(rect, { width, height, scale, zoomFactor }) {
   return { x, y, width: w, height: h, zoom, panX: panX * factor, panY: panY * factor };
 }
 
-function mediaSession(account, caller, host, send, cameraConsent) {
+function mediaSession(account, caller, host, send, { cameraConsent = false, dormant = false }) {
   const { endpoint, peer, direction, accepted } = account;
-  if (!host || !id(endpoint) || !id(peer) || endpoint === peer || !accepted?.peerMedia ||
+  if (!host || !id(endpoint) || !id(peer) || endpoint === peer || !accepted ||
     direction !== (caller ? 'outgoing' : 'incoming') || accepted.ringEvent ||
     !['voice', 'video'].includes(accepted.mode)) return;
-  let camera = accepted.peerMedia.video === true;
-  let share = accepted.peerMedia.screenReceive === true;
-  let receive = accepted.peerMedia.screenSend === true;
-  if (!camera && !share && !receive) return;
+  if (dormant && (!caller || accepted.peerMedia)) return;
+  let camera = accepted.peerMedia?.video === true;
+  let share = accepted.peerMedia?.screenReceive === true;
+  let receive = accepted.peerMedia?.screenSend === true;
+  if (!dormant && !camera && !share && !receive) return;
+  let upgrading = false;
 
   let generation = 0;
   let connected = 0;
@@ -72,7 +74,10 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     if (next?.state !== 'connected' || next.id !== account.id || next.peer !== peer ||
       next.direction !== direction || next.mode !== accepted.mode || next.ringEvent) {
       retired = true;
-      void hide();
+      if (!dormant) {
+        void hide();
+        if (upgrading) void request({ op: 'detach' });
+      }
       return;
     }
     sentAt = sent;
@@ -80,6 +85,12 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     if (command.action === 'signal' && command.id === account.id && command.generation === 1 &&
       command.data === local && local) published = true;
     if (live.signal?.generation === 1) remoteOffer = live.signal.data;
+    if (dormant && !upgrading) {
+      camera = live.peerMedia?.video === true;
+      share = live.peerMedia?.screenReceive === true;
+      receive = live.peerMedia?.screenSend === true;
+      return;
+    }
     camera &&= live.peerMedia?.video === true;
     share &&= live.peerMedia?.screenReceive === true;
     receive &&= live.peerMedia?.screenSend === true;
@@ -156,6 +167,23 @@ function mediaSession(account, caller, host, send, cameraConsent) {
   }
   return {
     reply, hide,
+    async upgrade() {
+      if (!dormant || upgrading || !fresh() || !(camera || share || receive)) return false;
+      upgrading = true;
+      const result = await request({ op: 'upgrade', media: host.owner() });
+      // The peer may have published capabilities before audio arrived.
+      // Allow the same authenticated session to retry a native refusal.
+      if (!result?.ok) {
+        upgrading = false;
+        return false;
+      }
+      if (retired || performance.now() - sentAt >= 45_000 || !(camera || share || receive)) {
+        void request({ op: 'detach' });
+        return false;
+      }
+      dormant = false;
+      return true;
+    },
     accepts: offer => !retired && published && remoteOffer === offer && performance.now() - sentAt < 30_000,
     connected() { connected = performance.now(); },
     async call(op, value, gesture) {
