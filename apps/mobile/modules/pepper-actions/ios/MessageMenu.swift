@@ -438,31 +438,6 @@ final class MessageMenu: UIView, UITextViewDelegate {
     CATransaction.commit()
   }
 
-  // The original is behind the floating toolbar, the preview is above it.
-  // Keep their content aligned as opacity crosses the glass on lift and
-  // return. A tall preview can be shorter than its source and scrolled.
-  private func contentTransform(from rect: CGRect) -> CGAffineTransform {
-    CGAffineTransform(translationX: preview.frame.minX - preview.contentOffset.x - rect.minX,
-                      y: preview.frame.minY - preview.contentOffset.y - rect.minY)
-  }
-
-  // Match a scrolling viewport without resizing the React Native message.
-  // Otherwise the rest of a long message shows through the moving menu.
-  private var viewportMask: UIView?
-
-  private func prepareViewport(on bubble: MessageActionsView, in rect: CGRect) {
-    guard bubble.layer.mask == nil else { return }
-    let mask = UIView(frame: rect)
-    mask.backgroundColor = .black
-    bubble.mask = mask
-    viewportMask = mask
-  }
-
-  private func restoreViewport() {
-    if let viewportMask, bubble?.mask === viewportMask { bubble?.mask = nil }
-    viewportMask = nil
-  }
-
   func show(in window: UIWindow, pressedScale: CGFloat) {
     ReactionPicker.activate(bubble?.accountId ?? "")
     previousEditor = window.editingView
@@ -639,27 +614,31 @@ final class MessageMenu: UIView, UITextViewDelegate {
     }
   }
 
-  // Hand the pixels to the aligned live bubble in one transaction. Its
-  // footer can grow on the very next frame, so even a short crossfade would
-  // show two text baselines. Keep the dimmer off it as the backdrop fades.
-  private func revealLiveBubble(at target: CGRect, duration: TimeInterval) {
-    func cutout(_ frame: CGRect) -> CGPath {
-      let path = UIBezierPath(rect: dim.bounds)
-      path.append(UIBezierPath(roundedRect: frame, cornerRadius: preview.layer.cornerRadius))
-      return path.cgPath
+  // Reactions can grow the live footer immediately. Hand over the pixels
+  // in one transaction and keep both effects off the moving message.
+  // UIKit copies a visual effect's mask internally, so move the oversized
+  // effect with the bubble instead of trying to animate the mask's path.
+  private func revealLiveBubble(_ bubble: UIView, at target: CGRect) -> CGAffineTransform {
+    let dx = preview.frame.minX - target.minX
+    let dy = preview.frame.minY - target.minY
+    let coverage = bounds.union(bounds.offsetBy(dx: dx, dy: dy))
+    let hole = preview.frame.offsetBy(dx: -coverage.minX, dy: -coverage.minY)
+    for view in [backdrop, dim] {
+      view.frame = coverage
+      let mask = UIView(frame: view.bounds)
+      let cutout = CAShapeLayer()
+      cutout.frame = mask.bounds
+      let path = UIBezierPath(rect: mask.bounds)
+      path.append(UIBezierPath(roundedRect: hole, cornerRadius: preview.layer.cornerRadius))
+      cutout.fillRule = .evenOdd
+      cutout.path = path.cgPath
+      mask.layer.addSublayer(cutout)
+      view.mask = mask
     }
-    let mask = CAShapeLayer()
-    mask.frame = dim.bounds
-    mask.fillRule = .evenOdd
-    mask.path = cutout(target)
-    let move = CABasicAnimation(keyPath: "path")
-    move.fromValue = cutout(preview.frame)
-    move.toValue = mask.path
-    move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    move.duration = duration
-    dim.layer.mask = mask
-    mask.add(move, forKey: "menuReturn")
     preview.isHidden = true
+    bubble.transform = CGAffineTransform(translationX: dx, y: dy)
+    bubble.alpha = 1
+    return bubble.transform.inverted()
   }
 
   private func dismiss(_ payload: [String: String]? = nil, animated: Bool = true) {
@@ -690,36 +669,35 @@ final class MessageMenu: UIView, UITextViewDelegate {
     preview.layer.mask = nil
     bringSubviewToFront(preview)
     var returnFrame: CGRect?
+    var backdropTravel: CGAffineTransform?
     if animated, !UIAccessibility.isReduceMotionEnabled, let bubble, !preview.isHidden {
-      // An interrupted lift is still moving both views together. Let UIKit
-      // reverse from their presentation state without applying a second offset.
-      let target = opening ? source : bubble.convert(bubble.bounds, to: self).intersection(bounds)
+      let target = bubble.convert(bubble.bounds, to: self).intersection(bounds)
       if !target.isEmpty, target.size == source.size {
         returnFrame = target
-        if reacting { liftForReturn(bubble, duration: duration) }
-        if !opening {
-          if preview.bounds.size != target.size || preview.contentOffset != .zero || croppedTop || croppedBottom {
-            let rect = convert(target, to: bubble)
-            prepareViewport(on: bubble, in: preview.bounds.offsetBy(dx: rect.minX, dy: rect.minY))
-          } else if reacting {
-            revealLiveBubble(at: target, duration: duration)
-          }
-          bubble.transform = contentTransform(from: target)
-          bubble.alpha = 1
+        if reacting, !opening, preview.bounds.size == target.size, preview.contentOffset == .zero,
+           !croppedTop, !croppedBottom {
+          liftForReturn(bubble, duration: duration)
+          backdropTravel = revealLiveBubble(bubble, at: target)
         }
       }
     }
-    // Cropped or interrupted previews still need the viewport transition.
+    // A normal dismissal (including an interrupted lift or a scrolled
+    // preview) keeps the sharp snapshot above the blur until it lands.
     UIView.animate(withDuration: reacting ? fade : duration, delay: 0,
                    options: [.beginFromCurrentState, .curveEaseInOut]) {
       self.backdrop.effect = nil
       self.dim.alpha = 0
-      self.preview.alpha = 0
+      if returnFrame == nil {
+        self.preview.alpha = 0
+        self.bubble?.alpha = 1
+      }
     }
     UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
-      self.bubble?.transform = .identity
-      self.bubble?.alpha = 1
-      if let bubble = self.bubble { self.viewportMask?.frame = bubble.bounds }
+      if let backdropTravel {
+        self.backdrop.transform = backdropTravel
+        self.dim.transform = backdropTravel
+        self.bubble?.transform = .identity
+      }
       if let returnFrame {
         let travel = returnFrame.minY - self.preview.frame.minY
         self.preview.transform = .identity
@@ -731,7 +709,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
           .scaledBy(x: 0.01, y: 0.01)
       }
     } completion: { _ in
-      self.restoreViewport()
+      self.bubble?.alpha = 1
       self.removeFromSuperview()
       UIAccessibility.post(notification: .screenChanged, argument: self.bubble)
       if let payload, !immediate { self.bubble?.onAction(payload) }
