@@ -30,7 +30,7 @@ Select your contact’s name or photo at the top of the chat, then choose **Voic
 
 Allow microphone access when asked. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio. [How call privacy works](https://peppermessenger.com/privacy.html)
 
-During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
+During a call on your phone, tap **Speaker** to switch between speakerphone and the earpiece. With an accessory connected, use the audio control to choose an available output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
@@ -50,7 +50,7 @@ You can answer or decline a voice call from the lock screen. Answer on one devic
 
 ## Video calls and screen sharing
 
-Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. When both cameras are on, drag your preview to any corner. On desktop you can also focus your preview and use the arrow keys. On phones with two supported cameras, use **Flip camera** to switch views.
+Select your contact’s name or photo at the top of the chat, then choose **Video**. Both devices need to support video. With Pepper Node 1.1.9 or later, updated phones set up for incoming calls can also ring for video invitations while locked. Answering from the lock screen starts with audio only. Open Pepper to turn on your camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. When both cameras are on, drag your preview to any corner. On desktop you can also focus your preview and use the arrow keys. On phones with two supported cameras, use **Flip camera** to switch views.
 
 Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and keeps your microphone setting. Switching back to the camera stops sharing. Pepper leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to continue with audio.
 
