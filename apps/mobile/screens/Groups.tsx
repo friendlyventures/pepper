@@ -115,14 +115,14 @@ export function GroupInvitation({ invite, actions }: { invite: GroupInvite; acti
   );
 }
 
-type EditorProps = { close: () => void } & (
+type EditorProps = { close: () => void; back?: () => void; page?: { title: string; pending: boolean } } & (
   | { creating: boolean; open: (peer: Person) => void; children: ReactNode; existing?: never }
   | { existing: Person; creating?: never; open?: never; children?: never }
 );
 
 // Keep one native sheet mounted while moving from New message into the picker.
 // Presenting a second modal while the first is dismissing drops it on iOS.
-export function GroupEditor({ children, creating, existing, close, open }: EditorProps) {
+export function GroupEditor({ children, creating, existing, close, open, back, page }: EditorProps) {
   const { base, color, s } = useStyles();
   const { groups, bots, account, contacts, setBusy } = useChat();
   const [choice, setChoice] = useState<{ bot: Person; group: Person }>();
@@ -206,8 +206,8 @@ export function GroupEditor({ children, creating, existing, close, open }: Edito
   const rows = picking ? available.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())) : roster;
   const showSave = picking || title !== undefined && name !== (group?.title ?? '');
   return (
-    <BotGroupSheet title={!editing ? 'New message' : creating ? 'New group' : adding ? 'Add members' : 'Group details'}
-      close={close} pending={pending} choice={choice} cancel={() => setChoice(undefined)}
+    <BotGroupSheet title={!editing ? page?.title ?? 'New message' : creating ? 'New group' : adding ? 'Add members' : 'Group details'}
+      close={close} back={adding ? finishAdding : back} pending={pending || page?.pending} choice={choice} cancel={() => setChoice(undefined)}
       done={() => { setChoice(undefined); finishAdding(); }}>
       {!editing ? children : !groups ? <Text style={s.note}>Group controls unavailable.</Text> :
       <FlatList {...noScrollIndicators} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"

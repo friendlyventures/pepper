@@ -121,10 +121,10 @@ const indicator = StyleSheet.create({
 
 type Props = {
   children: ReactNode; title?: string; navigation?: ReactNode;
-  extendBottom?: boolean; trailing?: boolean; extendTop?: boolean;
+  extendBottom?: boolean; extendTop?: boolean;
 };
 
-export function Screen({ children, title, navigation, extendBottom, trailing, extendTop }: Props) {
+export function Screen({ children, title, navigation, extendBottom, extendTop }: Props) {
   const screen = useScreen();
   const { base } = useTheme();
   const { paddingLeft, paddingRight, bottom, rail, topBar } = screen;
@@ -134,9 +134,9 @@ export function Screen({ children, title, navigation, extendBottom, trailing, ex
     <View style={base.screen}>
       <View style={[base.screen, { paddingTop, paddingLeft, paddingRight, paddingBottom: extendBottom ? 0 : bottom }]}>
         {!!bar && <View style={[base.bar, topBar]}>
-          {!rail && !trailing && navigation}
-          {title && <Text accessibilityRole="header" numberOfLines={1} style={[base.title, { flex: 1 }]}>{title}</Text>}
-          {!rail && trailing && navigation}
+          {!rail && navigation}
+          {title && <Text accessibilityRole="header" numberOfLines={2} style={[base.title, { flex: 1, textAlign: 'center' }]}>{title}</Text>}
+          {title && !rail && !!navigation && <View style={{ width: actionSize }} />}
         </View>}
         {children}
       </View>
@@ -150,14 +150,16 @@ export function Screen({ children, title, navigation, extendBottom, trailing, ex
   );
 }
 
-export function Sheet({ title, close, pending, children }: {
-  title?: string; close: () => void; pending?: boolean; children: ReactNode;
+export function Sheet({ title, close, back, pending, children }: {
+  title: string; close: () => void; back?: () => void; pending?: boolean; children: ReactNode;
 }) {
+  const dismiss = back ?? close;
   return (
-    <Modal visible presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!pending}
-      onRequestClose={() => { if (!pending) close(); }}>
+    <Modal visible presentationStyle="pageSheet" animationType="slide" allowSwipeDismissal={!pending && !back}
+      onRequestClose={() => { if (!pending) dismiss(); }}>
       <ScreenProvider>
-        <Screen title={title} trailing navigation={!pending && <IconButton name="xmark" label="Close" onPress={close} />}>
+        <Screen title={title} navigation={<IconButton name={back ? 'chevron.left' : 'xmark'}
+          label={back ? 'Back' : 'Close'} onPress={dismiss} disabled={pending} compact />}>
           {children}
         </Screen>
         {Platform.OS === 'android' && <NodeRouteMarker />}

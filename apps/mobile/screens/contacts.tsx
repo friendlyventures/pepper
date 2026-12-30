@@ -311,12 +311,23 @@ export function OutgoingRequests({ people }: { people: Person[] }) {
   );
 }
 
-export function AddContact({ link, change, notice, requests, close }: {
-  link: string; change: (link: string) => void; notice: string; requests: ContactActions; close: () => void;
+type ContactFormProps = {
+  link: string; change: (link: string) => void; notice?: string; requests: ContactActions; close: () => void;
+};
+
+export function AddContact(props: ContactFormProps) {
+  const [pending, setPending] = useState(false);
+  return <Sheet title={classifyInvitationLink(props.link).type === 'contact' ? 'Contact link' : 'Add contact'}
+    close={props.close} pending={pending}>
+    <ContactForm {...props} pending={pending} setPending={setPending} />
+  </Sheet>;
+}
+
+export function ContactForm({ link, change, notice, requests, close, pending, setPending }: ContactFormProps & {
+  pending: boolean; setPending: (pending: boolean) => void;
 }) {
   const { base, color, s } = useStyles();
   const { contacts, account, nodeId } = useChat();
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const parsed = classifyInvitationLink(link);
   const invitation = parsed.type === 'contact' ? parsed.contact : null;
@@ -342,61 +353,60 @@ export function AddContact({ link, change, notice, requests, close }: {
         : { ...contact, action: 'request' });
       close();
     } catch (reason) {
-      setPending(false);
       setError(contactFailure(reason, invitation.protected));
+    } finally {
+      setPending(false);
     }
   }
 
   return (
-    <Sheet title={invitation ? 'Contact link' : 'Add contact'} close={close} pending={pending}>
-      <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.sheet}>
-        {!!notice && <Text accessibilityRole="alert" style={s.error}>{notice}</Text>}
-        {invitation ? (
-          <>
-            <View style={s.contact}>
-              <Avatar person={invitation} size={84} />
-              <Text accessibilityRole="header" style={s.heading}>Connect with {invitation.name}?</Text>
-              <Text style={s.description}>{existing || 'You’ll stay on your node. Sending a request shares your name and public account ID.'}</Text>
+    <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.sheet}>
+      {!!notice && <Text accessibilityRole="alert" style={s.error}>{notice}</Text>}
+      {invitation ? (
+        <>
+          <View style={s.contact}>
+            <Avatar person={invitation} size={84} />
+            <Text accessibilityRole="header" style={s.heading}>Connect with {invitation.name}?</Text>
+            <Text style={s.description}>{existing || 'You’ll stay on your node. Sending a request shares your name and public account ID.'}</Text>
+          </View>
+          {!existing && <>
+            <View style={s.card}>
+              <Text style={base.title}>Check this link with the sender</Text>
+              <Text style={base.note}>The name comes from the link. Confirm the account ID before sending.</Text>
+              <Text selectable style={s.id}>{invitation.id}</Text>
             </View>
-            {!existing && <>
-              <View style={s.card}>
-                <Text style={base.title}>Check this link with the sender</Text>
-                <Text style={base.note}>The name comes from the link. Confirm the account ID before sending.</Text>
-                <Text selectable style={s.id}>{invitation.id}</Text>
-              </View>
-              {invitation.protected && <View style={s.code}>
-                <Text style={base.title}>Invitation code</Text>
-                <Text style={base.copy}>Enter the six digits shared separately. The sender still needs to approve your request.</Text>
-                <TextInput accessibilityLabel="Invitation code" testID="contact-invitation-code" style={[s.input, s.pin]}
-                  value={pin} editable={!pending} onChangeText={value => { if (/^[0-9]{0,6}$/.test(value)) setPin(value); setError(''); }}
-                  keyboardType="number-pad" secureTextEntry autoComplete="off" autoCorrect={false} />
-              </View>}
-              <Text style={s.description}>Sending as {account.name}</Text>
-            </>}
-            {error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-            {!existing && (
-              <Pressable accessibilityRole="button" disabled={!ready} testID="send-contact-request" onPress={submit}
-                style={({ pressed }) => [s.button, s.primary, (!ready || pressed) && base.pressed]}>
-                {pending ? <ActivityIndicator color={color.onPrimary} /> : <Text style={s.onPrimary}>Send contact request</Text>}
-              </Pressable>
-            )}
-            <Pressable accessibilityRole="button" disabled={pending} onPress={close}
-              style={({ pressed }) => [s.button, pressed && base.pressed]}>
-              <Text style={s.action}>{existing ? 'Done' : 'Not now'}</Text>
+            {invitation.protected && <View style={s.code}>
+              <Text style={base.title}>Invitation code</Text>
+              <Text style={base.copy}>Enter the six digits shared separately. The sender still needs to approve your request.</Text>
+              <TextInput accessibilityLabel="Invitation code" testID="contact-invitation-code" style={[s.input, s.pin]}
+                value={pin} editable={!pending} onChangeText={value => { if (/^[0-9]{0,6}$/.test(value)) setPin(value); setError(''); }}
+                keyboardType="number-pad" secureTextEntry autoComplete="off" autoCorrect={false} />
+            </View>}
+            <Text style={s.description}>Sending as {account.name}</Text>
+          </>}
+          {error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+          {!existing && (
+            <Pressable accessibilityRole="button" disabled={!ready} testID="send-contact-request" onPress={submit}
+              style={({ pressed }) => [s.button, s.primary, (!ready || pressed) && base.pressed]}>
+              {pending ? <ActivityIndicator color={color.onPrimary} /> : <Text style={s.onPrimary}>Send contact request</Text>}
             </Pressable>
-          </>
-        ) : (
-          <>
-            <Text style={base.copy}>Ask your friend to choose “Share my contact” in New message, then paste their link here.</Text>
-            <TextInput testID="paste-contact" accessibilityLabel="Paste a contact link" autoFocus
-              placeholder="Paste a contact link" placeholderTextColor={color.muted} value={link} onChangeText={change}
-              secureTextEntry autoCapitalize="none" autoCorrect={false}
-              autoComplete="off" style={s.input} />
-            {!!link && <Text accessibilityRole="alert" style={s.error}>{hint}</Text>}
-          </>
-        )}
-      </ScrollView>
-    </Sheet>
+          )}
+          <Pressable accessibilityRole="button" disabled={pending} onPress={close}
+            style={({ pressed }) => [s.button, pressed && base.pressed]}>
+            <Text style={s.action}>{existing ? 'Done' : 'Not now'}</Text>
+          </Pressable>
+        </>
+      ) : (
+        <>
+          <Text style={base.copy}>Ask your friend to choose “Share my contact” in New message, then paste their link here.</Text>
+          <TextInput testID="paste-contact" accessibilityLabel="Paste a contact link" autoFocus
+            placeholder="Paste a contact link" placeholderTextColor={color.muted} value={link} onChangeText={change}
+            secureTextEntry autoCapitalize="none" autoCorrect={false}
+            autoComplete="off" style={s.input} />
+          {!!link && <Text accessibilityRole="alert" style={s.error}>{hint}</Text>}
+        </>
+      )}
+    </ScrollView>
   );
 }
 

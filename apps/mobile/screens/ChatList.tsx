@@ -1,7 +1,7 @@
 import { type NativeStackHeaderItem, Stack, useFocusEffect, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Animated, AppState, BackHandler, FlatList, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
+  ActivityIndicator, Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
 
 import { SignInEntry, SignInMessage } from '../SignInMessage';
@@ -32,7 +32,9 @@ import { ChatsTitle, RailConnection } from './ChatsTitle';
 import { LiveLocationBanner } from './LocationSharing';
 import { PositionedList, SearchableContacts, useContactSearch } from './ContactSearch';
 import { contactShareHint } from '../invitationLink';
-import { ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
+import { chatListPosition } from '../chatPanes';
+import { newChatContacts } from './recipients';
+import { ContactForm, ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
 import { GroupEditor } from './Groups';
 import { DrawerDetails, MainDrawer } from './MainDrawer';
 import { CallHistory } from './CallHistory';
@@ -41,11 +43,11 @@ import { usePinMotion } from './PinMotion';
 import { PinListDrop, usePinDrag } from './PinDrag';
 import { PinActions, PinShade } from './PinSpotlight';
 import { Screen, useScreen } from './Screen';
-import { SymbolView } from './symbols';
+import { type SFSymbol, SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { WelcomeArt } from './WelcomeArt';
 import { UpdateButton } from './UpdateButton';
-import { Avatar, avatarTint, ControlSurface, IconButton, Mark, NewsAvatar, noScrollIndicators, SendingClock } from './ui';
+import { Avatar, avatarTint, ControlSurface, IconButton, Mark, NewsAvatar, SendingClock } from './ui';
 
 const tileInset = 11;
 const captionGap = 7;
@@ -576,40 +578,70 @@ export function ChatsFrame({ selected, children }: {
         </Modal>)}
       {mainMenu && chat.calls?.historyOpen && (!chat.calls.current || chat.calls.current.minimized) &&
         <CallHistory open={open} width={width ? pane : undefined} />}
-      {compose && <GroupEditor creating={compose === 'group'} open={open} close={close}>
-        {/* Present the iOS share sheet from the visible New message sheet. */}
+      {compose && <NewMessage start={compose} open={open} close={close} share={share} sharing={sharing}>
         {progress}
-        <FlatList {...noScrollIndicators}
-          data={contacts.filter(person => !person.deleted && (!person.bot || (person.bot.assigned && person.bot.status !== 'removed'))).sort((a, b) =>
-            Number(!!b.saved) - Number(!!a.saved) || a.name.localeCompare(b.name))}
-          keyExtractor={item => item.id}
-          ListHeaderComponent={<>
-            {shareContact}
-            {groups && <Pressable accessibilityRole="button" testID="new-group" onPress={() => setCompose('group')}
-              style={({ pressed }) => [s.contact, pressed && s.highlight]}>
-              <View style={base.action}><SymbolView name="person.2.fill" size={24} tintColor={color.primary} /></View>
-              <View style={s.row}><Text style={[base.title, { color: color.primary }]}>New group</Text></View>
-            </Pressable>}
-          </>}
-          ListEmptyComponent={<Text style={[base.copy, s.hint, { marginTop: 18 }]}>
-            {contactHint}
-          </Text>}
-          renderItem={({ item }) => (
-            <Pressable style={({ pressed }) => [s.contact, pressed && s.highlight]}
-              accessibilityRole="button" onPress={() => open(item)}>
-              <Avatar person={item} size={44} />
-              <View style={s.row}>
-                <Text style={base.title} accessibilityLabel={item.bot ? item.name + ', bot' : undefined}>{item.name}</Text>
-                {item.bot ? <Text style={base.note}>{botSendError(item) ?? 'Run by ' + item.bot.operator}</Text>
-                  : !item.group && !item.saved && <Text style={base.note} numberOfLines={1}>{item.id.slice(0, 12)}…{item.id.slice(-8)}</Text>}
-              </View>
-            </Pressable>
-          )}
-        />
         {linkCreated && <ContactLinkNotice dismiss={dismissNotice} beforeManage={close} />}
-      </GroupEditor>}
+      </NewMessage>}
     </Screen>
   );
+}
+
+function NewMessage({ start, open, close, share, sharing, children }: {
+  start: 'message' | 'group'; open: (person: Person) => void; close: () => void;
+  share: () => void; sharing: boolean; children: ReactNode;
+}) {
+  const { base, s, color } = useStyles();
+  const { groups, requests, connection, contacts } = useChat();
+  const [page, setPage] = useState<'message' | 'group' | 'contact'>(start);
+  const [link, change] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [position] = useState(chatListPosition);
+  const search = useContactSearch(contacts);
+  const filtering = !!search.query.trim();
+  const available = requests && connection !== 'revoked';
+  function back() {
+    change('');
+    setPage('message');
+  }
+  function action(icon: SFSymbol, title: string, id: string, press: () => void) {
+    return <Pressable accessibilityRole="button" testID={id} onPress={() => { Keyboard.dismiss(); press(); }}
+      disabled={sharing} style={({ pressed }) => [s.contact, pressed && s.highlight]}>
+      <View style={base.action}>{sharing && press === share ? <ActivityIndicator color={color.primary} /> :
+        <SymbolView name={icon} size={22} tintColor={color.primary} />}</View>
+      <View style={s.row}><Text style={[base.title, { color: color.primary }]}>{title}</Text></View>
+    </Pressable>;
+  }
+
+  return <GroupEditor creating={page === 'group'} open={open} close={close}
+    back={page !== start ? back : undefined}
+    page={{ title: page === 'contact' ? 'Add contact' : 'New message', pending: saving || sharing }}>
+    {page === 'contact' && requests ?
+      <ContactForm link={link} change={change} requests={requests} close={back} pending={saving} setPending={setSaving} /> :
+      <SearchableContacts persistent position={position} search={search}
+        data={newChatContacts(contacts, search.query)} keyExtractor={item => item.id}
+        automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        header={!filtering && <>
+          {groups && action('person.2.fill', 'New group', 'new-group', () => setPage('group'))}
+          {available && action('person.badge.plus', 'Add contact', 'add-contact', () => setPage('contact'))}
+          {available && action('square.and.arrow.up', 'Share my contact', 'share-my-contact', share)}
+        </>}
+        ListEmptyComponent={<Text style={[base.copy, s.hint, { marginTop: 18 }]}>
+          {filtering ? 'No matching chats' : 'Open a contact invitation to get started.'}
+        </Text>}
+        renderItem={({ item }) => (
+          <Pressable style={({ pressed }) => [s.contact, pressed && s.highlight]}
+            accessibilityRole="button" onPress={() => open(item)}>
+            <Avatar person={item} size={44} />
+            <View style={s.row}>
+              <Text style={base.title} accessibilityLabel={item.bot ? item.name + ', bot' : undefined}>{item.name}</Text>
+              {item.bot ? <Text style={base.note}>{botSendError(item) ?? 'Run by ' + item.bot.operator}</Text>
+                : !item.group && !item.saved && <Text style={base.note} numberOfLines={1}>{item.id.slice(0, 12)}…{item.id.slice(-8)}</Text>}
+            </View>
+          </Pressable>
+        )}
+      />}
+    {children}
+  </GroupEditor>;
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({

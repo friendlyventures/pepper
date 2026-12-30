@@ -44,11 +44,10 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
   }
 
   return (
-    <Sheet close={close} pending={pending}>
+    <Sheet title={deleting ? 'Delete account?' : 'Log out of this device?'} close={close} pending={pending}>
       <ScrollView {...noScrollIndicators} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={s.sheet}>
         <View style={base.center}><Avatar person={account} size={66} /></View>
         <Text style={s.name}>{account.name}</Text>
-        <Text accessibilityRole="header" style={s.title}>{deleting ? 'Delete account?' : 'Log out of this device?'}</Text>
         {deleting ? <>
           <Text style={base.copy}>This erases your account, profile and chats from the node and signs out all your devices. Other accounts stay active and keep their copies of your messages.</Text>
           <Text style={base.copy}>You can’t undo this. Your passkey won’t restore this account.</Text>
@@ -83,7 +82,6 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   sheet: { width: '100%', maxWidth: 460, alignSelf: 'center', gap: 14, padding: 24, paddingVertical: 36 },
   name: { ...base.title, textAlign: 'center' },
-  title: { ...base.heading, fontSize: 25, marginTop: 10 },
   input: { ...base.title, borderRadius: 14, padding: 16, backgroundColor: color.surface },
   confirm: { ...base.center, minHeight: 52, padding: 12 },
   button: { ...base.center, minHeight: 44 },

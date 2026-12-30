@@ -28,9 +28,9 @@ export function BotInfo({ person, group = false, intro = false }: { person: Pers
 // transitions on iOS. Only confirm against the latest saved contact and roster.
 type Review = { bot: Person; group: Person };
 
-export function BotGroupSheet({ choice, cancel, done, title, close, children, pending: saving }: {
+export function BotGroupSheet({ choice, cancel, done, title, close, back, children, pending: saving }: {
   choice?: Review; cancel: () => void; done: () => void;
-  title: string; close: () => void; children: ReactNode; pending?: boolean;
+  title: string; close: () => void; back?: () => void; children: ReactNode; pending?: boolean;
 }) {
   const { contacts, bots, account } = useChat();
   const { base, s } = useStyles();
@@ -62,7 +62,7 @@ export function BotGroupSheet({ choice, cancel, done, title, close, children, pe
     }
   }
   const dismiss = () => { setError(''); cancel(); };
-  return <Sheet title={title} close={choice ? dismiss : close} pending={pending || saving}>
+  return <Sheet title={title} close={close} back={choice ? dismiss : back} pending={pending || saving}>
     {choice ? <ScrollView {...noScrollIndicators} contentContainerStyle={s.review}>
       <View style={s.card}>
         <Avatar person={choice.bot} size={72} />

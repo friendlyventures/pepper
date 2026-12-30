@@ -108,7 +108,7 @@ export function SearchableContacts<Item>({ position, search, onOpenSearch, conte
     input.current?.clear();
     setQuery('');
     // Let the unfiltered list restore its extra scroll range first.
-    requestAnimationFrame(() => list.current?.scrollToOffset({ offset: height }));
+    requestAnimationFrame(() => list.current?.scrollToOffset({ offset: persistent ? 0 : height }));
   }
 
   return (
