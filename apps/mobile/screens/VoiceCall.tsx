@@ -72,14 +72,17 @@ function status(call: LiveCall) {
 function AudioOutput({ calls, call, compact, overVideo }: Props & { compact: boolean; overVideo: boolean }) {
   const glass = useLiquidGlass();
   const route = call.audioRoute ?? 'other';
-  const label = audioRouteLabel(route);
-  const icon = route === 'receiver' ? 'phone' : route === 'wired' || route === 'bluetooth' ? 'headphones' : 'speaker.wave.2.fill';
-  return <Pressable accessibilityRole="button" accessibilityLabel="Change audio output" accessibilityValue={{ text: label }}
+  const external = route === 'wired' || route === 'bluetooth';
+  const label = external ? audioRouteLabel(route) : 'Speaker';
+  const selected = route === 'speaker';
+  const icon = external ? 'headphones' : 'speaker.wave.2.fill';
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{ text: audioRouteLabel(route) }}
+    accessibilityState={{ selected }} testID="call-output"
     onPress={() => calls.chooseAudioRoute?.(call.id)} style={({ pressed }) => [!compact && s.shrink, !glass && pressed && s.pressed]}>
-    <ButtonFace style={[s.output, compact ? s.small : s.outputLabel]} radius={24} dark fallback={ink.surface}>
-      {overVideo && glass && <View pointerEvents="none" style={s.cameraButton} />}
-      <SymbolView name={icon} tintColor={ink.text} size={21} />
-      {!compact && <Text style={s.outputText} numberOfLines={1}>{label}</Text>}
+    <ButtonFace style={[s.output, compact ? s.small : s.outputLabel]} radius={24} dark tint={selected ? tones.muted : undefined} fallback={selected ? tones.muted : ink.surface}>
+      {overVideo && !selected && glass && <View pointerEvents="none" style={s.cameraButton} />}
+      <SymbolView name={icon} tintColor={selected ? ink.background : ink.text} size={21} />
+      {!compact && <Text style={[s.outputText, selected && s.outputSelected]} numberOfLines={1}>{label}</Text>}
     </ButtonFace>
   </Pressable>;
 }
@@ -94,6 +97,9 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
   // In a 240dp pane the dock has 216dp left: three 48dp targets, a 60dp
   // Stop action and three 4dp gaps. Keep the full label for screen readers.
   const tight = dockWidth !== undefined && dockWidth < 284;
+  const speakerSlot = dockWidth !== undefined && dockWidth >= 320;
+  const narrow = speakerSlot && dockWidth < 360;
+  const accessory = call.audioRoute === 'wired' || call.audioRoute === 'bluetooth';
   const incoming = phase === 'incoming';
   const cancelling = visual?.pendingSource === 'screen' && visual.local !== 'screen';
   const stopLabel = cancelling ? 'Cancel sharing' : 'Stop sharing';
@@ -106,22 +112,29 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
   // A reconnect or a revoked capability must never strand a running capture.
   const canStart = !minimized && phase === 'active' && !!CallVideo && visual?.ready &&
     !visual.pending && !visual.pendingSource;
-  function control(label: string, icon: SFSymbol, onPress: (() => void) | undefined, tone?: 'answer' | 'end' | 'muted', caption = label) {
+  const little = small || narrow;
+  function control(label: string, icon: SFSymbol, onPress: (() => void) | undefined, tone?: 'answer' | 'end' | 'muted', caption = label, output = false) {
     const tint = tone && tones[tone];
     const slot = dockWidth !== undefined && tone === 'end' ? s.endSlot : s.fullControl;
-    return <Pressable accessibilityLabel={label} accessibilityRole="button" disabled={!onPress} onPress={onPress}
+    return <Pressable accessibilityLabel={label} accessibilityRole="button" disabled={!onPress}
+      testID={output ? 'call-output' : undefined} accessibilityValue={output ? { text: audioRouteLabel(call.audioRoute) } : undefined}
+      accessibilityState={output ? { selected: call.audioRoute === 'speaker' } : undefined} onPress={onPress}
       style={({ pressed }) => [s.control, !onPress && s.disabled, !small && slot, !glass && pressed && s.pressed]}>
-      <ButtonFace style={[s.circle, small && s.small]} radius={small ? 24 : 30} dark tint={tint} fallback={tint ?? ink.surface}>
-        <SymbolView name={icon} tintColor={tone === 'muted' ? ink.background : ink.text} size={small ? 21 : 25} />
+      <ButtonFace style={[s.circle, little && s.small]} radius={little ? 24 : 30} dark tint={tint} fallback={tint ?? ink.surface}>
+        <SymbolView name={icon} tintColor={tone === 'muted' ? ink.background : ink.text} size={little ? 21 : 25} />
       </ButtonFace>
       {!small && <Text style={s.caption} maxFontSizeMultiplier={1.5} numberOfLines={incoming ? 2 : 1}
         adjustsFontSizeToFit>{caption}</Text>}
     </Pressable>;
   }
   return <View style={[s.buttons, !small && s.fullButtons, rail && s.railButtons,
-    dockWidth !== undefined && s.dockButtons, dockWidth !== undefined && small && s.compactDock, tight && s.tightButtons]}>
+    dockWidth !== undefined && s.dockButtons, dockWidth !== undefined && small && s.compactDock, (tight || narrow) && s.tightButtons]}>
     {!incoming && control(muted ? 'Unmute' : 'Mute', muted ? 'mic.slash' : 'mic',
       () => calls.mute(id, !muted), muted ? 'muted' : undefined)}
+    {speakerSlot && (setup || calls.chooseAudioRoute) && control(
+      accessory ? audioRouteLabel(call.audioRoute) : 'Speaker', accessory ? 'headphones' : 'speaker.wave.2.fill',
+      calls.chooseAudioRoute ? () => calls.chooseAudioRoute?.(id) : undefined, call.audioRoute === 'speaker' ? 'muted' : undefined,
+      accessory ? 'Audio' : 'Speaker', true)}
     {setup && !(camera && calls.camera) && control('Camera', 'video.slash', undefined)}
     {!incoming && calls.camera && (camera || (canStart && calls.video && visual.camera)) &&
       control(startingCamera ? 'Cancel camera' : camera ? 'Turn camera off' : sharing ? 'Switch to camera' : retry ? 'Retry camera' : 'Turn camera on',
@@ -133,9 +146,9 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
       ? <Pressable accessibilityRole="button" accessibilityLabel={stopLabel} onPress={() => calls.screen?.(id, false)}
           style={({ pressed }) => !glass && pressed && s.pressed}>
           <ButtonFace style={[s.stop, dockWidth !== undefined && dockWidth < 336 && s.narrowStop,
-            small && s.stopSmall, tight && s.tightStop]} radius={small ? 16 : 20} dark tint={ink.primary} fallback={ink.primary}>
-            <Text style={s.stopText} maxFontSizeMultiplier={1.3} numberOfLines={tight ? 1 : 2} adjustsFontSizeToFit>
-              {tight ? (cancelling ? 'Cancel' : 'Stop') : stopLabel}
+            small && s.stopSmall, (tight || narrow) && s.tightStop]} radius={small ? 16 : 20} dark tint={ink.primary} fallback={ink.primary}>
+            <Text style={s.stopText} maxFontSizeMultiplier={1.3} numberOfLines={tight || narrow ? 1 : 2} adjustsFontSizeToFit>
+              {tight || narrow ? (cancelling ? 'Cancel' : 'Stop') : stopLabel}
             </Text>
           </ButtonFace>
         </Pressable>
@@ -273,13 +286,12 @@ export function VoiceCall({ call, calls }: Props) {
   // In phone landscape the short edge limits the fitted screen. Keep its
   // full height and move controls into the spare space on either side.
   const rail = available >= 280 && available < 500 && paneWidth > height * 1.25;
-  // Keep the output picker out of the bottom tray so it never displaces
-  // End or Stop sharing on a narrow pane. The device owns the route list.
-  const output = call.phase === 'active' && calls.chooseAudioRoute &&
+  // Keep Speaker beside Mute through a camera upgrade. In narrow panes,
+  // group calls and the screen viewer it stays in the header to protect End.
+  const output = (call.room || presentation || paneWidth < 320) && call.phase === 'active' && calls.chooseAudioRoute &&
     <AudioOutput calls={calls} call={call} overVideo={remote} compact={compact || rail || paneWidth < 320} />;
   // Keep the name centered as output and route controls become available.
-  // A pair of 48pt buttons plus the gap needs 104pt on each side.
-  const sideWidth = compact ? (paneWidth >= 384 ? 104 : 48) : undefined;
+  const sideWidth = compact ? 48 : undefined;
   const stacked = compact && (presentation ? paneWidth < (preview && !fold ? 390 : 320) : sideWidth === 48)
     && !!output && !!infoButton;
   const tools = stacked
@@ -390,6 +402,7 @@ const s = StyleSheet.create({
   output: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   shrink: { flexShrink: 1 },
   outputLabel: { flexShrink: 1, gap: 8, paddingHorizontal: 14 },
+  outputSelected: { color: ink.background },
   outputText: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: ink.text },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   headerTools: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },

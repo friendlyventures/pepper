@@ -1,3 +1,1 @@
-Paste a public GitHub repository link into a chat. Check that the card opens above your draft and the keyboard stays in place. Remove the card, then send the link to Saved Messages. It should arrive without the preview.
-
-Paste again and send immediately. Check that the link goes through without waiting for the image and the preview appears only once. Try editing a link or switching chats while the card loads.
+Start a voice call and switch between Speaker and the earpiece. Turn on both cameras, try flipping the camera and check that both people continue to see movement. Switch to screen sharing and back, then confirm that Speaker still works and that audio stays clear.

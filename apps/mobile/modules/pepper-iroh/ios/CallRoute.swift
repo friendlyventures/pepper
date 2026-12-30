@@ -41,6 +41,22 @@ struct CallRoute {
     return choices
   }
 
+  // A tap with no accessory should change the route, even if the session
+  // temporarily omits the built-in mic from its available input list.
+  static func builtInToggle(phone: Bool) -> Bool? {
+    let session = AVAudioSession.sharedInstance()
+    let route = session.currentRoute
+    guard phone, route.outputs.count == 1,
+          route.inputs.map(\.portType) == [.builtInMic],
+          let inputs = session.availableInputs,
+          inputs.allSatisfy({ $0.portType == .builtInMic }) else { return nil }
+    switch route.outputs[0].portType {
+    case .builtInSpeaker: return false
+    case .builtInReceiver: return true
+    default: return nil
+    }
+  }
+
   func apply(_ claim: AppleAudioClaim) -> Bool {
     guard AppleAudioClaim.configured else { return false }
     let session = AVAudioSession.sharedInstance()
@@ -58,7 +74,7 @@ struct CallRoute {
       }
       let saved = claim.preferredUID
       claim.resetRoute = {
-        if uid == nil && Self.current == "speaker" { try? session.overrideOutputAudioPort(.none) }
+        if Self.current == "speaker" { try? session.overrideOutputAudioPort(.none) }
         if session.preferredInput?.uid == uid {
           try? session.setPreferredInput(session.availableInputs?.first { $0.uid == saved })
         }
@@ -100,8 +116,29 @@ extension AppleVoiceSession {
   }
 
   func chooseAudioRoute(_ id: String, resolve: @escaping Resolve) {
-    withAudio(id) { [weak self] claim, _ in
-      guard let claim, claim.dismissRoute == nil else { resolve(false); return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { resolve(false); return }
+      self.chooseAudioRoute(id, phone: UIDevice.current.userInterfaceIdiom == .phone, resolve: resolve)
+    }
+  }
+
+  private func chooseAudioRoute(_ id: String, phone: Bool, resolve: @escaping Resolve) {
+    withAudio(id) { [weak self] claim, io in
+      guard let claim, io != nil, claim.dismissRoute == nil else { resolve(false); return }
+      if let speaker = CallRoute.builtInToggle(phone: phone), AppleAudioClaim.configured {
+        do {
+          try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
+          claim.videoRouteConsidered = true
+          // Preserve any preferred-input cleanup left by an earlier picker.
+          if claim.resetRoute == nil {
+            claim.resetRoute = {
+              if CallRoute.current == "speaker" { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
+            }
+          }
+          resolve(true)
+          return
+        } catch { /* Offer the native route list if the direct change failed. */ }
+      }
       let sheet = RouteSheet { [weak self, weak claim] choice in
         guard let self else { resolve(false); return }
         self.withAudio(id, dismissing: true) { [weak claim] current, io in
