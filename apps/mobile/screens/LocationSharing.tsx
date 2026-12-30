@@ -87,23 +87,27 @@ const Preview = hasMapPreview ? requireNativeView<ViewProps & {
   scene: { latitude: number; longitude: number; dark: boolean };
 }>('PepperLocation', 'LocationPreview') : null;
 
-function MapPreview({ point }: { point: SharedLocation }) {
+function MapPreview({ point, held }: { point: SharedLocation; held: boolean }) {
   const { navigation } = useStyles();
   const [revision, refresh] = useReducer(n => n + 1, 0);
+  const ready = revision > 0;
   useEffect(() => {
+    // Dismissing the sheet reveals the conversation during the drag. Keep
+    // loaded tiles mounted, but defer new pins and retries until the return.
+    if (held) return;
     // Skip rows passing through during a fling. Retry visible pins if the
     // device regains service while the chat remains open.
-    const timeout = setTimeout(refresh, 120);
+    const timeout = ready ? undefined : setTimeout(refresh, 120);
     const remove = subscribeReconnect(refresh);
     return () => { clearTimeout(timeout); remove(); };
-  }, []);
+  }, [held, ready]);
   const { latitude, longitude } = point;
-  return Preview && revision > 0 ? <Preview key={revision} style={StyleSheet.absoluteFill}
+  return Preview && ready ? <Preview key={revision} style={StyleSheet.absoluteFill}
     scene={{ latitude, longitude, dark: navigation.dark }} /> : null;
 }
 
-export function LocationCard({ point, sender, width, outgoing, joinTop, onOpen, visible, time }: {
-  point: SharedLocation; sender?: Person; width: number; outgoing: boolean; joinTop: boolean; time?: string; onOpen: () => void; visible: boolean;
+export function LocationCard({ point, sender, width, outgoing, joinTop, onOpen, preview, time }: {
+  point: SharedLocation; sender?: Person; width: number; outgoing: boolean; joinTop: boolean; time?: string; onOpen: () => void; preview?: 'visible' | 'held';
 }) {
   const actions = useContext(MediaCopyActions);
   const { base, s } = useStyles();
@@ -123,7 +127,8 @@ export function LocationCard({ point, sender, width, outgoing, joinTop, onOpen, 
       <View style={[s.preview, joinTop ? s.underHeader : s.standalone, outgoing ? s.sent : s.received,
         { height: Math.max(130, Math.round(size / 2) + 2) }]} pointerEvents="none">
         <Text style={s.coordinates} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5}>{locationCoordinates(point)}</Text>
-        {visible && Preview && Math.abs(point.latitude) < 85 && <MapPreview point={point} />}
+        {preview && Preview && Math.abs(point.latitude) < 85 &&
+          <MapPreview key={point.latitude + ':' + point.longitude} point={point} held={preview === 'held'} />}
         <View style={s.previewMarker}><MapMarker sender={point.expiresAt ? sender : undefined} /></View>
         {!!point.expiresAt && <View style={[s.badge, { maxWidth: Math.max(48, size / 2 - 38) }]}>
           <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.25} style={s.state}>
