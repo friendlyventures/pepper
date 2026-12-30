@@ -35,9 +35,21 @@ function database(directory, name) {
   });
 }
 
+// Electron may select basic_text on Linux when no desktop password manager
+// can be opened. Never persist a credential with that shared fallback key.
+const keyrings = new Set(['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']);
+function credentialsAvailable(safeStorage = nativeSafeStorage, platform = process.platform) {
+  try {
+    return safeStorage.isEncryptionAvailable() &&
+      (platform !== 'linux' || keyrings.has(safeStorage.getSelectedStorageBackend()));
+  } catch {
+    return false;
+  }
+}
+
 // Credentials live outside the mailbox. A mailbox copy contains only a
 // random reference. Never treat a decryption failure as a missing account.
-function storage(directory, safeStorage = nativeSafeStorage) {
+function storage(directory, safeStorage = nativeSafeStorage, platform = process.platform) {
   let mailbox, secrets;
   function credential(op, key, value) {
     // Only the one pending, expiring contact can be replaced. Account
@@ -54,7 +66,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
       secrets.prepare('DELETE FROM tokens WHERE key=?').run(key);
       return;
     }
-    check(safeStorage.isEncryptionAvailable());
+    check(credentialsAvailable(safeStorage, platform));
     if (op === 'writeSecret') {
       check(validValue(value));
       secrets.prepare(contact ? 'INSERT OR REPLACE INTO tokens VALUES (?,?)' : 'INSERT INTO tokens VALUES (?,?)')
@@ -69,6 +81,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
   }
 
   function execute(op, index, values) {
+    if (op === 'credentialsAvailable') return smoke || credentialsAvailable(safeStorage, platform);
     if (op === 'readSecret' || op === 'writeSecret' || op === 'deleteSecret') return credential(op, index, values);
     check(op === 'exec' || op === 'run' || op === 'rows');
     check(Number.isInteger(index) && index >= 0 && index < catalog[op].length);
@@ -97,6 +110,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
 
 function binary(name) {
   const filename = 'pepper-' + name + (process.platform === 'win32' ? '.exe' : '');
+  if (app.isPackaged && process.platform === 'linux') return path.join(process.resourcesPath, filename);
   if (app.isPackaged) return path.join(process.resourcesPath, 'bin', filename);
   const directory = name === 'transport' ? 'transport/target/release' : 'passkeys';
   return path.resolve(__dirname, '..', directory, filename);
@@ -161,7 +175,7 @@ function command(op, endpoint, payload, sequence, calls) {
         const { path, body } = frame;
         if (local) {
           check(Object.keys(body).length === 1);
-          check(path === '/local/link/begin' ? body.platform === 'windows'
+          check(path === '/local/link/begin' ? body.platform === (process.platform === 'linux' ? 'linux' : 'windows')
             : (path === '/local/link/poll' || path === '/local/link/cancel') && matches(body.endpoint, idPattern));
         } else {
           check(Object.keys(body).length === 2 && matches(body.grant, tokenPattern) && matches(body.secret, idPattern));
@@ -362,49 +376,82 @@ function readClock() {
 }
 
 async function voiceAvailable() {
-  if (process.platform !== 'win32' || smoke) return false;
+  if (!['win32', 'linux'].includes(process.platform) || smoke) return false;
   const file = binary('transport');
   const mode = await require('./voice.cjs').probe(file);
+  // Linux audio requires the helper's device preflight.
+  if (process.platform === 'linux' && !['audio', 'visual'].includes(mode)) return false;
   if (mode !== 'audio' && mode !== 'visual') return mode;
   return { mode, group: await require('./voice-group.cjs').groupProbe(file) };
 }
 
-function visualHost(win) {
+function visualHost(win, linux) {
   const { screen, dialog, Menu } = require('electron');
   const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   return {
     visible,
     focused: () => visible() && win.isFocused(),
-    cameraAllowed: () => systemPreferences.getMediaAccessStatus('camera') === 'granted',
-    owner: () => ({ hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid }),
+    cameraAllowed: () => linux ? linux.camera : systemPreferences.getMediaAccessStatus('camera') === 'granted',
+    owner: () => linux ? { linux: true } :
+      { hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid },
+    broker: linux ? (stdio, control) => require('./linux-visual.cjs').broker(win, stdio, control) : undefined,
     size() {
       const area = win.getContentBounds();
-      return { ...area, scale: screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
+      return { ...area, scale: linux ? 1 : screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
     },
-    confirmCamera: () => require('./voice.cjs').confirmCamera(binary('transport'), win, visible, { Menu, dialog }),
+    async confirmCamera() {
+      if (!linux) return require('./voice.cjs').confirmCamera(binary('transport'), win, visible, { Menu, dialog });
+      if (!visible() || !win.isFocused()) return false;
+      const choice = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
+        message: 'Use your camera for this call?',
+      });
+      return choice.response === 1 && visible() && win.isFocused();
+    },
   };
 }
 
 function install(win, clock = null, capabilities = false) {
   const voiceEnabled = capabilities.mode ?? capabilities;
+  const linux = process.platform === 'linux' && voiceEnabled === 'visual' &&
+    { camera: false, screen: false, encode: false };
   const visuals = voiceEnabled === 'visual' && require('./voice-visual.cjs').readiness(
-    () => require('./voice.cjs').visualProbe(binary('transport')),
-    (ready, camera) => {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
-        win.webContents.send('runtime:visual-ready', ready, camera === true);
+    async () => {
+      if (!await require('./voice.cjs').visualProbe(binary('transport'))) return false;
+      if (!linux) return true;
+      const proof = await require('./linux-video.cjs').probe();
+      linux.encode = proof.send === true;
+      linux.screen = linux.encode && proof.screen === true;
+      return proof.receive === true;
     },
-    async () => systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
-      require('./voice.cjs').cameraProbe(binary('transport')));
+    (ready, camera) => {
+      if (linux && !ready) voice?.hide();
+      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
+        win.webContents.send('runtime:visual-ready', ready, camera === true, !linux || linux.screen);
+    },
+    async () => {
+      if (linux) {
+        linux.camera = linux.encode && await require('./linux-video.cjs').cameraPresent() === true;
+        return linux.camera;
+      }
+      return systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
+        require('./voice.cjs').cameraProbe(binary('transport'));
+    });
+  let stopLockWatch;
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
-    () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
+    () => process.platform === 'linux' || systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
     live => {
+      stopLockWatch?.();
+      stopLockWatch = undefined;
       if (win.isDestroyed()) return;
+      if (live && process.platform === 'linux')
+        stopLockWatch = require('./linux-lock.cjs').watch(app.isPackaged, voice.reset);
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
-      win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
+      if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
     }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
-    voiceEnabled === 'visual' ? visualHost(win) : undefined, capabilities.group === true);
+    voiceEnabled === 'visual' ? visualHost(win, linux) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && capabilities;
   }
@@ -416,6 +463,8 @@ function install(win, clock = null, capabilities = false) {
         check(visuals && visuals.ready());
       if (args[0] === 'mediaPermission' || args[0] === 'cameraIntent' || (args[0] === 'camera' && args[2] === true))
         check(visuals && visuals.camera());
+      if (linux && (args[0] === 'screenIntent' || (args[0] === 'screen' && args[2] === true)))
+        check(linux.screen);
       return voice.call(...args);
     });
     powerMonitor.on('suspend', voice.reset);
@@ -472,6 +521,7 @@ function install(win, clock = null, capabilities = false) {
   });
   ipcMain.handle('runtime:passkey', (event, ...args) => {
     check(isTrusted(event, win));
+    if (process.platform !== 'win32') return { error: 'ERR_PASSKEY_UNAVAILABLE' };
     return keys.perform(...args);
   });
   function reset() {
@@ -505,4 +555,4 @@ function install(win, clock = null, capabilities = false) {
   });
 }
 
-module.exports = { install, storage, passkeys, command, readClock, shortTimeClock, voiceAvailable };
+module.exports = { install, credentialsAvailable, storage, passkeys, command, readClock, shortTimeClock, voiceAvailable };

@@ -17,6 +17,20 @@ export function CallScene(props: PresentationProps & { source: 'camera' | 'scree
   const inset = useCameraPreview(props.corner, source === 'camera' && props.preview);
   const { rect, resize: resizePreview } = inset;
   const [waiting, setWaiting] = useState(false);
+  // A Linux WebContentsView owns the pixels. Forward only the drag into
+  // the shared presentation model, never dispatch a synthetic click.
+  const surfaceDrag = useEffectEvent((event: Event) => {
+    const { type, x, y } = (event as CustomEvent).detail;
+    if (type === 'mouseUp') end();
+    else if (zoomed && type === 'mouseDown') begin(x, y);
+    else if (zoomed && type === 'mouseMove') pan(x, y);
+  });
+  useLayoutEffect(() => {
+    if (!screen) return;
+    const listener = (event: Event) => surfaceDrag(event);
+    document.addEventListener('pepper-picture-pan', listener);
+    return () => document.removeEventListener('pepper-picture-pan', listener);
+  }, [screen]);
   const refresh = useRef<() => void>(null);
   const transform = useEffectEvent((w: number, h: number) =>
     ({ ...sceneTransform({ width: w, height: h }, { width, height }, saved.current),

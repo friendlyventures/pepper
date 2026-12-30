@@ -19,8 +19,10 @@ test('desktop sign-in keeps listener commands local and redeem credentials off t
   const grant = 'b'.repeat(43);
   const secret = 'c'.repeat(64);
   const send = (target, path, body, token) => command('request', target, JSON.stringify({ path, body, token }));
+  const platform = process.platform === 'linux' ? 'linux' : 'windows';
+  assert.throws(() => send(local, '/local/link/begin', { platform: platform === 'linux' ? 'windows' : 'linux' }));
   for (const [path, body] of [
-    ['/local/link/begin', { platform: 'windows' }],
+    ['/local/link/begin', { platform }],
     ['/local/link/poll', { endpoint }],
     ['/local/link/cancel', { endpoint }],
   ]) {
@@ -43,6 +45,7 @@ test('a pending review survives restart without making account credentials repla
   const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pepper-review-'));
   const protector = {
     isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
     encryptString: value => Buffer.from(value).reverse(),
     decryptString: bytes => bytes.reverse().toString(),
   };
@@ -63,4 +66,31 @@ test('a pending review survives restart without making account credentials repla
   db.execute('deleteSecret', key);
   assert.equal(db.execute('readSecret', key), null);
   assert.equal(db.execute('readSecret', account), 'a'.repeat(43));
+});
+
+test('Linux rejects weak or unavailable keyrings without discarding a saved credential', t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pepper-keyring-'));
+  let backend = 'kwallet6', available = true;
+  const db = storage(directory, {
+    isEncryptionAvailable: () => available,
+    getSelectedStorageBackend: () => backend,
+    encryptString: value => Buffer.from(value).reverse(),
+    decryptString: bytes => bytes.reverse().toString(),
+  }, 'linux');
+  t.after(() => { db.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const key = 'pepper-pending-contact';
+  db.execute('writeSecret', key, 'original');
+  for (backend of ['basic_text', 'unknown', undefined]) {
+    assert.equal(db.execute('credentialsAvailable'), false);
+    assert.throws(() => db.execute('readSecret', key));
+    assert.throws(() => db.execute('writeSecret', key, 'replacement'));
+  }
+  backend = 'gnome_libsecret';
+  available = false;
+  assert.throws(() => db.execute('readSecret', key));
+  available = true;
+  assert.equal(db.execute('credentialsAvailable'), true);
+  assert.equal(db.execute('readSecret', key), 'original');
 });

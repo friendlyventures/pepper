@@ -15,6 +15,7 @@ import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSe
 import { setShowTimestamps, useShowTimestamps } from '../../../mobile/showTimestamps';
 import { AccountInvitation } from '../../shared/InvitationActions';
 import { notificationLabels, notificationOptions, useDesktopSettings, type SettingsProps } from '../../shared/settings';
+import { isLinux } from './platform';
 import { Avatar } from './Avatar';
 import { shareText } from './shareSelection';
 import { ContactInvitations } from '../../shared/ContactInvitations';
@@ -132,8 +133,10 @@ function Notifications() {
           </label>)}
       </div>
       {settings.issue && <p role="alert">{settings.issue === 'blocked'
-        ? 'Check notifications for Pepper in Windows Settings.' : note}</p>}
-    </> : <p>Notifications are unavailable on this PC.</p>}
+        ? isLinux ? 'Check notification settings for Pepper on your desktop.' : 'Check notifications for Pepper in Windows Settings.'
+        : note}</p>}
+      {isLinux && <p>Minimize Pepper to keep receiving notifications. Closing the window quits the app.</p>}
+    </> : <p>Notifications are unavailable on this computer.</p>}
   </section>;
 }
 
@@ -155,9 +158,14 @@ function PrivacySupport() {
       <Info />Updates, privacy &amp; support<span>{version}</span><ChevronRight />
     </summary>
     <div className="win-form">
-      <button className="win-action" disabled={working}
+      {isLinux ? <>
+        <p>Use your package manager to update Pepper. For AppImage, download the latest version.</p>
+        <button className="win-action" disabled={working} onClick={() => openPage('get/linux')}>
+          Linux downloads<ExternalLink size={14} />
+        </button>
+      </> : <button className="win-action" disabled={working}
         onClick={() => perform(async () => { await checkForUpdates(); return ''; }, 'Couldn’t check for updates.')}>
-        Check for updates</button>
+        Check for updates</button>}
       <p>Only join a server you trust. Server operators can read the messages they store.
         Conversations aren’t end-to-end encrypted.</p>
       <p>Searching with @gif sends your query through Pepper to Tenor,
@@ -332,7 +340,8 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
         {demo && <p>Demo messages stay on this PC and clear when you exit.</p>}
         {confirm ? <div className="win-logout-confirm">
           <h2 aria-live="polite" id="win-logout-question">Log out and clear local messages, including unsent drafts, from this PC?</h2>
-          <p>Sign back in with a link to your node and your saved passkey. Your other devices will stay signed in.</p>
+          <p>{isLinux ? 'Link this computer from a signed-in phone to sign back in.'
+            : 'Sign back in with a link to your node and your saved passkey.'} Your other devices will stay signed in.</p>
           <div className="win-buttons">
             <button className="win-action" ref={cancel} onClick={() => setConfirm(false)} disabled={working}>Cancel</button>
             <button className="win-action danger" aria-describedby="win-logout-question" disabled={working} onClick={logout}>Log out</button>
