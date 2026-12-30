@@ -55,6 +55,38 @@ async function pick(win, current, signal) {
   });
 }
 
+// Camera access was confirmed by the caller. If more than one device is
+// visible, choose before opening any of them. Only the index returns.
+async function chooseCamera(win, task) {
+  const names = await task.execute('cameraOptions()');
+  const focused = () => !task.signal.aborted && visible(win) && win.isFocused();
+  if (!focused() || !Array.isArray(names) || !names.length || names.length > 16 ||
+      !names.every(name => typeof name === 'string' && name.length <= 96)) return false;
+  const index = names.length === 1 ? 0 : await new Promise(resolve => {
+    const menu = Menu.buildFromTemplate([
+      { label: 'Use camera for this call', enabled: false },
+      ...names.map((name, i) => ({
+        label: (i + 1) + '. ' + (name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()
+          .replaceAll('&', '&&') || 'Camera ' + (i + 1)),
+        click: () => resolve(i),
+      })),
+      { type: 'separator' }, { label: 'Cancel', click: () => resolve(-1) },
+    ]);
+    const abort = () => { resolve(-1); if (!win.isDestroyed()) menu.closePopup(win); };
+    task.signal.addEventListener('abort', abort, { once: true });
+    menu.popup({ window: win, callback: () => {
+      task.signal.removeEventListener('abort', abort);
+      setImmediate(() => resolve(-1));
+    } });
+  });
+  if (index < 0) return false;
+  // The menu can finish before the window manager restores activation.
+  for (let n = 0; n < 10 && !task.signal.aborted && visible(win) && !focused(); n++)
+    await new Promise(resolve => setTimeout(resolve, 25));
+  if (!focused()) return false;
+  return task.openCamera(index);
+}
+
 function worker(role, window, message, failed) {
   const url = 'pepper-app://' + role + '/';
   const view = new WebContentsView({ webPreferences: {
@@ -69,7 +101,7 @@ function worker(role, window, message, failed) {
   const ses = wc.session;
   const picker = new AbortController();
   let closed = false;
-  let oneShot = true;
+  let oneShot = true, selected = false;
   const current = () => !closed && !wc.isDestroyed() && wc.getURL() === url;
   const deny = event => event.preventDefault();
   ses.protocol.handle('pepper-app', request => request.url === url && request.method === 'GET'
@@ -83,7 +115,7 @@ function worker(role, window, message, failed) {
       (permission === 'display-capture' && role === 'screen')));
   ses.setPermissionRequestHandler((sender, permission, done, details) => {
     if (current() && wc === sender && details.isMainFrame && window && visible(window)) {
-      if (permission === 'media' && role === 'camera' && oneShot &&
+      if (permission === 'media' && role === 'camera' && selected && oneShot &&
           details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'video') {
         oneShot = false;
         return done(true);
@@ -111,7 +143,13 @@ function worker(role, window, message, failed) {
   });
   const ready = deadline(wc.loadURL(url).then(current), 5000);
   return {
-    ready, view,
+    ready, view, signal: picker.signal,
+    openCamera(index) {
+      if (role !== 'camera' || selected || !current() || !Number.isInteger(index) || index < 0 || index >= 16)
+        return false;
+      selected = true;
+      return wc.executeJavaScript('acquire(' + index + ')', true);
+    },
     send(...args) { if (current()) wc.send('picture', ...args); },
     async execute(code, gesture = false) {
       if (await ready && current()) return wc.executeJavaScript(code, gesture);
@@ -240,7 +278,8 @@ function create({ window, send, fault, keyframe }) {
       window.contentView.addChildView(task.view);
       task.view.webContents.focus();
     }
-    const acquired = await deadline(task.execute('acquire()', true), 30000);
+    const acquired = await deadline(kind === 'camera' ? chooseCamera(window, task)
+      : task.execute('acquire()', true), 30000);
     if (local !== task) return false;
     if (kind === 'screen' && live()) {
       window.contentView.removeChildView(task.view);
