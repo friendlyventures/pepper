@@ -70,6 +70,14 @@ Contact links work once within 24 hours. In **Settings → Invitations**, revoke
 
 Send private links intact to the intended person. Share the public download page freely. Keep the node’s reusable registration QR code private.
 
+### Use Siri or Google Assistant
+
+On iPhone, try “Open a chat in Pepper,” “Write a message in Pepper,” “Make a voice call in Pepper,” or “Make a video call in Pepper.” Siri asks for a name and, for messages, what you want to say. You can also find these actions in the Shortcuts app.
+
+On Android devices where Google Assistant offers Pepper actions, try “Find Maya in Pepper” or “Call Maya on Pepper.” Message and call requests require U.S. English. Availability depends on Google’s separate App Actions review.
+
+Unlock the phone and check the recipient in Pepper. If more than one chat matches, choose the one you want. You can edit a dictated message without changing a draft in the conversation. Tap **Send**, **Voice call** or **Video call** to confirm. Calls through the assistant are one-to-one.
+
 ### Groups and profiles
 
 Choose **New group** in New message and select up to nine contacts. Give the group a name if you start it alone. Invitees can join or decline. **Anyone who joins can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
