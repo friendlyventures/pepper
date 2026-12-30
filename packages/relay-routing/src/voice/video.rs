@@ -27,6 +27,11 @@ const BAD: ErrorKind = ErrorKind::InvalidData;
 const LOST: ErrorKind = ErrorKind::NotConnected;
 const DELTA: Duration = Duration::from_millis(120);
 const IDR: Duration = Duration::from_millis(320);
+// A receiver can consume a frame on time before its ACK reaches us.
+const ACK_GRACE: Duration = Duration::from_millis(120);
+// At 30 fps and 120 ms RTT, four frames can be in flight before credit
+// returns. Allow the same short burst again while keeping the byte limits.
+const IN_FLIGHT: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -64,7 +69,8 @@ pub(super) fn configure(config: QuicTransportConfigBuilder) -> QuicTransportConf
     config
         .stream_receive_window((128u32 << 10).into())
         .receive_window((256u32 << 10).into())
-        .send_window(64 << 10)
+        // A 5 Mbit/s screen can have 75 KB in flight at 120 ms RTT.
+        .send_window(128 << 10)
 }
 
 impl VoiceEndpoint {
@@ -452,7 +458,7 @@ async fn run(
     let (tx, rx) = timeout(Duration::from_secs(3), negotiate(conn))
         .await
         .map_err(|_| LOST)??;
-    conn.set_max_concurrent_uni_streams(2u32.into());
+    conn.set_max_concurrent_uni_streams(IN_FLIGHT.into());
     peer.send_replace(Some(OFF));
     tokio::select! {
         r = controls(tx, local.clone(), io) => r,
@@ -609,7 +615,7 @@ async fn transmit(
             Some(result) = pending.join_next(), if !pending.is_empty() => {
                 if matches!(result, Ok(false)) { io.force_encoder.notify_one(); }
             }
-            p = io.outgoing.next(), if pending.len() < 8 => {
+            p = io.outgoing.next(), if pending.len() < IN_FLIGHT as usize => {
                 if p.epoch != local.borrow().epoch { continue; }
                 if !encoder.accept(&p) || rate.charge(p.frame.data.len()).is_err() {
                     encoder.last = None;
@@ -627,7 +633,7 @@ async fn transmit(
                     r = timeout_at(p.deadline, write(conn, &p)) => r,
                 };
                 if let Ok(Ok(stream)) = result {
-                    let deadline = p.deadline;
+                    let deadline = p.deadline + ACK_GRACE;
                     pending.spawn(async move {
                         let ack = timeout_at(deadline, stream.0.stopped()).await;
                         drop(stream);
@@ -786,6 +792,41 @@ mod tests {
             keyframe,
             data,
         }
+    }
+
+    #[tokio::test]
+    async fn one_camera_burst_can_be_sent_before_the_first_frame_is_complete() -> Result<()> {
+        let (a, b) = pair(SETUP).await?;
+        let (left, mut right) = tracks(&a, &b).await?;
+        left.set_source(Source::Live(Kind::Camera))?;
+        assert_eq!(
+            event(&mut right).await?,
+            Event::Source(Source::Live(Kind::Camera))
+        );
+
+        // Hold the first body as if its datagrams were delayed in flight.
+        // No credit for that stream can be returned until it is consumed.
+        let mut frames = Vec::new();
+        for sequence in 1..=4 {
+            let p = Packet {
+                sequence,
+                epoch: 1,
+                deadline: Instant::now() + IDR,
+                frame: au(Kind::Camera, sequence, sequence == 1, 8192),
+            };
+            let mut stream = timeout(DELTA, a.connection.open_uni())
+                .await
+                .unwrap()
+                .unwrap();
+            stream.write_all(&header(&p)).await.unwrap();
+            frames.push((stream, p.frame));
+        }
+        for (mut stream, frame) in frames {
+            stream.write_all(&frame.data).await.unwrap();
+            stream.finish().unwrap();
+            assert_eq!(event(&mut right).await?, Event::Frame(frame));
+        }
+        Ok(())
     }
 
     async fn audio(a: &VoiceSession, b: &VoiceSession) -> Result<()> {
