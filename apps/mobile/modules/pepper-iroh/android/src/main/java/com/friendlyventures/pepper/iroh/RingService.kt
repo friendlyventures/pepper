@@ -143,7 +143,8 @@ internal class RingAlerts(private val context: Context) {
     return true
   }
 
-  fun ongoing(nonce: String, revision: String, label: String, muted: Boolean, connected: Boolean): Notification {
+  fun ongoing(nonce: String, revision: String, label: String, muted: Boolean, connected: Boolean,
+              sharing: Boolean): Notification {
     val builder = base(ACTIVE).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
       .setStyle(Notification.CallStyle.forOngoingCall(person(label), button("end", nonce)))
     if (connected) {
@@ -151,6 +152,8 @@ internal class RingAlerts(private val context: Context) {
       builder.addAction(Notification.Action.Builder(null, if (muted) "Unmute" else "Mute",
         button(name, nonce, revision)).build())
     }
+    if (sharing) builder.addAction(Notification.Action.Builder(null, "Stop sharing",
+      button("stopScreen", nonce, revision)).build())
     return builder.build()
   }
 }
@@ -225,7 +228,7 @@ class RingReceiver : BroadcastReceiver() {
 // No automatic restarts, microphone activation, or JS runtime dependency.
 @SuppressLint("NewApi")
 class RingService : Service() {
-  internal var revision = ""
+  @Volatile internal var revision = ""
     private set
   private var nonce: String? = null
   private var wake: PowerManager.WakeLock? = null
@@ -264,19 +267,52 @@ class RingService : Service() {
     return START_NOT_STICKY
   }
 
-  internal fun refresh(label: String, muted: Boolean, connected: Boolean) {
+  private var label = ""
+  private var muted = false
+  private var connected = false
+  private var stopScreen: (() -> Unit)? = null
+
+  @Synchronized internal fun refresh(label: String, muted: Boolean, connected: Boolean) {
     check(!stopped)
+    this.label = label
+    this.muted = muted
+    this.connected = connected
     revision = UUID.randomUUID().toString()
-    val notice = RingAlerts(this).ongoing(checkNotNull(nonce), revision, label, muted, connected)
-    startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+    val sharing = stopScreen != null
+    val notice = RingAlerts(this).ongoing(checkNotNull(nonce), revision,
+      if (sharing) "Sharing your screen" else label, muted, connected, sharing)
+    val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+      (if (sharing) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+    startForeground(NOTICE, notice, types)
+  }
+
+  @Synchronized internal fun projection(stop: (() -> Unit)?): Boolean {
+    if (stopped || !connected || !BuildConfig.CALL_PROJECTION || Build.VERSION.SDK_INT < 34) return false
+    if (stop != null && stopScreen != null) return false
+    stopScreen = stop
+    return try {
+      if (stop != null) check(RingAlerts(this).run { allowed(answered = true) && visible(true) })
+      refresh(label, muted, connected)
+      true
+    } catch (_: RuntimeException) {
+      stopScreen = null
+      try { refresh(label, muted, connected) } catch (_: RuntimeException) { finish() }
+      false
+    }
+  }
+
+  @Synchronized internal fun stopSharing(expected: String? = revision) {
+    if (expected == revision) stopScreen?.let { stop -> Handler(Looper.getMainLooper()).post { stop() } }
   }
 
   internal fun renew(ms: Long) {
     if (!stopped) wake?.acquire(ms.coerceIn(1L, 45000L))
   }
 
-  internal fun finish() {
+  @Synchronized internal fun finish() {
     stopped = true
+    stopSharing()
+    stopScreen = null
     runCatching { wake?.takeIf { it.isHeld }?.release() }
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
@@ -284,6 +320,7 @@ class RingService : Service() {
 
   override fun onDestroy() {
     stopped = true
+    stopSharing()
     runCatching { wake?.takeIf { it.isHeld }?.release() }
     IncomingCalls.worker.execute { IncomingCalls.destroyed(this) }
     super.onDestroy()

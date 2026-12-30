@@ -93,8 +93,8 @@ class PepperIrohModule : Module() {
     }
   }
 
-  private fun action(lease: CallLease, name: String) {
-    val data = mutableMapOf<String, Any>("id" to lease.id, "action" to name)
+  private fun action(lease: CallLease, name: String, id: String = lease.id) {
+    val data = mutableMapOf<String, Any>("id" to id, "action" to name)
     if (name == "mute") data["muted"] = lease.muted
     // The native command is already applied even when React is tearing down.
     if ((appContext.reactContext as? ReactContext)?.hasActiveReactInstance() == true) sendEvent("onVoiceAction", data)
@@ -305,7 +305,7 @@ class PepperIrohModule : Module() {
   }
   @Volatile private var sharing: Share? = null
   private inner class Share(
-    val call: OngoingCall,
+    val call: ProjectionOwner,
     val session: CallVideoSession,
     val generation: Long,
     val activity: Activity,
@@ -316,10 +316,11 @@ class PepperIrohModule : Module() {
     private val expires = SystemClock.elapsedRealtime() + 30_000L
     private var projection: MediaProjection? = null
     private var consumed = false
+    private var promoted = false
     @Volatile var started = false
 
-    fun allowed() = sharing === this && lease.retained() && (started || SystemClock.elapsedRealtime() < expires)
-    fun live() = allowed() && visuals(lease.id) === session && session.status().let {
+    fun allowed() = sharing === this && call.retained() && (started || SystemClock.elapsedRealtime() < expires)
+    fun live() = allowed() && visuals(call.id) === session && session.status().let {
       it.generation == generation && it.remote != 2 && (started || it.local != 1)
     }
 
@@ -334,10 +335,11 @@ class PepperIrohModule : Module() {
       consumed = true
       if (Build.VERSION.SDK_INT < 34 || activity !== host || host.isDestroyed || host.isFinishing ||
           resultCode != Activity.RESULT_OK || data == null || !live() ||
-          call.service?.projection(call, { finish(notify = true) }) != true) {
+          !call.projection { finish(notify = true) }) {
         finish()
         return
       }
+      promoted = true
       try {
         val manager = checkNotNull(host.getSystemService(MediaProjectionManager::class.java))
         val token = checkNotNull(manager.getMediaProjection(resultCode, data))
@@ -367,29 +369,26 @@ class PepperIrohModule : Module() {
       session.unshare()
       runCatching { projection?.stop() }
       projection = null
-      if (call.stopScreen != null) {
-        call.stopScreen = null
-        if (lease.retained()) call.service?.projection(call, null)
-      }
+      if (promoted && lease.valid()) call.projection(null)
       pending?.resolve(false)
       pending = null
-      if (notify && lease.valid()) action(lease, "stopScreen")
+      if (notify && lease.valid()) action(lease, "stopScreen", call.id)
     }
   }
 
   @Suppress("DEPRECATION")
   private fun screen(id: String, enabled: Boolean, promise: Promise) {
     if (!enabled) {
-      sharing?.takeIf { it.lease.id == id }?.finish()
+      sharing?.takeIf { it.call.id == id }?.finish()
       promise.resolve(true)
       return
     }
-    val call = ongoing
+    val call = ongoing?.takeIf { it.id == id } ?: IncomingCalls.visual(this)
     val host = appContext.currentActivity
     val session = visuals(id)
     val state = session?.status()
     if (!projectionEnabled || host == null || host.isFinishing || host.isDestroyed || !foreground ||
-        call == null || call.lease.id != id || !call.lease.retained() ||
+        call == null || call.id != id || !call.retained() ||
         sharing != null || upgrade != null || permission != null || session == null ||
         state == null || state.generation <= 0 || state.local != 0 || state.remote == 2) {
       promise.resolve(false)
@@ -587,6 +586,7 @@ class PepperIrohModule : Module() {
       main.post { upgrade?.finish(false) }
     }
     OnDestroy {
+      sharing?.let { main.post { it.finish() } }
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       if (IncomingCalls.listener.get() === this@PepperIrohModule) IncomingCalls.listener.clear()
@@ -661,7 +661,7 @@ class PepperIrohModule : Module() {
     Constant("screenSendSupported") { projectionEnabled }
     Function("voiceScreenPermissionPending") { id: String ->
       val share = sharing
-      share != null && share.lease.id == id && !share.started && share.allowed()
+      share != null && share.call.id == id && !share.started && share.allowed()
     }
     OnActivityResult { activity, result ->
       val share = sharing

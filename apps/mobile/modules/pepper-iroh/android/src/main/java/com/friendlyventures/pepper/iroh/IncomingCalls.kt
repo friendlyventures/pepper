@@ -41,7 +41,16 @@ internal object IncomingCalls {
   }
 
   @Volatile private var session: Session? = null
-  class RingVisual(val owner: PepperIrohModule, val id: String, val session: CallVideoSession)
+  class RingVisual(
+    val owner: PepperIrohModule, override val id: String, val session: CallVideoSession,
+    override val lease: CallLease, private val service: RingService,
+  ) : ProjectionOwner {
+    override val context get() = service.applicationContext
+    override fun retained() = lease.valid() && lease.running && !service.stopped &&
+      visual(owner) === this
+    override fun visible() = retained() && RingAlerts(context).run { allowed(answered = true) && visible(true) }
+    override fun projection(stop: (() -> Unit)?) = (stop == null || retained()) && service.projection(stop)
+  }
 
   fun visual(owner: PepperIrohModule) = session?.visual?.takeIf { it.owner === owner }
 
@@ -57,7 +66,7 @@ internal object IncomingCalls {
         listener.get() !== owner) return false
     s.visual?.let { return it.owner === owner }
     val video = open(s.pump) ?: return false
-    s.visual = RingVisual(owner, id, video)
+    s.visual = RingVisual(owner, id, video, s.lease, checkNotNull(s.service))
     return true
   }
 
@@ -361,10 +370,11 @@ internal object IncomingCalls {
           return true
         }
       }
-      "end", "mute", "unmute" -> {
+      "end", "mute", "unmute", "stopScreen" -> {
         val s = session ?: return false
         if (s.ticket.nonce != intent.getStringExtra("nonce") || s.service == null) return false
         if (intent.action == "end") finish(s)
+        else if (intent.action == "stopScreen") s.service?.stopSharing(intent.getStringExtra("revision"))
         else if (s.service?.revision == intent.getStringExtra("revision"))
           action(s.progress.callId.orEmpty(), intent.action.orEmpty())
       }

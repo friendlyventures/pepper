@@ -22,21 +22,35 @@ import java.util.UUID
 internal const val CHANNEL = "ongoing-calls"
 private const val NOTICE = 1703
 
+// Exactly one existing microphone service hosts a picker grant. A locked
+// answer retains its original service, audio lease and Stop action.
+internal interface ProjectionOwner {
+  val context: Context
+  val lease: CallLease
+  val id: String
+  fun retained(): Boolean
+  fun visible(): Boolean
+  fun projection(stop: (() -> Unit)?): Boolean
+}
+
 // Holds only an already-answered session. No dialing, background starts,
 // persisted credentials, process restoration or audio data in intents.
 internal class OngoingCall(
-  val context: Context,
-  val lease: CallLease,
+  override val context: Context,
+  override val lease: CallLease,
   val foreground: () -> Boolean,
   val end: () -> Unit,
   val mute: (Boolean) -> Unit,
-) {
+) : ProjectionOwner {
+  override val id get() = lease.id
+  override fun retained() = lease.retained()
+  override fun projection(stop: (() -> Unit)?) = service?.projection(this, stop) == true
   val token = UUID.randomUUID().toString()
   var service: CallService? = null
   var stopScreen: (() -> Unit)? = null
   val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
 
-  fun visible(): Boolean {
+  override fun visible(): Boolean {
     if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
         !notifications.areNotificationsEnabled()) return false
     if (Build.VERSION.SDK_INT >= 26) {
