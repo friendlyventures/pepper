@@ -136,14 +136,9 @@ export function writeDebugMode(enabled: boolean) {
   else db.runSync('DELETE FROM transfer_debug');
 }
 
-// Each installation explains IP disclosure before its first call. A new
-// pairing must see the explanation even if this device was used before.
+// Legacy eligibility for upgrading an existing message notification subscription.
 export function acknowledgedCallPrivacy() {
   return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='call_privacy_v1'");
-}
-
-export function acknowledgeCallPrivacy() {
-  db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('call_privacy_v1')");
 }
 
 // The route depends on this device's network. Persist only the opt-in.

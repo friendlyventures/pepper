@@ -18,8 +18,7 @@ export function IncomingVoiceCalls({ control }: { control: IncomingCalls }) {
     : connection !== 'online' ? 'Reconnect to finish setup.'
     : !ready ? 'Turn on message notifications to finish setup.' : 'Setup needed';
   return <MobileSettingsGroup title="Calls on this device"
-    note={enabled ? 'Turning off message notifications also stops calls from ringing in the background.'
-      : !wanted || notifications?.enabled ? incomingDetails : undefined}>
+    note={!wanted || (!enabled && notifications?.enabled) ? incomingDetails : undefined}>
     <View style={s.panel}>
       <SettingSwitchRow title="Incoming voice calls" testID="incoming-voice-calls"
         icon={<SymbolView name="phone" size={20} tintColor={color.primary} />}

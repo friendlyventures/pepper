@@ -20,17 +20,17 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The phone button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
-The first call or answer shows connection details beside the call controls. Allow microphone access when asked. Your contact can see your IP address. After answer, Pepper can ask Iroh’s address discovery service how to reach your device. The service sees your network address and may stay connected until the call ends. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+Allow microphone access when asked. Your contact can see your IP address. After answer, Pepper can ask Iroh’s address discovery service how to reach your device. The service sees your network address and may stay connected until the call ends. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
 
 During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
-Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission and the first-call explanation are specific to each device.
+Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
 
 ### Receive calls while your phone is locked
 
-With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default on compatible phones. Set up notifications in Chats and allow the microphone when asked. If you already get message alerts, Pepper can finish setup automatically when you’ve seen the connection notice and granted access. Otherwise tap **Allow calls** in Chats or **Finish setup** in **Settings → Notifications**. Keep Pepper open until setup finishes.
+With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default on compatible phones. Set up notifications in Chats and allow the microphone when asked. If you already get message alerts, Pepper can finish setup automatically if your device was previously authorized. Otherwise tap **Allow calls** in Chats or **Finish setup** in **Settings → Notifications**. Keep Pepper open until setup finishes.
 
 Each phone has its own switch. Turning off incoming calls keeps message notifications on. Turning off message notifications also stops background calls. Calls can appear on the lock screen. Your microphone stays off until you answer.
 

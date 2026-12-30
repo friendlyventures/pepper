@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, Phone, PhoneOff, Video, Volume2 } from 'lucide-react';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, privacyAction, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
@@ -10,27 +10,6 @@ import { Dialog } from './Dialog';
 import { stopVoicePreview } from './AttachmentRow';
 import { stopPlayback } from './attachmentIO';
 import './calls.css';
-
-export function CallPrivacy({ privacy, name }: { privacy: NonNullable<CallActions['privacy']>; name: string }) {
-  return <Dialog className="call-privacy" aria-labelledby="call-privacy-title" aria-describedby="call-privacy-description"
-    dismiss={privacy.cancel} onKeyDown={event => {
-      // Don't let the browser dismiss the ringing dialog underneath as well.
-      if (event.key !== 'Escape' && event.key !== 'BrowserBack' && !(event.altKey && event.key === 'ArrowLeft')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      privacy.cancel();
-    }}>
-    <h2 id="call-privacy-title">{privacy.title}</h2>
-    <div id="call-privacy-description">
-      <strong>{privacyAction(privacy)} <bdi>{name}</bdi></strong>
-      <p>{privacy.message}</p>
-    </div>
-    <div className="win-buttons">
-      <button className="win-action" data-initial-focus onClick={privacy.cancel}>Cancel</button>
-      <button className="win-action primary" onClick={privacy.continue}>Continue</button>
-    </div>
-  </Dialog>;
-}
 
 function pauseAudible(target: EventTarget | null) {
   if (target instanceof HTMLVideoElement && !target.srcObject && !target.muted && target.volume > 0) {
@@ -110,7 +89,7 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay) {
   const { calls, call, dismiss } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, notice, output } = useCallStatus(props);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output } = useCallStatus(props);
   const strip = call.minimized;
   const controls = <>
     {canMute && <button aria-pressed={call.muted} aria-label={call.muted ? 'Unmute' : 'Mute'}
@@ -152,8 +131,8 @@ export function VoiceCall(props: CallDisplay) {
       </button>}
     </header>
     <section className={roster.length ? 'call-roster' : undefined}>
-      {peer && !roster.length && <Avatar person={peer} size={notice ? 56 : 88}/>}
-      <h2 className={notice ? 'win-truncate' : undefined}>{name}</h2>
+      {peer && !roster.length && <Avatar person={peer} size={88}/>}
+      <h2>{name}</h2>
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
           <Avatar person={member.person} size={30}/>
@@ -161,7 +140,6 @@ export function VoiceCall(props: CallDisplay) {
           <span>{member.status}</span>
         </div>) : !ended && <p>{call.kind === 'video' && (incoming || video) ? 'Video call' : 'Voice call'}</p>}
     </section>
-    {notice && <p className="call-notice">{notice}</p>}
     <footer>{controls}</footer>
   </Dialog>;
 }

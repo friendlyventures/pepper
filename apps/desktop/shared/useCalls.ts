@@ -62,7 +62,6 @@ export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' =
   const eligible = peer && (direct || roster.length > 0) && !chat.calls?.current && callable(chat, peer);
   return {
     start: direct || eligible ? start : undefined,
-    notice: direct ? chat.calls?.connectionNotice : undefined,
     unavailable, eligible: !!eligible,
     roster,
     callChoices: groupChat ? [{ kind: 'voice', label: 'Start voice call' }] as const
@@ -141,7 +140,6 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   return {
     peer, name: peer?.name ?? 'Unknown contact', ended, output,
     incoming: !ended && call.phase === 'incoming',
-    notice: !ended && call.phase === 'incoming' && !call.room ? calls.connectionNotice : undefined,
     canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
     roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room) : [],
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',

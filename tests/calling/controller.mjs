@@ -16,7 +16,6 @@ async function rpc(command) {
 
 let actions;
 let consented = false;
-let prompts = 0;
 let permissions = 0;
 let recovering = false;
 let handedOff = false;
@@ -34,17 +33,10 @@ const session = createCalls({
   ownerURL,
   continuation: () => background,
   mediaVersion: () => video ? 1 : undefined,
-  acknowledgePrivacy: () => { consented = true; },
   approved: candidate => candidate === peer,
   uuid: () => id,
   publish: next => {
     actions = next;
-    if (next?.privacy) {
-      prompts++;
-      assert.equal(next.privacy.peer, peer);
-      assert.equal(next.privacy.incoming, !caller);
-      setImmediate(() => next.privacy.continue());
-    }
     if (next?.current?.phase === 'active' && next.current.route) active.resolve();
   },
   failed() {
@@ -87,6 +79,7 @@ const session = createCalls({
         else {
           const mode = video ? 'video' : 'voice';
           assert(actions.canCall(peer, mode));
+          consented = true;
           actions.start(peer, mode);
         }
       });
@@ -94,6 +87,7 @@ const session = createCalls({
       assert(!caller);
       setImmediate(() => {
         if (video) assert.equal(actions.current.kind, 'video');
+        consented = true;
         actions.answer(id, 'voice');
       });
     } else if (command.action === 'screen' && page.active.screenPending) {
@@ -216,7 +210,6 @@ if (video) {
       await check('off', 'off');
     }
   }
-  assert.equal(prompts, 1);
   assert.equal(permissions, 1);
 }
 if (fallback) {
@@ -235,7 +228,6 @@ if (fallback) {
       assert.equal(actions.current.phase, 'active');
       assert(!failed && !closed);
     }
-    assert.equal(prompts, 1);
     assert.equal(permissions, 1);
     handedOff = true;
   } else {

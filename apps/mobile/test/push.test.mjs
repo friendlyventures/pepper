@@ -227,8 +227,8 @@ test('initial message setup includes selected ringing only after the disclosed c
   let choose;
   t.after(() => { Platform.OS = 'android'; });
   t.mock.method(ActionSheetIOS, 'showActionSheetWithOptions', ({ message }, select) => {
-    assert.match(message, /IP address/);
-    assert.match(message, /microphone/);
+    assert.doesNotMatch(message, /IP address/);
+    assert.match(message, /Receive voice calls/);
     choose = select;
   });
   const first = mountCalls();

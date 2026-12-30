@@ -75,7 +75,6 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   const { self } = options;
   let base: CallActions | undefined;
   let live: LiveCall | undefined;
-  let privacy: CallActions['privacy'];
   let room: Room | undefined;
   let attempt: Attempt | undefined;
   let eligible: string | undefined;
@@ -88,7 +87,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   let chain = Promise.resolve();
   const watched = new Map<object, string>();
   const probe = () => Array.from(watched.values()).at(-1);
-  const busy = () => !!(attempt || live || privacy || closing);
+  const busy = () => !!(attempt || live || closing);
   function roster(group: string) {
     const list = options.roster(group);
     if (!list || list.length !== 3 || !list.some(m => m.id === self) ||
@@ -119,17 +118,17 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     binding.publish({
       ...base, observe, canGroupCall: allowed, missed: base.missed + missed,
       busy: base.busy || groupBusy, audioClaimed: base.audioClaimed || !!attempt?.preparing,
-      current: active ?? base.current, privacy: privacy ?? base.privacy,
+      current: active ?? base.current,
       history: [...history, ...base.history].sort((a, b) => b.startedAt - a.startedAt).slice(0, 100),
       canCall: (peer, kind) => !busy() && !!base?.canCall(peer, kind),
       start(peer, kind) {
         if (peer.startsWith('group:')) {
-          if (kind === 'voice' && allowed(peer)) confirm(peer);
+          if (kind === 'voice' && allowed(peer)) request(peer);
         } else if (!busy()) base?.start(peer, kind);
       },
       answer(id, kind) {
-        if (active?.id === id && live === active && live.phase === 'incoming' && kind === 'voice' && !privacy && !attempt)
-          confirm(live.peer, id);
+        if (active?.id === id && live === active && live.phase === 'incoming' && kind === 'voice' && !attempt)
+          request(live.peer, id);
         else if (!busy()) base?.answer(id, kind);
       },
       end(id) {
@@ -155,7 +154,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   }
   function clear() {
     const a = attempt;
-    attempt = live = room = privacy = undefined;
+    attempt = live = room = undefined;
     if (a) void engine.groupClose(a.id).catch(() => {});
   }
   function leave(id: string) {
@@ -165,30 +164,14 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     emit();
     post({ op: 'leave', id });
   }
-  function confirm(group: string, incoming?: string) {
+  function request(group: string, incoming?: string) {
     const people = roster(group);
-    if (!people) return;
-    const dialog: CallActions['privacy'] = {
-      peer: group, incoming: !!incoming,
-      title: incoming ? 'Join group voice call?' : 'Start group voice call?',
-      message: 'Calling ' + people.filter(p => p.id !== self).map(p => p.name).join(' and ') +
-        '. Your microphone will turn on when you connect. Each participant can see your IP address.',
-      cancel() { if (privacy === dialog) { privacy = undefined; emit(); } },
-      continue() {
-        if (disposed || privacy !== dialog) return;
-        privacy = undefined;
-        const available = roster(group);
-        if (!available?.every((p, i) => p.id === people[i].id) || base?.busy || away ||
-            (incoming ? live?.phase !== 'incoming' || live.id !== incoming : !allowed(group))) return emit();
-        const a: Attempt = { group, id: incoming ?? binding.uuid(), roster: people.map(p => p.id),
-          lease: 0, legs: new Map(), waitingPermission: true };
-        attempt = a;
-        emit();
-        void begin(a, !!incoming);
-      },
-    };
-    privacy = dialog;
+    if (disposed || away || !people || !options.supported() || base?.busy || attempt || closing) return;
+    const a: Attempt = { group, id: incoming ?? binding.uuid(), roster: people.map(p => p.id),
+      lease: 0, legs: new Map(), waitingPermission: true };
+    attempt = a;
     emit();
+    void begin(a, !!incoming);
   }
   async function begin(a: Attempt, incoming: boolean) {
     try {
@@ -332,7 +315,6 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     if (closing || base?.busy) return;
     if (!roster(r.group)) { clear(); return; }
     if (room && r.id !== room.id) clear();
-    if (privacy && !live) privacy = undefined;
     const a = attempt;
     if (r.state !== 'invited') {
       // Only the device which explicitly opened and joined may send.

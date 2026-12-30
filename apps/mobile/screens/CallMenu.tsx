@@ -122,8 +122,6 @@ export function CallOptions({ person, close, compact }: { person: Person; close:
         <IconButton name="xmark" label="Close" onPress={close} />
       </View>
       {person.group && <CallRoster group={person} />}
-      {!person.group && chat.calls?.connectionNotice &&
-        <Text style={[base.note, { paddingHorizontal: 12, marginTop: 10 }]}>{chat.calls.connectionNotice}</Text>}
       {callKinds.map(kind => {
         if (!callable(chat, person, kind)) return null;
         const label = person.group ? 'Start voice call' : kind === 'voice' ? 'Voice call' : 'Video call';

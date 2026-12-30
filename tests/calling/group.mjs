@@ -128,13 +128,11 @@ async function until(label, clients, condition) {
   }
 }
 
-function confirm(d) {
-  const prompt = d.view.privacy;
-  assert.equal(prompt.peer, group);
-  assert.equal(prompt.incoming, d.index !== A);
+function select(d) {
   assert(!d.audio);
   d.prompts++;
-  prompt.continue();
+  if (d.index === A) d.view.start(group, 'voice');
+  else d.view.answer(id, 'voice');
 }
 
 function active(d, count) {
@@ -157,7 +155,7 @@ async function exercise() {
   await until('missing device', pair, () => a.syncs > before);
   assert(!a.view.canGroupCall(group));
   a.view.start(group, 'voice');
-  assert(!a.view.privacy && !a.audio);
+  assert(!a.audio);
   unwatch();
 
   const c = await device(C);
@@ -168,15 +166,13 @@ async function exercise() {
   a.view.observe(group);
   await until('eligible group', all, () => a.view.canGroupCall(group));
   a.view.start(group, 'video');
-  assert(!a.view.privacy);
-  a.view.start(group, 'voice');
-  confirm(a);
+  assert(!a.audio);
+  select(a);
   await until('ringing', all, () => [b, c].every(d => d.view.current?.phase === 'incoming'));
   assert(!c.audio && !b.audio && !a.signals.length);
   assert.equal((await owner(sibling, sync)).active, null);
   await owner(sibling, { action: 'group', op: 'join', id }, true);
-  b.view.answer(id, 'voice');
-  confirm(b);
+  select(b);
   await until('original pair', all, () => pair.every(d => active(d, 2)));
   const edge = a.admissions[0][0];
   assert.deepEqual(b.admissions, [[edge]]);
@@ -187,8 +183,7 @@ async function exercise() {
   assert.deepEqual(c.room.edges, []);
   assert(!c.audio);
 
-  c.view.answer(id, 'voice');
-  confirm(c);
+  select(c);
   await until('one new edge', [a, c], () => c.room?.edges.some(e => e.peer === ids[A] && e.ready));
   assert.equal(c.room.state, 'joining');
   assert.equal(c.room.members.length, 2);

@@ -13,15 +13,13 @@ export const toolbarCircle = { width: size, height: size, borderRadius: size / 2
 export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
   const c = useColors();
   const anchor = useRef<View>(null);
-  const { start, callChoices, roster, unavailable, notice } = useCalls(peer, source, !!CallVideo);
+  const { start, callChoices, roster, unavailable } = useCalls(peer, source, !!CallVideo);
   if (!start) return null;
   const profile = source === 'profile';
   const button = <Button label={`Call ${peer.name}`} style={profile ? undefined : toolbarCircle} onPress={() => {
     const reason = unavailable();
     if (reason) return Alert.alert('Call unavailable', reason);
-    // AppKit ignores the action sheet message. Keep the notice in the
-    // anchored menu itself, wrapped into short, non-selectable rows.
-    const info = notice?.match(/\S.{0,33}(?=\s|$)|\S+/g) ?? roster.map(member => member.name);
+    const info = roster.map(member => member.name);
     ActionSheetIOS.showActionSheetWithOptions({
       options: [...info, ...callChoices.map(choice => choice.label)],
       disabledButtonIndices: info.map((_, index) => index),
