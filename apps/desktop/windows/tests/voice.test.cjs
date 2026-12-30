@@ -60,7 +60,7 @@ async function open(state, key = id, paired, peer, caller = true) {
 test('unsupported helpers and non-user actions cannot initiate calls', async () => {
   function run(output, error) {
     return (_, args, options, done) => {
-      assert.deepEqual(args, ['--voice-version', '--observation', '--home', '--audio']);
+      assert.deepEqual(args, ['--voice-version', '--observation', '--home', '--audio', '--visual']);
       done(error, output);
       return {};
     };
@@ -69,14 +69,16 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(await probe('helper', run('pepper-voice/1+observation')), 'observation');
   assert.equal(await probe('helper', run('pepper-voice/1+observation+home')), 'home');
   assert.equal(await probe('helper', run('pepper-voice/1+observation+home+audio')), 'audio');
+  assert.equal(await probe('helper', run('pepper-voice/1+observation+home+audio+visual')), 'visual');
   assert.equal(await probe('helper', run('pepper-voice/2')), false);
   assert.equal(await probe('helper', run('pepper-voice/1', new Error())), false);
 
   const source = readFileSync(require.resolve('../electron/runtime-preload.cjs'), 'utf8');
   const calls = [];
   const userActivation = { isActive: false };
+  let publish;
   function load(enabled) {
-    const ipcRenderer = { sendSync: () => enabled, invoke: async (...args) => { calls.push(args); return true; } };
+    const ipcRenderer = { on: (_, callback) => { publish = callback; }, sendSync: () => enabled, invoke: async (...args) => { calls.push(args); return true; } };
     const module = {};
     runInNewContext(source, {
       module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation },
@@ -93,6 +95,11 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(load('audio').voiceScreenIntent, undefined);
   assert.equal(load('audio').voiceOpenMedia, undefined);
   const visual = load('visual');
+  assert.equal(visual.voiceVisualReady(), false);
+  publish(null, true);
+  assert.equal(visual.voiceVisualReady(), true);
+  publish(null, false);
+  assert.equal(visual.voiceVisualReady(), false);
   assert.equal(typeof visual.voiceHome, 'function');
   assert.equal(typeof visual.voiceChooseAudioRoute, 'function');
   assert.equal(visual.voiceScreenIntent(id), false);
@@ -621,4 +628,37 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   assert.equal(commands.at(-2).source, 'off');
   assert.equal(commands.at(-1).rect, null);
   assert.ok(await state.call('alive', id));
+});
+
+test('only an authenticated session can activate the presenter once and stale probes are discarded', async () => {
+  const { readiness } = require('../electron/voice-visual.cjs');
+  const pending = [], events = [];
+  const gate = readiness(() => new Promise(resolve => pending.push(resolve)), ready => events.push(ready));
+  const ok = JSON.stringify({ status: 200, body: { version: 1 } });
+  const denied = JSON.stringify({ status: 401 });
+  gate.sync('a', 1, denied);
+  assert.equal(pending.length, 0);
+  gate.sync('a', 2, ok);
+  gate.sync('a', 3, ok);
+  assert.equal(gate.ready(), false);
+  assert.equal(pending.length, 1);
+  gate.sync('b', 4, ok);
+  gate.sync('a', 3, ok);
+  assert.equal(pending.length, 2);
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), false);
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), true);
+  gate.sync('b', 5, ok);
+  assert.equal(pending.length, 0);
+  gate.sync('b', 6, denied);
+  assert.deepEqual(events, [true, false]);
+  assert.equal(gate.ready(), false);
+  gate.sync('c', performance.now() + 1, ok);
+  gate.reset();
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), false);
 });

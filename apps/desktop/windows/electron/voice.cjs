@@ -11,9 +11,10 @@ const unavailable = () => new Error('Voice unavailable.');
 // Old or non-voice helpers must never cause the renderer to advertise calling.
 function probe(binary, run = execFile) {
   return new Promise(resolve => {
-    const child = run(binary, ['--voice-version', '--observation', '--home', '--audio'],
+    const child = run(binary, ['--voice-version', '--observation', '--home', '--audio', '--visual'],
       { windowsHide: true, timeout: 1500, maxBuffer: 64 }, (error, output) => {
         const version = error ? '' : output.trim();
+        if (version === 'pepper-voice/1+observation+home+audio+visual') return resolve('visual');
         if (version === 'pepper-voice/1+observation+home+audio') return resolve('audio');
         if (version === 'pepper-voice/1+observation+home') return resolve('home');
         resolve(version === 'pepper-voice/1+observation' ? 'observation' : version === 'pepper-voice/1');
@@ -26,7 +27,7 @@ function probe(binary, run = execFile) {
 function visualProbe(binary, run = execFile) {
   return new Promise(resolve => {
     const child = run(binary, ['--visual-version'],
-      { windowsHide: true, timeout: 2000, maxBuffer: 64 }, (error, output) =>
+      { windowsHide: true, timeout: 15000, maxBuffer: 64 }, (error, output) =>
         resolve(!error && output.trim() === 'pepper-visual/1'));
     child.stdin?.end();
   }).catch(() => false);

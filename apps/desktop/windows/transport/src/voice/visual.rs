@@ -25,7 +25,7 @@ const SCREEN: u32 = 4_000_000;
 
 pub(crate) fn available() -> bool {
     // An unavailable sandbox is a hard stop, even for send-only sessions.
-    if !present::available() || !capture::supported() {
+    if !capture::supported() || present::self_test().is_err() {
         return false;
     }
     let Ok(runtime) = Foundation::start() else {
@@ -61,7 +61,6 @@ impl Media {
         if hwnd == 0
             || hwnd.to_string() != self.hwnd
             || self.pid == 0
-            || !available()
             || !capture::valid_owner(hwnd, self.pid)
         {
             return None;

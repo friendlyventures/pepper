@@ -40,6 +40,7 @@ function fixture(t, enabled = true) {
     live => state.live.push(live), launch, { ready: async () => true }, undefined, enabled);
   t.after(main.reset);
   const ipcRenderer = {
+    on() {},
     sendSync: () => enabled ? {mode: 'visual', group: true} : 'audio',
     invoke: (_, ...args) => main.call(...args),
   };

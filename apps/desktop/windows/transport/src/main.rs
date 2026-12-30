@@ -320,6 +320,13 @@ fn main() {
             {
                 if std::env::args_os().nth(3).is_some_and(|a| a == "--home") {
                     if std::env::args_os().nth(4).is_some_and(|a| a == "--audio") {
+                        // This identifies a compiled candidate only. Electron
+                        // must still obtain a successful --visual-version.
+                        #[cfg(feature = "visual-call")]
+                        if std::env::args_os().nth(5).is_some_and(|a| a == "--visual") {
+                            println!("pepper-voice/1+observation+home+audio+visual");
+                            return;
+                        }
                         println!("pepper-voice/1+observation+home+audio");
                     } else {
                         println!("pepper-voice/1+observation+home");

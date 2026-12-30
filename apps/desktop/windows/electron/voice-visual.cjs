@@ -175,4 +175,36 @@ function mediaSession(account, caller, host, send, cameraConsent) {
   };
 }
 
-module.exports = { mediaSession };
+// A capable binary is not proof that the restricted worker can render from
+// this install. Check once on the first authenticated sync. A late result
+// cannot activate a different session, and no credentials enter the probe.
+function readiness(check, publish) {
+  let current;
+  let newest = 0;
+  function reset() {
+    newest = performance.now();
+    if (current?.ready) publish(false);
+    current = undefined;
+  }
+  function sync(key, sent, response) {
+    if (!key || !Number.isFinite(sent) || sent < newest) return;
+    newest = sent;
+    const { status, body } = JSON.parse(response);
+    if (status === 401 || status === 403) {
+      if (current?.key === key) reset();
+      return;
+    }
+    if (status !== 200 || body?.version !== 1 || current?.key === key) return;
+    if (current?.ready) publish(false);
+    const attempt = { key, ready: false };
+    current = attempt;
+    void check().then(ok => {
+      if (current !== attempt || !ok) return;
+      attempt.ready = true;
+      publish(true);
+    });
+  }
+  return { reset, sync, ready: () => current?.ready === true };
+}
+
+module.exports = { mediaSession, readiness };

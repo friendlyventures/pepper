@@ -37,12 +37,6 @@ fn clock() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-// The AppContainer profile must be provisioned externally. Keep negotiation
-// disabled until the restricted HWND and packaging gates are verified.
-pub fn available() -> bool {
-    false
-}
-
 #[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bounds {

@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld('pepper', {
   notifications: require('./notifications-preload.cjs'),
   updater: require('./updater-preload.cjs'),
   shell: {
-    ...(runtime.voice?.videoSupported && {
+    ...(runtime.voice?.voiceVisualReady && {
       setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
     }),
     // Only Chromium's granted File can supply the path. Keep it inside the

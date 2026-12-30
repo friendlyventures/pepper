@@ -34,6 +34,10 @@ function canPreview(raw: string) {
   return !/(?:^|[./_-])(?:invite|invitation|join|pair|pairing|contact|auth|oauth|login|signup|password|reset|verify|magic|token|session|unsubscribe|logout|confirm|activate|secret)(?:[./_-]|$)|[a-z0-9_]{24,}|[a-f0-9-]{32,}|(?:^|\/)\.{1,2}(?:\/|$)/i.test(raw);
 }
 
+const voice = (runtime as typeof runtime & {
+  voice?: import('../../../../mobile/callSession').VoiceEngine & { voiceVisualReady?(): boolean };
+}).voice;
+
 const modules = {
   PepperActions: { uses24HourClock: runtime.uses24HourClock },
   PepperPasskeys: {
@@ -42,7 +46,12 @@ const modules = {
     get: (node: string, options: string, providerId?: string) => passkey('get', node, options, providerId),
   },
   PepperIroh: {
-    ...(runtime as typeof runtime & { voice?: import('../../../../mobile/callSession').VoiceEngine }).voice,
+    ...voice,
+    // contextBridge freezes values. Read the proof through a function so
+    // the next capability sync sees it without restarting the renderer.
+    get videoSupported() { return voice?.voiceVisualReady?.() === true; },
+    get screenSendSupported() { return voice?.voiceVisualReady?.() === true; },
+    get screenReceiveSupported() { return voice?.voiceVisualReady?.() === true; },
     request: runtime.request, preview: runtime.preview, canPreview,
     transfer: runtime.transfer, transferProgress: runtime.transferProgress,
     transferRoute: runtime.transferRoute, cancelTransfer: runtime.cancelTransfer,

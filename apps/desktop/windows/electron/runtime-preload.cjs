@@ -16,6 +16,8 @@ function statement(kind, sql, args = []) {
 const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
 const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
+let visualReady = false;
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready) => { visualReady = ready === true; });
 module.exports = {
   ...(voice && {
     voice: {
@@ -34,7 +36,7 @@ module.exports = {
       }),
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
       ...(voice === 'visual' && {
-        videoSupported: true, screenSendSupported: true, screenReceiveSupported: true,
+        voiceVisualReady: () => visualReady,
         voiceMediaPermission: async () => navigator.userActivation.isActive &&
           ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),

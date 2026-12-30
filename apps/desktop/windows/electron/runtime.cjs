@@ -180,7 +180,7 @@ function command(op, endpoint, payload, sequence, calls) {
       }
       check(/^\/v1\/(guests|recover)\/(start|finish)$/.test(frame.path)
         ? frame.token === undefined : matches(frame.token, tokenPattern));
-      if (frame.path === '/v1/calls') calls?.(frame.body);
+      if (frame.path === '/v1/calls') calls?.(frame.body, frame.token);
       if (op === 'transfer') {
         const sending = part ? part.action === 'put' : upload;
         return { op: sending ? 'upload' : 'request', endpoint, payload, transferId: sequence };
@@ -262,7 +262,12 @@ function transport(observe) {
   return {
     async call(op, endpoint, payload, sequence) {
       let calls;
-      const frame = command(op, endpoint, payload, sequence, body => { calls = body; });
+      let key;
+      const frame = command(op, endpoint, payload, sequence, (body, token) => {
+        calls = body;
+        if (body?.action === 'sync')
+          key = require('node:crypto').createHash('sha256').update(endpoint).update(token).digest('hex');
+      });
       if (smoke) {
         // Exercise the real renderer and IPC without starting a listener in CI.
         check(frame.endpoint === 'desktop-link');
@@ -274,7 +279,7 @@ function transport(observe) {
       active ??= start();
       const sent = calls && performance.now();
       const value = await active.send(frame);
-      if (observe && calls && frame.op === 'request') observe(frame.endpoint, calls, value, sent);
+      if (observe && calls && frame.op === 'request') observe(frame.endpoint, calls, value, sent, key);
       if (frame.op === 'progress' || frame.op === 'route') return Number(value);
       if (frame.op === 'cancel') return value === 'true';
       return frame.op === 'wake' ? value === 'ok' : value;
@@ -358,13 +363,10 @@ function readClock() {
 
 async function voiceAvailable() {
   if (process.platform !== 'win32' || smoke) return false;
-  const { probe, visualProbe } = require('./voice.cjs');
   const file = binary('transport');
-  const audio = await probe(file);
-  // A separately built and validated helper must explicitly report support.
-  if (audio !== 'audio') return audio;
-  const [visual, group] = await Promise.all([visualProbe(file), require('./voice-group.cjs').groupProbe(file)]);
-  return { mode: visual ? 'visual' : 'audio', group };
+  const mode = await require('./voice.cjs').probe(file);
+  if (mode !== 'audio' && mode !== 'visual') return mode;
+  return { mode, group: await require('./voice-group.cjs').groupProbe(file) };
 }
 
 function visualHost(win) {
@@ -393,6 +395,12 @@ function visualHost(win) {
 
 function install(win, clock = null, capabilities = false) {
   const voiceEnabled = capabilities.mode ?? capabilities;
+  const visuals = voiceEnabled === 'visual' && require('./voice-visual.cjs').readiness(
+    () => require('./voice.cjs').visualProbe(binary('transport')),
+    ready => {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
+        win.webContents.send('runtime:visual-ready', ready);
+    });
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
@@ -410,6 +418,8 @@ function install(win, clock = null, capabilities = false) {
   if (voice) {
     ipcMain.handle('runtime:voice', (event, ...args) => {
       check(isTrusted(event, win));
+      if (['mediaPermission', 'openMedia', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
+        check(visuals && visuals.ready());
       return voice.call(...args);
     });
     powerMonitor.on('suspend', voice.reset);
@@ -422,7 +432,11 @@ function install(win, clock = null, capabilities = false) {
     }
   }
   const db = storage(app.getPath('userData'));
-  const client = transport(['observation', 'home', 'audio', 'visual'].includes(voiceEnabled) && voice.accountReply);
+  const client = transport(['observation', 'home', 'audio', 'visual'].includes(voiceEnabled) &&
+    ((endpoint, command, raw, sent, key) => {
+      if (visuals && key) visuals.sync(key, sent, raw);
+      voice.accountReply(endpoint, command, raw, sent);
+    }));
   const keys = passkeys(win);
   // Iroh already watches native IP and route changes. Resume can leave
   // those unchanged even if the previous NAT mapping has expired.
@@ -465,6 +479,7 @@ function install(win, clock = null, capabilities = false) {
     return keys.perform(...args);
   });
   function reset() {
+    if (visuals) visuals.reset();
     if (voice) voice.reset();
     client.close();
     keys.close();
