@@ -129,6 +129,7 @@ pub fn run(
     owner: u64,
     parent_pid: u32,
     current: impl Fn() -> bool,
+    repair: impl Fn() -> bool,
     mut frame: impl FnMut(Size, &[u8], u64) -> bool,
 ) -> Result<()> {
     if !std::env::args_os()
@@ -155,7 +156,7 @@ pub fn run(
         frame(size, nv12, last)
     };
     if screen {
-        screen::run(owner, parent_pid, &live, &mut deliver)
+        screen::run(owner, parent_pid, &live, &repair, &mut deliver)
     } else {
         camera::run(&live, &mut deliver)
     }

@@ -101,6 +101,7 @@ pub(super) fn run(
     owner: u64,
     pid: u32,
     live: &dyn Fn() -> bool,
+    repair: &dyn Fn() -> bool,
     deliver: &mut Sink<'_>,
 ) -> Result<()> {
     if !live() || !GraphicsCaptureSession::IsSupported()? {
@@ -150,6 +151,7 @@ pub(super) fn run(
     session.StartCapture()?;
     let mut next = Instant::now();
     let mut waiting = Some(next);
+    let mut last = next;
     while active() {
         if waiting.is_some_and(|at| at.elapsed() > Duration::from_secs(5)) {
             return Err(E_FAIL.into());
@@ -158,6 +160,17 @@ pub(super) fn run(
             Ok(()) => {}
             Err(RecvTimeoutError::Timeout) => {
                 device.check()?;
+                // A stationary window may never issue another FrameArrived.
+                if !idle_repair(
+                    &mut last,
+                    Instant::now(),
+                    converter.size,
+                    converter.latest(),
+                    || active() && repair(),
+                    deliver,
+                ) {
+                    break;
+                }
                 continue;
             }
             Err(_) => return Err(E_FAIL.into()),
@@ -217,10 +230,87 @@ pub(super) fn run(
         if !active() || !deliver(out, data) {
             break;
         }
+        last = now;
         waiting = None;
     }
     if closed.load(Ordering::Acquire) {
         return Err(E_ABORT.into());
     }
     Ok(())
+}
+
+// Use the normal live checks, timestamp and encoder path. A new converter
+// starts empty so pixels cannot cross a resize, picker or session boundary.
+fn idle_repair(
+    last: &mut Instant,
+    now: Instant,
+    size: Size,
+    pixels: &[u8],
+    requested: impl FnOnce() -> bool,
+    deliver: &mut Sink<'_>,
+) -> bool {
+    if pixels.is_empty() || now.duration_since(*last) < Duration::from_millis(150) || !requested() {
+        return true;
+    }
+    *last = now;
+    deliver(size, pixels)
+}
+
+#[test]
+fn repair_static_window_without_another_frame_arrival() {
+    let mut last = Instant::now();
+    let now = last + Duration::from_secs(1);
+    let size = Size {
+        width: 16,
+        height: 16,
+    };
+    let pixels = vec![17; size.nv12()];
+    let mut received = Vec::new();
+    let mut deliver = |s, data: &[u8]| {
+        assert_eq!(s, size);
+        received.push(data[0]);
+        true
+    };
+    assert!(idle_repair(
+        &mut last,
+        now,
+        size,
+        &pixels,
+        || false,
+        &mut deliver
+    ));
+    assert!(idle_repair(
+        &mut last,
+        now,
+        size,
+        &pixels,
+        || true,
+        &mut deliver
+    ));
+    assert!(idle_repair(
+        &mut last,
+        now,
+        size,
+        &pixels,
+        || true,
+        &mut deliver
+    ));
+    let later = now + Duration::from_millis(200);
+    assert!(idle_repair(
+        &mut last,
+        later,
+        size,
+        &[],
+        || true,
+        &mut deliver
+    ));
+    assert_eq!(received, [17]);
+    assert!(!idle_repair(
+        &mut last,
+        later,
+        size,
+        &pixels,
+        || true,
+        &mut |_, _| false
+    ));
 }

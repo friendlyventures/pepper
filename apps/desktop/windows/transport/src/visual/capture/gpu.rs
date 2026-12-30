@@ -185,6 +185,11 @@ impl<'a> Converter<'a> {
         }
     }
 
+    // The CPU copy outlives the pool frame, only until the next read or resize.
+    pub(super) fn latest(&self) -> &[u8] {
+        &self.pixels
+    }
+
     pub(super) fn read(&mut self, surface: &IDirect3DSurface) -> Result<&[u8]> {
         unsafe {
             let texture: ID3D11Texture2D = surface

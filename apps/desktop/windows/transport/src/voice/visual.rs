@@ -270,20 +270,20 @@ impl Session {
     fn capture(&self, owner: Owner, screen: bool) -> Option<()> {
         let runtime = Foundation::start().ok()?;
         let mut codec = None;
-        let mut force = true;
+        let force = std::cell::Cell::new(true);
         let bitrate = if screen { SCREEN } else { CAMERA };
         let mut frame = |size: Size, pixels: &[u8], timestamp: u64| -> Option<()> {
             let status = self.current()?;
             if !matches!(codec, Some((old, _)) if old == size) {
                 codec = Some((size, Encoder::new(&runtime, size, bitrate).ok()?));
-                force = true;
+                force.set(true);
             }
             let encoder = &mut codec.as_mut()?.1;
             for picture in encoder
-                .push(pixels, timestamp, force || status.keyframe)
+                .push(pixels, timestamp, force.get() || status.keyframe)
                 .ok()?
             {
-                force = !self.submit(size, picture)?;
+                force.set(!self.submit(size, picture)?);
             }
             Some(())
         };
@@ -292,6 +292,7 @@ impl Session {
             owner.hwnd,
             owner.pid,
             || self.current().is_some(),
+            || force.get() || self.current().is_some_and(|status| status.keyframe),
             |size, pixels, ts| frame(size, pixels, ts).is_some(),
         )
         .ok()
