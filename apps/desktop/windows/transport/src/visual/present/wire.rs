@@ -20,14 +20,8 @@ pub struct View {
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub enum Header {
-    Check {
-        hwnd: u64,
-        pid: u32,
-    },
-    Host {
-        hwnd: u64,
-        pid: u32,
-    },
+    Check,
+    Reset,
     Scene {
         view: Option<View>,
         until: u64,

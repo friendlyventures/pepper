@@ -16,8 +16,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, DUPLICATE_HANDLE_OPTIONS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT,
-            SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
         Security::{Isolation::DeriveAppContainerSidFromAppContainerName, *},
         System::{
@@ -179,7 +179,7 @@ impl Worker {
         unsafe { WaitForSingleObject(HANDLE(self.process.as_raw_handle()), 0) == WAIT_TIMEOUT }
     }
 
-    pub fn connect() -> Check<(Self, std::fs::File, OwnedHandle)> {
+    pub fn connect() -> Check<(Self, super::pixels::Link)> {
         unsafe {
             let mut read = HANDLE::default();
             let mut write = HANDLE::default();
@@ -187,20 +187,16 @@ impl Worker {
             let read = Owned(read);
             let write = std::fs::File::from_raw_handle(write.0);
             SetHandleInformation(read.0, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)?;
-            let event = OwnedHandle::from_raw_handle(CreateEventW(None, false, false, None)?.0);
-            let mut signal = HANDLE::default();
-            DuplicateHandle(
-                GetCurrentProcess(),
-                HANDLE(event.as_raw_handle()),
-                GetCurrentProcess(),
-                &mut signal,
-                EVENT_MODIFY_STATE.0,
-                true,
-                DUPLICATE_HANDLE_OPTIONS(0),
-            )?;
-            let signal = Owned(signal);
-            let child = Self::launch([read.0, signal.0])?;
-            Ok((child, write, event))
+            // Only two one-way handles cross the boundary. The worker has no
+            // GUI handles, shared mappings, credentials or broker event.
+            let mut pixels = HANDLE::default();
+            let mut output = HANDLE::default();
+            CreatePipe(&mut pixels, &mut output, None, 65536)?;
+            let pixels = std::fs::File::from_raw_handle(pixels.0);
+            let output = Owned(output);
+            SetHandleInformation(output.0, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)?;
+            let child = Self::launch([read.0, output.0])?;
+            Ok((child, super::pixels::Link::new(write, pixels)))
         }
     }
 
@@ -333,8 +329,4 @@ impl Worker {
             Ok(child)
         }
     }
-}
-
-pub fn acknowledged(event: &OwnedHandle, ms: u32) -> bool {
-    unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), ms) == WAIT_OBJECT_0 }
 }
