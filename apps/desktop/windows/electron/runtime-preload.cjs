@@ -18,10 +18,8 @@ const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 let visualReady = false;
 let cameraReady = false;
-let preparedScreen;
 if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera) => {
   visualReady = ready === true;
-  if (!visualReady) preparedScreen = undefined;
   cameraReady = visualReady && camera === true;
 });
 module.exports = {
@@ -49,20 +47,15 @@ module.exports = {
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
         voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
         voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
-        // Keep one explicit call-and-share gesture through ringing. The
-        // main process still requires a focused, live direct session, a
-        // presenter grant and the Windows picker before capture.
-        voicePrepareScreen(id) {
-          if (!visualReady || !navigator.userActivation.isActive || typeof id !== 'string' ||
-              !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) return false;
-          preparedScreen = { id, expires: performance.now() + 60000 };
+        // Only a fresh in-call click can authorize the next source. The
+        // main process verifies the current track before preserving intent.
+        voiceCameraIntent(id) {
+          if (!cameraReady || !navigator.userActivation.isActive) return false;
+          void ipcRenderer.invoke('runtime:voice', 'cameraIntent', id).catch(() => {});
           return true;
         },
         voiceScreenIntent(id) {
-          const ticket = preparedScreen;
-          preparedScreen = undefined;
-          if (!navigator.userActivation.isActive &&
-              !(visualReady && ticket && ticket.id === id && performance.now() < ticket.expires)) return false;
+          if (!visualReady || !navigator.userActivation.isActive) return false;
           void ipcRenderer.invoke('runtime:voice', 'screenIntent', id).catch(() => {});
           return true;
         },
@@ -85,10 +78,7 @@ module.exports = {
       voiceConnect: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connect', id, offer, muted),
       voiceMute: (id, muted) => ipcRenderer.invoke('runtime:voice', 'mute', id, muted),
       voiceAlive: id => ipcRenderer.invoke('runtime:voice', 'alive', id),
-      voiceClose(id) {
-        if (preparedScreen?.id === id) preparedScreen = undefined;
-        return ipcRenderer.invoke('runtime:voice', 'close', id);
-      },
+      voiceClose: id => ipcRenderer.invoke('runtime:voice', 'close', id),
     },
   }),
   uses24HourClock: () => ipcRenderer.sendSync('runtime:clock') ?? undefined,

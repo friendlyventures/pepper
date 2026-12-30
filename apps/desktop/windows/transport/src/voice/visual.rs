@@ -213,10 +213,8 @@ impl Session {
             return None;
         }
         let epoch = self.source(track.generation, Source::Off)?;
-        (track.source == Source::Camera
-            && track.pending.is_none()
-            && track.epoch.checked_add(1) == Some(epoch))
-        .then_some((track.generation, epoch))
+        (track.pending.is_none() && track.epoch.checked_add(1) == Some(epoch))
+            .then_some((track.generation, epoch))
     }
 
     fn current(&self) -> Option<Status> {
@@ -405,7 +403,7 @@ pub(super) fn run(
                 source: Source::Off,
                 ..
             }) => {
-                // Stop publication immediately. A camera -> picker handoff may
+                // Stop publication immediately. A camera ↔ screen handoff may
                 // continue only once its capture thread has released the device.
                 let handoff = session.stop();
                 if let Some((g, epoch)) = handoff {

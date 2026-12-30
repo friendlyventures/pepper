@@ -419,9 +419,9 @@ function install(win, clock = null, capabilities = false) {
   if (voice) {
     ipcMain.handle('runtime:voice', (event, ...args) => {
       check(isTrusted(event, win));
-      if (['mediaPermission', 'openMedia', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
+      if (['mediaPermission', 'openMedia', 'cameraIntent', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
         check(visuals && visuals.ready());
-      if (args[0] === 'mediaPermission' || (args[0] === 'camera' && args[2] === true))
+      if (args[0] === 'mediaPermission' || args[0] === 'cameraIntent' || (args[0] === 'camera' && args[2] === true))
         check(visuals && visuals.camera());
       return voice.call(...args);
     });

@@ -234,8 +234,8 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
   }
   function reset() {
-    tones?.reset();
     close();
+    tones?.reset();
   }
   function close() {
     revision++;
@@ -311,6 +311,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
     if (op === 'tone') return tones?.play(id, value, active, grant > performance.now()) ?? false;
     if (op === 'close') {
+      if (!active && grant > performance.now()) tones?.close(id);
       if (!active || active.id === id) close();
       return;
     }
@@ -326,7 +327,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       session.worker = worker(binary, launch, () => {
         session.group?.dispose();
         active = undefined;
-        tones?.close(id);
+        if (!session.group) tones?.close(id, true);
         if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
       });
@@ -398,7 +399,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
     if (session.phase === 'live') {
       if (audio && (op === 'route' || op === 'choose')) return output(session, op);
-      if (session.media && ['visualStatus', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
+      if (session.media && ['visualStatus', 'cameraIntent', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
         return session.media.call(op, value, detail);
       if (op === 'alive') return session.worker.send({ op });
       if (op === 'mute' && typeof value === 'boolean') return session.worker.send({ op, muted: value });

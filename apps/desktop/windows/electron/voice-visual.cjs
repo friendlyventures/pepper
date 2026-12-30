@@ -48,11 +48,11 @@ function mediaSession(account, caller, host, send, cameraConsent) {
   const request = async command => {
     try { return JSON.parse(await send(command)); } catch { return null; }
   };
-  function stop(transition = false) {
-    // The shared controller records the gesture before turning off the
-    // camera. Retain it exactly once across that acknowledged transition.
-    const handoff = transition && latest.local === 'camera' && !pending &&
-      permit?.generation === generation && !permit.stopped ? permit : undefined;
+  function stop(from) {
+    // Retain one explicit request for the opposite source across its
+    // matching stop. A cancellation, hide or generation change clears it.
+    const handoff = from && latest.local === from && !pending &&
+      permit?.kind !== from && permit?.generation === generation && !permit.stopped ? permit : undefined;
     revision++;
     pending = undefined;
     permit = handoff;
@@ -84,11 +84,12 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     share &&= live.peerMedia?.screenReceive === true;
     receive &&= live.peerMedia?.screenSend === true;
     automatic &&= live.camera === true;
-    if (permit && command.action === 'screen' && command.id === account.id &&
-      command.enabled === true && sent >= permit.start) permit.requested = true;
-    if (!share || live.peerScreen || (command.action === 'screen' && command.id === account.id &&
-      command.enabled === false) || (permit?.requested && !live.screenPending && !live.screen))
-      permit = undefined;
+    if (permit?.kind === 'screen') {
+      const request = command.action === 'screen' && command.id === account.id;
+      if (request && command.enabled === true && sent >= permit.start) permit.requested = true;
+      if (!share || live.peerScreen || (request && command.enabled === false) ||
+          (permit.requested && !live.screenPending && !live.screen)) permit = undefined;
+    } else if (!camera) permit = undefined;
     const localSource = pending ?? latest.local;
     if ((localSource === 'screen' && (!share || !live.screen || live.peerScreen)) ||
       (localSource === 'camera' && !camera)) void stop();
@@ -117,7 +118,7 @@ function mediaSession(account, caller, host, send, cameraConsent) {
 
   async function start(kind, gesture) {
     if (!fresh() || !host.focused() || !generation || pending || latest.local !== 'off') return false;
-    const reserved = permit;
+    const reserved = permit?.kind === kind ? permit : undefined;
     permit = undefined;
     const initial = automatic && generation === 1 && performance.now() - connected < 5000;
     automatic = false;
@@ -128,16 +129,17 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     if (kind === 'screen') {
       if (!reserved?.requested || reserved.generation !== generation || performance.now() - reserved.start >= 10_000)
         return false;
-    } else if (!initial && gesture !== true) return false;
+    } else if (!initial && !reserved?.stopped && gesture !== true) return false;
     pending = kind;
     try {
       let expected;
-      if (kind === 'screen' && reserved?.stopped) {
+      if (reserved?.stopped) {
         const result = await reserved.stopped;
         if (!result?.ok || !Number.isSafeInteger(result.epoch) || result.epoch <= 0 ||
           reserved.generation !== generation || performance.now() - reserved.start >= 10_000) return false;
         expected = result.epoch;
       }
+      if (ticket !== revision) return false;
       if (kind === 'camera' && !initial && !await host.confirmCamera()) return false;
       if (ticket !== revision || !fresh() || !host.focused() || !permitted()) return false;
       const result = await request({ op: 'source', generation, source: kind, expected });
@@ -164,13 +166,16 @@ function mediaSession(account, caller, host, send, cameraConsent) {
         const result = await request({ op: 'scene', rect });
         return result?.ok === true && (!value || !!rect);
       }
-      if (op === 'screenIntent') {
-        if (!fresh() || !host.focused() || pending || !share || !generation || live.peerScreen) return false;
-        permit = { generation, start: performance.now(), requested: false };
+      if (op === 'screenIntent' || op === 'cameraIntent') {
+        if (!fresh() || !host.focused() || pending || !generation) return false;
+        const kind = op === 'cameraIntent' ? 'camera' : 'screen';
+        if (kind === 'camera' ? !camera || !host.cameraAllowed() || latest.local !== 'screen'
+          : !share || live.peerScreen || latest.local === 'screen') return false;
+        permit = { kind, generation, start: performance.now(), requested: false };
         return true;
       }
       if (op !== 'camera' && op !== 'screen') return false;
-      return value === false ? stop(op === 'camera') : value === true && start(op, gesture);
+      return value === false ? stop(op) : value === true && start(op, gesture);
     },
   };
 }
