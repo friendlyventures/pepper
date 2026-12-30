@@ -30,7 +30,7 @@ Open the menu in Chats and choose **Calls** for recent and missed calls. Selecti
 
 ### Receive calls while your phone is locked
 
-With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default on compatible phones. Set up notifications in Chats and allow the microphone when asked. If you already get message alerts, Pepper can finish setup automatically if your device was previously authorized. Otherwise tap **Allow calls** in Chats or **Finish setup** in **Settings → Notifications**. Keep Pepper open until setup finishes.
+With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default on compatible phones. Set up notifications in Chats and allow the microphone when asked. If you already get message alerts and have allowed microphone access, Pepper can finish setup automatically. Otherwise tap **Allow calls** in Chats or **Finish setup** in **Settings → Notifications**. Keep Pepper open until setup finishes.
 
 Each phone has its own switch. Turning off incoming calls keeps message notifications on. Turning off message notifications also stops background calls. Calls can appear on the lock screen. Your microphone stays off until you answer.
 

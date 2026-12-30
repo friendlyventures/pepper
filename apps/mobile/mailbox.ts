@@ -136,11 +136,6 @@ export function writeDebugMode(enabled: boolean) {
   else db.runSync('DELETE FROM transfer_debug');
 }
 
-// Legacy eligibility for upgrading an existing message notification subscription.
-export function acknowledgedCallPrivacy() {
-  return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='call_privacy_v1'");
-}
-
 // The route depends on this device's network. Persist only the opt-in.
 // Network plans belong to this device, independently of the paired account.
 export function readConserveMobileData() {

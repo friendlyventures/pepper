@@ -8,7 +8,7 @@ import { AppState, Linking, Platform } from 'react-native';
 import { showAlert } from './showAlert';
 
 import * as provider from './pushProvider';
-import { acknowledgedCallPrivacy, restoreForReply, snapshot as mailboxSnapshot } from './mailbox';
+import { restoreForReply, snapshot as mailboxSnapshot } from './mailbox';
 import { sendNotificationReply, type NativeReply, type ReplyHandler } from './notificationReply';
 import type { ChatsProps, Device, NotificationControl, NotificationMode } from './model';
 import { disablePush, registerRing, NodeError, pushTicket, setPushBadge, subscribePush } from './nodeApi';
@@ -229,8 +229,7 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
   // An old choice, failed install or logout means wait for a fresh tap.
   useEffect(() => {
     if (!ringing || !available || !messages || !wanted || enabled || busy ||
-        SecureStore.getItem(ringChoice(device)) || SecureStore.getItem(ringKey) != null ||
-        !acknowledgedCallPrivacy()) return;
+        SecureStore.getItem(ringChoice(device)) || SecureStore.getItem(ringKey) != null) return;
     const mic = requireOptionalNativeModule<{
       getMicrophonePermissionsAsync(): Promise<{ granted: boolean }>;
     }>('ExpoCamera');
@@ -880,7 +879,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
           const saved = read();
           if (saved && !saved.disabling && revision === start) {
             remember(device, mode);
-            // Only the disclosed first setup action can start the OS flow.
+            // Only an explicit notification setup action can start the OS flow.
             // Never prompt on restore, a preview change or an automatic sync.
             if (includeCalls && !enabled && AppState.currentState === 'active' &&
                 saved.pairing === await hash(device.token) && revision === start) incoming.afterMessages(saved.pairing);
