@@ -1,8 +1,7 @@
 import { navigatePane } from './navigation';
 import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
-import { LocationCard, LocationViewer } from './Location';
-import { MapPreviewsEnabled } from './LocationMap';
+import { LocationCard, LocationViewer, MapPreviewsEnabled } from './Location';
 import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
@@ -1253,6 +1252,6 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         closeSearch?.();
         setPending({ reply: item });
       } : undefined}/>}
-    {location.point && <LocationViewer point={location.point} sender={location.sender} close={location.close} />}
+    {location.session && <LocationViewer key={location.session.token} session={location.session} close={location.close} detach={location.detach} />}
   </section>;
 }

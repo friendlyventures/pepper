@@ -1,3 +1,5 @@
+import { LocationWindowContext, useLocationWindow } from '../../shared/useLocationViewer';
+import { DetachedLocation } from './Location';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests } from '../../shared/incoming';
 import { discardDraftFile } from './attachmentIO';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
@@ -220,6 +222,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 }) {
   const chat = useChat();
   const news = usePepperNews();
+  const maps = useLocationWindow(chat);
   const status = useSidebarStatus(chat);
   const signIn = useSignInMessage(chat.adminSignIn, focused);
   const { account, connection, contacts, messages, requests, groups, endSession, loadImage } = chat;
@@ -700,7 +703,9 @@ export function Inbox({ focused, invitation, dismiss }: {
     <button onClick={() => void endSession('logout')}>Exit demo</button>
   </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
-  return <CallAudio.Provider value={audio}><CallTranscript.Provider value={callTranscript}>
+  return <LocationWindowContext.Provider value={maps}>
+  {maps.detached && <DetachedLocation key={maps.detached.token} session={maps.detached} focus={maps.focus} close={maps.close}/>}
+  <CallAudio.Provider value={audio}><CallTranscript.Provider value={callTranscript}>
   {display && calls && <VoiceCall key={display.id} focused={focused} call={display} calls={calls} dismiss={minimize}/>}
   <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
@@ -840,5 +845,6 @@ export function Inbox({ focused, invitation, dismiss }: {
         close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
   </InvitationCreated.Provider>}
   {calls?.historyOpen && <CallHistory calls={calls} split={layout === 'split'} select={select}/>}
-  </CallTranscript.Provider></CallAudio.Provider>;
+  </CallTranscript.Provider></CallAudio.Provider>
+  </LocationWindowContext.Provider>;
 }

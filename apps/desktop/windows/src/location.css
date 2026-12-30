@@ -85,3 +85,12 @@
   border-radius: 16px; padding: 8px 12px; font-size: 13px;
 }
 .win-location-status button:hover { background: var(--selection); }
+
+.win-map-detach { left: auto; right: 12px; }
+.win-map-detach[aria-disabled=true] { opacity: .65; cursor: progress; }
+.win-location-window {
+  display: grid;
+  grid-template-rows: minmax(96px, 1fr) auto;
+  height: 100dvh;
+  background: var(--panel);
+}

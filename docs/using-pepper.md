@@ -162,6 +162,8 @@ In a direct chat, **Share live location** updates one message for 15 minutes, 1 
 
 Use **Stop** on the sending phone to end a share early. If you’re offline, the live label may remain until the stop arrives or the timer expires. The last position stays in the chat until deleted for everyone. Forwarding sends a fixed pin.
 
+On Mac, Windows and Linux, open a pin and choose **Open in new window** at the top right to keep the map beside your chats. Select the same pin again to bring its window forward. Opening a second pin in its own window replaces the first. **Open in Maps** sends the pin to your maps app instead.
+
 When a pin scrolls into view, Apple Maps on iPhone, Mac, Windows and Linux or Google Maps on Android can see your IP address and the area shown. Opening directions passes the destination to the maps app. Your own position stays out of the conversation until you share it.
 
 ## Find a chat or attachment

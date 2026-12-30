@@ -1,7 +1,7 @@
-import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useChat } from '../../mobile/chatContext';
-import { isLiveLocation, locationCoordinates, locationLabel, messageLocation, type SharedLocation } from '../../mobile/location';
-import { inConversation } from '../../mobile/mediaGallery';
+import { isLiveLocation, locationCoordinates, locationLabel, type SharedLocation } from '../../mobile/location';
+import { resolveLocation, type LocationSession, type LocationTarget as Target } from './locationSession';
 import type { ChatsProps, MessageRef } from '../../mobile/model';
 
 export const OpenLocation = createContext<(message: MessageRef) => void>(() => {});
@@ -15,22 +15,72 @@ export function locationMapSize(width: number, height: number) {
   };
 }
 
-// Resolve the original on each mailbox change. Keeping a copy of the fix
-// here would freeze the viewer when the row scrolls out or is deleted.
-export function useLocationViewer({ history, messages, account }: ChatsProps, peer?: string) {
-  const [target, setTarget] = useState<MessageRef>();
-  const open = useCallback(({ sender, id }: MessageRef) => setTarget({ sender, id }), []);
-  const point = useMemo(() => {
-    if (!target || !peer) return;
-    const anchor = history?.locate(peer, target);
-    const source = history && anchor ? history.messageWindow(peer, { anchor, before: 0, after: 1 }).messages : messages;
-    const message = source.find(m => m.id === target.id && m.sender === target.sender && inConversation(m, peer, account.id));
-    return message && messageLocation(message);
-  }, [history, messages, account.id, peer, target]);
-  useEffect(() => {
-    if (target && !point) setTarget(undefined);
-  }, [target, point]);
-  return { point, sender: target?.sender, open, close: () => setTarget(undefined) };
+export const locationWindowSize = { width: 640, height: 560, minWidth: 320, minHeight: 340 };
+
+export type { LocationSession };
+let nextToken = 0;
+
+function useSession({ account, contacts, connection, history, messages }: ChatsProps, target?: Target) {
+  return useMemo(() => target && resolveLocation({ account, contacts, connection, history, messages }, target),
+    [account, contacts, connection, history, messages, target]);
+}
+
+export function useLocationWindow(chat: ChatsProps) {
+  const [target, setTarget] = useState<Target>();
+  const [focus, refocus] = useReducer(n => n + 1, 0);
+  const detached = useSession(chat, target);
+  const close = useCallback((token: number) => {
+    // Closing a replaced native window can deliver its event after the new one opens.
+    setTarget(current => current?.token === token ? undefined : current);
+  }, []);
+  useLayoutEffect(() => {
+    if (target && !detached) close(target.token);
+  }, [target, detached, close]);
+  const detach = useCallback(({ token, account, peer, sender, id }: LocationSession) => {
+    setTarget({ token, account, peer, sender, id });
+  }, []);
+  return useMemo(() => ({ detached, detach, close, focus, refocus }), [detached, detach, close, focus]);
+}
+
+export const LocationWindowContext = createContext<ReturnType<typeof useLocationWindow> | undefined>(undefined);
+
+export function useLocationViewer(chat: ChatsProps, peer?: string, owner?: ReturnType<typeof useLocationWindow>) {
+  const inherited = useContext(LocationWindowContext);
+  const maps = owner ?? inherited;
+  const [target, setTarget] = useState<Target>();
+  const session = useSession(chat, target?.peer === peer ? target : undefined);
+  const current = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (target && !session) setTarget(undefined);
+    current.current = session?.token;
+    return () => { current.current = undefined; };
+  }, [target, session]);
+
+  const account = chat.account.id;
+  const open = useCallback(({ sender, id }: MessageRef) => {
+    if (!peer) return;
+    const existing = maps?.detached;
+    if (existing && existing.account === account && existing.peer === peer &&
+        existing.sender === sender && existing.id === id) {
+      maps.refocus();
+      return;
+    }
+    setTarget({ account, peer, sender, id, token: ++nextToken });
+  }, [account, peer, maps]);
+  const close = useCallback(() => {
+    if (target && current.current === target.token) {
+      current.current = undefined;
+      setTarget(undefined);
+    }
+  }, [target]);
+  // Commit only after the host has actually opened the window. A delayed
+  // completion cannot reopen a dismissed sheet or claim a different pin.
+  const detach = useCallback(() => {
+    if (!maps || !session || current.current !== session.token) return;
+    maps.detach(session);
+    close();
+  }, [maps, session, close]);
+  return { session, point: session?.point, sender: session?.sender, open, close, detach };
 }
 
 // The countdown is local. No polling, and no timer at all for a static pin.

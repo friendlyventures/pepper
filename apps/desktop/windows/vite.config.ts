@@ -8,7 +8,7 @@ const aliases = Object.entries(config.compilerOptions.paths)
 
 export default defineConfig({
   base: './',
-  build: { target: 'chrome140' },
+  build: { target: 'chrome140', rolldownOptions: { input: { index: 'index.html', map: 'map.html' } } },
   resolve: {
     dedupe: ['react', 'react-dom', 'base64-js'],
     alias: [...aliases, { find: /^\.\/push$/, replacement: fileURLToPath(new URL('./src/notifications.ts', import.meta.url)) }],

@@ -15,6 +15,7 @@ function register() {
 const gifEndpoint = 'https://media.peppermessenger.com/gifs';
 const mapURL = 'https://maps.peppermessenger.com/';
 const news = 'https://updates.peppermessenger.com/news';
+const detachedURL = 'pepper-app://local/map.html';
 const policy = [
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
   "font-src 'self'", "base-uri 'none'",
@@ -24,20 +25,24 @@ const policy = [
   `media-src data: blob: ${news}/`,
   "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
+const mapPolicy = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src data:", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", `frame-src ${mapURL}`,
+].join('; ');
 const contentTypes = {
   html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css',
   woff2: 'font/woff2', png: 'image/png', svg: 'image/svg+xml', ico: 'image/x-icon',
 };
 
 async function serve(request, root) {
-  // Only the entry document and flat, bundled Vite assets can be read.
-  const match = /^pepper-app:\/\/local\/(index\.html|assets\/[a-zA-Z0-9_-]+\.(?:js|css|woff2|png|svg|ico))$/.exec(request.url);
+  // Only the two entry documents and flat, bundled Vite assets can be read.
+  const match = /^pepper-app:\/\/local\/(index\.html|map\.html|assets\/[a-zA-Z0-9_-]+\.(?:js|css|woff2|png|svg|ico))$/.exec(request.url);
   if (request.method !== 'GET' || !match) return new Response(null, { status: 404 });
   try {
     const data = await fs.promises.readFile(path.join(root, match[1]));
     return new Response(data, { headers: {
       'Content-Type': contentTypes[path.extname(match[1]).slice(1)],
-      'Content-Security-Policy': policy,
+      'Content-Security-Policy': request.url === detachedURL ? mapPolicy : policy,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     } });
@@ -46,11 +51,11 @@ async function serve(request, root) {
   }
 }
 
-function protect(page) {
+function protect(page, host = appURL) {
   page.setWindowOpenHandler(({ referrer, url }) => {
     // MapKit opens its attribution in a new tab. Keep popups disabled and
     // allow only Apple's localized legal page in the system browser.
-    if (referrer?.url === mapURL && page.getURL() === appURL &&
+    if (referrer?.url === mapURL && page.getURL() === host &&
         /^https:\/\/www\.apple\.com\/legal\/internet-services\/maps\/legal-[a-zA-Z-]+\.html$/.test(url)) {
       void browser.openExternal(url).catch(() => {});
     }
@@ -59,7 +64,7 @@ function protect(page) {
   // Only the packaged app may embed the isolated viewer. It cannot navigate
   // the app, open windows or embed additional documents.
   page.on('will-frame-navigate', event => {
-    if (!event.isMainFrame && event.url === mapURL && page.getURL() === appURL &&
+    if (!event.isMainFrame && event.url === mapURL && page.getURL() === host &&
         event.frame?.parent === page.mainFrame && event.initiator === page.mainFrame) return;
     event.preventDefault();
   });
@@ -68,4 +73,4 @@ function protect(page) {
   }
 }
 
-module.exports = { register, serve, protect };
+module.exports = { register, serve, protect, detachedURL };
