@@ -104,7 +104,7 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
 }
 
 export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
-  const { start, callChoices, roster, unavailable, eligible, notice } = useCalls(peer, source);
+  const { start, callChoices, roster, unavailable, eligible } = useCalls(peer, source);
   const [dialog, show] = useState<{ reason?: string }>();
   // An unavailable explanation never becomes a live call action underneath
   // the pointer. A new tap checks availability again.
@@ -122,7 +122,6 @@ export function CallButton({ peer, source = 'history' }: { peer: Person; source?
       <div className="win-form">
         <h2 className="win-truncate" tabIndex={-1} data-initial-focus>{label}</h2>
         {dialog.reason && <p role="status">{dialog.reason}</p>}
-        {!dialog.reason && notice && <p>{notice}</p>}
         {roster.map(({ person, name }) => <div className="call-member" key={person.id}>
           <Avatar person={person} size={28}/><bdi className="win-truncate">{name}</bdi>
         </div>)}

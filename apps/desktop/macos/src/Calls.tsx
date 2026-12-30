@@ -1,7 +1,7 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
 import { DeviceEventEmitter, FlatList, NativeModules, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, callVisual, privacyAction, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, callVisual, recordLabel } from '../../shared/callDisplay';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
@@ -9,25 +9,6 @@ import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
 import { fitScreen } from '../../shared/presentation';
 import { Presentation, screenKeys, type ScreenKey } from './Presentation';
-
-export function CallPrivacy({ privacy, name }: { privacy: NonNullable<CallActions['privacy']>; name: string }) {
-  useLayoutEffect(() => {
-    const bridge = NativeModules.MacWindow;
-    if (!bridge.showCallPrivacy) return privacy.cancel();
-    let active = true;
-    const context = privacyAction(privacy) + ' ' + name;
-    bridge.showCallPrivacy(privacy.title, context + '\n\n' + privacy.message, (confirmed: boolean) => {
-      if (!active) return;
-      if (confirmed) privacy.continue();
-      else privacy.cancel();
-    });
-    return () => {
-      active = false;
-      bridge.dismissCallPrivacy();
-    };
-  }, [privacy, name]);
-  return null;
-}
 
 function usePanelFocus(visible: boolean) {
   const first = useRef<View>(null);
@@ -98,7 +79,7 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   const { calls, call, dismiss, screenKey } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, notice, output } = useCallStatus(props, !!CallVideo);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing } = callVisual(call, calls);
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -134,9 +115,9 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   }, [ended]);
   useLayoutEffect(() => {
     if (!ended) NativeModules.MacWindow.setViewerCall?.({
-      id, name, status, incoming, canMute, muted, sharing, cameraOn, connectionNotice: notice ?? '',
+      id, name, status, incoming, canMute, muted, sharing, cameraOn,
     });
-  }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended, notice]);
+  }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended]);
   function control(label: string, symbol: string, press: () => void, color: string, active = false, caption = label) {
     const tint = active ? '#201e23' : 'white';
     return <MacPressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable
@@ -216,8 +197,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
         style={s.fill} pointerEvents="none" accessibilityLabel={name + ' camera'}/>
       {floating && local}
     </View> : <View style={[s.center, s.fill, { backgroundColor: '#493439', borderRadius: 14, gap: 10, padding: 12 }]}>
-      {peer && !roster.length && <Avatar person={peer} size={notice ? 56 : 88}/>}
-      <Text numberOfLines={roster.length || notice ? 1 : 2} style={[styles.name, { fontSize: 22, textAlign: 'center' }]}>{name}</Text>
+      {peer && !roster.length && <Avatar person={peer} size={88}/>}
+      <Text numberOfLines={roster.length ? 1 : 2} style={[styles.name, { fontSize: 22, textAlign: 'center' }]}>{name}</Text>
       {roster.length ? roster.map(member =>
         <View key={member.person.id} style={[s.row, { width: '100%', maxWidth: 340 }]}>
           <Avatar person={member.person} size={30}/>
@@ -225,7 +206,6 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
           <Text style={styles.status}>{member.status}</Text>
         </View>) : !ended && <Text style={styles.status}>{subtitle}</Text>}
     </View>}
-    {notice && <Text style={styles.notice}>{notice}</Text>}
     <View style={[s.row, { paddingTop: 10, gap: 6, justifyContent: 'center' }]}>{controls}</View>
   </View>;
 }
@@ -235,7 +215,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#1b191f', justifyContent: 'center' },
   name: { color: 'white', fontSize: 13, fontWeight: '600' },
   status: { color: 'white', fontSize: 12, fontVariant: ['tabular-nums'] },
-  notice: { color: 'white', fontSize: 12, textAlign: 'center', alignSelf: 'center', maxWidth: 420, marginTop: 8 },
   round: { width: 36, height: 36, borderRadius: 18, cursor: 'pointer' },
   output: { width: 86, height: 38, borderRadius: 19, backgroundColor: '#ffffff1f', cursor: 'pointer' },
   action: { width: 68, height: 60, gap: 6, borderRadius: 30, cursor: 'pointer' },

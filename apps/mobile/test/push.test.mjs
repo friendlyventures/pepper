@@ -67,8 +67,7 @@ export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) 
 };
 
 let system, ringHarness;
-let acknowledged = false, microphone = false, failEnrollment = false;
-export const acknowledgedCallPrivacy = () => acknowledged;
+let microphone = false, failEnrollment = false;
 export const requireOptionalNativeModule = name => name === 'ExpoCamera'
   ? { async getMicrophonePermissionsAsync() { return { granted: microphone }; } } : system;
 export const registerRing = async (_, command) => {
@@ -119,7 +118,7 @@ beforeEach(t => {
   badgeWrites.length = prompts.length = 0;
   stored.clear();
   launchTag = undefined;
-  acknowledged = microphone = failEnrollment = false;
+  microphone = failEnrollment = false;
   expired = false;
   offline = false;
   granted = true;
@@ -145,12 +144,13 @@ const mountCalls = (who = device) => ringHarness({ ...who, url: 'iroh://' + hash
 const ringKey = 'pepper.ring.v1.android';
 
 test('no background enrollment with permission alone, a different pairing, or an explicit opt-out', async () => {
+  stored.clear();
   microphone = true;
   const first = mountCalls();
   await setImmediate();
   assert.equal(first.incomingCalls.wanted, true);
   assert.ok(!calls.includes('permission'));
-  acknowledged = true;
+  save(true);
   mountCalls({ token: 'other', account: { id: 'other' } });
   await setImmediate();
   assert.ok(!calls.includes('permission'));
@@ -161,8 +161,7 @@ test('no background enrollment with permission alone, a different pairing, or an
   assert.ok(!calls.includes('permission'));
 });
 
-test('default ringing enrolls an authorized pairing once without asking for OS access', async () => {
-  acknowledged = true;
+test('default ringing enrolls an existing pairing with OS grants once, even before a first call', async () => {
   assert.equal(mountCalls().incomingCalls.wanted, true);
   await setImmediate();
   assert.ok(!calls.includes('permission'));
@@ -193,7 +192,7 @@ test('offline logout tombstones cannot transfer a call preference to the next ac
 });
 
 test('legacy removal, an explicit off and a failed automatic install survive remounts', async () => {
-  acknowledged = microphone = true;
+  microphone = true;
   setItem(ringKey, '');
   assert.equal(mountCalls().incomingCalls.wanted, false);
   await setImmediate();
@@ -222,13 +221,13 @@ test('legacy removal, an explicit off and a failed automatic install survive rem
   assert.ok(mountCalls().incomingCalls.enabled);
 });
 
-test('initial message setup includes selected ringing only after the disclosed choice', async t => {
+test('initial message setup includes selected ringing only after the explicit choice', async t => {
   stored.clear();
   let choose;
   t.after(() => { Platform.OS = 'android'; });
   t.mock.method(ActionSheetIOS, 'showActionSheetWithOptions', ({ message }, select) => {
-    assert.match(message, /IP address/);
-    assert.match(message, /microphone/);
+    assert.doesNotMatch(message, /IP address/);
+    assert.match(message, /Receive voice calls/);
     choose = select;
   });
   const first = mountCalls();

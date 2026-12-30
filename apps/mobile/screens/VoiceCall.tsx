@@ -231,8 +231,6 @@ export function VoiceCall({ call, calls }: Props) {
             {!compact && identity}
           </View>}
         </View>
-        {call.phase === 'incoming' && !call.room && calls.connectionNotice &&
-          <Text style={s.detail}>{calls.connectionNotice}</Text>}
         <View style={remote && s.tray}><Controls calls={calls} call={call} /></View>
       </ScrollView>}
       {preview && fold && <View style={[s.secondPane, { left: paddingLeft + fold.start + fold.gap, top, right: paddingRight }]}>

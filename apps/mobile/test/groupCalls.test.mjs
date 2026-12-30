@@ -54,8 +54,7 @@ test('group voice only admits the confirmed pair and keeps it when a pending leg
   await settle();
   assert.equal(d.view.canGroupCall(group), true);
   d.view.start(group, 'voice');
-  assert.deepEqual(d.actions, []);
-  d.view.privacy.continue();
+  assert.deepEqual(d.actions, ['permission']);
   await settle();
   assert.deepEqual(d.actions, ['permission', 'open', 'offer ab']);
   await d.wake({ ...room, edges: [{ ...first, signal }] });
@@ -89,14 +88,12 @@ test('opening history acknowledges the group cursor once and preserves the misse
   d.calls.dispose();
 });
 
-test('an expired group invitation cannot start audio through an old confirmation', async () => {
+test('an expired group invitation cannot start audio through a stale Join action', async () => {
   const d = fixture({ ...room, starter: 'bob', state: 'invited', edges: [], joining: ['bob'] });
   await d.wake();
-  d.view.answer('call', 'voice');
-  const prompt = d.view.privacy;
-  assert.match(prompt.message, /bob and carol/);
+  const stale = d.view;
   await d.wake(null);
-  prompt.continue();
+  stale.answer('call', 'voice');
   await settle();
   assert.equal(d.view.current, undefined);
   assert.deepEqual(d.actions, []);

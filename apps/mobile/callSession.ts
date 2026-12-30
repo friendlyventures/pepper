@@ -97,8 +97,6 @@ type Binding = {
   approved(peer: string): boolean;
   uuid(): string;
   prepareAudio?(): Promise<void>;
-  acknowledgePrivacy?(): void;
-  inlinePrivacy?: boolean;
   publish(actions: CallActions | undefined): void;
   failed(message: string, retryPeer?: string): void;
 };
@@ -207,8 +205,6 @@ export function createCalls(binding: Binding) {
   let history: CallRecord[] = [];
   let historyOpen = false;
   let permission: { preparing: boolean } | undefined;
-  let privacy: CallActions['privacy'];
-  let acknowledge = binding.acknowledgePrivacy;
   let resumePermission: (() => void) | undefined;
   let foreground: Promise<void> | undefined;
   let paused = false;
@@ -255,7 +251,7 @@ export function createCalls(binding: Binding) {
   }
   const supports = (peer: string, kind: CallKind) =>
     kind === 'voice' || (kind === 'video' && !!capabilities()?.video && !!snapshot?.videoPeers?.includes(peer));
-  const canStart = (peer: string, kind: CallKind) => !privacy && !permission && available(peer) && supports(peer, kind);
+  const canStart = (peer: string, kind: CallKind) => !permission && available(peer) && supports(peer, kind);
   const expired = (live: Active) => live.direction === 'incoming' && live.state === 'ringing' &&
     Number.isFinite(live.expiresAt) && live.expiresAt <= Date.now();
   const canAnswer = (id: string, kind: CallKind) =>
@@ -345,18 +341,14 @@ export function createCalls(binding: Binding) {
       chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
       observe, video: !!capabilities()?.video, audioClaimed: !!(attempt || permission?.preparing || systemCall?.state === 'connected'),
       current, history, historyOpen, missed: snapshot.missed,
-      privacy,
-      connectionNotice: binding.inlinePrivacy && acknowledge
-        ? 'Your contact can see your IP address. Either person’s node can forward encrypted audio if needed.'
-        : undefined,
-      busy: !!(current || systemCall || privacy || permission || attempt || closing),
+      busy: !!(current || systemCall || permission || attempt || closing),
       canCall: canStart,
       start(peer, kind) {
-        if (canStart(peer, kind)) begin(peer, kind);
+        if (canStart(peer, kind)) void consent(peer, kind);
       },
       answer(id, kind) {
-        if (current && canAnswer(id, kind) && !privacy && !permission && !attempt)
-          begin(current.peer, kind, id);
+        if (current && canAnswer(id, kind) && !permission && !attempt)
+          void consent(current.peer, kind, id);
       },
       end,
       camera: (attempt?.visual?.video || attempt?.wantCamera) ? (id, enabled) => chooseVisual(id, 'camera', enabled) : undefined,
@@ -405,39 +397,6 @@ export function createCalls(binding: Binding) {
       pendingSeen = seq;
       enqueue({ action: 'seen', through: seq });
     }
-  }
-
-  function begin(peer: string, kind: CallKind, incoming?: string) {
-    if (disposed || !approved(peer)) return;
-    if (acknowledge && binding.inlinePrivacy) {
-      // The same action that follows the inline disclosure starts permission
-      // checks. Never record a choice just for viewing a profile or ringing.
-      try { acknowledge(); acknowledge = undefined; } catch { /* show it again next time */ }
-      return void consent(peer, kind, incoming);
-    }
-    if (!acknowledge) return void consent(peer, kind, incoming);
-    const notice = {
-      peer, incoming: !!incoming, title: 'Before your first call',
-      message: 'Calls share your IP address with your contact. If a direct connection fails, either person’s Pepper Node can forward encrypted audio. Public relays never carry call audio.',
-      cancel() {
-        if (disposed || privacy !== notice) return;
-        privacy = undefined;
-        emit();
-      },
-      continue() {
-        if (disposed || privacy !== notice) return;
-        privacy = undefined;
-        if (!approved(peer) || (incoming
-          ? current?.peer !== peer || !canAnswer(incoming, kind)
-          : !canStart(peer, kind))) return emit();
-        // The choice applies to this pairing only. If storage fails, explain
-        // again next time without losing this explicit user gesture.
-        try { acknowledge?.(); acknowledge = undefined; } catch { /* retry later */ }
-        void consent(peer, kind, incoming);
-      },
-    };
-    privacy = notice;
-    emit();
   }
 
   async function consent(peer: string, kind: CallKind, incoming?: string) {
@@ -489,7 +448,6 @@ export function createCalls(binding: Binding) {
   function end(id: string) {
     if (systemCall) return systemAction(id, 'end');
     if (disposed || current?.id !== id) return;
-    privacy = undefined;
     permission = undefined;
     const action = current.phase === 'incoming' ? 'decline'
       : current.phase === 'calling' || current.phase === 'ringing' ? 'cancel' : 'end';
@@ -848,9 +806,6 @@ export function createCalls(binding: Binding) {
         !previous.videoPeers?.length && !page.videoPeers?.length &&
         previous.peers.length === page.peers.length && previous.peers.every((id, i) => id === page.peers[i])) return;
     const live = page.active && !expired(page.active) ? page.active : null;
-    if (privacy && (privacy.incoming
-      ? live?.id !== current?.id || live?.state !== 'ringing'
-      : !!live || !page.peers.includes(privacy.peer))) privacy = undefined;
     if (current?.phase === 'incoming' && current.id !== live?.id) permission = undefined;
     if (closing) {
       if (live?.id === closing.id) {
@@ -1067,7 +1022,6 @@ export function createCalls(binding: Binding) {
       systemCall = undefined;
       current = undefined;
       permission = undefined;
-      privacy = undefined;
       emit();
       sync();
       return;
@@ -1075,7 +1029,6 @@ export function createCalls(binding: Binding) {
     readOutput();
     if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a, 'lease');
-    if (privacy && !approved(privacy.peer)) privacy.cancel();
     if (current && !approved(current.peer)) return end(current.id);
     if (a && !a.connected && Date.now() - (a.setupAt ?? a.startedAt) >= 30000) {
       if (a.setupAt === undefined) return fail(a, a.caller ? 'invite' : 'accept');
@@ -1188,7 +1141,6 @@ export function createCalls(binding: Binding) {
     dispose() {
       disposed = true;
       feedback();
-      privacy = undefined;
       permission = undefined;
       resumePermission?.();
       resumePermission = undefined;

@@ -18,7 +18,6 @@ import type { ChatsProps, Device, SessionAction } from '../../model';
 import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
 import { CallCoverProvider } from '../../screens/CallMenu';
-import { CallPrivacy } from '../../screens/CallPrivacy';
 import { CallAudio } from '../../screens/CallAudio';
 import { CallStrip, VoiceCall } from '../../screens/VoiceCall';
 import { ChatSearchProvider } from '../../screens/ChatSearch';
@@ -88,7 +87,6 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
             )}</PhotoLightboxProvider>
           </ChatSearchProvider>
           {value.calls?.current && <VoiceCall key={value.calls.current.id} call={value.calls.current} calls={value.calls} />}
-          {value.calls?.privacy && <CallPrivacy notice={value.calls.privacy} />}
           </CallCoverProvider>
           </CallAudio.Provider>
           {value.requests && invitations?.invitation?.type === 'contact' && (

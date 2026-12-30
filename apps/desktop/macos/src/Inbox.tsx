@@ -2,7 +2,7 @@ import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type Re
 import { botSearchHit } from '../../shared/botContacts';
 import { CallAudio, useCalls, useCallShell } from '../../shared/useCalls';
 import { callStripHeight } from '../../shared/callDisplay';
-import { CallHistory, CallPrivacy, VoiceCall } from './Calls';
+import { CallHistory, VoiceCall } from './Calls';
 import { stopVoicePreview } from './AttachmentRow';
 import { stopPlayback } from './attachmentIO';
 import { usePepperNews, type NewsPost } from '../../../mobile/usePepperNews';
@@ -778,11 +778,6 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
     });
     const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
-      if (calls?.privacy) {
-        if (command === 'escape' || command === 'back') calls.privacy.cancel();
-        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
-        return;
-      }
       if (expanded || calls?.historyOpen) {
         if (command === 'escape' || command === 'back') {
           if (expanded && command === 'escape' && screenKey.current?.('Escape')) return;
@@ -1248,7 +1243,5 @@ export function Inbox({ focused, invitation, dismiss }: {
     </View>}
   </View>
   {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
-  {calls?.privacy && <CallPrivacy privacy={calls.privacy}
-    name={contacts.find(p => p.id === calls.privacy?.peer)?.name ?? 'Unknown contact'}/>}
   </View></CallAudio.Provider>;
 }

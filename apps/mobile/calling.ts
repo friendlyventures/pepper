@@ -42,15 +42,6 @@ export type LiveCall = {
   route?: 'direct' | 'localHome' | 'peerHome';
 };
 export type CallActions = {
-  connectionNotice?: string;
-  privacy?: {
-    peer: string;
-    incoming: boolean;
-    title: string;
-    message: string;
-    cancel(): void;
-    continue(): void;
-  };
   observe?: (peer: string) => () => void;
   canGroupCall?: (group: string) => boolean;
   canCall: (peer: string, kind: CallKind) => boolean;

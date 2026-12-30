@@ -4,11 +4,6 @@ import type { Person } from '../../mobile/model';
 
 export const callStripHeight = 52;
 
-export function privacyAction(privacy: NonNullable<CallActions['privacy']>) {
-  if (!privacy.incoming) return 'Call';
-  return isGroupId(privacy.peer) ? 'Join' : 'Answer';
-}
-
 export function groupCallRoster(peer: Person | undefined, local: string, room?: LiveCall['room']) {
   if (!peer?.group) return [];
   const members = peer.group.members.filter(p => !p.deleted);

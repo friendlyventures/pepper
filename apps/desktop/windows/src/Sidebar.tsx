@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { navigatePane } from './navigation';
 import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
 import { CallAudio, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
-import { CallHistory, CallPrivacy, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
+import { CallHistory, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
 import { SendingClock } from './SendingClock';
 import { isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
 import { useChat } from '../../../mobile/chatContext';
@@ -683,8 +683,6 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   return <CallAudio.Provider value={audio}>
   {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize}/>}
-  {calls?.privacy && <CallPrivacy privacy={calls.privacy}
-    name={contacts.find(p => p.id === calls.privacy?.peer)?.name ?? 'Unknown contact'}/>}
   <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
       sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}

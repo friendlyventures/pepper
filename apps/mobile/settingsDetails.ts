@@ -6,7 +6,7 @@ export const sampleMessages = [
   { text: 'See you at 10!', time: '9:42' },
 ] as const;
 
-export const incomingDetails = 'Contacts can call you while your phone is locked. Pepper needs microphone access. Only answering turns on your mic and shares your IP address with the caller.';
+export const incomingDetails = 'Receive voice calls even when your phone is locked.';
 
 export const notificationLabels = { preview: 'Previews', generic: 'No previews', off: 'Off' };
 export const notificationDetails = {

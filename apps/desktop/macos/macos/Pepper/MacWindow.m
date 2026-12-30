@@ -316,7 +316,6 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
 @implementation MacWindow {
   nw_path_monitor_t _network;
   NSDictionary *_viewerCall;
-  NSAlert *_callPrivacy;
   CGFloat _paneWidth;
   BOOL _shortSlide;
   BOOL _tracking;
@@ -679,60 +678,9 @@ RCT_EXPORT_METHOD(setViewerCall:(NSDictionary *)call) {
   [self refreshViewerCall];
 }
 
-RCT_EXPORT_METHOD(dismissCallPrivacy) {
-  NSWindow *sheet = _callPrivacy.window;
-  _callPrivacy = nil;
-  [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
-}
-
-RCT_EXPORT_METHOD(showCallPrivacy:(NSString *)title message:(NSString *)message result:(RCTResponseSenderBlock)result) {
-  [self dismissCallPrivacy];
-  // A sheet attached to the conversation would be hidden under the photo panel.
-  NSWindow *host = conversation;
-  for (NSWindow *child in conversation.childWindows) {
-    if ([child.identifier isEqualToString:@"photo-viewer"] && child.isVisible) host = child;
-  }
-  if (!host || host.attachedSheet || current != self) {
-    result(@[@NO]);
-    return;
-  }
-  NSAlert *alert = [NSAlert new];
-  _callPrivacy = alert;
-  alert.messageText = title;
-  alert.informativeText = message;
-  NSButton *proceed = [alert addButtonWithTitle:@"Continue"];
-  [alert addButtonWithTitle:@"Cancel"];
-  // A Return key held through the preceding action must not grant consent.
-  proceed.keyEquivalent = @"";
-  __weak NSAlert *request = alert;
-  __weak MacWindow *owner = self;
-  id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskOtherMouseDown | NSEventMaskKeyDown
-    handler:^NSEvent *(NSEvent *event) {
-      NSWindow *sheet = request.window;
-      if (!sheet || sheet.sheetParent != host) return event;
-      BOOL outside = event.window == host && event.type == NSEventTypeLeftMouseDown;
-      BOOL back = event.type == NSEventTypeOtherMouseDown && event.buttonNumber == 3;
-      BOOL cancel = event.type == NSEventTypeKeyDown && (event.keyCode == 53 ||
-        ((event.modifierFlags & NSEventModifierFlagCommand) && [event.charactersIgnoringModifiers isEqualToString:@"["]));
-      if (outside || ((event.window == sheet || event.window == host) && (back || cancel))) {
-        [host endSheet:sheet returnCode:NSModalResponseCancel];
-        return nil;
-      }
-      return event;
-    }];
-  [alert beginSheetModalForWindow:host completionHandler:^(NSModalResponse response) {
-    [NSEvent removeMonitor:monitor];
-    MacWindow *window = owner;
-    BOOL active = window && window->_callPrivacy && window->_callPrivacy == request;
-    if (active) window->_callPrivacy = nil;
-    result(@[@(active && response == NSAlertFirstButtonReturn)]);
-  }];
-}
-
 - (void)invalidate {
   [super invalidate];
   dispatch_async(dispatch_get_main_queue(), ^{
-    [self dismissCallPrivacy];
     self->_viewerCall = nil;
     if (current == self) [self refreshViewerCall];
   });
