@@ -7,7 +7,9 @@ import { Inbox } from '../../src/Sidebar';
 import { makeChat } from './fixtures';
 
 const log: string[] = [];
+const presentations: string[] = [];
 const calls: CallActions = {
+  presented: id => presentations.push(id),
   canCall: id => id === 'river', busy: false, missed: 2,
   start: (id, kind) => log.push(id + '/' + kind),
   openHistory: () => log.push('history'),
@@ -105,7 +107,27 @@ async function exercise(update: (value: CallActions) => void) {
   const pauses: string[] = [];
   video.pause = () => pauses.push('pause');
   document.body.appendChild(video);
+  // The renderer still receives calls while the shell is locked. Unlocking
+  // should only acknowledge the invitation that's actually on screen.
+  function hidden(value: boolean) {
+    document.documentElement.toggleAttribute('data-window-hidden', value);
+    document.dispatchEvent(new Event('pepper-window-visibility'));
+  }
+  hidden(true);
+  live({ id: 'cancelled' });
+  await settle();
+  await settle();
+  if (presentations.length) throw Error('Hidden invitation reported as shown');
+  hidden(false);
   live({});
+  await settle();
+  await settle();
+  hidden(true);
+  hidden(false);
+  live({});
+  await settle();
+  await settle();
+  if (presentations.join() !== 'abc') throw Error('Unexpected presentations: ' + presentations);
   if (get('.voice-call .answer').getBoundingClientRect().bottom > innerHeight) throw Error('Answer missing');
   video.dispatchEvent(new Event('play'));
   if (pauses.length) throw Error('Incoming ring interrupted playback');

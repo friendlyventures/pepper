@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
-import { createContext, type Dispatch, type ReactNode, type SetStateAction, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { createContext, type Dispatch, type ReactNode, type SetStateAction, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { OverKeyboardView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
@@ -56,8 +56,8 @@ export function useCover(close: Dismiss) {
 
 // Android needs its own dialog touch dispatcher, including for a second
 // layer over a call. On iOS keep the composer's native responder and insets.
-export function CallLayer({ close, children, full, sheet }: {
-  close: () => void; children: ReactNode; full?: boolean; sheet?: boolean;
+export function CallLayer({ close, children, full, sheet, onPresented }: {
+  close: () => void; children: ReactNode; full?: boolean; sheet?: boolean; onPresented?: () => void;
 }) {
   const covered = useCover(close);
   // Android's Modal copies status icon contrast from the activity only
@@ -68,14 +68,42 @@ export function CallLayer({ close, children, full, sheet }: {
     const frame = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(frame);
   }, [ready]);
+  // Layout can arrive before Android's dialog is actually shown. Wait
+  // for both and a foreground frame with this layer on top.
+  const [shown, setShown] = useState(Platform.OS !== 'android');
+  const [laidOut, setLaidOut] = useState(false);
+  const visible = ready && shown && laidOut && !covered && !!onPresented;
+  const report = useEffectEvent(() => {
+    if (visible && AppState.currentState === 'active') onPresented?.();
+  });
+  useEffect(() => {
+    if (!visible) return;
+    let frame: number | undefined;
+    function schedule() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = AppState.currentState === 'active' ? requestAnimationFrame(report) : undefined;
+    }
+    const subscription = AppState.addEventListener('change', schedule);
+    schedule();
+    return () => {
+      subscription.remove();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [visible]);
   if (!ready) return null;
-  const content = <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered} accessibilityElementsHidden={covered}
+  const content = <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered}
+      onLayout={full ? event => {
+        const { width, height } = event.nativeEvent.layout;
+        setLaidOut(width > 0 && height > 0);
+      } : undefined}
+      accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} onAccessibilityEscape={close}>
       {!full && !sheet && <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={shade} onPress={close} />}
       {children}
     </GestureHandlerRootView>;
   if (Platform.OS === 'android') {
-    return <Modal transparent statusBarTranslucent navigationBarTranslucent hardwareAccelerated onRequestClose={close}>
+    return <Modal transparent statusBarTranslucent navigationBarTranslucent hardwareAccelerated
+      onRequestClose={close} onShow={full ? () => setShown(true) : undefined}>
       {content}
     </Modal>;
   }

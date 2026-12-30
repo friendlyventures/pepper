@@ -34,7 +34,8 @@ fun main() {
   check(inbox.invalidatedBy("old"))
   val replacement = RingInbox(registration, "new")
   check(!replacement.invalidatedBy("old") && replacement.invalidatedBy("new"))
-  check(inbox.present(event, expires + 1, start) == null)
+  check(inbox.present(event, expires + 5001, start) == null)
+  val early = checkNotNull(RingInbox(registration).present(event, expires + 5000, start))
   check(inbox.present(event, expires, expires) == null)
   check(inbox.present(event.uppercase(), expires, start) == null)
   val first = checkNotNull(inbox.present(event, expires, start))
@@ -45,9 +46,38 @@ fun main() {
   check(inbox.present(event, expires, start) == null)
   check(inbox.present(call, expires, start) == null) // cancellation beat the push
 
+  // Redial B crosses the stop for A. Only the active invitation is
+  // actionable, even if the same wake arrives through sync and FCM.
+  val redial = RingInbox(registration)
+  val a = checkNotNull(redial.present(event, expires, start))
+  val b = checkNotNull(redial.present(call, expires + 500, start + 500, active = true))
+  check(redial.pending === a && redial.waiting === b && a.nonce != b.nonce)
+  check(redial.present(call, expires + 500, start + 600, active = true) === b)
+  check(redial.retire(event, expires, start + 650))
+  check(redial.present(call, expires + 500, start + 700) === b)
+  check(redial.pending === b && redial.waiting == null)
+  check(!redial.retire(event, expires, start + 750) && redial.pending === b)
+  check(redial.present(event, expires, start + 800) == null)
+
+  // A delayed stop can also beat the promotion. A dead process can leave
+  // stale pending state, but never a live Telecom transaction.
+  val stale = RingInbox(registration)
+  stale.present(event, expires, start)
+  stale.present(call, expires + 500, start + 500, active = true)
+  check(!stale.retire(call, expires + 500, start + 520))
+  check(stale.waiting == null && stale.pending?.event == event)
+  check(stale.present(call, expires + 500, start + 600) == null)
+  val fresh = "32ac78ed-6073-45e3-88f5-a59ac8b6043e"
+  check(stale.present(fresh, expires + 700, start + 710)?.event == fresh)
+  check(stale.pending?.event == fresh && stale.present(event, expires, start + 720) == null)
+
   fun status(state: String, id: String? = call, end: Long = expires) =
     JSONObject().put("state", state).put("callId", id ?: JSONObject.NULL).put("expiresAt", end).toString()
   val pending = RingProgress(first)
+  val skew = RingProgress(early)
+  check(skew.update(status("resolving", null), start) == 30000L)
+  check(skew.update(status("ringing", end = early.expires), start + 200) == 29800L)
+  check(skew.ringDeadline == expires && !skew.answer(expires))
   val identified = RingProgress(first)
   check(identified.update(JSONObject(status("resolving", null)).put("peer", peer).toString(), start) > 0)
   check(identified.peer == null)
@@ -81,5 +111,5 @@ fun main() {
   check(winner.update(status("reconnecting", end = start + 60000), start + 20000) == 40000L)
   check(winner.update(status("connected", id = event), start + 20001) == 0L)
   check(winner.update(status("connected", end = start + 90000), start + 60000) == 0L)
-  println("Scoped enrollment, replay, expiry, stale answer, cold answer, sibling win and active lease passed")
+  println("Scoped enrollment, redial, replay, skew, expiry, stale answer, cold answer, sibling win and active lease passed")
 }

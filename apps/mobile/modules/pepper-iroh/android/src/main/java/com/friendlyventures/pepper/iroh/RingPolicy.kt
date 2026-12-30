@@ -57,24 +57,42 @@ internal class RingConfig(val pairing: String, val owner: String, val credential
 }
 
 internal class Invitation(val event: String, val expires: Long, val nonce: String = UUID.randomUUID().toString()) {
-  fun valid(now: Long) = uuid.matches(event) && uuid.matches(nonce) && expires > now && expires <= now + 30000
+  // Federation permits five seconds of clock skew. Keep the exact sender
+  // deadline for authentication. Rust caps its local ringing lease at 30s.
+  fun valid(now: Long) = uuid.matches(event) && uuid.matches(nonce) && expires > now && expires <= now + 35000
   fun matches(id: String, deadline: Long) = event == id && expires == deadline
 }
 
 // Persist just one actionable invitation and recent terminal events. OS
 // notification actions are bound to a fresh nonce, never to the last caller.
-internal class RingInbox(var config: RingConfig, val installation: String? = null) {
+internal class RingInbox(var config: RingConfig, var installation: String? = null) {
   fun invalidatedBy(previous: String?) = installation == null || previous == null || previous == installation
   var pending: Invitation? = null
+  // A redial may overtake its predecessor's stop. It cannot be answered
+  // until the old session closes and the node confirms the new event.
+  var waiting: Invitation? = null
   val stopped = mutableMapOf<String, Long>()
 
-  fun present(event: String, expires: Long, now: Long): Invitation? {
+  fun present(event: String, expires: Long, now: Long, active: Boolean = false): Invitation? {
     prune(now)
     val incoming = Invitation(event, expires)
     if (!incoming.valid(now) || now >= config.expires || event in stopped) return null
-    pending?.let { return it.takeIf { it.matches(event, expires) } }
-    pending = incoming
-    return incoming
+    val old = pending
+    val queued = waiting
+    if (old?.event == event) return old.takeIf { it.expires == expires && (active || queued == null) }
+    if (old != null && expires <= old.expires) return null
+    if (queued != null && !queued.matches(event, expires) &&
+      (queued.event == event || expires <= queued.expires)) return null
+    val selected = queued?.takeIf { it.matches(event, expires) } ?: incoming
+    if (active) {
+      waiting = selected
+    } else {
+      // After process death no session owns the persisted notification.
+      if (old != null) retire(old.event, old.expires, now)
+      pending = selected
+      waiting = null
+    }
+    return selected
   }
 
   fun retire(event: String, expires: Long, now: Long): Boolean {
@@ -82,12 +100,14 @@ internal class RingInbox(var config: RingConfig, val installation: String? = nul
     if (!Invitation(event, expires).valid(now)) return false
     val match = pending?.matches(event, expires) == true
     if (match) pending = null
-    if (stopped.size < 64) stopped[event] = expires
+    if (waiting?.matches(event, expires) == true) waiting = null
+    if (stopped.size < 64) stopped[event] = maxOf(stopped[event] ?: 0, expires)
     return match
   }
 
   fun prune(now: Long) {
     if (pending?.valid(now) == false) pending = null
+    if (waiting?.valid(now) == false) waiting = null
     stopped.entries.removeAll { it.value <= now }
   }
 }
@@ -105,6 +125,7 @@ internal class RingProgress(val invitation: Invitation) {
   var peer: String? = null
     private set
   private var deadline = invitation.expires
+  val ringDeadline get() = deadline
   var answered = false
     private set
   val connected get() = state == "connected" || state == "reconnecting"

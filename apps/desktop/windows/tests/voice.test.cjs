@@ -323,6 +323,26 @@ test('hangup interrupts a handshake and delayed worker events cannot touch the n
   assert.deepEqual(f.live, [true, false]);
 });
 
+test('a delayed presentation receipt cannot erase an accepted incoming call', async () => {
+  const f = fixture();
+  f.allowed = true;
+  assert.equal(await f.call('permission'), true);
+  for (const [action, state] of [['accept', 'connected'], ['ringing', 'ringing']]) {
+    f.accountReply(home, { action, id }, JSON.stringify({
+      status: 200, body: { version: 1, active: { id, direction: 'incoming', state } },
+    }));
+  }
+  const opening = f.call('open', id, false);
+  const child = f.workers.at(-1);
+  child.reply(JSON.stringify({ id: endpoint, ips: ['192.0.2.20:5522'] }));
+  await opening;
+  observe(f, id, 'observe');
+  const probing = f.call('probe', id, home, homeOffer);
+  child.reply(true);
+  assert.equal(await probing, true);
+  await f.call('close', id);
+});
+
 test('observation belongs to the accepted call and paired home, never opens audio by itself', async () => {
   const wrong = 'b'.repeat(64);
   const f = fixture();

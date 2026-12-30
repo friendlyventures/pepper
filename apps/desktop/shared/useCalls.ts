@@ -1,4 +1,4 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, chooseCall, isCallContact, type CallActions, type CallChoice, type LiveCall } from '../../mobile/calling';
 import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
@@ -134,6 +134,26 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
 }
 
 export type CallDisplay = { calls: CallActions; call: LiveCall; dismiss: () => void };
+
+// A sync, a history row or an offscreen mount isn't a displayed invitation.
+// Give the expanded answer controls a paint before acknowledging this ID.
+export function useCallPresentation({ calls, call }: CallDisplay, visible: boolean, onScreen?: () => boolean) {
+  const reported = useRef<string | undefined>(undefined);
+  const id = visible && calls.presented && calls.current?.id === call.id &&
+    call.phase === 'incoming' && !call.room && !call.minimized ? call.id : undefined;
+  const acknowledge = useEffectEvent((expected: string) => {
+    if (expected !== id || reported.current === id || (onScreen && !onScreen())) return;
+    reported.current = expected;
+    calls.presented?.(expected);
+  });
+  useLayoutEffect(() => {
+    if (!id || reported.current === id) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => acknowledge(id));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [id]);
+}
 
 export function useCallHistory(calls: CallActions) {
   const { contacts } = useChat();

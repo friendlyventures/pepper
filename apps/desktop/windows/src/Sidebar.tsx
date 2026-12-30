@@ -682,7 +682,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
   return <CallAudio.Provider value={audio}>
-  {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize}/>}
+  {display && calls && <VoiceCall key={display.id} focused={focused} call={display} calls={calls} dismiss={minimize}/>}
   <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
       sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}

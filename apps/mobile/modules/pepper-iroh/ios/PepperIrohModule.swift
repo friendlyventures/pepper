@@ -138,7 +138,7 @@ public final class PepperIrohModule: Module {
       guard let ring = AppleRing.shared, let deadline = UInt64(exactly: expires) else { promise.resolve(false); return }
       ring.queue.async {
         ring.present(["kind": "call", "action": "ring", "event": event, "expires": String(deadline)],
-                     required: false) { promise.resolve($0) }
+                     required: false, foreground: true) { promise.resolve($0) }
       }
     }
     AsyncFunction("ringAction") { (id: String, action: String, promise: Promise) in

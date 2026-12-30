@@ -158,6 +158,7 @@ export function VoiceCall({ call, calls }: Props) {
   const { top, bottom } = useSafeAreaInsets();
   const { paddingLeft, paddingRight, fold } = useScreen();
   const [details, setDetails] = useState(false);
+  const reported = useRef<string | undefined>(undefined);
   const fitScreen = useRef<(() => boolean) | null>(null);
   const peer = contacts.find(person => person.id === call.peer && !person.deleted);
   const name = peer?.name ?? (call.room ? 'Unavailable group' : 'Unavailable contact');
@@ -217,7 +218,13 @@ export function VoiceCall({ call, calls }: Props) {
     if (details) setDetails(false);
     else if (!fitScreen.current?.()) minimize();
   }
-  return <CallLayer full close={back}>
+  const present = calls.presented;
+  const onPresented = call.phase === 'incoming' && !call.room && peer && present ? () => {
+    if (reported.current === call.id) return;
+    reported.current = call.id;
+    present(call.id);
+  } : undefined;
+  return <CallLayer full close={back} onPresented={onPresented}>
     <View testID="live-call" style={[s.screen, { paddingTop: top, paddingLeft, paddingRight, paddingBottom: bottom }]}>
       {remote && CallVideo && <CallVideo accessible accessibilityRole="image" accessibilityLabel={name + '’s camera'} style={fold
         ? { position: 'absolute', top: 0, bottom: 0, left: paddingLeft, width: fold.start } : StyleSheet.absoluteFill}

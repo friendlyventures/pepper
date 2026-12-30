@@ -52,6 +52,7 @@ export function participantStatus(room: NonNullable<LiveCall['room']>, id: strin
 }
 
 export type CallActions = {
+  presented?: (id: string) => void;
   observe?: (peer: string) => () => void;
   canGroupCall?: (group: string) => boolean;
   canCall: (peer: string, kind: CallKind) => boolean;

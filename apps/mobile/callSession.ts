@@ -15,6 +15,7 @@ const noPicture = { remote: 'off', remoteWidth: undefined, remoteHeight: undefin
 export type CallCommand =
   | { action: 'sync'; holding?: string; probe?: string; after?: number; media?: Capabilities }
   | { action: 'seen'; through: number }
+  | { action: 'ringing'; id: string }
   | { action: 'invite'; id: string; peer: string; mode?: 'video' }
   | { action: 'accept'; id: string; mode?: CallKind }
   | { action: 'camera' | 'screen'; id: string; enabled: boolean }
@@ -25,10 +26,11 @@ export type Observation = { action: 'observe' | 'observation'; id: string; endpo
 export type ObservationReply = { version: 1; owner: string; addresses?: string[]; ttlMs?: number; endpoint?: string; address?: string | null };
 
 type Party = { mode?: CallKind; id: string; peer: string; direction: 'incoming' | 'outgoing'; startedAt: number; answeredAt: number | null };
-type Active = Party & { ringEvent?: string; camera?: boolean; screen?: boolean; screenPending?: boolean; peerMedia?: Capabilities; peerScreen?: boolean; peerCamera?: boolean; state: 'ringing' | 'connected'; expiresAt: number; signal: null | { generation: number; data: string } };
+type Active = Party & { ringing?: boolean; ringEvent?: string; camera?: boolean; screen?: boolean; screenPending?: boolean; peerMedia?: Capabilities; peerScreen?: boolean; peerCamera?: boolean; state: 'ringing' | 'connected'; expiresAt: number; signal: null | { generation: number; data: string } };
 export type CallPage = {
   version: 1;
   callsRevision?: number;
+  callsRingback?: number;
   videoPeers?: string[];
   callsObservation?: number;
   callsHome?: number;
@@ -69,6 +71,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
   voiceTone?(id: string, cue: Cue): Promise<boolean>;
+  voiceRing?(id: string, expiresAt: number): Promise<boolean>;
   voiceAudioRoute?(id: string): Promise<string>;
   voiceChooseAudioRoute?(id: string): Promise<boolean>;
   voicePermission(): Promise<boolean>;
@@ -338,6 +341,11 @@ export function createCalls(binding: Binding) {
   let sounding: { id: string; phase: LiveCall['phase'] } | undefined;
   let reconnectTone: ReturnType<typeof setTimeout> | undefined;
   function play(id: string, cue: Cue) {
+    const live = snapshot?.active;
+    if (cue === 'incoming' && live?.id === id && engine.voiceRing && Number.isSafeInteger(live.expiresAt)) {
+      void engine.voiceRing(id, live.expiresAt).catch(() => false);
+      return;
+    }
     void engine.voiceTone?.(id, cue).catch(() => false);
   }
 
@@ -349,7 +357,8 @@ export function createCalls(binding: Binding) {
     clearTimeout(reconnectTone);
     sounding = next && { id: next.id, phase: next.phase };
     if (last && last.id !== next?.id) {
-      const declined = last.phase === 'ringing' && history.some(row => row.id === last.id && row.outcome === 'declined');
+      const declined = (last.phase === 'calling' || last.phase === 'ringing') &&
+        history.some(row => row.id === last.id && row.outcome === 'declined');
       if (disposed || inBackground || next || systemCall || last.phase === 'incoming') play(last.id, 'stop');
       else if (declined) play(last.id, 'busy');
       else play(last.id, 'disconnected');
@@ -365,6 +374,18 @@ export function createCalls(binding: Binding) {
     } else play(id, phase === 'ringing' ? 'ringback' : phase === 'calling' ? 'connecting' : phase);
   }
 
+  // Only a mounted incoming call surface can acknowledge presentation.
+  // OS-owned screens send their own scoped receipt. This optional hint must
+  // never delay an answer or apply an older snapshot over a newer call.
+  let acknowledged: string | undefined;
+  function presented(id: string) {
+    if (disposed || paused || inBackground || permission || systemCall || attempt || closing ||
+        id === acknowledged || snapshot?.callsRingback !== 1 || !canAnswer(id, 'voice') ||
+        current?.minimized || !current || !approved(current.peer)) return;
+    acknowledged = id;
+    void binding.request({ action: 'ringing', id }).catch(() => {});
+  }
+
   function emit() {
     if (disposed || !snapshot) return;
     feedback();
@@ -376,6 +397,7 @@ export function createCalls(binding: Binding) {
     publishedScreen = !!media?.screenSend;
     publishedVideo = !!media?.video;
     const actions: CallActions = {
+      presented,
       chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
       observe, video: publishedVideo, audioClaimed: !!(attempt || permission?.preparing || systemCall?.state === 'connected'),
       current, history, historyOpen, missed: snapshot.missed,
@@ -964,7 +986,8 @@ export function createCalls(binding: Binding) {
       if (live.state === 'ringing' && live.direction === 'incoming' && !owns) {
         current = { id: live.id, peer: live.peer, kind: live.mode === 'video' ? 'video' : 'voice', phase: 'incoming', muted: false, minimized: current?.id === live.id && current.minimized };
       } else if (owns && current) {
-        if (!a.connected) current = { ...current, phase: live.state === 'connected' ? 'connecting' : 'ringing' };
+        if (!a.connected) current = { ...current, phase: live.state === 'connected' ? 'connecting'
+          : live.ringing === true ? 'ringing' : 'calling' };
         if (live.state === 'connected') {
           // A late answer still gets the full connection budget, once.
           a.setupAt ??= Date.now();

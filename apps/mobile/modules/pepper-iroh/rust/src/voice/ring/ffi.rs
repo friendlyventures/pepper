@@ -53,6 +53,11 @@ pub extern "C" fn pepper_ring_status(handle: u64) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pepper_ring_presented(handle: u64) -> bool {
+    catch_unwind(|| presented(handle)).unwrap_or(false)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn pepper_ring_answer(handle: u64) -> bool {
     catch_unwind(|| answer(handle)).unwrap_or(false)
 }

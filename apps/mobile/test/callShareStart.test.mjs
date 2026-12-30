@@ -76,7 +76,7 @@ test('Share Screen with no camera starts voice and waits for the direct track an
   d.view.startScreen('other');
   assert.deepEqual(d.events, ['prepare call', 'mic']);
   await settle();
-  assert.equal(d.view.current.phase, 'ringing');
+  assert.equal(d.view.current.phase, 'calling');
   await d.answer();
   assert.equal(d.view.current.phase, 'active');
   assert.deepEqual(d.events, ['prepare call', 'mic', 'voice']);
