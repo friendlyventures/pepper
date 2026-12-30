@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -22,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
@@ -229,6 +231,9 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       else -> centered.coerceIn(bounds.bottom + gap - height, bounds.top - gap).coerceIn(0, bubble.height - height)
     }
     val anchor = point[1] + crop
+    val trimmed = height < bubble.height
+    val cropBottom = bubble.height - height - crop
+    var expansion = 0f
     val lifted = preview(crop).apply {
       if (body != null && bounds != null) {
         addView(PreviewText(popup.context, body, accent), FrameLayout.LayoutParams(bounds.width(), bounds.height()).apply {
@@ -237,12 +242,21 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
           topMargin = bounds.top - crop
         })
       }
-      if (height < bubble.height) {
-        background = shape(surface, 18)
+      if (trimmed) {
+        // Keep the held image's center of scale even for an off-center crop.
+        pivotX = bubble.width / 2f
+        pivotY = bubble.height / 2f - crop
+        outlineProvider = object : ViewOutlineProvider() {
+          override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, -(crop * expansion).roundToInt(), view.width,
+              view.height + (cropBottom * expansion).roundToInt(), dp(18).toFloat())
+          }
+        }
         clipToOutline = true
       }
     }
     val stack = LinearLayout(context).apply {
+      clipChildren = !trimmed
       orientation = LinearLayout.VERTICAL
       gravity = if (right) Gravity.RIGHT else Gravity.LEFT
       if (tray != null) addView(tray, width, dp(56))
@@ -252,6 +266,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       addView(menu, LinearLayout.LayoutParams(menu.measuredWidth, WRAP_CONTENT).apply { topMargin = gap })
     }
     val scroll = ScrollView(context).apply {
+      clipChildren = !trimmed
       isVerticalScrollBarEnabled = false
       clipToPadding = false
       setPadding(gap, gap, gap, gap)
@@ -300,6 +315,15 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     fun View.scale(factor: Float) {
       scaleX = factor
       scaleY = factor
+    }
+    // Only reserve the settled height in the layout. At handoff the preview
+    // still shows the entire pressed image, then both cards follow its edges.
+    fun expandPreview(fraction: Float) {
+      if (!trimmed || fraction == expansion) return
+      expansion = fraction
+      lifted.invalidateOutline()
+      tray?.translationY = -crop * fraction
+      menu.translationY = cropBottom * fraction
     }
 
     // The two windows have independent render queues. Transfer the row only
@@ -372,6 +396,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
           val progress = spring.getInterpolation((ms / 340).coerceAtMost(1f))
           scroll.y = startY + (endY - startY) * progress
           scroll.x = startX + (endX - startX) * progress
+          expandPreview((1f - progress).coerceAtLeast(0f))
           lifted.scale(pressedScale + (1f - pressedScale) * progress)
           menu.scale(.1f + .9f * progress)
           menu.alpha = (ms / 50).coerceAtMost(1f)
@@ -393,6 +418,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
         }
         scroll.y = startY
         scroll.x = startX
+        expandPreview(1f)
         lifted.scale(pressedScale)
         menu.alpha = 0f
         tray?.alpha = 0f
@@ -417,12 +443,14 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
           val start = dim.alpha.toFloat() / maxDim
           val menuAlpha = menu.alpha
           val trayAlpha = tray?.alpha ?: 0f
+          val initialExpansion = expansion
           motion.interpolator = PathInterpolator(.25f, .1f, .25f, 1f)
           motion.duration = 200
           motion.addUpdateListener {
             val t = it.animatedFraction
             scroll.x = x + (point[0] - from[0]) * t
             scroll.y = y + (point[1] + crop - from[1]) * t
+            expandPreview(initialExpansion + (1f - initialExpansion) * t)
             val fade = (1f - 1.5f * t).coerceAtLeast(0f)
             menu.alpha = menuAlpha * fade
             tray?.alpha = trayAlpha * fade
