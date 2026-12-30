@@ -1,4 +1,4 @@
-import { createContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, chooseCall, isCallContact, type CallActions, type CallChoice, type LiveCall } from '../../mobile/calling';
 import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
@@ -19,9 +19,8 @@ export function useCallTimeline<T extends Pick<Message, 'createdAt'>>(
 export const callOptions = [
   { kind: 'voice', title: 'Voice call', short: 'Voice' },
   { kind: 'video', title: 'Video call', short: 'Video' },
-  { kind: 'screen', title: 'Call and share screen', short: 'Call & share' },
 ] as const;
-export const shareCaption = 'Start a voice call, then choose what to share.';
+export const CallTranscript = createContext<(id: string) => void>(() => {});
 
 // Ringing on the receiving device must not take over its audio session.
 export const CallAudio = createContext(false);
@@ -40,10 +39,10 @@ export type CallPrompt = {
   live?: string;
 };
 
-// Profile actions and callbacks always recheck the current contact. Do not
-// await a probe here: the Windows capture picker needs user activation.
+// Profile actions and callbacks always recheck the current contact.
 export function useCalls(peer?: Person, profile = false, renderer = false) {
   const chat = useChat();
+  const transcript = useContext(CallTranscript);
   useCallProbe(profile ? peer : undefined);
   const latest = useRef<typeof chat | null>(null);
   useLayoutEffect(() => {
@@ -65,9 +64,11 @@ export function useCalls(peer?: Person, profile = false, renderer = false) {
     const current = latest.current;
     if (!current || !peer || current.account.id !== chat.account.id) return 'This account is no longer available.';
     if (current.calls?.current) return 'Finish your current call before starting another.';
-    if (!renderer && kind !== 'voice') return kind === 'screen'
-      ? 'Screen sharing isn’t available in this version of Pepper.' : 'Video isn’t available in this version of Pepper.';
-    return chooseCall(current, peer, kind);
+    if (!renderer && kind === 'video') return 'Video isn’t available in this version of Pepper.';
+    const error = chooseCall(current, peer, kind);
+    if (error) return error;
+    if (current.calls?.historyOpen) current.calls.closeHistory();
+    transcript(peer.id);
   }
 
   return { openHistory, prompt, start };
@@ -105,7 +106,7 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
   const calls = chat.connection === 'revoked' ? undefined : chat.calls;
   const current = calls?.current;
   const supported = !!calls;
-  const audio = calls?.audioClaimed ?? (!!current && current.phase !== 'incoming');
+  const audio = calls?.audioClaimed ?? (!!current && current.phase !== 'incoming' && current.phase !== 'failed');
   useLayoutEffect(() => {
     if (supported) return onPrepareCallAudio(releasePlayback);
   }, [supported, releasePlayback]);
@@ -113,7 +114,7 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
   // The controller removes current on hangup. Only leave a short confirmation
   // in the expanded view. Never interrupt another chat or another account.
   useLayoutEffect(() => {
-    if (current) remember(current.minimized ? undefined : { account, call: current });
+    if (current) remember(current.minimized || current.phase === 'failed' ? undefined : { account, call: current });
     else if (!supported || previous?.account !== account) remember(undefined);
     else {
       const timer = setTimeout(() => remember(undefined), 1400);
@@ -127,7 +128,8 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
     audio,
     covered: expanded || (!!calls?.historyOpen && !split),
     dismiss: () => {
-      if (current && calls) calls.minimize(current.id, true);
+      if (current?.phase === 'failed') calls?.end(current.id);
+      else if (current && calls) calls.minimize(current.id, true);
       else remember(undefined);
     },
   };
@@ -170,7 +172,8 @@ export function useCallHistory(calls: CallActions) {
 export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false) {
   const { contacts, account } = useChat();
   const peer = contacts.find(p => p.id === call.peer && !p.deleted);
-  const ended = !calls.current;
+  const failed = call.phase === 'failed';
+  const ended = !calls.current || failed;
   const visual = callVisual(call, calls, hasRenderer);
   const { remoteWidth: width = 0, remoteHeight: height = 0 } = call.visual ?? {};
   // Keep the viewport through minimize, but reset on rotation or a new source.
@@ -193,14 +196,16 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   }, [timing]);
   const name = peer?.name ?? 'Unknown contact';
   const video = !call.room && hasRenderer && calls.video === true && call.kind === 'video';
-  const status = ended ? 'Call ended' : callStatus(call, now, visual.sending);
+  const status = !calls.current ? 'Call ended' : callStatus(call, now, visual.sending);
   // The avatar stage has space for the share state. Keep the clock and
   // route in the header, and retain the standalone status for overlays.
   const share = call.phase === 'active' && !call.minimized && visual.sharing && visual.remote === 'off'
     ? visual.sending : undefined;
   return {
     visual, width, height, saved,
-    peer, name, ended, output, status,
+    peer, name, ended, failed, output, status,
+    waiting: !ended && (call.phase === 'calling' || call.phase === 'ringing' ||
+      call.phase === 'connecting' || call.phase === 'reconnecting'),
     stageTitle: visual.remote === 'screen' ? 'Screen from ' + name : name,
     stageStatus: share ? callStatus(call, now) : status,
     subtitle: call.phase === 'incoming' ? status : share ?? (video ? 'Video call' : 'Voice call'),

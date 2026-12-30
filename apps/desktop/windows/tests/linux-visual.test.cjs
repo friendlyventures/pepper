@@ -99,3 +99,76 @@ test('hidden windows, invalid frames and oversized remote prefixes fail closed',
   assert.equal(f.actions.at(-1), 'close');
   assert.equal(f.output.destroyed, true);
 });
+
+test('a voice caller can add a verified Linux track, withdraw it and keep audio on the original worker', async t => {
+  const { createVoice } = require('../electron/voice.cjs');
+  const { EventEmitter } = require('node:events');
+  const id = '5897b429-7732-493c-8b79-48361fcf95de';
+  const home = 'a'.repeat(64);
+  const active = { id, peer: 'b'.repeat(64), state: 'connected', mode: 'voice', direction: 'outgoing' };
+  const offer = JSON.stringify({ id: 'c'.repeat(64) });
+  const remote = JSON.stringify({ id: 'd'.repeat(64) });
+  const events = [];
+  const window = { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false };
+  const host = {
+    visible: window.isVisible, focused: window.isVisible, cameraAllowed: window.isVisible,
+    confirmCamera: async () => true, owner: () => ({ linux: true }),
+    broker: (stdio, control) => broker(window, stdio, control, () => ({
+      acquire: async () => true, start: source => { events.push(source); return true; },
+      stop() {}, remote() {}, scene() {}, close() { events.push('retired'); },
+    })),
+  };
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), kill() {},
+  });
+  function launch(_, args, options) {
+    assert.deepEqual(args, ['--voice']);
+    child.stdio = options.stdio.map(mode => mode === 'pipe' ? new PassThrough() : null);
+    child.stdin.on('data', line => {
+      const cmd = JSON.parse(line);
+      let response = true;
+      if (cmd.op === 'open') {
+        assert.equal(cmd.media, undefined);
+        response = offer;
+      }
+      if (cmd.op === 'visual') {
+        const request = JSON.parse(cmd.json);
+        events.push(request.op);
+        if (request.op === 'upgrade') assert.deepEqual(request.media, { linux: true });
+        const result = request.op === 'status'
+          ? { ready: true, generation: 1, local: 'off', remote: 'off' }
+          : { ok: true, epoch: 1 };
+        response = { sequence: cmd.sequence, result: JSON.stringify(result) };
+      }
+      child.stdout.write(JSON.stringify(response) + '\n');
+    });
+    return child;
+  }
+  const call = createVoice('helper', () => true, () => true, () => {}, launch, undefined, host);
+  t.after(call.reset);
+  const sync = (command = { action: 'sync' }) => call.accountReply(home, command,
+    JSON.stringify({ status: 200, body: { version: 1, active } }), performance.now());
+  await call.call('permission');
+  sync();
+  assert.equal(await call.call('open', id, true), offer);
+  assert.ok(child.stdio[3] && child.stdio[4]);
+  active.signal = { generation: 1, data: remote };
+  sync({ action: 'signal', id, generation: 1, data: offer });
+  await call.call('connect', id, remote, false);
+  assert.equal(await call.call('adoptVisual', id, ''), false);
+  assert.deepEqual(events, []);
+  active.peerMedia = { video: true };
+  sync();
+  assert.ok(await call.call('adoptVisual', id, ''));
+  assert.deepEqual(events, ['upgrade']);
+  await call.call('visualStatus', id);
+  assert.equal(await call.call('camera', id, true, false), false);
+  assert.ok(await call.call('camera', id, true, true));
+  delete active.peerMedia;
+  sync();
+  assert.ok(await call.call('detachVisual', id, ''));
+  assert.deepEqual(events, ['upgrade', 'status', 'source', 'camera', 'source', 'detach', 'retired']);
+  assert.ok(child.stdio[3].destroyed && child.stdio[4].destroyed);
+  assert.ok(await call.call('alive', id));
+  assert.equal(await call.call('adoptVisual', id, ''), false);
+});

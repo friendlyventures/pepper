@@ -24,18 +24,25 @@ internal object CallTones {
   private val main = Handler(Looper.getMainLooper())
   private var current: Cue? = null
 
-  @Synchronized fun change(source: Any, app: Context?, id: String, name: String, foreground: () -> Boolean): Boolean {
+  @Synchronized fun change(source: Any, app: Context?, id: String, name: String,
+                           expiresAt: Double? = null, foreground: () -> Boolean): Boolean {
     if (name == "stop") {
       current?.takeIf { it.source === source && it.id == id }?.stop()
       return true
     }
     if (app == null || id.isBlank() || id.length > 128 || name !in loops && name !in singles) return false
+    val lifetime = if (name == "incoming" && expiresAt != null) {
+      val now = System.currentTimeMillis()
+      if (!expiresAt.isFinite() || expiresAt <= now) return false
+      (expiresAt.toLong() - now).coerceAtMost(30_000L)
+    } else 30_000L
+    if (lifetime <= 0) return false
     val owner = VoiceAudioIO.ownerId
     if (owner != null && owner != id) return false
     val previous = current
     if (previous?.source === source && previous.id == id && previous.name == name) return true
     previous?.stop()
-    val cue = runCatching { Cue(source, app, id, name, foreground) }.getOrNull() ?: return false
+    val cue = runCatching { Cue(source, app, id, name, lifetime, foreground) }.getOrNull() ?: return false
     current = cue
     cue.run()
     return current === cue
@@ -49,7 +56,8 @@ internal object CallTones {
   }
 
   private class Cue(
-    val source: Any, val app: Context, val id: String, val name: String, val foreground: () -> Boolean,
+    val source: Any, val app: Context, val id: String, val name: String, lifetime: Long,
+    val foreground: () -> Boolean,
   ) : Runnable {
     private val manager = checkNotNull(app.getSystemService(AudioManager::class.java))
     private val notices = checkNotNull(app.getSystemService(NotificationManager::class.java))
@@ -57,7 +65,7 @@ internal object CallTones {
     val terminal = name == "disconnected" || name == "busy"
     private val inCall = name == "connected" || name == "reconnecting"
     private val created = SystemClock.elapsedRealtime()
-    private var expires = created + 30_000
+    private var expires = created + lifetime
     private var output: AudioTrack? = null
     private var focus: AudioFocusRequest? = null
     private var focused = false
@@ -65,7 +73,7 @@ internal object CallTones {
       if (change < 0) synchronized(CallTones) { stop() }
     }
 
-    private fun allowed(): Boolean {
+    private fun audible(): Boolean {
       if (!foreground() || manager.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
         notices.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return false
       val stream = if (incoming) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
@@ -76,6 +84,10 @@ internal object CallTones {
           if (it.importance < NotificationManager.IMPORTANCE_DEFAULT || it.sound == null) return false
         }
       }
+      return true
+    }
+
+    private fun available(): Boolean {
       // A connected call already owns focus. Acquiring a second focus
       // request here could cause that very call to tear down its microphone.
       return if (inCall) VoiceAudioIO.routes(id) != null
@@ -86,15 +98,19 @@ internal object CallTones {
       if (current !== this) return@synchronized
       try {
         val now = SystemClock.elapsedRealtime()
-        // JS can send the end effect while voiceClose is still on the IO
-        // queue. Give that same owner a brief chance to release focus.
-        if (terminal && output == null && VoiceAudioIO.ownerId == id && now - created < 1000) {
+        if (now >= expires || !audible()) return@synchronized stop()
+        // Telecom may still be releasing communication mode after the
+        // last PCM worker releases ownership. Never request competing focus.
+        val owner = VoiceAudioIO.ownerId
+        if (terminal && output == null && (owner == id ||
+            owner == null && manager.mode == AudioManager.MODE_IN_COMMUNICATION)) {
+          if (now - created >= 1000) return@synchronized stop()
           main.postDelayed(this, 50)
           return@synchronized
         }
-        if (now >= expires || !allowed()) return@synchronized stop()
+        if (!available()) return@synchronized stop()
         if (output == null) start()
-        if (current === this) main.postDelayed(this, (expires - now).coerceIn(1, 250))
+        if (current === this) main.postDelayed(this, (expires - SystemClock.elapsedRealtime()).coerceIn(1, 250))
       } catch (_: Exception) {
         stop()
       }
@@ -132,7 +148,7 @@ internal object CallTones {
         focused = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         check(focused)
       }
-      check(current === this && allowed())
+      check(current === this && audible() && available() && SystemClock.elapsedRealtime() < expires)
       track.play()
       if (name in singles) expires = SystemClock.elapsedRealtime() + size * 500L / RATE + 100
     }

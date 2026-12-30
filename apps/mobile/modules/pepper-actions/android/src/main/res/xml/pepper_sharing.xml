@@ -1,4 +1,28 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Explicit activity extras only. No contacts or message contents in URLs or inventory. -->
+  <capability android:name="actions.intent.GET_THING">
+    <intent android:action="com.friendlyventures.pepper.assistant.SEARCH"
+        android:targetPackage="com.friendlyventures.pepper"
+        android:targetClass="com.friendlyventures.pepper.MainActivity">
+      <parameter android:name="thing.name" android:key="recipient" />
+    </intent>
+  </capability>
+  <capability android:name="actions.intent.CREATE_MESSAGE">
+    <intent android:action="com.friendlyventures.pepper.assistant.MESSAGE"
+        android:targetPackage="com.friendlyventures.pepper"
+        android:targetClass="com.friendlyventures.pepper.MainActivity">
+      <parameter android:name="message.recipient.name" android:key="recipient" />
+      <parameter android:name="message.text" android:key="text" />
+    </intent>
+  </capability>
+  <capability android:name="actions.intent.CREATE_CALL">
+    <intent android:action="com.friendlyventures.pepper.assistant.CALL"
+        android:targetPackage="com.friendlyventures.pepper"
+        android:targetClass="com.friendlyventures.pepper.MainActivity">
+      <parameter android:name="call.participant.name" android:key="recipient" />
+      <parameter android:name="call.callFormat" android:key="format" />
+    </intent>
+  </capability>
   <share-target android:targetClass="com.friendlyventures.pepper.MainActivity">
     <data android:mimeType="*/*" />
     <category android:name="com.friendlyventures.pepper.CONVERSATION" />

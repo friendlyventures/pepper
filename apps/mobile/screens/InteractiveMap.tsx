@@ -107,5 +107,5 @@ const styles = StyleSheet.create({
     borderRadius: 5, borderWidth: 2, borderColor: mapPinInk },
   flag: { position: 'absolute', left: -22, top: -54, width: 44, height: 44, borderRadius: 22 },
   face: { flex: 1, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  tail: { position: 'absolute', left: 16, bottom: -2, width: 12, height: 12, borderRadius: 2, transform: [{ rotate: '45deg' }] },
+  tail: { position: 'absolute', left: 10, bottom: 1, width: 24, height: 24, borderRadius: 3, transform: [{ rotate: '45deg' }] },
 });

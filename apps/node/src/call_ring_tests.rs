@@ -202,6 +202,8 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
     let resolve = json!({"action":"resolve"});
     let accept = json!({"action":"accept","id":id});
     let ringing = json!({"action":"ringing","id":id});
+    let adopt = |event: &Value| json!({"action":"sync","adoptVisual":{"id":id,"event":event},"media":media_sync(true)["media"]});
+    assert_eq!(call(&db, &left.token, adopt(l)).await?["status"], 409);
     assert_eq!(left.act(&db, l, ringing.clone()).await?["status"], 409);
     assert_eq!(left.act(&db, l, accept.clone()).await?["status"], 409);
     assert!(left.act(&db, r, resolve.clone()).await?["body"]["active"].is_null());
@@ -268,8 +270,59 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
         assert_eq!(p["body"]["active"]["state"], "connected");
         assert_eq!(p["body"]["active"]["ringEvent"], *win);
     }
-    let page = call(&caller, &primary, json!({"action":"sync"})).await?;
+    let page = call(&caller, &primary, media_sync(true)).await?;
     assert_eq!(page["body"]["active"]["signal"]["data"], "voice");
+    assert_eq!(call(&db, &winner.token, adopt(win)).await?["status"], 409);
+    let signal = json!({"action":"signal","id":id,"generation":1,"data":"caller"});
+    assert_eq!(call(&caller, &primary, signal).await?["status"], 200);
+    // Only a full foreground request from this exact winner may add visuals.
+    assert_eq!(call(&db, &loser.token, adopt(win)).await?["status"], 409);
+    assert_eq!(call(&db, &winner.token, adopt(lose)).await?["status"], 409);
+    assert_eq!(call(&caller, &primary, adopt(win)).await?["status"], 409);
+    assert_eq!(winner.act(&db, win, adopt(win)).await?["status"], 400);
+    for invalid in [
+        json!({"adoptVisual":null}),
+        json!({"media":null}),
+        json!({"holding":id}),
+        json!({"probe":alice}),
+    ] {
+        let mut req = adopt(win);
+        req.as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        assert_eq!(call(&db, &winner.token, req).await?["status"], 400);
+    }
+    let before = call(&db, &winner.token, media_sync(true)).await?;
+    assert_eq!(before["body"]["callsAdoptVisual"], 1);
+    assert!(before["body"]["active"].get("peerMedia").is_none());
+    let result = call(&db, &winner.token, adopt(win)).await?;
+    let active = &result["body"]["active"];
+    assert_eq!(active["adoptVisual"], true);
+    assert_eq!(active["camera"], false);
+    assert_eq!(active["screen"], false);
+    assert_eq!(active["answeredAt"], before["body"]["active"]["answeredAt"]);
+    assert_eq!(call(&db, &winner.token, adopt(win)).await?, result);
+    assert_eq!(
+        call(&db, &winner.token, json!({"action":"accept","id":id})).await?["status"],
+        409
+    );
+    let camera = json!({"action":"camera","id":id,"enabled":true});
+    assert_eq!(winner.act(&db, win, camera.clone()).await?["status"], 400);
+    assert_eq!(
+        call(&db, &winner.token, camera).await?["body"]["active"]["camera"],
+        true
+    );
+    let other = call(&caller, &primary, media_sync(true)).await?;
+    assert_eq!(other["body"]["active"]["peerCamera"], true);
+    assert!(other["body"]["active"].get("adoptVisual").is_none());
+    let scoped = winner
+        .act(&db, win, json!({"action":"sync","id":id}))
+        .await?;
+    assert_eq!(scoped["body"]["active"]["ringEvent"], *win);
+    assert!(scoped["body"].get("callsAdoptVisual").is_none());
+    for key in ["adoptVisual", "camera", "screen", "peerMedia"] {
+        assert!(scoped["body"]["active"].get(key).is_none());
+    }
     let end = json!({"action":"end","id":id});
     assert!(winner.act(&db, win, end).await?["body"]["active"].is_null());
     assert_eq!(next(&mut sink).await?["event"], *win);
@@ -282,6 +335,7 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
     )
     .await?;
     let (p, q) = (next(&mut sink).await?, next(&mut sink).await?);
+    assert_eq!(call(&db, &winner.token, adopt(win)).await?["status"], 409);
     assert!(winner.act(&db, win, ringing).await?["body"]["active"].is_null());
     assert_eq!(
         call(&caller, &primary, json!({"action":"sync"})).await?["body"]["active"]["ringing"],
@@ -313,6 +367,128 @@ async fn sleeping_devices_one_answer_and_no_mailbox_access() -> Result<()> {
         call(&caller, &primary, probe).await?["body"]["peers"],
         json!([])
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Result<()> {
+    use crate::store::calls::peer::{MEDIA_PROTOCOL, PROTOCOL, RINGBACK_PROTOCOL};
+    use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+    use pepper_relays::Relays;
+
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new(([127, 0, 0, 1], 0)));
+    let relay = Server::spawn(config).await?;
+    let routes = Relays::configured(vec![
+        format!("http://{}", relay.http_addr().unwrap()).parse()?,
+    ])
+    .map_err(anyhow::Error::msg)?;
+    for protocol in [PROTOCOL, MEDIA_PROTOCOL, RINGBACK_PROTOCOL] {
+        let dir = tempfile::tempdir()?;
+        let a = Store::open(&dir.path().join("a"), Some("Caller"))?;
+        let b = Store::open(&dir.path().join("b"), Some("Callee"))?;
+        let caller = a.test_device()?;
+        let mut wake = a.subscribe(&caller)?;
+        let bob = b.account.id;
+        a.peer(bob, "Callee")?;
+        b.peer(a.account.id, "Caller")?;
+        let mut endpoints = Vec::new();
+        for s in [&a, &b] {
+            let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                .secret_key(s.key.clone())
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")?
+                .relay_mode(iroh::RelayMode::custom([routes.urls()[0].clone()]))
+                .alpns(vec![protocol.to_vec()])
+                .bind()
+                .await?;
+            endpoints.push(ep);
+        }
+        let a = Shared::new(a).with_federation(endpoints[0].clone(), routes.clone());
+        let b = Shared::new(b).with_federation(endpoints[1].clone(), routes.clone());
+        let limit = Duration::from_secs(7);
+        timeout(limit, async {
+            tokio::join!(endpoints[0].online(), endpoints[1].online())
+        })
+        .await?;
+        let la = tokio::spawn(crate::federation::listen(a.clone(), endpoints[0].clone()));
+        let lb = tokio::spawn(crate::federation::listen(b.clone(), endpoints[1].clone()));
+        let mut sink = b.enable_test_rings().await?;
+        let phone = Phone::new(&b, 5).await?;
+        let token = phone.token.clone();
+        let mut callee_wake = b.with_store(move |s| s.subscribe(&token)).await?;
+        assert_eq!(
+            ring(&b, &phone.token, phone.registration.clone()).await?["status"],
+            200
+        );
+        let mut probe = media_sync(true);
+        probe["probe"] = json!(bob);
+        assert_eq!(
+            call(&a, &caller, probe).await?["body"]["peers"],
+            json!([bob])
+        );
+        let id = Uuid::new_v4();
+        let invite = json!({"action":"invite","id":id,"peer":bob});
+        assert_eq!(call(&a, &caller, invite).await?["status"], 200);
+        let event = &timeout(limit, sink.recv()).await?.unwrap()["event"];
+        phone.act(&b, event, json!({"action":"resolve"})).await?;
+        wake.borrow_and_update();
+        let accepted = phone
+            .act(&b, event, json!({"action":"accept","id":id}))
+            .await?;
+        assert_eq!(accepted["body"]["active"]["state"], "connected");
+        timeout(limit, wake.changed()).await??;
+        let initial = call(&a, &caller, media_sync(true)).await?;
+        assert_eq!(initial["body"]["active"]["state"], "connected");
+        assert!(initial["body"]["active"].get("peerMedia").is_none());
+
+        let signal = |data| json!({"action":"signal","id":id,"generation":1,"data":data});
+        assert_eq!(phone.act(&b, event, signal("phone")).await?["status"], 200);
+        callee_wake.borrow_and_update();
+        assert_eq!(call(&a, &caller, signal("caller")).await?["status"], 200);
+        timeout(limit, callee_wake.changed()).await??;
+
+        let mut adopt = media_sync(true);
+        adopt["adoptVisual"] = json!({"id":id,"event":event});
+        let upgraded = call(&b, &phone.token, adopt).await?;
+        if protocol == PROTOCOL {
+            assert_eq!(upgraded["status"], 409);
+        } else {
+            assert_eq!(upgraded["body"]["active"]["adoptVisual"], true);
+            assert_eq!(
+                upgraded["body"]["active"]["peerMedia"],
+                media_sync(true)["media"]
+            );
+            for action in ["camera", "screen"] {
+                let enable = json!({"action":action,"id":id,"enabled":true});
+                assert_eq!(call(&b, &phone.token, enable).await?["status"], 200);
+            }
+            timeout(limit, async {
+                loop {
+                    wake.borrow_and_update();
+                    let page = call(&a, &caller, media_sync(true)).await?;
+                    let state = &page["body"]["active"];
+                    assert_eq!(state["answeredAt"], initial["body"]["active"]["answeredAt"]);
+                    if state["peerCamera"] == true && state["peerScreen"] == true {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                    wake.changed().await?;
+                }
+            })
+            .await??;
+        }
+        let audio = phone
+            .act(&b, event, json!({"action":"lease","id":id}))
+            .await?;
+        assert_eq!(audio["body"]["active"]["state"], "connected");
+        assert!(audio["body"]["active"].get("peerMedia").is_none());
+        phone
+            .act(&b, event, json!({"action":"end","id":id}))
+            .await?;
+        la.abort();
+        lb.abort();
+        tokio::join!(endpoints[0].close(), endpoints[1].close());
+    }
     Ok(())
 }
 

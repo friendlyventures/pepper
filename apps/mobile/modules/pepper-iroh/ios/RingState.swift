@@ -192,6 +192,13 @@ struct RingState {
       next.event != invite.event
   }
 
+  // The opaque event is distinct from both the call ID and CallKit UUID.
+  // The original ring deadline no longer applies to a connected winner.
+  func canAdopt(id: String, event: String) -> Bool {
+    !terminal && won && activated && phase == .connected &&
+      callID?.uuidString.lowercased() == id && invite.event.uuidString.lowercased() == event
+  }
+
   mutating func answer(now: UInt64) -> Bool {
     guard !terminal, !answered, now < invite.deadline else { return false }
     answered = true

@@ -10,14 +10,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function setup(t, env = { DISPLAY: ':1' }) {
-  const tasks = [], sent = [], faults = [], choices = [];
+  const tasks = [], sent = [], faults = [], choices = [], drags = [];
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true,
-    getContentSize: () => [375, 510], webContents: { send: assert.fail, focus() {} },
+    getContentSize: () => [375, 510], webContents: {
+      send(...args) { drags.push(args); }, focus() {}, getZoomFactor: () => 1.25,
+    },
     contentView: {
       children: [],
       removeChildView(view) { this.children = this.children.filter(c => c !== view); },
-      addChildView(view) { this.children.push(view); },
+      addChildView(view) { this.removeChildView(view); this.children.push(view); },
     },
   });
   class WebContentsView {
@@ -44,6 +46,7 @@ function setup(t, env = { DISPLAY: ':1' }) {
       tasks.push(wc);
     }
     setBounds(b) { this.bounds = b; }
+    setBorderRadius(r) { this.radius = r; }
   }
   const electron = { WebContentsView, app: { commandLine: { getSwitchValue: () => env.ozone } },
     desktopCapturer: {
@@ -66,14 +69,14 @@ function setup(t, env = { DISPLAY: ':1' }) {
   const picture = mod.exports.create({ window, send(meta, bytes) { sent.push([meta, bytes]); return true; },
     fault: kind => faults.push(kind), keyframe() {} });
   t.after(() => picture.close());
-  return { tasks, sent, faults, choices, picture, window };
+  return { tasks, sent, faults, choices, picture, window, drags };
 }
 
 const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
 const bytes = Buffer.alloc(8, 7);
 
 test('Linux isolates decode from capture and never publishes a prior camera after reentry', async t => {
-  const { tasks, sent, faults, picture, window } = setup(t);
+  const { tasks, sent, faults, picture, window, drags } = setup(t);
   assert.equal(await picture.acquire('camera'), true);
   const [old] = tasks;
   old.emitPicture('packet', metadata, bytes);
@@ -109,6 +112,34 @@ test('Linux isolates decode from capture and never publishes a prior camera afte
   assert.equal(window.contentView.children.length, 0);
   picture.remote(0);
   assert.equal(receiver.closed, true);
+  assert.deepEqual(drags, []);
+});
+
+test('A movable camera tile stays inside the remote camera and cannot overlap call actions', async t => {
+  const { picture, window, tasks, drags } = setup(t);
+  await picture.acquire('camera');
+  picture.start('camera');
+  const scene = { x: 5, y: 40, width: 350, height: 350, zoom: 1, panX: 0, panY: 0 };
+  const preview = { x: 240, y: 200, width: 100, height: 140 };
+  const stack = () => window.contentView.children.map(v => tasks.indexOf(v.webContents));
+  picture.scene(scene);
+  assert.deepEqual(stack(), [0]);
+  picture.remote(1);
+  picture.scene({ ...scene, preview });
+  assert.deepEqual(stack(), [1, 0]);
+  const tile = window.contentView.children[1];
+  assert.equal(tile.bounds.x, 245);
+  assert.equal(tile.bounds.y, 240);
+  tile.webContents.emit('before-mouse-event', { preventDefault() {} },
+    { type: 'mouseDown', button: 'left', x: 10, y: 5 });
+  assert.deepEqual(drags, [['picture:preview', 'mouseDown', 200, 164]]);
+  picture.scene({ ...scene, preview: { ...preview, y: 220 } });
+  assert.deepEqual(stack(), [1]);
+  picture.remote(2);
+  picture.scene({ ...scene, preview });
+  assert.deepEqual(stack(), [2]);
+  picture.scene(null);
+  assert.deepEqual(stack(), []);
 });
 
 test('A single desktop source still requires explicit choice and cannot be released after stop', async t => {
@@ -134,4 +165,48 @@ test('Wayland cannot fall back to X11 source selection', async t => {
   const { choices, picture } = setup(t, { DISPLAY: ':1', WAYLAND_DISPLAY: 'wayland-0', ozone: 'x11' });
   assert.equal(await picture.acquire('screen'), false);
   assert.equal(choices.length, 0);
+});
+
+test('A static screen blocked on the last frame retries as a fresh IDR without another capture', async () => {
+  const file = path.resolve(__dirname, '../electron/linux-video-preload.cjs');
+  const packets = [], ipc = new EventEmitter();
+  ipc.send = (_channel, event, meta) => { if (event === 'packet') packets.push(meta); };
+  const track = { readyState: 'live', stop() {} };
+  const reader = { index: 0, read() {
+    if (++this.index > 3) return new Promise(() => {});
+    return Promise.resolve({ done: false, value: { displayWidth: 1920, displayHeight: 1080, close() {} } });
+  } };
+  const canvas = { getContext: () => ({ drawImage() {} }) };
+  let acquire, repair;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    require: () => ({ ipcRenderer: ipc, contextBridge: { exposeInMainWorld(_, claim) { acquire = claim; } } }),
+    process: { sandboxed: true }, window: { isSecureContext: true },
+    location: { protocol: 'pepper-app:', hostname: 'screen' },
+    navigator: { mediaDevices: { async getDisplayMedia({ audio }) {
+      assert.equal(audio, false);
+      return { getVideoTracks: () => [track] };
+    } } },
+    document: { querySelector: () => canvas }, performance,
+    setTimeout(fn) { repair = fn; }, clearTimeout() {},
+    MediaStreamTrackProcessor: class { readable = { getReader: () => reader }; },
+    VideoFrame: class { constructor(_, options) { this.timestamp = options.timestamp; } close() {} },
+    VideoEncoder: class {
+      constructor({ output }) { this.output = output; }
+      configure() {}
+      encode(frame, { keyFrame }) {
+        this.output({ type: keyFrame ? 'key' : 'delta', timestamp: frame.timestamp, byteLength: 4, copyTo() {} });
+      }
+    },
+  });
+  assert.equal(await acquire(), true);
+  assert.equal(packets.length, 0);
+  ipc.emit('picture', {}, 'start');
+  await next();
+  assert.equal(packets.length, 2);
+  ipc.emit('picture', {}, 'ack');
+  repair();
+  assert.equal(packets.length, 3);
+  assert.equal(packets[2].keyframe, true);
+  assert.ok(packets[2].timestamp > packets[1].timestamp);
+  assert.equal(packets[2].width, 1280);
 });

@@ -4,182 +4,272 @@ import { createCalls } from '../callSession.ts';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-// Drive the real controller. Only the owner replies and native callbacks are synthetic.
-async function desktop(t, { windows = false, reserve, route, picker = true, canShare = () => true } = {}) {
-  let view, revision = 0;
-  const events = [];
-  const page = { version: 1, peers: ['other'], videoPeers: [], active: null, history: [], missed: 0, seen: 0 };
-  const status = { ready: false, generation: 1, local: 'off', remote: 'off' };
+// Drive the real controller. The device and the home can complete independently.
+async function device(t, { camera = true, ready = true, windows, reserve, picker = true, stopScreen,
+  route, receive = true, incoming = false } = {}) {
+  let view, revision = 0, screenGeneration = 0;
+  const events = [], failures = [], mutes = [];
+  const page = { version: 1, peers: ['other'], videoPeers: ['other'], active: null, history: [], missed: 0, seen: 0 };
+  const status = { ready, generation: 1, local: 'off', remote: 'off' };
+  const ring = { id: 'call', peer: 'other', state: 'ringing', signal: null };
+  const connected = { state: 'connected', signal: { generation: 1, data: 'remote' },
+    peerMedia: { video: receive, screenSend: false, screenReceive: receive } };
+  if (incoming) page.active = { ...ring, mode: 'video', direction: 'incoming' };
+  if (route) page.callsHome = 1;
   const calls = createCalls({
     uuid: () => 'call', approved: peer => peer === 'other', mediaVersion: () => 1,
-    publish: next => { view = next; }, failed: message => events.push(message),
-    homes: route && (() => ({ route, stop() {} })),
+    publish: next => { view = next; }, failed: message => failures.push(message),
+    homes: route && (() => ({ route: async () => route, stop() {} })),
     engine: {
-      get screenSendSupported() { return canShare(); }, screenReceiveSupported: true, videoSupported: false,
+      screenSendSupported: true, screenReceiveSupported: true, videoSupported: camera,
       voiceHome: route && (async () => '{}'),
       voicePermission: async () => { events.push('mic'); return true; },
-      voiceMediaPermission: async () => { events.push('camera'); return false; },
+      voiceMediaPermission: async () => { events.push('mic and camera'); return true; },
       voiceOpen: async () => 'audio', voiceOpenMedia: async () => 'media',
-      voiceConnect: async () => true, voiceMute: async () => true, voiceAlive: async () => true,
+      voiceConnect: async () => true, voiceAlive: async () => true,
+      voiceMute: async (_, muted) => { mutes.push(muted); return true; },
       voiceClose: async () => {}, voiceVisualStatus: async () => ({ ...status }),
+      voiceCamera: async (_, enabled) => {
+        events.push(enabled ? 'camera on' : 'camera off');
+        if (enabled && status.local !== 'off') return false;
+        if (enabled || status.local === 'camera') status.local = enabled ? 'camera' : 'off';
+        return true;
+      },
       ...(windows && {
-        voicePrepareScreen(id) { events.push('prepare ' + id); return true; },
-        voiceScreenIntent(id) { events.push('intent ' + id); return true; },
+        voiceScreenIntent() { events.push('share intent'); return true; },
+        voiceCameraIntent() { events.push('camera intent'); return true; },
       }),
-      voiceScreen: async (id, enabled) => {
-        if (enabled) events.push('picker ' + id);
-        status.local = enabled && picker ? 'screen' : 'off';
-        return !enabled || picker;
+      voiceScreen: async (_, enabled) => {
+        const operation = ++screenGeneration;
+        if (!enabled) {
+          events.push('stop screen');
+          await stopScreen;
+          if (status.local === 'screen') status.local = 'off';
+          return true;
+        }
+        events.push('picker');
+        if (status.local !== 'off' || !await picker) return false;
+        // A stopped native operation can still deliver its older success callback.
+        if (operation === screenGeneration) status.local = 'screen';
+        return true;
       },
     },
     request: async command => {
-      const { action, id, peer } = command;
+      const { action, mode = 'voice' } = command;
       if (action === 'invite') {
-        events.push(command.mode ?? 'voice');
-        page.active = { id, peer, direction: 'outgoing', state: 'ringing', signal: null };
+        events.push('invite ' + mode);
+        page.active = { ...ring, direction: 'outgoing', mode, camera: mode === 'video' };
+      } else if (action === 'accept') {
+        events.push('accept ' + mode);
+        Object.assign(page.active, connected, { camera: mode === 'video' });
       } else if (action === 'screen') {
         if (command.enabled) {
-          events.push('reserve ' + id);
+          events.push('reserve');
           await reserve;
         }
         page.active.screen = command.enabled;
-      } else if (action === 'end' || action === 'cancel') page.active = null;
-      const reply = structuredClone(page);
-      if (command.probe !== 'other') reply.peers = [];
-      return reply;
+      } else if (action === 'camera') page.active.camera = command.enabled;
+      else if (action === 'end' || action === 'cancel') page.active = null;
+      return structuredClone(page);
     },
   });
   t.after(() => calls.dispose());
-  if (route) page.callsHome = 1;
   const wake = () => { calls.wake(++revision); return settle(); };
   const tick = () => { calls.tick(); return settle(); };
   await wake();
-  t.after(view.observe('other'));
-  await settle();
   return {
-    page, status, events, tick, wake, get view() { return view; },
-    async answer(screenReceive = true) {
-      Object.assign(page.active, {
-        state: 'connected', signal: { generation: 1, data: 'remote' },
-        peerMedia: { video: false, screenSend: false, screenReceive },
-      });
-      await wake();
+    page, status, events, failures, mutes, tick, wake, get view() { return view; },
+    async connect(mode = 'voice') {
+      if (incoming) view.answer('call', mode);
+      else {
+        view.start('other', mode);
+        await settle();
+        assert.equal(view.current.phase, 'calling');
+        Object.assign(page.active, connected);
+        await wake();
+      }
+      await settle();
       await tick();
+      assert.equal(view.current.phase, 'active');
     },
   };
 }
 
-test('Share Screen with no camera starts voice and waits for the direct track and presenter grant', async t => {
+test('voice without a camera waits for a direct track, a share gesture and a presenter grant', async t => {
   const grant = Promise.withResolvers();
-  const d = await desktop(t, { windows: true, reserve: grant.promise });
+  const d = await device(t, { camera: false, ready: false, windows: true, reserve: grant.promise });
   assert.equal(d.view.canCall('other', 'video'), false);
-  d.view.startScreen('other');
-  assert.deepEqual(d.events, ['prepare call', 'mic']);
-  await settle();
-  assert.equal(d.view.current.phase, 'calling');
-  await d.answer();
-  assert.equal(d.view.current.phase, 'active');
-  assert.deepEqual(d.events, ['prepare call', 'mic', 'voice']);
+  await d.connect();
+  d.view.screen('call', true);
   d.status.ready = true;
   await d.tick();
-  await d.tick();
-  assert.deepEqual(d.events, ['prepare call', 'mic', 'voice', 'intent call', 'reserve call']);
+  assert.deepEqual(d.events, ['mic', 'invite voice']);
+  d.view.screen('call', true);
+  assert.equal(d.events.at(-1), 'share intent');
+  d.view.screen('call', true);
+  await settle();
+  assert.deepEqual(d.events.slice(2), ['share intent', 'reserve']);
   grant.resolve();
   await settle();
-  await d.wake();
   await d.tick();
   assert.equal(d.view.current.visual.local, 'screen');
-  assert.deepEqual(d.events, ['prepare call', 'mic', 'voice', 'intent call', 'reserve call', 'picker call']);
+  assert.deepEqual(d.events.slice(2), ['share intent', 'reserve', 'picker']);
+  assert.deepEqual(d.failures, []);
 });
 
-test('canceling the system picker leaves voice active without reopening on a poll', async t => {
-  const d = await desktop(t, { picker: false });
-  d.view.startScreen('other');
+test('answering video with audio only allows sharing without opening the camera', async t => {
+  const d = await device(t, { incoming: true });
+  await d.connect('voice');
+  d.view.screen('call', true);
   await settle();
-  d.status.ready = true;
-  await d.answer();
+  assert.equal(d.view.current.visual.local, 'screen');
+  d.view.minimize('call', true);
+  assert.equal(d.view.current.visual.local, 'screen');
+  d.view.screen('call', false);
+  await settle();
+  await d.tick();
+  assert.deepEqual(d.events, ['mic', 'accept voice', 'reserve', 'picker', 'stop screen']);
+  assert.equal(d.view.current.visual.local, 'off');
+  assert.equal(d.view.current.minimized, true);
+  assert.equal(d.view.current.phase, 'active');
+});
+
+for (const mode of ['voice', 'video']) {
+  test(mode + ' can switch camera → screen → camera with no overlap and no unmute', async t => {
+    const stopped = Promise.withResolvers();
+    const d = await device(t, { stopScreen: stopped.promise, windows: mode === 'video' });
+    await d.connect(mode);
+    if (mode === 'voice') {
+      assert.equal(d.view.current.visual.local, 'off');
+      d.view.camera('call', true);
+      await settle();
+    }
+    assert.equal(d.view.current.visual.local, 'camera');
+    d.view.mute('call', true);
+    await settle();
+    d.view.screen('call', true);
+    await settle();
+    assert.equal(d.view.current.visual.local, 'screen');
+    assert.deepEqual(d.events.slice(-3), ['camera off', 'reserve', 'picker']);
+    d.view.camera('call', true);
+    if (mode === 'video') assert.ok(d.events.includes('camera intent'));
+    await settle();
+    assert.equal(d.events.at(-1), 'stop screen');
+    stopped.resolve();
+    await settle();
+    await d.wake();
+    await d.tick();
+    assert.equal(d.view.current.visual.local, 'camera');
+    assert.equal(d.view.current.muted, true);
+    assert.equal(d.mutes.at(-1), true);
+    assert.equal(d.page.active.camera, true);
+    assert.equal(d.page.active.screen, false);
+    assert.deepEqual(d.events.slice(-2), ['stop screen', 'camera on']);
+    assert.deepEqual(d.failures, []);
+  });
+}
+
+test('canceling the picker in video leaves audio active without silently restoring the camera', async t => {
+  const d = await device(t, { picker: false });
+  await d.connect('video');
+  d.view.screen('call', true);
+  await settle();
   await d.wake();
   await d.tick();
   assert.equal(d.view.current.phase, 'active');
   assert.equal(d.view.current.visual.local, 'off');
-  assert.deepEqual(d.events, ['mic', 'voice', 'reserve call', 'picker call']);
+  assert.equal(d.page.active.screen, false);
+  assert.deepEqual(d.events, ['mic and camera', 'invite video', 'camera on', 'camera off', 'reserve', 'picker', 'stop screen']);
 });
 
-test('an answer on a voice-only device or a private home route never opens the picker', async t => {
-  for (const [route, receivesScreen] of [['direct', false], ['peerHome', true]]) {
-    const d = await desktop(t, { route: route === 'direct' ? undefined : async () => route });
-    d.view.startScreen('other');
+test('a voice-only answer or a private home route cannot open a picker', async t => {
+  for (const options of [{ receive: false }, { route: 'peerHome' }]) {
+    const d = await device(t, options);
+    await d.connect();
+    assert.equal(d.view.current.route, options.route ?? 'direct');
+    d.view.screen?.('call', true);
     await settle();
-    d.status.ready = true;
-    await d.answer(receivesScreen);
-    await d.tick();
-    assert.equal(d.view.current.route, route);
-    assert.equal(d.view.current.phase, 'active');
-    if (!receivesScreen) assert.match(d.events.pop(), /can’t receive a shared screen.*Voice is still connected/);
-    assert.deepEqual(d.events, ['mic', 'voice']);
+    assert.deepEqual(d.events, ['mic', 'invite voice']);
+    assert.deepEqual(d.failures, []);
   }
 });
 
-for (const action of ['end', 'minimize']) {
-  test(`a late presenter grant after ${action} cannot open the picker`, async t => {
+test('end, cancel or minimize while awaiting a presenter grant prevents the picker', async t => {
+  for (const action of ['end', 'cancel', 'minimize']) {
     const grant = Promise.withResolvers();
-    const d = await desktop(t, { reserve: grant.promise });
-    d.view.startScreen('other');
+    const d = await device(t, { reserve: grant.promise });
+    await d.connect();
+    d.view.screen('call', true);
     await settle();
-    d.status.ready = true;
-    await d.answer();
-    assert.deepEqual(d.events, ['mic', 'voice', 'reserve call']);
+    assert.equal(d.events.at(-1), 'reserve');
     if (action === 'end') d.view.end('call');
+    else if (action === 'cancel') d.view.screen('call', false);
     else d.view.minimize('call', true);
     grant.resolve();
     await settle();
+    assert.ok(!d.events.includes('picker'));
     if (action === 'end') assert.equal(d.view.current, undefined);
     else {
-      assert.equal(d.view.current.minimized, true);
-      assert.equal(d.view.current.visual.local, 'off');
       assert.equal(d.view.current.visual.pending, false);
+      assert.equal(d.view.current.visual.local, 'off');
+      assert.equal(d.page.active.screen, false);
     }
-    assert.deepEqual(d.events, ['mic', 'voice', 'reserve call']);
-  });
-}
-
-test('a stale share action cannot prepare a screen or ask for permission after the peer goes offline', async t => {
-  const d = await desktop(t, { windows: true });
-  const stale = d.view;
-  d.page.peers = [];
-  await d.wake();
-  stale.startScreen('other');
-  await settle();
-  assert.equal(d.view.current, undefined);
-  assert.deepEqual(d.events, []);
+  }
 });
 
-test('the same peer becomes shareable after the desktop visual probe completes without a camera', async t => {
-  let ready = false;
-  const d = await desktop(t, { windows: true, canShare: () => ready });
-  assert.equal(d.view.startScreen, undefined);
-  ready = true;
-  await d.wake();
-  assert.equal(typeof d.view.startScreen, 'function');
-  assert.equal(d.view.video, false);
-  const old = d.view;
-  ready = false;
-  await d.wake();
-  assert.equal(d.view.startScreen, undefined);
-  old.startScreen('other');
-  await settle();
-  assert.deepEqual(d.events, []);
+test('retained buttons cannot start a camera or picker after minimizing', async t => {
+  for (const source of ['camera', 'screen']) {
+    const d = await device(t, { windows: true });
+    await d.connect();
+    const expanded = d.view;
+    expanded.minimize('call', true);
+    expanded[source]('call', true);
+    await settle();
+    assert.deepEqual(d.events, ['mic', 'invite voice']);
+    assert.equal(d.view.current.visual.local, 'off');
+  }
 });
 
-test('minimizing before the direct track is ready cancels the share, even after restoring', async t => {
-  const d = await desktop(t);
-  d.view.startScreen('other');
+test('minimize invalidates a pending picker even if it reports success after restoring', async t => {
+  const picker = Promise.withResolvers();
+  const d = await device(t, { picker: picker.promise });
+  await d.connect();
+  d.view.screen('call', true);
   await settle();
-  await d.answer();
+  assert.equal(d.events.at(-1), 'picker');
   d.view.minimize('call', true);
   d.view.minimize('call', false);
-  d.status.ready = true;
-  await d.tick();
-  assert.equal(d.view.current.visual.ready, true);
-  assert.deepEqual(d.events, ['mic', 'voice']);
+  picker.resolve(true);
+  await settle();
+  assert.equal(d.view.current.visual.local, 'off');
+  assert.equal(d.view.current.visual.pending, false);
+  assert.equal(d.page.active.screen, false);
+  assert.equal(d.events.at(-1), 'stop screen');
+});
+
+test('cancel or minimize during a delayed screen stop prevents a late camera start', async t => {
+  for (const cancel of [true, false]) {
+    const stopped = Promise.withResolvers();
+    const d = await device(t, { stopScreen: stopped.promise });
+    await d.connect();
+    d.view.screen('call', true);
+    await settle();
+    assert.equal(d.view.current.visual.local, 'screen');
+    d.view.camera('call', true);
+    await settle();
+    assert.equal(d.view.current.visual.pendingSource, 'camera');
+    if (cancel) d.view.camera('call', false);
+    else {
+      d.view.minimize('call', true);
+      d.view.minimize('call', false);
+    }
+    stopped.resolve();
+    await settle();
+    await d.tick();
+    assert.ok(!d.events.includes('camera on'));
+    assert.equal(d.view.current.phase, 'active');
+    assert.equal(d.view.current.visual.local, 'off');
+    assert.equal(d.view.current.visual.pending, false);
+    assert.equal(d.page.active.screen, false);
+  }
 });

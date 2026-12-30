@@ -7,7 +7,9 @@ import android.os.Build
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.EditText
 import android.widget.PopupMenu
 import androidx.core.view.WindowCompat
@@ -68,10 +70,12 @@ class PepperActionsModule : Module() {
       val display = withContext(Dispatchers.Main) { appContext.currentActivity?.window?.decorView?.display }
       withContext(Dispatchers.Default) { canPlayHdrVideo(display, width, height) }
     }
-    Events("onImagePaste", "onVoiceEnd", "onShare")
+    Events("onImagePaste", "onVoiceEnd", "onShare", "onAssistantRequest")
     OnNewIntent { _ ->
+      if (AssistantRequests.hasPending()) sendEvent("onAssistantRequest", emptyMap<String, Any>())
       if (shares.hasPending()) sendEvent("onShare", emptyMap<String, Any>())
     }
+    AsyncFunction("takeAssistantRequest") { AssistantRequests.take(context) }.runOnQueue(Queues.MAIN)
     AsyncFunction("pendingShare") Coroutine { ->
       withContext(Dispatchers.Main) { shares.pending(appContext) }
     }
@@ -89,12 +93,18 @@ class PepperActionsModule : Module() {
       withContext(Dispatchers.IO) { selectionShare.abort(id) }
     }
     AsyncFunction("syncShareTargets") Coroutine { accountId: String, targets: List<ShareTarget> ->
-      withContext(Dispatchers.Main) { shares.bind(accountId) }
+      withContext(Dispatchers.Main) {
+        AssistantRequests.bind(accountId)
+        shares.bind(accountId)
+      }
       withContext(Dispatchers.IO) { ShareShortcuts.sync(context, accountId, targets) }
     }
     AsyncFunction("donateShare") { accountId: String, peer: String -> ShareShortcuts.used(context, accountId, peer) }
     AsyncFunction("clearShareTargets") Coroutine { ->
-      withContext(Dispatchers.Main) { shares.bind(null) }
+      withContext(Dispatchers.Main) {
+        AssistantRequests.bind(null)
+        shares.bind(null)
+      }
       withContext(Dispatchers.IO) { ShareShortcuts.sync(context, null, emptyList()) }
     }
     AsyncFunction("prepareCameraCapture") Coroutine { uri: String, video: Boolean ->
@@ -327,8 +337,13 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
       if (!isAttachedToWindow || popup != null || maxOf(width, height) == 0) return
       if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return
       pressing = true
-      val scale = (1f - 15f * resources.displayMetrics.density / maxOf(width, height)).coerceAtLeast(0.88f)
-      animate().scaleX(scale).scaleY(scale).setDuration(200).setInterpolator(DecelerateInterpolator())
+      // Contract by a consistent distance. Limit vertical travel for a tall
+      // paragraph and keep the system's long-press timeout, including TalkBack.
+      val side = maxOf(width.toFloat(), height / 2f, 1f)
+      val scale = (1f - 15f * resources.displayMetrics.density / side).coerceAtLeast(0.7f)
+      val duration = (ViewConfiguration.getLongPressTimeout() - ViewConfiguration.getTapTimeout())
+        .coerceIn(1, 300).toLong()
+      animate().scaleX(scale).scaleY(scale).setDuration(duration).setInterpolator(LinearInterpolator())
     }
     override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
       releasePress()

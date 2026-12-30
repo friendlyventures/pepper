@@ -763,10 +763,10 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   const pendingMedia = mine && (message.image || message.attachment) &&
     (status === 'queued' || album?.some(item => item.status === 'queued'));
   const progress = pendingMedia && message.image && <PhotoUpload row={row}/>;
-  const show = (x: number, y: number, origin: EventTarget) => {
+  const show = (x: number, y: number, origin: EventTarget, bubble: HTMLElement) => {
     const text = origin instanceof Element && origin.closest('.chat-text, .chat-card, .chat-bubble > .chat-reactions');
     const target = text ? caption : message;
-    menu({ message: target, slide: message, album, x, y, removable: removable && target === caption,
+    menu({ message: target, slide: message, album, x, y, bubble, removable: removable && target === caption,
       reactionTarget: text && separateCaption ? 'caption' : undefined });
   };
   const openLink = (link: WebLink) => void openExternal(link.destination ? { confirm: link.href } : link.href)
@@ -791,7 +791,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
           e.preventDefault();
           const frame = (e.target instanceof Element ? e.target : e.currentTarget).getBoundingClientRect();
-          show(frame.left + frame.width / 2, frame.top + frame.height / 2, e.target);
+          show(frame.left + frame.width / 2, frame.top + frame.height / 2, e.target, e.currentTarget);
         }}
         onContextMenuCapture={e => {
           if (selection || (e.target instanceof Element && e.target.closest('dialog'))) return;
@@ -799,7 +799,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           const range = window.getSelection();
           if (range && !range.isCollapsed && range.containsNode(e.currentTarget, true)) return;
           e.preventDefault();
-          show(e.clientX, e.clientY, e.target);
+          show(e.clientX, e.clientY, e.target, e.currentTarget);
         }}>
         {run && showAuthor && <bdi className="chat-author" style={{ color: 'var(--' + run.colorKey + ')' }}>{run.author.name}</bdi>}
         {message.forwardedFrom && <ForwardLabel name={message.forwardedFrom}/>}
@@ -872,14 +872,14 @@ type Props = {
   sidebar?: SidebarAction;
   onGalleryOpen?: () => void;
   match?: Message; needle?: string; closeSearch?: () => void; inlineSearch: boolean;
-  find: () => void; target?: Message; handled: () => void; visit?: number;
+  find: () => void; target?: Message; handled: () => void; visit?: number; callVisit?: number;
 };
 
 export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
+function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -903,6 +903,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
   // An explicit selection (including this same conversation from a search
   // result or notification) returns to the existing transcript.
   const [profile, setProfile] = useState<{ visit: number; author?: string }>();
+  useLayoutEffect(() => setProfile(undefined), [callVisit]);
   const author = profile?.visit === visit ? profile.author : undefined;
   const resolved = author ? groupMemberProfile(peer, author, chat) : undefined;
   const portrait = resolved?.kind === 'self' ? undefined : resolved;
@@ -1239,6 +1240,6 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         closeSearch?.();
         setPending({ reply: item });
       } : undefined}/>}
-    {location.point && <LocationViewer point={location.point} close={location.close} />}
+    {location.point && <LocationViewer point={location.point} sender={location.sender} close={location.close} />}
   </section>;
 }

@@ -9,7 +9,23 @@ function callTones(binary, launch, audible) {
   let current;
   let ringing;
   let direct = false;
+  let dialing;
   let recent;
+  let finished;
+
+  // Live effects follow the selected WASAPI endpoint. Repeated events for
+  // one phase share a single acknowledgement and cannot restart the mix.
+  function progress(session, cue) {
+    if (session.progress?.cue === cue) return session.progress.ready;
+    if (cue === 'connected' && session.chimed) return false;
+    if (cue === 'connected') session.chimed = true;
+    const ready = session.worker.send({ op: 'tone', cue }).catch(() => false);
+    const request = session.progress = { cue, ready };
+    void ready.then(ok => {
+      if (!ok && session.progress === request) session.progress = undefined;
+    });
+    return ready;
+  }
 
   function stop(id) {
     if (!current || (id && id !== current.id)) return;
@@ -21,10 +37,14 @@ function callTones(binary, launch, audible) {
     player.proc.kill();
   }
 
-  function close(id) {
+  // The invite can fail before the transport worker exists. Only the
+  // attempt which used the permission grant gets a final sound on close.
+  function close(id, worker = false) {
+    if (!worker && dialing !== id) return;
+    dialing = undefined;
     if (current?.id === id && !finish.has(current.cue)) stop(id);
     if (ringing?.id === id) ringing = undefined;
-    recent = { id, until: performance.now() + 3000 };
+    if (finished !== id) recent = { id, until: performance.now() + 3000 };
   }
 
   function snapshot(body, group = false) {
@@ -49,26 +69,33 @@ function callTones(binary, launch, audible) {
     if (cue === 'stop') {
       stop(id);
       if (session?.id === id && session.phase === 'live')
-        return session.worker.send({ op: 'tone', cue }).catch(() => false);
+        return progress(session, cue);
       return true;
     }
-    if (!audible() || (session && session.id !== id)) return false;
+    if (finished === id || (session && session.id !== id)) return false;
     let ms = loop.has(cue) ? 30000 : 2000;
     if (cue === 'incoming' || cue === 'ringback') {
       if (session || ringing?.id !== id || (cue === 'incoming') !== ringing.incoming) return false;
       ms = Math.min(ms, ringing.until - Date.now());
       if (ms <= 0) return false;
     } else if (cue === 'connecting') {
-      if (!session && !granted) return false;
+      if (session?.phase === 'live' || (!session && !granted)) return false;
+      dialing = id;
     } else if (cue === 'connected' || cue === 'reconnecting') {
       if (session?.phase !== 'live') return false;
       stop(id);
-      return session.worker.send({ op: 'tone', cue }).catch(() => false);
+      return audible() && progress(session, cue);
     } else if (finish.has(cue)) {
-      if (current && current.id !== id) return false;
-      if (!session && !granted && (recent?.id !== id || performance.now() >= recent.until)) return false;
-      recent = undefined;
+      if (current && current.id !== id && !finish.has(current.cue)) return false;
+      if (!session && !(granted && dialing === id) &&
+          (recent?.id !== id || performance.now() >= recent.until)) return false;
+      finished = id;
+      dialing = recent = undefined;
     } else return false;
+    if (!audible()) {
+      stop(id);
+      return false;
+    }
     if (current?.id === id && current.cue === cue) return current.ready;
     stop();
     const proc = launch(binary, ['--voice-tone', cue], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -91,7 +118,7 @@ function callTones(binary, launch, audible) {
   function reset() {
     stop();
     direct = false;
-    recent = ringing = undefined;
+    dialing = recent = finished = ringing = undefined;
   }
   return { play, snapshot, close, reset };
 }

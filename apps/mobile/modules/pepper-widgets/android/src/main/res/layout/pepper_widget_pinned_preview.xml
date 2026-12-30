@@ -1,0 +1,22 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/PepperWidgetCard">
+  <TextView style="@style/PepperWidgetTitle" android:text="@string/pepper_widget_pinned"
+      android:drawableStart="@drawable/pepper_widget_pin" />
+  <LinearLayout style="@style/PepperWidgetRow">
+    <LinearLayout style="@style/PepperWidgetItem">
+      <TextView style="@style/PepperWidgetIcon" android:text="MC" android:background="@drawable/pepper_widget_avatarblue" />
+      <TextView style="@style/PepperWidgetLabel" android:text="Maya" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <TextView style="@style/PepperWidgetIcon" android:text="TK" android:background="@drawable/pepper_widget_avatarpeach" />
+      <TextView style="@style/PepperWidgetLabel" android:text="Tara" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <TextView style="@style/PepperWidgetIcon" android:text="SL" android:background="@drawable/pepper_widget_avatarsky" />
+      <TextView style="@style/PepperWidgetLabel" android:text="Sam" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <TextView style="@style/PepperWidgetIcon" android:text="EL" android:background="@drawable/pepper_widget_avatarviolet" />
+      <TextView style="@style/PepperWidgetLabel" android:text="Eli" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

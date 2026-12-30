@@ -3,6 +3,7 @@ import AVFoundation
 import CallKit
 import Foundation
 import PushKit
+import UIKit
 
 final class RingCall {
   let uuid = UUID()
@@ -10,6 +11,9 @@ final class RingCall {
   var state: RingState
   var handle: UInt64 = 0
   var audio: OpaquePointer?
+  // Borrowed from the active ring worker. Never close it as a direct call.
+  var borrowed: UInt64 = 0
+  @MainActor var visual: (owner: UUID, session: AppleVisualSession)?
   var muted = false
   // A newer mandatory delivery can race the previous worker's cancel
   // poll. It has a CallKit report only, no native handle or audio.
@@ -30,6 +34,63 @@ final class RingCall {
 
   init(_ invite: RingInvite, now: UInt64) {
     state = RingState(invite: invite, received: now)
+  }
+}
+
+extension AppleRing {
+  // The ordinary authenticated bridge may borrow visual controls only
+  // after CallKit won and activated this exact call. Never activate audio
+  // here. Rust independently checks the live media lease on every access.
+  func withVisual(_ id: String, owner: UUID, adopting event: String? = nil,
+                  perform: @escaping @MainActor (AppleVisualSession?) -> Void) {
+    queue.async { [self] in
+      guard let call, call.state.callID?.uuidString.lowercased() == id,
+            call.state.activated, call.audio != nil, call.borrowed != 0,
+            authorized, (registration?.expiresAt ?? 0) > now else {
+        DispatchQueue.main.async { perform(nil) }
+        return
+      }
+      let handle = call.borrowed
+      let eligible = event.map { call.state.canAdopt(id: id, event: $0) } ?? true
+      DispatchQueue.main.async {
+        guard eligible, UIApplication.shared.isProtectedDataAvailable else { perform(nil); return }
+        if event != nil {
+          guard UIApplication.shared.applicationState == .active,
+                call.visual == nil || call.visual?.owner == owner,
+                AppleVisualSession.upgrade(handle) else { perform(nil); return }
+          if call.visual == nil {
+            call.visual = (owner, AppleVisualSession(id: id, handle: handle))
+          }
+        }
+        perform(call.visual?.owner == owner ? call.visual?.session : nil)
+      }
+    }
+  }
+
+  func detachVisual(_ id: String, event: String, owner: UUID, resolve: @escaping Reply) {
+    queue.async { [self] in
+      guard let call, call.state.callID?.uuidString.lowercased() == id,
+            call.state.invite.event.uuidString.lowercased() == event else { resolve(false); return }
+      DispatchQueue.main.async {
+        guard let visual = call.visual, visual.owner == owner else { resolve(false); return }
+        call.visual = nil
+        visual.session.detach()
+        resolve(true)
+      }
+    }
+  }
+
+  // A bridge reload relinquishes only the optional visual track. The
+  // system's call, mute state and microphone survive independently.
+  func visualLifecycle(owner: UUID, foreground: Bool?) {
+    queue.async { [self] in
+      guard let call else { return }
+      DispatchQueue.main.async {
+        guard let visual = call.visual, visual.owner == owner else { return }
+        if let foreground { visual.session.setForeground(foreground) }
+        else { visual.session.detach(); call.visual = nil }
+      }
+    }
   }
 }
 
@@ -227,6 +288,7 @@ extension AppleRing: CXProviderDelegate {
       end(session, .failed)
       return
     }
+    session.borrowed = borrowed
     session.audio = io
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self, weak session] in
@@ -244,6 +306,11 @@ extension AppleRing: CXProviderDelegate {
     _ = session.state.stop()
     session.timer?.cancel()
     session.pump?.cancel()
+    session.borrowed = 0
+    DispatchQueue.main.async {
+      session.visual?.session.close()
+      session.visual = nil
+    }
     session.observers.forEach { NotificationCenter.default.removeObserver($0) }
     if session.handle != 0 {
       _ = pepper_ring_audio(session.handle, false, true)

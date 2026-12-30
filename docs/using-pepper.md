@@ -16,6 +16,12 @@ Keep access to both the node and your passkey. A passkey alone can’t restore a
 
 On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
 
+## Open Pepper from a widget
+
+In your device’s Home Screen widget gallery, choose **Pepper**. Add **Pinned chats** to jump to the first chats you pinned, or **Shortcuts** to start a new message and open Saved Messages. Wider widgets also offer Chats and Contacts. On iOS 16 the small size opens only the first pin or New message.
+
+Widgets belong to this device. Your pin order follows your account. After Pepper syncs, the system refreshes the widget on its own schedule. Anyone who can see your Home Screen may see names and pictures in **Pinned chats**. Neither widget shows message text.
+
 ## Make a voice call
 
 Select your contact’s name or photo at the top of the chat, then choose **Voice**. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
@@ -38,13 +44,15 @@ With **Previews** on, the incoming call screen can show the caller’s name afte
 
 If Android didn’t ring, check **Settings → Notifications → Calls on this device**. When available, the note below the switch shows what happened to the last call alert on this phone. It doesn’t record names, numbers or conversations.
 
-You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
+You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. A soft pulse means Pepper is trying to connect. Ringback starts when a compatible device confirms it displayed the incoming call. Older versions may stay on **Calling** until someone answers. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
 ## Video calls and screen sharing
 
 Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. On phones with two supported cameras, use **Flip camera** to switch views.
 
-Choose **Call & share** on a contact’s profile to start a voice call. When you’re connected directly and both devices support sharing, choose what to show in the system picker. You can also choose **Share** or **Share screen** during a direct call. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
+Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and keeps your microphone setting. Switching back to the camera stops sharing. Pepper leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to continue with audio.
+
+If you answered from the lock screen, unlock the device and open Pepper on that same device. On compatible versions, camera and sharing controls appear when both ends of the direct call are ready. Opening Pepper keeps the camera off. Calls using a private audio forwarder continue with audio only.
 
 You can share from a compatible Windows PC or Mac, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
 
@@ -69,6 +77,14 @@ Contact links work once within 24 hours. In **Settings → Invitations**, revoke
 **If someone needs an account on your node**, the owner can choose **Settings → Pepper Node → Invite to my node**. The private invitation works once for up to 24 hours. After installing Pepper, the recipient reopens the invitation and registers. They and the owner become contacts automatically.
 
 Send private links intact to the intended person. Share the public download page freely. Keep the node’s reusable registration QR code private.
+
+### Use Siri or Google Assistant
+
+On iPhone, try “Open a chat in Pepper,” “Write a message in Pepper,” “Make a voice call in Pepper,” or “Make a video call in Pepper.” Siri asks for a name and, for messages, what you want to say. You can also find these actions in the Shortcuts app.
+
+On Android devices where Google Assistant offers Pepper actions, try “Find Maya in Pepper” or “Call Maya on Pepper.” Message and call requests require U.S. English. Availability depends on Google’s separate App Actions review.
+
+Unlock the phone and check the recipient in Pepper. If more than one chat matches, choose the one you want. You can edit a dictated message without changing a draft in the conversation. Tap **Send**, **Voice call** or **Video call** to confirm. Calls through the assistant are one-to-one.
 
 ### Groups and profiles
 

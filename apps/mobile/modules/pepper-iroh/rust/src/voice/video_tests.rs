@@ -19,6 +19,70 @@ fn select(h: u64, generation: u64, source: &str) -> Option<u64> {
 }
 
 #[test]
+fn late_video_requires_both_owners_and_keeps_audio() {
+    let _guard = DEVICES.lock().unwrap();
+    let a = Device::new(true);
+    let b = Device::new(false);
+    let upgrade = r#"{"op":"upgrade"}"#;
+    assert!(video(a.0, upgrade).is_none());
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    assert!(video(a.0, upgrade).is_some());
+    audio(&a, &b);
+    assert_eq!(info(a.0)["ready"], false);
+    assert!(select(a.0, 1, "camera").is_none());
+    assert!(video(b.0, upgrade).is_some());
+    wait(|| info(a.0)["ready"] == true && info(b.0)["ready"] == true);
+    for (from, to, kind, source) in [(a.0, b.0, 1, "camera"), (b.0, a.0, 2, "screen")] {
+        assert_eq!(info(from)["local"], "off");
+        let frame = Metadata {
+            generation: 1,
+            epoch: select(from, 1, source).unwrap(),
+            timestamp_us: 1,
+            width: 16,
+            height: 16,
+            kind,
+            keyframe: 1,
+        };
+        assert!(video_send(from, frame, IDR));
+        wait(|| video_read(to).is_some_and(|(m, bytes)| m.kind == kind && bytes == IDR));
+        assert!(video(from, upgrade).is_some());
+        assert_eq!(info(from)["local"], source);
+        assert!(select(from, 1, "off").is_some());
+        wait(|| info(to)["remote"] == "off");
+        assert!(!video_send(from, frame, IDR));
+    }
+    let _approved = trial([a.0, b.0], 1, 1);
+    replace([a.0, b.0], 2);
+    wait(|| {
+        [a.0, b.0]
+            .iter()
+            .all(|&h| info(h)["generation"] == 2 && info(h)["ready"] == true)
+    });
+    assert!(select(b.0, 2, "screen").is_some());
+    command(a.0, json!({"op":"directRevoke","generation":2})).unwrap();
+    wait(|| {
+        status(a.0) == 1
+            && status(b.0) == 1
+            && info(a.0)["ready"] == false
+            && info(b.0)["ready"] == false
+    });
+    assert!(select(a.0, 2, "camera").is_none());
+    audio(&a, &b);
+    replace([a.0, b.0], 3);
+    wait(|| info(a.0)["ready"] == true && info(b.0)["ready"] == true);
+    assert_eq!(info(b.0)["local"], "off");
+    assert!(select(a.0, 3, "camera").is_some());
+    assert!(video(a.0, r#"{"op":"detach"}"#).is_some());
+    assert_eq!(info(a.0)["ready"], false);
+    assert!(select(a.0, 3, "screen").is_none());
+    audio(&a, &b);
+}
+
+#[test]
 fn video_is_opt_in_and_retires_before_voice_fallback() {
     let _guard = DEVICES.lock().unwrap();
     let legacy = Device::new(true);

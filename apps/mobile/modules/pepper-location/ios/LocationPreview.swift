@@ -57,10 +57,19 @@ final class LocationPreview: ExpoView {
       UITraitCollection(displayScale: scale),
       UITraitCollection(userInterfaceStyle: scene.dark ? .dark : .light)
     ])
-    // Same Mercator zoom 15 as the Android thumbnail. Center the coordinate
+    // Keep the small tile legible under the pin. Leave businesses and other
+    // points of interest available on the interactive map.
+    if #available(iOS 17, *) {
+      let style = MKStandardMapConfiguration()
+      style.pointOfInterestFilter = .excludingAll
+      options.preferredConfiguration = style
+    } else {
+      options.pointOfInterestFilter = .excludingAll
+    }
+    // Same Mercator zoom 16 as the Android thumbnail. Center the coordinate
     // precisely under the marker's dot, regardless of card aspect ratio.
     let center = MKMapPoint(scene.pin)
-    let unit = MKMapRect.world.width / Double(256 << 15)
+    let unit = MKMapRect.world.width / Double(256 << 16)
     let w = bounds.width * unit, h = bounds.height * unit
     options.mapRect = MKMapRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
     let snapshotter = MKMapSnapshotter(options: options)

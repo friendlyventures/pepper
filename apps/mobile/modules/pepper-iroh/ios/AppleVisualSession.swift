@@ -1,4 +1,7 @@
 import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
 #if os(macOS)
 import AppKit
 
@@ -87,6 +90,15 @@ private struct VideoPort {
     return reply?["ok"] == true
   }
 
+  func upgrade() -> Bool {
+    let reply: [String: Bool]? = command(#"{"op":"upgrade"}"#)
+    return reply?["ok"] == true
+  }
+
+  func detach() {
+    let _: [String: Bool]? = command(#"{"op":"detach"}"#)
+  }
+
   func status() -> Status? { command(#"{"op":"status"}"#) }
 
   func source(_ name: String, generation: UInt64) -> UInt64? {
@@ -127,6 +139,10 @@ private struct VideoPort {
 
   nonisolated static func enable(_ handle: UInt64) -> Bool { VideoPort(handle: handle).enable() }
 
+  // Called only after the authenticated owner response confirms the pair.
+  // No source or device is requested here. Wait for mutual transport readiness.
+  nonisolated static func upgrade(_ handle: UInt64) -> Bool { VideoPort(handle: handle).upgrade() }
+
   private let id: String
   private let port: VideoPort
   private let permission: AppleCamera.Permission
@@ -148,7 +164,7 @@ private struct VideoPort {
     #if os(macOS)
     foreground && privacy?.permitsStart == true
     #else
-    foreground
+    foreground && UIApplication.shared.isProtectedDataAvailable
     #endif
   }
   private var screenEpoch: UInt64?
@@ -194,6 +210,11 @@ private struct VideoPort {
     stopScreen(signal: true)
     stopCamera(signal: true)
     clearRemote()
+  }
+
+  func detach() {
+    close()
+    port.detach()
   }
 
   func setForeground(_ value: Bool) {

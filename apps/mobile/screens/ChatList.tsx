@@ -1,4 +1,4 @@
-import { type NativeStackHeaderItem, Stack, useFocusEffect, useRouter } from 'expo-router';
+import { type NativeStackHeaderItem, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
@@ -389,9 +389,23 @@ export function ChatsFrame({ selected, children }: {
   // under a finger. Only the Calls destination depends on a working engine.
   const mainMenu = connection !== 'demo' && connection !== 'revoked';
   const [drawer, setDrawer] = useState(false);
+  const [contactsVisit, setContactsVisit] = useState(0);
+  const { widget } = useLocalSearchParams<{ widget?: string }>();
+  useFocusEffect(useCallback(() => {
+    if (selected || !widget) return;
+    router.setParams({ widget: undefined });
+    if (!mainMenu || compose) return;
+    if (widget === 'contacts') setContactsVisit(value => value + 1);
+    setDrawer(widget === 'contacts');
+    if (widget === 'compose') setCompose('message');
+  }, [selected, widget, router, mainMenu, compose]));
   useFocusEffect(useCallback(() => () => setDrawer(false), [setDrawer]));
   if (drawer && (!showList || !mainMenu || chat.calls?.current && !chat.calls.current.minimized)) setDrawer(false);
-  const openMenu = () => mainMenu ? setDrawer(!drawer) : router.navigate('/settings');
+  const openMenu = () => {
+    if (!mainMenu) return router.navigate('/settings');
+    if (!drawer) setContactsVisit(0);
+    setDrawer(!drawer);
+  };
   const menuIcon = mainMenu ? 'line.3.horizontal' : 'gearshape';
   const menuLabel = mainMenu ? 'Main menu' : 'Settings';
   const menuID = mainMenu ? 'open-main-menu' : 'open-settings';
@@ -467,7 +481,7 @@ export function ChatsFrame({ selected, children }: {
           return items;
         } : undefined,
       }} />
-      <MainDrawer visible={drawer} close={() => setDrawer(false)} open={open}
+      <MainDrawer visible={drawer} contactsVisit={contactsVisit} close={() => setDrawer(false)} open={open}
         share={share} newGroup={() => setCompose('group')} listWidth={width}
         style={selected ? { marginLeft: -rail.left, marginRight: -rail.right } : undefined}
         detail={children(width > 0, screen.vertical)}>

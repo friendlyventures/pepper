@@ -197,7 +197,7 @@ import AppKit
     // The mobile bridge exposes this lease on iOS. Exercise it with the
     // audio fixture, including the case where JS stops executing entirely.
     let expired = DispatchSemaphore(value: 0)
-    let active = AppleVoiceSession(authorized: { true }, audioFocus: { _, on in
+    let active = AppleVoiceSession(authorized: { true }, videoSupported: true, audioFocus: { _, on in
       if !on { expired.signal() }
     }, notifications: { center })
     active.permission(result(true))
@@ -222,12 +222,36 @@ import AppKit
     wait()
     active.connect(id, offer: "peer", muted: true, resolve: result(true))
     wait()
+    // Adopt only the existing audio handle, without another mic or camera.
+    let starts = start_count()
+    active.adoptVisual(id, event: "other-event", resolve: result(false))
+    wait()
+    active.adoptVisual("stale", event: "", resolve: result(false))
+    wait()
+    func waitForMain() {
+      let timeout = Date().addingTimeInterval(0.5)
+      while done.wait(timeout: .now()) != .success {
+        precondition(Date() < timeout)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+      }
+    }
+    active.adoptVisual(id, event: "", resolve: result(true))
+    waitForMain()
+    active.detachVisual(id, event: "other-event", resolve: result(false))
+    wait()
+    active.detachVisual(id, event: "", resolve: result(true))
+    waitForMain()
+    active.detachVisual(id, event: "", resolve: result(false))
+    waitForMain()
+    precondition(start_count() == starts)
     active.withAudio(id) { claim, _ in
       claim?.dismissRoute = { fatalError("already dismissed") }
       done.signal()
     }
     wait()
     active.setForeground(false)
+    active.adoptVisual(id, event: "", resolve: result(false))
+    wait()
     // Selection racing background can retire its picker, never change output.
     active.withAudio(id, dismissing: true) { claim, io in
       precondition(claim?.dismissRoute != nil && io == nil)

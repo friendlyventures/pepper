@@ -91,7 +91,7 @@ async function verify() {
     await inspect("document.getElementById('map').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true}))");
     await delay(500);
     assert.ok(await inspect('Math.abs(map.center.longitude - pin.coordinate.longitude) > 0.0001'));
-    await js("document.querySelector('.win-location-viewer header button').click()");
+    await js(`document.querySelector('.win-location-viewer [aria-label="Center on pin"]').click()`);
     await delay(1200);
     assert.ok(await inspect('Math.abs(map.center.longitude - pin.coordinate.longitude) < 0.00001'));
     await inspect("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");

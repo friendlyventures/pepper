@@ -93,8 +93,8 @@ class PepperIrohModule : Module() {
     }
   }
 
-  private fun action(lease: CallLease, name: String) {
-    val data = mutableMapOf<String, Any>("id" to lease.id, "action" to name)
+  private fun action(lease: CallLease, name: String, id: String = lease.id) {
+    val data = mutableMapOf<String, Any>("id" to id, "action" to name)
     if (name == "mute") data["muted"] = lease.muted
     // The native command is already applied even when React is tearing down.
     if ((appContext.reactContext as? ReactContext)?.hasActiveReactInstance() == true) sendEvent("onVoiceAction", data)
@@ -183,20 +183,62 @@ class PepperIrohModule : Module() {
     main.postDelayed(deadline, 60_000)
     // The microphone prompt itself can pause the Activity. Wait for both
     // the result and resume; permission alone never starts voice I/O.
-    permissions.askForPermissions({
-      main.post {
-        if (permission === promise) {
-          received = true
-          if (foreground) finishPermission(true)
+    try {
+      permissions.askForPermissions({
+        main.post {
+          if (permission === promise) {
+            received = true
+            if (foreground) finishPermission(true)
+          }
         }
-      }
-    }, *required)
+      }, *required)
+    } catch (_: Exception) {
+      if (permission === promise) finishPermission(false)
+    }
   }
 
   private fun hasCameraPermission() = foreground &&
     appContext.reactContext?.checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED
 
   private fun visuals(id: String) = voice.visual(id) as? CallVideoSession
+    ?: IncomingCalls.visual(this)?.takeIf { it.id == id }?.session
+
+  private fun videoSession(id: String, handle: Long): CallVideoSession {
+    val context = checkNotNull(appContext.reactContext).applicationContext
+    return CallVideoSession(id, handle, displays, ::hasCameraPermission, { handler ->
+      CameraInput(context, handler) {
+        @Suppress("DEPRECATION")
+        (appContext.currentActivity?.windowManager?.defaultDisplay?.rotation ?: 0) * 90
+      }
+    })
+  }
+
+  private fun adoptVisual(id: String, event: String): Boolean {
+    val app = appContext.reactContext ?: return false
+    fun allowed() = foreground && app.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+      app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+    if (!allowed() || !(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)) return false
+    fun open(handle: Long): CallVideoSession? {
+      val video = videoSession(id, handle)
+      if (!video.adopt()) return null
+      if (allowed()) return video
+      video.close()
+      return null
+    }
+    if (event.isEmpty()) return voice.adoptVisual(id, ::open)
+    return supportsRinging && IncomingCalls.adoptVisual(this, id, event, ::open)
+  }
+
+  private fun detachVisual(id: String, event: String): Boolean {
+    val video = if (event.isEmpty()) voice.detachVisual(id)
+      else IncomingCalls.detachVisual(this, id, event)
+    if (video == null) return false
+    main.post {
+      upgrade?.takeIf { it.session === video }?.finish(false)
+      sharing?.takeIf { it.session === video }?.finish()
+    }
+    return true
+  }
 
   // The OS dialog pauses the host. Only that specific prompt may preserve
   // an existing audio session, and only until stop, timeout, or a decision.
@@ -274,7 +316,7 @@ class PepperIrohModule : Module() {
   }
   @Volatile private var sharing: Share? = null
   private inner class Share(
-    val call: OngoingCall,
+    val call: ProjectionOwner,
     val session: CallVideoSession,
     val generation: Long,
     val activity: Activity,
@@ -285,10 +327,11 @@ class PepperIrohModule : Module() {
     private val expires = SystemClock.elapsedRealtime() + 30_000L
     private var projection: MediaProjection? = null
     private var consumed = false
+    private var promoted = false
     @Volatile var started = false
 
-    fun allowed() = sharing === this && lease.retained() && (started || SystemClock.elapsedRealtime() < expires)
-    fun live() = allowed() && visuals(lease.id) === session && session.status().let {
+    fun allowed() = sharing === this && call.retained() && (started || SystemClock.elapsedRealtime() < expires)
+    fun live() = allowed() && visuals(call.id) === session && session.status().let {
       it.generation == generation && it.remote != 2 && (started || it.local != 1)
     }
 
@@ -303,10 +346,11 @@ class PepperIrohModule : Module() {
       consumed = true
       if (Build.VERSION.SDK_INT < 34 || activity !== host || host.isDestroyed || host.isFinishing ||
           resultCode != Activity.RESULT_OK || data == null || !live() ||
-          call.service?.projection(call, { finish(notify = true) }) != true) {
+          !call.projection { finish(notify = true) }) {
         finish()
         return
       }
+      promoted = true
       try {
         val manager = checkNotNull(host.getSystemService(MediaProjectionManager::class.java))
         val token = checkNotNull(manager.getMediaProjection(resultCode, data))
@@ -336,29 +380,26 @@ class PepperIrohModule : Module() {
       session.unshare()
       runCatching { projection?.stop() }
       projection = null
-      if (call.stopScreen != null) {
-        call.stopScreen = null
-        if (lease.retained()) call.service?.projection(call, null)
-      }
+      if (promoted && lease.valid()) call.projection(null)
       pending?.resolve(false)
       pending = null
-      if (notify && lease.valid()) action(lease, "stopScreen")
+      if (notify && lease.valid()) action(lease, "stopScreen", call.id)
     }
   }
 
   @Suppress("DEPRECATION")
   private fun screen(id: String, enabled: Boolean, promise: Promise) {
     if (!enabled) {
-      sharing?.takeIf { it.lease.id == id }?.finish()
+      sharing?.takeIf { it.call.id == id }?.finish()
       promise.resolve(true)
       return
     }
-    val call = ongoing
+    val call = ongoing?.takeIf { it.id == id } ?: IncomingCalls.visual(this)
     val host = appContext.currentActivity
     val session = visuals(id)
     val state = session?.status()
     if (!projectionEnabled || host == null || host.isFinishing || host.isDestroyed || !foreground ||
-        call == null || call.lease.id != id || !call.lease.retained() ||
+        call == null || call.id != id || !call.retained() ||
         sharing != null || upgrade != null || permission != null || session == null ||
         state == null || state.generation <= 0 || state.local != 0 || state.remote == 2) {
       promise.resolve(false)
@@ -532,10 +573,12 @@ class PepperIrohModule : Module() {
       main.post {
         if (received) finishPermission(true)
         voice.lease()?.let { visuals(it.id)?.resumeVisual() }
+        IncomingCalls.visual(this@PepperIrohModule)?.session?.resumeVisual()
         upgrade?.takeIf { it.returned }?.finish(true)
       }
     }
     OnActivityEntersBackground {
+      IncomingCalls.visual(this@PepperIrohModule)?.session?.pauseVisual()
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       group.close()
@@ -546,6 +589,7 @@ class PepperIrohModule : Module() {
       else voice.suspendAudio()
     }
     OnActivityDestroys {
+      IncomingCalls.visual(this@PepperIrohModule)?.session?.pauseVisual()
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       group.close()
@@ -553,9 +597,11 @@ class PepperIrohModule : Module() {
       main.post { upgrade?.finish(false) }
     }
     OnDestroy {
+      sharing?.let { main.post { it.finish() } }
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       if (IncomingCalls.listener.get() === this@PepperIrohModule) IncomingCalls.listener.clear()
+      if (supportsRinging) IncomingCalls.worker.execute { IncomingCalls.detachVisual(this@PepperIrohModule) }
       group.close()
       voice.suspendAudio(destroy = true)
       main.post { finishPermission(false); upgrade?.finish(false) }
@@ -599,7 +645,10 @@ class PepperIrohModule : Module() {
         true
       } ?: false
     }
-    Function("voiceBackgroundReady") { id: String -> voice.lease(id)?.retained() == true }
+    Function("voiceBackgroundReady") { id: String ->
+      voice.lease(id)?.retained() == true ||
+        IncomingCalls.visual(this@PepperIrohModule)?.let { it.id == id && it.retained() } == true
+    }
     AsyncFunction("voiceWait") Coroutine { id: String, ms: Double ->
       val lease = voice.lease(id)
       if (lease == null || !ms.isFinite() || ms < 0 || ms > 60_000) false
@@ -626,7 +675,7 @@ class PepperIrohModule : Module() {
     Constant("screenSendSupported") { projectionEnabled }
     Function("voiceScreenPermissionPending") { id: String ->
       val share = sharing
-      share != null && share.lease.id == id && !share.started && share.allowed()
+      share != null && share.call.id == id && !share.started && share.allowed()
     }
     OnActivityResult { activity, result ->
       val share = sharing
@@ -644,18 +693,16 @@ class PepperIrohModule : Module() {
       val request = upgrade
       request != null && request.id == id && visuals(id) === request.session
     }
+    AsyncFunction("voiceAdoptVisual") { id: String, event: String, promise: Promise ->
+      ringWork(promise) { adoptVisual(id, event) }
+    }
+    AsyncFunction("voiceDetachVisual") { id: String, event: String, promise: Promise ->
+      ringWork(promise) { detachVisual(id, event) }
+    }
     AsyncFunction("voiceOpenMedia") Coroutine { id: String, caller: Boolean ->
       check(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)
-      val context = checkNotNull(appContext.reactContext).applicationContext
       withContext(Dispatchers.IO) {
-        voice.open(id, caller) { handle ->
-          CallVideoSession(id, handle, displays, ::hasCameraPermission, { handler ->
-            CameraInput(context, handler) {
-              @Suppress("DEPRECATION")
-              (appContext.currentActivity?.windowManager?.defaultDisplay?.rotation ?: 0) * 90
-            }
-          })
-        }
+        voice.open(id, caller) { videoSession(id, it) }
       }
     }
     AsyncFunction("voiceCamera") { id: String, enabled: Boolean, promise: Promise ->
@@ -684,6 +731,9 @@ class PepperIrohModule : Module() {
       connectVoice(id, remote, muted, observed = false)
     }
     AsyncFunction("voiceAlive") { id: String -> voice.alive(id) }
+    AsyncFunction("voiceRing") { id: String, expires: Double ->
+      CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, "incoming", expires) { foreground }
+    }
     AsyncFunction("voiceTone") { id: String, cue: String ->
       CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, cue) { foreground }
     }

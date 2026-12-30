@@ -48,7 +48,7 @@ class LocationPreview(context: Context, appContext: AppContext) : ExpoView(conte
       // Maps SDK 20.1 requires an explicit light scheme for Lite Mode on
       // older Play services. Never request a full map for a dark theme.
       val options = GoogleMapOptions().liteMode(true).mapColorScheme(MapColorScheme.LIGHT)
-        .camera(CameraPosition.fromLatLngZoom(target.pin, 15f))
+        .camera(CameraPosition.fromLatLngZoom(target.pin, 16f))
         .mapToolbarEnabled(false)
       val child = MapView(context, options)
       child.onCreate(null)

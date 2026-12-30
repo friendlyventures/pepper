@@ -38,5 +38,9 @@ test "$(streams sink-inputs)" = "$outputs"
 here=$(dirname "$(realpath "$0")")
 cc -std=gnu11 -Wall -Wextra -Werror -O2 "$here/pulse.c" -lpulse -o "$runtime/check"
 "$runtime/check"
+if [[ ${2:-} == --loopback ]]; then
+  timeout 25s node "$here/loopback.mjs" "$helper"
+  timeout 25s node "$here/loopback.mjs" "$helper" --upgrade
+fi
 test "$(streams source-outputs)" = "$inputs"
 test "$(streams sink-inputs)" = "$outputs"

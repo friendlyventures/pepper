@@ -414,6 +414,18 @@ Use the Iroh device frame path `/v1/calls/ring`. It has no HTTP handler.
 - When the scoped response includes `callsRingback: 1`, send `request.action` of `ringing` with the resolved `request.id` only after CallKit accepts that report or Android confirms that invitation’s notification is present. Resolving the event alone never confirms presentation. Skip the receipt after a stop, rejection, expiry or answer.
 - Send subsequent requests in the same envelope with `request.id` set to the resolved call ID. Use `sync` for a read, and `accept` or `decline` only after explicit action. Only the selected device receives a connected call. Send `lease` every 15 seconds after acceptance to maintain its 45-second lease. When the native phone UI owns the call, ordinary sync can still read the current call and history. Only the native heartbeat renews that voice session. Returning to the app does not add camera or screen sharing capabilities. The same scope supports `signal`, `end`, socket observation and participating-home negotiation for that accepted instance. Signal only connection metadata. Never send media over push or signaling. A node restart restores valid registrations and ends transient invitations.
 
+#### Adding video after a system answer
+
+Wait for the native voice connection before offering visual controls. When the foreground `/v1/calls` page includes `callsAdoptVisual: 1`, the **same paired device** that answered can send the following sync with its full owner token. Use the current incoming call’s `active.id` and `active.ringEvent` and the device’s actual media capabilities.
+
+```json
+{"action":"sync","adoptVisual":{"id":"<call UUID>","event":"<event UUID>"},"media":{"video":true,"screenSend":true,"screenReceive":true}}
+```
+
+Omit `holding` and `probe`. Both devices must have published their connection signals. Only the winning owner sees `active.adoptVisual: true`. A repeated request with the same capabilities leaves the call unchanged. The wake credential cannot request this upgrade. The native heartbeat still owns the audio lease.
+
+Check `active.peerMedia` and confirm both media engines are ready on the current direct connection. Starting the camera or sharing a screen requires a separate user action. Keep voice connected if the capability is absent, a home only supports voice, or an upgrade fails. After a conflict, refresh the current call before retrying. Never carry a request over to another invitation.
+
 #### Three-person voice on one home
 
 Check for `callsGroupVoice: 1` on the foreground call page. An opted-in device sends `{"action":"group","op":"sync"}` to the authenticated owner endpoint `POST /v1/calls` every 15 seconds and when `callsRevision` changes. This renews a separate 45-second foreground lease. Continue regular call sync independently to advertise one-to-one capabilities. A group command never renews or changes those capabilities.

@@ -129,6 +129,17 @@ test('reaction menus keep the strip in place and search inside the transcript at
   }
 });
 
+test('the reaction menu clears selected text in a compact window, or uses a wide side gutter', () => {
+  const text = { left: 10, right: 283, top: 285, bottom: 392 };
+  const compact = messageMenuLayout({ x: 0, y: 0, width: 375, height: 510 }, { x: 30, y: 305 }, 311, true, text);
+  assert.ok(compact.top + compact.maxHeight <= text.top - 8);
+  assert.ok(compact.maxHeight > 250);
+  const photo = { left: 285, right: 518, top: 96, bottom: 534 };
+  const wide = messageMenuLayout({ x: 270, y: 0, width: 660, height: 630 }, { x: 335, y: 430 }, 280, true, photo);
+  assert.ok(270 + wide.left >= photo.right + 8);
+  assert.ok(wide.top + emojiPickerHeight <= 622);
+});
+
 test('the glass header and a growing composer do not trigger early read receipts', () => {
   assert.equal(readableRow(105, 30, 149, 400), false);
   assert.equal(readableRow(355, 35, 149, 400), true);

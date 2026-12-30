@@ -168,7 +168,7 @@ function MediaReactions({ item, children }: { item: Message; children: ReactNode
 // shouldn't rebuild every mounted bubble (including its image and gestures).
 type BubbleProps = BubbleActions & {
   locationSender?: Person;
-  locationVisible?: boolean;
+  locationPreview?: 'visible' | 'held';
   searchNeedle?: string;
   browsing?: boolean;
   gap?: number;
@@ -211,7 +211,7 @@ function QuickReaction({ react, children }: { react: () => void; children: React
   return <GestureDetector gesture={tap}>{children}</GestureDetector>;
 }
 
-const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, gap, accountId, sequence, groupIndex, outgoing, rail, date, retry, motion, target, opening, measure, receipt, previous, contact, original, jump, landing, onHighlightEnd, unreadStart, unreadLanding, onAuthor, onLocation, locationSender, locationVisible, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, availableWidth, outgoingInset }: BubbleProps & { stack?: Stack }) {
+const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, gap, accountId, sequence, groupIndex, outgoing, rail, date, retry, motion, target, opening, measure, receipt, previous, contact, original, jump, landing, onHighlightEnd, unreadStart, unreadLanding, onAuthor, onLocation, locationSender, locationPreview, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, availableWidth, outgoingInset }: BubbleProps & { stack?: Stack }) {
   const { base, color, s } = useStyles();
   const { s: message } = useMessageStyles();
   const item = stack?.photos[stack.index] ?? row;
@@ -268,7 +268,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const prefix = receiptPrefix(showEdited, statusLabel, readTime, noteTime ? time : undefined);
   const overlay = bare && { ...bare, width: bare.width - (mediaTime ? timePlateWidth : shortVideo(item, bare) ? 38 : 0) };
   const actions = { contact, outgoing, delivery, onSelect, onSelectAlbum, onForward, onReply, onEdit,
-    timestamp: motion.showTimestamps && !bare && !emoji ? { time, ref: opening?.footer } : undefined,
+    timestamp: motion.showTimestamps && !bare && !emoji && !point ? { time, ref: opening?.footer } : undefined,
     album: stack?.photos, reactionWidth: media && stack ? media.width : photoWidth,
     parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
@@ -313,8 +313,8 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                 item.image && <TranscriptMedia message={item} corners={corners} width={photoWidth} fillWidth={fillsBubble}
                   joinTop={joinTop} joinBottom={joinBottom} />;
               const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
-                point ? <LocationCard point={point} sender={locationSender} visible={!!locationVisible} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
-                onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
+                point ? <LocationCard point={point} sender={locationSender} preview={locationPreview} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
+                time={motion.showTimestamps ? time : undefined} onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
@@ -537,11 +537,12 @@ function LatestControl({ offset, bottom, railRight, enabled, hasNewer, onPress, 
 // Draft edits shouldn't rerender the message history.
 const MessageHistory = memo(function MessageHistory({
   calls, split,
-  searching, matchKey, needle, typingMembers, onLocation, pendingReadIds, initialUnread, firstUnread, arrivingUnread, focused, syncing,
+  searching, matchKey, needle, typingMembers, onLocation, mapOpen, pendingReadIds, initialUnread, firstUnread, arrivingUnread, focused, syncing,
   ref, offset, headerMotion, rows: messages, active, unread, account, contact, typing, insertions, receipt, retry, onRead, header, bottom, cancel, onAuthor, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, rail, outgoingInset, showTimestamps,
   before: preceding, after: following, hasOlder, hasNewer, loadOlder, loadNewer, latest, resolve, jumpTo, setReadingBack, setRailJump,
 }: BubbleActions & ReturnType<typeof useConversationHistory> & {
   calls?: CallRecord[];
+  mapOpen: boolean;
   split: boolean;
   active: boolean;
   focused: boolean;
@@ -926,7 +927,9 @@ const MessageHistory = memo(function MessageHistory({
             const location = messageLocation(item);
             const props: BubbleProps = {
               locationSender: location?.expiresAt ? (outgoing ? account : contact) : undefined,
-              locationVisible: !!location && active && visibleMedia.has(albumKey(item)),
+              locationPreview: location && visibleMedia.has(albumKey(item))
+                ? active ? 'visible' : mapOpen ? 'held' : undefined
+                : undefined,
               motion, target: opening?.target, receipt: item === latestOutgoing ? receipt : undefined,
               opening, previous: receipts.get(index),
               gap: deletion.gap?.anchor === galleryKey(item) ? deletion.gap.height : undefined,
@@ -1785,7 +1788,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             focused={focused} initialUnread={initialUnread} firstUnread={chat.history?.firstUnread} arrivingUnread={chat.arrivingUnread?.[peer]}
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
               !!chat.history?.previews?.some(m => inConversation(m, peer, account.id))}
-            onLocation={setMapRef}
+            onLocation={setMapRef} mapOpen={focused && !!point && !session.list}
             searching={searching} matchKey={current && messageKey(current)} needle={current ? foldSearch(session.query.trim()) : undefined}
             insertions={insertions} cancel={cancel} ref={list} offset={offset} rail={rail}
             setRailJump={setRailJump} outgoingInset={outgoingInset} receipt={receipt} showTimestamps={showTimestamps}

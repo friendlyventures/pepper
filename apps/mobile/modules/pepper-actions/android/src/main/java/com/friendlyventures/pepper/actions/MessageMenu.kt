@@ -8,12 +8,15 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -21,11 +24,13 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import android.view.animation.OvershootInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // The popup lives outside the inverted transcript. All measurements are in
@@ -167,12 +172,33 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     // Use an application dialog so the editor can own its floating toolbar.
     val theme = if (Color.luminance(surface) > .5f) android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar
       else android.R.style.Theme_DeviceDefault_Dialog_NoActionBar
-    val popup = Dialog(activity, theme).apply {
+    var interactive = false
+    var closing = false
+    var close: (() -> Unit)? = null
+    val popup = object : Dialog(activity, theme) {
+      override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (closing) return true
+        // A quick second tap before the actions appear is a dismissal.
+        if (!interactive && event.actionMasked == MotionEvent.ACTION_DOWN) {
+          cancel()
+          return true
+        }
+        return super.dispatchTouchEvent(event)
+      }
+
+      override fun cancel() {
+        // Back and the backdrop return to the source. Commands and transcript
+        // changes still dismiss immediately, as the row may no longer exist.
+        close?.invoke() ?: super.cancel()
+      }
+    }.apply {
       window!!.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        setWindowAnimations(0)
+        // Zero lets the framework supply its dialog zoom. An explicit empty
+        // style leaves the pressed bubble under our control at the handoff.
+        setWindowAnimations(android.R.style.Animation)
       }
     }
     val frame = safeFrame()
@@ -240,10 +266,63 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     popup.window!!.setLayout(MATCH_PARENT, MATCH_PARENT)
     backdrop.setOnClickListener {
       val editor = popup.currentFocus as? PreviewText
-      if (editor?.hasSelection() == true) editor.clearFocus() else popup.dismiss()
+      if (editor?.hasSelection() == true) editor.clearFocus() else popup.cancel()
     }
     var entering = true
-    var closing = false
+    val host = bubble.rootView
+    // The stack uses the captured row and safe frame. Retire both on
+    // rotation or split-screen resize rather than reusing stale coordinates.
+    val resize = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+      if (r - l != oldR - oldL || b - t != oldB - oldT) popup.dismiss()
+    }
+    // Blur Pepper's content, leaving the dialog, system bars and the decor
+    // overlay used by ReactionFlight sharp. Respect system blur restrictions.
+    val underlay = if (Build.VERSION.SDK_INT >= 31 && host.isHardwareAccelerated &&
+      activity.windowManager.isCrossWindowBlurEnabled) host.findViewById<View>(android.R.id.content) else null
+    val maxDim = if (underlay != null) 58 else reactionDimAlpha
+    val dim = ColorDrawable(Color.BLACK).apply {
+      setBounds(0, 0, host.width, host.height)
+      alpha = 0
+    }
+    val originalAlpha = bubble.alpha
+    val motion = ValueAnimator.ofFloat(0f, 1f).apply { interpolator = LinearInterpolator() }
+    var lastRadius = 0
+    fun shade(fraction: Float) {
+      dim.alpha = (maxDim * fraction).roundToInt()
+      if (Build.VERSION.SDK_INT >= 31 && underlay != null) {
+        val radius = (dp(10) * fraction).roundToInt()
+        if (radius == lastRadius) return
+        lastRadius = radius
+        val r = radius.toFloat()
+        underlay.setRenderEffect(if (radius == 0) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+      }
+    }
+    fun View.scale(factor: Float) {
+      scaleX = factor
+      scaleY = factor
+    }
+
+    // The two windows have independent render queues. Transfer the row only
+    // once its replacement has had a chance to reach the compositor.
+    fun afterDraw(view: View, transfer: () -> Unit) {
+      var pending = true
+      val finish = Runnable {
+        if (pending && popup.isShowing) {
+          pending = false
+          transfer()
+        }
+      }
+      // A window going into the background may never submit that frame.
+      view.postDelayed(finish, 160)
+      val commit = Runnable { if (pending) view.postOnAnimation(finish) }
+      if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
+        view.viewTreeObserver.registerFrameCommitCallback(commit)
+        view.invalidate()
+      } else {
+        view.postOnAnimation(commit)
+      }
+    }
+
     scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
       val origin = IntArray(2)
       backdrop.getLocationOnScreen(origin)
@@ -254,40 +333,109 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       scroll.y = (top - origin[1]).toFloat()
       if (entering) {
         entering = false
-        // The dialog draws in a separate window. Keep the pressed source
-        // until that window has drawn its first frame, even under load.
-        backdrop.postOnAnimation {
-          if (popup.isShowing && !closing) {
-            bubble.alpha = 0f
-            bubble.scaleX = 1f
-            bubble.scaleY = 1f
+        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+          interactive = true
+          bubble.alpha = 0f
+          shade(1f)
+          return@addOnLayoutChangeListener
+        }
+        // Grow the two cards from the edges of the lifted message. The
+        // whole stack moves together so no part clips against its viewport.
+        val startY = (anchor - before - gap - origin[1]).toFloat()
+        val endY = scroll.y
+        val startX = (point[0] - lifted.left - gap - origin[0]).toFloat()
+        val endX = scroll.x
+        val spring = PathInterpolator(.24f, .84f, .22f, 1.09f)
+        menu.pivotX = if (right) menu.width.toFloat() else 0f
+        menu.pivotY = 0f
+        // Begin the reaction wave at the inner edge of the message even
+        // for short bubbles, where that point is in the middle of the strip.
+        tray?.apply {
+          val tip = if (right) lifted.left else lifted.right
+          pivotX = (tip - this.left).coerceIn(0, this.width).toFloat()
+          pivotY = this.height.toFloat()
+        }
+        motion.duration = 480
+        var transferred = false
+        motion.addUpdateListener {
+          val ms = it.animatedFraction * 480
+          // The dialog can submit its first frame before WindowManager
+          // makes it visible. Keep the pressed row until the lift moves.
+          if (!transferred && ms > 0f) {
+            transferred = true
+            fun hideSource() {
+              bubble.alpha = 0f
+              bubble.scale(1f)
+            }
+            if (!syncReactionFrames(host, backdrop, ::hideSource)) hideSource()
+          }
+          val progress = spring.getInterpolation((ms / 340).coerceAtMost(1f))
+          scroll.y = startY + (endY - startY) * progress
+          scroll.x = startX + (endX - startX) * progress
+          lifted.scale(pressedScale + (1f - pressedScale) * progress)
+          menu.scale(.1f + .9f * progress)
+          menu.alpha = (ms / 50).coerceAtMost(1f)
+          interactive = ms >= 50
+          shade((ms / 200).coerceAtMost(1f))
+          tray?.apply {
+            scale(.65f + .35f * progress)
+            alpha = (ms / 150).coerceAtMost(1f)
+            for (i in 0 until childCount) {
+              val cell = getChildAt(i)
+              val distance = abs((cell.left + cell.right) / 2f - pivotX)
+              val delay = 10f + 230f * distance / this.width.coerceAtLeast(1)
+              val phase = ((ms - delay) / 240f).coerceIn(0f, 1f)
+              cell.scale(spring.getInterpolation(phase))
+              cell.alpha = (phase * 4f).coerceAtMost(1f)
+              cell.isEnabled = cell.alpha == 1f
+            }
           }
         }
-        // Lift the entire popup so the moving bubble neither clips at the
-        // viewport edge nor passes behind the action card.
-        scroll.translationY += (anchor - top - before - gap).toFloat()
-        scroll.animate().translationY((top - origin[1]).toFloat())
-          .setDuration(260).setInterpolator(OvershootInterpolator(0.9f))
-        lifted.scaleX = pressedScale
-        lifted.scaleY = pressedScale
-        lifted.animate().scaleX(1f).scaleY(1f)
-          .setDuration(260).setInterpolator(OvershootInterpolator(0.9f))
-        for (card in listOfNotNull(tray, menu)) {
-          card.scaleX = 0.86f
-          card.scaleY = 0.86f
-          card.alpha = 0f
-          card.animate().alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(260).setInterpolator(OvershootInterpolator(0.9f))
+        scroll.y = startY
+        scroll.x = startX
+        lifted.scale(pressedScale)
+        menu.alpha = 0f
+        tray?.alpha = 0f
+        afterDraw(backdrop) {
+          if (!closing) motion.start()
         }
       }
     }
-    // WindowManager's dim layer is independent of the two drawing surfaces.
-    // Keep dimming with the transcript so it cannot flash as the menu moves.
-    val host = bubble.rootView
-    val dim = ColorDrawable(Color.argb(reactionDimAlpha, 0, 0, 0)).apply {
-      setBounds(0, 0, host.width, host.height)
+    close = {
+      if (!closing) {
+        closing = true
+        motion.cancel()
+        motion.removeAllUpdateListeners()
+        if (entering || bubble.alpha != 0f || !bubble.isAttachedToWindow || !popup.isShowing ||
+          (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
+          popup.dismiss()
+        } else {
+          val from = IntArray(2).also(lifted::getLocationOnScreen)
+          bubble.getLocationOnScreen(point)
+          val x = scroll.x
+          val y = scroll.y
+          val start = dim.alpha.toFloat() / maxDim
+          val menuAlpha = menu.alpha
+          val trayAlpha = tray?.alpha ?: 0f
+          motion.interpolator = PathInterpolator(.25f, .1f, .25f, 1f)
+          motion.duration = 200
+          motion.addUpdateListener {
+            val t = it.animatedFraction
+            scroll.x = x + (point[0] - from[0]) * t
+            scroll.y = y + (point[1] + crop - from[1]) * t
+            val fade = (1f - 1.5f * t).coerceAtLeast(0f)
+            menu.alpha = menuAlpha * fade
+            tray?.alpha = trayAlpha * fade
+            shade(start * (1f - t))
+            if (t == 1f) {
+              bubble.alpha = originalAlpha
+              afterDraw(host) { popup.dismiss() }
+            }
+          }
+          motion.start()
+        }
+      }
     }
-    val alpha = bubble.alpha
     var flight: ReactionFlight? = null
     react = react@ { emoji, source ->
       if (closing || !popup.isShowing) return@react
@@ -301,12 +449,11 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
         popup.dismiss()
         return@react
       }
-      scroll.animate().cancel()
-      lifted.animate().cancel()
+      motion.cancel()
       bubble.alpha = 0f
       bubble.scaleX = 1f
       bubble.scaleY = 1f
-      flight = ReactionFlight(host, bubble, alpha, popup, source, emoji, lifted, crop, scroll)
+      flight = ReactionFlight(host, bubble, originalAlpha, popup, source, emoji, lifted, crop, scroll, dim.alpha)
       flight?.start {
         lifted.visibility = View.INVISIBLE
         source.alpha = 0f
@@ -314,12 +461,21 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
         // second preview while the transcript is reclaiming its bubble.
         scroll.visibility = View.INVISIBLE
         host.overlay.remove(dim)
+        val start = dim.alpha.toFloat() / maxDim
+        motion.removeAllUpdateListeners()
+        motion.duration = 208
+        motion.addUpdateListener { shade(start * (1f - it.animatedFraction)) }
+        motion.start()
       }
     }
     popup.setOnDismissListener {
+      host.removeOnLayoutChangeListener(resize)
+      motion.cancel()
+      close = null
+      shade(0f)
       host.overlay.remove(dim)
       flight?.stop()
-      bubble.alpha = alpha
+      bubble.alpha = originalAlpha
       bubble.scaleX = 1f
       bubble.scaleY = 1f
       onDismiss()
@@ -327,6 +483,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     bubble.scaleX = pressedScale
     bubble.scaleY = pressedScale
     popup.show()
+    host.addOnLayoutChangeListener(resize)
     host.overlay.add(dim)
     return popup
   }

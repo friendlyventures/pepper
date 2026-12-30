@@ -2,6 +2,7 @@ use super::*;
 
 fn sync(holding: Option<Uuid>) -> Request {
     Request::Sync {
+        adopt_visual: None,
         after: None,
         probe: None,
         holding,
@@ -60,8 +61,22 @@ async fn foreground_snapshot_cannot_keep_a_dead_native_owner_alive() -> Result<(
     )
     .await?;
     b.call_ring(
-        key,
+        key.clone(),
         json!({"event":event,"request":{"action":"accept","id":id}}),
+    )
+    .await?;
+    b.call_ring(
+        key,
+        json!({"event":event,"request":{"action":"signal","id":id,"generation":1,"data":"phone"}}),
+    )
+    .await?;
+    a.calls(
+        caller.clone(),
+        Request::Signal {
+            id,
+            generation: 1,
+            data: "caller".into(),
+        },
     )
     .await?;
 
@@ -88,6 +103,14 @@ async fn foreground_snapshot_cannot_keep_a_dead_native_owner_alive() -> Result<(
     }
     let caller_view = hub.handle(&a, &caller, sync(None), deadline - 1)?;
     assert!(caller_view["active"].get("peerMedia").is_none());
+    let adopt = serde_json::from_value(json!({"action":"sync",
+        "adoptVisual":{"id":id,"event":event},
+        "media":{"video":true,"screenSend":true,"screenReceive":true}}))?;
+    let active = hub.handle(&b, &phone, adopt, deadline - 1)?;
+    assert_eq!(active["active"]["adoptVisual"], true);
+    assert_eq!(active["active"]["expiresAt"], deadline);
+    assert_eq!(hub.members[&bob].leases[&device].holding, Some(id));
+    assert!(hub.members[&bob].leases[&device].media.is_none());
     let after = hub.handle(&b, &phone, sync(None), deadline)?;
     assert!(after["active"].is_null());
     assert_eq!(after["history"][0]["outcome"], "interrupted");

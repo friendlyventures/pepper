@@ -305,7 +305,7 @@ fn session(
         all(windows, feature = "visual-call"),
         all(target_os = "linux", feature = "linux-visual")
     ))]
-    if let Some(owner) = owner {
+    if owner.is_some() || caller {
         let output = Replies(replies.0.clone());
         thread::spawn(move || visual::run(handle, owner, visuals, output));
     }

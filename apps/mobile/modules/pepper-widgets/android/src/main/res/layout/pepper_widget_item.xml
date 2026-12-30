@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/PepperWidgetItem" android:id="@+id/pepper_widget_item">
+  <TextView style="@style/PepperWidgetIcon" android:id="@+id/pepper_widget_initials" android:visibility="gone" />
+  <ImageView style="@style/PepperWidgetIcon" android:id="@+id/pepper_widget_image" android:scaleType="centerInside" />
+  <TextView style="@style/PepperWidgetLabel" android:id="@+id/pepper_widget_label" />
+</LinearLayout>

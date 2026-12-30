@@ -32,6 +32,7 @@ import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, edit
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
+import { widgets } from './widgets';
 import { validDisplayName } from './pairing';
 import { usePush, revokePush } from './push';
 import { readInbox, readReactionAlerts, withPushPreviews, type PushSnapshot } from './pushInbox';
@@ -448,7 +449,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     try {
       lastSeen.replace([]);
       clearGifCache();
-      await Promise.all([revokePush(), mail.forget(), clearShareTargets()]);
+      await Promise.all([revokePush(), mail.forget(), clearShareTargets(), widgets?.clear(device)]);
       onDisconnect(action);
     } catch {
       // Never reopen a revoked archive because the OS refused local cleanup.
@@ -530,7 +531,6 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     // Capabilities are live. Never advertise a lease on an older runtime or
     // repurpose the mailbox's (possibly relayed) connection for voice.
     let calls: ReturnType<typeof createCalls> | undefined;
-    let latestCalls: CallActions | undefined;
     let mediaVersion: number | undefined;
     let retainingCall = false;
     let supportsContinuation = false;
@@ -599,24 +599,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           }),
           observation: command => observeCall(device, command),
           publish: actions => {
-            latestCalls = actions;
             setCalling(actions ? { device, actions } : undefined);
           },
-          failed(message, retryPeer) {
-            const owner = calls;
-            if (!retryPeer || !owner || !active) return showAlert('Call', message);
-            showAlert('Call', message, [
-              { text: 'Close', style: 'cancel' },
-              { text: 'Call again', onPress() {
-                if (!open() || !active || owner !== calls) return;
-                if (!latestCalls?.canCall(retryPeer, 'voice')) {
-                  showAlert('Call unavailable', 'A new call isn’t available yet. Try again from the chat.');
-                  return;
-                }
-                latestCalls.start(retryPeer, 'voice');
-              } },
-            ]);
-          },
+          failed(message) { showAlert('Call', message); },
         }, {
           engine, self: device.account.id,
           supported: () => groups && open(),

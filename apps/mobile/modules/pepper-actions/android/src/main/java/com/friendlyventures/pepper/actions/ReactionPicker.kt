@@ -83,7 +83,7 @@ internal class ReactionPicker(private val menu: MessageMenu, private val bubble:
     background = menu.ripple(24)
   }
 
-  fun strip(width: Int): View = menu.card(28).apply {
+  fun strip(width: Int) = menu.card(28).apply {
     orientation = LinearLayout.HORIZONTAL
     val capacity = ((width - paddingLeft - paddingRight) / menu.dp(48) - 1).coerceAtLeast(0)
     val visible = bubble.choices.take(capacity).toMutableList()

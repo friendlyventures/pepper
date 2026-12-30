@@ -5,7 +5,7 @@ import { hasUpdateDraft } from '../../shared/composer';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
 import { Bell, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
-import { CallAudio, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
+import { CallAudio, CallTranscript, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
 import { CallHistory, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
 import { SendingClock } from './SendingClock';
 import { settingsTitles, isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
@@ -234,6 +234,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   // Reopening the same peer (e.g. via a notification) should return from
   // profile details without remounting the transcript or its draft.
   const [visit, setVisit] = useState(0);
+  const [callVisit, setCallVisit] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [scope, setScope] = useState<string>();
@@ -430,6 +431,13 @@ export function Inbox({ focused, invitation, dismiss }: {
       setComposeSheet(next);
     } else if (next) open(next);
     else dialog.close();
+  }
+  function callTranscript(id: string) {
+    // Close profile details without starting a new unread visit.
+    stopSearch();
+    setPanel(null);
+    setSelected(id);
+    setCallVisit(previous => previous + 1);
   }
   function select(id: string) {
     open(null, id);
@@ -692,7 +700,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     <button onClick={() => void endSession('logout')}>Exit demo</button>
   </footer> : connection === 'online' && <Offer open={() => open('notifications')} />;
 
-  return <CallAudio.Provider value={audio}>
+  return <CallAudio.Provider value={audio}><CallTranscript.Provider value={callTranscript}>
   {display && calls && <VoiceCall key={display.id} focused={focused} call={display} calls={calls} dismiss={minimize}/>}
   <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
@@ -805,7 +813,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         {page !== 'contacts' && page !== 'requests' && !sheet && toast}
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
-        <Conversation peer={current} visit={visit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+        <Conversation peer={current} visit={visit} callVisit={callVisit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
@@ -832,5 +840,5 @@ export function Inbox({ focused, invitation, dismiss }: {
         close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
   </InvitationCreated.Provider>}
   {calls?.historyOpen && <CallHistory calls={calls} split={layout === 'split'} select={select}/>}
-  </CallAudio.Provider>;
+  </CallTranscript.Provider></CallAudio.Provider>;
 }

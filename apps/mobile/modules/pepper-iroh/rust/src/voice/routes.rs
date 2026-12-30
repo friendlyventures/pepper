@@ -21,6 +21,21 @@ const SWITCH_MARGIN: Duration = Duration::from_millis(20);
 // opcode byte and a probe counter follow. These packets never enter Opus.
 const CONTROL: [u8; 4] = [255; 4];
 
+// Only a late foreground upgrade needs this exchange. Older peers discard
+// unknown control opcodes. A matching ACK on this authenticated direct link
+// gates the normal video hello, so an audio-only peer never triggers a redial.
+const VIDEO_PROBE: u8 = 2;
+const VIDEO_ACK: u8 = 3;
+
+#[derive(Default)]
+struct Upgrade {
+    reply: bool,
+    acknowledged: bool,
+    attempts: u8,
+    sent: Option<Instant>,
+    replied: Option<Instant>,
+}
+
 enum Link {
     Direct(VoiceSession, CancellationToken),
     Home(Arc<Lease>),
@@ -53,6 +68,7 @@ struct Path {
     link: Option<Link>,
     generation: u64,
     video: Option<super::visual::TrackGuard>,
+    upgrade: Upgrade,
     // Keep outstanding samples across a probe interval for high-RTT links.
     sent: [Option<(u64, Instant)>; 5],
     good: Option<Instant>,
@@ -102,6 +118,59 @@ impl Path {
             self.sent.rotate_right(1);
             self.sent[0] = Some((seq, now));
         }
+    }
+
+    fn upgrade_control(&mut self, data: &[u8]) {
+        if data.len() != 13 || data[5..] != self.generation.to_be_bytes() {
+            return;
+        }
+        match data[4] {
+            VIDEO_PROBE => {
+                self.upgrade.reply = true;
+                self.upgrade.attempts = 0;
+            }
+            VIDEO_ACK if self.upgrade.sent.is_some() => self.upgrade.acknowledged = true,
+            _ => {}
+        }
+    }
+
+    fn mutually_ready(&mut self) -> bool {
+        if self.upgrade.acknowledged && !self.upgrade.reply {
+            return true;
+        }
+        let Some(link @ Link::Direct(..)) = &self.link else {
+            return false;
+        };
+        let now = Instant::now();
+        let send = |op| {
+            let mut data = [0; 13];
+            data[..4].copy_from_slice(&CONTROL);
+            data[4] = op;
+            data[5..].copy_from_slice(&self.generation.to_be_bytes());
+            // Advisory datagrams must never tear down healthy audio.
+            let _ = link.send(&data);
+        };
+        let upgrade = &mut self.upgrade;
+        if upgrade.reply
+            && upgrade
+                .replied
+                .is_none_or(|t| now.duration_since(t) >= PING / 2)
+        {
+            send(VIDEO_ACK);
+            upgrade.reply = false;
+            upgrade.replied = Some(now);
+        }
+        if upgrade.acknowledged {
+            return true;
+        }
+        // A peer can remain audio-only until its owner returns to the foreground.
+        // Stop probing after a short burst. A peer probe reopens the exchange.
+        if upgrade.attempts < 10 && upgrade.sent.is_none_or(|t| now.duration_since(t) >= PING) {
+            upgrade.attempts += 1;
+            send(VIDEO_PROBE);
+            upgrade.sent = Some(now);
+        }
+        false
     }
 
     fn control(&mut self, mut data: Vec<u8>, now: Instant) {
@@ -255,11 +324,14 @@ impl Routes {
             return;
         };
         let path = &mut self.paths[0];
-        if !live || self.selected != Some(0) {
+        if !live || self.selected != Some(0) || !visual.allowed(call) {
+            path.upgrade = Upgrade::default();
             if let Some(guard) = &path.video {
                 guard.stop();
             }
-        } else if path.video.is_none()
+        } else if !path.video.as_ref().is_some_and(|track| track.retired())
+            && (!visual.late || path.mutually_ready())
+            && path.video.is_none()
             && let Some(Link::Direct(session, cancel)) = &path.link
         {
             path.video = Some(visual.start(session, path.generation, &call.cancel, cancel));
@@ -313,7 +385,12 @@ impl Routes {
             return None;
         };
         if data.starts_with(&CONTROL) {
-            if self.negotiated {
+            if i == 0
+                && self.selected == Some(0)
+                && matches!(data.get(4).copied(), Some(VIDEO_PROBE | VIDEO_ACK))
+            {
+                path.upgrade_control(&data);
+            } else if self.negotiated {
                 path.control(data, Instant::now());
             }
             return None;

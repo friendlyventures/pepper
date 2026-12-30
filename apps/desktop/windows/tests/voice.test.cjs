@@ -94,9 +94,12 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(await load('audio').voiceChooseAudioRoute(id), false);
   assert.equal(load('audio').voiceScreenIntent, undefined);
   assert.equal(load('audio').voiceOpenMedia, undefined);
+  assert.equal(load('audio').voiceAdoptVisual, undefined);
   const visual = load('visual');
   assert.equal(visual.voiceVisualReady(), false);
+  assert.equal(await visual.voiceAdoptVisual(id, ''), false);
   publish(null, true);
+  assert.equal(await visual.voiceAdoptVisual(id, 'foreign-event'), false);
   assert.equal(visual.voiceVisualReady(), true);
   assert.equal(visual.voiceCameraReady(), false);
   publish(null, true, true);
@@ -115,21 +118,20 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   userActivation.isActive = true;
   assert.equal(await voice.voicePermission(), true);
   assert.deepEqual(calls, [['runtime:voice', 'permission']]);
+  assert.equal(visual.voicePrepareScreen, undefined);
+  assert.equal(visual.voiceScreenIntent(id), false);
+  assert.equal(visual.voiceCameraIntent(id), false);
+  publish(null, true);
   assert.equal(visual.voiceScreenIntent(id), true);
   assert.deepEqual(calls.at(-1), ['runtime:voice', 'screenIntent', id]);
-  const prepared = load('visual');
-  publish(null, true);
-  assert.equal(prepared.voicePrepareScreen(id), true);
+  assert.equal(visual.voiceCameraIntent(id), false);
+  publish(null, true, true);
+  assert.equal(visual.voiceCameraIntent(id), true);
+  assert.deepEqual(calls.at(-1), ['runtime:voice', 'cameraIntent', id]);
   userActivation.isActive = false;
-  assert.equal(prepared.voiceScreenIntent(id), true);
-  assert.equal(prepared.voiceScreenIntent(id), false);
-  assert.equal(prepared.voicePrepareScreen(id), false);
-  userActivation.isActive = true;
-  assert.equal(prepared.voicePrepareScreen(id), true);
-  userActivation.isActive = false;
-  publish(null, false);
-  publish(null, true);
-  assert.equal(prepared.voiceScreenIntent(id), false);
+  assert.equal(visual.voiceScreenIntent(id), false);
+  assert.equal(visual.voiceCameraIntent(id), false);
+  assert.equal(calls.length, 3);
 });
 
 test('a failed, missing or incompatible helper proof never advertises a visual call', async () => {
@@ -226,6 +228,50 @@ test('one fixed call cue at a time, including a single disconnect after voice cl
   assert.equal(await f.call('tone', id, 'disconnected'), false);
   await f.call('tone', id, 'stop');
   assert.equal(f.tones[1].child.killed, true);
+});
+
+test('a terminal sound survives early close exactly once and never survives reset', async t => {
+  const f = fixture({ audible: () => true, ready: async () => true });
+  t.after(f.reset);
+  f.allowed = true;
+  assert.ok(await f.call('permission'));
+  assert.ok(await f.call('tone', id, 'connecting'));
+  await f.call('close', id);
+  assert.ok(f.tones[0].child.killed);
+  assert.equal(await f.call('tone', other, 'busy'), false);
+  assert.ok(await f.call('tone', id, 'busy'));
+  assert.deepEqual(f.tones[1].args, ['--voice-tone', 'busy']);
+  f.tones[1].child.emit('exit');
+  assert.equal(await f.call('tone', id, 'disconnected'), false);
+  await open(f, other);
+  assert.ok(await f.call('tone', other, 'busy'));
+  await f.call('close', other);
+  assert.equal(f.tones[2].child.killed, false);
+  f.tones[2].child.emit('exit');
+  assert.equal(await f.call('tone', other, 'disconnected'), false);
+  await open(f);
+  f.reset();
+  assert.equal(await f.call('tone', id, 'disconnected'), false);
+  assert.equal(f.tones.length, 3);
+});
+
+test('duplicate live cues never restart playback or consume pending audio slots', async t => {
+  const f = fixture({ audible: () => true, ready: async () => true });
+  t.after(f.reset);
+  const child = await open(f);
+  const connect = f.call('connect', id, 'remote', false);
+  child.reply(true);
+  await connect;
+  for (const cue of ['connected', 'reconnecting', 'stop', 'reconnecting']) {
+    const before = child.commands.length;
+    const requests = Array.from({length: 5}, () => f.call('tone', id, cue));
+    assert.equal(child.commands.length, before + 1);
+    child.reply(true);
+    assert.ok((await Promise.all(requests)).every(Boolean));
+  }
+  assert.equal(await f.call('tone', id, 'connected'), false);
+  assert.equal(await f.call('tone', id, 'connecting'), false);
+  assert.equal(f.tones.length, 0);
 });
 
 test('audio menu owns output selection and a late choice cannot cross hangup', async () => {
@@ -611,6 +657,7 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   child.reply(true);
   await connect;
 
+  assert.equal(await state.call('detachVisual', id, ''), false);
   const commands = [];
   let picker;
   let stoppedEpoch;
@@ -674,15 +721,97 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(commands.at(-1).expected, 2);
   assert.equal(typeof picker, 'function');
+  picker({ ok: true });
+  assert.ok(await sharing);
+  assert.ok(await state.call('cameraIntent', id));
+  stoppedEpoch = 4;
+  assert.ok(await state.call('screen', id, false));
+  active.screen = false;
+  page({ action: 'screen', id, enabled: false });
+  const priorApprovals = approvals;
+  assert.ok(await state.call('camera', id, true, false));
+  assert.equal(approvals, priorApprovals + 1);
+  assert.equal(commands.at(-1).expected, 4);
+  assert.equal(await state.call('cameraIntent', id), false);
+  assert.ok(await state.call('camera', id, false));
+  assert.equal(await state.call('camera', id, true, false), false, 'handoff cannot be replayed');
+  assert.ok(await state.call('screenIntent', id));
+  active.screen = true;
+  page(request);
+  const late = state.call('screen', id, true);
   assert.ok(await state.call('mute', id, true));
   await state.hide();
   picker({ ok: true });
-  assert.equal(await sharing, false);
+  assert.equal(await late, false);
   assert.equal(await state.call('screen', id, true), false);
-  assert.equal(commands.filter(c => c.source === 'screen').length, 1);
+  assert.equal(commands.filter(c => c.source === 'screen').length, 2);
   assert.equal(commands.at(-2).source, 'off');
   assert.equal(commands.at(-1).rect, null);
   assert.ok(await state.call('alive', id));
+});
+
+test('an ordinary caller can upgrade only the same authenticated audio session without starting a camera', async t => {
+  const peer = 'b'.repeat(64);
+  const host = { visible: () => true, focused: () => true, cameraAllowed: () => true,
+    confirmCamera: assert.fail, owner: () => ({ hwnd: '42', pid: 123 }) };
+  const f = fixture(undefined, host);
+  t.after(f.reset);
+  f.allowed = true;
+  const remote = JSON.stringify({ id: 'e'.repeat(64), ips: [address] });
+  const active = { id, peer, state: 'connected', direction: 'outgoing', mode: 'voice' };
+  const page = (command, node = home) => f.accountReply(node, command,
+    JSON.stringify({ status: 200, body: { version: 1, active } }), performance.now());
+  const sync = { action: 'sync' };
+  await f.call('permission');
+  page(sync);
+  const opening = f.call('open', id, true);
+  const child = f.workers[0];
+  child.reply(proof);
+  assert.equal(await opening, proof);
+  active.signal = { generation: 1, data: remote };
+  page({ action: 'signal', id, data: proof, generation: 1 });
+  const connect = f.call('connect', id, remote, false);
+  child.reply(true);
+  assert.ok(await connect);
+  const upgrade = (event = '') => f.call('adoptVisual', id, event);
+  assert.equal(await upgrade(), false);
+  active.peerMedia = { video: true, screenSend: true, screenReceive: true };
+  page(sync, peer);
+  assert.equal(await upgrade(), false);
+  page(sync);
+  assert.equal(await upgrade('forged-event'), false);
+  assert.equal(child.commands.length, 2);
+  const answer = result => child.reply({ sequence: child.commands.at(-1).sequence, result: JSON.stringify(result) });
+  const waiting = upgrade();
+  assert.deepEqual(JSON.parse(child.commands.at(-1).json), { op: 'upgrade', media: host.owner() });
+  assert.equal(await upgrade(), false);
+  answer({ ok: false });
+  assert.equal(await waiting, false);
+  const pending = upgrade();
+  answer({ ok: true });
+  assert.ok(await pending);
+  const checking = f.call('visualStatus', id);
+  answer({ ready: true, generation: 1, local: 'off', remote: 'off' });
+  assert.equal((await checking).ready, true);
+  assert.equal(await f.call('camera', id, true, false), false);
+  assert.equal(f.workers.length, 1);
+  assert.equal(child.commands.length, 5);
+  assert.equal(await f.call('detachVisual', id, 'foreign-event'), false);
+  const stop = child.commands.length;
+  delete active.peerMedia;
+  page(sync);
+  const detach = f.call('detachVisual', id, '');
+  const revoked = child.commands.slice(stop);
+  assert.deepEqual(revoked.map(command => JSON.parse(command.json).op), ['source', 'scene', 'detach']);
+  for (const command of revoked) child.reply({ sequence: command.sequence, result: '{"ok":true}' });
+  assert.ok(await detach);
+  active.peerMedia = { video: true, screenSend: true, screenReceive: true };
+  page(sync);
+  assert.equal(await upgrade(), false);
+  assert.equal(await f.call('camera', id, true, true), false);
+  const alive = f.call('alive', id);
+  child.reply(true);
+  assert.ok(await alive);
 });
 
 test('camera arrival refreshes on idle sync without repeating the presenter proof', async () => {
