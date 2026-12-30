@@ -1,6 +1,24 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'safari-sharing', builds: { ios: '1.1.14 · Internal TestFlight build 33' },
+    changes: [
+      'Sharing a page from Safari now sends one link even when Safari supplies two versions of the same address.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'link-preview-redirects', builds: { ios: '1.1.14 · Internal TestFlight build 33', android: '1.1.14 · Google Play internal build 23', mac: '1.1.32', windows: '1.1.29', linux: '1.1.5' },
+    changes: [
+      'Link previews can now show the page title and artwork when a site redirects between addresses with and without www.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'duo-video-clock', builds: { ios: 'App update · 1.1.13' },
+    changes: [
+      'On iPhone Duo, the clock stays readable when video call controls fade.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'camera-and-screen', builds: { ios: '1.1.13 · Internal TestFlight build 32', android: '1.1.13 · Google Play internal build 22', mac: '1.1.31', windows: '1.1.28', linux: '1.1.4' },
     changes: [
       'Update both devices to keep your camera on while you share a screen and stop either feed separately.',
