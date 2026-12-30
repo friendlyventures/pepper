@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 ipcRenderer.on('runtime:resume', () => window.dispatchEvent(new Event('pepper-resume')));
+if (process.platform === 'linux') ipcRenderer.on('picture:pan', (_event, type, x, y) => {
+  document.dispatchEvent(new CustomEvent('pepper-picture-pan', { detail: { type, x, y } }));
+});
 window.addEventListener('online', event => {
   if (event.isTrusted) ipcRenderer.send('runtime:online');
 });

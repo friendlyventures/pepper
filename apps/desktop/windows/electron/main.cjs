@@ -136,6 +136,11 @@ async function start() {
 }
 
 async function runSmoke(page) {
+  if (linux) {
+    const probe = await require('./linux-video.cjs').probe();
+    if (!probe.send || !probe.receive) throw new Error('Linux sandboxed H.264 loopback failed');
+    console.log('Verified Linux sandboxed H.264 loopback');
+  }
   if (linux && app.isPackaged) {
     const { safeStorage } = require('electron');
     const value = require('node:crypto').randomUUID();
