@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colorsById } from '../appearance';
@@ -12,7 +12,7 @@ import { CallVideo } from './CallVideo';
 import { useScreen } from './Screen';
 import { SharedCallScreen } from './SharedCallScreen';
 import { type SFSymbol, SymbolView } from './symbols';
-import { Avatar, noScrollIndicators } from './ui';
+import { Avatar, ButtonFace, ControlSurface, noScrollIndicators, useLiquidGlass } from './ui';
 
 type Props = { calls: CallActions; call: LiveCall };
 
@@ -50,17 +50,21 @@ function status(call: LiveCall) {
 }
 
 function AudioOutput({ calls, call, compact }: Props & { compact: boolean }) {
+  const glass = useLiquidGlass();
   const route = call.audioRoute ?? 'other';
   const label = audioRouteLabel(route);
   const icon = route === 'receiver' ? 'phone' : route === 'wired' || route === 'bluetooth' ? 'headphones' : 'speaker.wave.2.fill';
   return <Pressable accessibilityRole="button" accessibilityLabel="Change audio output" accessibilityValue={{ text: label }}
-    onPress={() => calls.chooseAudioRoute?.(call.id)} style={({ pressed }) => [s.output, compact ? s.small : s.outputLabel, pressed && s.pressed]}>
-    <SymbolView name={icon} tintColor={ink.text} size={21} />
-    {!compact && <Text style={s.outputText} numberOfLines={1}>{label}</Text>}
+    onPress={() => calls.chooseAudioRoute?.(call.id)} style={({ pressed }) => [!compact && s.shrink, !glass && pressed && s.pressed]}>
+    <ButtonFace style={[s.output, compact ? s.small : s.outputLabel]} radius={24} dark fallback={ink.surface}>
+      <SymbolView name={icon} tintColor={ink.text} size={21} />
+      {!compact && <Text style={s.outputText} numberOfLines={1}>{label}</Text>}
+    </ButtonFace>
   </Pressable>;
 }
 
 function Controls({ calls, call, compact = false, rail = false }: Props & { compact?: boolean; rail?: boolean }) {
+  const glass = useLiquidGlass();
   const { id, kind, phase, muted, minimized, room } = call;
   const visual = room ? undefined : call.visual;
   const small = minimized || compact;
@@ -74,11 +78,12 @@ function Controls({ calls, call, compact = false, rail = false }: Props & { comp
   const canStart = !minimized && phase === 'active' && !!CallVideo && visual?.ready &&
     !visual.pending && !visual.pendingSource;
   function control(label: string, icon: SFSymbol, onPress: () => void, tone?: 'answer' | 'end' | 'muted') {
+    const tint = tone && tones[tone];
     return <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress}
-      style={({ pressed }) => [s.control, !small && s.fullControl, pressed && s.pressed]}>
-      <View style={[s.circle, small && s.small, tone && s[tone]]}>
+      style={({ pressed }) => [s.control, !small && s.fullControl, !glass && pressed && s.pressed]}>
+      <ButtonFace style={[s.circle, small && s.small]} radius={small ? 24 : 30} dark tint={tint} fallback={tint ?? ink.surface}>
         <SymbolView name={icon} tintColor={tone === 'muted' ? ink.background : ink.text} size={small ? 21 : 25} />
-      </View>
+      </ButtonFace>
       {!small && <Text style={s.caption} maxFontSizeMultiplier={1.5}>{label}</Text>}
     </Pressable>;
   }
@@ -91,8 +96,10 @@ function Controls({ calls, call, compact = false, rail = false }: Props & { comp
         () => calls.camera?.(id, !camera), camera ? 'muted' : undefined)}
     {!incoming && calls.screen && (sharing
       ? <Pressable accessibilityRole="button" accessibilityLabel={stopLabel} onPress={() => calls.screen?.(id, false)}
-          style={({ pressed }) => [s.stop, small && s.stopSmall, pressed && s.pressed]}>
-          <Text style={s.stopText} maxFontSizeMultiplier={1.3}>{stopLabel}</Text>
+          style={({ pressed }) => !glass && pressed && s.pressed}>
+          <ButtonFace style={[s.stop, small && s.stopSmall]} radius={small ? 16 : 20} dark tint={ink.primary} fallback={ink.primary}>
+            <Text style={s.stopText} maxFontSizeMultiplier={1.3}>{stopLabel}</Text>
+          </ButtonFace>
         </Pressable>
       : canStart && visual.screen && visual.remote !== 'screen' &&
         control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true)))}
@@ -129,19 +136,23 @@ export function CallStrip({ call, calls }: Props) {
 }
 
 function Preview({ calls, call, compact = false }: Props & { compact?: boolean }) {
+  const glass = useLiquidGlass();
   if (!CallVideo) return null;
   return <View style={[s.preview, compact && s.compactPreview]}>
     <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={call.id} local contentFit="cover"
       accessible accessibilityRole="image" accessibilityLabel="Your camera" />
     {calls.video && call.visual?.camera && calls.flipCamera && !call.visual.pending && !call.visual.pendingSource &&
       <Pressable accessibilityRole="button" accessibilityLabel="Flip camera" onPress={() => calls.flipCamera?.(call.id)}
-        style={({ pressed }) => [s.circle, s.small, compact && s.flip, pressed && s.pressed]}>
-        <SymbolView name="arrow.triangle.2.circlepath.camera" size={compact ? 18 : 22} tintColor={ink.text} />
+        style={({ pressed }) => !glass && pressed && s.pressed}>
+        <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={Platform.OS !== 'ios' && compact ? ink.background + '66' : ink.surface}>
+          <SymbolView name="arrow.triangle.2.circlepath.camera" size={compact ? 18 : 22} tintColor={ink.text} />
+        </ButtonFace>
       </Pressable>}
   </View>;
 }
 
 export function VoiceCall({ call, calls }: Props) {
+  const glass = useLiquidGlass();
   const { contacts, setBusy } = useChat();
   const { width, height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
@@ -177,13 +188,17 @@ export function VoiceCall({ call, calls }: Props) {
   </>;
   const path = call.route && { direct: 'Direct call', localHome: 'Via your node', peerHome: 'Via ' + name + '’s node' }[call.route];
   const minimizeButton = <Pressable accessibilityRole="button" accessibilityLabel="Minimize call" onPress={minimize}
-    style={({ pressed }) => [s.circle, s.small, pressed && s.pressed]}>
-    <SymbolView name="chevron.down" tintColor={ink.text} size={20} />
+    style={({ pressed }) => !glass && pressed && s.pressed}>
+    <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
+      <SymbolView name="chevron.down" tintColor={ink.text} size={20} />
+    </ButtonFace>
   </Pressable>;
   const infoButton = !!path && <Pressable accessibilityRole="button" accessibilityLabel="Connection details"
     accessibilityState={{ expanded: details }} onPress={() => setDetails(!details)}
-    style={({ pressed }) => [s.circle, s.small, pressed && s.pressed]}>
-    <SymbolView name="info.circle" tintColor={ink.text} size={22} />
+    style={({ pressed }) => !glass && pressed && s.pressed}>
+    <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
+      <SymbolView name="info.circle" tintColor={ink.text} size={22} />
+    </ButtonFace>
   </Pressable>;
   const pane = [s.flex, fold && { width: fold.start }];
   // In phone landscape the short edge limits the fitted screen. Keep its
@@ -239,7 +254,10 @@ export function VoiceCall({ call, calls }: Props) {
         {/* Keep End and capture cancellation outside the scrolling stage. */}
         <View style={s.header}>
           {minimizeButton}
-          {compact && <View style={s.badge}>{identity}</View>}
+          {compact && <View style={s.badge}>
+            <ControlSurface radius={20} dark fallback={Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB'} />
+            {identity}
+          </View>}
           {shortPreview && <Preview calls={calls} call={call} compact />}
           {tools}
         </View>
@@ -266,6 +284,7 @@ export function VoiceCall({ call, calls }: Props) {
 }
 
 const ink = colorsById.ember;
+const tones = { muted: ink.text, end: colorsById.cayenne.primary, answer: colorsById.cayenne.online };
 const s = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: ink.background },
@@ -276,12 +295,12 @@ const s = StyleSheet.create({
   roomHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   roomRail: { flexDirection: 'column', justifyContent: 'flex-start' },
   roomActions: { width: 94, justifyContent: 'center' },
-  output: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 24, backgroundColor: ink.surface },
+  output: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  shrink: { flexShrink: 1 },
   outputLabel: { flexShrink: 1, gap: 8, paddingHorizontal: 14 },
   outputText: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: ink.text },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-  badge: { flexShrink: 1, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 20, backgroundColor: ink.panel + 'EB' },
+  badge: { flexShrink: 1, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 20 },
   stage: { flexGrow: 1, paddingVertical: 12, gap: 12 },
   sideBySide: { flexDirection: 'row-reverse' },
   sharingHeader: { flexDirection: 'row', alignItems: 'center', padding: 6, gap: 8 },
@@ -292,10 +311,9 @@ const s = StyleSheet.create({
   preview: { width: 102, height: 136, alignSelf: 'flex-end', justifyContent: 'flex-end', alignItems: 'center',
     borderRadius: 20, overflow: 'hidden', padding: 4, backgroundColor: ink.surface },
   compactPreview: { alignSelf: 'center', width: 48, height: 48, borderRadius: 12, padding: 0 },
-  flip: { backgroundColor: ink.background + '66' },
   secondPane: { position: 'absolute', padding: 12 },
   tray: { alignSelf: 'center', width: '100%', maxWidth: 416, paddingTop: 12, paddingHorizontal: 8,
-    backgroundColor: ink.panel + 'EB', borderRadius: 28 },
+    backgroundColor: Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB', borderRadius: 28 },
   identity: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 12 },
   title: { fontSize: 29, color: ink.text, fontWeight: '700', textAlign: 'center', marginTop: 10 },
   status: { fontSize: 18, color: ink.muted, textAlign: 'center' },
@@ -313,14 +331,11 @@ const s = StyleSheet.create({
   fullButtons: { width: '100%', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'center', paddingBottom: 12 },
   control: { alignItems: 'center', justifyContent: 'center', gap: 7 },
   fullControl: { flexBasis: 48, flexGrow: 1, maxWidth: 94 },
-  circle: { width: 60, maxWidth: '100%', aspectRatio: 1, borderRadius: 30, backgroundColor: ink.surface, alignItems: 'center', justifyContent: 'center' },
+  circle: { width: 60, maxWidth: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
   small: { width: 48, height: 48 },
-  stop: { width: 100, minHeight: 56, borderRadius: 20, padding: 6, justifyContent: 'center', backgroundColor: ink.primary },
-  stopSmall: { width: 84, minHeight: 48, borderRadius: 16 },
+  stop: { width: 100, minHeight: 56, padding: 6, justifyContent: 'center' },
+  stopSmall: { width: 84, minHeight: 48 },
   stopText: { fontSize: 15, fontWeight: '600', color: ink.onPrimary, textAlign: 'center' },
-  muted: { backgroundColor: ink.text },
-  end: { backgroundColor: colorsById.cayenne.primary },
-  answer: { backgroundColor: colorsById.cayenne.online },
   caption: { color: ink.text, textAlign: 'center', fontSize: 15, fontWeight: '500' },
   pressed: { opacity: 0.6 },
 });

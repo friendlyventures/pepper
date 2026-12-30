@@ -6,7 +6,7 @@ import { useChat } from '../chatContext';
 import type { SessionAction } from '../model';
 import { PasskeyError } from '../passkeys';
 import { themedStyles } from './theme';
-import { Avatar, ControlSurface, noScrollIndicators } from './ui';
+import { Avatar, ButtonFace, noScrollIndicators, useLiquidGlass } from './ui';
 
 export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; close: () => void }) {
   const { base, color, s } = useStyles();
@@ -16,7 +16,7 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
   const [error, setError] = useState('');
   const deleting = action === 'delete';
   const disabled = pending || (deleting && confirmation !== 'DELETE');
-  const glassButton = Platform.OS === 'ios' && !disabled;
+  const glass = useLiquidGlass();
 
   // Keep a staged update from interrupting confirmation or the passkey prompt.
   useEffect(() => {
@@ -62,10 +62,11 @@ export function SessionSheet({ action, close }: { action: 'logout' | 'delete'; c
         {!!error && <Text accessibilityRole="alert" style={[base.copy, { color: color.error }]}>{error}</Text>}
         <Pressable accessibilityRole="button" disabled={disabled} testID={deleting ? 'confirm-delete' : 'confirm-logout'}
           onPress={() => void submit(action)} accessibilityState={{ busy: pending, disabled }}
-          style={({ pressed }) => [s.confirm, !glassButton && s.solid, (pressed || disabled) && (glassButton ? s.highlight : base.pressed)]}>
-          {glassButton && <ControlSurface radius={26} fallback={color.surface} />}
-          {pending ? <ActivityIndicator color={color.text} /> :
-            <Text style={[base.title, deleting && { color: color.error }]}>{deleting ? 'Delete account permanently' : 'Log out'}</Text>}
+          style={({ pressed }) => (disabled || (!glass && pressed)) && base.pressed}>
+          <ButtonFace style={s.confirm} radius={Platform.OS === 'ios' ? 26 : 15} fallback={color.surface} disabled={disabled}>
+            {pending ? <ActivityIndicator color={color.text} /> :
+              <Text style={[base.title, deleting && { color: color.error }]}>{deleting ? 'Delete account permanently' : 'Log out'}</Text>}
+          </ButtonFace>
         </Pressable>
         {!deleting && !!error && <Pressable accessibilityRole="button" disabled={pending}
           onPress={() => void submit('forget')} style={s.button}>
@@ -84,8 +85,6 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   name: { ...base.title, textAlign: 'center' },
   title: { ...base.heading, fontSize: 25, marginTop: 10 },
   input: { ...base.title, borderRadius: 14, padding: 16, backgroundColor: color.surface },
-  confirm: { ...base.center, minHeight: 52, padding: 12, borderRadius: Platform.OS === 'ios' ? 26 : 15 },
-  solid: { backgroundColor: color.surface },
-  highlight: { backgroundColor: color.selection },
+  confirm: { ...base.center, minHeight: 52, padding: 12 },
   button: { ...base.center, minHeight: 44 },
 }));

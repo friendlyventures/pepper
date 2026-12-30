@@ -1097,6 +1097,8 @@ function IOSComposerGesture({ children, scrollDraft, releasing }: { children: Re
   const { s } = useStyles();
   const scroll = useAnimatedRef<ScrollView>();
   const offset = useScrollOffset(scroll);
+  // The interactive attachment button lifts past this scroll view during a drag.
+  const glass = useLiquidGlass();
   // A quick swipe beside the caret can go to the editor instead of the
   // scroll view. Leave interactive pans, selection and long drafts to UIKit.
   const swipe = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -1108,7 +1110,7 @@ function IOSComposerGesture({ children, scrollDraft, releasing }: { children: Re
     y => { if (y !== 0) scrollTo(scroll, 0, 0, false); },
   );
   return (
-    <ScrollView {...noScrollIndicators} ref={scroll} style={[s.composerGesture, releasing && { overflow: 'visible' }]}
+    <ScrollView {...noScrollIndicators} ref={scroll} style={[s.composerGesture, (glass || releasing) && { overflow: 'visible' }]}
       keyboardDismissMode="interactive" keyboardShouldPersistTaps="always"
       onScrollBeginDrag={cancelSwipe} onTouchCancel={cancelSwipe}
       onTouchStart={({ nativeEvent: e }) => {
@@ -1785,7 +1787,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         </CodeClipboard>
         {confirmation && <View pointerEvents="none" style={[s.confirmation, { bottom: dockHeight + 12, left, right }]}>
           <View style={s.receiptPill}>
-            {Platform.OS === 'ios' && <ControlSurface radius={18} tint={color.panel + 'B3'} fallback={color.panel} />}
+            {Platform.OS === 'ios' && <ControlSurface radius={18} fallback={color.panel} />}
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" numberOfLines={2} style={s.confirmed}>{confirmation}</Text>
           </View>
         </View>}

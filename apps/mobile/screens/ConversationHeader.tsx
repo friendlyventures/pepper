@@ -18,7 +18,7 @@ import { ProfileShortcut } from './ProfileShortcut';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { actionSize, themedStyles } from './theme';
-import { Avatar, BackButton, ControlSurface, IconButton } from './ui';
+import { Avatar, BackButton, ButtonFace, ControlSurface, IconButton, useLiquidGlass } from './ui';
 
 const railTop = 24;
 const Capsule = Platform.OS === 'ios'
@@ -27,7 +27,8 @@ const Capsule = Platform.OS === 'ios'
 export const conversationHeaderInset = railTop + actionSize + 8;
 
 export function conversationHeaderTop(vertical: boolean) {
-  return vertical ? railTop : 8;
+  // The expanded circular glass extends just over 8 pt past its resting bounds.
+  return vertical ? railTop : Platform.OS === 'ios' ? 10 : 8;
 }
 
 // Both the transcript overlay and the profile toolbar sit within Screen's
@@ -55,6 +56,7 @@ type Props = {
 export function ConversationHeader({ ref, peer, contact, beforeProfile, search, split, vertical, progress }: Props) {
   const { base, color, s } = useStyles();
   const [hidden, setHidden] = useState(false);
+  const glass = useLiquidGlass();
   const reduceMotion = useReducedMotion();
   const name = contact?.name ?? 'Unknown contact';
   const chat = useChat();
@@ -88,18 +90,19 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     if (icon === 'phone') return <Animated.View style={fade}>
       <IconButton name={icon} testID={testID} label={label} onPress={onPress} />
     </Animated.View>;
-    // Keep the hit target outside the native effect, just like the profile pill.
+    // Keep Pressable stable as the native blur tracks the header's motion.
     return <Pressable testID={testID}
-      accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => pressed && base.pressed}>
-      <Capsule pointerEvents="none" animatedProps={effect}>
-        <View style={base.action} collapsable={false}>
-          <ControlSurface radius={actionSize / 2} fallback={color.surface} />
+      accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => !glass && pressed && base.pressed}>
+      <Capsule pointerEvents="box-none" animatedProps={effect}>
+        <ButtonFace style={base.action} radius={actionSize / 2} fallback={color.surface}>
           <SymbolView name={icon} weight="semibold" size={22} tintColor={color.primary} />
-        </View>
+        </ButtonFace>
       </Capsule>
     </Pressable>;
   }
 
+  // Link.Preview owns the lift. Expanding the glass too would crop the
+  // avatar when UIKit snapshots the original bounds for the context menu.
   const label = (
     <View style={s.contents} collapsable={false}>
       <ControlSurface radius={actionSize / 2} fallback={color.surface} />

@@ -4,9 +4,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Pressable as NativePressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, Pressable as GesturePressable, usePanGesture } from 'react-native-gesture-handler';
 
+import { colorsById } from '../appearance';
 import { videoSeekStep, videoTime } from '../videoControls';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
+import { ControlSurface } from './ui';
 import { actionSize, cameraControl, mediaControl } from './theme';
 
 // Android can terminate the first JS responder after the gallery's delayed
@@ -123,6 +125,7 @@ export function VideoControls({ player, paused, silent, visible, toggle, onScrub
       onTouchStart={pauseIdle} onTouchEnd={resumeIdle} onTouchCancel={resumeIdle}
       onPointerEnter={event => { if (event.nativeEvent.pointerType === 'mouse') onHover(true); }}
       onPointerLeave={event => { if (event.nativeEvent.pointerType === 'mouse') onHover(false); }}>
+      {Platform.OS === 'ios' && <ControlSurface radius={26} dark fallback={colorsById.mocha.panel} />}
       <Pressable {...buttons} disabled={!visible} testID="video-play" accessibilityLabel={paused ? 'Play video' : 'Pause video'}
         onPress={toggle}>
         <SymbolView name={paused ? 'play.fill' : 'pause.fill'} size={20} tintColor={cameraControl.ink} />
@@ -164,7 +167,9 @@ function setScrubMode(player: VideoPlayer, active: boolean) {
 const s = StyleSheet.create({
   dock: { position: 'absolute', alignItems: 'center' },
   bar: { width: '100%', maxWidth: 640, flexDirection: 'row', alignItems: 'center', height: 52,
-    backgroundColor: mediaControl.fill, borderRadius: 26, borderColor: mediaControl.ink + '29', borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 4 },
+    borderRadius: 26, paddingHorizontal: 4, ...(Platform.OS !== 'ios' && {
+      backgroundColor: mediaControl.fill, borderColor: mediaControl.ink + '29', borderWidth: StyleSheet.hairlineWidth,
+    }) },
   button: { width: actionSize, height: actionSize, justifyContent: 'center', alignItems: 'center' },
   pressed: { opacity: 0.55 },
   clock: { fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'], color: cameraControl.ink, flexShrink: 1 },

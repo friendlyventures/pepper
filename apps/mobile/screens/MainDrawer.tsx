@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { type ReactNode, useLayoutEffect, useState } from 'react';
+import { createContext, type ReactNode, use, useLayoutEffect, useState } from 'react';
 import { BackHandler, FlatList, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { clamp, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -11,22 +11,35 @@ import type { Person } from '../model';
 import { useCover } from './CallMenu';
 import { useScreen } from './Screen';
 import { type SFSymbol, SymbolView } from './symbols';
-import { mediaControl, themedStyles } from './theme';
+import { cameraControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
 
 type Props = {
   close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
 };
 
+const corner = 34;
 const direction = I18nManager.isRTL ? -1 : 1;
+
+type Fade = ReturnType<typeof useAnimatedStyle<{ opacity: number }>>;
+const DetailsStyle = createContext<Fade | undefined>(undefined);
+
+// Keep row geometry and the avatar in place when only a sliver of the
+// list is visible. Hide the whole preview instead of truncating it mid-word.
+export function DrawerDetails({ style, children }: { style: ViewStyle; children: ReactNode }) {
+  const fade = use(DetailsStyle);
+  return <Animated.View style={[style, fade]}>{children}</Animated.View>;
+}
 
 // The list stays mounted in its original pane. A collapsed avatar rail
 // cannot contain the menu, so only then does the detail move with it.
 export function MainDrawer({ visible, listWidth, children, detail, style, ...actions }: Props & {
   visible: boolean; listWidth: number; children: ReactNode; detail: ReactNode; style?: ViewStyle;
 }) {
-  const { s, base } = useStyles();
-  const { fold } = useScreen();
+  const { s, base, navigation } = useStyles();
+  const { fold, paddingTop, topBar, belowStatusBar } = useScreen();
+  // Extend the moving surface through the status area without shifting its content.
+  const inset = belowStatusBar || topBar ? 0 : paddingTop;
   const [width, setWidth] = useState(listWidth);
   const [retained, setRetained] = useState(false);
   const shown = visible || retained;
@@ -34,7 +47,11 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   const progress = useSharedValue(0);
   const reduced = useReducedMotion();
   const compact = !!listWidth && width === avatarRail;
-  const distance = Math.max(0, Math.min(300, (compact || (listWidth && fold) ? listWidth : width) - 48));
+  const pane = compact || (listWidth && fold) ? listWidth : width;
+  // In a full row of wide pin slots, the first pin sits 121pt before
+  // center. Leave its 44pt radius and 8pt of breathing room in view.
+  const reveal = compact ? 300 : clamp(Math.floor(pane / 2) + 121 - 44 - 8, 240, 300);
+  const distance = Math.max(0, Math.min(reveal, pane - 48));
   const duration = reduced ? 0 : 220;
   useLayoutEffect(() => {
     if (!shown) return;
@@ -42,18 +59,38 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
       if (finished && !visible) scheduleOnRN(setRetained, false);
     }));
   }, [visible, shown, duration, progress]);
+  const corners = useAnimatedStyle(() => ({
+    borderRadius: Math.min(corner, distance * progress.get()),
+  }));
   const listMotion = useAnimatedStyle(() => ({
     transform: [{ translateX: compact ? 0 : direction * distance * progress.get() }],
   }));
   const rowMotion = useAnimatedStyle(() => ({
     transform: [{ translateX: compact ? direction * distance * progress.get() : 0 }],
   }));
+  const motion = useAnimatedStyle(() => ({
+    transform: [{ translateX: direction * distance * progress.get() }],
+  }));
+  // Fade only the exterior shadow at the edge. A scrim would obscure the
+  // pinned avatars as they slide through the open drawer's resting position.
+  const dark = navigation.dark;
+  const shadow = useAnimatedStyle(() => ({
+    opacity: Math.min(1, distance * progress.get() / corner) * (dark ? 0.8 : 0.18),
+  }));
+  const details = useAnimatedStyle(() => ({
+    opacity: clamp((1 - progress.get()) / 0.4, 0, 1),
+  }));
+  const start = useSharedValue(1);
   const close = actions.close;
   const swipe = usePanGesture({
     enabled: visible && distance > 0, maxPointers: 1, activeOffsetX: -10 * direction, failOffsetY: [-10, 10],
+    onActivate: () => {
+      'worklet';
+      start.set(progress.get());
+    },
     onUpdate: event => {
       'worklet';
-      progress.set(clamp(1 + direction * event.translationX / distance, 0, 1));
+      progress.set(clamp(start.get() + direction * event.translationX / distance, 0, 1));
     },
     onDeactivate: event => {
       'worklet';
@@ -61,23 +98,30 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
       else progress.set(withTiming(1, { duration }));
     },
   });
-  return <View style={[base.screen, style, shown && s.clip]}>
-    {shown && <DrawerPanel {...actions} width={distance} />}
-    <Animated.View style={[s.rowFrame, rowMotion]} pointerEvents="box-none"
+  const raised = shown && [s.raised, { paddingTop: inset }, corners];
+  return <View style={[base.screen, style, shown && [s.clip, { marginTop: -inset }]]}>
+    {shown && dark && <View pointerEvents="none" style={[s.depth, { width: distance + corner }]} />}
+    {shown && <DrawerPanel {...actions} width={distance} inset={inset} />}
+    {shown && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.shadow, motion, shadow, corners]} />}
+    <Animated.View style={[s.rowFrame, rowMotion, compact ? raised : shown && { paddingTop: inset }]} pointerEvents="box-none"
       accessibilityElementsHidden={shown} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}>
-      {children && <View style={[listWidth ? s.sidebar : s.flex, shown && s.clip]} pointerEvents="box-none"
+      {children && <View style={[listWidth ? s.sidebar : s.flex, shown && !compact && [s.clip, { marginTop: -inset }]]} pointerEvents="box-none"
         onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-        <Animated.View style={[s.rowFrame, listMotion]}>{children}</Animated.View>
+        <Animated.View style={[s.rowFrame, listMotion, !compact && raised]}>
+          <DetailsStyle.Provider value={shown && !compact ? details : undefined}>{children}</DetailsStyle.Provider>
+        </Animated.View>
       </View>}
       {detail}
     </Animated.View>
     {shown && !visible && <View collapsable={false} style={StyleSheet.absoluteFill} />}
-    {shown && <GestureDetector gesture={swipe}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss menu"
-      onPress={close} style={[s.dismiss, { start: distance }]} /></GestureDetector>}
+    {shown && <Animated.View style={[StyleSheet.absoluteFill, motion]}>
+      <GestureDetector gesture={swipe}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss menu"
+        onPress={close} style={s.flex} /></GestureDetector>
+    </Animated.View>}
   </View>;
 }
 
-function DrawerPanel({ close, open, share, newGroup, width }: Props & { width: number }) {
+function DrawerPanel({ close, open, share, newGroup, width, inset }: Props & { width: number; inset: number }) {
   const [directory, setDirectory] = useState(false);
   const router = useRouter();
   const { account, calls, requests, groups, contacts } = useChat();
@@ -95,7 +139,7 @@ function DrawerPanel({ close, open, share, newGroup, width }: Props & { width: n
     return <Pressable accessibilityRole="button" testID={id} onPress={action}
       accessibilityLabel={title} accessibilityValue={detail ? { text: detail } : undefined}
       style={({ pressed }) => [s.row, pressed && s.pressed]}>
-      <SymbolView name={icon} size={22} tintColor={color.muted} />
+      <SymbolView name={icon} size={21} tintColor={color.text} />
       <Text style={s.label}>{title}</Text>
       {detail && <Text style={s.count}>{detail}</Text>}
     </Pressable>;
@@ -111,7 +155,7 @@ function DrawerPanel({ close, open, share, newGroup, width }: Props & { width: n
     return () => subscription.remove();
   }, [covered, dismiss]);
   return <View testID="main-drawer" accessibilityViewIsModal={!covered} onAccessibilityEscape={dismiss}
-    style={[s.drawer, { width, paddingTop: topBar?.marginTop, paddingBottom: bottom }]}>
+    style={[s.drawer, { width, paddingTop: inset + (topBar?.marginTop ?? 0), paddingBottom: bottom }]}>
     {directory ? <>
       <View style={s.bar}>
         <IconButton name="chevron.left" label="Back to main menu" onPress={back} />
@@ -155,12 +199,15 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   rowFrame: { flex: 1, flexDirection: 'row' },
   sidebar: { zIndex: 1 },
   clip: { overflow: 'hidden' },
-  drawer: { position: 'absolute', start: 0, top: 0, bottom: 0, backgroundColor: color.background },
-  dismiss: { position: 'absolute', top: 0, bottom: 0, end: 0, backgroundColor: mediaControl.fill, opacity: 0.23 },
+  depth: { position: 'absolute', start: 0, top: 0, bottom: 0, backgroundColor: cameraControl.backdrop, opacity: 0.25 },
+  drawer: { position: 'absolute', start: 0, top: 0, bottom: 0 },
+  raised: { borderCurve: 'continuous', overflow: 'hidden', backgroundColor: color.background },
+  shadow: { borderCurve: 'continuous',
+    boxShadow: [{ offsetX: -3 * direction, offsetY: 0, blurRadius: 24, color: cameraControl.backdrop }] },
   flex: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingVertical: 8, paddingHorizontal: 18 },
-  identity: { minHeight: 86, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line, marginBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingVertical: 8, paddingHorizontal: 18 },
+  identity: { minHeight: 86, gap: 12, marginBottom: 6 },
   links: { paddingBottom: 8, marginBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line },
   label: { flex: 1, fontSize: 17, fontWeight: '500', color: color.text },
   count: { color: color.primary, fontSize: 14, maxWidth: '50%' },

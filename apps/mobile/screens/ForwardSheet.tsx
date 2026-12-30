@@ -196,7 +196,7 @@ export function ForwardSheet({ messages, close: finish }: {
         paddingLeft: paddingLeft + edge, paddingRight: paddingRight + edge, paddingBottom: inset }]}>
         <Animated.View accessibilityViewIsModal onAccessibilityEscape={dismiss} pointerEvents={closing ? 'none' : 'auto'}
           style={[s.panel, { paddingBottom: ios ? 12 : Math.max(bottom, 14) }, sheet]}>
-          {ios && <ControlSurface radius={30} tint={color.background + 'B3'} fallback={color.background} />}
+          {ios && <ControlSurface radius={30} fallback={color.background} />}
           <View style={s.header}>
             {search ? <>
               <View style={s.search}>

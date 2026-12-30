@@ -14,7 +14,7 @@ import type { MessageSelection } from '../useMessageSelection';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { actionSize, mediaControl, themedStyles } from './theme';
-import { ControlSurface, IconButton } from './ui';
+import { ButtonFace, ControlSurface, IconButton, useLiquidGlass } from './ui';
 
 const check = ZoomIn.duration(135);
 const checkInset = 32;
@@ -139,6 +139,7 @@ export function SelectionHeader({ selection, vertical, ref, cancel, sharing }: {
   selection: MessageSelection; vertical: boolean; ref: Ref<React.ComponentRef<typeof View>>; cancel: () => void; sharing: boolean;
 }) {
   const { s, base, color } = useStyles();
+  const glass = useLiquidGlass();
   const count = selection.messages.length;
   const { chatBar } = useScreen();
   const locked = selection.busy && !sharing;
@@ -151,9 +152,10 @@ export function SelectionHeader({ selection, vertical, ref, cancel, sharing }: {
       </Text>
     </View>
     <Pressable testID="cancel-selection" accessibilityRole="button" accessibilityLabel={sharing ? 'Cancel sharing' : 'Cancel selection'}
-      disabled={locked} onPress={cancel} style={({ pressed }) => [s.pill, (pressed || locked) && base.pressed]}>
-      <ControlSurface radius={actionSize / 2} fallback={color.surface} />
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.cancel}>Cancel</Text>
+      disabled={locked} onPress={cancel} style={({ pressed }) => (locked || (!glass && pressed)) && base.pressed}>
+      <ButtonFace style={s.pill} radius={actionSize / 2} fallback={color.surface} disabled={locked}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.cancel}>Cancel</Text>
+      </ButtonFace>
     </Pressable>
   </View>;
 }
