@@ -579,9 +579,15 @@ export function createCalls(binding: Binding) {
     // fresh mailbox page on resume must still authorize this contact.
     if (foreground) await foreground;
     if (disposed || permission !== ticket) return;
-    const eligible = () => Date.now() - requestedAt < 30000 && approved(peer) && (incoming
-      ? current?.peer === peer && canAnswer(incoming, kind)
-      : available(peer) && supports(peer, kind));
+    function eligible() {
+      if (!approved(peer)) return false;
+      const expired = Date.now() - requestedAt >= 30000;
+      if (incoming) return !expired && current?.peer === peer && canAnswer(incoming, kind);
+      if (!expired && available(peer) && supports(peer, kind)) return true;
+      if (!paused && !inBackground) binding.failed(expired ? 'Call setup timed out. Try again.' :
+        video ? 'Your contact can’t take a video call right now.' : 'Your contact can’t take a call right now.');
+      return false;
+    }
     if (!allowed || !eligible()) {
       permission = undefined;
       if (!allowed) binding.failed(video ? 'Allow camera and microphone access to make a video call.' :
@@ -1350,7 +1356,9 @@ export function createCalls(binding: Binding) {
     syncing = true;
     void refreshCamera();
     nextSync = Date.now() + 15000;
-    const probe = foregroundPeer();
+    // The profile or callback sheet may close during the OS prompt. The
+    // owner returns eligibility only for the contact this sync asks about.
+    const probe = permission?.outgoing?.peer ?? foregroundPeer();
     enqueue(probe && !current && approved(probe) ? { action: 'sync', probe } : { action: 'sync' });
   }
 
