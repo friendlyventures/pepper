@@ -152,18 +152,35 @@ function capture(camera) {
     reset();
   }
 
-  let claimed = false;
-  contextBridge.exposeInMainWorld('acquire', async () => {
+  // Keep per-origin device IDs in this isolated world. The picker gets
+  // labels only, and can refer back to this one snapshot by index.
+  let claimed = false, cameras;
+  if (camera) contextBridge.exposeInMainWorld('cameraOptions', async () => {
+    if (dead || claimed || cameras) return [];
+    cameras = [];
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    if (dead || claimed || !list.length || list.length > 16) return [];
+    const ids = list.map(d => d.deviceId);
+    if (ids.length > 1 && (ids.some(id => !id) || new Set(ids).size !== ids.length)) return [];
+    cameras = ids;
+    return list.map(d => d.label.slice(0, 96));
+  });
+  contextBridge.exposeInMainWorld('acquire', async index => {
     if (dead || claimed) return false;
     claimed = true;
     try {
+      if (camera && (!Number.isInteger(index) || index < 0 || !cameras || index >= cameras.length)) return false;
+      const device = camera && cameras[index];
+      cameras = undefined;
       const video = { frameRate: { max: 30 } };
+      if (device) video.deviceId = { exact: device };
       stream = camera
         ? await navigator.mediaDevices.getUserMedia({ audio: false,
           video: { ...video, width: { ideal: 1280 }, height: { ideal: 720 } } })
         : await navigator.mediaDevices.getDisplayMedia({ audio: false, video });
       const [track] = stream.getVideoTracks();
-      if (dead || !track || track.readyState !== 'live') {
+      if (dead || !track || track.readyState !== 'live' ||
+          (device && track.getSettings().deviceId !== device)) {
         stream.getTracks().forEach(t => t.stop());
         return false;
       }
