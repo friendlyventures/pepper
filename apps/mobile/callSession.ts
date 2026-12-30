@@ -75,6 +75,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
   voiceTone?(id: string, cue: Cue): Promise<boolean>;
   voiceRing?(id: string, expiresAt: number): Promise<boolean>;
+  voiceVideoSpeaker?(id: string): Promise<boolean>;
   voiceAudioRoute?(id: string): Promise<string>;
   voiceChooseAudioRoute?(id: string): Promise<boolean>;
   voicePermission(): Promise<boolean>;
@@ -125,6 +126,7 @@ type Attempt = {
   generation?: number;
   operation: number;
   muteRevision: number;
+  offeredSpeaker?: boolean;
   requested?: CallCommand;
   requestedAt?: number;
   awaitingPresenter?: boolean;
@@ -839,6 +841,17 @@ export function createCalls(binding: Binding) {
     catch { return false; }
   }
 
+  // Only the user's own video choice suggests a default route. Native keeps
+  // a connected accessory or a manual selection, even if a picker just closed.
+  function suggestSpeaker(a: Attempt) {
+    if (a.offeredSpeaker || !engine.voiceVideoSpeaker || inBackground ||
+        current?.phase !== 'active' || !visualView(a)?.ready) return;
+    a.offeredSpeaker = true;
+    void engine.voiceVideoSpeaker(a.id).then(changed => {
+      if (changed && valid(a) && current?.id === a.id) readOutput();
+    }).catch(() => {});
+  }
+
   async function publishVisual(a: Attempt, source: 'camera' | 'screen') {
     const view = visualView(a);
     if (inBackground || !view?.ready || current?.phase !== 'active' || !view[source]) return;
@@ -863,6 +876,7 @@ export function createCalls(binding: Binding) {
       return;
     }
     updateView(a, { local: source, pending: false, pendingSource: undefined });
+    if (source === 'camera') suggestSpeaker(a);
     if (source === 'camera' && !snapshot?.active?.camera)
       enqueue({ action: 'camera', id: a.id, enabled: true });
   }
@@ -981,8 +995,10 @@ export function createCalls(binding: Binding) {
         remoteWidth: measured ? w : undefined, remoteHeight: measured ? h : undefined });
 
       if (a.wantCamera) {
-        if (Date.now() - (current.connectedAt ?? a.startedAt) < 5000) void publishVisual(a, 'camera');
-        else turnOff(a, 'camera');
+        if (Date.now() - (current.connectedAt ?? a.startedAt) < 5000) {
+          suggestSpeaker(a);
+          void publishVisual(a, 'camera');
+        } else turnOff(a, 'camera');
       }
       if (a.requested && Date.now() - (a.requestedAt ?? 0) >= 10000) turnOff(a, 'screen');
     }).catch(() => {

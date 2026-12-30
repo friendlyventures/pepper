@@ -5,7 +5,7 @@ import { createCalls } from '../callSession.ts';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // Drive the real controller. The device and the home can complete independently.
-async function device(t, { camera = true, openCamera, ready = true, windows, reserve, picker = true, stopScreen,
+async function device(t, { camera = true, openCamera, speaker, ready = true, windows, reserve, picker = true, stopScreen,
   route, receive = true, incoming = false } = {}) {
   let view, revision = 0, screenGeneration = 0;
   const events = [], failures = [], mutes = [];
@@ -22,6 +22,7 @@ async function device(t, { camera = true, openCamera, ready = true, windows, res
     homes: route && (() => ({ route: async () => route, stop() {} })),
     engine: {
       screenSendSupported: true, screenReceiveSupported: true, videoSupported: camera,
+      voiceVideoSpeaker: speaker,
       voiceHome: route && (async () => '{}'),
       voicePermission: async () => { events.push('mic'); return true; },
       voiceMediaPermission: async () => { events.push('mic and camera'); return true; },
@@ -299,4 +300,35 @@ test('a refused or interrupted camera leaves audio intact and waits for an expli
   assert.equal(d.view.current.muted, true);
   assert.equal(d.events.filter(e => e === 'camera on').length, 2);
   assert.deepEqual(d.failures, []);
+});
+
+test('speaker default follows the first local direct video choice once, including a later upgrade', async t => {
+  for (const incoming of [false, true]) {
+    for (const mode of ['voice', 'video']) {
+      const speaker = [];
+      const d = await device(t, { incoming, speaker: async id => { speaker.push(id); return true; } });
+      await d.connect(mode);
+      d.status.remote = 'camera';
+      await d.tick();
+      assert.deepEqual(speaker, mode === 'video' ? ['call'] : []);
+      d.view.camera('call', mode !== 'video');
+      await settle();
+      if (mode === 'video') d.view.camera('call', true);
+      await settle();
+      await d.tick();
+      assert.deepEqual(speaker, ['call']);
+    }
+  }
+});
+
+test('neither an audio fallback nor a failed voice-to-camera upgrade changes output', async t => {
+  const speaker = [];
+  const audio = await device(t, { openCamera: () => false, speaker: async id => speaker.push(id) });
+  await audio.connect();
+  audio.view.camera('call', true);
+  await settle();
+  const privateCall = await device(t, { route: 'peerHome', speaker: async id => speaker.push(id) });
+  await privateCall.connect('video');
+  await privateCall.tick();
+  assert.deepEqual(speaker, []);
 });
