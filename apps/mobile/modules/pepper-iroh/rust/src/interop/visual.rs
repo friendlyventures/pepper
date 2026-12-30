@@ -34,40 +34,61 @@ pub(super) fn enable(handle: u64) {
     assert_eq!(control(handle, json!({"op":"enable"}))["ok"], true);
 }
 
-fn send(handle: u64, meta: Metadata) -> bool {
-    let bytes = idr(meta.kind);
+// Opposite colors per track, alternating on every sample so a repeated or
+// misrouted picture cannot pass just because the right source is advertised.
+fn picture(kind: u8, sample: u64) -> Vec<u8> {
+    idr(if sample % 2 == 0 { kind } else { 3 - kind })
+}
+
+fn send(handle: u64, meta: Metadata, sample: u64) -> bool {
+    let bytes = picture(meta.kind, sample);
     // SAFETY: both inputs stay live through the synchronous call.
     unsafe { pepper_voice_video_send(handle, &meta, bytes.as_ptr(), bytes.len()) }
 }
 
-fn receive(handle: u64, kind: u8) {
+const TRACKS: [&str; 2] = ["camera", "screen"];
+
+fn receive(handle: u64, mut expected: [bool; 2], sample: u64) {
     let start = Instant::now();
     let mut frame = vec![0; 512 * 1024];
     let mut meta = Metadata::default();
-    loop {
+    while expected.contains(&true) {
         // SAFETY: meta and the byte buffer are disjoint, writable and live.
         let len =
             unsafe { pepper_voice_video_read(handle, &mut meta, frame.as_mut_ptr(), frame.len()) };
         if len > 0 {
-            assert_eq!(&frame[..len], idr(kind));
-            assert_eq!((meta.kind, meta.keyframe, meta.generation), (kind, 1, 1));
+            assert!(matches!(meta.kind, 1 | 2));
+            let slot = usize::from(meta.kind - 1);
+            assert!(expected[slot], "unexpected picture on {}", TRACKS[slot]);
+            expected[slot] = false;
+            assert_eq!(&frame[..len], picture(meta.kind, sample));
+            assert_eq!((meta.keyframe, meta.generation), (1, 1));
             assert_eq!((meta.width, meta.height), (16, 16));
-            assert_eq!(
-                control(handle, json!({"op":"status"}))["remoteEpoch"],
-                meta.epoch
-            );
-            return;
+            let mut status = json!({"op":"status"});
+            if sample > 0 {
+                assert_eq!(meta.timestamp_us, sample * 50_000);
+                status["track"] = json!(TRACKS[slot]);
+            }
+            assert_eq!(control(handle, status)["remoteEpoch"], meta.epoch);
+            continue;
         }
         assert!(start.elapsed() < Duration::from_secs(2), "missing frame");
         thread::sleep(STEP);
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Sample {
+    local: [bool; 2],
+    remote: [bool; 2],
+    sample: u64,
+}
+
 pub(super) fn sequence(handle: u64, caller: bool) {
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
         scope.spawn(|| tones(handle, caller, false, Some(&done)));
-        let mut live = None;
+        let mut live: [Option<Metadata>; 2] = [None, None];
         loop {
             let request = read();
             let source = request.to_str().unwrap();
@@ -77,39 +98,59 @@ pub(super) fn sequence(handle: u64, caller: bool) {
                     reply(&control(handle, json!({"op":"status"})).to_string());
                     continue;
                 }
-                "camera" | "screen" | "off" => {
-                    let result = control(
-                        handle,
-                        json!({"op":"source","generation":1,"source":source}),
-                    );
-                    if source == "off" {
-                        let prev: Metadata = live.take().unwrap();
+                "source" => {
+                    let op: Value = serde_json::from_slice(read().as_bytes()).unwrap();
+                    let selected = op["track"].as_str();
+                    let name = op["source"].as_str().unwrap();
+                    let slot = TRACKS
+                        .iter()
+                        .position(|&t| t == selected.unwrap_or(name))
+                        .unwrap_or_else(|| live.iter().position(Option::is_some).unwrap());
+                    let result = control(handle, op.clone());
+                    if name == "off" {
+                        let prev = live[slot].take().unwrap();
                         assert!(!send(
                             handle,
                             Metadata {
                                 timestamp_us: prev.timestamp_us + 1,
                                 ..prev
-                            }
+                            },
+                            0
                         ));
                     } else {
-                        assert!(live.is_none());
+                        assert!(live[slot].is_none());
                         let meta = Metadata {
                             generation: 1,
                             epoch: result["epoch"].as_u64().unwrap(),
                             timestamp_us: result["epoch"].as_u64().unwrap() * 33_333,
                             width: 16,
                             height: 16,
-                            kind: if source == "camera" { 1 } else { 2 },
+                            kind: slot as u8 + 1,
                             keyframe: 1,
                         };
-                        assert!(send(handle, meta));
-                        live = Some(meta);
+                        if selected.is_none() {
+                            assert!(send(handle, meta, 0));
+                        }
+                        live[slot] = Some(meta);
                     }
                 }
-                "readCamera" => receive(handle, 1),
-                "readScreen" => receive(handle, 2),
+                "sample" => {
+                    let Sample {
+                        local,
+                        remote,
+                        sample,
+                    } = serde_json::from_slice(read().as_bytes()).unwrap();
+                    assert_eq!(live.map(|track| track.is_some()), local);
+                    for meta in live.iter_mut().flatten() {
+                        meta.timestamp_us = sample * 50_000;
+                        assert!(send(handle, *meta, sample));
+                    }
+                    receive(handle, remote, sample);
+                }
+                "readCamera" => receive(handle, [true, false], 0),
+                "readScreen" => receive(handle, [false, true], 0),
                 "done" => {
-                    assert!(live.is_none());
+                    assert!(live.iter().all(Option::is_none));
                     done.store(true, Ordering::Relaxed);
                     break;
                 }
@@ -117,5 +158,62 @@ pub(super) fn sequence(handle: u64, caller: bool) {
             }
             reply("true");
         }
+    });
+}
+
+// Both workers are already carrying audio on handles created for voice.
+// Start capture only after the operator verifies the winner's foreground grant.
+pub(super) fn upgrade(handle: u64, caller: bool) {
+    assert_eq!(control(handle, json!({"op":"upgrade"}))["ok"], true);
+    let started = Instant::now();
+    while control(handle, json!({"op":"status"}))["ready"] != true {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(STEP);
+    }
+    let state = control(handle, json!({"op":"status"}));
+    assert_eq!(state["local"], "off");
+    let select = |source| {
+        control(
+            handle,
+            json!({"op":"source","generation":1,"source":source}),
+        )
+    };
+    let epoch = select("camera")["epoch"].as_u64().unwrap();
+    let mut packet = vec![0u8; 512 * 1024];
+    thread::scope(|scope| {
+        let sound = scope.spawn(|| measure(handle, caller, false, None));
+        for n in 1..=10 {
+            let meta = Metadata {
+                generation: 1,
+                epoch,
+                timestamp_us: n * 100_000,
+                width: 16,
+                height: 16,
+                kind: 1,
+                keyframe: 1,
+            };
+            // Alternate red and blue in opposite order. Each picture is an IDR.
+            let color = if caller == (n % 2 == 0) { 1 } else { 2 };
+            let bytes = idr(color);
+            // SAFETY: buffers remain live throughout both synchronous ABI operations.
+            assert!(unsafe { pepper_voice_video_send(handle, &meta, bytes.as_ptr(), bytes.len()) });
+            let mut rx = Metadata::default();
+            loop {
+                let count = unsafe {
+                    pepper_voice_video_read(handle, &mut rx, packet.as_mut_ptr(), packet.len())
+                };
+                if count > 0 {
+                    assert_eq!(rx.timestamp_us, meta.timestamp_us);
+                    assert_eq!(rx.kind, 1);
+                    assert_eq!(&packet[..count], idr(3 - color));
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(8));
+                thread::sleep(Duration::from_millis(2));
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        let _ = select("off");
+        reply(&sound.join().unwrap());
     });
 }

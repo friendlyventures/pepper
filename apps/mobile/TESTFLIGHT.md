@@ -1,3 +1,1 @@
-Paste a public GitHub repository link into a chat. Check that the card opens above your draft and the keyboard stays in place. Remove the card, then send the link to Saved Messages. It should arrive without the preview.
-
-Paste again and send immediately. Check that the link goes through without waiting for the image and the preview appears only once. Try editing a link or switching chats while the card loads.
+With both phones updated, start a video call and share a screen. Check that the camera keeps moving. Stop sharing and confirm you can still see each other. Try Picture in Picture, return to Pepper, and check that the display stays awake during video and dims normally after you hang up.

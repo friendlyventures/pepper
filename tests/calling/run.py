@@ -64,7 +64,8 @@ def main():
         "calling::same_home_voice", "calling::federated_voice",
         "calling::observed::observed_voice", "calling::private::private_voice",
         "calling::private::private_recovery", "calling::video::federated_video",
-        "calling::video::background_continuation", "calling::group::group_voice",
+        "calling::video::voice_upgrade", "calling::video::background_continuation",
+        "calling::group::group_voice",
         *rings,
     ]
     worker = build(NATIVE, ["--lib"], "pepper_iroh_native")

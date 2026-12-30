@@ -92,6 +92,11 @@ fn answer() {
         reply(&measure(borrowed, false, phase == "mute", None));
     }
     let mut command = read();
+    if command.as_bytes() == b"upgrade" {
+        visual::upgrade(borrowed, false);
+        assert_eq!(status(h)["state"], "connected");
+        command = read();
+    }
     if command.as_bytes() == b"recovered" {
         assert_eq!(status(h)["state"], "connected");
         reply(&measure(borrowed, false, false, None));

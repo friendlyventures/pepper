@@ -391,7 +391,9 @@ fn pulling_a_stalled_screen_retries_an_unanswered_repair() {
         );
         connected.unwrap();
         let connection = connection.unwrap();
-        let mut track = connection.start_video().unwrap();
+        let mut camera = connection.start_video().unwrap();
+        let mut track = camera.take_screen().unwrap();
+        assert_eq!(camera.recv().await.unwrap(), Event::Ready);
         assert_eq!(track.recv().await.unwrap(), Event::Ready);
         track.set_source(Source::Live(Kind::Screen)).unwrap();
         wait(|| info(receiver.0)["remote"] == "screen");
@@ -436,4 +438,162 @@ fn pulling_a_stalled_screen_retries_an_unanswered_repair() {
         .await;
         assert!(quiet.is_err(), "unexpected video feedback: {quiet:?}");
     });
+}
+
+// Exercise real authenticated control datagrams without changing the source,
+// echoing input into a local preview or requiring hardware frames.
+#[test]
+fn receiver_saver_reaches_only_the_live_camera_generation() {
+    let _guard = DEVICES.lock().unwrap();
+    let a = Device::open(true, true);
+    let b = Device::open(false, true);
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    wait(|| [a.0, b.0].iter().all(|&h| info(h)["ready"] == true));
+    let request = |h, generation, mode, send| -> Option<Value> {
+        let request = json!({"op":"quality", "generation":generation, "mode":mode, "send":send,
+            "receive":31, "pressure":false, "presented":0});
+        serde_json::from_str(&video(h, &request.to_string())?).ok()
+    };
+    assert!(request(a.0, 2, "hd", 31).is_none());
+    assert!(request(a.0, 1, "hd", 32).is_none());
+    assert_eq!(request(a.0, 1, "hd", 31).unwrap()["tier"], 1);
+    assert_eq!(info(a.0)["local"], "off");
+    let epoch = select(a.0, 1, "camera").unwrap();
+    wait(|| info(b.0)["remote"] == "camera");
+    wait(|| {
+        request(b.0, 1, "save", 0).unwrap();
+        request(a.0, 1, "hd", 31).unwrap()["bitrate"] == 500_000
+    });
+    assert_eq!(info(a.0)["epoch"], epoch);
+    assert_eq!(info(b.0)["local"], "off");
+    audio(&a, &b);
+}
+
+// Two live senders in both directions. Separate timestamps and distinct
+// audio frequencies catch crossed streams and accidental local echo.
+#[test]
+fn camera_and_screen_are_independent_through_duplex_audio() {
+    let _guard = DEVICES.lock().unwrap();
+    let a = Device::open(true, true);
+    let b = Device::open(false, true);
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    let peers = [a.0, b.0];
+    wait(|| peers.iter().all(|&h| info(h)["ready"] == true));
+    let lane = |h, track: &str| -> Value {
+        let req = json!({"op":"status","track":track});
+        serde_json::from_str(&video(h, &req.to_string()).unwrap()).unwrap()
+    };
+    let set = |h, track: &str, source: &str| -> Option<u64> {
+        let req = json!({"op":"source","generation":1,"track":track,"source":source});
+        serde_json::from_str::<Value>(&video(h, &req.to_string())?).ok()?["epoch"].as_u64()
+    };
+    let epochs = peers.map(|h| {
+        assert_eq!(info(h)["dual"], true);
+        let camera = set(h, "camera", "camera").unwrap();
+        let screen = set(h, "screen", "screen").unwrap();
+        assert_ne!(camera, screen);
+        assert!(set(h, "screen", "camera").is_none());
+        assert_eq!(info(h)["local"], "screen");
+        assert_eq!(info(h)["localCamera"], true);
+        [camera, screen]
+    });
+    wait(|| {
+        peers
+            .iter()
+            .all(|&h| info(h)["remote"] == "screen" && info(h)["remoteCamera"] == true)
+    });
+    let remote =
+        peers.map(|h| ["camera", "screen"].map(|k| lane(h, k)["remoteEpoch"].as_u64().unwrap()));
+    let frame = |kind, epoch, timestamp_us| Metadata {
+        generation: 1,
+        epoch,
+        timestamp_us,
+        width: 16,
+        height: 16,
+        kind,
+        keyframe: 1,
+    };
+    assert!(!video_send(a.0, frame(2, epochs[0][0], 1), IDR));
+
+    let frequencies = [600., 900.];
+    let inputs = frequencies.map(tone);
+    let mut speech = [0; 2];
+    let mut frames = [[0; 2]; 2];
+    let start = Instant::now();
+    for tick in 0..100 {
+        thread::sleep(
+            (start + Duration::from_millis(tick * 5)).saturating_duration_since(Instant::now()),
+        );
+        for (i, h) in peers.into_iter().enumerate() {
+            if tick % 4 == 0 {
+                capture(h, &inputs[i]);
+            }
+            if tick % 8 == 0 {
+                for (k, epoch) in epochs[i].into_iter().enumerate() {
+                    let timestamp = tick * 5000 + 10 * i as u64 + k as u64 + 1;
+                    assert!(video_send(h, frame(k as u8 + 1, epoch, timestamp), IDR));
+                }
+            }
+            if playout(h).is_some_and(|samples| amplitude(&samples, frequencies[1 - i]) > 1000.) {
+                speech[i] += 1;
+            }
+            while let Some((meta, data)) = video_read(h) {
+                let k = usize::from(meta.kind - 1);
+                assert_eq!(meta.epoch, remote[i][k]);
+                assert_eq!(meta.timestamp_us % 100, 10 * (1 - i) as u64 + k as u64 + 1);
+                assert_eq!(data, IDR);
+                frames[i][k] += 1;
+            }
+        }
+    }
+    eprintln!("duplex Opus tones /25 {speech:?}, camera+screen IDRs /13 {frames:?}");
+    assert!(speech.into_iter().all(|n| n > 14));
+    assert!(frames.into_iter().flatten().all(|n| n >= 8));
+
+    // A selective stop must keep the sibling's epoch, decoder and delta
+    // chain. The other side makes the opposite choice.
+    set(a.0, "screen", "off").unwrap();
+    set(b.0, "camera", "off").unwrap();
+    wait(|| info(b.0)["remote"] == "camera" && info(a.0)["remoteCamera"] == false);
+    for (i, h) in peers.into_iter().enumerate() {
+        let k = ["camera", "screen"][i];
+        assert_eq!(info(h)["local"], k);
+        assert_eq!(lane(h, k)["epoch"], epochs[i][i]);
+        assert!(!video_send(
+            h,
+            frame(2 - i as u8, epochs[i][1 - i], 600000),
+            IDR
+        ));
+        let mut delta = frame(i as u8 + 1, epochs[i][i], 600000);
+        delta.keyframe = 0;
+        assert!(video_send(h, delta, DELTA));
+        wait(|| {
+            video_read(peers[1 - i])
+                .is_some_and(|(m, data)| m.epoch == remote[1 - i][i] && data == DELTA)
+        });
+    }
+    // Restart a camera only by a fresh explicit command. Legacy Off must
+    // tear down both, including all queued pictures.
+    let next = set(b.0, "camera", "camera").unwrap();
+    assert_ne!(next, epochs[1][0]);
+    assert!(!video_send(b.0, frame(1, epochs[1][0], 700000), IDR));
+    wait(|| info(a.0)["remoteCamera"] == true);
+    let repair = json!({"op":"keyframe","generation":1,"track":"screen"});
+    assert!(video(a.0, &repair.to_string()).is_some());
+    wait(|| lane(b.0, "screen")["keyframe"] == true);
+    set(b.0, "screen", "paused").unwrap();
+    wait(|| info(a.0)["remote"] == "camera");
+    assert_eq!(lane(b.0, "camera")["epoch"], next);
+    assert!(video(a.0, &repair.to_string()).is_none());
+    select(b.0, 1, "off").unwrap();
+    wait(|| info(a.0)["remote"] == "off");
+    assert!(video_read(a.0).is_none());
 }

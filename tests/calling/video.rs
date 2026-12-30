@@ -10,16 +10,30 @@ fn sync() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
 async fn federated_video() -> Result<()> {
-    timeout(Duration::from_secs(60), exercise(false)).await?
+    timeout(Duration::from_secs(60), exercise(Scenario::Video)).await?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
 async fn background_continuation() -> Result<()> {
-    timeout(Duration::from_secs(60), exercise(true)).await?
+    timeout(Duration::from_secs(60), exercise(Scenario::Continuation)).await?
 }
 
-async fn exercise(background: bool) -> Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
+async fn voice_upgrade() -> Result<()> {
+    timeout(Duration::from_secs(60), exercise(Scenario::Upgrade)).await?
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scenario {
+    Video,
+    Continuation,
+    Upgrade,
+}
+
+async fn exercise(scenario: Scenario) -> Result<()> {
+    let background = scenario == Scenario::Continuation;
     let dir = tempfile::tempdir()?;
     let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
     ensure!(addr.ip().is_loopback());
@@ -46,12 +60,14 @@ async fn exercise(background: bool) -> Result<()> {
     let barrier = Barrier::new(2);
     let start = std::time::Instant::now();
     tokio::try_join!(
-        device(&alice, to, None, &relay, id, &barrier, background),
-        device(&bob, from, Some(&sibling), &relay, id, &barrier, background),
+        device(&alice, to, None, &relay, id, &barrier, scenario),
+        device(&bob, from, Some(&sibling), &relay, id, &barrier, scenario),
     )?;
     println!(
         "controller_start_through_{}_ms={}",
-        if background {
+        if scenario == Scenario::Upgrade {
+            "voice_upgrade"
+        } else if background {
             "continuation"
         } else {
             "camera_and_both_presenters"
@@ -77,7 +93,8 @@ async fn exercise(background: bool) -> Result<()> {
         ensure!(
             page["active"].is_null() && page["history"].as_array().context("history")?.len() == 1
         );
-        ensure!(entry["mode"] == "video" && entry["outcome"] == "completed");
+        ensure!(entry["outcome"] == "completed");
+        ensure!((entry["mode"] == "video") == (scenario != Scenario::Upgrade));
         ensure!(!entry.to_string().contains("127.0.0.1") && entry.get("signal").is_none());
     }
     Ok(())
@@ -90,8 +107,10 @@ async fn device(
     relay: &RelayUrl,
     id: Uuid,
     barrier: &Barrier,
-    background: bool,
+    scenario: Scenario,
 ) -> Result<()> {
+    let upgrade = scenario == Scenario::Upgrade;
+    let background = scenario == Scenario::Continuation;
     let caller = sibling.is_none();
     let role = if caller { "caller" } else { "answerer" };
     let exe = std::env::var_os("PEPPER_TEST_VOICE_BIN").context("voice fixture")?;
@@ -100,22 +119,40 @@ async fn device(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/calling/controller.mjs"
     )))?;
-    let mut reply = json!({"ownerURL":format!("iroh://{}",phone.link.remote_id()),"peer":peer,"id":id,"caller":caller,"video":true,"background":background});
+    let mut reply = json!({"ownerURL":format!("iroh://{}",phone.link.remote_id()),"peer":peer,"id":id,"caller":caller,"video":true,"background":background,"upgrade":upgrade});
     let mut invited = false;
     let mut offer = None;
     let mut connected = false;
     let mut pending = false;
     let mut stage: u8 = 0;
-    let mut sources = if background {
+    let mut sources = if upgrade && caller {
+        vec![
+            "camera",
+            "camera.off",
+            "camera",
+            "screen",
+            "screen.off",
+            "camera.off",
+        ]
+    } else if upgrade {
+        vec![
+            "camera",
+            "camera.off",
+            "camera",
+            "screen",
+            "camera.off",
+            "screen.off",
+        ]
+    } else if background {
         if caller {
-            vec!["camera", "off"]
+            vec!["camera", "camera.off"]
         } else {
             vec![]
         }
     } else if caller {
-        vec!["camera", "off", "screen", "off"]
+        vec!["camera", "camera.off", "screen", "screen.off"]
     } else {
-        vec!["screen", "off"]
+        vec!["screen", "screen.off"]
     }
     .into_iter();
     loop {
@@ -153,7 +190,11 @@ async fn device(
                 }
             }
             "invite" => {
-                ensure!(caller && cmd["mode"] == "video" && cmd["peer"] == peer.to_string());
+                ensure!(
+                    caller
+                        && (cmd["mode"] == "video") != upgrade
+                        && cmd["peer"] == peer.to_string()
+                );
                 invited = true;
                 phone.call(CALLS, cmd, 200).await?
             }
@@ -162,6 +203,7 @@ async fn device(
                 let other = sibling.context("caller cannot answer")?;
                 ensure!(
                     other.call(CALLS, json!({"action":"sync"}), 200).await?["active"].is_null()
+                        != upgrade
                 );
                 let page = phone.call(CALLS, cmd, 200).await?;
                 ensure!(page["active"]["camera"] == false);
@@ -207,15 +249,29 @@ async fn device(
             }
             "status" => serde_json::from_str(&media.ask("status").await?)?,
             "source" => {
-                let name = cmd["source"].as_str().context("source")?;
-                ensure!(connected && sources.next() == Some(name));
-                if name == "screen" {
+                let track = cmd["track"].as_str().context("track")?;
+                let on = cmd["on"].as_bool().context("toggle")?;
+                let name = if on {
+                    track.to_string()
+                } else {
+                    format!("{track}.off")
+                };
+                ensure!(
+                    connected && sources.next() == Some(name.as_str()),
+                    "unexpected {role} {name}"
+                );
+                if track == "screen" && on {
                     let page = phone.call(CALLS, sync(), 200).await?;
                     ensure!(
                         page["active"]["screen"] == true && page["active"]["peerScreen"] == false
                     );
                 }
-                ensure!(media.ask(name).await? == "true");
+                let mut op =
+                    json!({"op":"source","generation":1,"source":if on {track} else {"off"}});
+                if upgrade {
+                    op["track"] = json!(track);
+                }
+                ensure!(media.ask(&format!("source\n{op}")).await? == "true");
                 json!(true)
             }
             "camera" | "screen" => {
@@ -228,6 +284,63 @@ async fn device(
                 if background && stage == 2 {
                     // Only the controllers may restore foreground availability.
                     // A fixture sync here would re-advertise the device.
+                    barrier.wait().await;
+                    stage += 1;
+                    reply = json!(true);
+                    continue;
+                }
+                if upgrade {
+                    // [camera, screen] on the caller and answerer, respectively.
+                    let off = [false, false];
+                    let camera = [true, false];
+                    let screen = [false, true];
+                    let both = [true, true];
+                    let states = [
+                        (off, off),
+                        (camera, off),
+                        (camera, camera),
+                        (off, camera),
+                        (off, off),
+                        (camera, camera),
+                        (both, camera),
+                        (camera, camera),
+                        (camera, both),
+                        (camera, screen),
+                        (camera, off),
+                        (off, off),
+                    ];
+                    let (left, right) = states[stage as usize];
+                    let ([local, sharing], [remote, viewing]) =
+                        if caller { (left, right) } else { (right, left) };
+                    let page = wait_snapshot(phone, relay, sync(), |p| {
+                        p["active"]["camera"] == local
+                            && p["active"]["peerCamera"] == remote
+                            && p["active"]["screen"] == sharing
+                            && p["active"]["peerScreen"] == viewing
+                    })
+                    .await?;
+                    ensure!(page["active"]["id"] == id.to_string());
+                    if viewing {
+                        observed::denied(phone, json!({"action":"screen","id":id,"enabled":true}))
+                            .await?;
+                    }
+                    // Match each sample across both processes before sending the next
+                    // IDR. A newer IDR may legitimately supersede one left unread.
+                    let frames = if left == both || right == both { 10 } else { 4 };
+                    for n in 1..=frames {
+                        barrier.wait().await;
+                        let sample = json!({
+                            "local":[local,sharing],"remote":[remote,viewing],
+                            "sample":stage * 10 + n,
+                        });
+                        ensure!(media.ask(&format!("sample\n{sample}")).await? == "true");
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    if viewing || sharing {
+                        println!(
+                            "{role} stage={stage} verified_frames_per_track={frames} local_camera={local} remote_camera={remote} screen_send={sharing} screen_receive={viewing}"
+                        );
+                    }
                     barrier.wait().await;
                     stage += 1;
                     reply = json!(true);
@@ -282,7 +395,16 @@ async fn device(
                 json!(true)
             }
             "active" => {
-                ensure!(stage == if background { 3 } else { 5 });
+                ensure!(
+                    stage
+                        == if upgrade {
+                            12
+                        } else if background {
+                            3
+                        } else {
+                            5
+                        }
+                );
                 ensure!(sources.next().is_none());
                 break;
             }

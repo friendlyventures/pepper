@@ -170,6 +170,7 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
                     &token,
                     Request::Sync {
                         adopt_visual: None,
+                        ring_video: None,
                         holding: None,
                         media: None,
                         after: None,
@@ -470,6 +471,9 @@ impl Hub {
                 let mut seconds = 0;
                 if extended {
                     account.with(|s| {
+                        if account.ringer.is_some() {
+                            seconds = s.ring_video_seconds(time)?;
+                        }
                         for (key, lease) in &account.leases {
                             if lease.supports(Mode::Video, time)
                                 && Store::authorized_digest(&s.db, key)?

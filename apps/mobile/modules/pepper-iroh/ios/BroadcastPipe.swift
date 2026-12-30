@@ -7,6 +7,9 @@ import Network
 enum BroadcastPipe {
   static let bundleID = "com.friendlyventures.pepper.broadcast"
   static let start: UInt8 = 1, refresh: UInt8 = 2, heartbeat: UInt8 = 3
+  // Private, same-build app ↔ extension only. One distinct control byte
+  // per known profile. No screen source or route can be chosen over IPC.
+  static let qualityBase: UInt8 = 4
   static let headerSize = 17
   static var directory: URL? {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group." + bundleID)
@@ -18,7 +21,7 @@ enum BroadcastPipe {
     return .unix(path: path)
   }
 
-  static func encode(_ frame: AppleVideoEncoder.Frame) -> Data {
+  static func encode(_ frame: AppleVideoEncoder.Frame, fast: Bool, overloaded: Bool) -> Data {
     var data = Data(capacity: headerSize + frame.bytes.count)
     func append<T: FixedWidthInteger>(_ x: T) {
       withUnsafeBytes(of: x.bigEndian) { data.append(contentsOf: $0) }
@@ -27,7 +30,7 @@ enum BroadcastPipe {
     append(UInt16(frame.width))
     append(UInt16(frame.height))
     append(frame.pts.convertScale(1_000_000, method: .default).value)
-    data.append(frame.idr ? 1 : 0)
+    data.append((frame.idr ? 1 : 0) | (fast ? 2 : 0) | (overloaded ? 4 : 0))
     data.append(frame.bytes)
     return data
   }
@@ -35,7 +38,7 @@ enum BroadcastPipe {
   struct Header {
     let length, width, height: Int
     let timestamp: Int64
-    let idr: Bool
+    let idr, fast, overloaded: Bool
 
     init?(_ data: Data) {
       guard data.count == headerSize else { return nil }
@@ -47,8 +50,10 @@ enum BroadcastPipe {
       height = Int(read(6, UInt16.self))
       timestamp = read(8, Int64.self)
       let flag = read(16, UInt8.self)
-      idr = flag == 1
-      guard flag <= 1, timestamp >= 0, length > 0, length <= VideoAnnexB.limit,
+      idr = flag & 1 != 0
+      fast = flag & 2 != 0
+      overloaded = flag & 4 != 0
+      guard flag <= 7, timestamp >= 0, length > 0, length <= VideoAnnexB.limit,
             width.isMultiple(of: 2), height.isMultiple(of: 2),
             min(width, height) >= 16, min(width, height) <= 1080, max(width, height) <= 1920 else { return nil }
     }

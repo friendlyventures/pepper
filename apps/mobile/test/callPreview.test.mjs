@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clampPoint, cornerPoint, nearestCorner, previewSize } from '../callPreview.ts';
+import { cameraFit, clampPoint, cornerPoint, nearestCorner, previewSize } from '../callPreview.ts';
+
+test('a remote camera fits on rotation and before the first frame has arrived', () => {
+  const window = { width: 375, height: 512 };
+  assert.equal(cameraFit(window), 'contain');
+  assert.equal(cameraFit(window, 720, 960), 'cover');
+  assert.equal(cameraFit(window, 1920, 1080), 'contain');
+  assert.equal(cameraFit({ width: 844, height: 475 }, 1920, 1080), 'cover');
+});
 
 test('a drag past an edge snaps to the closest clear corner and survives rotation', () => {
   const upright = { width: 365, height: 548 };

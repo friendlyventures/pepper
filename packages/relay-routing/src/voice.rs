@@ -7,7 +7,7 @@
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr,
-    endpoint::{Connection, QuicTransportConfig, presets},
+    endpoint::{ConnectOptions, Connection, QuicTransportConfig, presets},
 };
 use std::{
     io::{ErrorKind, Result},
@@ -28,6 +28,9 @@ mod qad;
 pub mod video;
 
 const ALPN: &[u8] = b"pepper/voice/1";
+// Only direct visual calls negotiate independent camera and screen tracks.
+// Use the existing authenticated handshake, with no extra probe or dial.
+const DUAL_ALPN: &[u8] = b"pepper/voice/2";
 const SETUP: Duration = Duration::from_secs(10);
 const MAX_CANDIDATES: usize = 8;
 /// Payload budget including any codec, sequence and playout headers.
@@ -143,7 +146,11 @@ impl VoiceEndpoint {
             config
         };
         let mut builder = Self::builder()
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(if visual {
+                vec![DUAL_ALPN.to_vec(), ALPN.to_vec()]
+            } else {
+                vec![ALPN.to_vec()]
+            })
             .transport_config(config.build());
         if loopback {
             builder = builder
@@ -257,6 +264,17 @@ impl VoiceEndpoint {
     async fn handshake(&self, id: EndpointId, dial: Option<EndpointAddr>) -> Result<Connection> {
         let failed = ErrorKind::ConnectionAborted;
         let conn = match dial {
+            Some(peer) if self.visual => self
+                .endpoint
+                .connect_with_opts(
+                    peer,
+                    DUAL_ALPN,
+                    ConnectOptions::new().with_additional_alpns(vec![ALPN.to_vec()]),
+                )
+                .await
+                .map_err(|_| failed)?
+                .await
+                .map_err(|_| failed)?,
             Some(peer) => self
                 .endpoint
                 .connect(peer, ALPN)
@@ -270,7 +288,9 @@ impl VoiceEndpoint {
                 .await
                 .map_err(|_| failed)?,
         };
-        if conn.remote_id() != id || conn.alpn() != ALPN {
+        if conn.remote_id() != id
+            || !(conn.alpn() == ALPN || self.visual && conn.alpn() == DUAL_ALPN)
+        {
             conn.close(1u32.into(), b"");
             return Err(ErrorKind::PermissionDenied.into());
         }
@@ -317,6 +337,29 @@ impl VoiceEndpoint {
 }
 
 impl VoiceSession {
+    /// Conservative ceiling for advisory video rate selection, in bits per
+    /// second. A congestion window is an upper bound, not proof of capacity.
+    pub fn video_budget(&self) -> u64 {
+        let paths = self.connection.paths();
+        let Some(path) = paths.iter().find(|p| p.is_selected() && p.is_ip()) else {
+            return 0;
+        };
+        let stats = path.stats();
+        let micros = stats.rtt.as_micros().clamp(1_000, u64::MAX as u128) as u64;
+        let window = stats.cwnd.saturating_mul(8_000_000) / micros;
+        stats.bandwidth_estimate.unwrap_or(window).min(window)
+    }
+
+    /// Only the audio worker sends datagrams on a voice connection. Leave
+    /// space for the next voice packet and never evict one for feedback.
+    pub fn send_advice(&self, feedback: &[u8]) {
+        if feedback.len() <= MAX_FRAME
+            && self.connection.datagram_send_buffer_space() >= MAX_FRAME + feedback.len()
+        {
+            let _ = self.send(feedback);
+        }
+    }
+
     /// Queue one frame without waiting for congestion. Iroh drops older queued
     /// datagrams first. Success does not indicate delivery.
     pub fn send(&self, frame: &[u8]) -> Result<()> {
@@ -327,6 +370,14 @@ impl VoiceSession {
         self.connection
             .send_datagram(frame.to_vec().into())
             .map_err(|_| ErrorKind::NotConnected.into())
+    }
+
+    /// Snapshot only the selected direct path. Congestion counters include
+    /// every stream on this connection, not just the Opus datagrams.
+    pub fn direct_stats(&self) -> Option<(iroh::endpoint::PathId, iroh::endpoint::PathStats)> {
+        let paths = self.connection.paths();
+        let path = paths.iter().find(|p| p.is_selected() && p.is_ip())?;
+        Some((path.id(), path.stats()))
     }
 
     /// Receive one unordered frame. Apply a shorter playout deadline as needed.

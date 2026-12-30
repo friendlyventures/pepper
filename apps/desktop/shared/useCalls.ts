@@ -5,7 +5,7 @@ import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
 import type { Message, Person } from '../../mobile/model';
-import { callStatus, callVisual, groupCallRoster } from './callDisplay';
+import { callRouteLabel, callStatus, callVisual, groupCallRoster } from './callDisplay';
 import { fitScreen } from './presentation';
 
 export function useCallTimeline<T extends Pick<Message, 'createdAt'>>(
@@ -208,8 +208,8 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     peer, name, ended, failed, output, status,
     waiting: !ended && (call.phase === 'calling' || call.phase === 'ringing' ||
       call.phase === 'connecting' || call.phase === 'reconnecting'),
-    stageTitle: visual.remote === 'screen' ? 'Screen from ' + name : name,
-    stageStatus: share ? callStatus(call, now) : status,
+    routeLabel: ended ? undefined : callRouteLabel(call),
+    stageStatus: ended ? status : callStatus(call, now, share ? undefined : visual.sending, 'stage'),
     subtitle: call.phase === 'incoming' ? status : share ?? (video ? 'Video call' : 'Voice call'),
     incoming: !ended && call.phase === 'incoming',
     canMute: !ended && (visual.setup || call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),

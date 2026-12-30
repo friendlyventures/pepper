@@ -32,6 +32,7 @@ import { AddContact } from '../../screens/contacts';
 import { useTheme } from '../../screens/theme';
 import { NodeUpdateSheet } from '../../screens/NodeUpdateSheet';
 import { UpdateProvider } from '../../screens/UpdateButton';
+import { useCallDisplay } from '../../useCallDisplay';
 import { useDemo } from '../../useDemo';
 import { useMailbox } from '../../useMailbox';
 import { useWidgets, type WidgetTap } from '../../useWidgets';
@@ -55,6 +56,7 @@ type Invitations = {
 function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
   const { base, color, navigation } = useTheme();
   const sidebar = useChatPanes();
+  useCallDisplay(value.calls?.current);
   const [sheetOpen, setSheetOpen] = useState(false);
   const { vertical } = useScreen();
   return (
@@ -66,7 +68,10 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
           <SheetHost status={setSheetOpen}>
           <ChatSearchProvider>
             <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => {
-              const overlay = sheetOpen || !!value.calls?.current || viewingPhoto;
+              // The minimized strip covers the top status area, but the
+              // Duo's vertical indicators still sit over the transcript.
+              const call = value.calls?.current;
+              const overlay = sheetOpen || viewingPhoto || (!!call && !(vertical && call.minimized));
               return <ThemeProvider value={navigation}>
               {/* Native stack styles the activity. React Native also updates
                   open Android dialog windows and restores the theme on pop. */}

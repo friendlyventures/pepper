@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "main": "index.js",
   "dependencies": {
     "base64-js": "^1.5.1",
@@ -16,6 +16,7 @@
     "expo-image": "~58.0.19",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
+    "expo-keep-awake": "~58.0.4",
     "expo-linking": "~58.0.18",
     "expo-notifications": "~58.1.12",
     "expo-router": "~58.1.1",

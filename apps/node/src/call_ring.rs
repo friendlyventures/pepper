@@ -1,4 +1,4 @@
-//! Device-only incoming voice calls. A push event locates an invitation but
+//! System alerts with audio-only answering. A push event locates an invitation but
 //! conveys no authority. Only the matching scoped credential may act on it.
 use super::*;
 use crate::store::push;
@@ -6,7 +6,8 @@ use crate::store::push;
 mod delivery;
 pub(super) use delivery::{Rings, Sender};
 
-const ROUTES: &str = "SELECT d.digest, r.secret, p.route, r.call_route, r.trigger, r.expires
+const ROUTES: &str =
+    "SELECT d.digest, r.secret, p.route, r.call_route, r.trigger, r.expires, r.ring_video
     FROM call_ring_routes r JOIN push_routes p ON p.device=r.device
     JOIN devices d ON d.id=p.device WHERE r.expires>?1";
 
@@ -44,6 +45,7 @@ struct Route {
     call_route: String,
     trigger: String,
     expires: i64,
+    video: bool,
 }
 
 impl Route {
@@ -86,6 +88,25 @@ impl Store {
         Ok(())
     }
 
+    pub(super) fn set_ring_video(&self, device: Device, enabled: bool, time: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE call_ring_routes SET ring_video=?1
+             WHERE device=(SELECT id FROM devices WHERE digest=?2) AND expires>?3 AND ring_video<>?1",
+            params![enabled, device, time],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn ring_video_seconds(&self, time: i64) -> Result<u8> {
+        Ok(self
+            .ring_routes(time)?
+            .iter()
+            .filter(|r| r.video)
+            .map(|r| ((r.expires - time) / 1000).min(30) as u8)
+            .max()
+            .unwrap_or(0))
+    }
+
     fn ring_routes(&self, time: i64) -> Result<Vec<Route>> {
         let mut stmt = self.db.prepare_cached(ROUTES)?;
         Ok(stmt
@@ -97,6 +118,7 @@ impl Store {
                     call_route: r.get(3)?,
                     trigger: r.get(4)?,
                     expires: r.get(5)?,
+                    video: r.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -135,9 +157,12 @@ impl Store {
                     "INSERT OR IGNORE INTO call_ring_routes(device,call_route,trigger,secret,expires)
                     SELECT d.id,?1,?2,?3,?4 FROM devices d JOIN push_routes p ON p.device=d.id
                     WHERE d.digest=?5 AND p.route=?6 AND p.credential<>?2
-                    ON CONFLICT(device) DO UPDATE SET call_route=excluded.call_route,
+                    ON CONFLICT(device) DO UPDATE SET
+                    ring_video=CASE WHEN secret=excluded.secret AND trigger=excluded.trigger
+                        AND call_route=excluded.call_route AND expires>?7 THEN ring_video ELSE 0 END,
+                    call_route=excluded.call_route,
                     trigger=excluded.trigger,secret=excluded.secret,expires=excluded.expires",
-                    params![call_route, trigger, key, expires, device, route],
+                    params![call_route, trigger, key, expires, device, route, time],
                 )?;
                 ensure!(changed == 1, Denied::CallUnavailable);
                 expires
@@ -200,7 +225,7 @@ impl Shared {
 }
 
 impl Member {
-    pub(super) fn ring_eligible(&self, peer: EndpointId, time: i64) -> Result<bool> {
+    pub(super) fn ring_eligible(&self, peer: EndpointId, mode: Mode, time: i64) -> Result<bool> {
         if self.ringer.is_none() {
             return Ok(false);
         }
@@ -209,7 +234,9 @@ impl Member {
                 && !s.is_bot(peer)?
                 && !s.retired(peer)?
                 && !s.is_deleted()?
-                && !s.ring_routes(time)?.is_empty())
+                && s.ring_routes(time)?
+                    .iter()
+                    .any(|r| mode == Mode::Voice || r.video))
         })
     }
 }
@@ -374,12 +401,9 @@ impl Hub {
         if call.parties[1] != me || call.devices[1].is_some_and(|d| d != device) {
             return Ok(empty());
         }
-        let Some(target) = call
-            .rings
-            .targets
-            .iter_mut()
-            .find(|t| t.route.device == device && t.event == event && t.route.secret == key)
-        else {
+        let Some(target) = call.rings.targets.iter_mut().find(|t| {
+            !t.deferred && t.route.device == device && t.event == event && t.route.secret == key
+        }) else {
             return Ok(empty());
         };
         let connected = call.answered.is_some();
@@ -489,7 +513,7 @@ impl Hub {
                         media: None,
                     },
                 );
-                let result = self.apply(home, me, device, req, time);
+                let result = self.apply(home, me, device, req, time, true);
                 let leases = &mut self.members.get_mut(&me).unwrap().leases;
                 leases.remove(&device);
                 if let Some(previous) = old {
@@ -502,7 +526,7 @@ impl Hub {
                 self.live[index].rings.native = true;
                 install_winner_lease(self.members.get_mut(&me).unwrap(), device, id, time);
             } else {
-                self.apply(home, me, device, req, time)?;
+                self.apply(home, me, device, req, time, true)?;
             }
         }
         let Some(i) = self.position(me) else {
@@ -513,7 +537,11 @@ impl Hub {
             call.rings.event(device) == Some(event),
             Denied::CallUnavailable
         );
-        Ok(json!({"version":1,"callsRingback":1,"active":call.view(1,device,self)}))
+        let mut page = json!({"version":1,"callsRingback":1,"active":call.view(1,device,self)});
+        if call.media.mode == Mode::Video {
+            page["callsRingVideo"] = json!(1);
+        }
+        Ok(page)
     }
 }
 

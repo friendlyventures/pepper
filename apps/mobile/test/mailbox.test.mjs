@@ -40,7 +40,7 @@ const published = [];
 let albums, shareTargets, shareScope, routeShare, finishShare, demoSharedMedia, exportSelection, createMessageSelection;
 let pinnedPreview, splitPinned;
 let nativeTransfer, activeChat, useUpload, useDownload, setDebugMode, foregroundLease, useDesktopPresence;
-let indicator;
+let indicator, attachCameraQuality, cameraQualitySettings;
 export const createContext = () => ({}), useContext = () => activeChat;
 export const useSyncExternalStore = (_, snapshot) => snapshot();
 let observeSync, useArrivalDivider;
@@ -97,6 +97,8 @@ before(async () => {
   const hooks = installMocks();
   try {
     mail = await import('../mailbox.ts');
+    ({ attachCameraQuality } = await import('../cameraQuality.ts'));
+    ({ cameraQualitySettings } = await import('../mediaQualitySettings.ts'));
     ({ pinnedPreview, splitPinned } = await import('../pins.ts'));
     largeFiles = await import('../largeFiles.ts');
     api = await import('../nodeApi.ts');
@@ -140,6 +142,36 @@ afterEach(() => {
   unmount = undefined;
   published.length = 0;
   return mail.forget();
+});
+
+test('camera quality applies locally on launch and only saves accepted changes', async t => {
+  t.after(() => mail.writeCameraQuality('auto'));
+  let control;
+  const modes = [];
+  const engine = {
+    async voiceCameraQuality(mode) { modes.push(mode); return mode !== 'hd'; },
+    voiceCamera: assert.fail, voicePermission: assert.fail,
+  };
+  const publish = value => { control = value; };
+  const options = () => cameraQualitySettings({ cameraQuality: control })?.groups[0].choices;
+  attachCameraQuality({}, publish);
+  assert.equal(options(), undefined);
+  const detach = attachCameraQuality(engine, publish);
+  await setImmediate();
+  assert.equal(options().find(choice => choice.selected).id, 'auto');
+  await options().find(choice => choice.id === 'save').choose();
+  await options().find(choice => choice.id === 'hd').choose();
+  assert.equal(control.failed, true);
+  assert.equal(control.value, 'save');
+  assert.equal(mail.nextMediaQualityChange(), undefined);
+  detach();
+  await mail.forget();
+  const close = attachCameraQuality(engine, publish);
+  await setImmediate();
+  assert.deepEqual(modes, ['auto', 'save', 'hd', 'save']);
+  await control.change('auto');
+  assert.equal(mail.readCameraQuality(), 'auto');
+  close();
 });
 
 test('conserving mobile data is opt-in and stays with the device across accounts', async t => {

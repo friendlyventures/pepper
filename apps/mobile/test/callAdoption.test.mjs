@@ -47,7 +47,7 @@ function device(t, { caller = false, legacy = false, native = true, retain = fal
       return true;
     },
     ...(!caller && {
-      incomingCallsSupported: true,
+      incomingCallsSupported: true, ringVideoSupported: true,
       ringStatus: async () => JSON.stringify(status),
       ringPresent: assert.fail,
       ringAction: async (id, action) => {
@@ -252,4 +252,29 @@ test('a foreground-approved broadcast can continue on native system audio until 
   assert.deepEqual(d.capture, [['a', 'screen', true], ['a', 'screen', false]]);
   assert.deepEqual(d.detached, [['a', 'event-a']]);
   assert.deepEqual(d.audio, []);
+});
+
+test('a video offer answered by the phone starts with audio only and can upgrade after unlock', async t => {
+  const d = device(t);
+  d.page.callsRingVideo = 1;
+  d.page.ringRegistered = true;
+  d.page.active = null;
+  await d.wake();
+  assert.equal(d.commands[0].ringVideo, undefined);
+  assert.equal(d.commands.at(-1).ringVideo, true);
+  d.page.active = { ...connected('a'), mode: 'video' };
+  await d.wake();
+  await d.tick();
+  await d.wake();
+  assert.equal(d.view.current.phase, 'active');
+  assert.deepEqual(d.audio, []);
+  assert.deepEqual(d.capture, []);
+  assert.deepEqual(d.adopted, [['a', 'event-a']]);
+  assert.ok(d.grants.every(c => !('ringVideo' in c)));
+  d.track.ready = true;
+  await d.tick();
+  await d.wake();
+  assert.equal(d.view.current.visual?.local, 'off');
+  assert.equal(d.view.current.visual?.ready, true);
+  assert.deepEqual(d.capture, []);
 });

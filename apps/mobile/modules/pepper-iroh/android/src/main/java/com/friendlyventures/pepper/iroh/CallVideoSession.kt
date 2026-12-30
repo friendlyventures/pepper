@@ -7,9 +7,19 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class VideoSink(val surface: Surface, val frame: (width: Int, height: Int, mirror: Boolean) -> Unit)
+internal class VideoSink(val surface: Surface, val frame: (width: Int, height: Int, mirror: Boolean) -> Unit) {
+  @Volatile var refreshRate = 0f
+}
 internal class VideoTrack(val id: String, val local: Boolean, val generation: Long, val epoch: Long, val kind: Int) {
   @Volatile var sink: VideoSink? = null
+  @Volatile var presented = 0L
+  val overloaded = AtomicBoolean()
+
+  fun displayed(output: VideoSink, hz: Float) {
+    if (local || (kind != 1 && kind != 2) || output !== sink) return
+    output.refreshRate = hz
+    presented = (presented + 1L) and 0xffff_ffffL
+  }
 }
 
 // A sink is attached only for a live epoch. Rendering is optional; hiding a
@@ -20,32 +30,51 @@ internal interface VideoDisplay {
 
 // Bind each live track to the most recently mounted matching view. All view
 // changes are on main. An old session's late close cannot detach a new one.
-internal class CallVideoDisplays : VideoDisplay {
-  private val main = Handler(android.os.Looper.getMainLooper())
-  private val views = mutableMapOf<(VideoTrack?) -> Unit, Pair<String, Boolean>>()
-  private val tracks = mutableMapOf<Boolean, VideoTrack>()
+internal class CallVideoDisplays(
+  private val main: Handler = Handler(android.os.Looper.getMainLooper()),
+) : VideoDisplay {
+  private data class Slot(val id: String, val local: Boolean, val cameraInset: Boolean)
+  private val views = mutableMapOf<(VideoTrack?) -> Unit, Slot>()
+  private val tracks = mutableMapOf<Pair<Boolean, Int>, VideoTrack>()
 
   override fun replace(previous: VideoTrack?, next: VideoTrack?) {
     previous?.sink = null
     main.post {
-      val local = (next ?: previous)?.local ?: return@post
-      if (next != null) tracks[local] = next
-      else if (tracks[local] === previous) tracks.remove(local)
+      val track = next ?: previous ?: return@post
+      val key = track.local to track.kind
+      if (next != null) tracks[key] = next
+      else if (tracks[key] === previous) tracks.remove(key)
       update()
     }
   }
 
-  fun bind(id: String, local: Boolean, render: (VideoTrack?) -> Unit) {
-    if (views[render] == (id to local)) return
+  private var floating: ((VideoTrack?) -> Unit)? = null
+
+  fun bind(id: String, local: Boolean, render: (VideoTrack?) -> Unit,
+           pip: Boolean = false, cameraInset: Boolean = false) {
+    if (pip) floating = render.takeIf { id.isNotEmpty() }
+    else if (render === floating) floating = null
+    val slot = Slot(id, local, !local && !pip && cameraInset)
+    if (views[render] == slot) return
     views.remove(render)
-    if (id.isNotEmpty()) views[render] = id to local else render(null)
+    if (id.isNotEmpty()) views[render] = slot else render(null)
     update()
   }
 
   private fun update() {
-    val selected = views.entries.associate { (render, key) -> key to render }
+    val selected = views.entries.associate { (render, key) -> key to render }.toMutableMap()
+    floating?.let { render -> views[render]?.let { selected[it] = render } }
     for ((render, key) in views) {
-      render(tracks[key.second]?.takeIf { it.id == key.first && selected[key] === render })
+      val screen = tracks[false to 2]?.takeIf { it.id == key.id && !key.local }
+      // The main view owns camera again the instant sharing stops, even
+      // if React has not unmounted the secondary view yet.
+      val candidate = when {
+        selected[key] !== render -> null
+        key.cameraInset && (screen == null || floating != null) -> null
+        !key.cameraInset && screen != null -> screen
+        else -> tracks[key.local to 1]?.takeIf { it.id == key.id }
+      }
+      render(candidate)
     }
   }
 }
@@ -54,12 +83,18 @@ internal data class VideoState(
   val generation: Long, val local: Int, val epoch: Long, val remote: Int,
   val remoteEpoch: Long, val keyframe: Boolean,
   val remoteWidth: Int = 0, val remoteHeight: Int = 0,
+  val dual: Boolean = false, val cameraEpoch: Long = 0, val remoteCameraEpoch: Long = 0,
+  val cameraKeyframe: Boolean = false,
 ) {
-  fun matches(track: VideoTrack) = generation == track.generation && if (track.local)
-    local == track.kind && epoch == track.epoch else remote == track.kind && remoteEpoch == track.epoch
+  fun matches(track: VideoTrack) = generation == track.generation && track.epoch > 0 && when {
+    track.kind == 1 -> (if (track.local) cameraEpoch else remoteCameraEpoch) == track.epoch
+    track.local -> local == track.kind && epoch == track.epoch
+    else -> remote == track.kind && remoteEpoch == track.epoch
+  }
 
   fun map() = mapOf("ready" to (generation > 0), "generation" to generation,
-    "local" to label(local), "remote" to label(remote),
+    "local" to label(local), "remote" to label(remote), "dual" to dual,
+    "localCamera" to (cameraEpoch > 0), "remoteCamera" to (remoteCameraEpoch > 0),
     "remoteWidth" to remoteWidth, "remoteHeight" to remoteHeight)
 
   companion object {
@@ -94,6 +129,8 @@ internal class CallVideoSession(
   private val cameraAllowed: () -> Boolean,
   private val capture: (Handler) -> CallCamera,
   private val transport: VideoTransport = VideoBridge,
+  private val quality: CameraQuality? = null,
+  private val screenQuality: ScreenQuality? = null,
 ) : VoiceVisual {
   private val thread = HandlerThread("Pepper visual")
   private lateinit var worker: Handler
@@ -102,17 +139,21 @@ internal class CallVideoSession(
   // visual worker is opening a camera or waiting for source authorization.
   @Volatile private var foreground: Any? = Any()
   private val paused get() = foreground == null
+  // A private OS picture keeps only the remote decoder alive. The camera
+  // still requires an independent foreground token on every frame.
+  @Volatile var pipActive = false
+  @Volatile var pipVisible = false
+  val restorePicture = AtomicBoolean()
+  private val receiving get() = !paused || pipActive
   private val fields = LongArray(7)
   private val buffer by lazy { ByteBuffer.allocateDirect(VideoAnnexB.LIMIT) }
   @Volatile private var camera: CallCamera? = null
-  private var screen: CallScreen? = null
-  @Volatile private var local: VideoTrack? = null
-  @Volatile private var remote: VideoTrack? = null
+  private var screen: ScreenInput? = null
+  @Volatile private var localCamera: VideoTrack? = null
+  @Volatile private var localScreen: VideoTrack? = null
   private data class Presented(val track: VideoTrack, val width: Int, val height: Int)
-  @Volatile private var presented: Presented? = null
-  private var receiver: AndroidVideoDecoder? = null
-  private var target: VideoSink? = null
-  private var lastPts = -1L
+  private val remoteCamera = Receiver(1)
+  private val remoteScreen = Receiver(2)
   private var front = true
 
   override fun enable() = control("""{"op":"enable"}""")?.optBoolean("ok") == true
@@ -152,51 +193,69 @@ internal class CallVideoSession(
     val s = control("""{"op":"status"}""") ?: return VideoState.OFF
     val generation = s.optLong("generation")
     if (generation <= 0 || !s.optBoolean("ready") || closed.get()) return VideoState.OFF
-    val state = VideoState(generation, VideoState.kind(s.optString("local")), s.optLong("epoch"),
-      VideoState.kind(s.optString("remote")), s.optLong("remoteEpoch"), s.optBoolean("keyframe"))
-    val frame = presented
-    return if (frame != null && !paused && remote === frame.track && state.matches(frame.track))
+    val local = VideoState.kind(s.optString("local"))
+    val remote = VideoState.kind(s.optString("remote"))
+    val dual = s.optBoolean("dual")
+    // The default snapshot always describes the preferred track. A
+    // concurrent camera has its own epoch and repair requests.
+    val cam = if (dual && (local == 2 || remote == 2)) {
+      control("""{"op":"status","track":"camera"}""")?.takeIf {
+        it.optLong("generation") == generation && it.optBoolean("ready")
+      } ?: return VideoState.OFF
+    } else s
+    val state = VideoState(generation, local, s.optLong("epoch"), remote,
+      s.optLong("remoteEpoch"), s.optBoolean("keyframe"), dual = dual,
+      cameraEpoch = if (cam.optString("local") == "camera") cam.optLong("epoch") else 0,
+      remoteCameraEpoch = if (cam.optString("remote") == "camera") cam.optLong("remoteEpoch") else 0,
+      cameraKeyframe = cam.optBoolean("keyframe"))
+    val receiver = if (remote == 2) remoteScreen else remoteCamera
+    val frame = receiver.presented
+    return if (frame != null && receiving && receiver.track === frame.track && state.matches(frame.track))
       state.copy(remoteWidth = frame.width, remoteHeight = frame.height) else state
   }
 
-  private fun source(generation: Long, value: String) =
-    control("""{"op":"source","generation":$generation,"source":"$value"}""")?.optLong("epoch") ?: 0L
+  private fun source(generation: Long, kind: String, on: Boolean) =
+    control("""{"op":"source","generation":$generation,"track":"$kind","source":"${if (on) kind else "off"}"}""")
+      ?.optLong("epoch") ?: 0L
 
   fun setCamera(generation: Long, enable: Boolean, flip: Boolean, result: (Boolean) -> Unit) {
     val request = foreground
     fun current() = request != null && request === foreground && !closed.get()
     if (closed.get() || !worker.post {
+        val state = if (enable) status() else VideoState.OFF
         if (!enable) {
           stopCamera()
           result(true)
-        } else if (!current() || screen != null || generation <= 0 || !cameraAllowed() ||
-          status().generation != generation || (flip && camera == null)) result(false)
+        } else if (!current() || (screen != null && !state.dual) || generation <= 0 || !cameraAllowed() ||
+          state.generation != generation || (flip && camera == null)) result(false)
         else {
           if (flip) front = !front
           stopCamera()
-          val epoch = source(generation, "camera")
+          val epoch = source(generation, "camera", true)
           if (epoch <= 0 || !current() || !cameraAllowed()) {
-            if (epoch > 0) source(generation, "off")
+            if (epoch > 0) source(generation, "camera", false)
             result(false)
           } else {
             val track = VideoTrack(id, true, generation, epoch, 1)
-            local = track
+            localCamera = track
             display.replace(null, track)
             val input = capture(worker)
             camera = input
             input.start(track, front,
-              valid = { local === track && current() && cameraAllowed() && status().matches(track) },
-              send = { frame -> local === track && current() && transport.send(handle, track, frame) },
-              interrupted = { if (local === track) stopCamera() },
+              valid = { localCamera === track && current() && cameraAllowed() && status().matches(track) },
+              send = { frame -> localCamera === track && current() && transport.send(handle, track, frame) },
+              interrupted = { if (localCamera === track) stopCamera() },
               started = result)
           }
         }
       }) result(!enable)
   }
 
-  fun share(generation: Long, create: (Handler) -> CallScreen, result: (Boolean) -> Unit) {
+  fun share(generation: Long, create: (Handler) -> ScreenInput, result: (Boolean) -> Unit) {
     if (closed.get() || !worker.post {
-        if (closed.get() || generation <= 0 || local != null || status().generation != generation) {
+        val state = status()
+        if (closed.get() || generation <= 0 || screen != null || (camera != null && !state.dual) ||
+            state.generation != generation || state.remote == 2) {
           result(false)
           return@post
         }
@@ -205,7 +264,7 @@ internal class CallVideoSession(
           result(false)
           return@post
         }
-        val epoch = if (input.authorized()) source(generation, "screen") else 0
+        val epoch = if (input.authorized()) source(generation, "screen", true) else 0
         if (epoch <= 0 || closed.get()) {
           input.close()
           result(false)
@@ -213,11 +272,11 @@ internal class CallVideoSession(
         }
         val track = VideoTrack(id, true, generation, epoch, 2)
         screen = input
-        local = track
+        localScreen = track
         input.start(
-          valid = { local === track && status().matches(track) },
-          send = { frame -> local === track && !closed.get() && transport.send(handle, track, frame) },
-          interrupted = { if (local === track) stopScreen() },
+          valid = { localScreen === track && status().matches(track) },
+          send = { frame -> localScreen === track && !closed.get() && transport.send(handle, track, frame) },
+          interrupted = { if (localScreen === track) stopScreen() },
           started = result)
       }) result(false)
   }
@@ -227,105 +286,139 @@ internal class CallVideoSession(
   }
 
   private fun stopScreen() {
-    val track = local?.takeIf { it.kind == 2 } ?: return
-    local = null
+    val track = localScreen ?: return
+    localScreen = null
     screen?.close()
     screen = null
-    source(track.generation, "off")
+    source(track.generation, "screen", false)
   }
 
   private fun stopCamera() {
-    val track = local?.takeIf { it.kind == 1 } ?: return
-    local = null
+    val track = localCamera ?: return
+    localCamera = null
     display.replace(track, null)
     camera?.close()
     camera = null
-    source(track.generation, "off")
-  }
-
-  private fun requestIDR(track: VideoTrack) {
-    if (remote === track) control("""{"op":"keyframe","generation":${track.generation}}""")
-  }
-
-  private fun detachDecoder() {
-    receiver?.close()
-    receiver = null
-    target = null
-    lastPts = -1
+    source(track.generation, "camera", false)
   }
 
   private fun poll() {
     if (closed.get()) return
-    val state = if (paused && screen == null) VideoState.OFF else status()
-    local?.let {
-      if (it.kind == 2) {
-        if (!state.matches(it) || screen?.authorized() != true) stopScreen()
-        else if (state.keyframe) screen?.requestIDR()
-      } else if (paused || !state.matches(it) || !cameraAllowed()) stopCamera()
-      else if (state.keyframe) camera?.requestIDR()
+    val state = if (!receiving && screen == null) VideoState.OFF else status()
+    localScreen?.let {
+      if (!state.matches(it) || screen?.authorized() != true) stopScreen()
+      else if (state.keyframe) screen?.requestIDR()
     }
-    val current = remote
-    if (paused || current == null || !state.matches(current)) {
-      val next = if (paused || state.remote == 0) null else
-        VideoTrack(id, false, state.generation, state.remoteEpoch, state.remote)
-      if (current !== next) {
-        detachDecoder()
-        presented = null
-        remote = next
-        display.replace(current, next)
+    localCamera?.let {
+      if (paused || !state.matches(it) || !cameraAllowed()) stopCamera()
+      else if (state.cameraKeyframe) camera?.requestIDR()
+    }
+
+    remoteScreen.update(state, if (state.remote == 2) state.remoteEpoch else 0)
+    remoteCamera.update(state, state.remoteCameraEpoch)
+    val rendering = remoteCamera.active || remoteScreen.active
+    if (rendering) {
+      // Only one reader. Frames from a hidden camera cannot starve a
+      // visible screen, and bursts cannot monopolize the camera worker.
+      for (i in 0 until 4) {
+        buffer.clear()
+        val n = transport.read(handle, fields, buffer)
+        if (n <= 0) break
+        when (fields[5]) {
+          1L -> remoteCamera.receive(n)
+          2L -> remoteScreen.receive(n)
+        }
       }
     }
-    remote?.let(::receive)
+    val now = System.nanoTime() / 1_000_000L
+    quality?.update(now, state.generation, camera, remoteCamera.track, ::control)
+    screenQuality?.update(now, state.generation, screen, remoteScreen.track, ::control)
     if (!closed.get()) worker.postDelayed(::poll, when {
-      target != null -> 10L
-      local != null || remote != null -> 32L
+      rendering -> 10L
+      state.local != 0 || state.remote != 0 -> 32L
       else -> 100L
     })
   }
 
-  private fun receive(track: VideoTrack) {
-    val sink = track.sink
-    if (sink !== target) {
-      detachDecoder()
-      if (sink != null) {
-        target = sink
-        receiver = AndroidVideoDecoder(sink.surface,
-          output = { _, width, height, _ ->
-            // Codec output is reported only after a checked frame was handed
-            // to this surface. Never infer geometry from wire metadata alone.
-            if (remote === track && track.sink === sink && !closed.get()) {
-              val last = presented
-              if (last?.track !== track || last.width != width || last.height != height)
-                presented = Presented(track, width, height)
-              sink.frame(width, height, false)
-            }
-          },
-          needsIDR = { if (track.sink === sink) requestIDR(track) })
-        requestIDR(track)
-      }
+  // PTS, epoch, surface ownership and decoder repair are scoped to one
+  // track. In particular the two senders may use identical timestamps.
+  private inner class Receiver(private val kind: Int) {
+    @Volatile var track: VideoTrack? = null
+      private set
+    @Volatile var presented: Presented? = null
+      private set
+    private var receiver: AndroidVideoDecoder? = null
+    private var target: VideoSink? = null
+    private var lastPts = -1L
+    val active get() = target != null
+
+    private fun repair(current: VideoTrack) {
+      if (track === current) control(
+        """{"op":"keyframe","generation":${current.generation},"track":"${VideoState.label(kind)}"}""")
     }
-    val decoder = receiver ?: return
-    buffer.clear()
-    val n = transport.read(handle, fields, buffer)
-    if (n == 0) return
-    val pts = fields[2]
-    val width = fields[3].toInt()
-    val height = fields[4].toInt()
-    val key = fields[6] == 1L
-    if (n !in 1..VideoAnnexB.LIMIT || fields[0] != track.generation || fields[1] != track.epoch ||
-        fields[5] != track.kind.toLong() || !VideoAnnexB.validSize(width, height) ||
-        pts <= lastPts || (lastPts < 0 && !key)) {
+
+    private fun detachDecoder() {
+      target = null
+      presented = null
       lastPts = -1
-      requestIDR(track)
-      return
+      receiver?.close()
+      receiver = null
     }
-    val bytes = ByteArray(n)
-    buffer.get(bytes)
-    val admitted = decoder.submit(bytes, pts, discontinuity = lastPts < 0,
-      expectedWidth = width, expectedHeight = height, expectedIDR = key) {
-      !closed.get() && !paused && remote === track && track.sink === sink && status().matches(track)
+
+    fun update(state: VideoState, epoch: Long) {
+      val old = track
+      if (!receiving || old == null || !state.matches(old)) {
+        val next = if (!receiving || epoch <= 0) null else VideoTrack(id, false, state.generation, epoch, kind)
+        if (old !== next) {
+          track = next
+          detachDecoder()
+          display.replace(old, next)
+        }
+      }
+      val current = track ?: return
+      val sink = current.sink
+      if (sink === target) return
+      detachDecoder()
+      if (sink == null) return
+      target = sink
+      receiver = AndroidVideoDecoder(sink.surface,
+        output = { _, width, height, _ ->
+          // Never infer geometry from wire metadata alone.
+          if (track === current && current.sink === sink && !closed.get()) {
+            val last = presented
+            if (last?.track !== current || last.width != width || last.height != height)
+              presented = Presented(current, width, height)
+            sink.frame(width, height, false)
+          }
+        },
+        needsIDR = { if (current.sink === sink) repair(current) })
+      repair(current)
     }
-    lastPts = if (admitted) pts else -1
+
+    fun receive(n: Int) {
+      val decoder = receiver ?: return
+      val current = track ?: return
+      val sink = target ?: return
+      val pts = fields[2]
+      val width = fields[3].toInt()
+      val height = fields[4].toInt()
+      val key = fields[6] == 1L
+      if (fields[0] != current.generation || fields[1] != current.epoch) return
+      if (n > VideoAnnexB.LIMIT || !VideoAnnexB.validSize(width, height) ||
+          pts <= lastPts || (lastPts < 0 && !key)) {
+        lastPts = -1
+        repair(current)
+        return
+      }
+      val bytes = ByteArray(n)
+      buffer.get(bytes)
+      val admitted = decoder.submit(bytes, pts, discontinuity = lastPts < 0,
+        expectedWidth = width, expectedHeight = height, expectedIDR = key) {
+        !closed.get() && receiving && track === current && current.sink === sink && status().matches(current)
+      }
+      if (!admitted) current.overloaded.set(true)
+      lastPts = if (admitted) pts else -1
+    }
   }
 
   override fun close() {
@@ -335,10 +428,8 @@ internal class CallVideoSession(
     worker.postAtFrontOfQueue {
       stopCamera()
       stopScreen()
-      detachDecoder()
-      remote?.let { display.replace(it, null) }
-      remote = null
-      presented = null
+      remoteCamera.update(VideoState.OFF, 0)
+      remoteScreen.update(VideoState.OFF, 0)
       thread.quitSafely()
     }
   }

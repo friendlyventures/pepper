@@ -54,6 +54,7 @@ async fn only_the_accepted_device_can_observe_its_call_socket_once() -> Result<(
     let report = json!({"action":"observation","id":id,"generation":1,"endpoint":endpoint});
     let sync = || Request::Sync {
         adopt_visual: None,
+        ring_video: None,
         holding: None,
         media: None,
         after: None,

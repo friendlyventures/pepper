@@ -8,6 +8,22 @@ import Network
   private let listener: NWListener
   private var socket: URL?
   private var connection: NWConnection?
+  private var tier = 1
+  private final class Feedback: @unchecked Sendable {
+    let lock = NSLock()
+    var mask: UInt8 = 3
+    var overload = false
+  }
+  private let feedback = Feedback()
+  var tiers: UInt8 { feedback.lock.withLock { feedback.mask } }
+  var overloaded: Bool { feedback.lock.withLock { feedback.overload } }
+
+  func adapt(_ quality: ScreenQuality) {
+    guard let connection, ScreenQuality.profiles.contains(quality), quality.tier != tier else { return }
+    tier = quality.tier
+    Self.signal(BroadcastPipe.qualityBase + UInt8(tier), on: connection)
+  }
+
   private var heartbeat: DispatchSourceTimer?
   private var ended: (() -> Void)?
   private let queue = DispatchQueue(label: "com.pepper.broadcast.receive", qos: .userInitiated)
@@ -51,7 +67,7 @@ import Network
           if let stream { Self.signal(BroadcastPipe.heartbeat, on: stream) }
         }
         timer.resume()
-        Self.receive(stream, output: output)
+        Self.receive(stream, feedback: self.feedback, output: output)
       }
     }
     listener.start(queue: .main)
@@ -63,15 +79,19 @@ import Network
     })
   }
 
-  private nonisolated static func receive(_ stream: NWConnection, output: @escaping Output) {
+  private nonisolated static func receive(_ stream: NWConnection, feedback: Feedback, output: @escaping Output) {
     let size = BroadcastPipe.headerSize
     stream.receive(minimumIncompleteLength: size, maximumLength: size) { data, _, done, error in
       guard error == nil, !done, let data, let header = BroadcastPipe.Header(data)
       else { stream.cancel(); return }
       stream.receive(minimumIncompleteLength: header.length, maximumLength: header.length) { data, _, done, error in
         guard error == nil, !done, let data, data.count == header.length else { stream.cancel(); return }
+        feedback.lock.withLock {
+          feedback.mask = header.fast ? 7 : 3
+          feedback.overload = header.overloaded
+        }
         if !output(header.frame(data)) { signal(BroadcastPipe.refresh, on: stream) }
-        receive(stream, output: output)
+        receive(stream, feedback: feedback, output: output)
       }
     }
   }

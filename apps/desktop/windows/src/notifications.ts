@@ -245,7 +245,7 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
     }
     // First sync establishes a baseline. Older unread messages count toward
     // the badge but shouldn't generate a burst of alerts on launch.
-    if (!before || before.preference !== mode || mode === 'off' || document.hasFocus()) return;
+    if (!before || before.preference !== mode || mode === 'off') return;
     const notify = (peer: string, reaction?: ReactionAlert) => {
       const key = reaction?.entry ?? peer;
       const token = Symbol();

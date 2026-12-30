@@ -108,7 +108,7 @@ final class AppleVideoEncoder {
   // orientation (including 180 degrees), not a transform for the receiver.
   // False means this frame was not admitted. Retry outstanding IDR requests.
   func submit(_ pixels: CVPixelBuffer, pts: CMTime, bitrate: Int, rotation: Int = 0,
-              forceIDR: Bool = false) -> Bool {
+              forceIDR: Bool = false, fps: Int = 30) -> Bool {
     let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
     let type = CVPixelBufferGetPixelFormatType(pixels)
     guard validSize(width, height), [0, 90, 180, 270].contains(rotation), pts.isNumeric,
@@ -125,7 +125,7 @@ final class AppleVideoEncoder {
         self.rotation = rotation
       }
       let force = session == nil
-      if session == nil { session = create(width, height, bitrate) }
+      if session == nil { session = create(width, height, bitrate, fps) }
       guard let session, let sample = compress(session, pixels, pts, bitrate, force),
             let packet = VideoAnnexB.encode(sample), !force || packet.idr else {
         reset()
@@ -142,7 +142,7 @@ final class AppleVideoEncoder {
     }
   }
 
-  private func create(_ width: Int, _ height: Int, _ target: Int) -> VTCompressionSession? {
+  private func create(_ width: Int, _ height: Int, _ target: Int, _ fps: Int) -> VTCompressionSession? {
     var encoder: VTCompressionSession?
     // Hardware preferred by default. Avoid the High-only low-latency preset
     // to remain decodable by constrained-baseline mobile receivers.
@@ -150,14 +150,20 @@ final class AppleVideoEncoder {
       codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
       compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &encoder) == noErr,
       let encoder else { return nil }
+    // Some VideoToolbox encoders reject Constrained Baseline after a
+    // successful session creation. Keep the same H.264 baseline family
+    // and low-delay settings for both camera and screen on those encoders.
+    let profile = kVTCompressionPropertyKey_ProfileLevel
+    let constrained = VTSessionSetProperty(encoder, key: profile, value: kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel)
     let settings: [CFString: Any] = [
-      kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel,
       kVTCompressionPropertyKey_RealTime: true,
       kVTCompressionPropertyKey_AllowFrameReordering: false,
-      kVTCompressionPropertyKey_ExpectedFrameRate: 30,
+      kVTCompressionPropertyKey_ExpectedFrameRate: fps,
       kVTCompressionPropertyKey_MaxKeyFrameInterval: 120,
     ]
-    guard VTSessionSetProperties(encoder, propertyDictionary: settings as CFDictionary) == noErr,
+    guard constrained == noErr ||
+            VTSessionSetProperty(encoder, key: profile, value: kVTProfileLevel_H264_Baseline_AutoLevel) == noErr,
+          VTSessionSetProperties(encoder, propertyDictionary: settings as CFDictionary) == noErr,
           setBitrate(target, on: encoder),
           VTCompressionSessionPrepareToEncodeFrames(encoder) == noErr else {
       VTCompressionSessionInvalidate(encoder)

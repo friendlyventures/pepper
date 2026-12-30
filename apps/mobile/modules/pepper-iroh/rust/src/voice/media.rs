@@ -11,6 +11,8 @@ use std::{
 };
 use tokio::time::{MissedTickBehavior, interval};
 
+mod adapt;
+
 pub(super) const SAMPLES: usize = 960;
 pub(super) type Frame = [i16; SAMPLES];
 const STEP: u32 = SAMPLES as u32;
@@ -238,16 +240,18 @@ struct Continuity {
 pub(super) struct Codec {
     expected: Option<Continuity>,
     encoder: Encoder,
+    adapt: adapt::Adapt,
+    bitrate: i32,
     decoder: Decoder,
 }
 
 impl Codec {
     fn new_encoder() -> opus::Result<Encoder> {
         let mut encoder = Encoder::new(48_000, Channels::Mono, Application::Voip)?;
-        encoder.set_bitrate(Bitrate::Bits(32_000))?;
+        encoder.set_bitrate(Bitrate::Bits(adapt::NORMAL))?;
         encoder.set_complexity(5)?;
-        // Keep the 32 kbps budget. A 5% hint can leave the encoder in a
-        // mode with no recoverable speech at the start of a syllable.
+        // A 5% hint can leave the encoder with no recoverable speech
+        // at the start of a syllable.
         encoder.set_inband_fec(true)?;
         encoder.set_packet_loss_perc(10)?;
         Ok(encoder)
@@ -257,8 +261,16 @@ impl Codec {
         Ok(Self {
             expected: None,
             encoder: Self::new_encoder()?,
+            adapt: adapt::Adapt::default(),
+            bitrate: adapt::NORMAL,
             decoder: Decoder::new(48_000, Channels::Mono)?,
         })
+    }
+
+    fn set_rate(&mut self, bitrate: i32) {
+        if self.bitrate != bitrate && self.encoder.set_bitrate(Bitrate::Bits(bitrate)).is_ok() {
+            self.bitrate = bitrate;
+        }
     }
 
     fn encode(&mut self, context: Continuity, input: &Frame, tx: &mut [u8]) -> opus::Result<usize> {
@@ -269,6 +281,8 @@ impl Codec {
             // OPUS_RESET_STATE can keep prior mode decisions. Use a fresh
             // encoder so even redundant data matches a new stream exactly.
             self.encoder = Self::new_encoder()?;
+            self.adapt = adapt::Adapt::default();
+            self.bitrate = adapt::NORMAL;
         }
         self.expected = Some(Continuity {
             stamp: context.stamp + STEP,
@@ -337,7 +351,7 @@ impl Codec {
                         for _ in 0..audio.input.capacity() { audio.input.pop(); }
                         jitter.discard_backlog();
                     }
-                    routes.video(call, live);
+                    routes.video(call, live, jitter.losses > 0 || now.duration_since(last_tick) >= FRESH);
                     active = live;
                     if connected {
                         audio.update_liveness(&call.alive, idle);
@@ -357,6 +371,11 @@ impl Codec {
                     let capture = audio.generation.load(SeqCst);
                     let context = Continuity {capture, route, stamp};
                     stamp += STEP;
+                    if active && capture & 1 == 0 && self.expected == Some(context)
+                        && context.stamp.is_multiple_of(25 * STEP) {
+                        let bitrate = self.adapt.update(routes.direct_stats());
+                        self.set_rate(bitrate);
+                    }
                     let input = if active { audio.next_input(capture) } else { SILENCE };
                     let Ok(len) = self.encode(context, &input, &mut tx) else { break; };
                     if capture == audio.generation.load(SeqCst) && !call.cancel.is_cancelled() {
@@ -486,8 +505,9 @@ mod tests {
 
     // A changing pitch makes an accidentally repeated frame much less
     // useful than recovering the missing audio from the next datagram.
-    fn speech(count: u32, pauses: bool) -> Vec<Vec<u8>> {
+    fn speech(count: u32, pauses: bool, bitrate: i32) -> Vec<Vec<u8>> {
         let mut encoder = Codec::new().unwrap().encoder;
+        encoder.set_bitrate(Bitrate::Bits(bitrate)).unwrap();
         let mut phase = 0.0;
         (0..count)
             .map(|i| {
@@ -511,32 +531,37 @@ mod tests {
 
     #[test]
     fn isolated_loss_recovers_speech_onsets_without_delaying_the_following_packet() {
-        let mut decoder = Codec::new().unwrap().decoder;
-        let mut jitter = Jitter::default();
-        let mut recovered = 0;
-        // Lose exactly 1% of packets, always the first syllable after
-        // 300 ms of silence. Ordinary concealment has no speech to extend.
-        for (i, packet) in speech(500, true).into_iter().enumerate() {
-            if i % 100 != 50 {
-                assert!(jitter.insert(packet));
-            }
-            let frame = jitter.tick(&mut decoder);
-            if i % 100 == 51 {
-                if frame.iter().any(|s| s.unsigned_abs() > 1000) {
-                    recovered += 1;
+        for bitrate in [20_000, 24_000, 28_000, adapt::NORMAL] {
+            let mut decoder = Codec::new().unwrap().decoder;
+            let mut jitter = Jitter::default();
+            let mut recovered = 0;
+            // Lose exactly 1% of packets, always the first syllable after
+            // 300 ms of silence. Ordinary concealment has no speech to extend.
+            for (i, packet) in speech(500, true, bitrate).into_iter().enumerate() {
+                if i % 100 != 50 {
+                    assert!(jitter.insert(packet));
                 }
-            } else if i > 0 {
-                assert_eq!(jitter.last_played, Some((i as u32 - 1) * STEP));
+                let frame = jitter.tick(&mut decoder);
+                if i % 100 == 51 {
+                    if frame.iter().any(|s| s.unsigned_abs() > 1000) {
+                        recovered += 1;
+                    }
+                } else if i > 0 {
+                    assert_eq!(jitter.last_played, Some((i as u32 - 1) * STEP));
+                }
             }
+            assert!(
+                recovered >= 4,
+                "recovered {recovered}/5 onsets at {bitrate}"
+            );
         }
-        assert!(recovered >= 4, "recovered {recovered}/5 onsets");
     }
 
     #[test]
     fn short_bursts_and_a_slower_sender_do_not_force_silent_restarts() {
         let mut decoder = Codec::new().unwrap().decoder;
         let mut jitter = Jitter::default();
-        let packets = speech(120, false);
+        let packets = speech(120, false, adapt::NORMAL);
         for tick in 0..120 {
             // A burst of 3, then 4. At tick 90 the path becomes 40 ms slower.
             if !matches!(tick, 30..33 | 60..64 | 90..92) {
@@ -558,7 +583,7 @@ mod tests {
 
     #[test]
     fn delayed_burst_restarts_with_live_audio_on_the_first_available_tick() {
-        let packets = speech(48, false);
+        let packets = speech(48, false, adapt::NORMAL);
         for held in [5, 6, 9] {
             let mut decoder = Codec::new().unwrap().decoder;
             let mut jitter = Jitter::default();
@@ -638,6 +663,7 @@ mod tests {
             }, // skipped ticks
         ] {
             let mut codec = Codec::new().unwrap();
+            codec.set_rate(20_000);
             for i in 0..12 {
                 encode(
                     &mut codec,
@@ -658,6 +684,7 @@ mod tests {
             // This includes the in-band repair. Only the actual mute
             // should encode silence. Every switch keeps the new waveform.
             assert_eq!(packet, clean, "{boundary:?}");
+            assert_eq!(codec.bitrate, adapt::NORMAL);
         }
     }
 }

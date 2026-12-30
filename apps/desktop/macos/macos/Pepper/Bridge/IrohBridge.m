@@ -11,6 +11,7 @@
 RCT_EXPORT_MODULE()
 RCT_EXPORT_VIEW_PROPERTY(callId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(local, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(cameraOnly, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(contentFit, NSString)
 - (NSView *)view {
   return [[PepperCallVideo alloc] initWithFrame:NSZeroRect];
@@ -41,6 +42,7 @@ RCT_EXTERN_METHOD(voiceAdoptVisual:(NSString *)callID event:(NSString *)event
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceDetachVisual:(NSString *)callID event:(NSString *)event
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceCameraQuality:(NSString *)mode resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceCamera:(NSString *)callID enabled:(BOOL)enabled
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceScreen:(NSString *)callID enabled:(BOOL)enabled
@@ -79,6 +81,8 @@ RCT_EXTERN_METHOD(voiceConnectObserved:(NSString *)callID remote:(NSString *)rem
 RCT_EXTERN_METHOD(voiceConnect:(NSString *)callID remoteOffer:(NSString *)offer muted:(BOOL)muted
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceMute:(NSString *)callID muted:(BOOL)muted
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceRingOffer:(NSString *)callID expiresAt:(NSNumber *)expiresAt video:(BOOL)video
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceRing:(NSString *)callID expiresAt:(NSNumber *)expiresAt
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)

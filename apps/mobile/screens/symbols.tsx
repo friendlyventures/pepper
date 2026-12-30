@@ -5,6 +5,8 @@ import { SymbolView as ExpoSymbol, type AndroidSymbol, type SFSymbol as AppleSym
 const material = {
   'antenna.radiowaves.left.and.right': 'settings_input_antenna',
   'arrow.clockwise': 'refresh',
+  'arrow.down.right.and.arrow.up.left': 'close_fullscreen',
+  'arrow.up.left.and.arrow.down.right': 'open_in_full',
   'arrow.triangle.2.circlepath.camera': 'cameraswitch',
   'arrow.down.circle.fill': 'download_for_offline',
   'arrowshape.turn.up.left.fill': 'reply',
@@ -53,6 +55,7 @@ const material = {
   'phone.down.fill': 'call_end',
   'photo.on.rectangle': 'photo_library',
   'pin.fill': 'push_pin',
+  'pip.enter': 'picture_in_picture_alt',
   'play.fill': 'play_arrow',
   'pause.fill': 'pause',
   plus: 'add',

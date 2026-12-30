@@ -20,6 +20,10 @@ import AppKit
     }
   }
 
+  #if os(macOS)
+  private var invitation: String?
+  private var announced = false
+  #endif
   private var system = false
   private var owner: UUID?
   private var call: String?
@@ -36,7 +40,7 @@ import AppKit
     #if os(iOS)
     var foreground: () -> Bool = { UIApplication.shared.applicationState == .active }
     #else
-    var foreground: () -> Bool = { NSApp.isActive }
+    var foreground: () -> Bool = { NSApp.isActive && NSApp.keyWindow?.isVisible == true }
     #endif
     // An outgoing call is an explicit playback action. A system
     // permission dialog can leave the application temporarily inactive.
@@ -67,19 +71,31 @@ import AppKit
         #endif
       }
     }
+    #if os(iOS)
     var allowed: @MainActor () async -> Bool = {
       guard Bundle.main.url(forResource: "incoming", withExtension: "wav") != nil else { return false }
       let settings = await UNUserNotificationCenter.current().notificationSettings()
       return settings.authorizationStatus == .authorized && settings.soundSetting == .enabled
     }
+    #else
+    enum Permission { case denied, silent, audible }
+    var permission: @MainActor () async -> Permission = {
+      let settings = await UNUserNotificationCenter.current().notificationSettings()
+      guard settings.authorizationStatus == .authorized else { return .denied }
+      return settings.soundSetting == .enabled ? .audible : .silent
+    }
+    #endif
     var send: @MainActor (UNNotificationRequest) async throws -> Void = {
       try await UNUserNotificationCenter.current().add($0)
     }
-    var clear: () -> Void = {
+    var clear: (String) -> Void = { identifier in
       let center = UNUserNotificationCenter.current()
-      center.removePendingNotificationRequests(withIdentifiers: [CallTones.alert])
-      center.removeDeliveredNotifications(withIdentifiers: [CallTones.alert])
+      center.removePendingNotificationRequests(withIdentifiers: [identifier])
+      center.removeDeliveredNotifications(withIdentifiers: [identifier])
     }
+    #if os(macOS)
+    var pause: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(2800)) }
+    #endif
   }
 
   #if os(iOS)
@@ -106,7 +122,7 @@ import AppKit
   }
   #endif
 
-  private let output: Output
+  private var output: Output
   private var deadline: Double?
 
   init(output: Output) {
@@ -119,9 +135,6 @@ import AppKit
                  AVAudioSession.mediaServicesWereLostNotification, AVAudioSession.mediaServicesWereResetNotification]
     #else
     let stops = [NSApplication.willTerminateNotification]
-    for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification] {
-      NotificationCenter.default.addObserver(self, selector: #selector(focusChanged(_:)), name: name, object: nil)
-    }
     #endif
     for name in stops {
       NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: name, object: nil)
@@ -136,28 +149,58 @@ import AppKit
     Task { @MainActor in self.stop() }
   }
 
+  #if os(iOS)
   @objc private func resumeRing() {
     guard cue == .incoming, let deadline, alerts == nil else { return }
     guard output.now() < deadline else { return stop() }
     alerts = Task { await self.ring() }
   }
 
-  #if os(macOS)
-  // AppKit posts these on the main thread. Suspend only the output, not the
-  // invitation. Its original timeout and the owner's stop remain in force.
-  @objc private func focusChanged(_ notification: Notification) {
-    guard cue == .incoming else { return }
-    let active = notification.name == NSApplication.didBecomeActiveNotification
-    guard let deadline else {
-      if !active { stop() }
-      return
+  #else
+  func trackWindow(_ visible: @escaping () -> Bool) { output.foreground = visible }
+
+  // Use a fresh, opaque notification identifier per invitation. Late sends
+  // and delayed clicks must never manipulate the next incoming call.
+  func ringing(_ identifier: String) -> Bool {
+    cue == .incoming && invitation == identifier && !system && output.now() < (deadline ?? 0)
+  }
+
+  func presentation(_ identifier: String) -> UNNotificationPresentationOptions {
+    guard ringing(identifier) else { return [] }
+    if output.foreground() { return [.sound] }
+    announced = true
+    return [.banner, .list, .sound]
+  }
+
+  // One continuous owner for the whole invitation. App activation must not
+  // restart the WAV. When the window isn't visible, present one system banner
+  // instead of posting a new banner for every ringtone interval.
+  private func ring(_ identifier: String, video: Bool) async {
+    let permission = await output.permission()
+    guard permission != .denied, !Task.isCancelled else { return }
+    let content = UNMutableNotificationContent()
+    content.title = video ? "Incoming video call" : "Incoming voice call"
+    content.body = "Open Pepper to answer or decline."
+    if permission == .audible {
+      content.sound = Bundle.main.url(forResource: "incoming", withExtension: "wav") == nil
+        ? .default : UNNotificationSound(named: UNNotificationSoundName("incoming.wav"))
     }
-    guard output.now() < deadline else { return stop() }
-    if !active {
-      silence()
-    } else {
-      resumeRing()
+    let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+    while !Task.isCancelled && ringing(identifier) {
+      let visible = output.foreground()
+      if visible ? permission == .audible : !announced {
+        do {
+          try await output.send(request)
+          if !ringing(identifier) || Task.isCancelled {
+            output.clear(identifier)
+            return
+          }
+          if !visible { announced = true }
+        } catch { /* Retry only within the original invitation lifetime. */ }
+      }
+      await output.pause()
     }
+    if invitation == identifier { stop() }
   }
   #endif
 
@@ -200,7 +243,7 @@ import AppKit
     if route?.owner == token { route = nil }
   }
 
-  func play(_ token: UUID, id: String, name: String, expiresAt: Double? = nil) -> Bool {
+  func play(_ token: UUID, id: String, name: String, expiresAt: Double? = nil, video: Bool = false) -> Bool {
     guard !id.isEmpty, id.utf8.count <= 128 else { return false }
     if name == "stop" {
       if owner == token && call == id { stop() }
@@ -222,8 +265,16 @@ import AppKit
     if owner == token && id == call && next == cue { return true }
     stop()
     if next == .incoming {
+      #if os(iOS)
       deadline = expiresAt
       if output.foreground() { alerts = Task { await self.ring() } }
+      #else
+      deadline = expiresAt ?? (output.now() + lifetime * 1000)
+      let identifier = Self.alert + "." + UUID().uuidString
+      invitation = identifier
+      announced = false
+      alerts = Task { await self.ring(identifier, video: video) }
+      #endif
     } else if !next.terminal || speech == nil {
       let uid = route?.id == id && route?.owner == token ? route?.uid : nil
       guard let release = output.start(name, next.looping, uid) else { return false }
@@ -241,6 +292,7 @@ import AppKit
     return true
   }
 
+  #if os(iOS)
   private func ring() async {
     guard !Task.isCancelled, await output.allowed() else { return }
     // One immediate sound per 2.8 s WAV, always replacing the same slot.
@@ -257,10 +309,17 @@ import AppKit
     }
   }
 
+  #endif
+
   private func silence() {
     alerts?.cancel()
     alerts = nil
-    if cue == .incoming { output.clear() }
+    #if os(iOS)
+    if cue == .incoming { output.clear(Self.alert) }
+    #else
+    if let invitation { output.clear(invitation) }
+    invitation = nil
+    #endif
   }
 
   private func stop() {

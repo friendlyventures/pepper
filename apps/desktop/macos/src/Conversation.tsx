@@ -78,6 +78,7 @@ import { CopyCode } from '../../../mobile/links/CodeCopy';
 import { activateRun, CodeClipboard, MessageText, useMessageContent } from '../../../mobile/links/MessageText';
 import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
 import { DraftLink } from './DraftLink';
+import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
 import { Avatar, Button, Glyph, MacPressable, MenuAnchor, Note, OverlayScroller, s, useColors } from './ui';
 
 export type { Draft };
@@ -1027,6 +1028,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
 }) {
   const c = useColors();
   const chat = useChat();
+  const dark = isDarkTheme(useAppearance().active);
   const controls = useChatSelection(peer, active && !forwarding);
   const picked = controls.selection;
   const transition = React.useContext(ProfileTransition);
@@ -1816,11 +1818,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     </DeletionMotion>
     </BubbleIDs.Provider>
     </CodeClipboard>
-    {/* Fade the transcript into its own canvas in the gaps between controls.
-        RN panes are not NSSplitViewItem accessories, so AppKit cannot provide
-        their scroll edge. Stop exactly at the reading insets. */}
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: transcriptTop,
-      experimental_backgroundImage: `linear-gradient(to bottom, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
+    {/* Toolbar glass provides contrast locally. Only fade beneath the composer. */}
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: footerHeight,
       experimental_backgroundImage: `linear-gradient(to top, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
     <Animated.View testID="conversation-toolbar" pointerEvents="box-none"
@@ -1845,7 +1843,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
           <Avatar person={peer} size={28} />
           <OnlineDot size={28} online={present} reduceMotion={motion.reduce} colors={c} background={c.surface} />
         </View>
-        <Text style={[s.name, { color: c.text, flexShrink: 1 }, hiddenIdentity]} numberOfLines={1}
+        <Text style={[s.name, { color: c.text, flexShrink: 1 },
+          dark && { textShadowColor: c.background, textShadowRadius: 1.5, textShadowOffset: { width: 0, height: 0 } },
+          hiddenIdentity]} numberOfLines={1}
           onLayout={({ nativeEvent }) => {
             if (transition) transition.header.current = {
               id: peer.id, left: photoLeft,

@@ -103,6 +103,56 @@ fn static_screen_restores_without_capture_events_or_drain() -> Result<()> {
     Ok(())
 }
 
+// Synthetic only. A live rate switch does not drain the old transform or
+// reset the capture clock. The receiving lane only replaces its decoder
+// when the dimensions change, including on a return to the original size.
+#[test]
+fn adaptive_switches_restart_prediction_and_keep_changing_pixels() -> Result<()> {
+    let runtime = Foundation::start()?;
+    let mut lane = None;
+    let mut timestamp = 0;
+    let mut last = None;
+    for (width, height, fps, rate) in [
+        (1280, 720, 30, 1_800_000),
+        (1920, 1080, 30, 3_600_000),
+        (1920, 1080, 60, 6_000_000),
+        (640, 360, 15, 500_000),
+        (1280, 720, 60, 3_200_000),
+        (1920, 1080, 60, 9_000_000),
+        (1280, 720, 15, 1_500_000),
+    ] {
+        let size = Size { width, height };
+        eprintln!("Live MF {width}x{height} {fps} fps {rate} bps");
+        let mut encoder = Encoder::at_rate(&runtime, size, rate, fps)?;
+        if !matches!(lane,Some((old,_)) if old==size) {
+            lane = Some((size, Decoder::new(&runtime, size)?));
+        }
+        let mut pixels = vec![128; size.nv12()];
+        let mut first = true;
+        let mut luma = Vec::new();
+        let start = timestamp;
+        for i in 0..12 {
+            pixels[..(width * height) as usize].fill(26 + 16 * i);
+            for picture in encoder.push(&pixels, timestamp, first)? {
+                assert!(!first || picture.keyframe);
+                assert!(last.is_none_or(|t| t < picture.timestamp_us));
+                last = Some(picture.timestamp_us);
+                first = false;
+                for frame in lane.as_mut().unwrap().1.push(&picture)? {
+                    if frame.timestamp_us >= start {
+                        assert_eq!(frame.nv12.len(), size.nv12());
+                        luma.push(frame.nv12[0]);
+                    }
+                }
+            }
+            timestamp += 1_000_000 / u64::from(fps);
+        }
+        luma.dedup();
+        assert!(luma.len() >= 4, "no live motion after switch: {luma:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn synthetic_round_trip_and_recovery() -> Result<()> {
     let runtime = Foundation::start()?;

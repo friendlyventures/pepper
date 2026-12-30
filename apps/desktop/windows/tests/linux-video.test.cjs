@@ -42,7 +42,7 @@ function setup(t, env = { DISPLAY: ':1' }) {
               const bridge = { exposeInMainWorld(key, fn) { wc.context[key] = fn; } };
               wc.context = vm.createContext({
                 require: () => ({ ipcRenderer: ipc, contextBridge: bridge }),
-                process: { sandboxed: true }, window: { isSecureContext: true },
+                process: { sandboxed: true }, window: { isSecureContext: true, addEventListener() {} },
                 location: { protocol: 'pepper-app:', hostname: 'camera' },
                 document: { querySelector: () => ({ style: {} }) },
                 navigator: { mediaDevices: {
@@ -95,7 +95,7 @@ function setup(t, env = { DISPLAY: ':1' }) {
   const picture = mod.exports.create({ window, send(meta, bytes) { sent.push([meta, bytes]); return true; },
     fault: kind => faults.push(kind), keyframe() {} });
   t.after(() => picture.close());
-  return { tasks, sent, faults, choices, picture, window, drags, requests };
+  return { tasks, sent, faults, choices, picture, window, drags, requests, create: mod.exports.create };
 }
 
 const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
@@ -110,6 +110,45 @@ test('Screen drag distances are in the same CSS coordinates as the zoomed chat',
   }
   assert.deepEqual(drags, [['picture:pan', 'mouseDown', 100, 80], ['picture:pan', 'mouseMove', 140, 80],
     ['picture:pan', 'mouseUp', 140, 80]]);
+});
+
+test('The pop-out moves the same decoder, never the camera, and releases it on close or withdrawal', async t => {
+  const { picture, tasks, window, drags, requests } = setup(t);
+  const pan = [];
+  const viewer = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true,
+    getContentSize: () => [900, 620],
+    webContents: { send: (...args) => pan.push(args), focus() {}, getZoomFactor: () => 2 },
+    contentView: { ...window.contentView, children: [] },
+  });
+  const inline = { x: 0, y: 0, width: 320, height: 280, zoom: 1, panX: 0, panY: 0 };
+  const large = { ...inline, width: 890, height: 600, zoom: 2 };
+  await picture.acquire('camera');
+  picture.start('camera');
+  picture.remote(2);
+  picture.scene(inline);
+  const [decoder] = window.contentView.children;
+  assert.equal(picture.scene(large, viewer), true);
+  assert.deepEqual(window.contentView.children, []);
+  assert.deepEqual(viewer.contentView.children, [decoder]);
+  window.isFocused = () => false;
+  decoder.webContents.emit('before-mouse-event', { preventDefault() {} },
+    { type: 'mouseDown', x: 40, y: 20, button: 'left' });
+  assert.deepEqual(pan, [['picture:pan', 'mouseDown', 20, 10]]);
+  assert.deepEqual(drags, []);
+  viewer.emit('close');
+  assert.deepEqual(viewer.contentView.children, []);
+  picture.scene(inline);
+  assert.deepEqual(window.contentView.children, [decoder]);
+  assert.equal(tasks.length, 2);
+  assert.equal(requests.length, 1);
+  picture.scene(large, viewer);
+  picture.remote(0);
+  assert.deepEqual(viewer.contentView.children, []);
+  assert.deepEqual(window.contentView.children, []);
+  assert.equal(decoder.webContents.closed, true);
+  assert.equal(picture.scene(inline, viewer), false);
+  assert.deepEqual(viewer.contentView.children, []);
 });
 
 test('A Wayland portal may restore focus late but cannot revive a withdrawn picker', async t => {
@@ -233,6 +272,87 @@ test('A movable camera tile stays inside the remote camera and cannot overlap ca
   assert.deepEqual(stack(), []);
 });
 
+test('Linux keeps the camera through picker cancellation and two independent live tracks', async t => {
+  const { PassThrough } = require('node:stream');
+  const { broker } = require('../electron/linux-visual.cjs');
+  const { tasks, choices, window, requests, create } = setup(t);
+  const input = new PassThrough(), output = new PassThrough();
+  const packets = [];
+  input.on('data', data => packets.push(data));
+  const command = async ({ source }) => JSON.stringify({ ok: true, epoch: source === 'camera' ? 4 : 7 });
+  const { request, close } = broker(window, [,,, input, output], command, create);
+  t.after(close);
+  const source = (source, track) => request({ op: 'source', generation: 5, source, track }).then(JSON.parse);
+  const status = (camera, screen) => {
+    const state = { ready: true, generation: 5, dual: true, local: 'screen', localCamera: true,
+      remote: screen ? 'screen' : 'camera', remoteCamera: true,
+      tracks: { camera: { epoch: 4, remoteEpoch: camera }, screen: { epoch: 7, remoteEpoch: screen } } };
+    request.status(state, state);
+  };
+  request.status({ ready: true }, { generation: 5, dual: true });
+  assert.equal((await source('camera')).ok, true);
+  const camera = tasks[0];
+  const cancelled = source('screen');
+  await next();
+  choices[0].callback();
+  assert.equal((await cancelled).ok, false);
+  camera.emitPicture('packet', metadata, bytes);
+  const accepted = source('screen');
+  await next();
+  choices[1].items[2].click();
+  assert.equal((await accepted).ok, true);
+  const screen = tasks[2];
+  screen.emitPicture('packet', metadata, bytes);
+  camera.emitPicture('packet', { ...metadata, keyframe: false }, bytes);
+  assert.deepEqual(packets.map(b => [b[32], b.readBigUInt64LE(12)]), [[1, 4n], [2, 7n], [1, 4n]]);
+
+  const rect = { x: 5, y: 30, width: 350, height: 360, zoom: 1, panX: 0, panY: 0,
+    preview: { x: 210, y: 210, width: 124, height: 140 } };
+  await request({ op: 'scene', rect });
+  status(4, 0);
+  const stack = () => window.contentView.children.map(v => tasks.indexOf(v.webContents));
+  assert.deepEqual(stack(), [3, 0]);
+  status(4, 7);
+  assert.deepEqual(stack(), [4, 3, 0]);
+  const [share, remote, local] = window.contentView.children;
+  assert.equal(share.bounds.width, rect.width);
+  assert.ok(remote.bounds.x + remote.bounds.width < local.bounds.x);
+  assert.equal(new Set([camera, screen, tasks[3], tasks[4]].map(w => w.webPreferences.partition)).size, 4);
+  output.write(Buffer.concat(packets));
+  await next();
+  const frames = i => tasks[i].pending.filter(([, type]) => type === 'frame').map(([, , m]) => m.kind);
+  assert.deepEqual(frames(3), [1, 1]);
+  assert.deepEqual(frames(4), [2]);
+
+  const viewer = Object.assign(new EventEmitter(), { ...window, contentView: { ...window.contentView, children: [] } });
+  await request({ op: 'scene', rect, viewer });
+  assert.deepEqual(viewer.contentView.children, [share]);
+  assert.deepEqual(stack(), []);
+  status(8, 7); // New camera epoch cannot tear down the detached screen.
+  assert.equal(tasks[3].closed, true);
+  assert.deepEqual(viewer.contentView.children, [share]);
+  output.write(Buffer.concat(packets));
+  await next();
+  assert.deepEqual(frames(5), []); // previous camera epoch was dropped
+  assert.deepEqual(frames(4), [2, 2]);
+  status(8, 9); // Same screen, fresh decoder, no new scene event.
+  assert.equal(tasks[4].closed, true);
+  assert.deepEqual(viewer.contentView.children.map(v => v.webContents), [tasks[6]]);
+  await request({ op: 'scene', rect });
+  status(8, 0);
+  assert.deepEqual(stack(), [5, 0]);
+  assert.equal((await source('off', 'screen')).ok, true);
+  screen.emitPicture('packet', metadata, bytes);
+  camera.emitPicture('packet', metadata, bytes);
+  assert.deepEqual(packets.map(b => b[32]), [1, 2, 1, 1]);
+  assert.equal(requests.length, 1);
+  assert.equal(screen.closed, true);
+  await source('off');
+  assert.equal(camera.closed, true);
+  close();
+  assert.ok(tasks.every(w => w.closed));
+});
+
 test('A single desktop source still requires explicit choice and cannot be released after stop', async t => {
   const { choices, picture } = setup(t);
   const pending = picture.acquire('screen');
@@ -300,4 +420,29 @@ test('A static screen blocked on the last frame retries as a fresh IDR without a
   assert.equal(packets[2].keyframe, true);
   assert.ok(packets[2].timestamp > packets[1].timestamp);
   assert.equal(packets[2].width, 1280);
+});
+
+test('Inline cameras fit across rotations and detached and shared frames stay uncropped', () => {
+  const preload = path.resolve(__dirname, '../electron/linux-video-preload.cjs');
+  const ipc = new EventEmitter();
+  const target = { width: 1280, height: 720, style: {} };
+  let resized;
+  const window = {
+    isSecureContext: true, innerWidth: 375, innerHeight: 510,
+    addEventListener(type, fn) { if (type === 'resize') resized = fn; },
+  };
+  vm.runInNewContext(fs.readFileSync(preload, 'utf8'), {
+    require: () => ({ ipcRenderer: ipc }), process: { sandboxed: true }, window,
+    location: { protocol: 'pepper-app:', hostname: 'display' }, document: { querySelector: () => target },
+  });
+  const scene = cover => ipc.emit('picture', {}, 'scene', { cover, zoom: 1, panX: 0, panY: 0 });
+  scene(true);
+  assert.equal(target.style.objectFit, 'contain');
+  window.innerWidth = 930;
+  resized();
+  assert.equal(target.style.objectFit, 'cover');
+  scene(false);
+  assert.equal(target.style.objectFit, 'contain');
+  resized();
+  assert.equal(target.style.objectFit, 'contain');
 });

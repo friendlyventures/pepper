@@ -113,6 +113,12 @@ extension AppDelegate {
     var lightbox: PhotoLightbox? { chats.childWindows?.compactMap { $0 as? PhotoLightbox }.first }
 
     func viewerCall(_ call: [String: Any], action: @escaping (String, String) -> Void) {
+        CallWindowHost.shared.update(call) { [weak self] id, command in
+            action(id, command)
+            if command == "return", self?.chats.attachedSheet == nil {
+                self?.chats.makeKeyAndOrderFront(nil)
+            }
+        }
         lightbox?.canvas?.showCall(call, action: action)
     }
 

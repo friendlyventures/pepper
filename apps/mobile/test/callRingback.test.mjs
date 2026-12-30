@@ -9,12 +9,13 @@ const incoming = id => ({
   signal: null, expiresAt: Date.now() + 30000,
 });
 
-function client(t, { native = false, group = false, legacy = false, receipt } = {}) {
+function client(t, { native = false, group = false, legacy = false, receipt, offer } = {}) {
   const cues = [], sent = [];
   const page = { version: 1, peers: ['other'], active: null, history: [], missed: 0, seen: 0 };
   if (!legacy) page.callsRingback = 1;
   let view, revision = 0;
   const engine = {
+    voiceRingOffer: offer,
     voicePermission: async () => true,
     voiceTone: async (_, cue) => { cues.push(cue); return true; },
     ...(native && {
@@ -173,4 +174,20 @@ test('a legacy home keeps callers in Calling without sending new commands or pla
   receiver.view.presented?.('call');
   await settle();
   assert.deepEqual(receiver.sent, []);
+});
+
+test('one Mac alert per invitation retains the media type and original deadline', async t => {
+  const reports = [];
+  const d = client(t, { offer: async (...args) => { reports.push(args); return true; } });
+  const a = incoming('a');
+  const b = { ...incoming('b'), mode: 'video' };
+  for (const active of [a, b]) {
+    d.page.active = active;
+    await d.sync();
+    await d.sync();
+    d.page.active = null;
+    await d.sync();
+  }
+  assert.deepEqual(reports, [['a', a.expiresAt, false], ['b', b.expiresAt, true]]);
+  assert.deepEqual(d.cues, ['stop', 'stop']);
 });

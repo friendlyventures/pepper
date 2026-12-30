@@ -295,7 +295,12 @@ fn device() {
             reply("false");
         }
     }
-    assert_eq!(next(handle).as_bytes(), b"end");
+    let mut last = next(handle);
+    if last.as_bytes() == b"upgrade" {
+        visual::upgrade(handle, caller);
+        last = next(handle);
+    }
+    assert_eq!(last.as_bytes(), b"end");
     pepper_voice_close(handle);
     assert!(!pepper_voice_alive(handle));
     assert!(!pepper_voice_mute(handle, false));

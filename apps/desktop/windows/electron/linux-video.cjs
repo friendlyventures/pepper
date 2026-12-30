@@ -204,70 +204,117 @@ function valid(meta, data) {
 }
 
 function create({ window, send, fault, keyframe }) {
-  let retired = false, local, display, started = false, remoteKind = 0, rect, expiry;
-  let source, waiting = true, outstanding = 0;
+  const captures = new Map();
+  const decoders = new Map();
+  const primary = () => decoders.get(2) ?? decoders.get(1);
   const live = () => !retired && visible(window);
+  let retired = false, viewer, dragging = false, rect, expiry;
+  const withdraw = () => scene(null);
+  const events = ['close', 'closed', 'hide', 'minimize'];
+
+  // Reparent the sandboxed decoder, preserving both its current frame and
+  // prediction history. Never move either capture surface or its consent.
+  function move(next) {
+    if (viewer === next) return;
+    const previous = viewer ?? window;
+    for (const event of events) viewer?.off(event, withdraw);
+    const display = primary();
+    if (display && !previous.isDestroyed()) previous.contentView.removeChildView(display.view);
+    dragging = false;
+    viewer = next;
+    for (const event of events) viewer?.once(event, withdraw);
+  }
 
   // A camera preview never crosses into the decoder or the app. The
   // validated inset is relative to the picture and may not cover controls.
   function inset() {
-    if (remoteKind !== 1 || !rect?.preview || source !== 'camera' || !started) return;
+    if (viewer || !primary() || !rect?.preview || !captures.get('camera')?.started) return;
+    if (decoders.has(2) && (!decoders.get(2).scoped || rect.zoom !== 1)) return;
     const { x, y, width, height } = rect.preview;
     if ([x, y, width, height].every(Number.isSafeInteger) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
         x + width <= rect.width && y + height <= rect.height) return { x: rect.x + x, y: rect.y + y, width, height };
   }
 
-  function refresh() {
-    for (const task of [display, local]) {
-      if (!task || !live()) continue;
-      const tile = task === local && inset();
-      const place = tile || (task === display || (!remoteKind && source === 'camera' && started) ? rect : null);
-      if (!place) {
-        if (task === local && source === 'screen' && !started) continue;
-        window.contentView.removeChildView(task.view);
-        continue;
-      }
-      const { width, height, x, y } = place;
-      task.view.setBounds({ x, y, width, height });
-      const stack = window.contentView.children;
-      if (!stack.includes(task.view) || (tile && stack.at(-1) !== task.view)) window.contentView.addChildView(task.view);
-      if (task === display) task.send('scene', rect);
-      else {
-        task.view.setBorderRadius(tile ? 14 : 0);
-        task.send('preview', !!tile);
+  // Keep the secondary camera decoding during zoom and pop-out. Its view
+  // stays in the call window and must not obscure a local preview.
+  function secondary(preview) {
+    if (!rect || viewer || rect.zoom !== 1) return;
+    const { x, y, width, height } = rect;
+    const edge = Math.min(144, Math.floor(Math.min(width, height) / 3));
+    if (edge < 64) return;
+    const left = x + 8, right = x + width - edge - 8;
+    const top = y + 8, bottom = y + height - edge - 8;
+    const onRight = preview && preview.x + preview.width / 2 > x + width / 2;
+    const below = preview && preview.y + preview.height / 2 > y + height / 2;
+    for (const tx of onRight ? [left, right] : [right, left]) {
+      for (const ty of below ? [top, bottom] : [bottom, top]) {
+        if (!preview || preview.y + preview.height + 8 <= ty || preview.y >= ty + edge + 8 ||
+            preview.x + preview.width + 8 <= tx || preview.x >= tx + edge + 8)
+          return { x: tx, y: ty, width: edge, height: edge };
       }
     }
   }
 
-  function stop() {
-    const last = local;
-    local = source = undefined;
-    started = false;
-    last?.close();
+  function refresh() {
+    if (!live()) return;
+    const display = primary(), camera = captures.get('camera'), preview = inset();
+    function place(task, bounds, tile = false) {
+      if (!task) return;
+      const host = task === display && viewer ? viewer : window;
+      if (!bounds) {
+        host.contentView.removeChildView(task.view);
+        return;
+      }
+      const { width, height, x, y } = bounds;
+      task.view.setBounds({ x, y, width, height });
+      task.view.setBorderRadius(tile ? 14 : 0);
+      const stack = host.contentView.children;
+      // Re-raise an existing tile when the other track just became primary.
+      if (!stack.includes(task.view) || (tile && stack.indexOf(task.view) < stack.indexOf(display.view)))
+        host.contentView.addChildView(task.view);
+      if (task === camera) task.send('preview', tile);
+      else task.send('scene', tile ? { zoom: 1, panX: 0, panY: 0, cover: true }
+        : { zoom: rect.zoom, panX: rect.panX, panY: rect.panY, cover: !viewer && display === decoders.get(1) });
+    }
+    place(display, rect);
+    if (decoders.size === 2) place(decoders.get(1), secondary(preview), true);
+    place(camera, preview || (!viewer && !display && camera?.started ? rect : null), !!preview);
+  }
+
+  function stop(kind) {
+    if (!kind) {
+      stop('camera');
+      stop('screen');
+      return;
+    }
+    const task = captures.get(kind);
+    captures.delete(kind);
+    task?.close();
+    if (task) refresh();
   }
 
   async function acquire(kind) {
-    if (!live() || !window.isFocused() || local || !['camera', 'screen'].includes(kind)) return false;
-    source = kind;
+    if (!live() || !window.isFocused() || captures.has(kind) || !['camera', 'screen'].includes(kind)) return false;
     const fail = () => {
-      if (local !== task) return;
-      stop();
+      if (captures.get(kind) !== task) return;
+      stop(kind);
       fault(kind);
     };
-    const task = local = worker(kind, window, (event, meta, bytes) => {
-      if (local !== task) return;
+    const task = worker(kind, window, (event, meta, bytes) => {
+      if (captures.get(kind) !== task) return;
       if (event === 'end') return fail();
-      if (event !== 'packet' || !started) return;
+      if (event !== 'packet' || !task.started) return;
       if (!live() || !valid(meta, bytes)) return fail();
       const { width, height, timestamp, keyframe } = meta;
       const ok = send({ width, height, timestamp, keyframe, kind: kind === 'camera' ? 1 : 2 }, Buffer.from(bytes));
       task.send('ack');
       if (!ok) task.send('force');
     }, fail);
+    captures.set(kind, task);
     if (kind === 'camera') {
       let dragging = false;
       task.view.webContents.on('before-mouse-event', (event, mouse) => {
-        if (!live() || local !== task || !window.isFocused()) return;
+        if (!live() || captures.get(kind) !== task || !window.isFocused()) return;
         if (mouse.type === 'mouseUp') window.webContents.focus();
         if (!inset()) { dragging = false; return; }
         if (mouse.type === 'mouseDown') dragging = mouse.button === 'left';
@@ -288,54 +335,73 @@ function create({ window, send, fault, keyframe }) {
     }
     const acquired = await deadline(kind === 'camera' ? chooseCamera(window, task)
       : task.execute('acquire()', true), 30000);
-    if (local !== task) return false;
+    if (captures.get(kind) !== task) return false;
     if (kind === 'screen' && live()) {
       window.contentView.removeChildView(task.view);
       window.webContents.focus();
     }
-    if (!acquired || !live()) { stop(); return false; }
+    if (!acquired || !live()) { stop(kind); return false; }
+    task.acquired = true;
     return true;
   }
 
-  function remote(kind) {
-    const old = display;
-    display = undefined;
-    old?.close();
-    remoteKind = kind;
-    waiting = true;
-    outstanding = 0;
+  // A scoped update replaces one epoch. A legacy update replaces the
+  // entire remote source, including any pending asynchronous deliveries.
+  function remote(kind, track) {
+    if (![0, 1, 2].includes(kind)) return;
+    if (track !== undefined && (![1, 2].includes(track) || (kind && kind !== track))) return;
+    if (!kind && track && !decoders.has(track)) return;
+    if (!track || track === 2 || !decoders.has(2)) {
+      // An epoch change can replace a decoder without a new layout event.
+      // Only keep a live viewer lease for the same primary source.
+      if (viewer) {
+        if (live() && visible(viewer) && kind && decoders.get(kind) === primary())
+          viewer.contentView.removeChildView(primary().view);
+        else withdraw();
+      }
+      dragging = false;
+    }
+    for (const [id, old] of decoders) {
+      if (track && track !== id) continue;
+      decoders.delete(id);
+      old.close();
+    }
     if (kind && live()) {
       const fail = () => {
-        if (display !== task) return;
+        if (decoders.get(kind) !== task) return;
         remote(0);
         fault('display');
       };
-      const task = display = worker('display', window, event => {
-        if (display !== task) return;
-        if (event === 'ack' && outstanding) outstanding--;
+      const task = worker('display', window, event => {
+        if (decoders.get(kind) !== task) return;
+        if (event === 'ack' && task.outstanding) task.outstanding--;
         if (event === 'repair') {
-          waiting = true;
-          keyframe();
+          task.waiting = true;
+          keyframe(kind);
         }
       }, fail);
+      task.scoped = track !== undefined;
+      task.waiting = true;
+      task.outstanding = 0;
+      decoders.set(kind, task);
       // Relay only native pan coordinates. A decoder can neither inject
       // clicks into the app nor access the active call's control surface.
-      let dragging = false;
       task.view.webContents.on('before-mouse-event', (event, mouse) => {
-        if (!live() || display !== task || !rect || !window.isFocused()) return;
+        const host = viewer ?? window;
+        if (!live() || primary() !== task || !rect || !host.isFocused()) return;
         if (mouse.type === 'mouseDown') dragging = mouse.button === 'left' && rect.zoom > 1;
         if (dragging && ['mouseDown', 'mouseMove', 'mouseUp'].includes(mouse.type)) {
           event.preventDefault();
-          const factor = window.webContents.getZoomFactor();
-          window.webContents.send('picture:pan', mouse.type, mouse.x / factor, mouse.y / factor);
+          const factor = host.webContents.getZoomFactor();
+          host.webContents.send('picture:pan', mouse.type, mouse.x / factor, mouse.y / factor);
         }
         if (mouse.type === 'mouseUp') {
           dragging = false;
-          window.webContents.focus();
+          host.webContents.focus();
         }
       });
       void task.ready.then(ok => {
-        if (display !== task) return;
+        if (decoders.get(kind) !== task) return;
         if (!ok) return fail();
         refresh();
       });
@@ -344,32 +410,33 @@ function create({ window, send, fault, keyframe }) {
   }
 
   function frame(meta, data) {
-    const task = display;
-    if (!live() || !task || !valid(meta, data) || meta.kind !== remoteKind || (waiting && !meta.keyframe)) return;
-    if (outstanding >= 3) {
-      if (!waiting) keyframe();
-      waiting = true;
+    const task = decoders.get(meta?.kind);
+    if (!live() || !task || !valid(meta, data) || (task.waiting && !meta.keyframe)) return;
+    if (task.outstanding >= 3) {
+      if (!task.waiting) keyframe(meta.kind);
+      task.waiting = true;
       return;
     }
-    outstanding++;
-    waiting = false;
+    task.outstanding++;
+    task.waiting = false;
     void task.ready.then(ok => {
-      if (ok && display === task && live()) task.send('frame', meta, data);
+      if (ok && decoders.get(meta.kind) === task && live()) task.send('frame', meta, data);
     });
   }
 
-  function scene(value) {
+  function scene(value, target) {
     clearTimeout(expiry);
     rect = null;
-    if (live() && value) {
+    if (live() && value && (!target || (primary() && visible(target)))) {
       const { x, y, width, height, zoom, panX, panY } = value;
-      const [w, h] = window.getContentSize();
+      const [w, h] = (target ?? window).getContentSize();
       if ([x, y, width, height].every(Number.isSafeInteger) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
-          x + width <= w && y + height <= h && [zoom, panX, panY].every(Number.isFinite) && zoom >= 1 && zoom <= 5) {
+          x + width <= w && y + height <= h && [zoom, panX, panY].every(Number.isFinite) && zoom >= 1 && zoom <= (target ? 16 : 5)) {
         rect = value;
-        expiry = setTimeout(() => scene(null), 1500);
+        expiry = setTimeout(withdraw, 1500);
       }
     }
+    move(rect ? target : undefined);
     refresh();
     return !value || !!rect;
   }
@@ -386,13 +453,17 @@ function create({ window, send, fault, keyframe }) {
   return {
     acquire, stop, close, scene, frame, remote,
     start(kind) {
-      if (!live() || !local || source !== kind || started) return false;
-      started = true;
+      const local = captures.get(kind);
+      if (!live() || !local?.acquired || local.started) return false;
+      local.started = true;
       local.send('start');
       refresh();
       return true;
     },
-    forceKeyFrame() { if (started) local?.send('force'); },
+    forceKeyFrame(kind) {
+      for (const [name, task] of captures)
+        if (task.started && (!kind || kind === (name === 'camera' ? 1 : 2))) task.send('force');
+    },
   };
 }
 

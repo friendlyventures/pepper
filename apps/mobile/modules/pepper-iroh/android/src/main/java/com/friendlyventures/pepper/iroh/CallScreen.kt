@@ -10,6 +10,16 @@ import android.os.Handler
 import android.os.PowerManager
 import android.view.Surface
 
+internal interface ScreenInput : AutoCloseable {
+  fun authorized(): Boolean
+  fun start(valid: () -> Boolean, send: (AndroidVideoEncoder.Frame) -> Boolean,
+            interrupted: () -> Unit, started: (Boolean) -> Unit)
+  fun requestIDR()
+  fun tiers(): Int = 0
+  fun pressure(): Boolean = false
+  fun quality(tier: ScreenTier?) {}
+}
+
 // The OS owns the identity of the selected app/display. We never read pixels
 // into the JS runtime, request playback audio, or reuse a projection grant.
 internal class CallScreen(
@@ -20,7 +30,7 @@ internal class CallScreen(
   private val height: Int,
   private val allowed: () -> Boolean,
   private val stopped: () -> Unit,
-) : AutoCloseable {
+) : ScreenInput {
   private val pacing = ScreenPacing()
   private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
   private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
@@ -35,9 +45,29 @@ internal class CallScreen(
   private var scheduled = false
   private var failures = 0
   private var handedOff = false
+  private var profiles = emptyMap<ScreenTier, ScreenSize>()
+  private var mode: ScreenTier? = null
+  private var pressure = false
+  private var slow = 0
+  private var rejected = 0
   @Volatile private var closed = false
   private lateinit var valid: () -> Boolean
   private lateinit var interrupted: () -> Unit
+
+  override fun tiers(): Int {
+    val hz = display?.display?.refreshRate ?: 0f
+    return ScreenTier.mask(hz) { it in profiles } and rejected.inv()
+  }
+
+  override fun pressure() = pressure.also { pressure = false }
+
+  override fun quality(tier: ScreenTier?) {
+    if (closed || mode == tier) return
+    mode = tier
+    // Keep the last texture valid. A receiver must get the new IDR even
+    // if the presenter has stopped moving the screen.
+    requestIDR()
+  }
 
   private val callback = object : MediaProjection.Callback() {
     override fun onStop() = fail()
@@ -50,16 +80,21 @@ internal class CallScreen(
     val next = checkNotNull(CallVideoCodecs.screenSize(w, h))
     if (size == next) return
     size = next
+    profiles = ScreenTier.entries.mapNotNull { tier ->
+      tier.output(next, CallVideoCodecs::canEncode)?.let { tier to it }
+    }.toMap()
+    mode = null
+    rejected = 0
     pacing.resized()
     frames?.setDefaultBufferSize(next.width, next.height)
     display?.resize(next.width, next.height, density)
   }
 
-  fun authorized() = !closed && allowed() && power.isInteractive && !keyguard.isKeyguardLocked
+  override fun authorized() = !closed && allowed() && power.isInteractive && !keyguard.isKeyguardLocked
   private fun live() = authorized() && valid()
   private fun fail() { if (!closed) interrupted() }
 
-  fun start(valid: () -> Boolean, send: (AndroidVideoEncoder.Frame) -> Boolean,
+  override fun start(valid: () -> Boolean, send: (AndroidVideoEncoder.Frame) -> Boolean,
             interrupted: () -> Unit, started: (Boolean) -> Unit) {
     this.valid = valid
     this.interrupted = interrupted
@@ -91,7 +126,7 @@ internal class CallScreen(
     } catch (_: Exception) { fail() }
   }
 
-  fun requestIDR() {
+  override fun requestIDR() {
     pacing.idr()
     schedule()
   }
@@ -108,18 +143,25 @@ internal class CallScreen(
     if (!live()) return fail()
     val now = System.nanoTime() / 1000L
     if (pacing.delay(now) != 0L) return schedule()
-    val target = size ?: return
+    val selected = mode
+    val target = profiles[selected] ?: size ?: return
     val codec = encoder ?: return
     val renderer = gl ?: return
-    val key = pacing.begin(now)
-    val rate = (target.width * target.height * 3).coerceIn(1_500_000, 6_000_000)
+    val fps = selected?.fps ?: 30
+    val key = pacing.begin(now, fps)
+    val rate = selected?.bitrate ?: (target.width * target.height * 3).coerceIn(1_500_000, 6_000_000)
     // release also runs for an expired job. Only the encoder thread writes
     // handedOff, and its posted completion serializes the next submission.
-    if (!codec.submit(target.width, target.height, now, rate, forceIDR = key,
+    if (!codec.submit(target.width, target.height, now, rate, forceIDR = key, fps = fps,
         release = {
           val sent = handedOff
           handedOff = false
-          worker.post { completed(sent) }
+          val elapsed = System.nanoTime() / 1000L - now
+          worker.post {
+            slow = if (elapsed > 1_500_000L / fps) slow + 1 else 0
+            if (slow >= 3) pressure = true
+            completed(sent)
+          }
         }) { out, ns ->
           live() && pacing.hasFrame && renderer.render(out, null, target.width, target.height, 0, false, ns)
         }) completed(false)
@@ -136,7 +178,14 @@ internal class CallScreen(
       val notify = pending
       pending = null
       notify?.invoke(true)
-    } else if (++failures >= 8) return fail()
+    } else {
+      pressure = true
+      if (++failures >= 8) return fail()
+      if (failures >= 2 && mode == ScreenTier.FAST) {
+        rejected = rejected or ScreenTier.FAST.bit
+        mode = null
+      }
+    }
     schedule()
   }
 

@@ -30,9 +30,11 @@ Select your contact’s name or photo at the top of the chat, then choose **Voic
 
 Allow microphone access when asked. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio. [How call privacy works](https://peppermessenger.com/privacy.html)
 
-During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
+Tap the speaker icon on your phone to switch between speakerphone and the earpiece. With an accessory connected, use the headphones icon to choose an available output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
+
+The link symbol beside the timer means the call is direct. To check the connection during a video call, tap the name on your phone or hover over the symbol on desktop.
 
 Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Recent call outcomes also appear beside your messages. Choose **Call back** to see your options before dialing. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
 
@@ -50,15 +52,23 @@ You can answer or decline a voice call from the lock screen. Answer on one devic
 
 ## Video calls and screen sharing
 
-Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. When both cameras are on, drag your preview to any corner. On desktop you can also focus your preview and use the arrow keys. On phones with two supported cameras, use **Flip camera** to switch views.
+Select your contact’s name or photo at the top of the chat, then choose **Video**. Both devices need to support video. With Pepper Node 1.1.9 or later, updated phones set up for incoming calls can also ring for video invitations while locked. Answering from the lock screen starts with audio only. Open Pepper to turn on your camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. When both cameras are on, drag your preview to any corner. On desktop you can also focus your preview and use the arrow keys. On phones with two supported cameras, use **Flip camera** to switch views.
 
-Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and keeps your microphone setting. Switching back to the camera stops sharing. Pepper leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to continue with audio.
+When the camera picture and your window have different shapes, Pepper fits the picture to keep the whole scene visible. On phones and Mac, use the arrows to fill the window or fit the picture again. Tap or click the video to show the controls. On Windows and Linux the video plays in a separate native view, so the buttons stay outside the picture where you can always reach them. Shared screens start fitted on every platform.
+
+Choose **Settings → Data and media → Camera quality** on each device. **Auto** adapts to the connection. **Save data** reduces camera traffic. **HD** favors detail when both devices and the connection can keep up. Your choice stays on that device.
+
+Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. On current versions, you can keep your camera on while sharing. Turn either one off independently. If the other device supports only one feed, switching to a share turns off your camera and switching to the camera ends the share. Canceling never restarts a stopped camera. Sharing keeps your microphone setting and leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to end the share.
 
 If you answered from the lock screen, unlock the device and open Pepper on that same device. On compatible versions, camera and sharing controls appear when both ends of the direct call are ready. Opening Pepper keeps the camera off. Calls using a private audio forwarder continue with audio only.
 
 You can share from a compatible Windows, Mac or Linux computer, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
 
-On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
+On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. When **Start Picture in Picture** is available, tap it to keep watching while you chat or switch apps. Tap the call bar to return. The floating picture shows the shared screen first and switches to the other person’s camera when sharing ends if their camera is on.
+
+On desktop, choose **Open in new window** to float the other person’s video or shared screen over your chats. Move or resize the window, or use the pin to stop keeping it on top. Choose **Full screen** for a larger view. In the separate window, press **1** for actual pixels, **0** to fit, or **+** and **−** to zoom. Drag or use the arrow keys to pan. **Escape** leaves full screen first. Close the window to return to the call without hanging up.
+
+On Mac, **Escape** also leaves full screen first in the main window. In a windowed call, it fits a zoomed share before minimizing the call.
 
 Video and screen sharing require a direct connection. If audio moves to a participant’s node, the picture stops. When a direct connection returns, choose the camera or share action again to resume. Going to the background switches the camera off. An established audio call can continue on a supported mobile build while its node keeps confirming the same call. Android also needs an ongoing call notification. Keep Pepper open on other builds.
 

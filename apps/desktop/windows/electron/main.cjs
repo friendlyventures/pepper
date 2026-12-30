@@ -120,8 +120,8 @@ async function start() {
   shell.install(win);
   const updater = require('./updater.cjs').install(win);
   require('./activity.cjs').install(win, updater.setForeground);
-  runtime.install(win, await clock, await voice);
-  require('./notifications.cjs').install(win, updater);
+  const incoming = require('./notifications.cjs').install(win, updater);
+  runtime.install(win, await clock, await voice, incoming);
   await win.loadURL(shell.appURL);
   // loadURL has committed the document and its preload. isLoadingMainFrame()
   // can still be true here, which used to strand the first invitation.

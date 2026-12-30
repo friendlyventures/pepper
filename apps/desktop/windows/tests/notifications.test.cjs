@@ -10,17 +10,20 @@ function session(platform = 'win32') {
   let activate;
   const page = Object.assign(new EventEmitter(), {
     mainFrame: { url: appURL },
+    isAudioMuted: () => !!win.muted,
     send(name, peer) { page.emit(name, peer); },
   });
   const win = Object.assign(new EventEmitter(), {
     webContents: page,
     isVisible: () => win.visible, isFocused: () => win.focused,
-    isDestroyed: () => false, isMinimized: () => false,
+    isDestroyed: () => false, isMinimized: () => !!win.minimized,
+    restore() { win.minimized = false; },
     show() { win.visible = true; }, focus() { win.focused = true; },
     hide() { win.visible = false; },
     setOverlayIcon(icon, label) { win.badge = icon ? label : null; },
   });
-  install(win, {}, {
+  const incoming = install(win, {}, {
+    powerMonitor: { getSystemIdleState: () => win.idle ? 'idle' : 'active' },
     app: Object.assign(new EventEmitter(), { setBadgeCount(count) { win.count = count; } }),
     ipcMain: { handle(name, action) { handlers[name] = action; } },
     nativeImage: { createFromBitmap: bytes => bytes },
@@ -36,7 +39,7 @@ function session(platform = 'win32') {
   }, platform);
   const event = { sender: page, senderFrame: page.mainFrame };
   return {
-    win, toasts, activate,
+    win, toasts, activate, incoming,
     requests: snapshot => handlers['notifications:requests'](event, snapshot),
     sync: (counts, preference, replaced, reactions) => handlers['notifications:sync'](event, counts && {
       counts, preference, replaced, reactions, badge: new Uint8Array(32 * 32 * 4),
@@ -455,6 +458,147 @@ test('remote reads clear expired banners by chat and logout removes remaining al
   assert.equal(win.badge, null);
   arrive(b);
   assert.equal(toasts.length, 2);
+});
+
+if (process.platform === 'win32') test('offline playback of Windows alert assets', () => {
+  require('node:child_process').execFileSync(process.execPath, [require.resolve('../scripts/alert-playback.cjs')], {
+    stdio: 'inherit', timeout: 45000,
+  });
+});
+
+test('Linux hands background calls to the desktop at normal priority and suppresses duplicate sound', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, sync, arrive, toasts, incoming } = session('linux');
+  const { callTones } = require('../electron/voice-tones.cjs');
+  const tones = callTones('helper', () => assert.fail('Desktop owns the alert'), () => true, incoming);
+  sync({ [a]: 1 }, 'generic');
+  win.show();
+  win.focus();
+  arrive(a);
+  t.mock.timers.tick(800);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].options.urgency, 'normal');
+  assert.equal(toasts[0].options.silent, false);
+  win.minimized = true;
+  for (const mode of ['video', 'voice']) {
+    const id = crypto.randomUUID();
+    tones.snapshot({active: { id, direction: 'incoming', mode, state: 'ringing', expiresAt: Date.now() + 9000 }});
+    const before = toasts.length;
+    assert.ok(await tones.play(id, 'incoming'));
+    assert.ok(await tones.play(id, 'incoming'));
+    assert.equal(toasts.length, before + 1);
+    const toast = toasts.at(-1);
+    assert.equal(toast.options.body, 'Incoming ' + mode + ' call');
+    assert.equal(toast.options.urgency, 'normal');
+    assert.equal(toast.options.silent, false);
+    assert.equal(toast.options.toastXml, undefined);
+    toast.emit('show');
+    tones.snapshot({active: null});
+    assert.ok(toast.closed);
+  }
+});
+
+test('Windows plays one OS alert for unread foreground messages after read grace and immediately while idle', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, sync, arrive, toasts } = session();
+  win.show();
+  win.focus();
+  sync({ [a]: 1, [b]: 1 }, 'preview');
+  arrive(a);
+  arrive(b);
+  arrive(b);
+  t.mock.timers.tick(500);
+  sync({ [b]: 1 }, 'preview');
+  assert.equal(toasts.length, 0);
+  t.mock.timers.tick(300);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].options.silent, false);
+  assert.equal(toasts[0].options.toastXml, undefined);
+  win.idle = true;
+  sync({ [a]: 1, [b]: 1 }, 'preview');
+  arrive(a);
+  assert.equal(toasts.length, 2);
+  assert.equal(toasts[1].options.silent, false);
+  win.muted = true;
+  sync({ [a]: 1 }, 'preview', [a]);
+  arrive(a);
+  assert.equal(toasts[2].options.silent, true);
+});
+
+test('Windows tray call transfers its ring once and retires on answer, expiry or opt-out', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, sync, toasts, incoming } = session();
+  const { createVoice } = require('../electron/voice.cjs');
+  const { PassThrough } = require('node:stream');
+  const id = '371be1e8-0f95-4cbf-b6bc-c9ba3c4af81a';
+  const workers = [];
+  const controller = createVoice('helper', () => false, () => win.focused, () => {}, (_, args) => {
+    assert.deepEqual(args, ['--voice-tone', 'incoming']);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), kill() { this.killed = true; },
+    });
+    workers.push(child);
+    queueMicrotask(() => child.stdout.write('playing'));
+    return child;
+  }, { audible: () => !win.muted, incoming });
+  const invite = { id, peer: a, state: 'ringing', direction: 'incoming', expiresAt: Date.now() + 10000 };
+  const update = active => controller.accountReply(b, { action: 'sync' },
+    JSON.stringify({ status: 200, body: { version: 1, active } }));
+  const ring = () => controller.call('tone', id, 'incoming');
+  sync({}, 'preview');
+  assert.equal(await ring(), false);
+  win.show();
+  win.focus();
+  update(invite);
+  assert.ok(await ring());
+  assert.equal(workers.length, 1);
+  assert.equal(toasts.length, 0);
+  win.focused = false;
+  controller.background();
+  assert.equal(toasts.length, 1);
+  win.emit('close', { preventDefault() {} });
+  controller.tray();
+  assert.ok(workers[0].killed);
+  assert.ok(await ring());
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].options.toastXml, /Incoming voice call/);
+  assert.match(toasts[0].options.toastXml, /ms-winsoundevent:Notification.Looping.Call" loop="true"/);
+  assert.ok(!JSON.stringify(toasts[0].options).includes(id));
+  update(null);
+  toasts[0].emit('show');
+  assert.ok(toasts[0].closed);
+  toasts[0].emit('click');
+  assert.ok(!win.visible);
+
+  win.minimized = true;
+  update({ ...invite, mode: 'video' });
+  await ring();
+  await ring();
+  assert.equal(toasts.length, 2);
+  assert.match(toasts[1].options.toastXml, /Incoming video call/);
+  toasts[1].emit('show');
+  toasts[1].emit('click');
+  assert.ok(win.visible && win.focused && !win.minimized);
+  assert.ok(toasts[1].closed);
+  assert.equal(workers.length, 1);
+  update(null);
+  win.idle = true;
+  win.muted = true;
+  update(invite);
+  await ring();
+  assert.match(toasts[2].options.toastXml, /audio silent="true"/);
+  toasts[2].emit('show');
+  t.mock.timers.tick(10001);
+  assert.ok(toasts[2].closed);
+  win.muted = false;
+  update({ ...invite, expiresAt: Date.now() + 20000 });
+  await ring();
+  toasts[3].emit('show');
+  sync({}, 'off');
+  assert.ok(toasts[3].closed);
+  assert.equal(await ring(), false);
+  assert.equal(toasts.length, 4);
+  assert.equal(workers.length, 1);
 });
 
 test('background alerts honor privacy even if a preview finishes after preferences change', () => {

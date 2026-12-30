@@ -35,6 +35,35 @@ pub fn valid_host(raw: u64, pid: u32) -> bool {
     }
 }
 
+// The selected monitor can change when either call window is moved.
+// Unknown or virtual refresh rates don't qualify for 60 fps.
+pub(super) fn fast_display(raw: u64) -> bool {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(HWND(raw as _), MONITOR_DEFAULTTONULL);
+        !monitor.0.is_null()
+            && GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool()
+            && EnumDisplaySettingsW(
+                windows::core::PCWSTR(info.szDevice.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut mode,
+            )
+            .as_bool()
+            && mode.dmDisplayFrequency >= 59
+    }
+}
+
+pub(super) fn valid_viewer(raw: u64, pid: u32) -> bool {
+    let hwnd = HWND(raw as _);
+    valid_host(raw, pid) && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
 struct Child(HWND);
 impl Drop for Child {
     fn drop(&mut self) {
@@ -93,11 +122,14 @@ impl Panel {
                 },
                 &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd: child.0,
+                    // A remote picture and the local inset arrive separately.
+                    // Waiting a refresh for each upload caps a duplex call at
+                    // half the display rate and backs up the decoder pipe.
+                    presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                     pixelSize: D2D_SIZE_U {
                         width: 1,
                         height: 1,
                     },
-                    ..Default::default()
                 },
             )?;
             Ok(Self {
@@ -110,14 +142,50 @@ impl Panel {
         }
     }
 
+    fn attached(&self) -> bool {
+        valid_host(self.owner.0 as u64, self.pid)
+            && unsafe { GetParent(self.child.0).ok() == Some(self.owner) }
+    }
+
+    // HWND render targets and their bitmaps are device-specific. Hide the
+    // old child before creating a new one. Reuse the last validated pixels
+    // of the same track so even a stationary desktop moves immediately.
+    fn retarget(
+        &mut self,
+        main: u64,
+        viewer: Option<u64>,
+        channels: &mut [Channel],
+    ) -> Check<bool> {
+        let raw = viewer.unwrap_or(main);
+        if raw == self.owner.0 as u64 && self.attached() {
+            return Ok(true);
+        }
+        self.hide()?;
+        if viewer.is_some() && !valid_viewer(raw, self.pid) {
+            return Ok(false);
+        }
+        let next = match Self::new(raw, self.pid) {
+            Ok(next) => next,
+            Err(_) if viewer.is_some() && !valid_viewer(raw, self.pid) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        for remote in channels {
+            remote.bitmap = None;
+            remote.brush = None;
+            if let Some(size) = remote.size {
+                remote.copy_pixels(&next.target, size, remote.track.is_some_and(|t| !t.screen))?;
+            }
+        }
+        *self = next;
+        Ok(true)
+    }
+
     fn visible(&self, r: Bounds) -> Check<bool> {
         let mut bounds = RECT::default();
         unsafe {
-            if !valid_host(self.owner.0 as u64, self.pid) || GetParent(self.child.0)? != self.owner
-            {
-                return Err("Lost host".into());
+            if !self.attached() || GetClientRect(self.owner, &mut bounds).is_err() {
+                return Ok(false);
             }
-            GetClientRect(self.owner, &mut bounds)?;
             Ok(IsWindowVisible(self.owner).as_bool()
                 && !IsIconic(self.owner).as_bool()
                 && r.valid()
@@ -128,26 +196,34 @@ impl Panel {
 
     fn hide(&mut self) -> Check<()> {
         unsafe {
-            if self.bounds.take().is_some() {
+            if self.bounds.take().is_some() && self.attached() {
                 let _ = ShowWindow(self.child.0, SW_HIDE);
                 if IsWindowVisible(self.child.0).as_bool() {
                     return Err("Failed to hide surface".into());
                 }
                 self.target.BeginDraw();
                 self.target.Clear(None);
-                self.target.EndDraw(None, None)?;
+                if let Err(error) = self.target.EndDraw(None, None)
+                    && self.attached()
+                {
+                    return Err(error.into());
+                }
             }
         }
         Ok(())
     }
 
-    fn paint(&mut self, v: View, remote: &Channel, local: &Channel) -> Check<()> {
+    fn paint(
+        &mut self,
+        v: View,
+        remote: &Channel,
+        local: &Channel,
+        peer: Option<&Channel>,
+    ) -> Check<()> {
         let r = v.rect;
         // Never fall back to a full-size self-view over an incoming camera,
         // even while awaiting its first frame or measuring the drag target.
-        let show_local = v
-            .remote
-            .is_none_or(|track| !track.screen && r.preview.is_some());
+        let show_local = v.remote.is_none_or(|_| r.preview.is_some());
         if (remote.bitmap.is_none() && (!show_local || local.bitmap.is_none()))
             || !self.visible(r)?
         {
@@ -181,7 +257,12 @@ impl Panel {
             }));
             if let Some(bitmap) = &remote.bitmap {
                 let size = bitmap.GetPixelSize();
-                let (clip, dest) = placement(r, size, v.remote.is_some_and(|k| k.screen), None);
+                let (clip, dest) = placement(
+                    r,
+                    size,
+                    r.viewer.is_some() || v.remote.is_some_and(|k| k.screen),
+                    None,
+                );
                 self.target
                     .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
                 self.target.DrawBitmap(
@@ -193,37 +274,27 @@ impl Panel {
                 );
                 self.target.PopAxisAlignedClip();
             }
-            if let (Some(bitmap), Some(brush)) = (&local.bitmap, &local.brush)
-                && show_local
+            if let Some(camera) = peer
+                && let Some(inset) = peer_inset(r)
             {
-                // Mirror only the self-view. The texture and brush stay
-                // allocated as the preview moves; no pixel buffers change.
-                let size = bitmap.GetPixelSize();
-                let inset = v.remote.and(r.preview);
-                let (clip, dest) = placement(r, size, false, inset);
-                let mut transform = D2D1_BRUSH_PROPERTIES::default().transform;
-                transform.M11 = (dest.left - dest.right) / size.width as f32;
-                transform.M22 = (dest.bottom - dest.top) / size.height as f32;
-                transform.M31 = dest.right;
-                transform.M32 = dest.top;
-                brush.SetTransform(&transform);
-                let radius = if inset.is_some() {
-                    0.12 * (clip.right - clip.left).min(clip.bottom - clip.top)
-                } else {
-                    0.
-                };
-                self.target.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: clip,
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    brush,
-                );
+                self.paint_camera(r, camera, Some(inset), false);
+            }
+            if show_local {
+                self.paint_camera(r, local, v.remote.and(r.preview), true);
             }
             self.target.EndDraw(None, None)?;
             if self.bounds.is_none() {
-                let _ = ShowWindow(self.child.0, SW_SHOWNOACTIVATE);
+                // A hidden console launch may override the process's first
+                // ShowWindow. Reveal only our validated, already-painted child.
+                SetWindowPos(
+                    self.child.0,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                )?;
                 if !IsWindowVisible(self.child.0).as_bool() {
                     return Err("Cannot show isolated video surface".into());
                 }
@@ -232,6 +303,68 @@ impl Panel {
         }
         Ok(())
     }
+    fn paint_camera(&self, rect: Bounds, channel: &Channel, inset: Option<Inset>, mirror: bool) {
+        let (Some(bitmap), Some(brush)) = (&channel.bitmap, &channel.brush) else {
+            return;
+        };
+        unsafe {
+            let size = bitmap.GetPixelSize();
+            let (clip, dest) = placement(rect, size, false, inset);
+            let mut transform = D2D1_BRUSH_PROPERTIES::default().transform;
+            let scale = (dest.right - dest.left) / size.width as f32;
+            transform.M11 = if mirror { -scale } else { scale };
+            transform.M22 = (dest.bottom - dest.top) / size.height as f32;
+            transform.M31 = if mirror { dest.right } else { dest.left };
+            transform.M32 = dest.top;
+            brush.SetTransform(&transform);
+            let radius = if inset.is_some() {
+                0.12 * (clip.right - clip.left).min(clip.bottom - clip.top)
+            } else {
+                0.
+            };
+            self.target.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: clip,
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                brush,
+            );
+        }
+    }
+}
+
+// Keep the second face inside the scene, independent of screen zoom.
+// A detached viewer must never cover shared content with a camera tile.
+pub(super) fn peer_inset(r: Bounds) -> Option<Inset> {
+    let width = (r.width / 4).min(r.height / 3).min(288);
+    if r.viewer.is_some() || width < 32 {
+        return None;
+    }
+    let height = width * 3 / 4;
+    let margin = (width / 10).clamp(4, 16);
+    let mut tile = Inset {
+        x: r.width - width - margin,
+        y: margin,
+        width,
+        height,
+    };
+    if let Some(p) = r.preview {
+        if p.x + p.width / 2 >= r.width / 2 {
+            tile.x = margin;
+        }
+        if p.y + p.height / 2 < r.height / 2 {
+            tile.y = r.height - height - margin;
+        }
+        if p.x < tile.x + width
+            && tile.x < p.x + p.width
+            && p.y < tile.y + height
+            && tile.y < p.y + p.height
+        {
+            return None;
+        }
+    }
+    Some(tile)
 }
 
 fn placement(
@@ -256,10 +389,15 @@ fn placement(
     let (cw, ch) = (clip.right - clip.left, clip.bottom - clip.top);
     let sx = cw / size.width as f32;
     let sy = ch / size.height as f32;
+    // Match cameraFit in mobile/callPreview.ts. Only an inset preview
+    // always fills. A portrait call should show the whole landscape frame.
+    let close = (cw / ch - size.width as f32 / size.height as f32).abs() < 0.15;
     let scale = if screen {
         sx.min(sy) * r.zoom
-    } else {
+    } else if inset.is_some() || close {
         sx.max(sy)
+    } else {
+        sx.min(sy)
     };
     let (width, height) = (scale * size.width as f32, scale * size.height as f32);
     let offset = |space: f32, pan: f32| {
@@ -274,6 +412,11 @@ fn placement(
         right: left + width,
         bottom: top + height,
     };
+    // The mirrored local brush clamps its edge pixels outside dest.
+    // Limit its paint rectangle to the image, leaving any margins clear.
+    if !screen && inset.is_none() && !close {
+        clip = dest;
+    }
     (clip, dest)
 }
 
@@ -290,13 +433,19 @@ fn moving_self_view_keeps_remote_geometry_and_rejects_out_of_bounds_previews() {
         height: 720,
     };
     let full = placement(base, camera, false, None);
-    assert_eq!(
-        (full.0.left, full.0.top, full.0.right, full.0.bottom),
-        (0., 0., 600., 400.)
-    );
-    assert!(full.1.left < 0. && full.1.right > 600.);
+    assert_eq!(full.0, full.1);
     let (_, shared) = placement(base, camera, true, None);
+    assert_eq!(full.1, shared);
     assert!(shared.top > 0. && shared.bottom < 400.);
+    let similar = D2D_SIZE_U {
+        width: 1280,
+        height: 800,
+    };
+    let (clip, filled) = placement(base, similar, false, None);
+    assert_eq!((clip.left, clip.right), (0., 600.));
+    assert!(filled.left < 0. && filled.right > 600.);
+    let (_, fitted) = placement(base, similar, true, None);
+    assert!(fitted.top > 0. && fitted.bottom < 400.);
     for (x, y) in [(0, 0), (182, 143), (480, 0), (0, 240), (480, 240)] {
         scene["preview"] = serde_json::json!({"x":x, "y":y, "width":120, "height":160});
         let r: Bounds = serde_json::from_value(scene.clone()).unwrap();
@@ -351,6 +500,18 @@ impl Channel {
             self.size = Some(size);
         }
         convert(nv12, size, &mut self.buffer)?;
+        self.copy_pixels(target, size, local)
+    }
+
+    fn copy_pixels(
+        &mut self,
+        target: &ID2D1HwndRenderTarget,
+        size: Size,
+        local: bool,
+    ) -> Check<()> {
+        if !size.valid() || self.buffer.len() != (size.width * size.height * 4) as usize {
+            return Err("Invalid cached pixels".into());
+        }
         let data = self.buffer.as_ptr().cast();
         let pitch = size.width * 4;
         unsafe {
@@ -456,20 +617,21 @@ pub fn run(
     live: impl Fn() -> bool,
     visible: impl Fn() -> bool,
     ack: impl Fn() -> Check<()>,
-    painted: impl Fn(Option<(Track, Size)>) -> Check<()>,
+    painted: impl Fn([Option<(Track, Size)>; 2], Option<Track>) -> Check<()>,
 ) -> Check<()> {
     let mut panel = Panel::new(hwnd, pid)?;
-    let mut remote = Channel::default();
+    let mut remotes = [Channel::default(), Channel::default()];
     let mut local = Channel::default();
     let mut view = None;
     let mut until = 0;
     ack()?;
     loop {
-        if !live() {
+        if !live() || !valid_host(hwnd, pid) {
             panel.hide()?;
             return Ok(());
         }
         let mut repaint = false;
+        let mut remote_frame = None;
         let mut msg = MSG::default();
         unsafe {
             for _ in 0..32 {
@@ -496,15 +658,29 @@ pub fn run(
                     return Err("Invalid hide".into());
                 }
                 let now = clock();
-                let next = new.filter(|v| v.rect.valid() && expiry > now && expiry <= now + 400);
-                remote.select(next.and_then(|v| v.remote));
+                let mut next =
+                    new.filter(|v| v.rect.valid() && expiry > now && expiry <= now + 400);
+                for (channel, track) in remotes
+                    .iter_mut()
+                    .zip(next.map(View::remotes).unwrap_or_default())
+                {
+                    channel.select(track);
+                }
                 local.select(next.and_then(|v| v.local));
+                if let Some(v) = next
+                    && !panel.retarget(hwnd, v.rect.viewer, &mut remotes)?
+                {
+                    for channel in &mut remotes {
+                        channel.select(None);
+                    }
+                    next = None;
+                }
                 until = expiry;
                 repaint |= view != next;
                 view = next;
                 if view.is_none() {
                     panel.hide()?;
-                    painted(None)?;
+                    painted([None; 2], None)?;
                 }
                 if hide {
                     ack()?;
@@ -520,7 +696,11 @@ pub fn run(
                 },
                 pixels,
             )) => {
-                let channel = if is_local { &mut local } else { &mut remote };
+                let channel = if is_local {
+                    &mut local
+                } else {
+                    &mut remotes[usize::from(track.screen)]
+                };
                 if clock() < until && channel.track == Some(track) && visible() {
                     channel.upload(
                         &panel.target,
@@ -529,8 +709,9 @@ pub fn run(
                             height: height.into(),
                         },
                         &pixels,
-                        is_local,
+                        !track.screen,
                     )?;
+                    remote_frame = (!is_local).then_some(track);
                     repaint = true;
                 }
             }
@@ -541,13 +722,35 @@ pub fn run(
         if let Some(v) = view {
             if !visible() || clock() >= until || !panel.visible(v.rect)? {
                 panel.hide()?;
-                remote.select(None);
+                for channel in &mut remotes {
+                    channel.select(None);
+                }
                 local.select(None);
                 view = None;
-                painted(None)?;
+                painted([None; 2], None)?;
             } else if repaint {
-                panel.paint(v, &remote, &local)?;
-                painted(remote.track.zip(remote.size))?;
+                // The user can close the detached window during SetWindowPos
+                // or EndDraw. Losing that HWND must not retire the call.
+                let remote = &remotes[usize::from(v.remote.is_some_and(|t| t.screen))];
+                let peer = v.inset.map(|_| &remotes[0]);
+                if let Err(error) = panel.paint(v, remote, &local, peer) {
+                    if v.rect.viewer.is_none_or(|raw| valid_viewer(raw, pid)) {
+                        return Err(error);
+                    }
+                    panel.hide()?;
+                    for channel in &mut remotes {
+                        channel.select(None);
+                    }
+                    view = None;
+                    painted([None; 2], None)?;
+                    continue;
+                }
+                painted(
+                    remotes
+                        .each_ref()
+                        .map(|ch| panel.bounds.and(ch.track.zip(ch.size))),
+                    remote_frame,
+                )?;
             }
         }
     }
@@ -595,6 +798,7 @@ pub(super) fn check(
             pan_x: 0.,
             pan_y: 0.,
             preview: None,
+            viewer: None,
         };
         *stage = 15;
         panel.paint(
@@ -602,9 +806,11 @@ pub(super) fn check(
                 rect,
                 local: None,
                 remote: track,
+                inset: None,
             },
             &remote,
             &Channel::default(),
+            None,
         )?;
         *stage = 16;
         let mut actual = RECT::default();
@@ -639,15 +845,18 @@ pub(super) fn check(
         pan_x: 0.,
         pan_y: 0.,
         preview: None,
+        viewer: None,
     };
     panel.paint(
         View {
             rect,
             local: None,
             remote: track,
+            inset: None,
         },
         &remote,
         &Channel::default(),
+        None,
     )?;
     if panel.bounds != Some(rect) || first != restored {
         return Err("Static restore failed".into());
@@ -660,6 +869,37 @@ pub(super) fn check(
         ..Default::default()
     };
     local.upload(&panel.target, size, first, true)?;
+    let mut peer = Channel {
+        track: camera,
+        ..Default::default()
+    };
+    peer.upload(&panel.target, size, restored, true)?;
+    // Same epoch, three independent channel bindings and no renderer pixels.
+    let dual = Bounds {
+        width: 240,
+        height: 180,
+        preview: Some(Inset {
+            x: 8,
+            y: 8,
+            width: 48,
+            height: 36,
+        }),
+        ..rect
+    };
+    panel.paint(
+        View {
+            rect: dual,
+            local: camera,
+            remote: track,
+            inset: camera,
+        },
+        &remote,
+        &local,
+        Some(&peer),
+    )?;
+    if panel.bounds != Some(dual) {
+        return Err("Concurrent display failed".into());
+    }
     remote.track = camera;
     for (x, y) in [(8, 8), (104, 46)] {
         let preview = Some(Inset {
@@ -673,10 +913,111 @@ pub(super) fn check(
                 rect: Bounds { preview, ..rect },
                 local: camera,
                 remote: camera,
+                inset: None,
             },
             &remote,
             &local,
+            None,
         )?;
     }
+    panel.hide()
+}
+
+#[cfg(test)]
+#[test]
+fn detached_window_reuses_static_pixels_then_closes_during_reattach() -> Check<()> {
+    let host = || -> Check<Child> {
+        unsafe {
+            let hwnd = Child(CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                -30000,
+                -30000,
+                320,
+                240,
+                None,
+                None,
+                None,
+                None,
+            )?);
+            SetWindowPos(
+                hwnd.0,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOZORDER | SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )?;
+            Ok(hwnd)
+        }
+    };
+    let main = host()?;
+    let viewer = host()?;
+    let pid = std::process::id();
+    let owner = main.0.0 as u64;
+    let other = viewer.0.0 as u64;
+    let mut panel = Panel::new(owner, pid)?;
+    let mut rect = Bounds {
+        x: 0,
+        y: 0,
+        width: 160,
+        height: 90,
+        zoom: 1.,
+        pan_x: 0.,
+        pan_y: 0.,
+        preview: None,
+        viewer: None,
+    };
+    assert!(!rect.for_viewer(&owner.to_string(), owner, pid));
+    assert!(!rect.for_viewer(&other.to_string(), owner, pid + 1));
+    assert!(!rect.for_viewer(&format!("0{other}"), owner, pid));
+    assert!(!rect.for_viewer(&(panel.child.0.0 as u64).to_string(), owner, pid));
+    let track = Some(Track {
+        generation: 1,
+        epoch: 7,
+        screen: true,
+    });
+    let mut remote = Channel {
+        track,
+        ..Default::default()
+    };
+    let size = Size {
+        width: 16,
+        height: 16,
+    };
+    remote.upload(&panel.target, size, &[128; 384], false)?;
+    let pixels = remote.buffer.as_ptr();
+    let paint = |panel: &mut Panel, r, remote: &Channel| -> Check<()> {
+        panel.paint(
+            View {
+                rect: r,
+                local: None,
+                remote: track,
+                inset: None,
+            },
+            remote,
+            &Channel::default(),
+            None,
+        )?;
+        assert_eq!(panel.bounds, Some(r));
+        assert!(unsafe { IsWindowVisible(panel.child.0).as_bool() });
+        assert_eq!(remote.buffer.as_ptr(), pixels);
+        Ok(())
+    };
+    paint(&mut panel, rect, &remote)?;
+    let mut detached = rect;
+    assert!(detached.for_viewer(&other.to_string(), owner, pid));
+    assert!(panel.retarget(owner, detached.viewer, std::slice::from_mut(&mut remote))?);
+    paint(&mut panel, detached, &remote)?;
+    assert_eq!(panel.owner, viewer.0);
+    assert!(unsafe { GetWindow(main.0, GW_CHILD).is_err() });
+    drop(viewer);
+    assert!(!valid_viewer(other, pid));
+    assert!(panel.retarget(owner, None, std::slice::from_mut(&mut remote))?);
+    paint(&mut panel, rect, &remote)?;
+    assert_eq!(panel.owner, main.0);
     panel.hide()
 }

@@ -19,6 +19,7 @@ const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'gr
 let visualReady = false;
 let cameraReady = false;
 let screenReady = false;
+let cameraQuality = process.platform === 'win32' ? 'auto' : undefined;
 if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera, screen = process.platform === 'win32') => {
   visualReady = ready === true;
   cameraReady = visualReady && camera === true;
@@ -53,7 +54,18 @@ module.exports = {
         // Revocation remains available after capability loss.
         voiceDetachVisual: async (id, event) => event === '' &&
           ipcRenderer.invoke('runtime:voice', 'detachVisual', id, event),
-        voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
+        // The device preference cannot grant capture or start a call. Carry
+        // the current choice on the next normal visual status request.
+        ...(process.platform === 'win32' && {
+          voiceCameraQuality: async mode => {
+            if (!['auto', 'save', 'hd'].includes(mode)) return false;
+            cameraQuality = mode;
+            return true;
+          },
+        }),
+        voiceVisualStatus: id => cameraQuality
+          ? ipcRenderer.invoke('runtime:voice', 'visualStatus', id, cameraQuality)
+          : ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
         voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
         // Only a fresh in-call click can authorize the next source. The
         // main process verifies the current track before preserving intent.

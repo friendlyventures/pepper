@@ -53,6 +53,8 @@ pub(crate) enum Request {
         holding: Option<Uuid>,
         #[serde(rename = "adoptVisual", default, deserialize_with = "present")]
         adopt_visual: Option<AdoptVisual>,
+        #[serde(rename = "ringVideo", default, deserialize_with = "present")]
+        ring_video: Option<bool>,
         probe: Option<EndpointId>,
         media: Option<Media>,
     },
@@ -162,7 +164,7 @@ impl Member {
     ) -> Result<bool> {
         Ok(
             self.authorized(peer, device, |lease| lease.supports(mode, time))?
-                || (device.is_none() && mode == Mode::Voice && self.ring_eligible(peer, time)?),
+                || (device.is_none() && self.ring_eligible(peer, mode, time)?),
         )
     }
 
@@ -471,7 +473,7 @@ impl Hub {
                 if side == 1
                     && call.answered.is_none()
                     && call.rings.pending()
-                    && m.ring_eligible(call.parties[0], time)?
+                    && m.ring_eligible(call.parties[0], call.media.mode, time)?
                 {
                     continue;
                 }
@@ -609,6 +611,7 @@ impl Hub {
         device: Device,
         request: Request,
         time: i64,
+        scoped: bool,
     ) -> Result<Option<i64>> {
         use Request::*;
         let id = match request {
@@ -673,17 +676,38 @@ impl Hub {
             call.devices[side].is_none_or(|d| d == device),
             Denied::CallUnavailable
         );
+        // A losing foreground answer may send cleanup after the same
+        // phone won via the OS. Only the native worker owns that audio.
+        if !scoped && call.media.mode == Mode::Video && call.native_winner(me, device) {
+            ensure!(
+                !matches!(request, End { .. } | Signal { .. }),
+                Denied::CallUnavailable
+            );
+        }
         let lease = self.members[&me]
             .leases
             .get(&device)
             .ok_or(Denied::CallUnavailable)?;
+        // The scoped event already authenticated the target. It may only
+        // decline or answer with audio, even when the original offer was video.
+        let audio_answer = scoped
+            && side == 1
+            && call.answered.is_none()
+            && matches!(
+                request,
+                Accept {
+                    mode: Mode::Voice,
+                    ..
+                } | Decline { .. }
+            );
         ensure!(
-            call.allows(side, lease, time)
+            (audio_answer || call.allows(side, lease, time))
                 && !(lease.holding.is_some() && matches!(request, Accept { .. })),
             Denied::CallUnavailable
         );
         match request {
             Ringing { .. } if side == 1 && call.answered.is_none() => {
+                call.rings.foreground_presented(device);
                 call.presented(&self.members);
             }
             Camera { enabled, .. }
@@ -728,10 +752,14 @@ impl Hub {
                     call.devices[1] = Some(device);
                     call.rings.stop_except(
                         &self.members[&me],
-                        Some(device),
+                        (scoped || call.media.mode == Mode::Voice).then_some(device),
                         call.started + RING_MS,
                     );
                     call.media.select(1, lease.media, mode);
+                    if scoped && call.remote.is_none() {
+                        // A late foreground adoption must not revive caller video.
+                        call.media.camera(0, false)?;
+                    }
                     if let Some(remote) = &call.remote {
                         remote.update(call);
                     }
@@ -817,6 +845,13 @@ impl Hub {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("archive lock failed"))?;
             s.authorize(token)?;
+            if let Request::Sync {
+                ring_video: Some(enabled),
+                ..
+            } = &request
+            {
+                s.set_ring_video(device, *enabled, time)?;
+            }
             if holding.is_none() {
                 self.attach_member(home, &s, time)?;
             }
@@ -866,7 +901,6 @@ impl Hub {
             ensure!(
                 call.id == binding.id
                     && call.answered.is_some()
-                    && call.media.mode == Mode::Voice
                     && call.rings.event(device) == Some(binding.event)
                     // Both sides must have published audio setup. A route
                     // change can put their generation numbers out of step.
@@ -921,7 +955,7 @@ impl Hub {
         }
         // A delayed presentation receipt is not a foreground heartbeat.
         let renew = !native_winner && !matches!(request, Request::Ringing { .. });
-        let after = self.apply(home, me, device, request, time)?;
+        let after = self.apply(home, me, device, request, time, false)?;
         if renew
             && let Some(lease) = self.members.get_mut(&me).unwrap().leases.get_mut(&device)
             && lease.until > time
@@ -996,6 +1030,7 @@ impl Hub {
         if holding.is_none() {
             response["callsGroupVoice"] = json!(1);
             response["callsRingback"] = json!(1);
+            response["callsRingVideo"] = json!(1);
             response["callsAdoptVisual"] = json!(1);
         }
         if home
@@ -1029,6 +1064,21 @@ impl Shared {
             }
             other => other,
         };
+        if let Request::Sync {
+            ring_video: Some(enabled),
+            media,
+            adopt_visual,
+            holding,
+            ..
+        } = &request
+        {
+            ensure!(
+                holding.is_none()
+                    && adopt_visual.is_none()
+                    && (!enabled || media.is_some_and(|caps| caps.video)),
+                Denied::Invalid
+            );
+        }
         if let Request::Sync {
             after: Some(seq), ..
         } = &request
@@ -1153,6 +1203,7 @@ mod tests {
         let mut hub = a.calls.lock().unwrap();
         let sync = || Request::Sync {
             adopt_visual: None,
+            ring_video: None,
             holding: None,
             media: None,
             after: None,
@@ -1242,6 +1293,7 @@ mod tests {
         )?;
         let hold = || Request::Sync {
             adopt_visual: None,
+            ring_video: None,
             holding: Some(id),
             media: None,
             probe: None,
@@ -1279,6 +1331,7 @@ mod tests {
             &sibling,
             Request::Sync {
                 adopt_visual: None,
+                ring_video: None,
                 holding: None,
                 media: None,
                 after: Some(1),

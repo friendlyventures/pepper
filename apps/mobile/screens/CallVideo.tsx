@@ -4,6 +4,7 @@ import type { ViewProps } from 'react-native';
 type VideoProps = ViewProps & {
   callId: string;
   local: boolean;
+  cameraOnly?: boolean;
   contentFit: 'cover' | 'contain';
 };
 

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 // together with the Android call sources, dex with kotlin-stdlib,
 // and run com.friendlyventures.pepper.iroh.AndroidVideoCodecTestKt via app_process.
 // Use host graphics on API 35. SwiftShader can return black encoder frames.
-private class Gl {
+internal class Gl {
   private val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
   private val config = arrayOfNulls<android.opengl.EGLConfig>(1)
   private val context: android.opengl.EGLContext
@@ -175,8 +175,12 @@ fun main() {
         check(decoded.poll(3, TimeUnit.SECONDS) == "loss")
       }
       if (i == 4) {
-        check(decoder.submit(result.bytes, pts, expectedWidth = w + 16))
-        check(decoded.poll(3, TimeUnit.SECONDS) == "loss")
+        // A rejected replacement IDR must request another even when no
+        // decoded frame separated the failures (e.g. a still screen).
+        repeat(2) {
+          check(decoder.submit(result.bytes, pts, expectedWidth = w + 16, expectedIDR = true))
+          check(decoded.poll(3, TimeUnit.SECONDS) == "loss") { "Missing repair request ${it + 1}" }
+        }
       }
       if (i == 1) {
         check(!result.idr && decoder.submit(result.bytes, pts, discontinuity = true))
@@ -236,5 +240,83 @@ fun main() {
     surface.release()
     sink.release()
     display.close()
+  }
+}
+
+// Same SurfaceTexture consumer as a live camera, including a lens restart.
+// Run CameraFramesTest via app_process on host graphics. Every replacement
+// must show up on the preview and after an AVC round trip.
+internal object CameraFramesTest {
+  @JvmStatic fun main(args: Array<String>) {
+    val events = HandlerThread("synthetic camera").apply { start() }
+    try {
+      for (front in listOf(true, false)) verify(Handler(events.looper), front)
+    } finally {
+      events.quitSafely()
+    }
+  }
+
+  private fun verify(worker: Handler, front: Boolean) {
+    val display = Gl()
+    display.bind(null)
+    val textures = IntArray(2)
+    glGenTextures(2, textures, 0)
+    val preview = SurfaceTexture(textures[0]).apply { setDefaultBufferSize(320, 240) }
+    val remote = SurfaceTexture(textures[1])
+    val available = Semaphore(0)
+    remote.setOnFrameAvailableListener({ available.release() }, worker)
+    val local = VideoSink(Surface(preview)) { _, _, mirrored -> check(mirrored == front) }
+    val surface = Surface(remote)
+    val producer = Gl()
+    val input = SurfaceTexture(false).apply { setDefaultBufferSize(320, 240) }
+    val camera = Surface(input)
+    val gl = CameraGl(input)
+    val encoded = LinkedBlockingQueue<Any>()
+    val encoder = AndroidVideoEncoder({ encoded.offer(it) }, { encoded.offer("encode failed") },
+      { gl.detachEncoder() })
+    val decoder = AndroidVideoDecoder(surface, { _, _, _, _ -> }, { error("decode failed") })
+    var attempt = 0
+    val pump = CameraFrames(worker, input) { now, released ->
+      // Simulate a rejected or expired submission. No new frame notification
+      // should be necessary to consume the texture once the worker is free.
+      if (++attempt == 3) {
+        released(false)
+        return@CameraFrames
+      }
+      check(encoder.submit(320, 240, now, 400000, forceIDR = attempt == 6,
+        release = { released(true) }) { target, ns ->
+        gl.render(target, local, 320, 240, 0, front, ns)
+      })
+    }
+    try {
+      for (i in 0..9) {
+        val marker = (i * 5) % 11
+        worker.post { check(producer.draw(camera, System.nanoTime(), marker)) }
+        val packet = encoded.poll(3, TimeUnit.SECONDS)
+        check(packet is AndroidVideoEncoder.Frame) { "camera stalled on frame $i" }
+        println("front=$front frame=$i idr=${packet.idr} bytes=${packet.bytes.size}")
+        if (i == 0 || i == 4) check(packet.idr)
+        preview.updateTexImage()
+        display.checkDecoded(textures[0], marker)
+        check(decoder.submit(packet.bytes, packet.ptsUs, expectedIDR = packet.idr))
+        check(available.tryAcquire(3, TimeUnit.SECONDS))
+        remote.updateTexImage()
+        display.checkDecoded(textures[1], marker)
+      }
+    } finally {
+      val closed = Semaphore(0)
+      worker.post { pump.close(); producer.close(); closed.release() }
+      check(closed.tryAcquire(3, TimeUnit.SECONDS))
+      encoder.close { gl.close(); closed.release() }
+      decoder.close { closed.release() }
+      check(closed.tryAcquire(2, 3, TimeUnit.SECONDS))
+      camera.release()
+      input.release()
+      local.surface.release()
+      preview.release()
+      surface.release()
+      remote.release()
+      display.close()
+    }
   }
 }

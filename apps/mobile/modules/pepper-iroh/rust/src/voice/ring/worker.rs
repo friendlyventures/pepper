@@ -17,7 +17,7 @@ pub(super) struct Owner {
     event: String,
     client: Client,
     sessions: Arc<DeviceSessions>,
-    invitation: Option<(String, EndpointId)>,
+    invitation: Option<(String, EndpointId, OfferMode)>,
     accepted: bool,
     lease_limit: u64,
     #[cfg(test)]
@@ -35,6 +35,16 @@ fn local_relays(url: &str) -> Option<Relays> {
     Relays::configured(vec![format!("http://127.0.0.1:{port}").parse().ok()?]).ok()
 }
 
+// Offer type binds the authenticated invitation, never the answer. The
+// scoped worker has no camera command and always accepts audio only.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum OfferMode {
+    #[default]
+    Voice,
+    Video,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Active {
@@ -43,8 +53,8 @@ struct Active {
     direction: String,
     state: String,
     ring_event: String,
-    #[serde(default = "voice")]
-    mode: String,
+    #[serde(default)]
+    mode: OfferMode,
     started_at: u64,
     answered_at: Option<u64>,
     expires_at: u64,
@@ -52,9 +62,6 @@ struct Active {
     // Negotiated on the scoped response envelope, never on the invitation.
     #[serde(skip)]
     ringback: bool,
-}
-fn voice() -> String {
-    "voice".to_owned()
 }
 #[derive(Deserialize)]
 struct Signal {
@@ -211,13 +218,12 @@ impl Owner {
             let deadline = active.started_at.checked_add(RING_MS)?;
             if active.direction != "incoming"
                 || peer == self.paired
-                || active.mode != "voice"
+                || (active.mode == OfferMode::Video && result["body"]["callsRingVideo"] != 1)
                 || active.ring_event != self.event
                 || !group::uuid(&active.id)
-                || self
-                    .invitation
-                    .as_ref()
-                    .is_some_and(|(id, p)| id != &active.id || *p != peer)
+                || self.invitation.as_ref().is_some_and(|(id, p, mode)| {
+                    id != &active.id || *p != peer || *mode != active.mode
+                })
                 || deadline != s.original
                 || !s.gate.valid()
                 || active.expires_at <= s.gate.now()
@@ -246,7 +252,7 @@ impl Owner {
                 return None;
             }
             self.invitation
-                .get_or_insert_with(|| (active.id.clone(), peer));
+                .get_or_insert_with(|| (active.id.clone(), peer, active.mode));
             return Some(active);
         }
     }
@@ -473,7 +479,7 @@ impl Owner {
         if !self.accepted && !decline {
             return None;
         }
-        let id = if let Some((id, _)) = &self.invitation {
+        let id = if let Some((id, _, _)) = &self.invitation {
             id.clone()
         } else {
             // Early Decline + immediate OS dismissal still needs resolution.
@@ -486,7 +492,7 @@ impl Owner {
             }
             let active: Active = serde_json::from_value(result["body"]["active"].take()).ok()?;
             if active.direction != "incoming"
-                || active.mode != "voice"
+                || (active.mode == OfferMode::Video && result["body"]["callsRingVideo"] != 1)
                 || active.state != "ringing"
                 || active.ring_event != self.event
                 || active.started_at.checked_add(RING_MS)? != s.original

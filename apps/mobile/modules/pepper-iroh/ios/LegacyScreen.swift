@@ -5,7 +5,7 @@ import UIKit
 // ReplayKit exposes a system button, not a programmatic presentation API.
 // The user taps the real button. Do not search its subviews or synthesize taps.
 @available(iOS, deprecated: 27)
-@MainActor final class LegacyScreen: UIViewController, IOSScreenSelection, UIAdaptivePresentationControllerDelegate {
+@MainActor final class LegacyScreen: UIViewController, AppleScreenSelection, UIAdaptivePresentationControllerDelegate {
   private static weak var owner: LegacyScreen?
   private let valid: () -> Bool
   private let selected: () -> BroadcastReceiver.Output?
@@ -89,6 +89,9 @@ import UIKit
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish() }
+  var tiers: UInt8 { receiver?.tiers ?? 0 }
+  var overloaded: Bool { receiver?.overloaded ?? false }
+  func adapt(_ quality: ScreenQuality) { receiver?.adapt(quality) }
   func requestIDR() { receiver?.requestIDR() }
 
   @objc private func finish() {

@@ -28,6 +28,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import android.os.Handler
 import android.os.Looper
 
@@ -65,11 +66,13 @@ internal class RingAlerts(private val context: Context) {
   }
 
   fun cancel() = manager.cancel(RING_TAG, NOTICE)
-  fun allowsForeground() = allowed() &&
+  fun allowsForeground() = foregroundAllowed() && !visible(false)
+
+  fun foregroundAllowed() = allowed() &&
     manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
     manager.getNotificationChannel(INCOMING)?.let {
       it.importance >= NotificationManager.IMPORTANCE_DEFAULT && it.sound != null
-    } == true && !visible(false)
+    } == true
 
   fun visible(ongoing: Boolean) = manager.activeNotifications.any {
     it.id == NOTICE && it.tag == (if (ongoing) null else RING_TAG)
@@ -134,9 +137,16 @@ internal class RingAlerts(private val context: Context) {
       Intent(context, RingService::class.java).setAction("answer").putExtra("nonce", ticket.nonce),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
     val decline = button("decline", ticket.nonce)
+    // Before Answer there is no foreground service, user-initiated job
+    // or full-screen intent. Android rejects a standalone CallStyle here.
+    // Keep the call channel, private identity and explicit native actions.
     fun alert(caller: Person) = base(INCOMING).setOnlyAlertOnce(update).setTimeoutAfter(remaining)
       .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
-      .setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer))
+      .setContentTitle(caller.name)
+      .setContentText("Incoming voice call")
+      .setLargeIcon(caller.icon)
+      .addAction(Notification.Action.Builder(null, "Decline", decline).build())
+      .addAction(Notification.Action.Builder(null, "Answer", answer).build())
     val generic = alert(person("Pepper voice call")).build()
     val notification = if (who == null) generic else alert(who).setPublicVersion(generic).build()
     manager.notify(RING_TAG, NOTICE, notification)
@@ -213,18 +223,31 @@ class RingReceiver : BroadcastReceiver() {
     val main = Handler(Looper.getMainLooper())
     val timeout = Runnable { pending.finish() }
     main.postDelayed(timeout, if (intent.action == "ring") 8000L else 5000L)
+    fun finish() {
+      main.post { if (main.hasCallbacks(timeout)) { main.removeCallbacks(timeout); pending.finish() } }
+    }
+    fun waitForHandoff() {
+      if (!main.hasCallbacks(timeout)) return
+      if (!IncomingCalls.needsReceiver(intent.getStringExtra("event"))) return finish()
+      IncomingCalls.worker.schedule({ waitForHandoff() }, 100, TimeUnit.MILLISECONDS)
+    }
     IncomingCalls.worker.execute {
       try {
-        if (IncomingCalls.receive(app, intent)) return@execute
+        if (IncomingCalls.receive(app, intent)) {
+          // Let a stop, decline or redial through promptly. Terminal
+          // requests retain their existing bounded cleanup window.
+          if (intent.action == "ring") waitForHandoff()
+          return@execute
+        }
       } catch (_: Exception) {
         IncomingCalls.abort()
       }
-      main.post { if (main.hasCallbacks(timeout)) { main.removeCallbacks(timeout); pending.finish() } }
+      finish()
     }
   }
 }
 
-// Started only by an immutable Answer action or an explicit Telecom answer.
+// Started only by an explicit notification, foreground or Telecom answer.
 // No automatic restarts, microphone activation, or JS runtime dependency.
 @SuppressLint("NewApi")
 class RingService : Service() {
@@ -253,7 +276,7 @@ class RingService : Service() {
       ).apply { setReferenceCounted(false); acquire(30000L) }
       IncomingCalls.worker.execute {
         try {
-          if (!IncomingCalls.answer(this, key, intent.getStringExtra("telecom"))) finish()
+          if (!IncomingCalls.answer(this, key, intent.getStringExtra("telecom"), intent.getStringExtra("mirror"))) finish()
         } catch (_: Exception) {
           IncomingCalls.abort()
           finish()

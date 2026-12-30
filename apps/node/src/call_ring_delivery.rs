@@ -12,6 +12,8 @@ pub(super) struct Target {
     pub(super) route: Route,
     pub(super) event: Uuid,
     pub(super) resolved: bool,
+    video: bool,
+    pub(super) deferred: bool,
 }
 
 #[derive(Default)]
@@ -24,13 +26,22 @@ pub(in crate::store::calls) struct Rings {
 
 impl Rings {
     pub(in crate::store::calls) fn new(member: &Member, mode: Mode, time: i64) -> Result<Self> {
-        if mode != Mode::Voice || member.ringer.is_none() {
+        if member.ringer.is_none() {
             return Ok(Self::default());
         }
         let targets = member
             .with(|s| s.ring_routes(time))?
             .into_iter()
+            .filter(|route| mode == Mode::Voice || route.video)
             .map(|route| Target {
+                // Give the in-app audio/video choice priority on a live phone.
+                // A lease alone cannot prove the app is still in front.
+                deferred: mode == Mode::Video
+                    && member
+                        .leases
+                        .get(&route.device)
+                        .is_some_and(|lease| lease.supports(mode, time)),
+                video: mode == Mode::Video,
                 route,
                 event: Uuid::new_v4(),
                 resolved: false,
@@ -51,8 +62,13 @@ impl Rings {
     pub(in crate::store::calls) fn event(&self, device: Device) -> Option<Uuid> {
         self.targets
             .iter()
-            .find(|t| t.route.device == device)
+            .find(|t| !t.deferred && t.route.device == device)
             .map(|t| t.event)
+    }
+
+    pub(in crate::store::calls) fn foreground_presented(&mut self, device: Device) {
+        self.targets
+            .retain(|t| !t.deferred || t.route.device != device);
     }
 
     pub(in crate::store::calls) fn stop_except(
@@ -83,7 +99,10 @@ impl Rings {
         let routes = member.with(|s| s.ring_routes(time))?;
         let prior = self.targets.len();
         self.targets.retain(|t| {
-            if routes.iter().any(|r| r.same_registration(&t.route)) {
+            if routes
+                .iter()
+                .any(|r| r.same_registration(&t.route) && (self.native || !t.video || r.video))
+            {
                 return true;
             }
             t.dispatch(member, expires, true);
@@ -105,12 +124,16 @@ impl Target {
         let (Some(sender), Some(db)) = (m.ringer.clone(), m.db.upgrade()) else {
             return;
         };
-        if expires <= now() {
+        if expires <= now() || (stop && self.deferred) {
             return;
         }
         let route = self.route.clone();
         let event = self.event;
+        let deferred = self.deferred;
         tokio::spawn(async move {
+            if deferred {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
             let body = json!({"route":route.route,"callRoute":route.call_route,"event":event,
                 "action":if stop {"stop"}else{"ring"},"expires":expires});
             // Cross both the 5s federation clock allowance and the gateway's
@@ -132,8 +155,17 @@ impl Target {
                             let me = owner.store.lock().map_err(|_| Denied::Closed)?.account.id;
                             hub.expire_for(me, now())?;
                             Ok(hub.position(me).is_some_and(|i| {
-                                let call = &hub.live[i];
-                                call.answered.is_none() && call.rings.event(device) == Some(event)
+                                let call = &mut hub.live[i];
+                                if call.answered.is_some() {
+                                    return false;
+                                }
+                                if let Some(t) = call.rings.targets.iter_mut().find(|t| {
+                                    t.deferred && t.event == event && t.route.device == device
+                                }) {
+                                    t.deferred = false;
+                                    hub.members[&me].wake();
+                                }
+                                call.rings.event(device) == Some(event)
                             }))
                         })
                         .await;

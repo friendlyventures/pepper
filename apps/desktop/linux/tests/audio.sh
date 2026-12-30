@@ -36,6 +36,10 @@ test "$(streams source-outputs)" = "$inputs"
 test "$(streams sink-inputs)" = "$outputs"
 # Drive a synthetic test through the real native callback boundary.
 here=$(dirname "$(realpath "$0")")
+# Measure the output-only invitation through the private null speaker.
+timeout 12s node "$here/alert.mjs" "$helper"
+test "$(streams source-outputs)" = "$inputs"
+test "$(streams sink-inputs)" = "$outputs"
 cc -std=gnu11 -Wall -Wextra -Werror -O2 "$here/pulse.c" -lpulse -o "$runtime/check"
 "$runtime/check"
 if [[ ${2:-} == --loopback ]]; then

@@ -53,8 +53,14 @@ import VideoToolbox
     sender.accept(pixels!, orientation: .right)
     pixels = nil
     try await until { lock.withLock { keys >= 2 } }
+    // A quality command is scoped to the granted socket. Repairing the
+    // small rotated source must keep its native size across both changes.
+    receiver.adapt(ScreenQuality.profiles[0])
     receiver.requestIDR()
     try await until { lock.withLock { keys >= 3 } }
+    receiver.adapt(ScreenQuality.profiles[2])
+    receiver.requestIDR()
+    try await until { lock.withLock { keys >= 4 } }
     receiver.close()
     try await until { lock.withLock { revoked } }
     precondition(!disconnected)

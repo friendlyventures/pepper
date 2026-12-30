@@ -69,7 +69,15 @@ function fit(w, h) {
   return [w, h].map(n => Math.floor(n * ratio / 2) * 2);
 }
 
+// Match cameraFit in mobile/callPreview.ts without importing app code
+// into the sandbox. Re-evaluate on resize even with a stationary picture.
+function fitCamera(target, tile, inline) {
+  const close = Math.abs(window.innerWidth / window.innerHeight - target.width / target.height) < 0.15;
+  target.style.objectFit = tile || (inline && close) ? 'cover' : 'contain';
+}
+
 function capture(camera) {
+  let tile = false;
   let stream, encoder, reader, started = false, pending = 0, nextKey = true, at = 0;
   let lastKey = -Infinity, repair, dead = false;
   const reset = () => {
@@ -137,6 +145,7 @@ function capture(camera) {
           encoder?.close();
           target.width = width;
           target.height = height;
+          if (camera) fitCamera(target, tile, true);
           const active = new VideoEncoder({
             output(chunk) { if (encoder === active) output(chunk); },
             error() { if (encoder === active) reset(); },
@@ -195,9 +204,11 @@ function capture(camera) {
       });
       if (camera) {
         canvas().style.transform = 'scaleX(-1)';
-        canvas().style.objectFit = 'cover';
-        ipc.on('picture', (_, action, tile) => {
+        window.addEventListener('resize', () => fitCamera(canvas(), tile, true));
+        ipc.on('picture', (_, action, inset) => {
           if (action !== 'preview') return;
+          tile = inset;
+          fitCamera(canvas(), tile, true);
           canvas().style.cursor = tile ? 'grab' : 'default';
         });
       }
@@ -212,7 +223,8 @@ function capture(camera) {
 }
 
 function display() {
-  let decoder, width, height;
+  let decoder, width, height, inline = false;
+  window.addEventListener('resize', () => fitCamera(canvas(), false, inline));
   const reset = () => {
     if (decoder && decoder.state !== 'closed') decoder.close();
     decoder = undefined;
@@ -222,13 +234,16 @@ function display() {
     const target = canvas();
     if (op === 'scene') {
       const { panX, panY, zoom } = meta;
+      // The detached viewer fits the whole image, even before another
+      // frame arrives. Only the inline camera fills its stage.
+      inline = meta.cover;
+      fitCamera(target, false, inline);
       target.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')';
       target.style.cursor = zoom > 1 ? 'grab' : 'default';
       return;
     }
     if (op !== 'frame') return;
     try {
-      target.style.objectFit = meta.kind === 1 ? 'cover' : 'contain';
       if (!decoder || width !== meta.width || height !== meta.height) {
         if (!meta.keyframe) return reset();
         decoder?.close();
@@ -241,6 +256,7 @@ function display() {
               if (target.width !== width || target.height !== height) {
                 target.width = width;
                 target.height = height;
+                fitCamera(target, false, inline);
               }
               target.getContext('2d', { alpha: false }).drawImage(frame, 0, 0);
             } finally { frame.close(); }

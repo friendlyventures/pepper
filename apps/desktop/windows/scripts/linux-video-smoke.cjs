@@ -70,7 +70,10 @@ async function run() {
   });
   const rect = { x: 15, y: 20, width: 480, height: 320, zoom: 1, panX: 0, panY: 0,
     preview: { x: 350, y: 165, width: 100, height: 130 } };
-  const keep = setInterval(() => media.scene(rect), 500);
+  let viewer;
+  const detached = { x: 5, y: 5, width: 600, height: 200, zoom: 1, panX: 0, panY: 0 };
+  const place = () => viewer ? media.scene(detached, viewer) : media.scene(rect);
+  const keep = setInterval(place, 500);
   try {
     assert.equal(await media.acquire('camera'), true, 'Camera acquire');
     assert.equal(received, 0);
@@ -115,6 +118,31 @@ async function run() {
     assert.equal(camera.getBounds().x, 365);
     media.scene({ ...rect, preview: { ...rect.preview, x: 20 } });
     assert.equal(camera.getBounds().x, 35);
+    // Move the live decoder across native frames. The camera worker stays
+    // isolated and running. The wide remote view must fit without cropping.
+    viewer = new BrowserWindow({ width: 640, height: 320, webPreferences: { sandbox: true } });
+    await viewer.loadURL('data:text/html,<title>Detached video test</title>');
+    assert.equal(place(), true);
+    assert.equal(win.contentView.children.length, 0);
+    assert.equal(viewer.contentView.children.length, 1);
+    assert.equal(viewer.contentView.children[0], display);
+    const colours = new Set();
+    await wait(async () => {
+      const image = await display.webContents.capturePage();
+      if (image.isEmpty()) return false;
+      const { width, height } = image.getSize();
+      const sample = x => image.crop({ x, y: Math.floor(height / 2), width: 1, height: 1 }).toBitmap();
+      if (sample(3).subarray(0, 3).some(v => v > 30)) return false;
+      const [b, g, r] = sample(Math.floor(width / 2));
+      if (r > 160 && g < 90 && b < 90) colours.add('red');
+      if (g > 160 && r < 90 && b < 90) colours.add('green');
+      return colours.size === 2;
+    }, 'Detached camera did not fit and keep moving');
+    viewer.destroy();
+    viewer = undefined;
+    assert.equal(place(), true);
+    assert.equal(win.contentView.children[0], display);
+    assert.equal(win.contentView.children[1], camera);
     assert.deepEqual(faults, []);
     media.stop();
     assert.equal(win.contentView.children.length, 1);
@@ -125,6 +153,7 @@ async function run() {
   } finally {
     clearInterval(keep);
     media.close();
+    viewer?.destroy();
     win.destroy();
   }
 }

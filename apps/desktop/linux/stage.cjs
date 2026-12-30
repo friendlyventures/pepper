@@ -74,6 +74,7 @@ async function stage(root) {
   });
   await asar.createPackageFromFiles(source, archive, files.sort());
   for (const entry of ['dist/index.html', 'dist-preload/preload.cjs', 'electron/main.cjs', 'electron/pepper.json',
+    'dist/call.html', 'electron/call-preload.cjs', 'electron/call-window.cjs',
     'dist/map.html', 'electron/map-preload.cjs', 'electron/map-window.cjs',
     'electron/linux-share.cjs', 'electron/statements.json']) {
     if (!asar.statFile(archive, entry).size) throw new Error('Invalid app archive entry ' + entry);

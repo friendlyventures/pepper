@@ -1,6 +1,7 @@
-//! A session has one control lane and at most one capture thread. Only bounded
+//! A session has one control lane and independent camera and share workers. Only bounded
 //! status and command replies go back to Electron. Decoding stays in the
 //! restricted presenter, and opening an offer never opens an input device.
+mod quality;
 use super::{Replies, engine};
 use crate::visual::{
     Encoder, Foundation, Picture, Size, capture,
@@ -21,7 +22,6 @@ const POLL: Duration = Duration::from_secs(3);
 const PICKER: Duration = Duration::from_secs(30);
 const SCENE: Duration = Duration::from_millis(1500);
 const CAMERA: u32 = 1_800_000;
-const SCREEN: u32 = 4_000_000;
 
 pub(crate) fn available() -> bool {
     // An unavailable sandbox is a hard stop, even for send-only sessions.
@@ -85,15 +85,25 @@ enum Command {
         media: Media,
     },
     Detach {},
-    Status {},
+    Withdraw {
+        track: Source,
+    },
+    Status {
+        camera: bool,
+        screen: bool,
+        #[serde(default)]
+        quality: quality::Mode,
+    },
     Source {
         generation: u64,
         source: Source,
+        track: Option<Source>,
         expected: Option<u64>,
         device: Option<String>,
     },
     Scene {
         rect: Option<Bounds>,
+        viewer: Option<String>,
     },
 }
 
@@ -105,7 +115,17 @@ enum Source {
     Screen,
 }
 
+const SOURCES: [Source; 2] = [Source::Camera, Source::Screen];
+
 impl Source {
+    fn index(self) -> usize {
+        match self {
+            Self::Camera => 0,
+            Self::Screen => 1,
+            Self::Off => unreachable!("off does not identify a capture source"),
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -118,6 +138,9 @@ impl Source {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
+    dual: bool,
+    local_camera: bool,
+    remote_camera: bool,
     generation: u64,
     ready: bool,
     epoch: u64,
@@ -127,7 +150,35 @@ struct Status {
     keyframe: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Observed {
+    generation: u64,
+    dual: bool,
+    epochs: [u64; 2],
+    at: Instant,
+}
+impl Observed {
+    fn admit(
+        &self,
+        generation: u64,
+        source: Source,
+        expected: Option<u64>,
+        other_busy: bool,
+    ) -> Option<u64> {
+        if self.generation != generation
+            || self.at.elapsed() >= POLL
+            || (!self.dual && other_busy)
+            || source == Source::Off
+        {
+            return None;
+        }
+        let epoch = self.epochs[source.index()];
+        expected.is_none_or(|v| v == epoch).then_some(epoch)
+    }
+}
+
 struct Track {
+    dual: bool,
     generation: u64,
     source: Source,
     pending: Option<u32>,
@@ -140,6 +191,7 @@ struct Track {
 impl Track {
     fn valid(&self, status: &Status, now: Instant) -> bool {
         status.ready
+            && self.dual == status.dual
             && self.generation != 0
             && self.generation == status.generation
             && now.duration_since(self.polled) < POLL
@@ -188,7 +240,9 @@ struct Session {
     handle: u64,
     replies: Replies,
     presenter: Presenter,
-    track: Mutex<Option<Track>>,
+    tracks: [Mutex<Option<Track>>; 2],
+    quality: quality::Quality,
+    screen_quality: quality::Quality,
 }
 
 impl Session {
@@ -198,23 +252,35 @@ impl Session {
             .is_some()
     }
 
-    fn status(&self) -> Option<Status> {
+    fn status(&self, lane: Option<Source>) -> Option<Status> {
         if !self.presenter.healthy() {
             return None;
         }
-        serde_json::from_str(&engine::video(self.handle, r#"{"op":"status"}"#)?).ok()
+        let query = match lane {
+            Some(Source::Camera) => r#"{"op":"status","track":"camera"}"#,
+            Some(Source::Screen) => r#"{"op":"status","track":"screen"}"#,
+            _ => r#"{"op":"status"}"#,
+        };
+        serde_json::from_str(&engine::video(self.handle, query)?).ok()
     }
 
-    fn source(&self, generation: u64, source: Source) -> Option<u64> {
-        let command = json!({"op":"source","generation":generation,"source":source.label()});
+    fn source(&self, track: &Track, source: Source) -> Option<u64> {
+        let command = json!({"op":"source","generation":track.generation,
+            "track":track.source.label(),"source":source.label()});
         let response = engine::video(self.handle, &command.to_string())?;
         serde_json::from_str::<Value>(&response).ok()?["epoch"].as_u64()
     }
 
+    fn stop_all(&self) {
+        for lane in SOURCES {
+            self.stop(lane);
+        }
+    }
+
     // Serialized only with publication, never a picker, codec, or audio wait.
     // Off takes the track even when the caller has lost its generation.
-    fn stop(&self) -> Option<(u64, u64)> {
-        let mut guard = self.track.lock().unwrap();
+    fn stop(&self, lane: Source) -> Option<(u64, u64)> {
+        let mut guard = self.tracks[lane.index()].lock().unwrap();
         let track = guard.take()?;
         if let Some(sequence) = track.pending {
             self.reply(sequence, json!({"ok":false}));
@@ -222,57 +288,84 @@ impl Session {
         if !track.announced {
             return None;
         }
-        let epoch = self.source(track.generation, Source::Off)?;
-        (track.pending.is_none() && track.epoch.checked_add(1) == Some(epoch))
-            .then_some((track.generation, epoch))
+        let epoch = self.source(&track, Source::Off)?;
+        // Dual epochs come from a shared sequence, so a sibling can
+        // advance it between a matching start and stop.
+        (track.pending.is_none()
+            && if track.dual {
+                epoch > track.epoch
+            } else {
+                track.epoch.checked_add(1) == Some(epoch)
+            })
+        .then_some((track.generation, epoch))
     }
 
-    fn current(&self) -> Option<Status> {
-        let guard = self.track.lock().ok()?;
+    fn current(&self, lane: Source) -> Option<Status> {
+        let guard = self.tracks[lane.index()].lock().ok()?;
         let track = guard.as_ref()?;
-        let status = self.status()?;
+        let status = self.status(track.dual.then_some(lane))?;
         track.valid(&status, Instant::now()).then_some(status)
     }
 
-    fn poll(&self, at: Instant) -> (Value, Option<(u64, u64, Instant)>) {
-        let mut guard = self.track.lock().unwrap();
-        let Some(status) = self.status().filter(|s| s.ready && s.generation > 0) else {
-            return (
-                json!({"ready":false,"generation":0,"local":"off","remote":"off"}),
-                None,
-            );
+    fn poll(&self, at: Instant) -> Option<(Value, Observed)> {
+        let status = self.status(None).filter(|s| s.ready && s.generation > 0)?;
+        let mut observed = Observed {
+            generation: status.generation,
+            dual: status.dual,
+            epochs: [status.epoch; 2],
+            at,
         };
         let mut local = "off";
-        if let Some(track) = guard.as_mut().filter(|t| t.valid(&status, Instant::now())) {
-            track.polled = at;
-            if track.pending.is_none() {
-                local = track.source.label();
+        let mut local_camera = false;
+        for lane in SOURCES {
+            let mut guard = self.tracks[lane.index()].lock().ok()?;
+            let scoped;
+            let state = if status.dual {
+                scoped = self
+                    .status(Some(lane))
+                    .filter(|s| s.ready && s.dual && s.generation == status.generation)?;
+                observed.epochs[lane.index()] = scoped.epoch;
+                &scoped
+            } else {
+                &status
+            };
+            if let Some(track) = guard.as_mut().filter(|t| t.valid(state, Instant::now())) {
+                track.polled = at;
+                if track.pending.is_none() {
+                    local = lane.label();
+                    local_camera |= lane == Source::Camera;
+                }
             }
         }
         let remote = match status.remote.as_str() {
             "camera" | "screen" => status.remote.as_str(),
             _ => "off",
         };
-        let mut result =
-            json!({"ready":true,"generation":status.generation,"local":local,"remote":remote});
+        let mut result = json!({
+            "ready":true, "generation":status.generation,
+            "local":local, "remote":remote, "dual":status.dual,
+            "localCamera":local_camera, "remoteCamera":status.remote_camera
+        });
         if remote != "off"
-            && let Some((width, height)) = self
-                .presenter
-                .dimensions(status.generation, status.remote_epoch)
+            && let Some((width, height)) = self.presenter.dimensions(
+                status.generation,
+                status.remote_epoch,
+                remote == "screen",
+            )
             && (Size { width, height }).valid()
         {
             result["remoteWidth"] = json!(width);
             result["remoteHeight"] = json!(height);
         }
-        (result, Some((status.generation, status.epoch, at)))
+        Some((result, observed))
     }
 
     // Activate the source only after local permission and a real encoded IDR.
     // The same lock fences off, generation changes, and the first success reply.
-    fn submit(&self, size: Size, picture: Picture) -> Option<bool> {
-        let mut guard = self.track.lock().ok()?;
+    fn submit(&self, lane: Source, size: Size, picture: Picture) -> Option<bool> {
+        let mut guard = self.tracks[lane.index()].lock().ok()?;
         let track = guard.as_mut()?;
-        let status = self.status()?;
+        let status = self.status(track.dual.then_some(lane))?;
         if !track.valid(&status, Instant::now()) {
             return None;
         }
@@ -280,7 +373,7 @@ impl Session {
             if !picture.keyframe {
                 return Some(false);
             }
-            track.epoch = self.source(track.generation, track.source)?;
+            track.epoch = self.source(track, track.source)?;
             track.announced = true;
         }
         let camera = track.source == Source::Camera;
@@ -307,31 +400,78 @@ impl Session {
 
     fn capture(&self, owner: Owner, device: Option<&str>) -> Option<()> {
         let screen = device.is_none();
+        let lane = if screen {
+            Source::Screen
+        } else {
+            Source::Camera
+        };
+        let policy = if screen {
+            &self.screen_quality
+        } else {
+            &self.quality
+        };
         let runtime = Foundation::start().ok()?;
         let mut codec = None;
         let force = std::cell::Cell::new(true);
         let tail = ScreenTail::default();
-        let bitrate = if screen { SCREEN } else { CAMERA };
+        let mut reduced = Vec::new();
         let mut frame = |size: Size, pixels: &[u8], timestamp: u64, repeat: bool| -> Option<()> {
-            let status = self.current()?;
-            if !matches!(codec, Some((old, _)) if old == size) {
-                codec = Some((size, Encoder::new(&runtime, size, bitrate).ok()?));
+            let status = self.current(lane)?;
+            let entered = Instant::now();
+            let plan = if screen {
+                policy.screen()
+            } else {
+                policy.capture(size)
+            };
+            let (size, pixels) = match (screen, plan.tier) {
+                (false, 0) => quality::reduce(size, pixels, &mut reduced, (640, 480)),
+                (true, 0) | (false, 1 | 2) => {
+                    quality::reduce(size, pixels, &mut reduced, (1280, 720))
+                }
+                _ => (size, pixels),
+            };
+            let configuration = (size, plan);
+            let changed = !matches!(codec, Some((old, _)) if old == configuration);
+            if changed {
+                let encoder = match Encoder::at_rate(&runtime, size, plan.bitrate, plan.fps.into())
+                {
+                    Ok(encoder) => encoder,
+                    Err(_) if plan.tier > 1 => {
+                        policy.fail(plan.tier);
+                        force.set(true);
+                        return Some(());
+                    }
+                    Err(_) => return None,
+                };
+                codec = Some((configuration, encoder));
                 force.set(true);
             }
             if screen {
                 tail.input(timestamp, repeat);
             }
             let encoder = &mut codec.as_mut()?.1;
-            for picture in encoder
-                .push(pixels, timestamp, force.get() || status.keyframe)
-                .ok()?
-            {
+            let frames = match encoder.push(pixels, timestamp, force.get() || status.keyframe) {
+                Ok(frames) => frames,
+                Err(_) if plan.tier > 1 => {
+                    policy.fail(plan.tier);
+                    force.set(true);
+                    codec = None;
+                    return Some(());
+                }
+                Err(_) => return None,
+            };
+            for picture in frames {
                 let pts = picture.timestamp_us;
-                let accepted = self.submit(size, picture)?;
+                let accepted = self.submit(lane, size, picture)?;
                 if screen && accepted {
                     tail.submitted(pts);
                 }
                 force.set(!accepted);
+            }
+            if !changed
+                && entered.elapsed() > Duration::from_micros(1_400_000 / u64::from(plan.fps))
+            {
+                policy.overloaded();
             }
             Some(())
         };
@@ -339,11 +479,12 @@ impl Session {
             device,
             owner.hwnd,
             owner.pid,
-            || self.current().is_some(),
+            &policy.rates,
+            || self.current(lane).is_some(),
             || {
                 force.get()
                     || tail.pending()
-                    || self.current().is_some_and(|status| status.keyframe)
+                    || self.current(lane).is_some_and(|status| status.keyframe)
             },
             |size, pixels, ts, repeat| frame(size, pixels, ts, repeat).is_some(),
         )
@@ -419,14 +560,21 @@ pub(super) fn run(
         handle,
         replies,
         presenter,
-        track: Mutex::new(None),
+        tracks: Default::default(),
+        quality: quality::Quality::default(),
+        screen_quality: quality::Quality::default(),
     });
-    let mut worker: Option<thread::JoinHandle<()>> = None;
+    let mut workers: [Option<thread::JoinHandle<()>>; 2] = [None, None];
     let mut poll = None;
+    let mut mode = quality::Mode::default();
+    let mut adaptation = quality::Clock::default();
     loop {
         let next = requests.recv_timeout(Duration::from_millis(100));
-        if worker.is_some() && session.current().is_none() {
-            session.stop();
+        adaptation.tick(&session, mode);
+        for lane in SOURCES {
+            if workers[lane.index()].is_some() && session.current(lane).is_none() {
+                session.stop(lane);
+            }
         }
         let (sequence, json, at) = match next {
             Ok(request) => request,
@@ -435,7 +583,7 @@ pub(super) fn run(
         };
         let result = match serde_json::from_str::<Command>(&json) {
             Ok(Command::Detach {}) if upgraded.is_some() => {
-                session.stop();
+                session.stop_all();
                 session.presenter.close();
                 let _ = engine::video(handle, r#"{"op":"detach"}"#);
                 let _ = session.reply(sequence, json!({"ok":true}));
@@ -445,34 +593,67 @@ pub(super) fn run(
                 }
                 return;
             }
-            Ok(Command::Status {}) if at.elapsed() < POLL => {
-                let (result, observed) = session.poll(at);
-                poll = observed;
-                result
+            Ok(Command::Withdraw { track }) if track != Source::Off => {
+                let mut allowed = [true, true];
+                allowed[track.index()] = false;
+                json!({"ok":session.presenter.restrict(allowed)})
             }
-            Ok(Command::Scene { rect }) => {
+            Ok(Command::Status {
+                quality,
+                camera,
+                screen,
+            }) if at.elapsed() < POLL => {
+                session.presenter.restrict([camera, screen]);
+                mode = quality;
+                if let Some((result, observed)) = session.poll(at) {
+                    poll = Some(observed);
+                    result
+                } else {
+                    poll = None;
+                    json!({"ready":false,"generation":0,"local":"off","remote":"off","dual":false,"localCamera":false,"remoteCamera":false})
+                }
+            }
+            Ok(Command::Scene { mut rect, viewer }) => {
                 // Never extend a lease from a queued, stale layout. The
                 // presenter independently expires unrenewed geometry.
-                let ok = rect
-                    .as_ref()
-                    .is_none_or(|r| at.elapsed() < SCENE && valid(r));
+                let ok = match rect.as_mut() {
+                    Some(r) => {
+                        at.elapsed() < SCENE
+                            && valid(r)
+                            && viewer.is_none_or(|raw| r.for_viewer(&raw, owner.hwnd, owner.pid))
+                    }
+                    None => viewer.is_none(),
+                };
                 let shown = session.presenter.layout(if ok { rect } else { None });
                 json!({"ok":ok && shown})
             }
             Ok(Command::Source {
                 source: Source::Off,
+                track,
                 ..
-            }) => {
-                // Stop publication immediately. A camera ↔ screen handoff may
-                // continue only once its capture thread has released the device.
-                let handoff = session.stop();
-                if let Some((g, epoch)) = handoff {
-                    while worker.as_ref().is_some_and(|w| !w.is_finished())
+            }) if track != Some(Source::Off) => {
+                // Fence both publications before waiting for device release.
+                let mut handoff = None;
+                for lane in SOURCES {
+                    if track.is_none_or(|scope| scope == lane)
+                        && let Some((g, epoch)) = session.stop(lane)
+                        && let Some(snapshot) = poll.as_mut().filter(|s| s.generation == g)
+                    {
+                        if snapshot.dual {
+                            snapshot.epochs[lane.index()] = epoch;
+                        } else {
+                            snapshot.epochs.fill(epoch);
+                            snapshot.at = at;
+                            handoff = Some(epoch);
+                        }
+                    }
+                }
+                if let Some(epoch) = handoff {
+                    while workers.iter().flatten().any(|w| !w.is_finished())
                         && at.elapsed() < Duration::from_millis(400)
                     {
                         thread::sleep(Duration::from_millis(5));
                     }
-                    poll = Some((g, epoch, at));
                     json!({"ok":true,"epoch":epoch})
                 } else {
                     json!({"ok":true})
@@ -481,9 +662,10 @@ pub(super) fn run(
             Ok(Command::Source {
                 generation,
                 source,
+                track,
                 expected,
                 device,
-            }) => {
+            }) if source != Source::Off && track.is_none_or(|t| t == source) => {
                 let valid_device = match (source, device.as_deref()) {
                     (Source::Camera, Some(id)) => {
                         id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -491,11 +673,12 @@ pub(super) fn run(
                     (Source::Screen, None) => true,
                     _ => false,
                 };
-                let Some((_, epoch, polled)) = poll.filter(|(g, e, t)| {
-                    valid_device
-                        && *g == generation
-                        && t.elapsed() < POLL
-                        && expected.is_none_or(|v| v == *e)
+                let other_busy = workers[1 - source.index()]
+                    .as_ref()
+                    .is_some_and(|w| !w.is_finished());
+                let Some((snapshot, epoch)) = poll.filter(|_| valid_device).and_then(|s| {
+                    s.admit(generation, source, expected, other_busy)
+                        .map(|e| (s, e))
                 }) else {
                     if !session.reply(sequence, json!({"ok":false})) {
                         break;
@@ -506,27 +689,34 @@ pub(super) fn run(
                     generation,
                     source,
                     requested: at,
-                    polled,
+                    polled: snapshot.at,
+                    dual: snapshot.dual,
                     pending: Some(sequence),
                     epoch,
                     announced: false,
                 };
+                let worker = &mut workers[source.index()];
                 if worker.as_ref().is_none_or(|w| w.is_finished())
                     && session
-                        .status()
+                        .status(snapshot.dual.then_some(source))
                         .is_some_and(|s| track.valid(&s, Instant::now()))
                     && capture::valid_owner(owner.hwnd, owner.pid)
                 {
-                    *session.track.lock().unwrap() = Some(track);
+                    *session.tracks[source.index()].lock().unwrap() = Some(track);
+                    if source == Source::Camera {
+                        session.quality.reset(mode);
+                    } else {
+                        session.screen_quality.reset(quality::Mode::Auto);
+                    }
                     let active = session.clone();
-                    worker = thread::Builder::new()
+                    *worker = thread::Builder::new()
                         .spawn(move || {
                             active.capture(owner, device.as_deref());
-                            active.stop();
+                            active.stop(source);
                         })
                         .ok();
                     if worker.is_none() {
-                        session.stop();
+                        session.stop(source);
                     }
                     continue;
                 }
@@ -538,13 +728,31 @@ pub(super) fn run(
             break;
         }
     }
-    session.stop();
+    session.stop_all();
     session.presenter.close();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_capture_requires_negotiation_and_own_epoch() {
+        let mut observed = Observed {
+            generation: 7,
+            dual: false,
+            epochs: [4, 9],
+            at: Instant::now(),
+        };
+        assert_eq!(observed.admit(7, Source::Screen, None, true), None);
+        observed.dual = true;
+        assert_eq!(observed.admit(7, Source::Screen, Some(4), true), None);
+        assert_eq!(observed.admit(7, Source::Screen, Some(9), true), Some(9));
+        assert_eq!(observed.admit(7, Source::Camera, None, true), Some(4));
+        assert_eq!(observed.admit(8, Source::Camera, None, true), None);
+        observed.at -= POLL;
+        assert_eq!(observed.admit(7, Source::Camera, None, false), None);
+    }
 
     #[test]
     fn buffered_final_screen_sample_gets_bounded_idle_repeats() {
@@ -573,6 +781,9 @@ mod tests {
     fn delayed_picker_and_encoder_cannot_reuse_consent() {
         let now = Instant::now();
         let mut status = Status {
+            dual: true,
+            local_camera: false,
+            remote_camera: false,
             ready: true,
             generation: 7,
             epoch: 2,
@@ -582,6 +793,7 @@ mod tests {
             keyframe: false,
         };
         let mut track = Track {
+            dual: true,
             generation: 7,
             source: Source::Screen,
             epoch: 2,
@@ -613,7 +825,9 @@ mod tests {
             let command = json!({"op":"scene","rect":{
                 "x":x,"y":0,"width":800,"height":600,"zoom":zoom,"panX":-2.5,"panY":3.2
             }});
-            let Command::Scene { rect: Some(bounds) } = serde_json::from_value(command).unwrap()
+            let Command::Scene {
+                rect: Some(bounds), ..
+            } = serde_json::from_value(command).unwrap()
             else {
                 panic!()
             };
@@ -625,7 +839,10 @@ mod tests {
         assert!(!parse(0, 0.75));
         assert!(matches!(
             serde_json::from_str::<Command>(r#"{"op":"scene","rect":null}"#),
-            Ok(Command::Scene { rect: None })
+            Ok(Command::Scene {
+                rect: None,
+                viewer: None
+            })
         ));
     }
 }
