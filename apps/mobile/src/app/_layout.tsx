@@ -65,8 +65,12 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
           <CallCoverProvider key={value.account.id}>
           <SheetHost status={setSheetOpen}>
           <ChatSearchProvider>
-            <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
-              <ThemeProvider value={navigation}>
+            <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => {
+              const overlay = sheetOpen || !!value.calls?.current || viewingPhoto;
+              return <ThemeProvider value={navigation}>
+              {/* Native stack styles the activity. React Native also updates
+                  open Android dialog windows and restores the theme on pop. */}
+              {Platform.OS === 'android' && overlay && <StatusBar style="light" />}
               {value.calls?.current?.minimized && <CallStrip call={value.calls.current} calls={value.calls} />}
               <NavigationInsets belowStatusBar={!!value.calls?.current?.minimized}>
               <Stack screenOptions={{
@@ -81,7 +85,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 headerBackButtonMenuEnabled: vertical ? false : undefined,
                 headerBackButtonDisplayMode: vertical ? 'default' : 'minimal',
                 headerTintColor: color.primary,
-                statusBarStyle: sheetOpen || value.calls?.current || viewingPhoto || navigation.dark ? 'light' : 'dark',
+                statusBarStyle: overlay || navigation.dark ? 'light' : 'dark',
                 statusBarHidden: hideStatus,
                 contentStyle: { backgroundColor: color.background },
               }}>
@@ -92,8 +96,8 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
               </Stack>
               </NavigationInsets>
-              </ThemeProvider>
-            )}</PhotoLightboxProvider>
+              </ThemeProvider>;
+            }}</PhotoLightboxProvider>
           </ChatSearchProvider>
           {value.calls?.current && <VoiceCall key={value.calls.current.id} call={value.calls.current} calls={value.calls} />}
           </SheetHost>

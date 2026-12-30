@@ -60,8 +60,8 @@ export function CallLayer({ close, children, full, sheet, onPresented }: {
   close: () => void; children: ReactNode; full?: boolean; sheet?: boolean; onPresented?: () => void;
 }) {
   const covered = useCover(close);
-  // Android's Modal copies status icon contrast from the activity only
-  // when it opens. Give the stack's light call icons a commit first.
+  // Let the activity commit light icons before Android's dialog takes its
+  // initial snapshot. ChatStack also keeps the open dialog in sync.
   const [ready, setReady] = useState(Platform.OS !== 'android' || !full);
   useEffect(() => {
     if (ready) return;
