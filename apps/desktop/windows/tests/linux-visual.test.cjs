@@ -108,7 +108,7 @@ test('a voice caller can add a verified Linux track, withdraw it and keep audio 
   const active = { id, peer: 'b'.repeat(64), state: 'connected', mode: 'voice', direction: 'outgoing' };
   const offer = JSON.stringify({ id: 'c'.repeat(64) });
   const remote = JSON.stringify({ id: 'd'.repeat(64) });
-  const events = [];
+  const events = [], sources = [];
   const window = { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false };
   const host = {
     visible: window.isVisible, focused: window.isVisible, cameraAllowed: window.isVisible,
@@ -134,10 +134,11 @@ test('a voice caller can add a verified Linux track, withdraw it and keep audio 
       if (cmd.op === 'visual') {
         const request = JSON.parse(cmd.json);
         events.push(request.op);
+        if (request.op === 'source') sources.push(request);
         if (request.op === 'upgrade') assert.deepEqual(request.media, { linux: true });
         const result = request.op === 'status'
           ? { ready: true, generation: 1, local: 'off', remote: 'off' }
-          : { ok: true, epoch: 1 };
+          : { ok: true, epoch: sources.length };
         response = { sequence: cmd.sequence, result: JSON.stringify(result) };
       }
       child.stdout.write(JSON.stringify(response) + '\n');
@@ -157,17 +158,31 @@ test('a voice caller can add a verified Linux track, withdraw it and keep audio 
   await call.call('connect', id, remote, false);
   assert.equal(await call.call('adoptVisual', id, ''), false);
   assert.deepEqual(events, []);
-  active.peerMedia = { video: true };
+  active.peerMedia = { video: true, screenReceive: true };
   sync();
   assert.ok(await call.call('adoptVisual', id, ''));
   assert.deepEqual(events, ['upgrade']);
   await call.call('visualStatus', id);
   assert.equal(await call.call('camera', id, true, false), false);
   assert.ok(await call.call('camera', id, true, true));
+  assert.ok(await call.call('screenIntent', id));
+  assert.ok(await call.call('camera', id, false));
+  active.screen = true;
+  sync({ action: 'screen', id, enabled: true });
+  assert.ok(await call.call('screen', id, true));
+  assert.ok(await call.call('cameraIntent', id));
+  assert.ok(await call.call('screen', id, false));
+  active.screen = false;
+  sync({ action: 'screen', id, enabled: false });
+  assert.ok(await call.call('camera', id, true, false));
+  assert.deepEqual(sources.map(s => [s.source, s.expected]), [
+    ['camera', undefined], ['off', undefined], ['screen', 2], ['off', undefined], ['camera', 4],
+  ]);
+  assert.ok(sources.every(s => !('device' in s)));
   delete active.peerMedia;
   sync();
   assert.ok(await call.call('detachVisual', id, ''));
-  assert.deepEqual(events, ['upgrade', 'status', 'source', 'camera', 'source', 'detach', 'retired']);
+  assert.deepEqual(events.filter(e => e !== 'source'), ['upgrade', 'status', 'camera', 'screen', 'camera', 'detach', 'retired']);
   assert.ok(child.stdio[3].destroyed && child.stdio[4].destroyed);
   assert.ok(await call.call('alive', id));
   assert.equal(await call.call('adoptVisual', id, ''), false);

@@ -11,6 +11,7 @@ const path = require('node:path');
 
 function setup(t, env = { DISPLAY: ':1' }) {
   const tasks = [], sent = [], faults = [], choices = [], drags = [];
+  const requests = [];
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true,
     getContentSize: () => [375, 510], webContents: {
@@ -34,7 +35,31 @@ function setup(t, env = { DISPLAY: ':1' }) {
         mainFrame: {}, session, webPreferences, pending: [], ipc: new EventEmitter(),
         loadURL: async url => { wc.url = url; }, getURL: () => wc.url, isDestroyed: () => wc.closed,
         close() { wc.closed = true; }, focus() {}, setWindowOpenHandler() {},
-        executeJavaScript: async () => {
+        executeJavaScript: async code => {
+          if (wc.url.includes('camera')) {
+            if (!wc.context) {
+              const ipc = Object.assign(new EventEmitter(), { send() {} });
+              const bridge = { exposeInMainWorld(key, fn) { wc.context[key] = fn; } };
+              wc.context = vm.createContext({
+                require: () => ({ ipcRenderer: ipc, contextBridge: bridge }),
+                process: { sandboxed: true }, window: { isSecureContext: true },
+                location: { protocol: 'pepper-app:', hostname: 'camera' },
+                document: { querySelector: () => ({ style: {} }) },
+                navigator: { mediaDevices: {
+                  enumerateDevices: async () => env.cameras ?? [{ kind: 'videoinput', deviceId: '', label: '' }],
+                  getUserMedia: async params => {
+                    requests.push(params);
+                    const deviceId = params.video.deviceId?.exact;
+                    const track = { readyState: 'live', getSettings: () => ({ deviceId }), stop() {} };
+                    return { getVideoTracks: () => [track] };
+                  },
+                } },
+              });
+              vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../electron/linux-video-preload.cjs'),
+                'utf8'), wc.context);
+            }
+            return vm.runInContext(code, wc.context);
+          }
           if (wc.url.includes('screen')) return new Promise(resolve => session.display({
             userGesture: true, frame: wc.mainFrame, videoRequested: true, audioRequested: false,
           }, result => resolve(!!result?.video)));
@@ -69,11 +94,45 @@ function setup(t, env = { DISPLAY: ':1' }) {
   const picture = mod.exports.create({ window, send(meta, bytes) { sent.push([meta, bytes]); return true; },
     fault: kind => faults.push(kind), keyframe() {} });
   t.after(() => picture.close());
-  return { tasks, sent, faults, choices, picture, window, drags };
+  return { tasks, sent, faults, choices, picture, window, drags, requests };
 }
 
 const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
 const bytes = Buffer.alloc(8, 7);
+
+test('Linux selects an exact camera before opening it and ignores abandoned picker actions', async t => {
+  const cameras = [
+    { kind: 'videoinput', deviceId: 'private-a', label: 'Desk' },
+    { kind: 'audioinput', deviceId: 'private-mic', label: 'Mic' },
+    { kind: 'videoinput', deviceId: 'private-b', label: 'USB & HDMI\n' },
+  ];
+  const { picture, requests, choices, sent, tasks } = setup(t, { cameras });
+  const cancelled = picture.acquire('camera');
+  await next();
+  assert.equal(requests.length, 0);
+  const attempted = tasks[0];
+  const permission = task => new Promise(resolve => task.session.permission(task, 'media', resolve,
+    { isMainFrame: true, mediaTypes: ['video'] }));
+  assert.equal(await permission(attempted), false);
+  picture.stop();
+  assert.equal(await cancelled, false);
+  choices[0].items[1].click();
+  const opening = picture.acquire('camera');
+  await next();
+  assert.equal(requests.length, 0);
+  const { items } = choices[1];
+  assert.doesNotMatch(JSON.stringify(items), /private|Mic/);
+  assert.equal(items[2].label, '2. USB && HDMI');
+  items[2].click();
+  assert.equal(await opening, true);
+  assert.equal(requests.length, 1);
+  assert.equal(await permission(tasks[1]), true);
+  assert.equal(await permission(tasks[1]), false);
+  assert.equal(requests[0].video.deviceId.exact, 'private-b');
+  assert.equal(requests[0].audio, false);
+  assert.equal(sent.length, 0);
+  picture.stop();
+});
 
 test('Linux isolates decode from capture and never publishes a prior camera after reentry', async t => {
   const { tasks, sent, faults, picture, window, drags } = setup(t);
