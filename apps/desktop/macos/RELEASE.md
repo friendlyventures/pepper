@@ -4,14 +4,11 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 ## Pepper 1.1.20 beta
 
-- Choose an audio output during a three-person call. When the person who started the call leaves, the other two can keep talking.
-
-## Pepper 1.1.19 beta
-
 - Choose Video call from a chat, or turn on the camera while you talk. You can answer a video call with audio only.
 - Share a window or display with your contact. Stop sharing to keep talking without showing your screen.
 - Open a three-person group chat and choose the phone to talk. All three people need the same Pepper Node and compatible apps open.
 - Select a call in a conversation to call back.
+- Choose an audio output during a three-person call. When the person who started the call leaves, the other two can keep talking.
 
 ## Pepper 1.1.18 beta
 
