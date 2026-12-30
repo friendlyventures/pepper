@@ -17,6 +17,7 @@ import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
 import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
+import { AssistantSheet, useAssistantInbox } from '../../screens/AssistantSheet';
 import { SheetHost } from '../../screens/AttachedSheet';
 import { CallCoverProvider } from '../../screens/CallMenu';
 import { CallAudio } from '../../screens/CallAudio';
@@ -107,7 +108,8 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
   );
 }
 
-function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWork, newGuest }: {
+function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWork, newGuest, assistant }: {
+  assistant: ReturnType<typeof useAssistantInbox>;
   newGuest: boolean;
   device: Device; disconnect: (action: SessionAction) => void; setBusy: ChatsProps['setBusy'];
   invitations: Invitations; deferAutomatic: boolean; hasWork: boolean;
@@ -146,7 +148,10 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
       <LocationProvider book={value}>
         <ChatStack value={{ ...value, linkDesktop, nodeId: device.nodeId }} invitations={invitations} />
       </LocationProvider>
-      <ShareSheet book={value} device={device} />
+      <ShareSheet book={value} device={device}>
+        {sharing => assistant.request && <AssistantSheet request={assistant.request} book={value} close={assistant.close}
+          hidden={sharing || !!value.calls?.current || !!invitations.invitation || !!value.nodeUpdates?.visible} />}
+      </ShareSheet>
     </UpdateProvider>
     {invitations.invitation?.type === 'desktop' &&
       <DesktopSignIn notice={invitations.notice} device={device} account={value.account} endpoint={invitations.invitation.value}
@@ -183,6 +188,8 @@ export default function Layout() {
     void actions.setNavigationBarDark?.(navigation.dark);
   }, [navigation.dark]);
   const [device, setDevice] = useState<Device | null>();
+  const assistant = useAssistantInbox(device);
+  const clearAssistant = assistant.close;
   useUnpairedSharing(device === null);
   const [demo, setDemo] = useState(false);
   const [newGuest, setNewGuest] = useState(false);
@@ -249,6 +256,7 @@ export default function Layout() {
   }, []);
 
   const disconnect = useCallback((action: SessionAction) => {
+    clearAssistant();
     setReviewing(false);
     setLinks({ ...noInvitation, notice: action === 'delete' ? 'Account deleted. You can remove its passkey from your password manager.'
       : action === 'forget' ? 'Chat history on this device was cleared.' : '' });
@@ -259,7 +267,7 @@ export default function Layout() {
     setNewGuest(false);
     setDevice(null);
     setDemo(false);
-  }, [setReviewing]);
+  }, [clearAssistant, setReviewing]);
 
   async function connect(authenticate: () => Promise<Device>, initialPhoto?: string, created = false) {
     if (pairing.current || device) return;
@@ -288,8 +296,8 @@ export default function Layout() {
           </> : <ActivityIndicator color={color.primary} />}
         </View>
       ) : device ? (
-        <Chats device={device} newGuest={newGuest} disconnect={disconnect} setBusy={setBusy}
-          hasWork={!!blockers || sharing || invitation !== null}
+        <Chats device={device} newGuest={newGuest} disconnect={disconnect} setBusy={setBusy} assistant={assistant}
+          hasWork={!!blockers || sharing || invitation !== null || !!assistant.request}
           deferAutomatic={!!passive || !!notice}
           invitations={{ invitation, notice, setInvitation, setSharing }} />
       ) : demo ? (

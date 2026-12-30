@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { AppState, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../showAlert';
 
@@ -37,7 +37,9 @@ export function useUnpairedSharing(unpaired: boolean) {
 
 // Android presents a separate review so that sharing into an open chat
 // cannot replace the current draft. Only the iOS extension can confirm.
-export function ShareSheet({ book, device }: { book: Mailbox; device: Device }) {
+export function ShareSheet({ book, device, children }: {
+  book: Mailbox; device: Device; children?: (reviewing: boolean) => ReactNode;
+}) {
   const [review, setReview] = useState<SharedItem>();
   const { setBusy, contacts, messages } = book;
   const publish = useEffectEvent(() => syncShareTargets(device, book));
@@ -120,8 +122,12 @@ export function ShareSheet({ book, device }: { book: Mailbox; device: Device }) 
     }
   }, [review, scope]);
 
-  if (!review || review.accountId !== scope || book.account.id !== device.account.id) return null;
-  return <Review key={review.id} item={review} book={book} onClose={() => setReview(undefined)} />;
+  if (book.account.id !== device.account.id) return null;
+  const current = review?.accountId === scope ? review : undefined;
+  return <>
+    {children?.(!!current)}
+    {current && <Review key={current.id} item={current} book={book} onClose={() => setReview(undefined)} />}
+  </>;
 }
 
 function Review({ item, book, onClose }: { item: SharedItem; book: Mailbox; onClose: () => void }) {
@@ -132,10 +138,11 @@ function Review({ item, book, onClose }: { item: SharedItem; book: Mailbox; onCl
   const [done, finish] = useState(false);
   const [closing, setClosing] = useState(false);
   const { contacts, messages, account, canSendVideos } = book;
+  const [openedAt] = useState(Date.now);
   const peers = useMemo(() => {
     const byId = new Map(contacts.map(person => [person.id, person]));
-    return shareTargets({ contacts, messages, account }, Date.now()).map(target => byId.get(target.id)!);
-  }, [contacts, messages, account]);
+    return shareTargets({ contacts, messages, account }, openedAt).map(target => byId.get(target.id)!);
+  }, [contacts, messages, account, openedAt]);
   const selected = peers.find(p => p.id === peer);
   const { added, warning } = useMemo(() => prepareAttachments(item.media ?? [], !!canSendVideos, 0), [item, canSendVideos]);
   const error = warning || (item.file && !book.sendAttachment ? 'Update your node to send files.'

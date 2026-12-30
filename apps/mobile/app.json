@@ -102,6 +102,7 @@
       "./modules/pepper-broadcast/withBroadcast.js",
       "./modules/pepper-actions/withAndroidShare.js",
       "./modules/pepper-actions/withPhotoSave.js",
+      "./modules/pepper-actions/withAssistant.js",
       "./modules/pepper-layout/withKeyboardTracking.js",
       "./modules/pepper-layout/withTabletAndroid.js",
       [
