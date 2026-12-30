@@ -490,7 +490,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     if (active) reset();
     else {
       close();
-      tones?.background();
+      tones?.tray();
     }
   }
   return { call, reset, accountReply, tray, background: () => tones?.background(), hide: () => active?.media?.hide() };

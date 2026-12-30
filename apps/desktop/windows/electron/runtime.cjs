@@ -473,6 +473,7 @@ function install(win, clock = null, capabilities = false, incoming) {
     // cancel the close, so only the existing 'closed' teardown ends the call.
     if (process.platform === 'win32') {
       win.on('close', voice.tray);
+      win.on('blur', voice.background);
       win.on('minimize', voice.background);
       win.on('hide', voice.background);
     }

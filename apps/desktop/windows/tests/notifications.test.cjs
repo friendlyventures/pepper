@@ -521,6 +521,9 @@ test('Windows tray call transfers its ring once and retires on answer, expiry or
   assert.ok(await ring());
   assert.equal(workers.length, 1);
   assert.equal(toasts.length, 0);
+  win.focused = false;
+  controller.background();
+  assert.equal(toasts.length, 1);
   win.emit('close', { preventDefault() {} });
   controller.tray();
   assert.ok(workers[0].killed);

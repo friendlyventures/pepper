@@ -66,7 +66,7 @@ function callTones(binary, launch, audible, incoming) {
         (ringing?.id !== current.id || ringing.incoming !== (current.cue === 'incoming'))) stop();
   }
 
-  function play(id, cue, session, granted) {
+  function play(id, cue, session, granted, remaining = 30000) {
     if (cue === 'stop') {
       stop(id);
       if (session?.id === id && session.phase === 'live')
@@ -77,7 +77,7 @@ function callTones(binary, launch, audible, incoming) {
     let ms = loop.has(cue) ? 30000 : 2000;
     if (cue === 'incoming' || cue === 'ringback') {
       if (session || ringing?.id !== id || (cue === 'incoming') !== ringing.incoming) return false;
-      ms = Math.min(ms, ringing.until - Date.now());
+      ms = Math.min(ms, remaining, ringing.until - Date.now());
       if (ms <= 0) return false;
     } else if (cue === 'connecting') {
       if (session?.phase === 'live' || (!session && !granted)) return false;
@@ -101,7 +101,7 @@ function callTones(binary, launch, audible, incoming) {
     if (current?.id === id && current.cue === cue) return current.ready;
     stop();
     const { promise, resolve } = Promise.withResolvers();
-    const player = { id, cue, done: resolve, ready: promise };
+    const player = { id, cue, done: resolve, ready: promise, until: performance.now() + ms };
     if (cue === 'incoming' && incoming) {
       // Use the authenticated invitation, never a renderer-provided title,
       // call type, expiry or OS notification ID.
@@ -136,9 +136,9 @@ function callTones(binary, launch, audible, incoming) {
   function background() {
     if (current?.cue !== 'incoming' || !current.alert || current.alert.system) return;
     // Transfer a foreground ring to the tray once, without extending it.
-    const id = current.id;
+    const { id, until } = current;
     stop();
-    play(id, 'incoming');
+    play(id, 'incoming', undefined, false, until - performance.now());
   }
 
   function reset() {
@@ -146,7 +146,12 @@ function callTones(binary, launch, audible, incoming) {
     direct = false;
     dialing = recent = finished = ringing = undefined;
   }
-  return { play, snapshot, close, reset, background };
+  function tray() {
+    if (ringing?.incoming) background();
+    else reset();
+  }
+
+  return { play, snapshot, close, reset, background, tray };
 }
 
 module.exports = { callTones };
