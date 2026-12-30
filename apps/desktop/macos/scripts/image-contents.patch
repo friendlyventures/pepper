@@ -4,7 +4,7 @@
    if (self = [super initWithFrame:frame]) {
      [self setLayer:[[CALayer alloc] init]];
      [self setWantsLayer:YES];
-+    // This layer can be reused for another person in the same transaction.
-+    // Replace its pixels immediately without affecting the pane animation.
-+    self.layer.actions = @{@"contents": (id)NSNull.null};
++    // Fabric can reuse this image view and replace its rounded mask in one
++    // commit. Either implicit animation can blend the previous image back in.
++    self.layer.actions = @{@"contents": (id)NSNull.null, @"mask": (id)NSNull.null};
    }

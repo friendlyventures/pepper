@@ -7,8 +7,16 @@
 #import <QuartzCore/QuartzCore.h>
 #import "RCTUIImageView.h"
 
-// A recycled Fabric image goes through A, detach, clear, remount and B.
-// A contents animation can still show A when B is already the model image.
+static void applyMask(NSView *view) {
+  CAShapeLayer *mask = [CAShapeLayer layer];
+  CGPathRef circle = CGPathCreateWithEllipseInRect(view.bounds, NULL);
+  mask.path = circle;
+  CGPathRelease(circle);
+  view.layer.mask = mask;
+}
+
+// Fabric reuses a profile image view for a pin, then reapplies its round mask.
+// Either implicit animation can show the old photo after the new one is set.
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -16,23 +24,26 @@ int main(void) {
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     NSView *pane = window.contentView;
     pane.wantsLayer = YES;
-    RCTUIImageView *view = [[RCTUIImageView alloc] initWithFrame:NSMakeRect(0, 0, 84, 84)];
+    RCTUIImageView *view = [[RCTUIImageView alloc] initWithFrame:NSMakeRect(0, 0, 96, 96)];
     [pane addSubview:view];
-    // Core Animation only presents changes for a window attached to the compositor.
     [window orderBack:nil];
     view.image = [[NSImage alloc] initWithSize:view.bounds.size];
+    applyMask(view);
     [CATransaction flush];
 
     [view.layer removeAllAnimations];
     [view removeFromSuperview];
     view.image = nil;
-    [pane addSubview:view];
+    view.frame = NSMakeRect(32, 339, 83, 83);
     NSImage *replacement = [[NSImage alloc] initWithSize:view.bounds.size];
     view.image = replacement;
+    [pane addSubview:view];
+    applyMask(view);
     [CATransaction flush];
 
-    if (view.image != replacement || [view.layer animationForKey:@"contents"]) {
-      NSLog(@"The previous image must not participate in the new owner's first frame");
+    if (view.image != replacement || [view.layer animationForKey:@"contents"] ||
+        [view.layer animationForKey:@"transition"]) {
+      NSLog(@"Unexpected recycled image or transition: %@", view.layer.animationKeys);
       return 1;
     }
     return 0;
