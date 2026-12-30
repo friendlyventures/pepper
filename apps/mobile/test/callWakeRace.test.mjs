@@ -215,7 +215,7 @@ test('forced hints during every two-second read cannot starve a confirmed answer
     const first = d.hold();
     await d.wake();
     if (incoming) d.view.answer('a', 'voice');
-    else d.view.startScreen('peer');
+    else d.view.start('peer', 'voice');
     await d.wake();
     const second = d.hold();
     t.mock.timers.tick(2000);
@@ -275,7 +275,7 @@ test('quick hangup declines an unsent answer and ends an already submitted one w
   }
 });
 
-test('an incoming call supersedes pending audio setup for an outgoing screen invitation', async t => {
+test('an incoming call supersedes pending audio setup for an outgoing voice invitation', async t => {
   for (const system of [false, true]) {
     const setup = Promise.withResolvers();
     const status = () => system ? { state: 'ringing', active: true, callId: 'a' } : { ...idle, pairing: undefined };
@@ -284,7 +284,7 @@ test('an incoming call supersedes pending audio setup for an outgoing screen inv
     d.page.peers = ['peer'];
     d.page.callsRingback = 1;
     await d.wake();
-    d.view.startScreen('peer');
+    d.view.start('peer', 'voice');
     await settle();
     assert.equal(d.view.audioClaimed, true);
     d.page.active = invite('a');
@@ -328,14 +328,14 @@ test('a share button from the previous call cannot present on a same-contact red
   assert.deepEqual(d.pickers, ['b']);
 });
 
-test('a queued outgoing share invitation yields to a committed incoming call, including a coalesced wake', async t => {
+test('a queued outgoing voice invitation yields to a committed incoming call, including a coalesced wake', async t => {
   for (const scenario of ['incoming', 'coalesced', 'available']) {
     const mic = Promise.withResolvers();
     const d = phone(t, { permission: mic.promise });
     d.page.active = null;
     d.page.peers = ['peer'];
     await d.wake();
-    d.view.startScreen('peer');
+    d.view.start('peer', 'voice');
     const release = d.hold();
     if (scenario !== 'incoming') await d.wake();
     if (scenario !== 'available') d.page.active = invite('a', false);
