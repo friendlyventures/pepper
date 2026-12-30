@@ -45,6 +45,7 @@
 + (void)trackWindow:(NSWindow *_Nonnull)window;
 + (NSView *_Nonnull)makeViewerRoute NS_SWIFT_UI_ACTOR;
 + (void)command:(NSString *_Nonnull)name;
++ (void)textPaste:(NSDictionary<NSString *, id> *_Nonnull)event;
 + (void)photoPaste:(NSDictionary<NSString *, id> *_Nonnull)event;
 + (void)photoGallery:(NSDictionary<NSString *, id> *_Nonnull)event;
 + (void)openLink:(NSURL *_Nonnull)URL;
