@@ -3,7 +3,8 @@ import { Text, View } from 'react-native';
 import { maxScreenZoom } from '../../shared/presentation';
 import { usePresentation, type PresentationProps } from '../../shared/usePresentation';
 import { CallVideo } from './CallVideo';
-import { Glyph, MacPressable, s } from './ui';
+import { GlassButton } from './Glass';
+import { Glyph, s } from './ui';
 
 export type { ScreenKey } from '../../shared/usePresentation';
 export const screenKeys = [
@@ -18,13 +19,12 @@ export function Presentation(props: PresentationProps) {
   const { zoom, frame, resize, command, zoomed, begin, pan, end } = usePresentation(props);
   if (!CallVideo) return null;
   function button(key: string, label: string, enabled: boolean, symbol?: string) {
-    return <MacPressable focusable={enabled} accessibilityRole="button" accessibilityLabel={label}
+    return <GlassButton dark radius={16} label={label}
       accessibilityHint={key === '+' ? 'Plus to zoom in. Use arrow keys to pan.' : key === '-' ? 'Minus to zoom out.' : 'Press zero to fit.'}
-      disabled={!enabled} accessibilityState={{ disabled: !enabled }} onPress={() => command(key)}
-      highlight="#ffffff36" style={[s.center, { minWidth: 36, height: 32, borderRadius: 16, paddingHorizontal: 10,
-        backgroundColor: '#ffffff16', cursor: enabled ? 'pointer' : 'default', opacity: enabled ? 1 : 0.45 }]}>
+      disabled={!enabled} onPress={() => command(key)}
+      style={{ minWidth: 36, height: 32, paddingHorizontal: 10 }}>
       {symbol ? <Glyph name={symbol} size={14} color="white"/> : <Text style={{ fontSize: 13, color: 'white' }}>Fit</Text>}
-    </MacPressable>;
+    </GlassButton>;
   }
   return <>
     <View style={[s.fill, { overflow: 'hidden', backgroundColor: 'black', cursor: zoomed ? 'grab' : 'default' }]}

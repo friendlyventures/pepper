@@ -1,3 +1,29 @@
+.profile-call-actions { display: flex; gap: 6px; max-width: 420px; margin: 8px auto; }
+.profile-call-actions button {
+  display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; min-height: 56px; border-radius: 13px; background: var(--surface); color: var(--primary);
+  font-size: 12px; font-weight: 600; padding: 3px;
+}
+.profile-call-actions button[data-action=screen] { flex: 1.42; }
+.profile-call-actions button:hover, .call-chooser button:hover { background: var(--selection); }
+.win-group-dialog.call-chooser { width: min(338px, 100vw - 24px); padding: 14px; background: var(--panel); border: 1px solid var(--line); }
+.call-chooser-title, .call-chooser-peer, .call-choices button { display: flex; align-items: center; gap: 12px; }
+.call-chooser-title { justify-content: space-between; padding-left: 4px; }
+.call-chooser-title h2 { margin: 0; font-size: 16px; }
+.call-chooser-title button { width: 28px; height: 28px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; }
+.call-chooser-peer { padding: 12px 4px 14px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.call-choices { background: var(--surface); border-radius: 14px; overflow: hidden; }
+.call-choices button { width: 100%; padding-inline: 14px; text-align: start; }
+.call-choices svg { color: var(--primary); flex-shrink: 0; }
+.call-choices span { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px; font-size: 14px; font-weight: 600; min-height: 46px; padding-block: 10px; }
+.call-choices button + button span { border-top: 1px solid var(--line); }
+.call-choices small { color: var(--muted); font-weight: 400; font-size: 12px; }
+.call-chooser [role=alert] { color: var(--error); font-size: 13px; margin: 10px 0 0; }
+@media (max-height: 385px) {
+  .win-group-dialog.call-chooser { max-height: calc(100dvh - 32px); padding: 10px; }
+  .call-chooser-peer { padding-block: 6px; }
+  .call-choices span { min-height: 38px; padding-block: 6px; }
+}
 .chat-call-event, .call-back { display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .chat-call-event { min-width: 0; }
 .chat-call-event span { font-size: 12px; font-weight: 600; }

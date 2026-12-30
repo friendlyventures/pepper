@@ -1,11 +1,12 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
-import { DeviceEventEmitter, FlatList, Image, NativeModules, StyleSheet, Text, TextInput, View } from 'react-native';
+import { DeviceEventEmitter, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
+import { GlassBezel, GlassButton } from './Glass';
 import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
 import { Presentation, screenKeys, type ScreenKey } from './Presentation';
@@ -115,21 +116,25 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
       id, name, status, incoming, canMute, muted, sharing, cameraOn,
     });
   }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended]);
-  function control(label: string, symbol: string, press: () => void, color: string, active = false, caption = label) {
+  function control(label: string, symbol: string, press: () => void, color?: string, active = false, caption = label) {
     const tint = active ? '#201e23' : 'white';
     const backgroundColor = active ? 'white' : color;
-    return <MacPressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable
-      style={[s.center, strip ? [styles.round, { backgroundColor }] : [styles.action, caption === 'Stop video' && { minWidth: 64 }]]}>
-      <View style={[s.center, !strip && styles.disc, { backgroundColor: strip ? 'transparent' : backgroundColor }]}>
-        <Glyph name={symbol} size={strip ? 17 : 22} color={tint}/>
-      </View>
-      {!strip && <Text numberOfLines={1} style={styles.caption}>{caption}</Text>}
-    </MacPressable>;
+    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable enableFocusRing mouseDownCanMoveWindow={false}
+      style={[s.center, strip ? styles.round : [styles.action, caption === 'Stop video' && { minWidth: 64 }]]}>
+      {({ pressed }) => <>
+        <View style={[s.center, strip ? styles.round : styles.disc, { backgroundColor },
+          !!backgroundColor && pressed && { opacity: 0.7 }]}>
+          {!backgroundColor && <GlassBezel dark pressed={pressed} radius={strip ? 18 : 26} />}
+          <Glyph name={symbol} size={strip ? 17 : 22} color={tint}/>
+        </View>
+        {!strip && <Text numberOfLines={1} style={styles.caption}>{caption}</Text>}
+      </>}
+    </Pressable>;
   }
   const controls = <>
     {canMute && control(call.muted ? 'Unmute' : 'Mute', call.muted ? 'mic.slash' : 'mic',
-      () => calls.mute(call.id, !call.muted), '#ffffff1f', call.muted)}
-    {cameraOn && control(stopCameraLabel, 'video.slash.fill', () => calls.camera?.(id, false), '#ffffff1f', true,
+      () => calls.mute(call.id, !call.muted), undefined, call.muted)}
+    {cameraOn && control(stopCameraLabel, 'video.slash.fill', () => calls.camera?.(id, false), undefined, true,
       stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video')}
     {sharing && <MacPressable accessibilityRole="button" accessibilityLabel={stopScreenLabel} focusable
       onPress={() => calls.screen?.(id, false)} style={[s.center, strip ? styles.stripStop : styles.stop]}>
@@ -139,11 +144,11 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
       <Text numberOfLines={1} style={[styles.caption, strip && { color: '#201e23' }]}>{stopScreenLabel}</Text>
     </MacPressable>}
     {CallVideo && !strip && startCamera &&
-      control('Turn on camera', 'video.fill', () => calls.camera?.(id, true), '#ffffff1f', false, 'Camera')}
+      control('Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, 'Camera')}
     {CallVideo && !strip && startScreen &&
-      control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), '#ffffff1f', false, 'Share')}
+      control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), undefined, false, 'Share')}
     {visual.flip &&
-      control('Switch camera', 'camera.rotate.fill', () => calls.flipCamera?.(id), '#ffffff1f', false, 'Flip')}
+      control('Switch camera', 'camera.rotate.fill', () => calls.flipCamera?.(id), undefined, false, 'Flip')}
     {!ended && control(leave, 'phone.down.fill', () => calls.end(call.id), '#db382e', false, leave === 'End call' ? 'End' : leave)}
     {incoming && !strip && <>
       {control(answer, 'phone.fill', () => calls.answer(call.id, 'voice'), '#14754a')}
@@ -182,20 +187,20 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
     {!!backdrop && <Image accessible={false} source={{ uri: avatarUri(backdrop) }}
       blurRadius={36} style={styles.backdrop}/>}
     <View style={[s.row, { paddingBottom: 6 }]}>
-      <MacPressable focusable accessibilityRole="button" ref={first} accessibilityLabel={ended ? 'Close' : 'Minimize call'}
-        onPress={dismiss} style={[styles.round, s.center]}>
+      <GlassButton dark ref={first} label={ended ? 'Close' : 'Minimize call'}
+        onPress={dismiss} style={styles.round}>
         <Glyph name="chevron.down" color="white" size={16}/>
-      </MacPressable>
+      </GlassButton>
       <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
         {showing && <Text numberOfLines={1} style={styles.name}>{remote === 'screen' ? name + ' is sharing' : name}</Text>}
         {!incoming && <Text numberOfLines={1} style={styles.status}>{status}</Text>}
       </View>
       {!floating && local}
-      {output && <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Audio output, ' + output.label}
-        onPress={output.open} style={[styles.output, s.center]}>
+      {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
+        onPress={output.open} style={styles.output}>
         <Glyph name={output.headphones ? 'headphones' : 'speaker.wave.2.fill'} color="white" size={14}/>
         <Text numberOfLines={1} style={styles.status}>{output.label}</Text>
-      </MacPressable>}
+      </GlassButton>}
     </View>
     {screen ? <Presentation callId={id} name={name} width={width} height={height} screenKey={screenKey} saved={saved}/>
     : showing && CallVideo ? <View style={[s.fill, { backgroundColor: 'black', overflow: 'hidden' }]}>
@@ -222,7 +227,7 @@ const styles = StyleSheet.create({
   name: { color: 'white', fontSize: 13, fontWeight: '600' },
   status: { color: 'white', fontSize: 12, fontVariant: ['tabular-nums'] },
   round: { width: 36, height: 36, borderRadius: 18, cursor: 'pointer' },
-  output: { width: 86, height: 38, borderRadius: 19, backgroundColor: '#ffffff1f', cursor: 'pointer' },
+  output: { width: 86, height: 38 },
   backdrop: { pointerEvents: 'none', position: 'absolute', width: '120%', height: '120%', top: '-10%', left: '-10%', opacity: 0.36 },
   action: { width: 68, minWidth: 54, flexShrink: 1, gap: 6, cursor: 'pointer' },
   disc: { width: 52, height: 52, borderRadius: 26 },

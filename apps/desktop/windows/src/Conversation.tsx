@@ -52,7 +52,7 @@ import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
 import type { CallRecord } from '../../../mobile/calling';
 import { callEventHeight } from '../../shared/callDisplay';
-import { useCallTimeline } from '../../shared/useCalls';
+import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
 import { Composer, desktopChatStyle, Quote, type Draft, type Action, type Launch } from './chatComposer';
 import { DeleteMessageDialog, MessageMenu, type MenuTarget } from './chatMenu';
@@ -911,15 +911,15 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     if (profile && !details) setProfile(undefined);
   }, [profile, details]);
   const profileButton = useRef<HTMLButtonElement>(null);
-  const closeProfile = useCallback(() => navigatePane('detail', false, () => setProfile(undefined)), []);
+  const closeProfile = useCallback(() => navigatePane('detail', false, () => setProfile(undefined), !author && !peer.saved && !peer.deleted), [author, peer.saved, peer.deleted]);
   const [preview, setPreview] = useState<'open' | 'held'>();
   const hold = useRef<number>(undefined);
   function cancelHold() { window.clearTimeout(hold.current); }
   useEffect(() => cancelHold, []);
   const openProfile = useCallback((author?: string) => {
     closeSearch?.();
-    navigatePane('detail', true, () => setProfile({ visit, author }));
-  }, [closeSearch, visit]);
+    navigatePane('detail', true, () => setProfile({ visit, author }), !author && !peer.saved && !peer.deleted);
+  }, [closeSearch, visit, peer.saved, peer.deleted]);
   const [hovering, setHovering] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const drop = useRef<((files: File[]) => void) | null>(null);
@@ -1032,6 +1032,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     return () => window.removeEventListener('resize', release);
   }, [gallery, reader]);
 
+  useCallProbe(peer);
   const events = useCallTimeline(peer.id, page);
   const rows = useMemo(() => {
     const neighbors = [...(predecessor ? [predecessor] : []), ...thread, ...(successor ? [successor] : [])];
@@ -1187,7 +1188,6 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         </span>
         <strong>{peer.name}</strong><ChevronRight size={14}/>
       </button>
-      <CallButton source="chat" key={peer.id} peer={peer}/>
       <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar}/>
     </header>}
     <footer className="chat-foot" ref={timeline.foot} inert={details}>

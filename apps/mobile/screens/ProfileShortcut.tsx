@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link, useFocusEffect, useRouter } from 'expo-router';
-import { type ComponentProps, type ReactNode, useCallback, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { type ComponentProps, type ReactNode, useCallback, useRef, useState } from 'react';
+import { I18nManager, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { avatarUri } from '../avatarUri';
@@ -9,7 +9,7 @@ import type { Person } from '../model';
 import { lightHaptic } from './haptics';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
-import { mediaControl, themedStyles } from './theme';
+import { actionSize, mediaControl, themedStyles } from './theme';
 import { Avatar, useLiquidGlass } from './ui';
 
 type Props = {
@@ -45,6 +45,7 @@ export function ProfileShortcut({ contact, online, beforeProfile, search, childr
   const router = useRouter();
   const { width, height } = useWindowDimensions();
   const { paddingLeft, paddingRight, paddingTop, bottom } = useScreen();
+  const pill = useRef<React.ComponentRef<typeof View>>(null);
   const [preview, setPreview] = useState(false);
   const [dialogHeight, setDialogHeight] = useState<number>();
   const reduced = useReducedMotion();
@@ -58,6 +59,14 @@ export function ProfileShortcut({ contact, online, beforeProfile, search, childr
   const href = { pathname: '/chat-info', params: { peer: contact.id } } as const;
   function open() {
     beforeProfile();
+    // Measure at tap time. A tablet divider can move without a layout
+    // change inside the header, and the capsule may still be settling.
+    const rect = !reduced && Platform.OS === 'android' ? pill.current?.getBoundingClientRect() : undefined;
+    if (rect?.width) {
+      const center = I18nManager.isRTL ? rect.right - actionSize / 2 : rect.left + actionSize / 2;
+      router.navigate({ ...href, params: { ...href.params, fromHeader: center, headerWidth: width } });
+      return;
+    }
     router.navigate(href);
   }
   const button: ComponentProps<typeof Pressable> = {
@@ -90,7 +99,7 @@ export function ProfileShortcut({ contact, online, beforeProfile, search, childr
     action();
   }
   return <>
-    <Pressable {...button} onPress={open} android_ripple={{ foreground: true }}
+    <Pressable ref={pill} {...button} onPress={open} android_ripple={{ foreground: true }}
       onLongPress={() => { lightHaptic(); setPreview(true); }} />
     {preview && <Modal transparent statusBarTranslucent navigationBarTranslucent
       animationType={reduced ? 'none' : 'fade'} onRequestClose={dismiss}>

@@ -8,9 +8,9 @@ import { canForward } from '../../../mobile/forwarding';
 import { messageSummary } from '../../../mobile/MessagePhoto';
 import type { Person } from '../../../mobile/model';
 import { useMessageSelection, type MessageSelection } from '../../../mobile/useMessageSelection';
-import { Glass } from './Glass';
+import { Glass, GlassButton } from './Glass';
 import { shareSelection } from './shareSelection';
-import { Button, Glyph, Note, s, useColors } from './ui';
+import { Glyph, Note, s, useColors } from './ui';
 
 // One clock per transcript. Newly mounted rows join at the current position,
 // and reversing a transition stops it in place without resetting the value.
@@ -170,15 +170,11 @@ export function SelectionTitle({ controls: { selection, sharing, cancel } }: { c
       </Text>
     </Glass>
     <View style={s.fill} pointerEvents="none" />
-    <Glass toolbarButton>
-      <Pressable ref={button} accessibilityRole="button" focusable={!disabled} disabled={disabled}
-        accessibilityState={{ disabled }} accessibilityLabel={sharing ? 'Cancel preparing share' : 'Cancel selection'}
-        onPress={cancel} style={({ pressed }) => [s.center, {
-          height: 36, paddingHorizontal: 14, borderRadius: 18, opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
-        }]}>
-        <Text style={{ color: c.primary, fontWeight: '600', fontSize: 13 }}>Cancel</Text>
-      </Pressable>
-    </Glass>
+    <GlassButton toolbarButton ref={button} disabled={disabled}
+      label={sharing ? 'Cancel preparing share' : 'Cancel selection'}
+      onPress={cancel} style={{ height: 36, paddingHorizontal: 14 }}>
+      <Text style={{ color: c.primary, fontWeight: '600', fontSize: 13 }}>Cancel</Text>
+    </GlassButton>
   </>;
 }
 
@@ -191,18 +187,18 @@ export function SelectionBar({ controls: { selection, perform, sharing, error },
   return <>
     {!!error && <Glass style={{ padding: 8 }}><Note error>{error}</Note></Glass>}
     <View style={[s.row, { alignSelf: 'center', gap: 20 }]}>
-      <Glass><Button label="Delete selected messages" disabled={disabled || !selection.canDelete}
+      <GlassButton label="Delete selected messages" disabled={disabled || !selection.canDelete}
         onPress={() => void perform('delete')} style={circle}>
         <Glyph name="trash" color={c.error} size={17} />
-      </Button></Glass>
-      <Glass><Button label="Share selected messages" disabled={disabled}
+      </GlassButton>
+      <GlassButton label="Share selected messages" disabled={disabled}
         onPress={() => void perform('share')} style={circle}>
         {sharing ? <ActivityIndicator color={c.primary} /> : <Glyph name="square.and.arrow.up" color={c.primary} size={17} />}
-      </Button></Glass>
-      <Glass><Button label="Forward selected messages" disabled={disabled || !forward || !selection.canForward}
+      </GlassButton>
+      <GlassButton label="Forward selected messages" disabled={disabled || !forward || !selection.canForward}
         onPress={() => forward?.(selection.messages)} style={circle}>
         <Glyph name="arrowshape.turn.up.right" color={c.primary} size={17} />
-      </Button></Glass>
+      </GlassButton>
     </View>
   </>;
 }

@@ -103,7 +103,7 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
     {shown && dark && <View pointerEvents="none" style={[s.depth, { width: distance + corner }]} />}
     {shown && <DrawerPanel {...actions} width={distance} inset={inset} />}
     {shown && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.shadow, motion, shadow, corners]} />}
-    <Animated.View style={[s.rowFrame, rowMotion, compact ? raised : shown && { paddingTop: inset }]} pointerEvents="box-none"
+    <Animated.View style={[s.rowFrame, rowMotion, compact ? raised : shown && { paddingTop: inset }]} pointerEvents={shown ? 'none' : 'box-none'}
       accessibilityElementsHidden={shown} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}>
       {children && <View style={[listWidth ? s.sidebar : s.flex, shown && !compact && [s.clip, { marginTop: -inset }]]} pointerEvents="box-none"
         onLayout={event => setWidth(event.nativeEvent.layout.width)}>

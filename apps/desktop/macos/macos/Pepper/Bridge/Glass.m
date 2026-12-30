@@ -4,8 +4,20 @@
 // Behind the React controls, never between their responder and the mouse.
 @interface PepperGlass : NSView
 @property(nonatomic) CGFloat radius;
-@property(nonatomic, copy) NSColor *glassTint;
+@property(nonatomic) BOOL dark;
+@property(nonatomic) BOOL buttonBezel;
+@property(nonatomic) BOOL pressed;
 @property(nonatomic) BOOL toolbarButton;
+@end
+
+// Only the React responder should participate in key-view traversal or
+// accessibility. AppKit still manages the bezel and its highlight transition.
+@interface PepperBezel : NSButton
+@end
+
+@implementation PepperBezel
+- (BOOL)acceptsFirstResponder { return NO; }
+- (BOOL)isAccessibilityElement { return NO; }
 @end
 
 @implementation PepperGlass {
@@ -96,11 +108,18 @@
     _material = nil;
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
         if (@available(macOS 26.0, *)) {
-            NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:self.bounds];
-            glass.style = NSGlassEffectViewStyleRegular;
-            glass.tintColor = _glassTint;
-            glass.contentView = [NSView new];
-            _material = glass;
+            if (_buttonBezel) {
+                PepperBezel *button = [[PepperBezel alloc] initWithFrame:self.bounds];
+                button.title = @"";
+                button.bezelStyle = NSBezelStyleGlass;
+                button.controlSize = NSControlSizeLarge;
+                button.focusRingType = NSFocusRingTypeNone;
+                _material = button;
+            } else {
+                NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:self.bounds];
+                glass.contentView = [NSView new];
+                _material = glass;
+            }
         }
     }
     if (!_material) {
@@ -115,6 +134,7 @@
     _material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:_material];
     self.radius = _radius;
+    self.pressed = _pressed;
 }
 
 - (void)setRadius:(CGFloat)radius {
@@ -122,16 +142,29 @@
     if ([_material isKindOfClass:NSBox.class]) {
         ((NSBox *)_material).cornerRadius = radius;
     } else if (@available(macOS 26.0, *)) {
-        ((NSGlassEffectView *)_material).cornerRadius = radius;
+        if ([_material isKindOfClass:NSGlassEffectView.class]) {
+            ((NSGlassEffectView *)_material).cornerRadius = radius;
+        }
     }
 }
 
-- (void)setGlassTint:(NSColor *)color {
-    _glassTint = [color copy];
-    if (@available(macOS 26.0, *)) {
-        if ([_material isKindOfClass:NSGlassEffectView.class]) {
-            ((NSGlassEffectView *)_material).tintColor = _glassTint;
-        }
+- (void)setDark:(BOOL)dark {
+    _dark = dark;
+    self.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
+- (void)setButtonBezel:(BOOL)buttonBezel {
+    if (_buttonBezel == buttonBezel) return;
+    _buttonBezel = buttonBezel;
+    [self updateMaterial:nil];
+}
+
+- (void)setPressed:(BOOL)pressed {
+    _pressed = pressed;
+    if ([_material isKindOfClass:NSButton.class]) {
+        [(NSButton *)_material highlight:pressed];
+    } else if ([_material isKindOfClass:NSBox.class]) {
+        ((NSBox *)_material).fillColor = pressed ? NSColor.selectedControlColor : NSColor.controlBackgroundColor;
     }
 }
 @end
@@ -142,7 +175,9 @@
 @implementation PepperGlassManager
 RCT_EXPORT_MODULE()
 RCT_EXPORT_VIEW_PROPERTY(radius, CGFloat)
-RCT_EXPORT_VIEW_PROPERTY(glassTint, UIColor)
+RCT_EXPORT_VIEW_PROPERTY(dark, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(buttonBezel, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(pressed, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(toolbarButton, BOOL)
 
 - (NSView *)view { return [PepperGlass new]; }

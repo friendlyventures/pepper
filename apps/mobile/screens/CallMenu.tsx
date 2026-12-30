@@ -5,12 +5,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { OverKeyboardView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 
-import { callable, callUnavailable, type CallKind, isCallContact } from '../calling';
+import { chooseCall, type CallChoice, isCallContact } from '../calling';
 import { useChat } from '../chatContext';
-import type { ChatsProps, Person } from '../model';
+import type { Person } from '../model';
 import { showAlert } from '../showAlert';
+import { AttachedSheet, usePhoneSheet, useSheetMotion } from './AttachedSheet';
 import { CallRoster } from './CallRoster';
-import { callKinds } from './CallVideo';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { mediaControl, themedStyles } from './theme';
@@ -56,7 +56,9 @@ export function useCover(close: Dismiss) {
 
 // Android needs its own dialog touch dispatcher, including for a second
 // layer over a call. On iOS keep the composer's native responder and insets.
-export function CallLayer({ close, children, full }: { close: () => void; children: ReactNode; full?: boolean }) {
+export function CallLayer({ close, children, full, sheet }: {
+  close: () => void; children: ReactNode; full?: boolean; sheet?: boolean;
+}) {
   const covered = useCover(close);
   // Android's Modal copies status icon contrast from the activity only
   // when it opens. Give the stack's light call icons a commit first.
@@ -69,7 +71,7 @@ export function CallLayer({ close, children, full }: { close: () => void; childr
   if (!ready) return null;
   const content = <GestureHandlerRootView style={{ flex: 1 }} accessibilityViewIsModal={!covered} accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} onAccessibilityEscape={close}>
-      {!full && <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={shade} onPress={close} />}
+      {!full && !sheet && <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={shade} onPress={close} />}
       {children}
     </GestureHandlerRootView>;
   if (Platform.OS === 'android') {
@@ -82,33 +84,54 @@ export function CallLayer({ close, children, full }: { close: () => void; childr
 
 const shade = { ...StyleSheet.absoluteFill, backgroundColor: mediaControl.fill };
 
-// A declined availability check must never leave a waiting call or chooser
-// that could spring open when the other device comes online.
-export function canChooseCall(chat: ChatsProps, person: Person) {
-  const reason = person.group ? undefined : callUnavailable(chat, person);
-  if (reason) showAlert('Call unavailable', reason);
-  return !reason && callable(chat, person);
+const actions = [
+  { kind: 'voice', icon: 'phone', title: 'Voice call', compact: 'Voice' },
+  { kind: 'video', icon: 'video', title: 'Video call', compact: 'Video' },
+  { kind: 'screen', icon: 'rectangle.on.rectangle', title: 'Call and share screen', compact: 'Call & share' },
+] as const;
+
+export function ProfileCalls({ person }: { person: Person }) {
+  const chat = useChat();
+  const { s, color, base } = useStyles();
+  if (!isCallContact(chat, person)) return null;
+  return <View style={s.actions}>
+    {actions.map(({ kind, icon, title, compact }) =>
+      <Pressable key={kind} testID={'profile-' + kind} accessibilityRole="button" accessibilityLabel={title}
+        onPress={() => {
+          const reason = chooseCall(chat, person, kind);
+          if (reason) showAlert('Call unavailable', reason);
+        }} style={({ pressed }) => [s.action, pressed && base.pressed]}>
+        <SymbolView name={icon} size={22} tintColor={color.primary} />
+        <Text style={s.caption}>{compact}</Text>
+      </Pressable>)}
+  </View>;
 }
 
 export function useCallChooser(person?: Person, split?: boolean) {
   const chat = useChat();
   const [target, setTarget] = useState<string>();
   useFocusEffect(useCallback(() => () => setTarget(undefined), []));
-  const visible = person && (person.group ? callable(chat, person) : isCallContact(chat, person));
-  const open = target && visible && target === person.id && callable(chat, person);
+  const visible = person && (person.group ? !person.deleted && person.group.members.length === 3 : isCallContact(chat, person));
+  const open = target && visible && target === person.id && !chat.calls?.current;
   if (target && !open) setTarget(undefined);
   if (!visible) return;
   return {
-    show: () => { if (canChooseCall(chat, person)) setTarget(person.id); },
+    show: () => {
+      if (chat.calls?.current) showAlert('Call unavailable', 'Finish your current call before starting another.');
+      else setTarget(person.id);
+    },
     menu: open && <CallChooser person={person} split={split} close={() => setTarget(undefined)} />,
   };
 }
 
 export function CallChooser({ person, close, split }: { person: Person; close: () => void; split?: boolean }) {
-  const chat = useChat();
   const { s } = useStyles();
   const { paddingTop, bottom, fold, paddingLeft, paddingRight } = useScreen();
-  if (!callable(chat, person)) return null;
+  const phone = usePhoneSheet() && !split;
+  const motion = useSheetMotion(phone, close);
+  if (phone) return <CallLayer close={motion.dismiss} sheet>
+    <CallSheet person={person} close={close} motion={motion} />
+  </CallLayer>;
   return <CallLayer close={close}>
     <View pointerEvents="box-none" style={[s.frame, split && s.wide, {
       paddingLeft: paddingLeft + (fold ? fold.start + fold.gap : 0) + 12, paddingRight: paddingRight + 12,
@@ -119,31 +142,42 @@ export function CallChooser({ person, close, split }: { person: Person; close: (
   </CallLayer>;
 }
 
-export function CallOptions({ person, close, compact }: { person: Person; close: () => void; compact?: boolean }) {
+export function CallSheet({ person, close, motion }: {
+  person: Person; close: Dismiss; motion: ReturnType<typeof useSheetMotion>;
+}) {
+  return <AttachedSheet motion={motion}>
+    <CallOptions person={person} close={close} motion={motion} />
+  </AttachedSheet>;
+}
+
+export function CallOptions({ person, close, compact, motion }: {
+  person: Person; close: Dismiss; compact?: boolean; motion?: ReturnType<typeof useSheetMotion>;
+}) {
   const chat = useChat();
   const { s, base, color } = useStyles();
   const reduced = useReducedMotion();
-  if (!callable(chat, person)) return null;
-  function choose(kind: CallKind) {
+  function choose(kind: CallChoice) {
+    if (motion?.closing.get()) return;
     close();
-    if (canChooseCall(chat, person) && callable(chat, person, kind)) chat.calls?.start(person.id, kind);
+    const reason = chooseCall(chat, person, kind);
+    if (reason) showAlert('Call unavailable', reason);
   }
-  return <Animated.View testID="call-choices" entering={reduced ? undefined : FadeInDown.duration(160)}
-    style={[s.sheet, compact && s.compact]}>
+  return <Animated.View testID="call-choices" entering={reduced || motion ? undefined : FadeInDown.duration(160)}
+    style={[motion ? s.attached : s.sheet, compact && s.compact]}>
     <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
       <View style={s.contact}>
         <Avatar person={person} size={38} />
         <Text accessibilityRole="header" style={[base.title, { flex: 1 }]}>{person.name}</Text>
-        <IconButton name="xmark" label="Close" onPress={close} />
+        <IconButton name="xmark" label="Close" onPress={motion?.dismiss ?? close} />
       </View>
       {person.group && <CallRoster group={person} />}
-      {callKinds.map(kind => {
-        if (!callable(chat, person, kind)) return null;
-        const label = person.group ? 'Start voice call' : kind === 'voice' ? 'Voice call' : 'Video call';
+      {actions.map(({ kind, icon, title }) => {
+        if (person.group && kind !== 'voice') return null;
+        const label = person.group ? 'Start voice call' : title;
         return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label} testID={'choose-' + kind}
           onPress={() => choose(kind)} style={({ pressed }) => [s.choice, person.group && s.start,
             pressed && (person.group ? base.pressed : s.pressed)]}>
-          <SymbolView name={kind === 'voice' ? 'phone' : 'video'} tintColor={person.group ? color.onPrimary : color.text} size={22} />
+          <SymbolView name={icon} tintColor={person.group ? color.onPrimary : color.text} size={22} />
           <Text style={[s.label, person.group && s.startLabel]}>{label}</Text>
         </Pressable>;
       })}
@@ -152,8 +186,13 @@ export function CallOptions({ person, close, compact }: { person: Person; close:
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
+  actions: { flexDirection: 'row', gap: 8, marginBottom: 20 },
+  action: { flex: 1, borderRadius: 18, borderCurve: 'continuous', backgroundColor: color.surface,
+    justifyContent: 'center', alignItems: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 3 },
+  caption: { color: color.primary, fontSize: 14, fontWeight: '500', textAlign: 'center' },
   frame: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
   wide: { alignItems: 'flex-end', justifyContent: 'flex-start' },
+  attached: { width: '100%', flexShrink: 1, paddingHorizontal: 18, paddingTop: 4 },
   sheet: { width: '100%', maxWidth: 420, maxHeight: '100%', backgroundColor: color.background, borderRadius: 28, padding: 12 },
   compact: { maxWidth: 264, borderRadius: 20 },
   contact: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 6, paddingBottom: 10,

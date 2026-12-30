@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import { useFocusEffect } from 'expo-router';
+import { Link, useFocusEffect } from 'expo-router';
 import { type Ref, useCallback, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import Animated, {
@@ -8,7 +8,6 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useChat } from '../chatContext';
-import { useCallChooser } from './CallMenu';
 import { headerTravel } from '../headerMotion';
 import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
@@ -66,11 +65,9 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const inlineBack = !split && !vertical;
   const observe = chat.calls?.observe;
   useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
-  const chooser = useCallChooser(contact?.id === peer ? contact : undefined, split);
 
   // All controls track the same finger position, including reversals.
   const effect = useAnimatedProps(() => ({ progress: progress.value }));
-  const fade = useAnimatedStyle(() => ({ opacity: 1 - progress.value }));
   const lift = useAnimatedStyle(() => ({
     transform: [{ translateY: reduceMotion ? 0 : -headerTravel * progress.value }],
     ...(Platform.OS !== 'ios' && {
@@ -83,14 +80,9 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     (next, previous) => { if (next !== previous) scheduleOnRN(setHidden, next); },
   );
 
-  function action(icon: 'phone' | 'magnifyingglass', testID: string, label: string, onPress: () => void) {
+  function action(icon: 'magnifyingglass', testID: string, label: string, onPress: () => void) {
     if (!Capsule) return <IconButton name={icon} testID={testID} label={label} onPress={onPress} />;
-    // The handset mounts as eligibility changes. Mounting a SwiftUI capsule
-    // mid-chat can paint its content a safe-area inset below the hit target.
-    if (icon === 'phone') return <Animated.View style={fade}>
-      <IconButton name={icon} testID={testID} label={label} onPress={onPress} />
-    </Animated.View>;
-    // Keep Pressable stable as the native blur tracks the header's motion.
+    // Keep the hit target outside the native effect, just like the profile pill.
     return <Pressable testID={testID}
       accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => !glass && pressed && base.pressed}>
       <Capsule pointerEvents="box-none" animatedProps={effect}>
@@ -101,15 +93,17 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     </Pressable>;
   }
 
-  // Link.Preview owns the lift. Expanding the glass too would crop the
-  // avatar when UIKit snapshots the original bounds for the context menu.
+  // Zoom just the portrait. Link.Preview owns the long-press lift of the
+  // whole capsule so a second glass expansion cannot crop its snapshot.
+  const portrait = contact && <View collapsable={false}>
+    <Avatar person={contact} size={32} />
+    <OnlineDot online={present} size={32} colors={color} background={color.surface} reduceMotion={reduceMotion} />
+  </View>;
+  const zoom = Platform.OS === 'ios' && parseFloat(Platform.Version) >= 18 && !reduceMotion && !contact?.deleted;
   const label = (
     <View style={s.contents} collapsable={false}>
       <ControlSurface radius={actionSize / 2} fallback={color.surface} />
-      {contact && <View>
-        <Avatar person={contact} size={32} />
-        <OnlineDot online={present} size={32} colors={color} background={color.surface} reduceMotion={reduceMotion} />
-      </View>}
+      {zoom && portrait ? <Link.AppleZoom>{portrait}</Link.AppleZoom> : portrait}
       <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.name}>{name}</Text>
       {contact && <SymbolView name="chevron.right" weight="bold" tintColor={color.muted} size={12} />}
     </View>
@@ -131,10 +125,8 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       </Animated.View>
       {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {chooser && action('phone', 'call-conversation', 'Call ' + name, chooser.show)}
         {action('magnifyingglass', 'search-conversation', 'Search messages', search)}
       </Animated.View>}
-      {chooser?.menu}
     </View>
   );
 }

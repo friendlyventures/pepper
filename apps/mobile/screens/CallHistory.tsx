@@ -2,13 +2,14 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { callable, isCallContact } from '../calling';
+import { isCallContact } from '../calling';
 import { callEventLabel } from '../callTimeline';
 import { useChat } from '../chatContext';
 import { isGroupId } from '../groups';
 import type { Person } from '../model';
 import { useChatTimestamp } from '../useChatTimestamp';
-import { CallLayer, CallOptions, canChooseCall } from './CallMenu';
+import { SheetBackground, usePhoneSheet, useSheetMotion } from './AttachedSheet';
+import { CallLayer, CallOptions, CallSheet } from './CallMenu';
 import { useScreen } from './Screen';
 import { mediaControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
@@ -31,16 +32,18 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
   const people = useMemo(() => new Map(contacts.map(person => [person.id, person])), [contacts]);
   const rows = useMemo(() => (calls?.history ?? []).filter(item => !missed || item.outcome === 'missed')
     .sort((a, b) => b.startedAt - a.startedAt), [calls?.history, missed]);
+  const person = target && people.get(target);
+  const choose = person && isCallContact(chat, person) && !calls?.current ? person : undefined;
+  const cancel = () => setTarget(undefined);
+  const phone = usePhoneSheet() && !width;
+  const motion = useSheetMotion(!!(phone && choose && focused && calls?.historyOpen), cancel, true);
   if (!focused || !calls?.historyOpen) {
     if (target) setTarget(undefined);
     return null;
   }
-  const person = target && people.get(target);
-  const choose = person && callable(chat, person) ? person : undefined;
   if (target && !choose) setTarget(undefined);
-  const cancel = () => setTarget(undefined);
   const close = () => calls.closeHistory();
-  return <CallLayer close={choose ? cancel : close}>
+  const list = (
     <View pointerEvents="box-none" style={[s.flex, { paddingLeft, paddingRight }]}>
       <View testID="call-history" style={[s.panel, { width: fold?.start ?? width ?? '100%', paddingTop, paddingBottom: bottom }]}>
         <View style={s.flex} accessibilityElementsHidden={!!choose} importantForAccessibility={choose ? 'no-hide-descendants' : 'auto'}>
@@ -78,16 +81,21 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
                 </Pressable>
                 {available && isCallContact(chat, peer) &&
                   <IconButton name="phone" label={'Call ' + peer.name}
-                    onPress={() => { if (canChooseCall(chat, peer)) setTarget(peer.id); }} />}
+                    onPress={() => setTarget(peer.id)} />}
               </View>;
             }} />
         </View>
-        {choose && <View style={[s.confirm, { paddingTop: paddingTop + 12, paddingBottom: Math.max(16, bottom) }]} accessibilityViewIsModal>
+        {!phone && choose && <View style={[s.confirm, { paddingTop: paddingTop + 12, paddingBottom: Math.max(16, bottom) }]} accessibilityViewIsModal>
           <Pressable accessibilityLabel="Cancel" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} />
           <CallOptions person={choose} close={cancel} />
         </View>}
       </View>
     </View>
+  );
+  if (!phone) return <CallLayer close={choose ? cancel : close}>{list}</CallLayer>;
+  return <CallLayer close={choose ? motion.dismiss : close} sheet>
+    <SheetBackground progress={motion.progress}>{list}</SheetBackground>
+    {choose && <CallSheet person={choose} close={cancel} motion={motion} />}
   </CallLayer>;
 }
 

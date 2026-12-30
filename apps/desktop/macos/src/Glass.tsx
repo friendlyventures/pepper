@@ -1,19 +1,55 @@
 import React from 'react';
-import { Animated, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native';
+import {
+  Animated, Pressable, requireNativeComponent, StyleSheet, View,
+  type PressableProps, type StyleProp, type ViewProps, type ViewStyle,
+} from 'react-native';
 
-import { colorsById, isDarkTheme, useAppearance } from '../../../mobile/appearance';
+import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
 
-const Material = Animated.createAnimatedComponent(requireNativeComponent<ViewProps & { radius: number; glassTint?: string; toolbarButton?: boolean }>('PepperGlass'));
+const Material = Animated.createAnimatedComponent(requireNativeComponent<ViewProps & {
+  radius: number; dark: boolean; buttonBezel?: boolean; pressed?: boolean; toolbarButton?: boolean;
+}>('PepperGlass'));
 
-export function Glass({ radius = 18, toolbarButton = false, backdropTop, children, ...props }: ViewProps & {
-  radius?: number; toolbarButton?: boolean; backdropTop?: Animated.AnimatedInterpolation<number>;
+export function Glass({ radius = 18, backdropTop, children, ...props }: ViewProps & {
+  radius?: number; backdropTop?: Animated.AnimatedInterpolation<number>;
 }) {
-  const { active } = useAppearance();
-  // Use the theme's text color at 10% to soften the white sheen over pale backgrounds.
-  const tint = isDarkTheme(active) ? undefined : colorsById[active].text + '1a';
+  const dark = isDarkTheme(useAppearance().active);
   return <View {...props}>
-    {/* The native view adapter may retain the last tint when a prop is omitted. */}
-    <Material key={tint ?? 'untinted'} radius={radius} glassTint={tint} toolbarButton={toolbarButton} style={[StyleSheet.absoluteFill, backdropTop && { top: backdropTop }]} />
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Material dark={dark} radius={radius} style={[StyleSheet.absoluteFill, backdropTop && { top: backdropTop }]} />
+    </View>
     {children}
   </View>;
 }
+
+// Let AppKit draw and highlight the bezel. The existing Pressable remains the
+// sole responder for clicks, drag cancellation, long presses and keyboard use.
+export function GlassBezel({ pressed, radius, dark, toolbarButton }: {
+  pressed: boolean; radius: number; dark?: boolean; toolbarButton?: boolean;
+}) {
+  const theme = useAppearance().active;
+  return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <Material buttonBezel pressed={pressed} toolbarButton={toolbarButton} radius={radius}
+      dark={dark ?? isDarkTheme(theme)} style={StyleSheet.absoluteFill} />
+  </View>;
+}
+
+export function GlassButton({ label, toolbarButton, dark, radius = 18, style, disabled, children, ...props }:
+  Omit<PressableProps, 'style'> & {
+    label: string; toolbarButton?: boolean; dark?: boolean; radius?: number;
+    style?: StyleProp<ViewStyle>; ref?: React.Ref<View>;
+  }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} focusable={!disabled} enableFocusRing mouseDownCanMoveWindow={false}
+    disabled={disabled} accessibilityState={{ disabled: !!disabled }} {...props}
+    style={[styles.button, { borderRadius: radius }, style, disabled && styles.disabled]}>
+    {state => <>
+      <GlassBezel pressed={state.pressed} toolbarButton={toolbarButton} radius={radius} dark={dark} />
+      {typeof children === 'function' ? children(state) : children}
+    </>}
+  </Pressable>;
+}
+
+const styles = StyleSheet.create({
+  button: { alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
+  disabled: { opacity: 0.45, cursor: 'auto' },
+});

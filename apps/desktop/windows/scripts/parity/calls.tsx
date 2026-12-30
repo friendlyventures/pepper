@@ -38,7 +38,7 @@ async function settle() {
 
 async function exercise(update: (value: CallActions) => void) {
   const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-  const handset = () => get('button[aria-label="Call River Park"]');
+  const callback = () => get('.chat-call-event button');
   const click = (selector: string, label: string) => {
     const buttons = [...document.querySelectorAll<HTMLButtonElement>(selector + ' button')];
     const button = buttons.find(b => b.textContent?.trim() === label);
@@ -63,7 +63,7 @@ async function exercise(update: (value: CallActions) => void) {
   if (log.pop() !== 'close') throw Error('History must close on navigation');
   update(calls);
   await settle();
-  if (!handset().nextElementSibling?.matches('.chat-find')) throw Error('Missing handset before Search');
+  if (get('.chat-head [aria-label="Call River Park"]') || !get('.chat-head .chat-find')) throw Error('Expected profile entry, no handset');
   const editor = get('textarea[aria-label="Message"]') as HTMLTextAreaElement;
   editor.focus();
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Keep my draft');
@@ -72,13 +72,6 @@ async function exercise(update: (value: CallActions) => void) {
   const list = get('.chat-scroll');
   list.scrollTop = 95;
   await settle();
-  handset().click();
-  await settle();
-  if (get('dialog[open]').textContent?.includes('Video call')) throw Error('Unimplemented camera advertised');
-  (get('dialog[open]') as HTMLDialogElement).requestClose();
-  await settle();
-  if (document.activeElement !== editor || editor.value !== 'Keep my draft' || list.scrollTop !== 95 ||
-      log.join() !== 'history') throw Error('Cancel changed draft, focus, position or call state');
   const records = list.querySelectorAll<HTMLElement>('.chat-call-event');
   if (records.length !== 2 || !records[0].textContent?.includes('Missed voice call') ||
       !records[1].textContent?.includes('Outgoing video call · 1:12')) throw Error('Transcript call history out of order');
@@ -89,20 +82,20 @@ async function exercise(update: (value: CallActions) => void) {
   await settle();
   if (document.activeElement !== editor || list.scrollTop !== 95 || editor.value !== 'Keep my draft' ||
       log.join() !== 'history') throw Error('Transcript call back disturbed the conversation');
-  handset().focus();
-  handset().click();
+  callback().click();
   await settle();
+  if (!document.activeElement?.matches('button[aria-label="Cancel"]') ||
+      !get('dialog[open]').textContent?.includes('Call and share screen')) throw Error('Missing safe focus or screen option');
   update({ ...calls, busy: true });
   await settle();
-  if (!handset() || get('dialog[open]')) throw Error('Stale chooser or missing handset during an active call');
-  handset().click();
+  click('dialog[open]', 'Voice call');
   await settle();
-  if (!get('dialog[open] [role=status]') || get('dialog[open]').textContent?.includes('Voice call')) throw Error('Missing busy reason');
+  if (!get('dialog[open] [role=alert]')) throw Error('Missing busy reason');
   update(calls);
   await settle();
-  click('dialog[open]', 'OK');
+  get('dialog[open] button[aria-label="Cancel"]').click();
   await settle();
-  if (log.length !== 1 || get('dialog[open]')) throw Error('Availability changed the meaning of OK');
+  if (log.length !== 1 || get('dialog[open]')) throw Error('Availability change started a call');
   const call: LiveCall = { id: 'abc', peer: 'river', kind: 'video', phase: 'incoming', muted: false, minimized: false };
   function live(fields: Partial<LiveCall>) {
     update({ ...calls, video: true, busy: true, current: { ...call, ...fields } });
@@ -158,17 +151,21 @@ async function exercise(update: (value: CallActions) => void) {
   (get('.voice-call') as HTMLDialogElement).requestClose();
   await settle();
   await settle();
-  handset().click();
+  callback().click();
   await settle();
-  if (get('dialog[open]').textContent?.includes('Video call')) throw Error('Video needs a native renderer');
+  click('dialog[open]', 'Video call');
+  await settle();
+  if (!get('dialog[open] [role=alert]') || log.length !== 1) throw Error('No renderer must not start a call');
   click('dialog[open]', 'Voice call');
   await settle();
   get('.chat-person').click();
   await settle();
-  click('.win-peer-profile', 'Call');
+  const actions = [...document.querySelectorAll('.profile-call-actions button')].map(node => node.textContent);
+  if (actions.join() !== 'Voice,Video,Call & share,Search') throw Error('Missing profile actions: ' + actions);
+  click('.profile-call-actions', 'Call & share');
   await settle();
-  if (get('dialog[open]').textContent?.includes('Video call')) throw Error('Profile offered an unsupported call');
-  click('dialog[open]', 'Voice call');
+  if (!get('.win-profile-body [role=alert]') || get('dialog[open]')) throw Error('Unavailable share must explain without placing a call');
+  click('.profile-call-actions', 'Voice');
   if (log.join() !== 'history,river/voice,river/voice') throw Error('Unexpected call dispatch ' + log);
 }
 

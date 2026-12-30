@@ -6,6 +6,7 @@ import { avatarUri } from '../../../mobile/avatarUri';
 import { useChat } from '../../../mobile/chatContext';
 import { fileAuthor, posted, profileCategories, profilePage, profilePreviewActions, profilePreviewLayout } from '../../shared/chatProfile';
 import { chatToolbar, compactChat, wideChat, type SidebarAction } from '../../shared/transcript';
+import { isCallContact } from '../../../mobile/calling';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { railWidth, sidebarWidth, type windowMode } from '../../shared/inboxLayout';
 import { useGroupConnection } from '../../shared/useGroupConnection';
@@ -22,7 +23,8 @@ import { useSharedMedia } from '../../../mobile/useSharedMedia';
 import { useGallery } from '../../../mobile/useConversationHistory';
 import { AttachmentRow } from './AttachmentRow';
 import { MessageClip } from './Clips';
-import { Glass } from './Glass';
+import { ProfileTransition } from './ProfileTransition';
+import { Glass, GlassButton } from './Glass';
 import { useAction, usePhotoEditor } from './Panels';
 import { renderPhoto, usePhotoGallery } from './PhotoGallery';
 import { pickProfilePhoto, ProfileAvatar } from './ProfileAvatar';
@@ -33,7 +35,7 @@ const icons: Record<SharedKind, string> = {
   links: 'link', voice: 'mic', gifs: 'play.rectangle.on.rectangle',
 };
 
-function ContactPhoto({ peer, photo }: { peer: Person; photo: string }) {
+function ContactPhoto({ peer, photo, size }: { peer: Person; photo: string; size: number }) {
   const gallery = React.useId();
   const [failed, setFailed] = useState<string>();
   // A single mounted photo can open the native panel independently of
@@ -41,10 +43,10 @@ function ContactPhoto({ peer, photo }: { peer: Person; photo: string }) {
   React.useLayoutEffect(() => () => {
     NativeModules.MacWindow.dismissPhoto(gallery);
   }, [gallery, photo]);
-  if (failed === photo) return <Avatar person={{ ...peer, photo: undefined }} size={42} />;
+  if (failed === photo) return <Avatar person={{ ...peer, photo: undefined }} size={size} />;
   return <MacPressable accessibilityRole="button" accessibilityLabel="View profile photo" focusable
     onPress={() => NativeModules.MacWindow.showPhoto(gallery, peer.id)}
-    style={({ pressed }) => ({ width: 42, height: 42, borderRadius: 21, overflow: 'hidden',
+    style={({ pressed }) => ({ width: size, height: size, borderRadius: size / 2, overflow: 'hidden',
       cursor: 'pointer', opacity: pressed ? 0.7 : 1 })}>
     {renderPhoto(gallery, peer.id, avatarUri(photo), () => setFailed(photo))}
   </MacPressable>;
@@ -111,24 +113,25 @@ export function ProfilePreview({ peer, close, profile, search, reduce, pane }: {
 
 type ProfileNav = { mode: ReturnType<typeof windowMode>; sidebar?: SidebarAction };
 
-function Header({ peer, page, back, presence, reduceMotion = true, photoControls, search, mode, sidebar }: ProfileNav & {
-  peer: Person; page: ReturnType<typeof profilePage>; back: () => void;
+function Header({ peer, overview, page, back, presence, reduceMotion = true, photoControls, search, mode, sidebar }: ProfileNav & {
+  peer: Person; overview?: boolean; page: ReturnType<typeof profilePage>; back: () => void;
   search?: () => void;
   presence?: ReturnType<typeof useProfilePresence>; reduceMotion?: boolean; photoControls?: React.ReactNode;
 }) {
   const c = useColors();
   const inset = mode === 'wide' ? wideChat.inset : compactChat.inset;
-  const group = page.groupOverview;
-  const portrait = <View>
+  const size = overview ? chatToolbar.profilePhoto : 42;
+  const hiddenIdentity = React.useContext(ProfileTransition)?.moving === peer.id && { opacity: 0 };
+  const portrait = <View style={hiddenIdentity}>
     {page.portrait ?
-      <ContactPhoto key={peer.id} peer={peer} photo={page.portrait} /> :
-      <Avatar person={peer} size={group ? chatToolbar.groupPhoto : 42} />}
-    {!peer.group && presence && <OnlineDot size={42} online={presence.online} reduceMotion={reduceMotion}
+      <ContactPhoto key={peer.id} peer={peer} photo={page.portrait} size={size} /> :
+      <Avatar person={peer} size={size} />}
+    {!peer.group && presence && <OnlineDot size={size} online={presence.online} reduceMotion={reduceMotion}
       colors={c} background={c.background} />}
   </View>;
-  const title = <View style={[group ? styles.groupTitle : s.fill, { gap: 2 }]}>
+  const title = <View style={[overview ? styles.profileTitle : s.fill, { gap: 2 }]}>
     <Text accessibilityRole="header" numberOfLines={page.titleLines}
-      style={[s.name, { color: c.text, fontSize: 16 }, group && { textAlign: 'center' }]}>
+      style={[s.name, { color: c.text, fontSize: 16 }, overview && { textAlign: 'center', lineHeight: 19 }, hiddenIdentity]}>
       {page.title}
     </Text>
     {page.subtitle ? <Text numberOfLines={1} style={[s.note, { color: c.muted }]}>{page.subtitle}</Text> :
@@ -137,19 +140,18 @@ function Header({ peer, page, back, presence, reduceMotion = true, photoControls
   </View>;
   return <View style={{ paddingHorizontal: inset, paddingTop: chatToolbar.top, paddingBottom: 10 }}>
     <View style={[s.row, { alignItems: 'flex-start', gap: chatToolbar.gap }]}>
-      <Glass toolbarButton>
-        <Button label={page.back} onPress={back} style={toolbarCircle}>
-          <Glyph name="chevron.left" size={16} color={c.primary} />
-        </Button>
-      </Glass>
-      {group ? <View style={[s.fill, { alignItems: 'center',
-        paddingLeft: sidebar ? chatToolbar.size + chatToolbar.gap : 0 }]}>{portrait}</View> :
+      <GlassButton toolbarButton label={page.back} onPress={back} style={toolbarCircle}>
+        <Glyph name="chevron.left" size={16} color={c.primary} />
+      </GlassButton>
+      {overview ? <View style={[s.fill, { alignItems: 'center',
+        paddingLeft: search && sidebar ? chatToolbar.size + chatToolbar.gap : 0,
+        paddingRight: !search && !sidebar ? chatToolbar.size + chatToolbar.gap : 0 }]}>{portrait}</View> :
         <View style={[s.row, s.fill, { maxWidth: chatToolbar.contentWidth, marginHorizontal: 'auto' }]}>
           {portrait}{title}
         </View>}
       <ToolbarActions search={peer.deleted ? undefined : search} sidebar={sidebar} />
     </View>
-    {group && title}
+    {overview && title}
   </View>;
 }
 
@@ -167,11 +169,9 @@ function BotEditor({ peer, editor }: { peer: Person; editor: NonNullable<ReturnT
   return <View style={[s.fill, styles.page]}>
     <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <View style={[s.row, { paddingHorizontal: 12, paddingVertical: 10, gap: 12 }]}>
-        <Glass>
-          <Button label="Cancel editing bot profile" disabled={busy} onPress={cancel} style={{ width: 36, height: 36, borderRadius: 18 }}>
-            <Glyph name="chevron.left" size={16} color={c.primary} />
-          </Button>
-        </Glass>
+        <GlassButton label="Cancel editing bot profile" disabled={busy} onPress={cancel} style={{ width: 36, height: 36, borderRadius: 18 }}>
+          <Glyph name="chevron.left" size={16} color={c.primary} />
+        </GlassButton>
         <ProfileAvatar person={{ ...peer, name: editor.name, photo: editor.photo }} size={72} choose={choose} />
         <View style={[s.fill, { gap: 4 }]}>
           <Field autoFocus placeholder="Bot name" value={editor.name} onChangeText={editor.setName}
@@ -245,6 +245,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
     ? value => groups.setPhoto(peer.id, value) : undefined, action);
   const presence = useProfilePresence(peer, chat);
   const limited = member === 'member';
+  const direct = !limited && isCallContact(chat, peer);
   const { counts, loading } = useSharedMedia(limited ? '' : peer.id, chat);
   const editor = useBotProfileEditor(chat, peer);
   if (editor?.editing) return <BotEditor peer={peer} editor={editor} />;
@@ -252,11 +253,11 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
   if (member) page.back = 'Back to group';
   const categories = profileCategories(counts);
   return <View style={s.fill}>
-    <Header mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={search} presence={presence} reduceMotion={reduceMotion} photoControls={photo.controls} />
+    <Header overview={!member && !peer.saved && !peer.deleted} mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={direct ? undefined : search} presence={presence} reduceMotion={reduceMotion} photoControls={photo.controls} />
     {action.feedback && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{action.feedback}</View>}
     <ScrollView style={styles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
-      {!limited && <CallButton key={peer.id} peer={peer} source="profile"/>}
+      {!limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
       {!!page.bio && <View style={{ padding: 12, gap: 4 }}>
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>
@@ -407,7 +408,7 @@ export function SharedMediaPage({ peer, kind, active, back, reduceMotion, mode, 
 const gap = 3;
 const gridInset = 12;
 const styles = StyleSheet.create({
-  groupTitle: { width: '100%', alignSelf: 'center', alignItems: 'center', maxWidth: chatToolbar.contentWidth, marginTop: 6 },
+  profileTitle: { width: '100%', alignSelf: 'center', alignItems: 'center', maxWidth: chatToolbar.contentWidth, marginTop: 6 },
   page: { width: '100%', maxWidth: chatToolbar.contentWidth, alignSelf: 'center' },
   category: { height: 38, gap: 16, paddingHorizontal: 12, borderRadius: 9, cursor: 'pointer' },
   item: { minHeight: 54, paddingHorizontal: 8, gap: 12, borderRadius: 8 },

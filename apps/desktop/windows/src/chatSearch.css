@@ -25,8 +25,7 @@
 .win-chat-nav button { justify-content: center; border-radius: 15px; color: var(--primary); }
 .win-chat-nav button[aria-expanded] { padding-inline: 5px; font-size: 13px; font-weight: 600; }
 .win-chat-nav button:enabled:hover { background: var(--selection); }
-.win-inbox:has(.win-chat-search.inline) .chat-scroll { scroll-padding-top: 88px; }
-.win-inbox:has(.win-chat-search.inline) .chat-history { padding-top: 88px; }
+.win-inbox:has(.win-chat-search.inline) .chat-scroll { --head: 88px; }
 .chat-row[data-search-hit] { background: color-mix(in srgb, var(--primary) 9%, transparent); border-radius: 10px; }
 /* Scoped matches already have a persistent highlight. Keep the landing
    animation lifecycle for navigation without layering a second tint. */

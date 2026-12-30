@@ -1,9 +1,9 @@
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video } from 'lucide-react';
-import type { CallRecord } from '../../../mobile/calling';
+import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, MonitorUp, PanelLeft, Phone, Search, Video, X } from 'lucide-react';
+import { isCallContact, type CallRecord } from '../../../mobile/calling';
 import { callEventTime, recordLabel } from '../../shared/callDisplay';
-import { useCalls } from '../../shared/useCalls';
+import { callOptions, shareCaption, useCallPrompt, useCalls, type CallPrompt } from '../../shared/useCalls';
 import { chatToolbar, type SidebarAction } from '../../shared/transcript';
 import { fileAuthor, posted, profileCategories, profilePage } from '../../shared/chatProfile';
 import { useGroupConnection } from '../../shared/useGroupConnection';
@@ -105,47 +105,75 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </>;
 }
 
-export function CallButton({ peer, source = 'history', record, selecting }: {
-  peer: Person; source?: 'chat' | 'profile' | 'history'; record?: CallRecord; selecting?: boolean;
+const callIcons = { voice: Phone, video: Video, screen: MonitorUp, search: Search };
+
+function CallChooser({ request, close }: { request: CallPrompt; close: () => void }) {
+  const { peer, roster } = request;
+  const { title, options, error, select } = useCallPrompt(request, !!setCallScene, close);
+  return <Dialog className="call-chooser" aria-label={title + ' · ' + peer.name} dismiss={close}>
+    <div className="call-chooser-title">
+      <h2>{title}</h2>
+      <button aria-label="Cancel" data-initial-focus onClick={close}><X size={16}/></button>
+    </div>
+    <div className="call-chooser-peer">
+      <Avatar person={peer} size={44}/><bdi>{peer.name}</bdi>
+    </div>
+    {roster.map(({ person, name }) => <div className="call-member" key={person.id}>
+      <Avatar person={person} size={28}/><bdi className="win-truncate">{name}</bdi>
+    </div>)}
+    <div className="call-choices">
+      {options.map(({ kind, title }) => {
+        const Icon = callIcons[kind];
+        return <button key={kind} onClick={() => select(kind)}>
+          <Icon size={18}/><span>{title}{kind === 'screen' && <small>{shareCaption}</small>}</span>
+        </button>;
+      })}
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </Dialog>;
+}
+
+export function CallButton({ peer, source = 'history', record, selecting, search }: {
+  peer: Person; source?: 'profile' | 'history'; record?: CallRecord; selecting?: boolean; search?: () => void;
 }) {
-  const { start, callChoices, roster, unavailable, eligible } = useCalls(peer, source, !!setCallScene);
-  const [dialog, show] = useState<{ reason?: string }>();
-  // An unavailable explanation never becomes a live call action underneath
-  // the pointer. A new tap checks availability again.
-  if (dialog && (!start || (!dialog.reason && !eligible))) show(undefined);
+  const profile = source === 'profile';
+  const { prompt, start } = useCalls(peer, profile, !!setCallScene);
+  const [dialog, show] = useState<CallPrompt>();
+  const [error, setError] = useState<string>();
   const title = record && recordLabel(record);
   const clock = record && callEventTime(record.startedAt);
   const content = record && <>
     <span data-missed={record.outcome === 'missed'}>{title}</span>
     <time>{clock}</time>
   </>;
-  if (!start || selecting) return content;
+  if (!prompt || selecting) {
+    if (dialog) show(undefined);
+    return content;
+  }
+  if (profile && !peer.group) {
+    const actions = [...callOptions, ...(search ? [{ kind: 'search', title: 'Search this chat', short: 'Search' } as const] : [])];
+    return <>
+      <div className="profile-call-actions">
+        {actions.map(({ kind, short, title }) => {
+          const Icon = callIcons[kind];
+          return <button key={kind} data-action={kind} aria-label={title} title={title}
+            onClick={() => kind === 'search' ? search?.() : setError(start(kind))}>
+            <Icon size={18}/>{short}
+          </button>;
+        })}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </>;
+  }
   const label = `Call ${peer.name}`;
-  const profile = source === 'profile';
   return <>
     <button className={record ? 'call-back' : profile ? 'win-action' : 'chat-round chat-glass'}
       aria-label={record ? title + ', ' + clock + '. ' + label : label} title={label}
       aria-haspopup="dialog" aria-expanded={!!dialog} onMouseDown={event => event.preventDefault()}
-      onClick={() => show({ reason: unavailable() })}>
-      {content ?? <>{!profile && <Glass/>}<Phone size={17}/>{profile && 'Call'}</>}
+      onClick={() => show(prompt)}>
+      {content ?? <>{!profile && <Glass/>}<Phone size={17}/>{profile && 'Voice call'}</>}
     </button>
-    {dialog && <Dialog data-glass="panel" className="chat-confirm" aria-label={label} dismiss={() => show(undefined)}>
-      <div className="win-form">
-        <h2 className="win-truncate" tabIndex={-1} data-initial-focus>{label}</h2>
-        {dialog.reason && <p role="status">{dialog.reason}</p>}
-        {roster.map(({ person, name }) => <div className="call-member" key={person.id}>
-          <Avatar person={person} size={28}/><bdi className="win-truncate">{name}</bdi>
-        </div>)}
-        {!dialog.reason && callChoices.map(({ kind, label }) =>
-          <button key={kind} className="win-action" onClick={() => {
-            const reason = start(kind);
-            show(reason ? { reason } : undefined);
-          }}>
-            {kind === 'voice' ? <Phone size={16}/> : <Video size={16}/>}{label}
-          </button>)}
-        <button className="win-action" onClick={() => show(undefined)}>{dialog.reason ? 'OK' : 'Cancel'}</button>
-      </div>
-    </Dialog>}
+    {dialog && <CallChooser request={dialog} close={() => show(undefined)}/>}
   </>;
 }
 
@@ -177,6 +205,8 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const editing = editor?.editing;
   const wasEditing = useRef(false);
   const groups = chat.groups;
+  const direct = member !== 'member' && isCallContact(chat, peer);
+  const profileFind = direct || peer.deleted ? undefined : find;
   const presence = useProfilePresence(peer, chat);
   const profile = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -195,6 +225,8 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const page = profilePage(peer, kind);
   if (member && !kind) page.back = 'Back to group';
   const photo = page.portrait;
+  const overview = !kind && !member && !peer.saved && !peer.deleted;
+  const size = overview ? chatToolbar.profilePhoto : 42;
   const [linkError, setLinkError] = useState(false);
   const { counts, items, more, loadMore, loading } = useSharedMedia(member === 'member' ? '' : peer.id, chat, kind);
   const rows = profileCategories(counts);
@@ -338,14 +370,14 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   return <>
   <section className="win-peer-profile" ref={profile} tabIndex={-1} aria-labelledby={titleId} inert={!!target}
     data-switch-blocked={working || draft !== undefined || undefined}>
-    <header className={page.groupOverview ? 'win-group-overview' : undefined}>
+    <header className={page.groupOverview ? 'win-overview win-group-overview' : overview ? 'win-overview' : undefined}>
       <button className="chat-round chat-glass" disabled={working}
         aria-label={draft !== undefined ? 'Cancel photo change' : page.back} onClick={goBack}><Glass/><ChevronLeft size={18}/></button>
       <span className="win-chat-photo">
         {photo ? <button aria-label="View profile photo" onClick={() => setPortrait(peer.id)}>
-          <Avatar person={peer} size={42}/>
+          <Avatar person={peer} size={size}/>
         </button> : <Avatar person={draft === undefined ? peer : { ...peer, photo: draft ?? undefined }}
-          size={page.groupOverview ? chatToolbar.groupPhoto : 42}/>}
+          size={size}/>}
         {!kind && !peer.group && <span aria-hidden><OnlineDot online={presence.online}/></span>}
       </span>
       <div className="win-profile-title">
@@ -356,15 +388,15 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
           </span>}
         {photoControls}
       </div>
-      {!kind && (find || sidebar) && <div className="win-profile-tools">
-        <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar} disabled={working || draft !== undefined}/>
+      {!kind && (profileFind || sidebar) && <div className="win-profile-tools">
+        <ToolbarActions find={profileFind} sidebar={sidebar} disabled={working || draft !== undefined}/>
       </div>}
     </header>
     {photoControls && feedback}
     <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
       <OverlayScrollbar/>
       <div className="win-profile-body" data-overview={!kind || undefined}>
-        {!kind && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile"/>}
+        {!kind && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile" search={find}/>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
           <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}
