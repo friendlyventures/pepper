@@ -232,10 +232,15 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     (path === '/v1/groups' && body && 'action' in body &&
       (body.action === 'sync' || body.action === 'photo' || body.action === 'read' || body.action === 'delivered' ||
         body.action === 'reaction' || body.action === 'preview' || (body.action === 'send' && !('image' in body && body.image))));
+  // Call sync has its own serial queue. Use the same bridge grace period
+  // after the native deadline so a missing callback cannot block later rings.
+  // Never infer failure of an answer, hangup or other decision from this timer.
+  const callSync = path === '/v1/calls' && body && 'action' in body &&
+    (body.action === 'sync' || (body.action === 'group' && 'op' in body && body.op === 'sync'));
   // Bound the wait for a one-use invitation too. Never retry it automatically:
   // a lost response may already have spent a grant on the node.
   const invitation = path === '/v1/contacts';
-  const { raw, cancelRequested } = observe || syncOrSend || invitation
+  const { raw, cancelRequested } = observe || syncOrSend || callSync || invitation
     ? await exchange(client, id, json, watchdog, observe)
     : { raw: await client.request(id, json), cancelRequested: false };
   let result: { status: number; body: T; nativeRelayAgeMs?: number | null; nativeNodePath?: NodePath | null };

@@ -67,7 +67,8 @@ export function subscribeReconnect(callback) {
   connected = callback;
   return () => { connected = undefined; };
 }
-export const requireOptionalNativeModule = () => null;
+let voiceEngine;
+export const requireOptionalNativeModule = name => name === 'PepperIroh' ? voiceEngine : null;
 export const requireNativeModule = () => ({
   request: async (_, frame) => JSON.stringify(await respond(JSON.parse(frame))),
   ...nativeTransfer,
@@ -841,6 +842,73 @@ test('a late desktop wait failure does not suppress the new route for 30 seconds
   stale.resolve(false);
   await setImmediate();
   assert.deepEqual(revisions, [1, 2]);
+});
+
+test('lost bridge callbacks release both call sync queues without timing out call decisions', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const late = Promise.withResolvers();
+  respond = () => late.promise;
+  const direct = assert.rejects(api.callRequest(device, { action: 'sync' }), /timed out/);
+  const group = assert.rejects(api.requestGroupCall(device, { action: 'group', op: 'sync' }), /timed out/);
+  const answer = api.callRequest(device, { action: 'accept', id: 'invite' });
+  t.mock.timers.tick(17_000);
+  late.resolve({ status: 200, body: { version: 1 } });
+  await Promise.all([direct, group]);
+  assert.deepEqual(await answer, { version: 1 });
+});
+
+test('mobile returns to ringing before a stale mailbox read finishes, without trusting a native hint', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const stale = Promise.withResolvers(), cues = [], listeners = new Set();
+  let change, incoming, mailboxReads = 0, checks = 0;
+  t.mock.method(AppState, 'addEventListener', (_, fn) => { change = fn; return { remove() {} }; });
+  t.after(() => { voiceEngine = undefined; });
+  voiceEngine = {
+    voiceOpen: assert.fail, voicePermission: assert.fail, voiceClose: assert.fail,
+    voiceMute: assert.fail, voiceConnect: assert.fail, voiceAlive: assert.fail,
+    incomingCallsSupported: true,
+    voiceTone: async (_, cue) => { cues.push(cue); return true; },
+    addListener(name, fn) {
+      assert.equal(name, 'onRingChange');
+      listeners.add(fn);
+      return { remove: () => listeners.delete(fn) };
+    },
+  };
+  respond = ({ path }) => {
+    if (path !== '/v1/calls') {
+      if (++mailboxReads > 1) return stale.promise;
+      return { status: 200, body: { ...page, messages: [], callsVersion: 1, callsRevision: 5 } };
+    }
+    checks++;
+    return { status: 200, body: { version: 1, peers: [], history: [], missed: 0, seen: 0, active: incoming } };
+  };
+  useMailbox(device, assert.fail, () => {}, {}, false);
+  await setImmediate();
+  assert.equal(checks, 1);
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(mailboxReads, 2);
+  change('background');
+  assert.equal(listeners.size, 0);
+  incoming = { id: 'first', peer: peer.id, direction: 'incoming', state: 'ringing', expiresAt: 29000 };
+  change('active');
+  await setImmediate();
+  assert.deepEqual(cues, ['incoming']);
+  assert.equal(listeners.size, 1);
+  incoming = null; // Answered on the paired desktop.
+  for (const hint of listeners) { hint({}); hint({}); }
+  await setImmediate();
+  assert.deepEqual(cues, ['incoming', 'stop']);
+  assert.equal(checks, 3);
+  for (const hint of listeners) hint({ tokenChanged: true });
+  change('background');
+  await setImmediate();
+  assert.equal(checks, 3);
+  assert.equal(listeners.size, 0);
+  stale.resolve({ status: 200, body: { ...page, callsVersion: 1, callsRevision: 6 } });
+  await setImmediate();
+  assert.equal(checks, 3);
 });
 
 test('returning to the foreground supersedes a stale group failure but never a revocation', async t => {
