@@ -38,6 +38,7 @@ const publicWorkflows = new Set([
   'codeql-windows-cpp.yml',
   'ios-native-build.yml',
   'ios-swift-security.yml',
+  'linux.yml',
   'node-docker-context.yml',
   'node-previews.yml',
   'public-source-guard.yml',
