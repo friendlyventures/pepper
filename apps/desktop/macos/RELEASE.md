@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.30 beta
+
+- Photos and messages stay visible as they scroll beneath the chat header.
+
 ## Pepper 1.1.29 beta
 
 - Paste a public link to preview it before sending. Remove the preview to send just the link.
