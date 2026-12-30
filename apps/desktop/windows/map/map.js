@@ -31,6 +31,16 @@ function coordinate() {
   return new mapkit.Coordinate(scene.latitude, scene.longitude);
 }
 
+// Only interactive map windows opt in. Never include the viewport in a
+// request URL. Older hosts and existing embedded previews send no flag.
+function cameraChanged() {
+  // MapKit's camera distance determines the horizontal span. Carry the
+  // distance per CSS pixel so a wider window shows more at the same scale.
+  if (!scene.trackCamera || !innerWidth) return;
+  const { latitude, longitude } = map.center;
+  send('camera', { latitude, longitude, distance: map.cameraDistance / innerWidth });
+}
+
 function createMap() {
   if (map || failed) return;
   try {
@@ -52,6 +62,17 @@ function createMap() {
       calloutEnabled: false,
     });
     map.addAnnotation(pin);
+    const view = scene.camera;
+    if (view && Number.isFinite(view.latitude) && Math.abs(view.latitude) <= 90 &&
+        Number.isFinite(view.longitude) && Math.abs(view.longitude) <= 180 &&
+        Number.isFinite(view.distance) && view.distance > 0 && view.distance <= 1e9) {
+      map.center = new mapkit.Coordinate(view.latitude, view.longitude);
+      map.cameraDistance = view.distance * innerWidth;
+    }
+    if (scene.trackCamera) {
+      map.addEventListener('region-change-end', cameraChanged);
+      cameraChanged();
+    }
     send('rendered');
   } catch {
     fail();
