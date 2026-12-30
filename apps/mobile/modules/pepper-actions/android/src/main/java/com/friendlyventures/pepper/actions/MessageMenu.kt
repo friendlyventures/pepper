@@ -172,10 +172,19 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     // Use an application dialog so the editor can own its floating toolbar.
     val theme = if (Color.luminance(surface) > .5f) android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar
       else android.R.style.Theme_DeviceDefault_Dialog_NoActionBar
+    var interactive = false
     var closing = false
     var close: (() -> Unit)? = null
     val popup = object : Dialog(activity, theme) {
-      override fun dispatchTouchEvent(event: MotionEvent) = closing || super.dispatchTouchEvent(event)
+      override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (closing) return true
+        // A quick second tap before the actions appear is a dismissal.
+        if (!interactive && event.actionMasked == MotionEvent.ACTION_DOWN) {
+          cancel()
+          return true
+        }
+        return super.dispatchTouchEvent(event)
+      }
 
       override fun cancel() {
         // Back and the backdrop return to the source. Commands and transcript
@@ -296,9 +305,16 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     // The two windows have independent render queues. Transfer the row only
     // once its replacement has had a chance to reach the compositor.
     fun afterDraw(view: View, transfer: () -> Unit) {
-      val commit = Runnable {
-        view.postOnAnimation { if (popup.isShowing) transfer() }
+      var pending = true
+      val finish = Runnable {
+        if (pending && popup.isShowing) {
+          pending = false
+          transfer()
+        }
       }
+      // A window going into the background may never submit that frame.
+      view.postDelayed(finish, 160)
+      val commit = Runnable { if (pending) view.postOnAnimation(finish) }
       if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
         view.viewTreeObserver.registerFrameCommitCallback(commit)
         view.invalidate()
@@ -318,6 +334,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       if (entering) {
         entering = false
         if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+          interactive = true
           bubble.alpha = 0f
           shade(1f)
           return@addOnLayoutChangeListener
@@ -347,6 +364,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
           lifted.scale(pressedScale + (1f - pressedScale) * progress)
           menu.scale(.1f + .9f * progress)
           menu.alpha = (ms / 50).coerceAtMost(1f)
+          interactive = ms >= 50
           shade((ms / 200).coerceAtMost(1f))
           tray?.apply {
             scale(.65f + .35f * progress)
@@ -358,6 +376,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
               val phase = ((ms - delay) / 240f).coerceIn(0f, 1f)
               cell.scale(spring.getInterpolation(phase))
               cell.alpha = (phase * 4f).coerceAtMost(1f)
+              cell.isEnabled = cell.alpha == 1f
             }
           }
         }
