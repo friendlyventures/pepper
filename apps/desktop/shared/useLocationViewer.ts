@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useChat } from '../../mobile/chatContext';
-import { isLiveLocation, locationCoordinates, locationLabel, messageLocation, type SharedLocation } from '../../mobile/location';
-import { inConversation } from '../../mobile/mediaGallery';
+import { isLiveLocation, locationCoordinates, locationLabel, type SharedLocation } from '../../mobile/location';
+import { resolveLocation, type LocationSession, type LocationTarget as Target } from './locationSession';
 import type { ChatsProps, MessageRef } from '../../mobile/model';
 
 export const OpenLocation = createContext<(message: MessageRef) => void>(() => {});
@@ -17,23 +17,12 @@ export function locationMapSize(width: number, height: number) {
 
 export const locationWindowSize = { width: 640, height: 560, minWidth: 320, minHeight: 340 };
 
-type Target = MessageRef & { account: string; peer: string; token: number };
-export type LocationSession = Target & { point: SharedLocation };
+export type { LocationSession };
 let nextToken = 0;
 
-// Store only the message reference. A detached map outlives chat navigation,
-// but never the signed-in account, contact, or original pin.
 function useSession({ account, contacts, connection, history, messages }: ChatsProps, target?: Target) {
-  return useMemo(() => {
-    if (!target || account.id !== target.account || connection === 'revoked') return;
-    const { peer, sender, id } = target;
-    if (!contacts.some(contact => contact.id === peer && !contact.deleted)) return;
-    const anchor = history?.locate(peer, target);
-    const source = history && anchor ? history.messageWindow(peer, { anchor, before: 0, after: 1 }).messages : messages;
-    const message = source.find(m => m.id === id && m.sender === sender && inConversation(m, peer, account.id));
-    const point = message && messageLocation(message);
-    return point ? { ...target, point } : undefined;
-  }, [account.id, contacts, connection, history, messages, target]);
+  return useMemo(() => target && resolveLocation({ account, contacts, connection, history, messages }, target),
+    [account, contacts, connection, history, messages, target]);
 }
 
 export function useLocationWindow(chat: ChatsProps) {
