@@ -73,9 +73,15 @@
 .voice-call header { display: grid; width: 100%; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; text-align: center; font-size: 12px; }
 .voice-call header strong { display: block; font-size: 13px; }
 .call-scene {
-  flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
+  position: relative; flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
   color: #ddd; touch-action: none;
 }
+.voice-call .camera-preview {
+  position: absolute; margin: 0; padding: 0; background: transparent; cursor: grab;
+}
+.voice-call .camera-preview:active { cursor: grabbing; }
+/* The native surface paints over the DOM, so outline outside its bounds. */
+.call-scene:has(.camera-preview:focus-visible) { outline: 2px solid white; }
 .call-scene[data-zoomed] { cursor: grab; }
 .call-scene[data-zoomed]:active { cursor: grabbing; }
 .call-zoom { display: flex; align-items: center; gap: 3px; margin-top: 6px; }
