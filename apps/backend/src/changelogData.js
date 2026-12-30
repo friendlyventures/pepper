@@ -1,6 +1,23 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'voice-alerts', builds: { ios: '1.1.7 · Internal TestFlight build 26', android: '1.1.7 · Google Play internal build 16' },
+    changes: [
+      'Open Pepper once after updating so your phone can refresh incoming calls and caller names.',
+      'With Previews on in Settings → Notifications, your phone can show the caller’s name after Pepper verifies the call.',
+      'Android can also show the contact photo saved for notifications.',
+      'Android can recover incoming calls after a notification registration changes or you grant microphone access for the first time.',
+      'If your Android phone misses a ring, check Settings → Notifications → Calls on this device for the last alert status.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'call-audio-recovery', builds: { ios: '1.1.7 · Internal TestFlight build 26', android: '1.1.7 · Google Play internal build 16', mac: '1.1.21', windows: '1.1.19' },
+    changes: [
+      'Pepper recovers more speech when audio packets arrive late or go missing.',
+      'Video calls and screen sharing no longer interrupt audio when both need to read the same call details at once.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'desktop-video-calls', builds: { mac: '1.1.20', windows: '1.1.18' },
     changes: [
       'Open Pepper on both devices and choose Video call in a contact’s chat.',
