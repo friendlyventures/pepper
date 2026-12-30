@@ -35,9 +35,21 @@ function database(directory, name) {
   });
 }
 
+// Electron may select basic_text on Linux when no desktop password manager
+// can be opened. Never persist a credential with that shared fallback key.
+const keyrings = new Set(['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']);
+function credentialsAvailable(safeStorage = nativeSafeStorage, platform = process.platform) {
+  try {
+    return safeStorage.isEncryptionAvailable() &&
+      (platform !== 'linux' || keyrings.has(safeStorage.getSelectedStorageBackend()));
+  } catch {
+    return false;
+  }
+}
+
 // Credentials live outside the mailbox. A mailbox copy contains only a
 // random reference. Never treat a decryption failure as a missing account.
-function storage(directory, safeStorage = nativeSafeStorage) {
+function storage(directory, safeStorage = nativeSafeStorage, platform = process.platform) {
   let mailbox, secrets;
   function credential(op, key, value) {
     // Only the one pending, expiring contact can be replaced. Account
@@ -54,7 +66,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
       secrets.prepare('DELETE FROM tokens WHERE key=?').run(key);
       return;
     }
-    check(safeStorage.isEncryptionAvailable());
+    check(credentialsAvailable(safeStorage, platform));
     if (op === 'writeSecret') {
       check(validValue(value));
       secrets.prepare(contact ? 'INSERT OR REPLACE INTO tokens VALUES (?,?)' : 'INSERT INTO tokens VALUES (?,?)')
@@ -69,6 +81,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
   }
 
   function execute(op, index, values) {
+    if (op === 'credentialsAvailable') return smoke || credentialsAvailable(safeStorage, platform);
     if (op === 'readSecret' || op === 'writeSecret' || op === 'deleteSecret') return credential(op, index, values);
     check(op === 'exec' || op === 'run' || op === 'rows');
     check(Number.isInteger(index) && index >= 0 && index < catalog[op].length);
@@ -97,6 +110,7 @@ function storage(directory, safeStorage = nativeSafeStorage) {
 
 function binary(name) {
   const filename = 'pepper-' + name + (process.platform === 'win32' ? '.exe' : '');
+  if (app.isPackaged && process.platform === 'linux') return path.join(process.resourcesPath, filename);
   if (app.isPackaged) return path.join(process.resourcesPath, 'bin', filename);
   const directory = name === 'transport' ? 'transport/target/release' : 'passkeys';
   return path.resolve(__dirname, '..', directory, filename);
@@ -161,7 +175,7 @@ function command(op, endpoint, payload, sequence, calls) {
         const { path, body } = frame;
         if (local) {
           check(Object.keys(body).length === 1);
-          check(path === '/local/link/begin' ? body.platform === 'windows'
+          check(path === '/local/link/begin' ? body.platform === (process.platform === 'linux' ? 'linux' : 'windows')
             : (path === '/local/link/poll' || path === '/local/link/cancel') && matches(body.endpoint, idPattern));
         } else {
           check(Object.keys(body).length === 2 && matches(body.grant, tokenPattern) && matches(body.secret, idPattern));
@@ -362,9 +376,12 @@ function readClock() {
 }
 
 async function voiceAvailable() {
-  if (process.platform !== 'win32' || smoke) return false;
+  if (!['win32', 'linux'].includes(process.platform) || smoke) return false;
   const file = binary('transport');
   const mode = await require('./voice.cjs').probe(file);
+  // Linux audio requires the helper's device preflight. The Windows
+  // presenter and camera permission checks below require native HWNDs.
+  if (process.platform === 'linux' && mode !== 'audio') return false;
   if (mode !== 'audio' && mode !== 'visual') return mode;
   return { mode, group: await require('./voice-group.cjs').groupProbe(file) };
 }
@@ -403,13 +420,13 @@ function install(win, clock = null, capabilities = false) {
     async () => systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
       require('./voice.cjs').cameraProbe(binary('transport')));
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
-    () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
+    () => process.platform === 'linux' || systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
     live => {
       if (win.isDestroyed()) return;
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
-      win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
+      if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
     }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
     voiceEnabled === 'visual' ? visualHost(win) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
@@ -479,6 +496,7 @@ function install(win, clock = null, capabilities = false) {
   });
   ipcMain.handle('runtime:passkey', (event, ...args) => {
     check(isTrusted(event, win));
+    if (process.platform !== 'win32') return { error: 'ERR_PASSKEY_UNAVAILABLE' };
     return keys.perform(...args);
   });
   function reset() {
@@ -512,4 +530,4 @@ function install(win, clock = null, capabilities = false) {
   });
 }
 
-module.exports = { install, storage, passkeys, command, readClock, shortTimeClock, voiceAvailable };
+module.exports = { install, credentialsAvailable, storage, passkeys, command, readClock, shortTimeClock, voiceAvailable };

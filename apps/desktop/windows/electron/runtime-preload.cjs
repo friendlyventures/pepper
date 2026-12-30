@@ -13,7 +13,7 @@ function statement(kind, sql, args = []) {
   return sync(kind, index, args);
 }
 
-const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const capabilities = ['win32', 'linux'].includes(process.platform) && ipcRenderer.sendSync('runtime:voice-ready');
 const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 let visualReady = false;
@@ -95,6 +95,7 @@ module.exports = {
   exec: sql => statement('exec', sql),
   run: (sql, args) => statement('run', sql, args),
   rows: (sql, args) => statement('rows', sql, args),
+  credentialsAvailable: () => sync('credentialsAvailable'),
   readSecret: key => sync('readSecret', key),
   writeSecret: (key, value) => sync('writeSecret', key, value),
   deleteSecret: key => sync('deleteSecret', key),

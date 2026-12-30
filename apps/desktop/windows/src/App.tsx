@@ -19,6 +19,7 @@ import { restoreNotificationChoice } from './notificationChoice';
 import { useNotificationPhotos } from './notifications';
 import { SignIn } from './SignIn';
 import { onActivity, onOpenURL, setCallScene, setDark } from './shell';
+import { isLinux } from './platform';
 import './app.css';
 
 const noop = () => {};
@@ -112,7 +113,9 @@ export default function App() {
       <div className="win-form win-auth">
         <Mark />
         {failed && <>
-          <p role="alert">Couldn’t open your local archive. Check your Windows account and try again.</p>
+          <p role="alert">{isLinux
+            ? 'Couldn’t open your archive. Unlock the same desktop keyring you used to sign in, then try again.'
+            : 'Couldn’t open your local archive. Check your Windows account and try again.'}</p>
           <button className="win-action primary" onClick={() => setRetry(n => n + 1)}>Try again</button>
         </>}
       </div>

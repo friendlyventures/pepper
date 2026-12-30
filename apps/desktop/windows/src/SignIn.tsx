@@ -17,6 +17,7 @@ import { PhotoPicker } from './PhotoActions';
 import { openExternal } from './shell';
 import { useAction } from './useAction';
 import { runtime, type PasskeyProvider } from './bridge';
+import { isLinux } from './platform';
 import './signIn.css';
 
 function SetupButton() {
@@ -31,7 +32,7 @@ function SetupButton() {
 }
 
 export function PhoneLink({ link, request, manual, tryDemo }: {
-  link: ReturnType<typeof useDesktopLink>; request?: ReactNode; manual: () => void; tryDemo: () => void;
+  link: ReturnType<typeof useDesktopLink>; request?: ReactNode; manual?: () => void; tryDemo: () => void;
 }) {
   const { url, code, busy, error, refresh } = link;
   const progress = <LoaderCircle className="win-link-progress" size={22} role="img"
@@ -56,7 +57,7 @@ export function PhoneLink({ link, request, manual, tryDemo }: {
         </>}
       </div>
       {!busy && <div className="win-link-options">
-        <button className="win-action" onClick={manual}>Use a passkey or invitation</button>
+        {manual && <button className="win-action" onClick={manual}>Use a passkey or invitation</button>}
         <SetupButton />
         <button data-testid="demo" className="win-action" onClick={tryDemo}>Try a local demo</button>
       </div>}
@@ -70,8 +71,10 @@ export function SignIn({ node, setNode, invitation, setInvitation, connect, tryD
   connect: (device: Device, initialPhoto?: string) => Promise<void>; tryDemo: () => void;
 }) {
   const [manual, setManual] = useState(false);
-  const phone = !node && !manual;
-  const phoneLink = useDesktopLink('windows', phone, connect);
+  const [locked, setLocked] = useState<'unlock' | 'retry' | null>(() =>
+    isLinux && !runtime.credentialsAvailable() ? 'unlock' : null);
+  const phone = isLinux || (!node && !manual);
+  const phoneLink = useDesktopLink(isLinux ? 'linux' : 'windows', phone && !locked, connect);
   const [link, setLink] = useState('');
   const [creating, setCreating] = useState(false);
   const [input, setInput] = useState('');
@@ -149,7 +152,7 @@ export function SignIn({ node, setNode, invitation, setInvitation, connect, tryD
   }, [node]);
 
   useEffect(() => {
-    if (!node) return;
+    if (!node || isLinux) return;
     let closed = false;
     let pending = false;
     async function refresh() {
@@ -194,7 +197,26 @@ export function SignIn({ node, setNode, invitation, setInvitation, connect, tryD
       onClick={() => setInvitation(null)}>Dismiss</button>
   </div>;
 
-  if (phone) return <PhoneLink link={phoneLink} request={request} manual={() => setManual(true)} tryDemo={tryDemo} />;
+  if (locked) return <main className="win-center">
+    <div className="win-form win-auth">
+      <Mark />
+      <h1>Unlock your keyring</h1>
+      <p role="alert">{locked === 'retry'
+        ? 'Your keyring is still unavailable. Start GNOME Keyring or KWallet and reopen Pepper.'
+        : 'Pepper needs a desktop keyring to save your sign-in. Unlock GNOME Keyring or KWallet and try again.'}</p>
+      <button className="win-action primary"
+        onClick={() => setLocked(runtime.credentialsAvailable() ? null : 'retry')}>Try again</button>
+      <button data-testid="demo" className="win-action" onClick={tryDemo}>Try a local demo</button>
+    </div>
+  </main>;
+
+  if (phone) return <PhoneLink link={phoneLink} request={<>
+    {isLinux && node && <div className="win-auth-request">
+      <p>Open the node link on your phone first. Then scan this code to sign in here.</p>
+      <button type="button" className="win-action" disabled={phoneLink.busy} onClick={() => setNode(null)}>Dismiss</button>
+    </div>}
+    {request}
+  </>} manual={isLinux ? undefined : () => setManual(true)} tryDemo={tryDemo} />;
 
   const picker = {
     disabled: busy, perform, label: photo ? 'Change photo…' : 'Add photo (optional)',
