@@ -2,6 +2,16 @@ import Foundation
 import ImageIO
 import VideoToolbox
 
+struct ScreenQuality: Decodable, Equatable {
+  let tier, fps, bitrate: Int
+
+  static let profiles = [
+    ScreenQuality(tier: 0, fps: 15, bitrate: 1_500_000),
+    ScreenQuality(tier: 1, fps: 30, bitrate: 5_000_000),
+    ScreenQuality(tier: 2, fps: 60, bitrate: 9_000_000)
+  ]
+}
+
 /// ScreenCaptureKit emits idle notifications for static text. Keep the most
 /// recent complete frame for IDR repair and retry a final, backpressured frame
 /// without waiting for the presenter to move the pointer.
@@ -17,10 +27,18 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   private var keyframe = true
   private var lastContent: UInt64 = 0
   private var latestStamp: Int64 = 0
+  private var quality = ScreenQuality.profiles[1]
+  private var firstInput = DispatchTime.now()
+  private var inputs = 0
+  private let lock = NSLock()
+  private var fastUntil = DispatchTime(uptimeNanoseconds: 0)
+  private var overloadedUntil = DispatchTime(uptimeNanoseconds: 0)
+  private var accelerated = false
   private var failures = 0
   private var refinements = 0
   private lazy var encoder = AppleVideoEncoder(output: { [weak self] frame in
     guard let self else { return }
+    self.lock.withLock { self.accelerated = frame.hardwareAccelerated == true }
     let delivered = self.output(frame)
     let stamp = frame.pts.value
     self.queue.async {
@@ -35,10 +53,27 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     self.stopped = stopped
   }
 
-  static func size(points: CGSize, scale: CGFloat) -> CGSize? {
+  // The capture callback establishes available motion independently of
+  // encoder pacing. A static desktop should not count as missed frames.
+  var tiers: UInt8 { lock.withLock { accelerated && .now() < fastUntil ? 7 : 3 } }
+  var overloaded: Bool { lock.withLock { .now() < overloadedUntil } }
+
+  func adapt(_ value: ScreenQuality) {
+    guard ScreenQuality.profiles.contains(value) else { return }
+    queue.async { [weak self] in
+      guard let self, !closed, quality != value else { return }
+      self.quality = value
+      // Do not manufacture a frame on an idle display. The next actual
+      // update or repair will start the new format with parameter sets.
+      self.refinements = 0
+      self.keyframe = true
+    }
+  }
+
+  static func size(points: CGSize, scale: CGFloat, reduced: Bool = false) -> CGSize? {
     let w = points.width * scale, h = points.height * scale
     guard w.isFinite, h.isFinite, min(w, h) >= 16 else { return nil }
-    let factor = min(1, 1920 / max(w, h), 1080 / min(w, h))
+    let factor = min(1, (reduced ? 1280 : 1920) / max(w, h), (reduced ? 720 : 1080) / min(w, h))
     let width = Int(w * factor) & ~1, height = Int(h * factor) & ~1
     guard min(width, height) >= 16 else { return nil }
     return CGSize(width: width, height: height)
@@ -47,6 +82,16 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   func accept(_ image: CVPixelBuffer, orientation: CGImagePropertyOrientation = .up) {
     dispatchPrecondition(condition: .onQueue(queue))
     guard !closed else { return }
+    let now = DispatchTime.now()
+    let elapsed = now.uptimeNanoseconds - firstInput.uptimeNanoseconds
+    inputs += 1
+    if elapsed >= 500_000_000 {
+      if Double(inputs) * 1e9 / Double(elapsed) >= 50 {
+        lock.withLock { fastUntil = now + .seconds(2) }
+      }
+      firstInput = now
+      inputs = 0
+    }
     pixels = image
     self.orientation = orientation
     refinements = failures == 0 ? 2 : 0
@@ -69,7 +114,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   private func submit(refining: Bool = false) {
     guard !pending, !closed, let pixels else { return }
     let now = DispatchTime.now().uptimeNanoseconds
-    let due = lastContent + (keyframe ? 100_000_000 : 33_333_333)
+    let due = lastContent + (keyframe ? 100_000_000 : 1_000_000_000 / UInt64(quality.fps))
     if now < due {
       retry(at: due)
       return
@@ -77,18 +122,22 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     let stamp = CMTime(value: Int64(now / 1000), timescale: 1_000_000)
     // Rotate only the coalesced frame. The wire format has no orientation
     // field and a 180-degree flip still needs a new keyframe.
-    guard let upright = rotation.apply(pixels, orientation) else {
+    guard let upright = rotation.apply(pixels, orientation, reduced: quality.tier == 0) else {
       if !refining { stopStream() }
       return
     }
-    if encoder.submit(upright, pts: stamp, bitrate: 5_000_000, rotation: rotation.angle, forceIDR: keyframe) {
+    if encoder.submit(upright, pts: stamp, bitrate: quality.bitrate, rotation: rotation.angle,
+                      forceIDR: keyframe, fps: quality.fps) {
       keyframe = false
       latestStamp = stamp.value
       // Optional work must never delay a new capture or a requested repair.
       if !refining { lastContent = now }
     } else {
       refinements = 0
-      if !refining { retry(at: now + 12_000_000) }
+      if !refining {
+        lock.withLock { overloadedUntil = .now() + .milliseconds(600) }
+        retry(at: now + 12_000_000)
+      }
     }
   }
 
@@ -104,6 +153,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     guard !closed else { return }
     refinements = 0
     failures += 1
+    if failures > 1 { lock.withLock { overloadedUntil = .now() + .milliseconds(600) } }
     guard failures <= 10 else {
       stopStream()
       return
@@ -167,9 +217,10 @@ final class ScreenRotation {
   private let converted = ScreenPool()
   private let rotated = ScreenPool()
 
-  func apply(_ image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, copy: Bool = false) -> CVPixelBuffer? {
+  func apply(_ image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, copy: Bool = false,
+             reduced: Bool = false) -> CVPixelBuffer? {
     let source = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-    guard let size = ScreenFrames.size(points: source, scale: 1) else { return nil }
+    guard let size = ScreenFrames.size(points: source, scale: 1, reduced: reduced) else { return nil }
     var normalized = image
     if copy || source != size || CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
       if transfer == nil, VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) != noErr {
@@ -200,4 +251,13 @@ final class ScreenRotation {
     if let transfer { VTPixelTransferSessionInvalidate(transfer) }
     if let session { VTPixelRotationSessionInvalidate(session) }
   }
+}
+
+@MainActor protocol AppleScreenSelection: AnyObject {
+  func present()
+  func close()
+  var tiers: UInt8 { get }
+  var overloaded: Bool { get }
+  func adapt(_ quality: ScreenQuality)
+  func requestIDR()
 }

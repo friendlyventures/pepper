@@ -1,21 +1,23 @@
 import AppKit
 import AVFoundation
 
-// A synthetic direct publication echoed back into a one-slot receive queue.
+// A synthetic direct publication echoed back into one receive slot per source.
 // Neither the camera nor microphone is ever opened.
 private let lock = NSLock()
 private var route: UInt64 = 0
 private var camera = false
 private var presentation = false
 private var repairs = 0
-private var packet: (PepperVideoMetadata, Data)?
+private var dual = false
+private var packets: [UInt8: (PepperVideoMetadata, Data)] = [:]
+private var epochs: [UInt8: UInt64] = [1: 0, 2: 0]
 
 private func move(_ generation: UInt64) {
   lock.withLock {
     route = generation
     camera = false
     presentation = false
-    packet = nil
+    packets.removeAll()
   }
 }
 
@@ -31,12 +33,18 @@ func fakeControl(_ handle: UInt64, _ json: UnsafePointer<CChar>) -> UnsafeMutabl
       repairs += 1
       return strdup(#"{"ok":true}"#)
     }
-    if text.contains("\"source\"") {
-      camera = text.contains("\"camera\"")
-      return strdup(#"{"epoch":1}"#)
+    let isScreen = text.contains(#""track":"screen""#)
+    let kind: UInt8 = isScreen ? 2 : 1
+    if text.contains(#""op":"source""#) {
+      if isScreen { presentation = text.contains(#""source":"screen""#) }
+      else { camera = text.contains(#""source":"camera""#) }
+      packets[kind] = nil
+      epochs[kind]! += 1
+      return strdup(#"{"epoch":\#(epochs[kind]!)}"#)
     }
-    let source = presentation ? "screen" : camera ? "camera" : "off"
-    return strdup(#"{"generation":\#(route),"ready":\#(route != 0),"local":"\#(source)","remote":"\#(source)","epoch":1,"remoteEpoch":1,"keyframe":false}"#)
+    let source = isScreen ? (presentation ? "screen" : "off") : (camera ? "camera" : "off")
+    let epoch = epochs[kind]!
+    return strdup(#"{"generation":\#(route),"ready":\#(route != 0),"dual":\#(dual),"local":"\#(source)","remote":"\#(source)","epoch":\#(epoch),"remoteEpoch":\#(epoch),"keyframe":false}"#)
   }
 }
 
@@ -45,8 +53,10 @@ func fakeSend(_ handle: UInt64, _ info: UnsafePointer<PepperVideoMetadata>,
               _ data: UnsafePointer<UInt8>, _ length: Int) -> Bool {
   precondition(!Thread.isMainThread)
   return lock.withLock {
-    guard camera, info.pointee.generation == route else { return false }
-    packet = (info.pointee, Data(bytes: data, count: length))
+    let kind = info.pointee.kind
+    guard kind == 1 ? camera : presentation, info.pointee.generation == route,
+          info.pointee.epoch == epochs[kind] else { return false }
+    packets[kind] = (info.pointee, Data(bytes: data, count: length))
     return true
   }
 }
@@ -56,10 +66,9 @@ func fakeRead(_ handle: UInt64, _ info: UnsafeMutablePointer<PepperVideoMetadata
               _ data: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int {
   precondition(!Thread.isMainThread && capacity >= 524288)
   return lock.withLock {
-    guard let (meta, bytes) = packet else { return 0 }
+    guard let (meta, bytes) = packets.removeValue(forKey: 2) ?? packets.removeValue(forKey: 1) else { return 0 }
     info.pointee = meta
     bytes.copyBytes(to: data, count: bytes.count)
-    packet = nil
     return bytes.count
   }
 }
@@ -70,15 +79,42 @@ private final class Source: AppleCameraSource {
   func start(position: AVCaptureDevice.Position, queue: DispatchQueue,
              active: @escaping () -> Bool, interrupted: @escaping () -> Void,
              frame: @escaping (CVPixelBuffer, CMTime, Int, Bool) -> Void) -> Bool {
+    var count: Int64 = 0
     emit = {
-      var image: CVPixelBuffer?
-      precondition(CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-        [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image) == kCVReturnSuccess)
-      frame(image!, .zero, 0, true)
+      frame(image(320, 240), CMTime(value: count, timescale: 15), 0, true)
+      count += 1
     }
     return true
   }
   func stop() { stopped.signal() }
+}
+
+private func image(_ width: Int, _ height: Int) -> CVPixelBuffer {
+  var image: CVPixelBuffer?
+  precondition(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image) == kCVReturnSuccess)
+  return image!
+}
+
+@MainActor private final class Selection: AppleScreenSelection {
+  let selected: () -> ((AppleVideoEncoder.Frame) -> Bool)?
+  let stopped: () -> Void
+  var frames: ScreenFrames?
+  var tiers: UInt8 { 3 }
+  var overloaded: Bool { false }
+  init(selected: @escaping () -> ((AppleVideoEncoder.Frame) -> Bool)?, stopped: @escaping () -> Void) {
+    self.selected = selected
+    self.stopped = stopped
+  }
+  func present() {}
+  func choose() { frames = ScreenFrames(output: selected()!, stopped: { preconditionFailure() }) }
+  func emit() {
+    guard let frames else { preconditionFailure() }
+    frames.queue.async { frames.accept(image(640, 360)) }
+  }
+  func adapt(_ quality: ScreenQuality) {}
+  func requestIDR() { frames?.requestIDR() }
+  func close() { frames?.close(); frames = nil }
 }
 
 @MainActor func testVisualSession(_ id: String) {
@@ -87,9 +123,15 @@ private final class Source: AppleCameraSource {
   var grant: ((Bool) -> Void)?
   var results = [Bool]()
   let events = NotificationCenter()
+  var picker: Selection?
   let session = AppleVisualSession(id: id, handle: 10,
     permission: .init(present: { _ in true }, status: { permission }, request: { grant = $0 }),
-    notifications: events, makeSource: { source })
+    notifications: events, makeScreen: { valid, selected, stopped in
+      precondition(valid())
+      let choice = Selection(selected: selected, stopped: stopped)
+      picker = choice
+      return choice
+    }, makeSource: { source })
   func start() { session.setCamera(true) { results.append($0 as! Bool) } }
   func until(_ ok: () -> Bool) {
     let end = Date().addingTimeInterval(3)
@@ -222,6 +264,65 @@ private final class Source: AppleCameraSource {
   post(NSWorkspace.sessionDidBecomeActiveNotification)
   RunLoop.main.run(until: Date().addingTimeInterval(0.05))
   precondition(results == [false, false] && !lock.withLock { camera })
+  // An older peer cannot accept the second source. Do not interrupt
+  // the existing camera or even display a picker in that case.
+  results.removeAll()
+  start()
+  until { results == [true] }
+  func share() { session.setScreen(true) { results.append($0 as! Bool) } }
+  share()
+  precondition(picker == nil && results == [true, false])
+  lock.withLock { dual = true }
+  let inset = view(false)
+  inset.cameraOnly = true
+  share()
+  let cancelled = picker!
+  cancelled.stopped()
+  precondition(results == [true, false, false] && lock.withLock { camera })
+  share()
+  precondition(cancelled.selected() == nil)
+  cancelled.stopped()
+  picker!.choose()
+  let both = session.status()
+  precondition(both["local"] as? String == "screen" && both["remote"] as? String == "screen")
+  precondition(both["localCamera"] as? Bool == true && both["remoteCamera"] as? Bool == true)
+  // Rebind each surface between frames. A frozen first frame cannot
+  // satisfy the next iteration, and the camera must never resize the share.
+  for _ in 0..<6 {
+    for surface in [near, inset, far] {
+      surface.callId = ""
+      surface.callId = id
+      precondition(!hasPixels(surface))
+    }
+    source.emit!()
+    picker!.emit()
+    until { hasPixels(near) && hasPixels(inset) && hasPixels(far) }
+    precondition(session.status()["remoteWidth"] as? Int == 640)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.075))
+  }
+  session.setScreen(false) { precondition($0 as? Bool == true) }
+  precondition(session.status()["local"] as? String == "camera" && !hasPixels(inset))
+  source.emit!()
+  until { session.status()["remoteWidth"] as? Int == 320 }
+  share()
+  picker!.choose()
+  session.setCamera(false) { precondition($0 as? Bool == true) }
+  precondition(source.stopped.wait(timeout: .now() + 1) == .success)
+  precondition(session.status()["local"] as? String == "screen" && !hasPixels(near))
+  picker!.emit()
+  until { session.status()["remoteWidth"] as? Int == 640 }
+  results.removeAll()
+  start()
+  until { results == [true] }
+  source.emit!()
+  until { hasPixels(inset) && hasPixels(near) }
+  precondition(session.status()["remoteWidth"] as? Int == 640)
+  post(locked)
+  precondition(source.stopped.wait(timeout: .now() + 1) == .success)
+  post(NSApplication.didBecomeActiveNotification)
+  precondition(session.status()["local"] as? String == "off" && !hasPixels(inset) && !hasPixels(far))
+  precondition(lock.withLock { !camera && !presentation })
+  print("Simultaneous camera and screen encode, decode, independent stops, stale picker and lock passed")
   session.close()
   print("Video consent cancellation, native encode → decode, view rebinding and route retirement passed")
 }

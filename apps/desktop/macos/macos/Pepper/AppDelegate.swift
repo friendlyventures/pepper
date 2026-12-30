@@ -121,7 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
                   event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
                   !self.isComposing
             else { return event }
-            if !event.isARepeat && !MessageMenu.dismiss() { MacWindow.command("escape") }
+            if !event.isARepeat && !MessageMenu.dismiss() &&
+               !CallWindowHost.shared.exitFullScreenForCall(in: self.chats) {
+                MacWindow.command("escape")
+            }
             return nil
         }
     }
@@ -176,6 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
     @objc static func showConversationWindow() {
         guard let delegate = NSApp.delegate as? AppDelegate else { return }
         delegate.dismissPhoto()
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if delegate.chats.isMiniaturized { delegate.chats.deminiaturize(nil) }
         NSApp.activate()
         delegate.chats.makeKeyAndOrderFront(nil)
     }

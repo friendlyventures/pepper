@@ -18,6 +18,16 @@ A paired desktop could show an invitation while the same account’s foreground 
 | A phone push races a foreground sibling or a small clock difference | Keep the same event and deadline through retries. Stop when another device answers. A positive clock difference up to five seconds never adds time to the local 30-second ring window. |
 | An acknowledgement reply stalls or arrives after Answer | Use an independent exchange for the exact presentation hint. The Windows helper dispatches it separately and ignores the stale response when tracking the accepted call. |
 
+## Android notification check
+
+Run this check on a disposable Android 15 emulator. Use test credentials, a simulated scoped resolver and no microphone input. Send the same explicit package-local ring and stop broadcasts as the Firebase service. Keep Android’s real notification manager, Telecom, encrypted ticket store and receiver. A mocked notification manager cannot catch this failure.
+
+1. Grant the fixture its notification and microphone permissions and register an incoming-call channel. Stop its process, turn the screen off and deliver a fresh voice invitation. After authenticated resolution, require a matching notification in the shade with Answer and Decline. Check that the notification exists before accepting a presentation receipt.
+2. Open the app. Confirm the same invitation has one native owner. Answer from the app, then replay a stale button during a new call. Only the first decision should reach its original worker. Confirm that a sibling answering removes the alert and the in-app controls.
+3. Withhold resolution for a fresh event and keep the authenticated foreground connected. After one full scoped exchange and retry allowance, require a persisted cancellation marker and another owner read before the app can ring. Replay the push and check that it cannot open a second session. A prior notification, a decision, Do Not Disturb or a restored ticket must prevent this handoff.
+
+On API 35 the system rejected a standalone incoming `CallStyle` in `NotificationManager.notify`. At that point Pepper has no foreground service, user-initiated job or full-screen intent. Pepper uses a regular call-category notification on its incoming channel until the person answers. The answered service can use `CallStyle` for the ongoing call. Delivery to the shade does not establish that the screen woke or sound played.
+
 ## Regression evidence
 
 - [Controller handoff tests](../../apps/mobile/test/ringReliability.test.mjs) and [ringback tests](../../apps/mobile/test/callRingback.test.mjs) cover stale replies, retries, expiry, mixed versions, fallback and sibling decisions. In a separate two-process simulation with delayed replies, 400 redials produced one new presentation per device and no stale alerts. These were scripted sequences.

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitScreen, panScreen, presentationFrame, presentationKey, sceneTransform } from './presentation.ts';
+import { fitScreen, pixelViewport, panScreen, presentationFrame, presentationKey, sceneTransform } from './presentation.ts';
+
+test('actual size is one physical pixel per source pixel even in compact and Retina windows', () => {
+  for (const [width, height, dpr] of [[360, 187, 1], [420, 200, 1.25], [1280, 720, 2], [550, 235, 2]]) {
+    for (const image of [{ width: 1920, height: 1080 }, { width: 640, height: 480 }]) {
+      const port = pixelViewport({ width, height }, image, dpr);
+      const result = presentationFrame(port, image, { ...fitScreen, scale: port.scale });
+      assert.ok(Math.abs(result.width * dpr - image.width) < 0.001);
+      assert.ok(Math.abs(result.height * dpr - image.height) < 0.001);
+    }
+  }
+});
 
 const narrow = { width: 320, height: 400 };
 const wide = { width: 960, height: 540 };

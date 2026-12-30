@@ -10,6 +10,10 @@ export function audioRouteLabel(route: AudioRoute = 'other') {
 export type VisualSource = 'off' | 'camera' | 'screen';
 export type VisualState = {
   ready: boolean;
+  // local and remote are screen-first. A camera can also be active behind a share.
+  dual?: boolean;
+  localCamera?: boolean;
+  remoteCamera?: boolean;
   local: VisualSource;
   remote: VisualSource;
   remoteWidth?: number;
@@ -20,6 +24,29 @@ export type VisualState = {
   pendingSource?: 'camera' | 'screen';
   cameraFailed?: boolean;
 };
+
+// On older calls the pending replacement takes over the controls. On a
+// dual call the user must still be able to stop the other active track.
+export function localCapture(view?: VisualState) {
+  const pending = view?.pendingSource;
+  const cameraLive = view?.local === 'camera' || !!(view?.dual && view.localCamera);
+  const screenLive = view?.local === 'screen';
+  const preview = cameraLive && (pending !== 'screen' || !!view?.dual);
+  const cameraOn = preview || pending === 'camera';
+  const sharing = (screenLive && (pending !== 'camera' || !!view?.dual)) || pending === 'screen';
+  return {
+    preview, cameraOn, sharing,
+    cameraLabel: view?.cameraFailed ? 'Retry camera' : screenLive && !view?.dual ? 'Switch to camera' : 'Turn on camera',
+    shareLabel: cameraLive && !view?.dual ? 'Switch to screen sharing' : 'Share screen',
+  };
+}
+
+// Keep the native surface mounted while waiting. Android and Windows need
+// a real target before they can present a picture and report its dimensions.
+export function waitingForPicture(view?: VisualState) {
+  if (!view?.ready || view.remote === 'off' || (view.remoteWidth && view.remoteHeight)) return;
+  return view.remote === 'screen' ? 'Waiting for screen…' : 'Waiting for video…';
+}
 
 export type CallRecord = {
   id: string;
@@ -41,6 +68,7 @@ export type LiveCall = {
   room?: { starter: string; members: string[]; joining: string[] };
   muted: boolean;
   minimized: boolean;
+  pictureActive?: boolean;
   audioRoute?: AudioRoute;
   route?: 'direct' | 'localHome' | 'peerHome';
 };
@@ -69,6 +97,7 @@ export type CallActions = {
   video?: boolean;
   camera?: (id: string, enabled: boolean) => void;
   flipCamera?: (id: string) => void;
+  pictureInPicture?: (id: string) => void;
   screen?: (id: string, enabled: boolean) => void;
   audioClaimed?: boolean;
   chooseAudioRoute?(id: string): void;

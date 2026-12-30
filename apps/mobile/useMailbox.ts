@@ -6,6 +6,7 @@ import { prepareCallAudio } from './prepareCallAudio';
 import type { CallActions } from './calling';
 import { startHomeTrials } from './callHomes';
 import { withGroupCalls } from './groupCalls';
+import { attachCameraQuality, type CameraQualityControl } from './cameraQuality';
 import { createCalls, hasVoiceEngine, type VoiceEngine } from './callSession';
 import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
@@ -292,6 +293,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const composerPreviews = useMemo(() => createComposerPreviews(null, (peer, text) =>
     mail.dismissDraftPreview(device, peer, text)), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
+  const [cameraQuality, setCameraQuality] = useState<CameraQualityControl>();
+  useEffect(() => {
+    if (hasCallVideo) return attachCameraQuality(requireOptionalNativeModule<Partial<VoiceEngine>>('PepperIroh'), setCameraQuality);
+  }, [hasCallVideo]);
   const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
   const [unmetered, setUnmetered] = useState(false);
   const conservePrefetch = conserveMobileData && !unmetered;
@@ -2060,6 +2065,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
     calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
+    cameraQuality: connection !== 'revoked' && calling?.device === device && calling.actions.video ? cameraQuality : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,
     arrivingUnread, ...(Platform.OS === 'macos' && { unreadPending }),
     checkingConnection: syncPhase === 'checking' && connection === 'online',

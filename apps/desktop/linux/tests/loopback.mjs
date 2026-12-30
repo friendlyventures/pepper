@@ -80,7 +80,7 @@ function peer(caller) {
     header[33] = 1;
     const packet = Buffer.concat([header, red]);
     child.stdio[3].write(packet);
-    return packet;
+    return Buffer.from(packet);
   }
   const media = late && caller ? undefined : { linux: true };
   const offer = send({ op: 'open', id, caller, media });
@@ -186,6 +186,37 @@ async function direct() {
   assert.equal(screen.ok, true);
   a.frame(generation, camera.epoch, 2000, 1);
   await sendPicture(2, screen.epoch, 3000);
+
+  // Camera and desktop pictures share an authenticated voice connection.
+  // Remote epochs are assigned by the receiver, independently of arrival order.
+  assert.equal((await a.status()).dual, true);
+  const again = await source('camera');
+  assert.equal(again.ok, true);
+  const reverse = await b.visual({ op: 'source', source: 'camera', generation });
+  assert.equal(reverse.ok, true);
+  await until(async () => {
+    const [out, back] = await Promise.all([a.status(), b.status()]);
+    return out.remote === 'camera' && out.localCamera && out.local === 'screen' &&
+      back.remote === 'screen' && back.remoteCamera;
+  }, 'dual screen and bidirectional cameras');
+  const [out, back] = await Promise.all([a.status(), b.status()]);
+  const expected = [
+    a.frame(generation, again.epoch, 40000, 1),
+    a.frame(generation, screen.epoch, 41000, 2),
+  ];
+  const returned = b.frame(generation, reverse.epoch, 42000, 1);
+  expected[0].writeBigUInt64LE(BigInt(back.tracks.camera.remoteEpoch), 12);
+  expected[1].writeBigUInt64LE(BigInt(back.tracks.screen.remoteEpoch), 12);
+  returned.writeBigUInt64LE(BigInt(out.tracks.camera.remoteEpoch), 12);
+  await until(() => b.frames.length === 2 && a.frames.length === 1, 'missing simultaneous pictures');
+  assert.deepEqual(b.frames.splice(0).sort((x, y) => x[32] - y[32]), expected);
+  assert.deepEqual(a.frames.shift(), returned);
+  assert.equal((await a.visual({ op: 'source', source: 'off', track: 'screen', generation })).ok, true);
+  a.frame(generation, screen.epoch, 70000, 2); // stale screen must not supersede the camera
+  await sendPicture(1, again.epoch, 80000);
+  assert.equal((await b.status()).remoteEpoch, back.tracks.camera.remoteEpoch);
+  console.log('Linux dual screen and both cameras delivered, scoped stop preserved camera');
+
   if (late) {
     assert.equal((await a.visual({ op: 'detach' })).ok, true);
     assert.equal((await a.visual({ op: 'upgrade', media: { linux: true } })).ok, false);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, ipcMain, powerMonitor, systemPreferences, safeStorage: nativeSafeStorage } = require('electron');
+const { app, ipcMain, powerMonitor, powerSaveBlocker, systemPreferences, safeStorage: nativeSafeStorage } = require('electron');
 const { DatabaseSync } = require('node:sqlite');
 const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
@@ -395,9 +395,11 @@ function visualHost(win, linux) {
     owner: () => linux ? { linux: true } :
       { hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid },
     broker: linux ? (stdio, control) => require('./linux-visual.cjs').broker(win, stdio, control) : undefined,
-    size() {
-      const area = win.getContentBounds();
-      return { ...area, scale: linux ? 1 : screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
+    viewer: (...args) => require('./call-window.cjs').open(win, ...args),
+    destination: target => linux ? target : target.getNativeWindowHandle().readBigUInt64LE().toString(),
+    size(target = win) {
+      const area = target.getContentBounds();
+      return { ...area, scale: linux ? 1 : screen.getDisplayMatching(area).scaleFactor, zoomFactor: target.webContents.getZoomFactor() };
     },
     async confirmCamera() {
       if (!linux) return require('./voice.cjs').confirmCamera(binary('transport'), win, visible, { Menu, dialog });
@@ -411,7 +413,7 @@ function visualHost(win, linux) {
   };
 }
 
-function install(win, clock = null, capabilities = false) {
+function install(win, clock = null, capabilities = false, incoming) {
   const voiceEnabled = capabilities.mode ?? capabilities;
   const linux = process.platform === 'linux' && voiceEnabled === 'visual' &&
     { camera: false, screen: false, encode: false };
@@ -450,8 +452,8 @@ function install(win, clock = null, capabilities = false) {
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
-    }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
-    voiceEnabled === 'visual' ? visualHost(win, linux) : undefined, capabilities.group === true);
+    }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win, incoming) : undefined,
+    voiceEnabled === 'visual' ? visualHost(win, linux) : undefined, capabilities.group === true, powerSaveBlocker);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && capabilities;
   }
@@ -459,7 +461,7 @@ function install(win, clock = null, capabilities = false) {
   if (voice) {
     ipcMain.handle('runtime:voice', (event, ...args) => {
       check(isTrusted(event, win));
-      if (['mediaPermission', 'openMedia', 'adoptVisual', 'cameraIntent', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
+      if (['mediaPermission', 'openMedia', 'adoptVisual', 'cameraIntent', 'screenIntent', 'screen', 'camera', 'scene', 'viewer', 'visualStatus'].includes(args[0]))
         check(visuals && visuals.ready());
       if (args[0] === 'mediaPermission' || args[0] === 'cameraIntent' || (args[0] === 'camera' && args[2] === true))
         check(visuals && visuals.camera());
@@ -471,7 +473,10 @@ function install(win, clock = null, capabilities = false) {
     powerMonitor.on('lock-screen', voice.reset);
     // Windows hides to the tray on close. On Linux a pending transfer can
     // cancel the close, so only the existing 'closed' teardown ends the call.
-    if (process.platform === 'win32') win.on('close', voice.reset);
+    if (process.platform === 'win32') win.on('close', voice.tray);
+    win.on('blur', voice.background);
+    win.on('minimize', voice.background);
+    win.on('hide', voice.background);
     if (voiceEnabled === 'visual') {
       win.on('minimize', voice.hide);
       win.on('hide', voice.hide);

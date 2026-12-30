@@ -10,7 +10,7 @@ Unlock Secret Service or KWallet before opening Pepper. Pepper refuses to save c
 
 ## Desktop behavior
 
-- Close the window or press Ctrl+Q to quit. Minimize for calls and notifications. Some desktop environments hide the tray or omit badges. Click a notification to return to its conversation.
+- Close the window or press Ctrl+Q to quit. Minimize for calls and notifications. Some desktop environments hide the tray or omit badges. Click a message notification to return to its conversation. Focused messages have an 800 ms read grace period. An active call invitation uses Pepper’s own ring when the window has focus. With notifications enabled, a background voice or video call shows one generic notification that opens Pepper without answering. Linux desktop environments control the alert sound and its duration, so a notification can be silent or make a single sound even when Windows would loop its ringtone.
 - Save shared files to a chosen directory and copy text from Pepper. Linux has no single share picker for the mix of text and files handled by the Windows Share UI. Opening an unfamiliar document reveals it in the file manager for you to choose the application.
 - Voice uses PulseAudio or PipeWire's PulseAudio server. Choose a microphone in system settings. The call's output picker uses the connected outputs. A sink monitor cannot be the microphone.
 - Direct video and screen sharing require working H.264 encoding and decoding. Capture and playback use separate sandboxed processes. On Wayland, screen sharing needs PipeWire and a working desktop portal. X11 uses an explicit source picker. Check that sharing stops on lock with your desktop environment, especially if using a custom screen locker.

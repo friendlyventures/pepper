@@ -2,6 +2,14 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.31 beta
+
+- Keep your camera on while sharing with someone on the latest Pepper. Stop either feed independently.
+- Float a video or shared screen over other apps. Press Escape to leave full screen and stay in the call.
+- The display stays awake for visible video and screen sharing. Choose Auto, Save data or HD for your camera in Data and media.
+- Incoming calls can alert you while you’re using another app. Opening the alert brings you back to Pepper without answering.
+- Camera video and shared screens recover better when the connection slows.
+
 ## Pepper 1.1.30 beta
 
 - Photos and messages stay visible as they scroll beneath the chat header.

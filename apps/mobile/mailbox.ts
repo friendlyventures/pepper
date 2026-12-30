@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 
+import type { CameraQuality } from './cameraQuality';
 import { evictVideo } from './videoReplay';
 import { isGroupId, peerId } from './groups';
 import { movePinnedBefore } from './pins';
@@ -145,6 +146,22 @@ export function readConserveMobileData() {
 export function writeConserveMobileData(enabled: boolean) {
   if (enabled) db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('conserve_mobile_data')");
   else db.runSync("DELETE FROM device_flags WHERE name='conserve_mobile_data'");
+}
+
+// Camera and network limits vary by device. Keep these flags independent
+// of the account's synced photo and video attachment defaults.
+export function readCameraQuality(): CameraQuality {
+  if (db.getFirstSync("SELECT 1 FROM device_flags WHERE name='camera_save'")) return 'save';
+  if (db.getFirstSync("SELECT 1 FROM device_flags WHERE name='camera_hd'")) return 'hd';
+  return 'auto';
+}
+
+export function writeCameraQuality(mode: CameraQuality) {
+  db.withTransactionSync(() => {
+    db.runSync("DELETE FROM device_flags WHERE name IN ('camera_save','camera_hd')");
+    if (mode === 'save') db.runSync("INSERT INTO device_flags (name) VALUES ('camera_save')");
+    if (mode === 'hd') db.runSync("INSERT INTO device_flags (name) VALUES ('camera_hd')");
+  });
 }
 
 export function readNodeIndicator() {

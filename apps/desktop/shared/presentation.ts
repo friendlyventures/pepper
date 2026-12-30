@@ -6,6 +6,18 @@ export const fitScreen = { scale: 1, x: 0, y: 0 };
 export type ScreenZoom = typeof fitScreen;
 export const maxScreenZoom = 4;
 
+// A one-to-one image can be smaller than its viewport. In that case
+// center a smaller surface rather than stretching the decoded pixels.
+export function pixelViewport(port: Size, image: Size, dpr: number) {
+  if (![port.width, port.height, image.width, image.height, dpr].every(n => Number.isFinite(n) && n > 0)) return;
+  const width = Math.min(port.width, image.width / dpr);
+  const height = Math.min(port.height, image.height / dpr);
+  const scale = Math.max(1, image.width / (width * dpr), image.height / (height * dpr));
+  // Native size can require a larger transform than the manual zoom range
+  // in a small PiP window. Match the native presenter limit.
+  return scale <= 16 ? { width, height, scale } : undefined;
+}
+
 function projected(port: Size, image: Size, zoom: ScreenZoom) {
   if (![port.width, port.height, image.width, image.height].every(n => Number.isFinite(n) && n > 0)) return;
   const fit = Math.min(port.width / image.width, port.height / image.height);

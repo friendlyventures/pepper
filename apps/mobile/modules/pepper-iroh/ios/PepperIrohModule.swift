@@ -72,10 +72,12 @@ public final class PepperIrohModule: Module {
     }
     Constant("videoSupported") { AppleVisualSession.cameraAvailable }
     Constant("flipCameraSupported") { AppleVisualSession.supported && AppleCamera.Permission.system.canFlip }
+    Constant("voicePictureInPictureSupported") { AppleVisualSession.supported && CallPicture.supported }
     Constant("screenReceiveSupported") { AppleVisualSession.supported }
     Constant("screenSendSupported") { Self.canShare }
     View(PepperCallVideo.self) {
       Prop("callId") { (view: PepperCallVideo, id: String) in view.callId = id }
+      Prop("cameraOnly") { (view: PepperCallVideo, enabled: Bool) in view.cameraOnly = enabled }
       Prop("local") { (view: PepperCallVideo, local: Bool) in view.local = local }
       Prop("contentFit") { (view: PepperCallVideo, fit: String) in view.contentFit = fit }
     }
@@ -83,6 +85,7 @@ public final class PepperIrohModule: Module {
     Constant("hasNetworkCost") { true }
     Events("onReconnect", "onNetworkCost", "onRingChange")
     Constant("incomingCallsSupported") { AppleRing.supported && RingProof.supported }
+    Constant("ringVideoSupported") { AppleRing.supported && RingProof.supported }
     OnStartObserving("onRingChange") { [weak self] in
       guard let self, AppleRing.supported, ringObserver == nil else { return }
       ringObserver = NotificationCenter.default.addObserver(forName: AppleRing.changed, object: nil, queue: .main) {
@@ -231,12 +234,21 @@ public final class PepperIrohModule: Module {
     AsyncFunction("voiceDetachVisual") { (id: String, event: String, promise: Promise) in
       voice.detachVisual(id, event: event) { promise.resolve($0) }
     }
+    AsyncFunction("voiceCameraQuality") { (mode: String, promise: Promise) in
+      DispatchQueue.main.async { promise.resolve(AppleVisualSession.chooseCameraQuality(mode)) }
+    }
     AsyncFunction("voiceCamera") { (id: String, enabled: Bool, promise: Promise) in
       voice.camera(id, enabled: enabled) { promise.resolve($0) }
     }
     AsyncFunction("voiceScreen") { (id: String, enabled: Bool, promise: Promise) in
       guard !enabled || Self.canShare else { promise.resolve(false); return }
       voice.screen(id, enabled: enabled) { promise.resolve($0) }
+    }
+    AsyncFunction("voicePictureInPicture") { (id: String, promise: Promise) in
+      voice.pictureInPicture(id) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceStopPictureInPicture") { (id: String, promise: Promise) in
+      voice.stopPictureInPicture(id) { promise.resolve($0) }
     }
     AsyncFunction("voiceFlipCamera") { (id: String, promise: Promise) in
       voice.flipCamera(id) { promise.resolve($0) }

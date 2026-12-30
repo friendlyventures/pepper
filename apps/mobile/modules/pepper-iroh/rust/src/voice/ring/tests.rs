@@ -62,6 +62,13 @@ impl Node {
             "answeredAt":connected.then(unix_ms),"expiresAt":if connected{unix_ms()+LEASE_MS}else{self.deadline},"signal":null
         }}})
     }
+    fn video_offer(&self, connected: bool) -> Value {
+        let mut page = self.snapshot(connected);
+        page["body"]["active"]["mode"] = json!("video");
+        page["body"]["callsRingVideo"] = json!(1);
+        page
+    }
+
     async fn wait(&self, phase: &str) {
         timeout(Duration::from_secs(2), async {
             loop {
@@ -433,12 +440,34 @@ fn early_decline_survives_close_and_unresolved_ring_expires() {
 }
 
 #[test]
-fn approved_home_then_caller_retry_keeps_one_activated_pump() {
+fn video_offer_cannot_change_after_authenticated_resolution() {
     let _serial = DEVICES.lock().unwrap();
-    RUNTIME.as_ref().unwrap().block_on(home_and_retry());
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut node = Node::open(25_000);
+        assert!(answer(node.h));
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.video_offer(false))
+            .unwrap();
+        let (request, reply) = node.expect("accept").await;
+        assert_eq!(request, json!({"action":"accept","id":ID}));
+        reply.send(node.snapshot(true)).unwrap();
+        node.wait("ended").await;
+        assert!(audio(node.h, true, false).is_none());
+    });
 }
 
-async fn home_and_retry() {
+#[test]
+fn approved_home_then_caller_retry_keeps_one_activated_pump() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        home_and_retry(false).await;
+        home_and_retry(true).await;
+    });
+}
+
+async fn home_and_retry(video: bool) {
     use pepper_relays::voice::home::{DeviceIds, Grant, HomeListener};
     let mut node = Node::open(25_000);
     let h = node.h;
@@ -447,18 +476,22 @@ async fn home_and_retry() {
         .unwrap();
     let pin = listener.id().to_string();
     let caller = Arc::new(Call::new(ID, true));
-    let host = node.snapshot(true)["body"]["active"]["peer"].clone();
+    let page = |connected| {
+        if video {
+            node.video_offer(connected)
+        } else {
+            node.snapshot(connected)
+        }
+    };
+    let ringing = page(false);
+    let connected = page(true);
+    let host = connected["body"]["active"]["peer"].clone();
     assert!(answer(h));
-    node.expect("resolve")
-        .await
-        .1
-        .send(node.snapshot(false))
-        .unwrap();
-    node.expect("accept")
-        .await
-        .1
-        .send(node.snapshot(true))
-        .unwrap();
+    node.expect("resolve").await.1.send(ringing).unwrap();
+    let (request, reply) = node.expect("accept").await;
+    assert_eq!(request, json!({"action":"accept","id":ID}));
+    assert!(audio(h, true, false).is_none());
+    reply.send(connected.clone()).unwrap();
     node.expect("observe")
         .await
         .1
@@ -471,7 +504,7 @@ async fn home_and_retry() {
         v["ips"] = json!([silent.local_addr().unwrap()]);
         v.to_string()
     };
-    let mut snapshot = node.snapshot(true);
+    let mut snapshot = connected;
     snapshot["body"]["active"]["signal"] =
         json!({"generation":1,"data":replace_ip(&caller.offer().await.unwrap())});
     reply.send(snapshot.clone()).unwrap();

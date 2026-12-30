@@ -7,7 +7,7 @@ mod screen;
 
 use super::{Size, require};
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::{Duration, Instant},
 };
 use windows::{
@@ -120,15 +120,59 @@ pub fn valid_owner(owner: u64, parent_pid: u32) -> bool {
     owner_window(owner, parent_pid).is_some() && parent() == Some(parent_pid)
 }
 
-static BUSY: AtomicBool = AtomicBool::new(false);
-struct Reservation;
+// One owner per device class. A pending picker never owns the webcam.
+struct Reservation(&'static AtomicBool);
+impl Reservation {
+    fn acquire(device: Option<&str>) -> Option<Self> {
+        static CAMERA: AtomicBool = AtomicBool::new(false);
+        static SCREEN: AtomicBool = AtomicBool::new(false);
+        let busy = if device.is_some() { &CAMERA } else { &SCREEN };
+        busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
+        Some(Self(busy))
+    }
+}
 impl Drop for Reservation {
     fn drop(&mut self) {
-        BUSY.store(false, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
+#[cfg(test)]
+#[test]
+fn cancelling_a_picker_does_not_release_or_block_camera() {
+    let camera = Reservation::acquire(Some("one")).unwrap();
+    let picker = Reservation::acquire(None).unwrap();
+    assert!(Reservation::acquire(None).is_none());
+    assert!(Reservation::acquire(Some("two")).is_none());
+    drop(picker);
+    let sharing = Reservation::acquire(None).unwrap();
+    assert!(Reservation::acquire(Some("two")).is_none());
+    drop(camera);
+    let _switched = Reservation::acquire(Some("two")).unwrap();
+    assert!(Reservation::acquire(None).is_none());
+    drop(sharing);
+}
+
 type Sink<'a> = dyn FnMut(Size, &[u8], bool) -> bool + 'a;
+
+#[derive(Default)]
+pub struct Rates {
+    pub native: AtomicU8,
+    pub target: AtomicU8,
+}
+impl Rates {
+    fn period(&self) -> Duration {
+        Duration::from_micros(
+            1_000_000
+                / match self.target.load(Ordering::Relaxed) {
+                    15 => 15,
+                    60 => 60,
+                    _ => 30,
+                },
+        )
+    }
+}
 
 /// Run after Foundation::start on a dedicated broker MTA. The caller owns the
 /// encoder. Bind current to this one call, generation, source and epoch and
@@ -137,6 +181,7 @@ pub fn run(
     device: Option<&str>,
     owner: u64,
     parent_pid: u32,
+    rates: &Rates,
     current: impl Fn() -> bool,
     repair: impl Fn() -> bool,
     mut frame: impl FnMut(Size, &[u8], u64, bool) -> bool,
@@ -146,13 +191,10 @@ pub fn run(
         .is_some_and(|arg| arg == "--voice")
         || !current()
         || !valid_owner(owner, parent_pid)
-        || BUSY
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
     {
         return Err(E_ACCESSDENIED.into());
     }
-    let _reservation = Reservation;
+    let _reservation = Reservation::acquire(device).ok_or(E_ACCESSDENIED)?;
     let _apt = Apartment::start(RO_INIT_MULTITHREADED)?;
     let live = || current() && visible(owner, parent_pid);
     let start = Instant::now();
@@ -165,8 +207,8 @@ pub fn run(
         frame(size, nv12, last, repeat)
     };
     if let Some(id) = device {
-        camera::run(id, &live, &mut deliver)
+        camera::run(id, rates, &live, &mut deliver)
     } else {
-        screen::run(owner, parent_pid, &live, &repair, &mut deliver)
+        screen::run(owner, parent_pid, rates, &live, &repair, &mut deliver)
     }
 }

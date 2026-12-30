@@ -6,5 +6,6 @@ export const CallVideo = UIManager.hasViewManagerConfig('PepperCallVideo')
   ? requireNativeComponent<Pick<ViewProps, 'style' | 'accessibilityLabel' | 'accessibilityHint'> & {
     callId: string;
     local: boolean;
+    cameraOnly?: boolean;
     contentFit: 'cover' | 'contain';
   }>('PepperCallVideo') : undefined;

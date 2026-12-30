@@ -55,6 +55,10 @@ final class BroadcastSender {
         self.grant.signal()
       case BroadcastPipe.refresh where self.frames != nil: self.frames?.requestIDR()
       case BroadcastPipe.heartbeat where self.frames != nil: break
+      case BroadcastPipe.qualityBase... where self.frames != nil:
+        let index = Int(byte - BroadcastPipe.qualityBase)
+        guard ScreenQuality.profiles.indices.contains(index) else { self.end(failed: true); return }
+        self.frames?.adapt(ScreenQuality.profiles[index])
       default: self.end(failed: true); return
       }
       self.watchdog.schedule(deadline: .now() + 4)
@@ -74,9 +78,10 @@ final class BroadcastSender {
 
   private func send(_ frame: AppleVideoEncoder.Frame) -> Bool {
     queue.sync {
-      guard !closed, !sending else { return false }
+      guard !closed, !sending, let frames else { return false }
       sending = true
-      stream.send(content: BroadcastPipe.encode(frame), completion: .contentProcessed { [weak self] error in
+      let data = BroadcastPipe.encode(frame, fast: frames.tiers == 7, overloaded: frames.overloaded)
+      stream.send(content: data, completion: .contentProcessed { [weak self] error in
         self?.sending = false
         if error != nil { self?.end(failed: true) }
       })

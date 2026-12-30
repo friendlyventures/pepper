@@ -12,7 +12,7 @@ const invite = id => ({
 
 // One foreground controller per paired device. Capture each owner snapshot
 // before delaying its reply, independently of OS status and presentation.
-function device(t, { status = () => idle, present, reply } = {}) {
+function device(t, { status = () => idle, present, reply, decide, release, engine } = {}) {
   const tones = [], reports = [], commands = [];
   let view, revision = 0;
   const page = { version: 1, peers: [], active: null, history: [], missed: 0, seen: 0 };
@@ -27,12 +27,13 @@ function device(t, { status = () => idle, present, reply } = {}) {
       return response;
     },
     engine: {
+      ...engine,
       voiceTone: async (id, cue) => { tones.push([id, cue]); return true; },
       ...(present && {
-        incomingCallsSupported: true,
+        incomingCallsSupported: true, ringVideoSupported: true,
         ringStatus: async () => JSON.stringify(await status()),
         ringPresent: async event => { reports.push(event); return present(event); },
-        ringAction: assert.fail,
+        ringAction: assert.fail, ringDecide: decide, ringRelease: release,
       }),
     },
   });
@@ -241,3 +242,126 @@ test('an active native ring wins even if an earlier presentation callback return
   assert.equal(phone.view.current, undefined);
   assert.deepEqual(phone.tones, []);
 });
+
+test('unlock mirrors only the confirmed Android alert and keeps decisions with its native owner', async t => {
+  clock(t);
+  for (const answer of [true, false]) {
+    const decisions = [];
+    const status = { active: true, callId: 'a', state: 'ringing', ringingEvent: 'event-old' };
+    const phone = device(t, { status: () => status, present: assert.fail,
+      decide: async (...args) => { decisions.push(args); return true; } });
+    const a = invite('a');
+    await phone.deliver(a);
+    assert.equal(phone.view.current, undefined);
+    status.ringingEvent = a.ringEvent;
+    await phone.advance();
+    assert.equal(phone.view.current?.phase, 'incoming');
+    // A policy change or loss of our notification withdraws the mirror.
+    status.ringingEvent = undefined;
+    await phone.advance();
+    assert.equal(phone.view.current, undefined);
+    status.ringingEvent = a.ringEvent;
+    await phone.deliver(a);
+    await phone.deliver(a);
+    const shown = phone.view;
+    shown.presented('a');
+    if (answer) shown.answer('a', 'voice');
+    else shown.end('a');
+    shown.end('a');
+    await settle();
+    await phone.deliver(null);
+    shown.answer('a', 'voice');
+    shown.end('a');
+    assert.deepEqual(decisions, [['a', a.ringEvent, answer]]);
+    assert.ok(phone.commands.every(c => c.action === 'sync'));
+    assert.deepEqual(phone.tones, []);
+    assert.equal(phone.view.busy, false);
+  }
+});
+
+test('a stalled unposted Android resolver needs fresh owner confirmation after durable withdrawal', async t => {
+  clock(t);
+  for (const canceled of [false, true]) {
+    const a = invite('a');
+    const releases = [];
+    let status = { active: true, state: 'resolving', resolvingEvent: 'event-old' };
+    const phone = device(t, {
+      present: assert.fail, status: () => status,
+      release: async (event, expires) => {
+        releases.push([event, expires]);
+        status = { ...idle, fallbackEvent: event };
+        if (canceled) phone.page.active = null;
+        return true;
+      },
+    });
+    await phone.deliver(a);
+    assert.deepEqual(releases, []);
+    status.resolvingEvent = a.ringEvent;
+    await phone.deliver(a);
+    await phone.advance();
+    assert.deepEqual(releases, [[a.ringEvent, a.expiresAt]]);
+    assert.deepEqual(phone.tones, canceled ? [] : [['a', 'incoming']]);
+    assert.equal(phone.view.current?.id, canceled ? undefined : 'a');
+  }
+});
+
+test('a deferred video alert transfers to the phone once and never repeats a retired event', async t => {
+  clock(t);
+  let status = idle;
+  const phone = device(t, { present: () => true, status: () => status });
+  const offer = { ...invite('a'), mode: 'video' };
+  phone.page.callsRingVideo = 1;
+  await phone.deliver({ ...offer, ringEvent: undefined });
+  assert.equal(phone.view.current.kind, 'video');
+  await phone.deliver(offer);
+  assert.deepEqual(phone.reports, ['event-a']);
+  assert.ok(!phone.view.current);
+  status = { ...idle, fallbackEvent: offer.ringEvent };
+  await phone.deliver(offer);
+  assert.equal(phone.view.current.phase, 'incoming');
+  await phone.deliver(offer);
+  assert.equal(phone.view.current.phase, 'incoming');
+  assert.deepEqual(phone.reports, ['event-a']);
+});
+
+for (const result of ['native won', 'native won and rejected accept', 'foreground won but lost reply']) {
+  test(`a video answer keeps the winning audio owner when ${result}`, async t => {
+    clock(t);
+    const native = result !== 'foreground won but lost reply';
+    const response = Promise.withResolvers();
+    const media = [];
+    const phone = device(t, {
+      present: assert.fail,
+      status: () => native ? { active: true, state: 'connected', callId: 'a', muted: false } : idle,
+      engine: {
+        voicePermission: async () => true,
+        voiceOpen: async () => { media.push('open'); return 'local'; },
+        voiceConnect: async () => { media.push('connect'); return true; },
+        voiceMute: async () => true,
+        voiceClose: async () => { media.push('close'); },
+      },
+      reply: async (command, page) => {
+        if (command.action === 'accept') Object.assign(page, await response.promise);
+      },
+    });
+    const offer = { ...invite('a'), mode: 'video', ringEvent: undefined };
+    phone.page.callsRingVideo = 1;
+    phone.page.ringRegistered = true;
+    await phone.deliver(offer);
+    phone.view.answer('a', 'voice');
+    await settle();
+    assert.equal(phone.commands.at(-1).action, 'accept');
+    // The phone wake races the foreground Accept. Only the native winner
+    // retains its scoped event in the authoritative connected snapshot.
+    phone.page.active = { ...offer, state: 'connected', answeredAt: Date.now(),
+      ringEvent: native ? 'event-a' : undefined, signal: { generation: 1, data: 'remote' } };
+    if (result === 'native won') response.resolve(structuredClone(phone.page));
+    else response.reject(Error('accept response unavailable'));
+    await settle();
+    const actions = phone.commands.map(c => c.action).filter(action => action !== 'sync');
+    assert.deepEqual(actions, native ? ['accept'] : ['accept', 'signal']);
+    assert.deepEqual(media, native ? [] : ['open', 'connect']);
+    assert.equal(phone.view.current?.phase, 'active');
+    assert.equal(phone.view.current.kind, 'voice');
+  });
+}

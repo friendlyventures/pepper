@@ -7,6 +7,20 @@ import os
 import AudioToolbox
 import AVFoundation
 
+#if os(macOS)
+/// Each native session owns its activity. Releasing a retired bridge's token
+/// cannot end a newer call's activity, even when the two share a call ID.
+final class CallActivity {
+  private let token: NSObjectProtocol
+
+  init(_ option: ProcessInfo.ActivityOptions, reason: String) {
+    token = ProcessInfo.processInfo.beginActivity(options: option, reason: reason)
+  }
+
+  deinit { ProcessInfo.processInfo.endActivity(token) }
+}
+#endif
+
 // CallKit and successive app bridges have independent control queues but
 // share one physical microphone. Never hold this lock across an OS call.
 final class AppleAudioClaim {
@@ -75,6 +89,17 @@ final class AppleVoiceSession {
     var expiry: DispatchSourceTimer?
     var observers = [NSObjectProtocol]()
     var claim: AppleAudioClaim?
+    #if os(macOS)
+    var activity: CallActivity?
+    var lastLive = ContinuousClock.now
+
+    func refreshActivity(at now: ContinuousClock.Instant) {
+      lastLive = now
+      if activity == nil {
+        activity = CallActivity(.idleSystemSleepDisabled, reason: "Pepper audio call")
+      }
+    }
+    #endif
 
     init(id: String, handle: UInt64) {
       self.id = id
@@ -338,6 +363,9 @@ final class AppleVoiceSession {
       return false
     }
     pending.audio = audio
+    #if os(macOS)
+    pending.refreshActivity(at: .now)
+    #endif
     self.audioFocus(pending.handle, true)
     if pending.visualEnabled {
       DispatchQueue.main.async { [permission = self.cameraPermission] in
@@ -354,6 +382,13 @@ final class AppleVoiceSession {
         guard self.authorized() else { self.stop(pending); return }
         #if os(iOS)
         guard AppleAudioClaim.configured else { self.stop(pending); return }
+        #else
+        // Group audio is lease-bound. On Mac a direct call has no lease.
+        // Outlast the 30s reconnect window, but no orphaned power claim
+        // if the controller stops checking the call.
+        if pending.group == nil, now - pending.lastLive > .seconds(45) {
+          pending.activity = nil
+        }
         #endif
       }
       if !PepperVoicePump(io) { self.stop(pending) }
@@ -437,6 +472,17 @@ final class AppleVoiceSession {
   }
 
   #if os(iOS)
+  func pictureInPicture(_ id: String, resolve: @escaping Resolve) {
+    visual(id, requireLease: true) { session in
+      guard let session else { resolve(false); return }
+      session.startPicture(resolve)
+    }
+  }
+
+  func stopPictureInPicture(_ id: String, resolve: @escaping Resolve) {
+    visual(id) { resolve($0?.stopPicture() ?? false) }
+  }
+
   func flipCamera(_ id: String, resolve: @escaping Resolve) {
     visual(id) { session in
       guard let session else { resolve(false); return }
@@ -502,7 +548,11 @@ final class AppleVoiceSession {
         reject("ERR_VOICE_INTERRUPTED", "Audio is unavailable.")
         return
       }
-      resolve(pepper_voice_alive(current.handle))
+      let live = pepper_voice_alive(current.handle)
+      #if os(macOS)
+      if live { current.refreshActivity(at: .now) }
+      #endif
+      resolve(live)
     }
   }
 
@@ -589,6 +639,10 @@ final class AppleVoiceSession {
   private func stopAudio(_ current: Call) {
     current.timer?.cancel()
     current.timer = nil
+    #if os(macOS)
+    // The last group peer can leave without closing the group session.
+    current.activity = nil
+    #endif
     if let audio = current.audio {
       PepperVoiceStop(audio)
       current.audio = nil

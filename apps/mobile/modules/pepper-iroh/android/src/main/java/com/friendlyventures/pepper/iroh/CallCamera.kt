@@ -19,6 +19,60 @@ internal interface CallCamera : AutoCloseable {
             send: (AndroidVideoEncoder.Frame) -> Boolean,
             interrupted: () -> Unit, started: (Boolean) -> Unit)
   fun requestIDR()
+  val tiers: Int get() = 0
+  fun quality(tier: CameraTier?) {}
+  fun pressure(): Boolean = false
+}
+
+// A SurfaceTexture producer can replace a queued image without another
+// callback until updateTexImage consumes it. Remember one pending image
+// across both the frame-rate delay and a busy encoder. Confine scheduling
+// to the visual worker, even when the codec releases an expired job.
+internal class CameraFrames(
+  private val worker: Handler,
+  private val texture: SurfaceTexture,
+  private val draw: (Long, (Boolean) -> Unit) -> Unit,
+) : AutoCloseable {
+  private var pending = false
+  private var busy = false
+  private var closed = false
+  private var next = 0L
+  var fps = 30
+  private val render = Runnable {
+    if (closed) return@Runnable
+    pending = false
+    val now = System.nanoTime() / 1000L
+    next = now + 1_000_000L / fps
+    draw(now, ::released)
+  }
+
+  init {
+    texture.setOnFrameAvailableListener({
+      pending = true
+      schedule()
+    }, worker)
+  }
+
+  private fun schedule() {
+    if (closed || busy || !pending) return
+    busy = true
+    val delay = (next - System.nanoTime() / 1000L).coerceAtLeast(0)
+    worker.postDelayed(render, (delay + 999) / 1000)
+  }
+
+  private fun released(consumed: Boolean) {
+    worker.post {
+      busy = false
+      if (!consumed) pending = true
+      schedule()
+    }
+  }
+
+  override fun close() {
+    closed = true
+    texture.setOnFrameAvailableListener(null)
+    worker.removeCallbacks(render)
+  }
 }
 
 // Keep camera state on the visual worker. Deliver device opens through main
@@ -38,8 +92,39 @@ internal class CameraInput(
   private var pending: ((Boolean) -> Unit)? = null
   private val force = AtomicBoolean(true)
   @Volatile private var closed = false
-  private var last = -1L
+  private var pump: CameraFrames? = null
   private var failures = 0
+  override var tiers = 0
+    private set
+  private var fallback: CameraTier? = null
+  private val busy = AtomicBoolean()
+  private var slow = 0
+  private var applyFps: ((Int) -> Unit)? = null
+  private class Setting(val tier: CameraTier?)
+  @Volatile private var setting = Setting(null)
+  private var encoding = setting
+
+  override fun pressure() = busy.getAndSet(false)
+
+  override fun quality(tier: CameraTier?) {
+    if (closed) return
+    var next = tier?.takeIf { tiers and it.bit != 0 && (pending == null || it <= CameraTier.HD) } ?: fallback
+    if (setting.tier == next) return
+    if (setting.tier?.fps != next?.fps) {
+      try {
+        applyFps?.invoke(next?.fps ?: 30)
+      } catch (_: Exception) {
+        // A well-formed high-rate request can still be refused by the HAL.
+        // Keep the working repeating request and pace the encoder locally.
+        tiers = tiers and (CameraTier.HD_FAST.bit or CameraTier.FULL_FAST.bit).inv()
+        next = fallback
+        busy.set(true)
+      }
+    }
+    setting = Setting(next)
+    pump?.fps = next?.fps ?: 30
+    force.set(true)
+  }
 
   override fun requestIDR() { force.set(true) }
 
@@ -63,10 +148,30 @@ internal class CameraInput(
       val sensor = checkNotNull(caps.get(CameraCharacteristics.SENSOR_ORIENTATION))
       val formats = checkNotNull(caps.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
       val hardware = CallVideoCodecs.cameraHD
-      val size = formats.getOutputSizes(SurfaceTexture::class.java).filter {
+      val available = formats.getOutputSizes(SurfaceTexture::class.java)
+      val standard = available.filter {
         VideoAnnexB.validSize(it.width, it.height) &&
           it.width <= (if (hardware) 1280 else 640) && it.height <= (if (hardware) 720 else 480)
       }.maxBy { it.width * it.height }
+      val ranges = caps.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        .orEmpty().groupBy { it.upper }.mapValues { (_, options) -> options.minBy { it.lower } }
+      fun supported(size: android.util.Size): Int {
+        val duration = runCatching {
+          formats.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
+        }.getOrDefault(0L)
+        return CameraTier.sendMask(size.width, size.height, duration, ranges.keys, CallVideoCodecs::canEncode)
+      }
+      val full = available.firstOrNull { it.width == 1920 && it.height == 1080 }
+      val fullMask = if (hardware && full != null) supported(full) else 0
+      val required = CameraTier.VGA.bit or CameraTier.HD.bit or CameraTier.FULL.bit
+      val size = if (full != null && fullMask and required == required) full else standard
+      tiers = if (size === full) fullMask else supported(size)
+      fallback = when {
+        tiers and CameraTier.HD.bit != 0 -> CameraTier.HD
+        tiers and CameraTier.VGA.bit != 0 -> CameraTier.VGA
+        else -> null
+      }
+      setting = Setting(fallback)
       val frames = SurfaceTexture(false)
       texture = frames
       frames.setDefaultBufferSize(size.width, size.height)
@@ -74,11 +179,12 @@ internal class CameraInput(
       input = cameraSurface
       val gl = CameraGl(frames)
       val codec = AndroidVideoEncoder(output = { frame ->
-        if (live()) {
+        val submitted = encoding
+        if (submitted === setting && live()) {
           val accepted = send(frame)
           if (!accepted) force.set(true)
           worker.post {
-            if (accepted && live()) {
+            if (accepted && submitted === setting && live()) {
               failures = 0
               val result = pending
               pending = null
@@ -88,7 +194,16 @@ internal class CameraInput(
         }
       }, failure = {
         force.set(true)
-        worker.post { if (++failures >= 3) fail() }
+        val failed = encoding
+        busy.set(true)
+        worker.post {
+          if (failed === setting && !closed) {
+            if (failed.tier != null && failed.tier != fallback) {
+              tiers = tiers and failed.tier.bit.inv()
+              quality(null)
+            } else if (++failures >= 3) fail()
+          }
+        }
       }, detach = { gl.detachEncoder() })
       encoder = codec
       onRelease = { gl.close(); frames.release() }
@@ -102,25 +217,39 @@ internal class CameraInput(
         }
         orientation?.enable()
       }
-      frames.setOnFrameAvailableListener({
+      pump = CameraFrames(worker, frames) { now, released ->
         if (!live()) {
           fail()
-          return@setOnFrameAvailableListener
+          return@CameraFrames
         }
-        val now = System.nanoTime() / 1000L
-        if (now - last < 30_000L) return@setOnFrameAvailableListener
         val display = displayRotation()
         val device = physicalRotation ?: display
         val rotation = CameraOrientation.encoded(sensor, front, device)
         val swap = rotation % 180 != 0
-        val w = if (swap) size.height else size.width
-        val h = if (swap) size.width else size.height
+        val current = setting
+        encoding = current
+        val tier = current.tier
+        val width = tier?.width ?: standard.width
+        val height = tier?.outputHeight(size.width, size.height) ?: standard.height
+        val w = if (swap) height else width
+        val h = if (swap) width else height
+        val fps = tier?.fps ?: 30
+        val rate = tier?.bitrate ?: if (hardware) 1_800_000 else 600_000
         val idr = force.getAndSet(false)
-        if (codec.submit(w, h, now, if (hardware) 1_800_000 else 600_000, rotation, idr) { out, ns ->
-            live() && gl.render(out, track.sink, w, h, device, front, ns, display)
-          }) last = now
-        else if (idr) force.set(true)
-      }, worker)
+        var consumed = false
+        fun complete() {
+          if (!consumed && idr) force.set(true)
+          slow = if (System.nanoTime() / 1000L - now > 1_500_000L / fps) slow + 1 else 0
+          if (current === setting && (slow >= 3 || !consumed)) busy.set(true)
+          released(consumed)
+        }
+        if (!codec.submit(w, h, now, rate, rotation, idr, release = ::complete, fps = fps) { out, ns ->
+            consumed = current === setting && live() &&
+              gl.render(out, track.sink, w, h, device, front, ns, display)
+            consumed
+          }) complete()
+      }
+      pump?.fps = setting.tier?.fps ?: 30
       check(live())
       manager.openCamera(id, object : CameraDevice.StateCallback() {
         override fun onOpened(cam: CameraDevice) {
@@ -151,7 +280,14 @@ internal class CameraInput(
                         ?.contains(CaptureRequest.SCALER_ROTATE_AND_CROP_NONE) == true) {
                     request.set(CaptureRequest.SCALER_ROTATE_AND_CROP, CaptureRequest.SCALER_ROTATE_AND_CROP_NONE)
                   }
-                  if (live()) value.setRepeatingRequest(request.build(), null, worker) else fail()
+                  fun repeatAt(fps: Int) {
+                    if (!live()) return fail()
+                    val range = ranges[fps] ?: ranges[30]
+                    if (range != null) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+                    value.setRepeatingRequest(request.build(), null, worker)
+                  }
+                  applyFps = ::repeatAt
+                  repeatAt(setting.tier?.fps ?: 30)
                 } catch (_: Exception) { fail() }
               }
               override fun onConfigureFailed(value: CameraCaptureSession) {
@@ -177,7 +313,8 @@ internal class CameraInput(
     closed = true
     runCatching { orientation?.disable() }
     orientation = null
-    texture?.setOnFrameAvailableListener(null)
+    pump?.close()
+    applyFps = null
     runCatching { session?.close() }
     runCatching { device?.close() }
     input?.release()

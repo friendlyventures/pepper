@@ -33,6 +33,8 @@ internal object IncomingCalls {
     var audio: VoiceAudioIO? = null
     var pump = 0L
     @Volatile var visual: RingVisual? = null
+    val openedAt = SystemClock.elapsedRealtime()
+    var fresh = false
     var posted = false
     var acknowledged = false
     var visibleAfter = Long.MAX_VALUE
@@ -88,6 +90,12 @@ internal object IncomingCalls {
   private var fallback: Invitation? = null
   private var protectedEvent: String? = null
   private var releaseJob: (() -> Unit)? = null
+  // Android serializes later broadcasts while this one is pending. Keep
+  // fallback process protection only until the scheduled job takes over,
+  // this alert is confirmed, or the event has left the worker.
+  fun needsReceiver(event: String?) = event != null && event == protectedEvent && releaseJob == null &&
+    session?.let { it.ticket.event == event && it.acknowledged } != true
+
   private fun release() {
     protectedEvent = null
     releaseJob?.invoke()
@@ -177,6 +185,8 @@ internal object IncomingCalls {
       inbox?.stopped?.get(it.event) == it.expires && RingAlerts(app).allowsForeground() && VoiceAudioIO.available(app) }
     return JSONObject().put("active", s != null || opening != null).put("available", available)
       .put("fallbackEvent", released?.event)
+      .put("resolvingEvent", s?.takeIf { stalled(it) }?.ticket?.event)
+      .put("ringingEvent", s?.takeIf { mirrorable(it) }?.ticket?.event)
       .put("lastWake", preferences(app).getString("lastWake", null))
       .put("pairing", config?.pairing).put("expiresAt", config?.expires)
       .put("callId", s?.progress?.callId ?: JSONObject.NULL)
@@ -252,6 +262,7 @@ internal object IncomingCalls {
     }
     val s = open(app, inbox, ticket)
     if (s != null) {
+      s.fresh = request.fresh
       opening = null
       poll(s)
     } else if (attempt < 4) {
@@ -311,11 +322,58 @@ internal object IncomingCalls {
     return open(app, inbox, ticket)
   }
 
-  fun answer(service: RingService, nonce: String, transaction: String?): Boolean {
+  // Allow one complete scoped exchange (4s) plus retry overhead. Never
+  // transfer a restored ticket, a pending successor, a posted alert or
+  // a user decision. The foreground must see the same authenticated event.
+  private fun stalled(s: Session) = s.fresh && !s.posted && !s.progress.answered &&
+    s.service == null && s.system == null && s.progress.state == "resolving" &&
+    s.inbox.waiting == null && s.inbox.pending === s.ticket &&
+    SystemClock.elapsedRealtime() - s.openedAt >= 4500 && s.ticket.valid(now()) &&
+    now() < s.progress.ringDeadline && now() < s.inbox.config.expires
+
+  fun releasePending(event: String, expires: Long): Boolean {
+    val s = session ?: return false
+    if (!s.ticket.matches(event, expires) || !stalled(s) || !s.alerts.allowsForeground() ||
+        !VoiceAudioIO.available(s.app)) return false
+    // Read the worker again on the serial queue: a positive resolution,
+    // a denial or an expiry since the last poll all veto the handoff.
+    val raw = RingNative.status(s.handle)?.decodeToString() ?: return false
+    val status = JSONObject(raw)
+    if (status.optString("state") != "resolving" || !status.isNull("callId") ||
+        status.optLong("expiresAt") <= now()) return false
+    finish(s)
+    val saved = RingStore(s.app).read(now()) ?: return false
+    if (!saved.config.same(s.inbox.config) || saved.pending != null || saved.stopped[event] != expires) return false
+    fallback = s.ticket
+    return true
+  }
+
+  // The foreground controls mirror the current system alert. A retained
+  // button must never answer a redial or revive an alert after process death.
+  private fun mirrorable(s: Session) = s.posted && s.service == null && s.system?.ended != true &&
+    !s.progress.answered && s.progress.state == "ringing" && s.ticket.valid(now()) &&
+    now() < s.progress.ringDeadline && now() < s.inbox.config.expires &&
+    s.alerts.foregroundAllowed() && s.alerts.presented()
+
+  fun decide(id: String, event: String, answer: Boolean): Boolean {
+    val s = session ?: return false
+    if (s.progress.callId != id || s.ticket.event != event || !mirrorable(s)) return false
+    if (!answer) {
+      RingNative.decline(s.handle)
+      finish(s)
+      return true
+    }
+    return s.app.startForegroundService(Intent(s.app, RingService::class.java).setAction("answer")
+      .putExtra("nonce", s.ticket.nonce).putExtra("mirror", s.progress.transaction)) != null
+  }
+
+  fun answer(service: RingService, nonce: String, transaction: String?, mirror: String? = null): Boolean {
     if (service.stopped) return false
     // Unlike a notification, an external transaction must not survive its
     // original process, authenticated invitation or callback deadline.
-    val s = (if (transaction != null) session?.takeIf {
+    val s = (if (mirror != null) session?.takeIf {
+      it.progress.systemAnswerAllowed(nonce, mirror, now()) && mirrorable(it)
+    } else if (transaction != null) session?.takeIf {
       it.system?.ended == false && it.progress.systemAnswerAllowed(nonce, transaction, now())
     } else fromButton(service.applicationContext, nonce)) ?: return false
     if (s.service != null) return false
@@ -439,7 +497,7 @@ internal object IncomingCalls {
       wake(s.app, "posted")
       s.visibleAfter = elapsed + 2000
       // Never add a raw wake or a resolving ticket to Telecom. The user's
-      // existing CallStyle notification remains the primary ring surface.
+      // existing call notification remains the primary ring surface.
       s.system = SystemCall.add(s.app, outgoing = false, answer = {
         session === s && s.ticket.valid(now()) && s.alerts.allowed() &&
           s.app.startForegroundService(Intent(s.app, RingService::class.java).setAction("answer")

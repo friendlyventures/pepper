@@ -474,12 +474,13 @@ function visualDevice(incoming = false, screen = false, reserve, continuation, p
       voiceVisualStatus: async () => ({ ...state }),
       voiceCamera: async (_, on) => {
         actions.push(on ? 'startCamera' : 'stopCamera');
-        state.local = on ? 'camera' : 'off';
+        state.localCamera = on;
+        if (!state.dual || state.local !== 'screen') state.local = on ? 'camera' : 'off';
         return true;
       },
       voiceScreen: async (_, on) => {
         actions.push(on ? 'picker' : 'stopShare');
-        state.local = on ? 'screen' : 'off';
+        state.local = on ? 'screen' : state.dual && state.localCamera ? 'camera' : 'off';
         return true;
       },
     },
@@ -508,6 +509,74 @@ test('a video invite can be answered without ever opening the local camera', asy
   assert.deepEqual(actions, ['openMedia']);
   assert.equal(d.requests.find(x => x.action === 'accept').mode, undefined);
   d.calls.dispose();
+});
+
+test('dual video keeps both cameras through sharing, and independently stops each track', async () => {
+  const { d, actions, connect, state } = visualDevice(false, true);
+  Object.assign(state, { dual: true, remote: 'camera', remoteCamera: true });
+  await d.wake();
+  d.view.start('other', 'video');
+  await settle();
+  await connect();
+  d.view.screen('call', true);
+  await settle();
+  await d.tick(true);
+  assert.equal(d.view.current.visual.local, 'screen');
+  assert.equal(d.view.current.visual.localCamera, true);
+  d.view.screen('call', false);
+  await settle();
+  assert.equal(d.view.current.visual.local, 'camera');
+  assert.deepEqual(actions.slice(2), ['startCamera', 'picker', 'stopShare']);
+
+  d.view.screen('call', true);
+  await settle();
+  d.view.camera('call', false);
+  await settle();
+  assert.equal(d.view.current.visual.localCamera, false);
+  assert.equal(d.view.current.visual.local, 'screen');
+  d.view.camera('call', true);
+  await settle();
+  await d.tick(true);
+  assert.equal(d.view.current.visual.local, 'screen');
+  assert.equal(d.view.current.visual.localCamera, true);
+  state.generation++;
+  await d.tick(true);
+  assert.deepEqual(actions.slice(-2), ['stopCamera', 'stopShare']);
+  assert.equal(d.view.current.visual.local, 'off');
+  state.remote = 'screen';
+  await d.tick(true);
+  assert.equal(d.view.current.visual.remote, 'screen');
+  assert.equal(d.view.current.visual.remoteCamera, true);
+  assert.equal(d.view.current.visual.localCamera, false);
+  d.calls.dispose();
+});
+
+test('a canceled picker leaves the camera alone, and a late grant never resurrects it', async () => {
+  for (const accepted of [false, true]) {
+    const { d, actions, connect, state } = visualDevice(false, true);
+    state.dual = true;
+    const picker = Promise.withResolvers();
+    const screen = d.engine.voiceScreen;
+    d.engine.voiceScreen = async (id, on) => {
+      if (on && !await picker.promise) return false;
+      return screen(id, on);
+    };
+    await d.wake();
+    d.view.start('other', 'video');
+    await settle();
+    await connect();
+    d.view.screen('call', true);
+    await settle();
+    if (accepted) d.view.camera('call', false);
+    picker.resolve(accepted);
+    await settle();
+    await d.tick(true);
+    assert.equal(d.view.current.visual.local, accepted ? 'screen' : 'camera');
+    assert.equal(d.view.current.visual.localCamera, !accepted);
+    assert.equal(d.view.current.visual.pending, false);
+    assert.equal(actions.filter(action => action === 'startCamera').length, 1);
+    d.calls.dispose();
+  }
 });
 
 test('sharing replaces the camera once, preserves mute and cannot outlive a canceled switch', async () => {
@@ -674,6 +743,107 @@ test('a voice-only answering device gets the original audio engine', async () =>
   assert.equal(d.view.current.visual, undefined);
   assert.equal(d.view.camera, undefined);
   d.calls.dispose();
+});
+
+test('Picture in Picture follows the received picture and never takes camera ownership', async t => {
+  const { d, actions, state, connect } = visualDevice(false, true, undefined, () => true, true);
+  t.after(() => d.calls.dispose());
+  const opened = [];
+  const os = Promise.withResolvers();
+  d.engine.voiceLease = async () => true;
+  d.engine.voicePictureInPicture = id => { opened.push(id); return os.promise; };
+  await d.wake();
+  d.view.start('other', 'voice');
+  await settle();
+  Object.assign(state, { remote: 'camera', remoteWidth: 720, remoteHeight: 1280 });
+  await connect();
+  assert.equal(d.view.pictureInPicture, undefined); // Older or unsupported device.
+  d.engine.voicePictureInPictureSupported = true;
+  state.remoteWidth = 0;
+  await d.tick(true);
+  assert.equal(d.view.pictureInPicture, undefined); // Still waiting for a frame.
+  state.remoteWidth = 720;
+  await d.tick(true);
+  const open = d.view.pictureInPicture;
+  open('previous');
+  open('call');
+  open('call');
+  assert.deepEqual(opened, ['call']);
+  assert.equal(d.calls.background(), true);
+  state.pictureActive = true;
+  os.resolve(true);
+  await settle();
+  open('call');
+  assert.deepEqual(opened, ['call']);
+  Object.assign(state, { remote: 'screen', remoteWidth: 1920, remoteHeight: 1080 });
+  await d.tick(true);
+  assert.equal(d.view.current.visual.remote, 'screen');
+  assert.equal(d.view.current.minimized, true);
+  d.calls.foreground();
+  Object.assign(state, { pictureActive: false, restorePicture: true });
+  await d.tick(true);
+  state.restorePicture = false;
+  assert.equal(d.view.current.minimized, false);
+  d.engine.voicePictureInPicture = async id => { opened.push(id); return false; };
+  d.view.pictureInPicture('call');
+  await settle();
+  assert.deepEqual(opened, ['call', 'call']);
+  assert.deepEqual(actions, ['openMedia']);
+  d.view.minimize('call', true);
+  open('call');
+  d.view.minimize('call', false);
+  state.remote = 'off';
+  await d.tick(true);
+  assert.equal(d.view.pictureInPicture, undefined);
+  open('call');
+  assert.deepEqual(opened, ['call', 'call']);
+  assert.equal(d.failures.length, 1);
+  assert.equal(d.view.current.phase, 'active');
+});
+
+test('only a confirmed manual PiP collapses the call, and only Expand or the strip returns', async t => {
+  const { d, state, connect } = visualDevice(false, false, undefined, () => true, true);
+  t.after(() => d.calls.dispose());
+  const stopped = [];
+  d.engine.voiceLease = async () => true;
+  d.engine.voicePictureInPictureSupported = true;
+  d.engine.voicePictureInPicture = async () => true;
+  d.engine.voiceStopPictureInPicture = async id => { stopped.push(id); return true; };
+  await d.wake();
+  d.view.start('other', 'voice');
+  await settle();
+  Object.assign(state, { remote: 'camera', remoteWidth: 1280, remoteHeight: 720 });
+  await connect();
+  state.pictureActive = true; // Automatic on Home.
+  await d.tick(true);
+  assert.equal(d.view.current.minimized, false);
+  assert.equal(d.view.pictureInPicture, undefined);
+  for (const restore of [true, false]) {
+    state.pictureActive = false;
+    await d.tick(true);
+    d.view.pictureInPicture('call');
+    await settle();
+    assert.equal(d.view.current.minimized, false);
+    state.pictureActive = true;
+    await d.tick(true);
+    assert.equal(d.view.current.minimized, true);
+    assert.equal(d.view.current.pictureActive, true);
+    state.pictureActive = false;
+    state.restorePicture = restore;
+    await d.tick(true);
+    state.restorePicture = false;
+    assert.equal(d.view.current.minimized, !restore);
+    assert.ok(!d.view.current.pictureActive);
+    if (!restore) d.view.minimize('call', false);
+  }
+  assert.deepEqual(stopped, []);
+  d.view.pictureInPicture('call');
+  state.pictureActive = true;
+  await settle();
+  d.view.minimize('call', false);
+  assert.deepEqual(stopped, ['call']);
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.minimized, false);
 });
 
 test('only a leased call keeps background audio and camera always stops', async () => {

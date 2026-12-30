@@ -214,11 +214,12 @@ JNIEXPORT void JNICALL VOICE(capture)(JNIEnv *env, jobject obj, jlong handle, js
     if (!(*env)->ExceptionCheck(env)) pepper_voice_capture(handle, frame, FRAME_SAMPLES);
 }
 
-JNIEXPORT void JNICALL VOICE(playout)(JNIEnv *env, jobject obj, jlong handle, jshortArray output) {
-    if ((*env)->GetArrayLength(env, output) != FRAME_SAMPLES) return;
+JNIEXPORT jboolean JNICALL VOICE(playout)(JNIEnv *env, jobject obj, jlong handle, jshortArray output) {
+    if ((*env)->GetArrayLength(env, output) != FRAME_SAMPLES) return JNI_FALSE;
     jshort frame[FRAME_SAMPLES];
-    if (!pepper_voice_playout(handle, frame, FRAME_SAMPLES)) memset(frame, 0, sizeof(frame));
+    if (!pepper_voice_playout(handle, frame, FRAME_SAMPLES)) return JNI_FALSE;
     (*env)->SetShortArrayRegion(env, output, 0, FRAME_SAMPLES, frame);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL VOICE(alive)(JNIEnv *env, jobject obj, jlong handle) {
@@ -316,11 +317,12 @@ JNIEXPORT void JNICALL GROUP(capture)(JNIEnv *env, jobject obj, jlong handle, js
     if (!(*env)->ExceptionCheck(env)) pepper_group_capture(handle, frame, FRAME_SAMPLES);
 }
 
-JNIEXPORT void JNICALL GROUP(playout)(JNIEnv *env, jobject obj, jlong handle, jshortArray output) {
-    if ((*env)->GetArrayLength(env, output) != FRAME_SAMPLES) return;
+JNIEXPORT jboolean JNICALL GROUP(playout)(JNIEnv *env, jobject obj, jlong handle, jshortArray output) {
+    if ((*env)->GetArrayLength(env, output) != FRAME_SAMPLES) return JNI_FALSE;
     jshort frame[FRAME_SAMPLES];
-    if (!pepper_group_playout(handle, frame, FRAME_SAMPLES)) memset(frame, 0, sizeof(frame));
+    if (!pepper_group_playout(handle, frame, FRAME_SAMPLES)) return JNI_FALSE;
     (*env)->SetShortArrayRegion(env, output, 0, FRAME_SAMPLES, frame);
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL GROUP(close)(JNIEnv *env, jobject obj, jlong handle) {

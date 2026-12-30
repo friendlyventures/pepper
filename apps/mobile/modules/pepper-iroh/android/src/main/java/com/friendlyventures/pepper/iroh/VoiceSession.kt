@@ -27,7 +27,7 @@ internal object VoiceNative : VoiceTransport {
   external override fun mute(handle: Long, muted: Boolean): Boolean
   external override fun close(handle: Long)
   external fun capture(handle: Long, input: ShortArray)
-  external fun playout(handle: Long, output: ShortArray)
+  external fun playout(handle: Long, output: ShortArray): Boolean
 }
 
 internal interface VoiceAudio {

@@ -222,6 +222,19 @@ async fn answer() -> Result<()> {
         let (left, right) = tokio::try_join!(sender.ask(phase), receiver.ask(phase))?;
         println!("native {phase} caller_rx {left} recipient_rx {right}");
     }
+    // Opening the app after a system answer upgrades only the winning device.
+    let media = json!({"video":true,"screenSend":true,"screenReceive":true});
+    let sync = json!({"action":"sync","media":media});
+    let mut adopt = sync.clone();
+    adopt["adoptVisual"] = json!({"id":id,"event":ring["event"]});
+    rig.sibling.call(CALLS, adopt.clone(), 409).await?;
+    rig.caller.call(CALLS, sync.clone(), 200).await?;
+    let granted = rig.phone.call(CALLS, adopt, 200).await?;
+    ensure!(granted["active"]["adoptVisual"] == true && granted["active"]["peerMedia"] == media);
+    let caller = rig.caller.call(CALLS, sync, 200).await?;
+    ensure!(caller["active"]["peerMedia"] == media);
+    let (left, right) = tokio::try_join!(sender.ask("upgrade"), receiver.ask("upgrade"))?;
+    println!("native upgrade caller_rx {left} recipient_rx {right}");
     ensure!(receiver.ask("deactivate").await? == "inactive");
     rig.caller
         .call(CALLS, json!({"action":"end","id":id}), 200)

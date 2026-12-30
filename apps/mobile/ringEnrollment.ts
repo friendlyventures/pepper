@@ -14,6 +14,8 @@ export type RingEngine = {
   ringDirectory?(pairing: string, json: string): Promise<boolean>;
   ringStatus(): Promise<string>;
   ringPresent(event: string, expires: number): Promise<boolean>;
+  ringRelease?(event: string, expires: number): Promise<boolean>;
+  ringDecide?(id: string, event: string, answer: boolean): Promise<boolean>;
   ringAction(id: string, action: 'mute' | 'unmute' | 'end'): Promise<boolean>;
   addListener(name: 'onRingChange', listener: (event: { tokenChanged?: boolean }) => void): { remove(): void };
 };

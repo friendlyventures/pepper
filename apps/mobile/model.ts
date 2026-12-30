@@ -357,6 +357,7 @@ export type ChatsProps = {
   catchingUp?: boolean;
   // This device's mailbox route, independent of media transfers and other devices.
   nodePath?: NodePath;
+  cameraQuality?: import('./cameraQuality').CameraQualityControl;
   conserveMobileData?: boolean;
   setConserveMobileData?: (enabled: boolean) => void;
   conservePrefetch?: boolean;

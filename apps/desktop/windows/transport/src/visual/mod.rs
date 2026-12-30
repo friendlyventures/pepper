@@ -190,12 +190,18 @@ pub struct Encoder<'a> {
     mft: IMFTransform,
     api: ICodecAPI,
     size: Size,
+    fps: u32,
     header: Vec<u8>,
     last: Option<u64>,
 }
 
 impl<'a> Encoder<'a> {
     pub fn new(runtime: &'a Foundation, size: Size, bitrate: u32) -> Result<Self> {
+        Self::at_rate(runtime, size, bitrate, 30)
+    }
+
+    pub fn at_rate(runtime: &'a Foundation, size: Size, bitrate: u32, fps: u32) -> Result<Self> {
+        require(matches!(fps, 15 | 30 | 60))?;
         require(size.valid() && (64_000..=20_000_000).contains(&bitrate))?;
         unsafe {
             let mft: IMFTransform =
@@ -204,12 +210,14 @@ impl<'a> Encoder<'a> {
             api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?;
             api.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(120u32))?;
             let out = media_type(&MFVideoFormat_H264, size)?;
+            out.SetUINT64(&MF_MT_FRAME_RATE, u64::from(fps) << 32 | 1)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             // The inbox Baseline encoder produces zero B frames. Validate the
             // actual constraint flags from the SPS instead of assuming them.
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32)?;
             mft.SetOutputType(0, &out, 0)?;
             let raw = media_type(&MFVideoFormat_NV12, size)?;
+            raw.SetUINT64(&MF_MT_FRAME_RATE, u64::from(fps) << 32 | 1)?;
             raw.SetUINT32(&MF_MT_DEFAULT_STRIDE, size.width)?;
             mft.SetInputType(0, &raw, 0)?;
             let active = mft.GetOutputCurrentType(0)?;
@@ -227,6 +235,7 @@ impl<'a> Encoder<'a> {
                 mft,
                 api,
                 size,
+                fps,
                 header,
                 last: None,
             })
@@ -242,6 +251,7 @@ impl<'a> Encoder<'a> {
         require(nv12.len() == self.size.nv12() && self.last.is_none_or(|t| timestamp_us > t))?;
         let sample = input(nv12, timestamp_us)?;
         unsafe {
+            sample.SetSampleDuration(10_000_000 / i64::from(self.fps))?;
             if force_idr {
                 self.api
                     .SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32))?;

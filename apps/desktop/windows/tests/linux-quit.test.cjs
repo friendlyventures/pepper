@@ -20,7 +20,10 @@ function fixture(platform) {
     showMessageBox: () => new Promise(resolve => prompts.push(response => resolve({ response }))),
   };
   const electron = { app, dialog, ipcMain, powerMonitor: new EventEmitter() };
-  const voice = { active: true, reset() { voice.active = false; }, hide() {} };
+  const voice = {
+    active: true, reset() { voice.active = false; }, hide() {},
+    tray() { voice.reset(); }, background() {},
+  };
   const webContents = Object.assign(new EventEmitter(), { mainFrame: { url: appURL } });
   let destroyed = false;
   const win = Object.assign(new EventEmitter(), {

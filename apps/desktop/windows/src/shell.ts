@@ -6,6 +6,11 @@ export type CallScene = { x: number; y: number; width: number; height: number; z
   preview?: { x: number; y: number; width: number; height: number } };
 
 interface Shell {
+  callWindow?: {
+    open(id: string, options: { width: number; height: number; fullscreen: boolean; grace: number }): Promise<boolean>;
+    close(id: string): Promise<boolean>;
+    onClose(listener: (id: string) => void): () => void;
+  };
   mapWindow?: {
     open(id: number, size: typeof import('../../shared/useLocationViewer').locationWindowSize, camera?: import('./LocationMap').MapCamera): Promise<boolean>;
     update(id: number, scene: import('./MapSurface').MapScene): void;
@@ -36,6 +41,7 @@ interface Shell {
 
 const shell = (window as unknown as { pepper: { shell: Shell } }).pepper.shell;
 export const mapWindow = shell.mapWindow;
+export const callWindow = shell.callWindow;
 export const setCallScene = typeof shell.setCallScene === 'function' ? shell.setCallScene : undefined;
 export const isRegularFile = shell.isRegularFile;
 export const shareBridge = shell.shareBridge;

@@ -166,8 +166,28 @@ internal class CallAudioRoutes(
   // separately because Android may still be negotiating a Bluetooth link.
   fun choose(activity: Activity, complete: (Boolean) -> Unit) {
     if (!active() || dialog != null || activity.isFinishing || activity.isDestroyed) return complete(false)
-    val adapter = ArrayAdapter<String>(activity, android.R.layout.select_dialog_singlechoice)
     val call = system()
+    // Use the actual audio owner and re-read its current endpoint on each
+    // tap. An external or ambiguous endpoint always gets the full picker.
+    val target = runCatching {
+      val options = call?.outputs ?: devices().map { CallOutput(it.id.toString(), kind(it.type), label(it)) }
+      val current = if (call != null) call.current?.id else current()?.id?.toString()
+      if (options.size == 2 && options.map { it.kind }.toSet() == setOf("receiver", "speaker"))
+        options.singleOrNull { it.id != current } else null
+    }.getOrNull()
+    if (target != null && active()) {
+      manualRoute = true
+      stopWatching()
+      if (call != null) {
+        call.select(target) { ok -> main.post { complete(ok && active()) } }
+        return
+      }
+      if (runCatching {
+          devices().firstOrNull { it.id.toString() == target.id && kind(it.type) == target.kind }
+            ?.let(::select) == true
+        }.getOrDefault(false)) return complete(true)
+    }
+    val adapter = ArrayAdapter<String>(activity, android.R.layout.select_dialog_singlechoice)
     var options = emptyList<CallOutput>()
     var accepted = false
     var pending = false

@@ -15,9 +15,14 @@ if ($protocol.GetValueNames() -notcontains 'URL Protocol' -or
   throw 'Invalid Pepper protocol registration'
 }
 $shortcuts = New-Object -ComObject WScript.Shell
+$shell = New-Object -ComObject Shell.Application
 foreach ($folder in 'Programs', 'DesktopDirectory') {
   $link = Join-Path ([Environment]::GetFolderPath($folder)) 'Pepper.lnk'
   if (!(Test-Path -LiteralPath $link) -or $shortcuts.CreateShortcut($link).TargetPath -ne $Executable) {
     throw "Missing or misdirected Pepper shortcut in $folder"
+  }
+  $shortcut = $shell.NameSpace([Environment]::GetFolderPath($folder)).ParseName('Pepper.lnk')
+  if ($shortcut.ExtendedProperty('System.AppUserModel.ID') -ne 'com.friendlyventures.pepper') {
+    throw "Missing Pepper notification identity in $folder"
   }
 }

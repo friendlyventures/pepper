@@ -32,6 +32,7 @@ import { AddContact } from '../../screens/contacts';
 import { useTheme } from '../../screens/theme';
 import { NodeUpdateSheet } from '../../screens/NodeUpdateSheet';
 import { UpdateProvider } from '../../screens/UpdateButton';
+import { useCallDisplay } from '../../useCallDisplay';
 import { useDemo } from '../../useDemo';
 import { useMailbox } from '../../useMailbox';
 import { useWidgets, type WidgetTap } from '../../useWidgets';
@@ -55,6 +56,7 @@ type Invitations = {
 function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
   const { base, color, navigation } = useTheme();
   const sidebar = useChatPanes();
+  useCallDisplay(value.calls?.current);
   const [sheetOpen, setSheetOpen] = useState(false);
   const { vertical } = useScreen();
   return (

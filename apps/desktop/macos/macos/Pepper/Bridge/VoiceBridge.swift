@@ -38,6 +38,11 @@ extension PepperIroh {
     voice.detachVisual(id, event: event, resolve: resolve)
   }
 
+  @objc(voiceCameraQuality:resolve:reject:)
+  func voiceCameraQuality(_ mode: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { resolve(AppleVisualSession.chooseCameraQuality(mode)) }
+  }
+
   @objc(voiceCamera:enabled:resolve:reject:)
   func voiceCamera(_ id: String, enabled: Bool,
                    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {

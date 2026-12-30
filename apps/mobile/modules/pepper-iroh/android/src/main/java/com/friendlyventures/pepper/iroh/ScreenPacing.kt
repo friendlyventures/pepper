@@ -4,10 +4,11 @@ package com.friendlyventures.pepper.iroh
 // text detail, then step down to a smaller hardware format if necessary.
 internal data class ScreenSize(val width: Int, val height: Int) {
   companion object {
-    fun choose(w: Int, h: Int, supported: (Int, Int) -> Boolean): ScreenSize? {
+    fun choose(w: Int, h: Int, compact: Boolean = false, supported: (Int, Int) -> Boolean): ScreenSize? {
       if (minOf(w, h) < 16) return null
-      for (edge in listOf(1920, 1600, 1280, 960)) {
-        val ratio = minOf(1.0, edge.toDouble() / maxOf(w, h), 1080.0 / minOf(w, h))
+      val short = if (compact) 720.0 else 1080.0
+      for (edge in if (compact) listOf(1280, 960) else listOf(1920, 1600, 1280, 960)) {
+        val ratio = minOf(1.0, edge.toDouble() / maxOf(w, h), short / minOf(w, h))
         for (alignment in listOf(2, 8, 16)) {
           val x = (w * ratio).toInt() / alignment * alignment
           val y = (h * ratio).toInt() / alignment * alignment
@@ -16,6 +17,27 @@ internal data class ScreenSize(val width: Int, val height: Int) {
       }
       return null
     }
+  }
+}
+
+// The virtual display keeps its native size up to the wire limit. Lower
+// tiers sample the same texture, so a static last image can be repaired
+// after a change without restarting projection or requesting a new grant.
+internal enum class ScreenTier(val fps: Int, val bitrate: Int) {
+  COMPACT(15, 1_500_000),
+  STANDARD(30, 5_000_000),
+  FAST(60, 9_000_000);
+
+  val bit get() = 1 shl ordinal
+
+  fun output(source: ScreenSize, supported: (Int, Int, Int, Int) -> Boolean): ScreenSize? =
+    if (this == COMPACT) ScreenSize.choose(source.width, source.height, compact = true) { w, h ->
+      supported(w, h, fps, bitrate)
+    } else source.takeIf { supported(it.width, it.height, fps, bitrate) }
+
+  companion object {
+    fun mask(hz: Float, supported: (ScreenTier) -> Boolean) =
+      entries.fold(0) { bits, tier -> if (hz + 1 >= tier.fps && supported(tier)) bits or tier.bit else bits }
   }
 }
 
@@ -44,9 +66,9 @@ internal class ScreenPacing {
     return (next - now).coerceAtLeast(0)
   }
 
-  fun begin(now: Long): Boolean {
+  fun begin(now: Long, fps: Int = 30): Boolean {
     check(delay(now) == 0L)
-    next = now + 33_333L
+    next = now + 1_000_000L / fps
     busy = true
     dirty = false
     hasFrame = true

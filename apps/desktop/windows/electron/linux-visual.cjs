@@ -55,15 +55,19 @@ function reader(consume) {
 function broker(window, [,,, input, output], control, create = require('./linux-video.cjs').create) {
   let closed = false;
   let generation = 0;
-  let local, remote, acquiring;
+  let dual = false;
+  const sources = ['camera', 'screen'];
+  const outgoing = new Map(), incoming = new Map();
+  let acquiring;
   let lease, authorized, expires = 0;
-  let picture, repairAt = 0;
+  let picture;
   const visible = () => !closed && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
   const valid = () => visible() && performance.now() < expires && authorized();
   const failed = '{"ok":false}';
 
   function send(metadata, bytes) {
-    if (!valid() || !local || local.kind !== metadata?.kind || (local.first && metadata.keyframe !== true))
+    const local = outgoing.get(metadata?.kind);
+    if (!valid() || !local || (local.first && metadata.keyframe !== true))
       return false;
     const frame = !input.writableNeedDrain && pack(local, metadata, bytes);
     if (!frame) {
@@ -75,30 +79,40 @@ function broker(window, [,,, input, output], control, create = require('./linux-
     local.first = false;
     return true;
   }
-  function keyframe() {
-    if (!remote || !valid() || performance.now() < repairAt) return;
-    repairAt = performance.now() + 400;
-    void control({ op: 'keyframe', generation });
+  function keyframe(number) {
+    const remote = incoming.get(number);
+    if (!remote || !valid() || performance.now() < remote.repairAt) return;
+    remote.repairAt = performance.now() + 400;
+    void control({ op: 'keyframe', generation, track: dual ? remote.source : undefined });
   }
-  function stop() {
-    local = undefined;
-    acquiring?.cancel();
-    acquiring = undefined;
-    picture?.stop();
+  function stop(track) {
+    if (track) outgoing.delete(kind(track));
+    else outgoing.clear();
+    if (!track || acquiring?.source === track) {
+      acquiring?.cancel();
+      acquiring = undefined;
+    }
+    picture?.stop(track);
   }
-  function withdraw() {
-    if (remote) picture.remote(0);
-    remote = undefined;
+  function withdraw(track) {
+    if (track) {
+      const number = kind(track);
+      if (incoming.delete(number)) picture.remote(0, number);
+      return;
+    }
+    if (incoming.size) picture.remote(0);
+    incoming.clear();
   }
   function expire() {
     clearTimeout(lease);
     expires = 0;
-    const active = !!(local || acquiring);
+    const active = !!(outgoing.size || acquiring);
     stop();
     withdraw();
     picture?.scene(null);
     if (active && generation) void control({ op: 'source', source: 'off', generation });
     generation = 0;
+    dual = false;
   }
   function close() {
     if (closed) return;
@@ -111,21 +125,24 @@ function broker(window, [,,, input, output], control, create = require('./linux-
   function fault(source) {
     if (closed) return;
     if (source === 'display') return close();
-    if (kind(source) !== (local ?? acquiring)?.kind) return;
-    stop();
-    void control({ op: 'source', source: 'off', generation });
+    if (!outgoing.has(kind(source)) && acquiring?.source !== source) return;
+    const track = dual ? source : undefined;
+    stop(track);
+    void control({ op: 'source', source: 'off', generation, track });
   }
   const read = reader((header, payload) => {
-    if (!valid() || !remote || header[32] !== remote.kind ||
+    const number = header[32];
+    const remote = incoming.get(number);
+    if (!valid() || !remote ||
       header.readBigUInt64LE(4) !== BigInt(generation) ||
       header.readBigUInt64LE(12) !== BigInt(remote.epoch)) return;
     const timestamp = Number(header.readBigUInt64LE(20));
     const width = header.readUInt16LE(28), height = header.readUInt16LE(30);
     if (!validFrame(timestamp, width, height)) return;
     const key = header[33] === 1;
-    if (remote.first && !key) return keyframe();
+    if (remote.first && !key) return keyframe(number);
     remote.first = false;
-    picture.frame({ timestamp, width, height, kind: remote.kind, keyframe: key }, payload);
+    picture.frame({ timestamp, width, height, kind: number, keyframe: key }, payload);
   });
   for (const pipe of [input, output]) {
     pipe.on('error', close);
@@ -142,21 +159,32 @@ function broker(window, [,,, input, output], control, create = require('./linux-
   function status(state, view, fresh = () => true) {
     if (closed) return;
     if (!state?.ready || !positive(view?.generation) || !visible()) return expire();
-    if (generation && view.generation !== generation) expire();
+    if (generation && (view.generation !== generation || (dual && !view.dual))) expire();
     generation = view.generation;
+    dual = view.dual === true;
     authorized = fresh;
     clearTimeout(lease);
     expires = performance.now() + 3000;
     lease = setTimeout(expire, 3000);
-    if (local && (local.kind !== kind(view.local) || local.epoch !== state.epoch)) stop();
-    if (local && state.keyframe === true) picture.forceKeyFrame();
-    const incoming = kind(view.remote);
-    if (!incoming || !positive(state.remoteEpoch)) return withdraw();
-    if (remote?.epoch !== state.remoteEpoch || remote.kind !== incoming) {
-      remote = { kind: incoming, epoch: state.remoteEpoch, first: true };
-      picture.remote(incoming);
-      repairAt = 0;
-      keyframe();
+    // The two sources can share epoch values. Neither a grant nor an IDR
+    // on one source authorizes the other.
+    for (const source of sources) {
+      const number = kind(source);
+      const track = dual ? state.tracks?.[source] : state;
+      const local = outgoing.get(number);
+      if (local) {
+        const sending = view.local === source || (dual && number === 1 && view.localCamera === true);
+        if (!sending || local.epoch !== track?.epoch) stop(dual ? source : undefined);
+        else if (track.keyframe === true) picture.forceKeyFrame(number);
+      }
+      const receiving = view.remote === source || (dual && number === 1 && view.remoteCamera === true);
+      if (!receiving || !positive(track?.remoteEpoch)) {
+        withdraw(source);
+      } else if (incoming.get(number)?.epoch !== track.remoteEpoch) {
+        incoming.set(number, { source, epoch: track.remoteEpoch, first: true, repairAt: 0 });
+        picture.remote(number, dual ? number : undefined);
+        keyframe(number);
+      }
     }
   }
 
@@ -170,19 +198,24 @@ function broker(window, [,,, input, output], control, create = require('./linux-
     }
     if (closed) return failed;
     if (command.op === 'scene') {
-      const rect = valid() && (remote || local?.kind === 1) ? command.rect : null;
-      const ok = picture.scene(rect);
+      // The broker can target a second window only for a received track.
+      // The window reference stays in the main process, outside both pipes.
+      const rect = valid() && (incoming.size || (!command.viewer && outgoing.has(1))) ? command.rect : null;
+      const ok = picture.scene(rect, command.viewer);
       return JSON.stringify({ ok: !command.rect || (!!rect && ok === true) });
     }
     if (command.op !== 'source') return control(command);
     if (command.source === 'off') {
       if (generation && command.generation !== generation) return failed;
-      stop();
+      if (command.track !== undefined && (!dual || !kind(command.track))) return failed;
+      stop(command.track);
       return control(command);
     }
-    if (acquiring || local || !valid() || command.generation !== generation || !kind(command.source))
+    const number = kind(command.source);
+    if (acquiring || outgoing.has(number) || (!dual && outgoing.size) ||
+        !valid() || command.generation !== generation || !number)
       return failed;
-    const ticket = acquiring = { kind: kind(command.source) };
+    const ticket = acquiring = { source: command.source };
     const cancelled = new Promise(resolve => { ticket.cancel = () => resolve(false); });
     const timer = setTimeout(ticket.cancel, 30000);
     const current = () => valid() && acquiring === ticket && command.generation === generation;
@@ -193,7 +226,7 @@ function broker(window, [,,, input, output], control, create = require('./linux-
       const reply = await control(command);
       const result = JSON.parse(reply);
       if (!current() || result?.ok !== true || !positive(result.epoch)) return failed;
-      local = { kind: ticket.kind, generation, epoch: result.epoch, first: true };
+      outgoing.set(number, { generation, epoch: result.epoch, first: true });
       if (picture.start(command.source) !== true || !current()) return failed;
       acquiring = undefined;
       return reply;
@@ -201,8 +234,9 @@ function broker(window, [,,, input, output], control, create = require('./linux-
     finally {
       clearTimeout(timer);
       if (acquiring === ticket) {
-        stop();
-        if (issued) void control({ op: 'source', source: 'off', generation });
+        const track = dual ? command.source : undefined;
+        stop(track);
+        if (issued) void control({ op: 'source', source: 'off', generation, track });
       }
     }
   }

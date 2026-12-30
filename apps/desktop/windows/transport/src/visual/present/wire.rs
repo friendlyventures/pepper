@@ -16,6 +16,16 @@ pub struct View {
     pub rect: Bounds,
     pub local: Option<Track>,
     pub remote: Option<Track>,
+    pub inset: Option<Track>,
+}
+
+impl View {
+    pub(super) fn remotes(self) -> [Option<Track>; 2] {
+        [
+            self.remote.filter(|t| !t.screen).or(self.inset),
+            self.remote.filter(|t| t.screen),
+        ]
+    }
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]

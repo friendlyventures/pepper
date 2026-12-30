@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { callStatus, callVisual, groupCallRoster, recordLabel } from './callDisplay.ts';
+import { callRouteLabel, callStatus, callVisual, groupCallRoster, recordLabel } from './callDisplay.ts';
 
 const visual = { ready: true, local: 'off', remote: 'camera', camera: true, screen: true };
 const call = { id: 'current', phase: 'active', visual };
 const calls = { current: call, camera() {}, screen() {} };
+
+test('the stage separates route from elapsed time without hiding a pending action or stale connection', () => {
+  const active = { ...call, connectedAt: 0, route: 'direct' };
+  assert.equal(callRouteLabel(active), 'Direct call');
+  assert.equal(callStatus(active, 391000, 'Camera on', 'stage'), '6:31');
+  assert.equal(callStatus(active, 391000, 'Preparing to share…', 'stage'), 'Preparing to share… · 6:31');
+  assert.equal(callRouteLabel({ ...active, route: 'peerHome' }), 'Via their node');
+  const reconnect = { ...active, phase: 'reconnecting' };
+  assert.equal(callRouteLabel(reconnect), undefined);
+  assert.equal(callStatus(reconnect, 391000, undefined, 'stage'), 'Reconnecting…');
+});
 
 test('three-person preview uses the joined roster and distinguishes identical names', () => {
   const members = [{ id: 'me', name: 'A' }, { id: 'a123', name: 'Sam' }, { id: 'b123', name: 'Sam' }];
@@ -96,6 +107,21 @@ test('stop remains available while choosing a source or reconnecting but never t
   assert.ok(!stale.cameraOn && !stale.preview && stale.remote === 'off');
 });
 
+test('both Stop controls and preview survive dual capture and its pending permission prompts', () => {
+  for (const state of [
+    { local: 'camera', localCamera: true, pendingSource: 'screen' },
+    { local: 'screen', pendingSource: 'camera' },
+    { local: 'screen', localCamera: true },
+  ]) {
+    const stage = callVisual({ ...call, visual: { ...visual, dual: true, ...state } }, calls, true);
+    assert.ok(stage.cameraOn && stage.sharing);
+    assert.ok(!stage.startCamera && !stage.startScreen);
+    assert.equal(stage.preview, !!state.localCamera);
+    assert.equal(stage.stopCameraLabel, state.pendingSource === 'camera' ? 'Cancel camera' : 'Turn off camera');
+    assert.equal(stage.stopScreenLabel, state.pendingSource === 'screen' ? 'Cancel sharing' : 'Stop sharing');
+  }
+});
+
 test('video dialing keeps the stage without previewing or starting capture until connected', () => {
   const dial = { ...call, phase: 'calling', kind: 'video', visual: undefined };
   const initial = callVisual(dial, calls, true);
@@ -108,4 +134,20 @@ test('video dialing keeps the stage without previewing or starting capture until
   }
   for (const change of [{ phase: 'incoming' }, { kind: 'voice' }, { minimized: true }, { phase: 'failed' }])
     assert.equal(callVisual({ ...dial, ...change }, calls, true).setup, false);
+});
+
+test('a remote source must keep its surface while waiting for the first presented frame', () => {
+  for (const remote of ['screen', 'camera']) {
+    const view = { ...visual, remote, local: 'camera' };
+    const state = callVisual({ ...call, visual: view }, calls, true);
+    assert.equal(state.remote, remote);
+    assert.equal(state.sending, remote === 'screen' ? 'Waiting for screen…' : 'Waiting for video…');
+    const ready = { ...view, remoteWidth: 720, remoteHeight: 1280 };
+    assert.equal(callVisual({ ...call, visual: ready }, calls, true).sending, 'Camera on');
+    const failed = { ...ready, local: 'off', cameraFailed: true };
+    const retry = callVisual({ ...call, visual: failed }, calls, true);
+    assert.equal(retry.remote, remote);
+    assert.equal(retry.sending, 'Camera unavailable');
+    assert.ok(retry.startCamera);
+  }
 });

@@ -55,6 +55,16 @@ contextBridge.exposeInMainWorld('pepper', {
       },
     },
     ...(runtime.voice?.voiceVisualReady && {
+      callWindow: {
+        open: (id, options) => navigator.userActivation.isActive
+          ? ipcRenderer.invoke('runtime:voice', 'viewer', id, options).catch(() => false) : Promise.resolve(false),
+        close: id => ipcRenderer.invoke('runtime:voice', 'viewer', id, null).catch(() => false),
+        onClose(listener) {
+          const closed = (_event, id) => listener(id);
+          ipcRenderer.on('viewer:closed', closed);
+          return () => ipcRenderer.off('viewer:closed', closed);
+        },
+      },
       setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
     }),
     // Only Chromium's granted File can supply the path. Keep it inside the

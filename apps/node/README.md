@@ -402,7 +402,9 @@ On subsequent refreshes include `after` with the last completed history sequence
 - The response includes `active`, `history`, `more`, `seen` and `missed`. Times are Unix milliseconds. With no `after` cursor the latest 100 completed rows arrive in ascending sequence order. For catch-up supply `after: 0` then request each next page using its last `seq` while `more` is true. Send `action: seen` with `through` set to a displayed sequence. Retrying the same or an earlier cursor cannot move it backwards. This cursor is shared across paired devices and separate from message unread counts.
 - A device losing authorization loses access to the call. A restart interrupts transient calls. History contains peer IDs, direction, call IDs, initial invitation mode, timestamps and outcomes. Negotiation data stays in memory. Deleting the account clears that account’s call history.
 
-#### Optional background voice ringing
+#### Background ringing
+
+From Pepper Node 1.1.9, a foreground response with `callsRingVideo: 1` lets an enrolled phone send `ringVideo: true` during regular sync if the app and native ring worker support video invitations. Older registrations retain voice-only delivery. A foreground presentation on that phone suppresses a duplicate wake. Other devices are still eligible. The system answer accepts audio only. Enabling video later requires the same device to return to Pepper and explicitly start its camera.
 
 Pepper Node 1.1.4 and later offer background ringing to every account over Iroh without operator setup. The foreground call page advertises `callsRing: 1` for trusted one-to-one voice calls. Each phone must separately opt in, obtain OS permissions and enroll with the call gateway. Availability depends on the gateway, native runtime and provider delivery. Ordinary message notifications alone never enable ringing. When the foreground response includes `callsRing: 1`, check `ringRegistered` for this device. False means the registration is missing, expired or revoked. A gateway 410 removes only the rejected registration and wakes clients. A delayed failure cannot remove its replacement.
 

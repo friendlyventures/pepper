@@ -9,10 +9,11 @@ struct ForegroundRingTest {
   @MainActor static func main() async {
     var now = 1_000.0
     var active = false
-    var allowed = true
+    var permission = CallTones.Output.Permission.audible
     var checks = 0
-    var sounds = 0
-    var cleared = 0
+    var requests: [UNNotificationRequest] = []
+    var cleared = [String]()
+    var sleeps: [CheckedContinuation<Void, Never>] = []
     var played = [String]()
     var playing: String?
     let owner = UUID()
@@ -24,62 +25,82 @@ struct ForegroundRingTest {
         played.append(name + (loop ? "*" : "") + (device.map { "@"+$0 } ?? ""))
         return { playing = nil }
       },
-      allowed: { checks += 1; return allowed },
+      permission: { checks += 1; return permission },
       send: { request in
-        precondition(request.trigger == nil && request.identifier == CallTones.alert)
-        precondition(request.content.sound != nil && request.content.userInfo.isEmpty)
-        sounds += 1
+        precondition(request.trigger == nil && (request.content.sound != nil) == (permission == .audible))
+        precondition(request.content.userInfo.isEmpty && !request.content.title.isEmpty)
+        requests.append(request)
       },
-      clear: { cleared += 1 }
+      clear: { cleared.append($0) },
+      pause: { await withCheckedContinuation { sleeps.append($0) } }
     ))
     func focus(_ value: Bool) {
       active = value
       NotificationCenter.default.post(name: value ? NSApplication.didBecomeActiveNotification
                                                   : NSApplication.didResignActiveNotification, object: nil)
     }
-    func ring(_ id: String, until: Double) {
-      precondition(tones.play(owner, id: id, name: "incoming", expiresAt: until))
+    func ring(_ id: String, until: Double, video: Bool = false) {
+      precondition(tones.play(owner, id: id, name: "incoming", expiresAt: until, video: video))
     }
-    ring("first", until: 10_000)
-    await Task.yield()
-    precondition(checks == 0 && sounds == 0)
+    func tick() async {
+      let waiting = sleeps
+      sleeps.removeAll()
+      for item in waiting { item.resume() }
+      for _ in 0..<4 { await Task.yield() }
+    }
+    ring("first", until: 10_000, video: true)
+    await tick()
+    precondition(requests.count == 1 && requests[0].content.title == "Incoming video call")
+    let first = requests[0].identifier
+    precondition(tones.presentation(first).contains([.banner, .list, .sound]))
+    await tick()
+    precondition(requests.count == 1, "Only one background banner")
     focus(true)
     focus(true)
     ring("first", until: 20_000)
-    await Task.yield()
-    precondition(checks == 1 && sounds == 1, "Do not start a second loop")
+    await tick()
+    precondition(requests.count == 2 && requests[1].identifier == first)
+    precondition(tones.presentation(first) == [.sound])
     focus(false)
-    precondition(cleared == 1)
-    allowed = false
-    focus(true)
-    await Task.yield()
-    precondition(checks == 2 && sounds == 1, "Respect disabled notification sounds")
-    focus(false)
-    allowed = true
-    focus(true)
-    await Task.yield()
-    precondition(sounds == 2, "Resume a live invitation on activation")
-    focus(false)
+    await tick()
+    precondition(requests.count == 2)
     now = 10_000
-    focus(true)
-    await Task.yield()
-    precondition(checks == 3 && sounds == 2, "A duplicate must not extend the original deadline")
-
-    focus(false)
+    await tick()
+    precondition(!tones.ringing(first) && cleared == [first], "Duplicate must not extend the deadline")
     ring("second", until: 20_000)
     precondition(tones.play(owner, id: "second", name: "stop"))
+    await tick()
+    precondition(requests.count == 2)
+    permission = .denied
     focus(true)
-    await Task.yield()
-    precondition(checks == 3 && sounds == 2, "A stop while inactive is final")
+    ring("denied", until: 20_000)
+    await tick()
+    precondition(requests.count == 2 && checks > 0)
+    permission = .audible
     ring("third", until: 20_000)
     precondition(tones.play(owner, id: "second", name: "stop"))
-    await Task.yield()
-    precondition(sounds == 3, "A late stop must not cancel a redial")
+    await tick()
+    precondition(requests.count == 3 && requests[2].content.title == "Incoming voice call")
+    let last = requests[2].identifier
+    precondition(last != first && tones.presentation(first).isEmpty)
+    precondition(tones.presentation(last) == [.sound])
     focus(false)
+    await tick()
+    precondition(requests.count == 4 && requests[3].identifier == last)
+    precondition(tones.presentation(last).contains(.banner))
     tones.invalidate(owner)
+    await tick()
+    precondition(!tones.ringing(last) && cleared.last == last && requests.count == 4)
+
+    permission = .silent
+    ring("silent", until: 20_000)
+    await tick()
+    precondition(requests.count == 5 && requests.last?.content.sound == nil)
     focus(true)
-    await Task.yield()
-    precondition(checks == 4 && sounds == 3, "Logout must cancel the pending invitation")
+    await tick()
+    precondition(requests.count == 5)
+    tones.invalidate(owner)
+    await tick()
 
     // Switching desktop apps is not an audio interruption. The selected
     // device follows the active call only, even after a rapid redial.

@@ -3,7 +3,7 @@ import ScreenCaptureKit
 
 /// A single system picker and a single immutable source per user action.
 /// Pepper never enumerates windows or reads screen pixels before OS selection.
-@MainActor final class CallScreen: NSObject, SCContentSharingPickerObserver, SCStreamDelegate {
+@MainActor final class CallScreen: NSObject, AppleScreenSelection, SCContentSharingPickerObserver, SCStreamDelegate {
   typealias SendFrame = (AppleVideoEncoder.Frame) -> Bool
   private let stopped: () -> Void
   private let valid: () -> Bool
@@ -107,11 +107,14 @@ import ScreenCaptureKit
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     config.capturesAudio = false
     config.showsCursor = true
-    config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+    config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
     config.queueDepth = 4
     return config
   }
 
+  var tiers: UInt8 { sink?.tiers ?? 0 }
+  var overloaded: Bool { sink?.overloaded ?? false }
+  func adapt(_ quality: ScreenQuality) { sink?.adapt(quality) }
   func requestIDR() { sink?.requestIDR() }
 
   private func finish() {

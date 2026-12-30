@@ -17,7 +17,7 @@ function groupProbe(binary, run = execFile) {
 
 // Only the authenticated request observer can supply edges, peer offers,
 // membership and renewal credit. A renderer command can narrow those grants.
-function groupSession(id, worker, live) {
+function groupSession(id, worker, live, idle) {
   const legs = new Map();
   const revoked = new Map();
   let owner, room, timer, renewal;
@@ -38,6 +38,7 @@ function groupSession(id, worker, live) {
     const leg = legs.get(slot);
     if (leg?.id !== edge) return revoked.get(slot)?.id === edge ? revoked.get(slot).done : false;
     legs.delete(slot);
+    if (leg.admitted && !hasOutput()) idle?.();
     const done = send({ op: 'revoke', slot, edge }).then(ok => {
       if (!ok) worker.stop();
       return ok;

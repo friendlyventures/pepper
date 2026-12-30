@@ -14,7 +14,7 @@ export function CallScene(props: PresentationProps & { source: 'camera' | 'scree
   const label = source === 'local' ? 'Your camera' : name + (screen ? ' shared screen' : ' camera');
   const stage = useRef<HTMLDivElement>(null);
   const { zoom, frame, resize, command, zoomed, begin, pan, end } = usePresentation(props);
-  const inset = useCameraPreview(props.corner, source === 'camera' && props.preview);
+  const inset = useCameraPreview(props.corner, source !== 'local' && !zoomed && props.preview);
   const { rect, resize: resizePreview } = inset;
   const [waiting, setWaiting] = useState(false);
   // A Linux WebContentsView owns the pixels. Forward only the drag into

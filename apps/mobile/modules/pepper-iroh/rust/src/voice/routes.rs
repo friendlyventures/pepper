@@ -17,9 +17,9 @@ const PING: Duration = Duration::from_millis(200);
 const STALE: Duration = Duration::from_millis(850);
 const DIRECT_FIRST: Duration = Duration::from_millis(300);
 const SWITCH_MARGIN: Duration = Duration::from_millis(20);
-// This timestamp cannot occur in a call (not divisible by 960). Exactly one
-// opcode byte and a probe counter follow. These packets never enter Opus.
-const CONTROL: [u8; 4] = [255; 4];
+// This timestamp cannot occur in a call (not divisible by 960). An opcode
+// and its fixed-width payload follow. These packets never enter Opus.
+pub(super) const CONTROL: [u8; 4] = [255; 4];
 
 // Only a late foreground upgrade needs this exchange. Older peers discard
 // unknown control opcodes. A matching ACK on this authenticated direct link
@@ -251,6 +251,15 @@ impl Routes {
         self.selected
     }
 
+    pub(super) fn direct_stats(
+        &self,
+    ) -> Option<(iroh::endpoint::PathId, iroh::endpoint::PathStats)> {
+        match &self.paths[self.selected?].link {
+            Some(Link::Direct(session, cancel)) if !cancel.is_cancelled() => session.direct_stats(),
+            _ => None,
+        }
+    }
+
     // A transport can be replaced without changing its selected slot.
     pub(super) fn selected_epoch(&self) -> Option<(usize, u64)> {
         let slot = self.selected?;
@@ -322,7 +331,7 @@ impl Routes {
 
     // At most one visual handshake per direct generation. A cancelled guard
     // stays retired even if audio recovers on this same path.
-    pub(super) fn video(&mut self, call: &Call, live: bool) {
+    pub(super) fn video(&mut self, call: &Call, live: bool, impaired: bool) {
         let Some(visual) = call.visual.get() else {
             return;
         };
@@ -338,6 +347,9 @@ impl Routes {
             && let Some(Link::Direct(session, cancel)) = &path.link
         {
             path.video = Some(visual.start(session, path.generation, &call.cancel, cancel));
+        }
+        if let (Some(guard), Some(Link::Direct(session, _))) = (&mut path.video, &path.link) {
+            guard.tick(session, impaired);
         }
     }
 
@@ -393,6 +405,12 @@ impl Routes {
                 && matches!(data.get(4).copied(), Some(VIDEO_PROBE | VIDEO_ACK))
             {
                 path.upgrade_control(&data);
+            } else if i == 0
+                && self.selected == Some(0)
+                && data.len() == 16
+                && let (Some(guard), Some(Link::Direct(session, _))) = (&path.video, &path.link)
+            {
+                guard.feedback(session, &data);
             } else if self.negotiated {
                 path.control(data, Instant::now());
             }

@@ -8,7 +8,6 @@ import { useChat } from '../../../mobile/chatContext';
 import { setDebugMode } from '../../../mobile/debugMode';
 import { newsDetail, newsTitle } from '../../shared/news';
 import { hideSenderHint, hideSenderLabel } from '../../../mobile/forwarding';
-import { mediaQualities, mediaQualityDetail, mediaQualityLabels } from '../../../mobile/mediaQuality';
 import type { MediaQualitySettings } from '../../../mobile/mediaQualitySettings';
 import { notificationDetails, pinLayoutLabels, sampleMessages } from '../../../mobile/settingsDetails';
 import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSections';
@@ -97,21 +96,20 @@ function Appearance() {
 
 function MediaQualityPicker({ settings }: { settings: MediaQualitySettings }) {
   return <div className="win-media-quality">
-    {settings.groups.map(({ kind, title, value, change }) =>
+    {settings.groups.map(({ kind, title, choices }) =>
       <section key={kind}>
         <h3>{kind === 'photo' ? <Image /> : <Video />}{title}</h3>
         <div className="win-segments" role="radiogroup" aria-label={title}>
-          {mediaQualities.map(quality =>
-            <label key={quality} title={mediaQualityDetail(kind, quality)}>
-              <input type="radio" name={kind + '-quality'} data-testid={kind + '-quality-' + quality}
-                checked={value === quality}
-                onChange={() => change(quality)} />
-              {mediaQualityLabels[quality]}<small>{mediaQualityDetail(kind, quality)}</small>
+          {choices.map(({ id, label, detail, selected, choose }) =>
+            <label key={id} title={detail}>
+              <input type="radio" name={kind + '-quality'} data-testid={kind + '-quality-' + id}
+                checked={selected} aria-disabled={settings.busy} onChange={choose} />
+              {label}<small>{detail}</small>
             </label>)}
         </div>
         {kind === 'photo' && <p>Photo size is measured along the long edge.</p>}
       </section>)}
-    <p>{settings.scope} {settings.hint}</p>
+    <p role={settings.failed ? 'alert' : undefined}>{settings.scope} {settings.hint}</p>
   </div>;
 }
 
@@ -135,7 +133,8 @@ function Notifications() {
       {settings.issue && <p role="alert">{settings.issue === 'blocked'
         ? isLinux ? 'Check notification settings for Pepper on your desktop.' : 'Check notifications for Pepper in Windows Settings.'
         : note}</p>}
-      {isLinux && <p>Minimize Pepper to keep receiving notifications. Closing the window quits the app.</p>}
+      {isLinux ? <p>Minimize Pepper to keep receiving messages and call alerts. Your desktop controls notification sounds. Closing the window quits Pepper.</p>
+        : <p>These settings also control call alerts when Pepper is in the background. For sound, allow notifications to play a sound for Pepper in Windows Settings.</p>}
     </> : <p>Notifications are unavailable on this computer.</p>}
   </section>;
 }
@@ -230,7 +229,7 @@ export function Settings({ section, ...props }: PaneProps) {
 
 function Preferences({ visible, section, onSection, onProfile, onSaved, onInvitations, ref }: PaneProps) {
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, appearanceSummary, notificationSummary, channel,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
@@ -330,6 +329,10 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
       {section === 'media' && media && <section>
         <h2>Sending quality</h2>
         <div className="win-card"><MediaQualityPicker settings={media} /></div>
+      </section>}
+      {section === 'media' && camera && <section>
+        <h2>On this device</h2>
+        <div className="win-card"><MediaQualityPicker settings={camera} /></div>
       </section>}
       {section === 'account' && forwarding && <section>
         <h2>Forwarding</h2>

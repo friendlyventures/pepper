@@ -6,7 +6,7 @@ const unavailable = { ready: false, generation: 0, local: 'off', remote: 'off' }
 
 // The renderer may position a picture in its own content area. It never
 // identifies a window, supplies an OS handle, or receives the picture.
-function bounds(rect, { width, height, scale, zoomFactor }) {
+function bounds(rect, { width, height, scale, zoomFactor }, limit = 5) {
   if (!rect || ![width, height, scale, zoomFactor, rect.x, rect.y, rect.width, rect.height,
     rect.zoom, rect.panX, rect.panY].every(Number.isFinite)) return null;
   const { zoom, panX, panY } = rect;
@@ -17,7 +17,7 @@ function bounds(rect, { width, height, scale, zoomFactor }) {
   const h = Math.round(rect.height * factor);
   if (factor <= 0 || Math.min(x, y) < 0 || Math.min(w, h) < 1 ||
     x + w > Math.ceil(width * scale) || y + h > Math.ceil(height * scale) ||
-    zoom < 1 || zoom > 5 || Math.abs(panX) > rect.width * zoom || Math.abs(panY) > rect.height * zoom)
+    zoom < 1 || zoom > limit || Math.abs(panX) > rect.width * zoom || Math.abs(panY) > rect.height * zoom)
     return null;
   const result = { x, y, width: w, height: h, zoom, panX: panX * factor, panY: panY * factor };
   if (rect.preview !== undefined) {
@@ -35,7 +35,7 @@ function bounds(rect, { width, height, scale, zoomFactor }) {
   return result;
 }
 
-function mediaSession(account, caller, host, send, { cameraConsent = false, dormant = false }) {
+function mediaSession(account, caller, host, send, { cameraConsent = false, dormant = false, display = () => {} }) {
   const { endpoint, peer, direction, accepted } = account;
   if (!host || !id(endpoint) || !id(peer) || endpoint === peer || !accepted ||
     direction !== (caller ? 'outgoing' : 'incoming') || accepted.ringEvent ||
@@ -60,28 +60,83 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
   let latest = unavailable;
   let published = false;
   let remoteOffer;
+  let viewer;
+  const hasRemote = () => latest.remote === 'camera' ? camera : latest.remote === 'screen' && receive;
+  let placed = false;
+  let layout;
+  // A local camera or shared screen stays active when the call collapses.
+  // Receiving alone needs a visible surface in the main or detached window.
+  function refreshDisplay() {
+    display(fresh() && (latest.local !== 'off' || (placed && hasRemote())));
+  }
+  async function scene(command) {
+    layout = command;
+    if (!command.rect) {
+      placed = false;
+      refreshDisplay();
+    }
+    const result = await request(command);
+    if (layout === command && command.rect) {
+      placed = result?.ok === true;
+      refreshDisplay();
+    }
+    return result;
+  }
+  function closeViewer() {
+    viewer?.close(false);
+  }
+  function place(target, value) {
+    if (!viewer) return;
+    // The account renderer cannot send a HWND, construct a target or read a
+    // frame. The second window may position *only* the remote picture.
+    const rect = target && fresh() && hasRemote() && !value?.preview ? bounds(value, host.size(target), 16) : null;
+    void scene(rect ? { op: 'scene', rect, viewer: host.destination(target) } : { op: 'scene', rect: null });
+  }
   const fresh = () => !retired && host.visible() && performance.now() - sentAt < 45_000;
   const request = async command => {
-    try { return JSON.parse(await send(command)); } catch { return null; }
+    // The Windows helper owns the decoder. Supply its grants from the
+    // authenticated page, independently of renderer layout and quality.
+    const scoped = command.op === 'status' && !host.broker
+      ? { ...command, camera, screen: receive } : command;
+    try { return JSON.parse(await send(scoped)); } catch { return null; }
   };
+  function withdraw(track) {
+    if (send.withdraw) send.withdraw(track);
+    else void request({ op: 'withdraw', track });
+  }
+  function running(kind) {
+    return latest.local === kind || (kind === 'camera' && latest.localCamera === true);
+  }
+  function changeLocal(kind, enabled) {
+    if (!latest.dual) {
+      latest = { ...latest, local: enabled ? kind : 'off' };
+      return;
+    }
+    const localCamera = kind === 'camera' ? enabled : !!kind && running('camera');
+    const screen = kind === 'screen' ? enabled : !!kind && running('screen');
+    latest = { ...latest, localCamera, local: screen ? 'screen' : localCamera ? 'camera' : 'off' };
+  }
   function stop(from) {
     // Retain one explicit request for the opposite source across its
     // matching stop. A cancellation, hide or generation change clears it.
-    const handoff = from && latest.local === from && !pending &&
+    const track = latest.dual ? from : undefined;
+    const handoff = !track && from && latest.local === from && !pending &&
       permit?.kind !== from && permit?.generation === generation && !permit.stopped ? permit : undefined;
     revision++;
-    pending = undefined;
-    permit = handoff;
-    latest = { ...latest, local: 'off' };
-    automatic = false;
-    const stopped = request({ op: 'source', source: 'off', generation });
+    if (!track || pending?.kind === track) pending = undefined;
+    if (!track || permit?.kind === track) permit = handoff;
+    changeLocal(track, false);
+    if (track !== 'screen') automatic = false;
+    const stopped = request({ op: 'source', source: 'off', generation, track });
     if (handoff) handoff.stopped = stopped;
+    refreshDisplay();
     return stopped.then(result => result?.ok === true);
   }
   function hide() {
+    closeViewer();
     send.withdraw?.();
     void stop();
-    return request({ op: 'scene', rect: null });
+    return scene({ op: 'scene', rect: null });
   }
   // Serialize withdrawal behind a pending upgrade on the visual control
   // pipe. An owner page and the controller can revoke the same grant.
@@ -111,6 +166,7 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
       receive = live.peerMedia?.screenSend === true;
       return;
     }
+    const hadCamera = camera, hadReceive = receive;
     camera &&= live.peerMedia?.video === true;
     share &&= live.peerMedia?.screenReceive === true;
     receive &&= live.peerMedia?.screenSend === true;
@@ -118,52 +174,70 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
       retire();
       return;
     }
-    if ((latest.remote === 'camera' && !camera) || (latest.remote === 'screen' && !receive))
-      send.withdraw?.();
+    if (!hasRemote() && latest.remote !== 'off') closeViewer();
+    if (hadCamera && !camera) withdraw('camera');
+    if (hadReceive && !receive) withdraw('screen');
     automatic &&= live.camera === true;
+    if (!hasRemote() && latest.local === 'off') display(false);
     if (permit?.kind === 'screen') {
       const request = command.action === 'screen' && command.id === account.id;
       if (request && command.enabled === true && sent >= permit.start) permit.requested = true;
       if (!share || live.peerScreen || (request && command.enabled === false) ||
           (permit.requested && !live.screenPending && !live.screen)) permit = undefined;
     } else if (!camera) permit = undefined;
-    const localSource = pending ?? latest.local;
-    if ((localSource === 'screen' && (!share || !live.screen || live.peerScreen)) ||
-      (localSource === 'camera' && !camera)) void stop();
+    if ((pending?.kind === 'screen' || running('screen')) && (!share || !live.screen || live.peerScreen))
+      void stop(latest.dual ? 'screen' : undefined);
+    if ((pending?.kind === 'camera' || running('camera')) && !camera)
+      void stop(latest.dual ? 'camera' : undefined);
   }
 
-  async function status() {
-    if (!fresh()) { send.status?.(null); return unavailable; }
+  async function status(quality) {
+    if (!fresh()) { display(false); closeViewer(); send.status?.(null); return unavailable; }
     const ticket = revision;
-    const s = await request({ op: 'status' });
-    if (!fresh()) { send.status?.(null); return unavailable; }
+    const s = await request(process.platform === 'win32' && ['auto', 'save', 'hd'].includes(quality)
+      ? { op: 'status', quality } : { op: 'status' });
+    if (!fresh()) { display(false); closeViewer(); send.status?.(null); return unavailable; }
     if (ticket !== revision) return latest;
     const n = s?.ready === true && Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : 0;
-    if (generation && n !== generation) void stop();
+    if (generation && (n !== generation || (latest.dual && !s?.dual))) {
+      closeViewer();
+      void stop();
+    }
     generation = n;
     if (!n) {
+      display(false);
       send.status?.(null);
       return latest = unavailable;
     }
-    const remote = (s.remote === 'camera' ? camera : receive) ? source(s.remote) : 'off';
+    const remoteCamera = camera && (s.remote === 'camera' ||
+      (s.dual === true && s.remote === 'screen' && s.remoteCamera === true));
+    const remote = receive && s.remote === 'screen' ? 'screen' : remoteCamera ? 'camera' : 'off';
     const result = { generation, ready: true, local: source(s.local), remote };
+    if (s.dual === true) {
+      result.dual = true;
+      result.localCamera = result.local === 'camera' || (result.local === 'screen' && s.localCamera === true);
+      result.remoteCamera = remoteCamera;
+    }
     const { remoteWidth: w, remoteHeight: h } = s;
-    if (remote !== 'off' && Number.isInteger(w) && Number.isInteger(h) && Math.min(w, h) > 0 &&
+    if (remote !== 'off' && remote === s.remote && Number.isInteger(w) && Number.isInteger(h) && Math.min(w, h) > 0 &&
       Math.min(w, h) <= 1080 && Math.max(w, h) <= 1920) {
       result.remoteWidth = w;
       result.remoteHeight = h;
     }
     send.status?.(s, result, fresh);
-    return latest = result;
+    latest = result;
+    refreshDisplay();
+    viewer?.update(result);
+    return result;
   }
 
   async function start(kind, gesture) {
-    if (!fresh() || !host.focused() || !generation || pending || latest.local !== 'off') return false;
+    if (!fresh() || !host.focused() || !generation || pending || running(kind) ||
+      (!latest.dual && latest.local !== 'off')) return false;
     const reserved = permit?.kind === kind ? permit : undefined;
     permit = undefined;
-    const initial = automatic && generation === 1 && performance.now() - connected < 5000;
+    const initial = kind === 'camera' && automatic && generation === 1 && performance.now() - connected < 5000;
     automatic = false;
-    const ticket = ++revision;
     const permitted = () => kind === 'screen'
       ? share && live.screen === true && !live.peerScreen : camera && host.cameraAllowed();
     if (!permitted()) return false;
@@ -171,7 +245,10 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
       if (!reserved?.requested || reserved.generation !== generation || performance.now() - reserved.start >= 10_000)
         return false;
     } else if (!initial && !reserved?.stopped && gesture !== true) return false;
-    pending = kind;
+    // Only one OS prompt at a time. A scoped stop on the other track may
+    // invalidate a status poll without cancelling this prompt.
+    revision++;
+    const ticket = pending = { kind };
     try {
       let expected;
       if (reserved?.stopped) {
@@ -180,28 +257,29 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
           reserved.generation !== generation || performance.now() - reserved.start >= 10_000) return false;
         expected = result.epoch;
       }
-      if (ticket !== revision) return false;
+      if (ticket !== pending) return false;
       let device;
       if (kind === 'camera') {
         const choice = initial ? cameraConsent : await host.confirmCamera();
         if (!choice) return false;
         device = choice.device;
       }
-      if (ticket !== revision || !fresh() || !host.focused() || !permitted()) return false;
+      if (ticket !== pending || !fresh() || !host.focused() || !permitted()) return false;
       const result = await request({ op: 'source', generation, source: kind, expected, device });
-      if (ticket !== revision) return false;
+      if (ticket !== pending) return false;
       if (!fresh() || !permitted() || result?.ok !== true) {
-        await stop();
+        await stop(kind);
         return false;
       }
-      latest = { ...latest, local: kind };
+      revision++;
+      changeLocal(kind, true);
       return true;
     } finally {
-      if (ticket === revision) pending = undefined;
+      if (ticket === pending) pending = undefined;
     }
   }
   return {
-    reply, hide,
+    reply, hide, closeViewer,
     detach() { return upgrading && retire(); },
     async upgrade() {
       if (!dormant || upgrading || !fresh() || !(camera || share || receive)) return false;
@@ -225,17 +303,32 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
     accepts: offer => !retired && published && remoteOffer === offer && performance.now() - sentAt < 30_000,
     connected() { connected = performance.now(); },
     async call(op, value, gesture) {
-      if (op === 'visualStatus') return status();
+      if (op === 'visualStatus') return status(value);
+      if (op === 'viewer') {
+        if (value === null) { closeViewer(); return true; }
+        if (!host.viewer || !value || viewer || !fresh() || !host.focused() || !hasRemote()) return false;
+        const window = host.viewer(account.id, value, latest, (target, rect) => {
+          if (viewer === window) place(target, rect);
+        }, () => {
+          if (viewer !== window) return;
+          viewer = undefined;
+          void scene({ op: 'scene', rect: null });
+        });
+        if (!window) return false;
+        viewer = window;
+        return window.opened;
+      }
       if (op === 'scene') {
-        const picture = latest.remote !== 'off' || latest.local === 'camera';
+        if (viewer) return !value;
+        const picture = latest.remote !== 'off' || running('camera');
         const rect = fresh() && picture && value ? bounds(value, host.size()) : null;
-        const result = await request({ op: 'scene', rect });
+        const result = await scene({ op: 'scene', rect });
         return result?.ok === true && (!value || !!rect);
       }
       if (op === 'screenIntent' || op === 'cameraIntent') {
         if (!fresh() || !host.focused() || pending || !generation) return false;
         const kind = op === 'cameraIntent' ? 'camera' : 'screen';
-        if (kind === 'camera' ? !camera || !host.cameraAllowed() || latest.local !== 'screen'
+        if (kind === 'camera' ? !camera || !host.cameraAllowed() || latest.local !== 'screen' || latest.dual
           : !share || live.peerScreen || latest.local === 'screen') return false;
         permit = { kind, generation, start: performance.now(), requested: false };
         return true;

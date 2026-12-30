@@ -1,15 +1,18 @@
-//! Optional camera OR screen on a mutually negotiated direct generation.
+//! Independent camera and screen on a mutually negotiated direct generation.
 //! The authenticated owner enables this before offer or explicitly adopts
 //! connected audio. Only a local action with OS permission starts capture.
 use super::*;
 use pepper_relays::voice::{
     VoiceSession,
-    video::{Event, Frame as Picture, Kind, MAX_AU, Source, VideoSender},
+    video::{Event, Frame as Picture, Kind, MAX_AU, Source, VideoSender, VideoTrack},
 };
 use std::{collections::VecDeque, sync::Weak, time::Instant};
 
 mod ffi;
+mod quality;
+mod tracks;
 pub use ffi::{pepper_voice_video, pepper_voice_video_read, pepper_voice_video_send};
+use tracks::{State, Track};
 
 /// One upright Annex B access unit. Each new source starts with SPS, PPS and
 /// IDR. The decoder must check actual coded dimensions before allocating and
@@ -33,15 +36,75 @@ pub(super) struct Visual {
     detached: AtomicBool,
 }
 
-pub(super) struct TrackGuard(CancellationToken);
+pub(super) struct TrackGuard {
+    stop: CancellationToken,
+    session: Weak<Session>,
+    tick: Option<Instant>,
+    impaired: bool,
+}
 
 impl TrackGuard {
+    // Never wait for a frame copy on the audio task. Dropping advice is
+    // harmless. In its absence the sender cannot qualify for a promotion.
+    fn advise<const N: usize>(
+        &self,
+        direct: &VoiceSession,
+        f: impl FnOnce(&mut State) -> [Option<quality::Packet>; N],
+    ) {
+        if self.retired() {
+            return;
+        }
+        let Some(session) = self.session.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = session.state.try_lock() else {
+            return;
+        };
+        let packets = f(&mut state);
+        drop(state);
+        for packet in packets.into_iter().flatten() {
+            direct.send_advice(&packet);
+        }
+    }
+
+    pub(super) fn tick(&mut self, direct: &VoiceSession, impaired: bool) {
+        self.impaired |= impaired;
+        let now = Instant::now();
+        if self
+            .tick
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.tick = Some(now);
+        self.advise(direct, |s| {
+            [
+                s.camera.tick(now, self.impaired),
+                s.screen.tick(now, self.impaired),
+            ]
+        });
+        self.impaired = false;
+    }
+
+    pub(super) fn feedback(&self, direct: &VoiceSession, data: &[u8]) {
+        let Some(kind) = data.get(4).copied().and_then(quality::kind) else {
+            return;
+        };
+        self.advise(direct, |s| {
+            let lane = s.lane_mut(kind);
+            let remote = lane.remote == Source::Live(kind);
+            [lane
+                .policy
+                .feedback(Instant::now(), remote, data, || direct.video_budget())]
+        });
+    }
+
     pub(super) fn retired(&self) -> bool {
-        self.0.is_cancelled()
+        self.stop.is_cancelled()
     }
 
     pub(super) fn stop(&self) {
-        self.0.cancel();
+        self.stop.cancel();
     }
 }
 
@@ -57,23 +120,10 @@ struct Session {
     state: Mutex<State>,
 }
 
-// Allow short frame bursts within the original two-AU byte cap.
+// Allow short frame bursts within the two-AU byte cap per decoder.
 const MAX_QUEUE_FRAMES: usize = 4;
 const MAX_QUEUE_AGE: Duration = Duration::from_millis(320);
 const REPAIR_DELAY: Duration = Duration::from_millis(600);
-
-struct State {
-    sender: VideoSender,
-    ready: bool,
-    local: Source,
-    epoch: u64,
-    need_idr: bool,
-    last: Option<(u64, u16, u16)>,
-    remote: Source,
-    remote_epoch: u64,
-    repair: Option<(Instant, Duration)>,
-    pictures: VecDeque<(Instant, Picture)>,
-}
 
 impl Visual {
     pub(super) fn allowed(&self, call: &Call) -> bool {
@@ -96,26 +146,24 @@ impl Visual {
         call: &CancellationToken,
         path: &CancellationToken,
     ) -> TrackGuard {
-        let guard = TrackGuard(path.child_token());
+        let mut guard = TrackGuard {
+            stop: path.child_token(),
+            session: Weak::new(),
+            tick: None,
+            impaired: false,
+        };
         let Ok(mut track) = direct.start_video() else {
             guard.stop();
             return guard;
         };
+        let screen = track.take_screen();
         let session = Arc::new(Session {
             generation,
-            stop: guard.0.clone(),
-            state: Mutex::new(State {
-                sender: track.sender(),
-                ready: false,
-                local: Source::Off,
-                epoch: 0,
-                need_idr: false,
-                last: None,
-                remote: Source::Off,
-                remote_epoch: 0,
-                repair: None,
-                pictures: VecDeque::new(),
-            }),
+            stop: guard.stop.clone(),
+            state: Mutex::new(State::new(
+                track.sender(),
+                screen.as_ref().map(VideoTrack::sender),
+            )),
         });
         // Only a weak pointer crosses the audio worker. Frame copies,
         // validation and codec controls never take place under this lock.
@@ -128,7 +176,26 @@ impl Visual {
             return guard;
         }
         *current = Arc::downgrade(&session);
-        let call = call.clone();
+        guard.session = current.clone();
+        if let Some(screen) = screen {
+            session.listen(screen, Kind::Screen, call.clone());
+        }
+        session.listen(track, Kind::Camera, call.clone());
+        guard
+    }
+
+    fn current(&self) -> Option<Arc<Session>> {
+        self.current
+            .lock()
+            .ok()?
+            .upgrade()
+            .filter(|s| !s.stop.is_cancelled())
+    }
+}
+
+impl Session {
+    fn listen(self: &Arc<Self>, mut track: VideoTrack, kind: Kind, call: CancellationToken) {
+        let session = self.clone();
         tokio::spawn(async move {
             loop {
                 let event = tokio::select! {
@@ -143,94 +210,10 @@ impl Visual {
                 let Ok(mut state) = session.state.lock() else {
                     break;
                 };
-                state.receive(event);
+                state.receive(kind, event);
             }
             session.stop.cancel();
         });
-        guard
-    }
-
-    fn current(&self) -> Option<Arc<Session>> {
-        self.current
-            .lock()
-            .ok()?
-            .upgrade()
-            .filter(|s| !s.stop.is_cancelled())
-    }
-}
-
-impl State {
-    fn receive(&mut self, event: Event) {
-        match event {
-            Event::Ready => self.ready = true,
-            Event::Source(source) => {
-                self.remote = source;
-                self.remote_epoch += 1;
-                self.pictures.clear();
-                self.repair =
-                    matches!(source, Source::Live(_)).then(|| (Instant::now(), REPAIR_DELAY));
-            }
-            Event::KeyframeRequested => self.need_idr = matches!(self.local, Source::Live(_)),
-            Event::Frame(frame) => {
-                if self.remote != Source::Live(frame.kind) {
-                    return;
-                }
-                if frame.keyframe {
-                    self.pictures.clear();
-                    self.repair = None;
-                } else if self.repair.is_some() {
-                    return;
-                } else if self.pictures.len() >= MAX_QUEUE_FRAMES
-                    || self
-                        .pictures
-                        .iter()
-                        .map(|(_, f)| f.data.len())
-                        .sum::<usize>()
-                        + frame.data.len()
-                        > 2 * MAX_AU
-                {
-                    // The decoder fell behind. Dropping a delta breaks
-                    // subsequent references, so restart at the next IDR.
-                    self.resync();
-                    return;
-                }
-                self.pictures.push_back((Instant::now(), frame));
-            }
-        }
-    }
-
-    // Attaching a decoder can race the first and only picture of a static
-    // share. A fresh IDR is already an independent restart for this epoch.
-    fn refresh_decoder(&mut self) -> bool {
-        self.pictures.front().is_some_and(|(at, frame)| {
-            frame.keyframe && at.elapsed() <= MAX_QUEUE_AGE && frame.width.min(frame.height) >= 16
-        }) || self.resync()
-    }
-
-    // A missing IDR may never be followed by a delta on a still screen.
-    // Only an active decoder pull can retry. No timer survives hide or stop.
-    fn retry_repair(&mut self) {
-        if let Some((sent, delay)) = self.repair
-            && sent.elapsed() >= delay
-        {
-            self.repair = Some((Instant::now(), (delay * 2).min(Duration::from_secs(5))));
-            let _ = self.sender.request_keyframe();
-        }
-    }
-
-    fn resync(&mut self) -> bool {
-        self.pictures.clear();
-        self.repair = Some((Instant::now(), REPAIR_DELAY));
-        self.sender.request_keyframe().is_ok()
-    }
-
-    fn source(&mut self, source: Source) -> Option<String> {
-        self.sender.set_source(source).ok()?;
-        self.local = source;
-        self.epoch += 1;
-        self.need_idr = matches!(source, Source::Live(_));
-        self.last = None;
-        Some(serde_json::json!({"epoch":self.epoch}).to_string())
     }
 }
 
@@ -240,9 +223,23 @@ enum Command {
     Enable {},
     Upgrade {},
     Detach {},
-    Status {},
-    Source { generation: u64, source: Choice },
-    Keyframe { generation: u64 },
+    Status {
+        #[serde(default)]
+        track: Track,
+    },
+    Source {
+        generation: u64,
+        source: Choice,
+        #[serde(default)]
+        track: Track,
+    },
+    Keyframe {
+        generation: u64,
+        #[serde(default)]
+        track: Track,
+    },
+    Quality(quality::Input),
+    ScreenQuality(quality::Input),
 }
 
 #[derive(Deserialize)]
@@ -264,7 +261,7 @@ fn label(source: Source) -> &'static str {
 }
 
 const OK: &str = r#"{"ok":true}"#;
-const INACTIVE: &str = r#"{"generation":0,"ready":false,"local":"off","remote":"off","epoch":0,"remoteEpoch":0,"keyframe":false}"#;
+const INACTIVE: &str = r#"{"generation":0,"ready":false,"dual":false,"localCamera":false,"remoteCamera":false,"local":"off","remote":"off","epoch":0,"remoteEpoch":0,"keyframe":false}"#;
 
 pub(super) fn upgrade(call: &Call) -> Option<()> {
     if !call.alive.load(SeqCst)
@@ -319,42 +316,31 @@ pub fn video(handle: u64, json: &str) -> Option<String> {
         return Some(OK.to_owned());
     }
     let Some(session) = visual.current().filter(|_| visual.allowed(&call)) else {
-        return matches!(command, Command::Status {}).then(|| INACTIVE.to_owned());
+        return matches!(command, Command::Status { .. }).then(|| INACTIVE.to_owned());
     };
     let mut state = session.state.lock().ok()?;
     if session.stop.is_cancelled() || !visual.allowed(&call) {
         return None;
     }
     let result = match command {
-        Command::Status {} => Some(
-            serde_json::json!({
-                "generation":session.generation, "ready":state.ready,
-                "local":label(state.local), "remote":label(state.remote),
-                "epoch":state.epoch, "remoteEpoch":state.remote_epoch, "keyframe":state.need_idr
-            })
-            .to_string(),
-        ),
-        Command::Source { generation, source }
-            if state.ready && generation == session.generation =>
-        {
-            let next = match source {
-                Choice::Off => Source::Off,
-                Choice::Paused => {
-                    let Source::Live(kind) = state.local else {
-                        return None;
-                    };
-                    Source::Paused(kind)
-                }
-                Choice::Camera => Source::Live(Kind::Camera),
-                Choice::Screen => Source::Live(Kind::Screen),
-            };
-            state.source(next)
+        Command::Status { track } => Some(state.status(session.generation, track)),
+        Command::Source {
+            generation,
+            source,
+            track,
+        } if state.ready() && generation == session.generation => state.source(track, source),
+        Command::Quality(input) if state.ready() && session.generation == input.generation => {
+            state.camera.policy.poll(Instant::now(), input)
         }
-        Command::Keyframe { generation }
-            if state.ready
+        Command::ScreenQuality(input)
+            if state.ready() && session.generation == input.generation =>
+        {
+            state.screen.policy.poll(Instant::now(), input)
+        }
+        Command::Keyframe { generation, track }
+            if state.ready()
                 && generation == session.generation
-                && matches!(state.remote, Source::Live(_))
-                && state.refresh_decoder() =>
+                && state.refresh_decoder(track) =>
         {
             Some(OK.to_owned())
         }
@@ -380,6 +366,11 @@ pub fn video_send(handle: u64, meta: Metadata, data: &[u8]) -> bool {
     };
     let Ok(mut state) = session.state.lock() else {
         return false;
+    };
+    let state = match meta.kind {
+        1 => &mut state.camera,
+        2 => &mut state.screen,
+        _ => return false,
     };
     let Source::Live(kind) = state.local else {
         return false;
@@ -417,7 +408,10 @@ pub fn video_send(handle: u64, meta: Metadata, data: &[u8]) -> bool {
             data: data.to_vec(),
         })
         .is_ok();
-    if accepted {
+    if !accepted {
+        state.policy.strain(Instant::now());
+    } else {
+        state.policy.accepted();
         state.need_idr = false;
         state.last = Some((meta.timestamp_us, meta.width, meta.height));
     }
@@ -441,17 +435,10 @@ pub fn video_read(handle: u64) -> Option<(Metadata, Vec<u8>)> {
     if session.stop.is_cancelled() || !visual.allowed(&call) {
         return None;
     }
-    let Some((at, frame)) = state.pictures.pop_front() else {
-        state.retry_repair();
-        return None;
-    };
-    if at.elapsed() > MAX_QUEUE_AGE || frame.width.min(frame.height) < 16 {
-        state.resync();
-        return None;
-    }
+    let (epoch, frame) = state.read()?;
     let meta = Metadata {
         generation: session.generation,
-        epoch: state.remote_epoch,
+        epoch,
         timestamp_us: frame.timestamp_us,
         width: frame.width,
         height: frame.height,
@@ -478,5 +465,6 @@ pub(super) fn pending(handle: u64) -> usize {
         .unwrap()
         .current()
         .unwrap();
-    session.state.lock().unwrap().pictures.len()
+    let state = session.state.lock().unwrap();
+    state.camera.pictures.len() + state.screen.pictures.len()
 }

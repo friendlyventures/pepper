@@ -44,7 +44,7 @@ async function exercise(update: (value: CallActions) => void) {
   const callback = () => get('.chat-call-event button');
   const click = (selector: string, label: string) => {
     const buttons = [...document.querySelectorAll<HTMLButtonElement>(selector + ' button')];
-    const button = buttons.find(b => b.textContent?.trim() === label);
+    const button = buttons.find(b => b.getAttribute('aria-label') === label || b.textContent?.trim() === label);
     if (!button) throw Error(`Missing ${label} among ${buttons.map(b => b.textContent)}`);
     button.click();
   };
@@ -146,7 +146,7 @@ async function exercise(update: (value: CallActions) => void) {
   if (get('.call-output')) throw Error('Output picker available before connection');
   live({ phase: 'active', connectedAt: Date.now(), route: 'direct', audioRoute: 'wired' });
   const output = get('.call-output');
-  if (output.textContent !== 'Headphones' || output.scrollWidth > output.clientWidth) throw Error('Audio route missing or clipped');
+  if (output.getAttribute('aria-label') !== 'Audio output, Headphones' || output.scrollWidth > output.clientWidth) throw Error('Audio route missing or clipped');
   output.focus();
   output.click();
   if (log.pop() !== 'output/abc') throw Error('Wrong call for output picker');
@@ -158,14 +158,14 @@ async function exercise(update: (value: CallActions) => void) {
   if (!get('.voice-call section').textContent?.includes('Preparing to share')) throw Error('Missing share preparation');
   live({ phase: 'active', route: 'direct', visual: { ...visual, local: 'screen' } });
   if (!get('.voice-call section').textContent?.includes('Sharing your screen') ||
-      !get('.voice-call header').textContent?.includes('Direct call')) throw Error('Missing sharing state or route');
+      !get('.voice-call header [aria-label="Direct call"]')) throw Error('Missing sharing state or route');
   if (endPosition() !== endBeforeSharing) throw Error('Sharing moved End');
   click('.voice-call', 'Stop sharing');
   if (log.pop() !== 'screen/abc/false') throw Error('Wrong share stopped');
   live({ phase: 'reconnecting', muted: true, route: 'direct' });
   if (endPosition() !== endBeforeSharing) throw Error('Reconnecting moved End');
   if (get('.call-output')) throw Error('Stale picker during reconnect');
-  if (get('.voice-call').textContent?.includes('Direct')) throw Error('Stale call route');
+  if (get('.voice-call [aria-label="Direct call"]')) throw Error('Stale call route');
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   get('.voice-call').dispatchEvent(escape);
   if (!escape.defaultPrevented) throw Error('Escape can close another dialog under the call');
