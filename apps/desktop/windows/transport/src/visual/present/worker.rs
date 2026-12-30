@@ -208,8 +208,8 @@ impl Worker {
             .collect::<Vec<_>>();
         let lease = super::profile::Lease::open(&path)?;
         let mut args = format!(
-            "pepper-transport.exe --visual-present-worker {} {}\0",
-            handles[0].0 as usize, handles[1].0 as usize
+            "pepper-transport.exe --visual-present-worker {} {} {}\0",
+            lease.nonce, handles[0].0 as usize, handles[1].0 as usize
         )
         .encode_utf16()
         .collect::<Vec<_>>();
