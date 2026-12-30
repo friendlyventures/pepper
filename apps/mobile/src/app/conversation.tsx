@@ -944,7 +944,8 @@ const MessageHistory = memo(function MessageHistory({
             };
             const bubble = item.album ? <AlbumBubble {...props} photos={item.album} timestamps={pan}
               destination={props.searchNeedle !== undefined ? matchKey : index === destination ? highlighted?.key : undefined} /> : <Bubble {...props} />;
-            return <>{callRows(events.before.get(item))}{bubble}</>;
+            // Inverted FlatList cells lay out their children in reverse column order.
+            return <>{bubble}{callRows(events.before.get(item))}</>;
           }}
           ListEmptyComponent={events.tail.length ? undefined :
             <View style={[base.center, s.empty]}>
