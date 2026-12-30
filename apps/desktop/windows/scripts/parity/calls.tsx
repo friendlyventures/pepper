@@ -151,15 +151,19 @@ async function exercise(update: (value: CallActions) => void) {
   output.click();
   if (log.pop() !== 'output/abc') throw Error('Wrong call for output picker');
   click('.voice-call', 'Mute');
+  const endPosition = () => get('.voice-call .end').getBoundingClientRect().left;
+  const endBeforeSharing = endPosition();
   const visual = { ready: true, local: 'off', remote: 'off', camera: true, screen: true } as const;
   live({ phase: 'active', route: 'direct', visual: { ...visual, pending: true, pendingSource: 'screen' } });
   if (!get('.voice-call section').textContent?.includes('Preparing to share')) throw Error('Missing share preparation');
   live({ phase: 'active', route: 'direct', visual: { ...visual, local: 'screen' } });
   if (!get('.voice-call section').textContent?.includes('Sharing your screen') ||
       !get('.voice-call header').textContent?.includes('Direct call')) throw Error('Missing sharing state or route');
+  if (endPosition() !== endBeforeSharing) throw Error('Sharing moved End');
   click('.voice-call', 'Stop sharing');
   if (log.pop() !== 'screen/abc/false') throw Error('Wrong share stopped');
   live({ phase: 'reconnecting', muted: true, route: 'direct' });
+  if (endPosition() !== endBeforeSharing) throw Error('Reconnecting moved End');
   if (get('.call-output')) throw Error('Stale picker during reconnect');
   if (get('.voice-call').textContent?.includes('Direct')) throw Error('Stale call route');
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });

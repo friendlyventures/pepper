@@ -6,6 +6,12 @@ import type { Person } from '../../mobile/model';
 
 export const callStripHeight = 52;
 
+// Mute and End stay under the pointer as media controls appear and disappear.
+// A 320pt window has 304pt available after the panel's 8pt side insets.
+export const connectedCallBar = {
+  width: '100%', maxWidth: 320, alignSelf: 'center', justifyContent: 'space-between',
+} as const;
+
 export function groupCallRoster(peer: Person | undefined, local: string, room?: LiveCall['room'],
   phase: LiveCall['phase'] = 'active') {
   if (!peer?.group) return [];
@@ -38,7 +44,7 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
     sharing: selected === 'screen' && !!calls.screen,
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
     stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
-    sending: screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
+    sending: ready && view.cameraFailed && !view.pending ? 'Camera unavailable' : screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
       sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
     flip: canStart && cameraOn && !!calls.flipCamera,
     startCamera: canStart && !cameraOn && !!view.camera && !!calls.camera,

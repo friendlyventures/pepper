@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
@@ -104,7 +104,7 @@ function windowShown() {
 export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
   const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
-    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!setCallScene);
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!setCallScene);
   const screenKey = useRef<(key: string) => boolean>(null);
   const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
   const screen = remote === 'screen';
@@ -138,8 +138,8 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     {sharing && <button className="stop-sharing" onClick={() => calls.screen?.(call.id, false)}>
       {!strip && <Square/>}<span>{stopScreenLabel}</span>
     </button>}
-    {startCamera && <button aria-label={sharing ? 'Switch to camera' : 'Turn on camera'} onClick={() => calls.camera?.(call.id, true)}>
-      <Video/><span>Camera</span>
+    {startCamera && <button aria-label={call.visual?.cameraFailed ? 'Retry camera' : sharing ? 'Switch to camera' : 'Turn on camera'} onClick={() => calls.camera?.(call.id, true)}>
+      <Video/><span>{call.visual?.cameraFailed ? 'Retry' : 'Camera'}</span>
     </button>}
     {startScreen && <button aria-label="Share screen" onClick={() => calls.screen?.(call.id, true)}>
       <MonitorUp/><span>Share</span>
@@ -199,7 +199,7 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
         {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
       </button>}
     </header>
-    {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene}
+    {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene} corner={corner} preview={visual.preview}
       width={width} height={height} saved={saved} screenKey={screenKey}/> :
     <section className={roster.length ? 'call-roster' : undefined}>
       {peer && !roster.length && <div className="call-portrait" data-waiting={waiting && props.focused && shown}>
@@ -213,6 +213,7 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
           <span>{member.status}</span>
         </div>) : failed ? <p role="alert">{status}</p> : !ended && <p>{subtitle}</p>}
     </section>}
-    <footer className={incoming ? 'incoming' : undefined}>{controls}</footer>
+    <footer className={incoming ? 'incoming' : canMute ? 'connected' : undefined}
+      style={canMute ? connectedCallBar : undefined}>{controls}</footer>
   </Dialog>;
 }

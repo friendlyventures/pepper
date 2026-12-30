@@ -19,6 +19,7 @@ export type VisualState = {
   pending?: boolean;
   pendingSource?: 'camera' | 'screen';
   screenCountdown?: number;
+  cameraFailed?: boolean;
 };
 
 export type CallRecord = {

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, chooseCall, isCallContact, type CallActions, type CallChoice, type LiveCall } from '../../mobile/calling';
+import type { Corner } from '../../mobile/callPreview';
 import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
@@ -178,6 +179,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   const { remoteWidth: width = 0, remoteHeight: height = 0 } = call.visual ?? {};
   // Keep the viewport through minimize, but reset on rotation or a new source.
   const orientation = visual.remote === 'screen' && width && height ? (width > height ? 'wide' : 'tall') : undefined;
+  const corner = useMemo(() => ({ current: 'bottomRight' as Corner }), [call.id]);
   const saved = useMemo(() => ({ current: fitScreen }), [call.id, orientation]);
   const [now, tick] = useState(Date.now);
   const timing = !ended && call.phase === 'active' && call.connectedAt !== undefined;
@@ -202,7 +204,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   const share = call.phase === 'active' && !call.minimized && visual.sharing && visual.remote === 'off'
     ? visual.sending : undefined;
   return {
-    visual, width, height, saved,
+    visual, width, height, saved, corner,
     peer, name, ended, failed, output, status,
     waiting: !ended && (call.phase === 'calling' || call.phase === 'ringing' ||
       call.phase === 'connecting' || call.phase === 'reconnecting'),

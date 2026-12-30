@@ -2,7 +2,8 @@ import React, { useContext, useLayoutEffect, useRef } from 'react';
 import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
+import { CameraStage } from './CameraStage';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
@@ -98,7 +99,7 @@ function WaitingHalo() {
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean; reduced: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
   const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
-    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -139,7 +140,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     const tint = active ? '#201e23' : 'white';
     const backgroundColor = active ? 'white' : color;
     return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable enableFocusRing mouseDownCanMoveWindow={false}
-      style={[s.center, strip ? styles.round : [styles.action, caption === 'Stop video' && { minWidth: 64 }]]}>
+      style={[s.center, strip ? styles.round : [styles.action, canMute && { width: 54 }, caption === 'Stop video' && { minWidth: 64 }]]}>
       {({ pressed }) => <>
         <View style={[s.center, strip ? styles.round : styles.disc, { backgroundColor },
           !!backgroundColor && pressed && { opacity: 0.7 }]}>
@@ -163,7 +164,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       <Text numberOfLines={1} style={[styles.caption, strip && { color: '#201e23' }]}>{stopScreenLabel}</Text>
     </MacPressable>}
     {CallVideo && !strip && startCamera &&
-      control(sharing ? 'Switch to camera' : 'Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, 'Camera')}
+      control(call.visual?.cameraFailed ? 'Retry camera' : sharing ? 'Switch to camera' : 'Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, call.visual?.cameraFailed ? 'Retry' : 'Camera')}
     {CallVideo && !strip && startScreen &&
       control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), undefined, false, 'Share')}
     {visual.flip &&
@@ -188,14 +189,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     </MacPressable>}
     {controls}
   </View>;
-  const showing = !!CallVideo && remote !== 'off';
+  const showing = !!CallVideo && (remote !== 'off' || preview);
   const backdrop = !showing && !roster.length && peer?.photo;
-  // Keep the presentation unobscured. Only float over moving camera footage.
-  const floating = remote === 'camera';
-  const local = CallVideo && preview && <View style={floating ? styles.preview : styles.smallPreview}>
-    <CallVideo style={s.fill} local callId={id} contentFit="cover"
-      accessibilityLabel="Your camera preview"/>
-  </View>;
   return <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { top, padding: 8, backgroundColor: '#19171d', overflow: 'hidden' }]}
     onLayout={event => setCompact(event.nativeEvent.layout.height < 450)}
     keyDownEvents={screen ? screenKeys : []} onKeyDown={event => {
@@ -212,11 +207,10 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
         onPress={dismiss} style={styles.round}>
         <Glyph name={ended ? 'xmark' : 'chevron.down'} color="white" size={16}/>
       </GlassButton>
-      <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
+      <View style={[s.fill, s.center, { paddingRight: output ? 0 : 44 }]}>
         {showing && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
         {!incoming && !failed && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
       </View>
-      {!floating && local}
       {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
         onPress={output.open} style={styles.output}>
         <Glyph name={output.headphones ? 'headphones' : 'speaker.wave.2.fill'} color="white" size={14}/>
@@ -224,11 +218,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       </GlassButton>}
     </View>
     {screen ? <Presentation callId={id} name={name} width={width} height={height} screenKey={screenKey} saved={saved}/>
-    : showing && CallVideo ? <View style={[s.fill, { backgroundColor: 'black', overflow: 'hidden' }]}>
-      <CallVideo callId={id} local={false} contentFit="cover"
-        style={s.fill} accessibilityLabel={name + ' camera'}/>
-      {floating && local}
-    </View> : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
+    : showing ? <CameraStage callId={id} name={name} remote={remote === 'camera'} local={preview} corner={corner}/>
+    : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
       {peer && !roster.length && <View>
         {waiting && props.visible && !props.reduced && <WaitingHalo/>}
         <Avatar person={peer} size={compact ? 80 : 156}/>
@@ -243,7 +234,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
           : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
-      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>
+      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' },
+        canMute && connectedCallBar]}>{controls}</View>
   </View>;
 }
 
@@ -260,7 +252,4 @@ const styles = StyleSheet.create({
   caption: { fontSize: 12, fontWeight: '500', color: 'white' },
   stop: { width: 94, gap: 6, cursor: 'pointer' },
   stripStop: { width: 94, height: 36, borderRadius: 18, backgroundColor: '#ffd18d', cursor: 'pointer' },
-  preview: { position: 'absolute', right: 12, bottom: 12, width: '25%', maxWidth: 160, aspectRatio: 4 / 3,
-    borderRadius: 12, overflow: 'hidden', backgroundColor: '#1b191f' },
-  smallPreview: { width: 48, height: 36, borderRadius: 8, overflow: 'hidden', backgroundColor: 'black' },
 });
