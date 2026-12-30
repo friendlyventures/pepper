@@ -2711,6 +2711,30 @@ test('composer storage upgrades and survives offline edits, retries and clears w
   } finally { hooks.deregister(); }
 });
 
+test('a restored draft keeps its local preview dismissal through reply changes here and on another device', async () => {
+  const draft = { body: href };
+  mail.saveComposerDraft(peer.id, draft);
+  mail.dismissDraftPreview(device, peer.id, href);
+  const hooks = installMocks();
+  try {
+    const restored = await import('../mailbox.ts?dismissed-reply');
+    const reply = { sender: peer.id, id: received.id };
+    restored.saveComposerDraft(peer.id, { ...draft, reply });
+    assert.ok(restored.draftPreviewDismissed(peer.id, href));
+    const write = restored.nextComposerSync(0);
+    assert.deepEqual(write.changes, [{ peer: peer.id, seq: 2, ...draft, reply }]);
+    restored.applyComposerSync(write, { revision: 1, ack: 2, changes: [], more: false });
+    restored.applyComposerSync(restored.nextComposerSync(2), {
+      revision: 2, ack: 2, changes: [{ peer: peer.id, ...draft }], more: false,
+    });
+    assert.deepEqual(restored.composerDrafts()[peer.id], draft);
+    assert.ok(restored.draftPreviewDismissed(peer.id, href));
+    const productLink = 'https://example.org/product';
+    restored.saveComposerDraft(peer.id, { body: productLink });
+    assert.equal(restored.draftPreviewDismissed(peer.id, productLink), false);
+  } finally { hooks.deregister(); }
+});
+
 test('a draft from another device appears without a message and a concurrent edit survives refresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());

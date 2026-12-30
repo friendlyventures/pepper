@@ -819,8 +819,12 @@ export function saveComposerDraft(peer: string, value: ComposerDraft, skipPrevie
   }
   const draft = portableDraft(value);
   const json = JSON.stringify(draft);
-  const previous = db.getFirstSync<{ draft: string }>('SELECT draft FROM composer_drafts WHERE peer=?', peer);
+  const previous = db.getFirstSync<{ draft: string; skipPreview: number }>(
+    'SELECT draft,skipPreview FROM composer_drafts WHERE peer=?', peer);
   if (previous?.draft === json || (!previous && !draft.body && !draft.reply)) return false;
+  // The in-memory preview cache starts empty after a restart. A reply or
+  // mention change alone must not undo this device's dismissal.
+  const dismissed = skipPreview || (previous?.skipPreview === 1 && JSON.parse(previous.draft).body === draft.body);
   // Keep oversized work locally until shortened. A single large paste must
   // never stall delivery of other chats' drafts or overflow a device frame.
   const encoder = new TextEncoder();
@@ -829,7 +833,7 @@ export function saveComposerDraft(peer: string, value: ComposerDraft, skipPrevie
   db.withTransactionSync(() => {
     db.runSync('UPDATE device SET draftSeq=draftSeq+1');
     db.runSync(`INSERT OR REPLACE INTO composer_drafts(peer,draft,seq,skipPreview)
-      SELECT ?,?,CASE WHEN ? THEN draftSeq ELSE 0 END,? FROM device`, peer, json, Number(syncable), Number(skipPreview));
+      SELECT ?,?,CASE WHEN ? THEN draftSeq ELSE 0 END,? FROM device`, peer, json, Number(syncable), Number(dismissed));
   });
   return true;
 }
@@ -875,7 +879,8 @@ export function applyComposerSync(request: DraftRequest, page: DraftPage) {
       } else {
         db.runSync(`INSERT INTO composer_drafts(peer,draft) VALUES (?,?)
           ON CONFLICT(peer) DO UPDATE SET draft=excluded.draft,
-          skipPreview=CASE WHEN draft=excluded.draft THEN skipPreview ELSE 0 END WHERE composer_drafts.seq IS NULL`,
+          skipPreview=CASE WHEN json_extract(draft,'$.body')=json_extract(excluded.draft,'$.body')
+            THEN skipPreview ELSE 0 END WHERE composer_drafts.seq IS NULL`,
           entry.peer, JSON.stringify(draft));
       }
     }
