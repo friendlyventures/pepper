@@ -1,0 +1,10 @@
+--- ReactApple/Libraries/RCTUIKit/RCTUIImageView.m
++++ ReactApple/Libraries/RCTUIKit/RCTUIImageView.m
+@@ -22,4 +22,7 @@
+   if (self = [super initWithFrame:frame]) {
+     [self setLayer:[[CALayer alloc] init]];
+     [self setWantsLayer:YES];
++    // This layer can be reused for another person in the same transaction.
++    // Replace its pixels immediately without affecting the pane animation.
++    self.layer.actions = @{@"contents": (id)NSNull.null};
+   }

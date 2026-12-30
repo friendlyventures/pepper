@@ -42,6 +42,8 @@ target 'Pepper' do
       # Fabric creates RCTUITextField directly and skips RCTSinglelineTextInputView's
       # AppKit configuration. Long node IDs and URLs should scroll on one line.
       apply_fix.call('Libraries/Text/TextInput/Singleline/RCTUITextField.mm', 'self.cell.usesSingleLineMode = YES;', 'field-single-line')
+      # Do not crossfade the previous owner's image into a recycled avatar.
+      apply_fix.call('ReactApple/Libraries/RCTUIKit/RCTUIImageView.m', '@"contents": (id)NSNull.null', 'image-contents')
       views = 'React/Fabric/Mounting/ComponentViews'
       # Keep TextKit's live container attached while Fabric changes paragraph geometry.
       apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", '_sizingParagraph', 'selectable-text')
