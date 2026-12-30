@@ -77,11 +77,7 @@ mv "$app" "$image/Pepper"
 install -m644 "$id.desktop" "$image/"
 install -m644 "$image/Pepper/resources/assets/pepper.png" "$image/$id.png"
 ln -s "$id.png" "$image/.DirIcon"
-cat > "$image/AppRun" <<'EOF'
-#!/bin/sh
-exec "$APPDIR/Pepper/pepper" "$@"
-EOF
-chmod 755 "$image/AppRun"
+install -m755 AppRun "$image/AppRun"
 fetch() {
   curl -fsSL --proto '=https' --retry 3 --max-time 90 "$1" -o "$2"
   printf '%s  %s\n' "$3" "$2" | sha256sum --check

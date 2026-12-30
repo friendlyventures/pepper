@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+# A restrictive system policy can have per-application exceptions. Test the
+# capability in a disposable namespace before directing the user to the .deb.
+policy_is() {
+  [ -r "$1" ] && read -r value < "$1" && [ "$value" = "$2" ]
+}
+
+restricts_namespaces() {
+  policy_is /proc/sys/kernel/apparmor_restrict_unprivileged_userns 1 ||
+    policy_is /proc/sys/kernel/unprivileged_userns_clone 0 ||
+    policy_is /proc/sys/user/max_user_namespaces 0
+}
+
+if [ -x /usr/bin/unshare ] && restricts_namespaces &&
+    ! /usr/bin/unshare --user --map-root-user --net /bin/true 2>/dev/null; then
+  message="Pepper needs user namespaces to run this AppImage securely. This system restricts them. On Ubuntu or Debian, install the Pepper .deb package instead."
+  printf '%s\n' "$message" >&2
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if [ -x /usr/bin/zenity ]; then
+      /usr/bin/zenity --error --title=Pepper --text="$message" || :
+    elif [ -x /usr/bin/kdialog ]; then
+      /usr/bin/kdialog --title Pepper --error "$message" || :
+    fi
+  fi
+  exit 1
+fi
+
+exec "$APPDIR/Pepper/pepper" "$@"
