@@ -70,7 +70,7 @@ class PepperActionsModule : Module() {
       val display = withContext(Dispatchers.Main) { appContext.currentActivity?.window?.decorView?.display }
       withContext(Dispatchers.Default) { canPlayHdrVideo(display, width, height) }
     }
-    Events("onImagePaste", "onVoiceEnd", "onShare", "onAssistantRequest")
+    Events("onImagePaste", "onTextPaste", "onVoiceEnd", "onShare", "onAssistantRequest")
     OnNewIntent { _ ->
       if (AssistantRequests.hasPending()) sendEvent("onAssistantRequest", emptyMap<String, Any>())
       if (shares.hasPending()) sendEvent("onShare", emptyMap<String, Any>())
@@ -181,7 +181,9 @@ class PepperActionsModule : Module() {
       pastes.remove(tag)?.detach()
       if (!enabled) return@AsyncFunction true
       val editor = appContext.findView<android.view.View>(tag) as? EditText ?: return@AsyncFunction false
-      pastes[tag] = ImagePaste(editor, appContext.mainQueue) { images, skipped ->
+      pastes[tag] = ImagePaste(editor, appContext.mainQueue, { text ->
+        sendEvent("onTextPaste", mapOf("tag" to tag, "text" to text))
+      }) { images, skipped ->
         sendEvent("onImagePaste", mapOf("tag" to tag, "images" to images, "skipped" to skipped))
       }
       true

@@ -28,7 +28,7 @@ export function requireNativeModule(name) {
     },
   };
 }
-let createLinkPreview, messageContent, messageLinks, sharedLinkDetails;
+let createComposerPreviews, createLinkPreview, messageContent, messageLinks, sharedLinkDetails;
 before(async () => {
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -38,11 +38,37 @@ before(async () => {
     },
   });
   try {
+    ({ createComposerPreviews } = await import('../links/composerPreview.ts'));
     ({ messageLinks } = await import('../links/messageLinks.ts'));
     ({ createLinkPreview, messageContent } = await import('../links/preview.ts'));
     ({ sharedLinkDetails } = await import('../sharedMedia.ts'));
   }
   finally { hooks.deregister(); }
+});
+
+test('only a paste matching the eligible draft can start a preview, and dismissal wins over its completion', async () => {
+  const store = createComposerPreviews(null);
+  const start = requests.length;
+  const link = 'https://www.example.org/product';
+  const map = 'https://maps.app.goo.gl/Example123?g_st=ic';
+  const body = map + ' ' + link;
+  assert.equal(store.match('a', link, link), false);
+  store.setSupport({ rich: true, social: true, maps: false, saved: false, local: 'self' });
+  assert.equal(store.match('self', link, link), false);
+  assert.equal(store.match('a', link + '#secret', link), false);
+  assert.equal(store.match('a', link + 'suffix', link), false);
+  assert.equal(store.current('a', body), undefined);
+  assert.equal(requests.length, start);
+  assert.ok(store.match('a', body, link));
+  const pending = store.current('a', body).pending;
+  assert.ok(pending);
+  assert.equal(store.current('b', body), undefined);
+  assert.ok(store.match('a', body, link));
+  store.dismiss('a', body);
+  await pending;
+  assert.equal(store.current('a', body).page, null);
+  assert.equal(store.current('a', body).card, undefined);
+  assert.deepEqual(requests.slice(start), [link]);
 });
 
 test('a photo caption renders a formatted list, labeled destination and quote without changing the source', () => {

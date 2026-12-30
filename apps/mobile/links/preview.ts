@@ -71,7 +71,11 @@ function metadata(href: string, data: unknown, rich = true): LinkPreview | null 
   return { href, title, ...(description && { description }), ...(image && { image }) };
 }
 
-// Only the author's send path calls this. Rendering a transcript never
+export function previewLink(body: string, rich = true, social = true, maps = true) {
+  return firstEligible(messageLinks(body), rich, social, maps);
+}
+
+// Only explicit pastes and the author’s send path call this. Rendering a transcript never
 // contacts the linked site, even for our own messages.
 export async function createLinkPreview(body: string, rich = true, social = false, maps = false): Promise<LinkPreview | null> {
   try {

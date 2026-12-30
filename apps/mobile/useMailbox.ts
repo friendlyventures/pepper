@@ -37,6 +37,7 @@ import { validDisplayName } from './pairing';
 import { usePush, revokePush } from './push';
 import { readInbox, readReactionAlerts, withPushPreviews, type PushSnapshot } from './pushInbox';
 import { sendingReply, sendNotificationReply, type ReplyHandler } from './notificationReply';
+import { createComposerPreviews, type PreparedPreview } from './links/composerPreview';
 import { createLinkPreview, supportsPreviewHref } from './links/preview';
 import * as mail from './mailbox';
 import { debugModeEnabled } from './debugMode';
@@ -288,6 +289,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
+  const composerPreviews = useMemo(() => createComposerPreviews(null, (peer, text) =>
+    mail.dismissDraftPreview(device, peer, text)), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
   const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
   const [unmetered, setUnmetered] = useState(false);
@@ -503,6 +506,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const photoWrites = writeBackoff();
     const bioWrites = writeBackoff();
     const actions = [reactions, reactionReads, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
+    let canLinkPreview = false;
     let richPreviews: boolean | undefined;
     let savedPreviews = false;
     let socialPreviews = false;
@@ -874,7 +878,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         while (active && open()) {
           const job = mail.nextPreviewFetch();
           if (!job) break;
-          const preview = job.peer === device.account.id && !savedPreviews
+          const preview = !canLinkPreview || (job.peer === device.account.id && !savedPreviews)
             ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews, mapPreviews);
           if (!open()) return;
           if (mail.finishPreviewFetch(job, preview)) {
@@ -1046,7 +1050,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         const update = active && richPreviews !== undefined && previews.ready() && mail.nextPreviewUpdate();
         if (update) {
           const preview = update.preview === null ? null : JSON.parse(update.preview);
-          const incompatible = (update.peer === device.account.id && !savedPreviews) ||
+          const incompatible = !canLinkPreview || (update.peer === device.account.id && !savedPreviews) ||
             (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews, mapPreviews)));
           const result = incompatible ? { accepted: false } : await previews.attempt(() => isGroupId(update.peer)
             ? changeGroup(device, update.peer, { action: 'preview', id: update.id, preview })
@@ -1154,10 +1158,14 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             if (!captionWrites && supportsCaptions && mail.nextReaction()?.target) requested = true;
             captionWrites = supportsCaptions;
             if (richPreviews === undefined && mail.nextPreviewUpdate()) requested = true;
-            richPreviews = page.canRichLinkPreview === true;
+            canLinkPreview = !!page.canLinkPreview;
+            richPreviews = canLinkPreview && page.canRichLinkPreview === true;
             savedPreviews = !!page.canLinkPreview && !!page.canSaveMessages && page.canSavedLinkPreview === true;
             socialPreviews = richPreviews && page.canSocialLinkPreview === true;
             mapPreviews = socialPreviews && page.canMapLinkPreview === true;
+            composerPreviews.setSupport(page.canLinkPreview ? {
+              rich: richPreviews, social: socialPreviews, maps: mapPreviews, saved: savedPreviews, local: device.account.id,
+            } : null);
             if (page.canLinkPreview) void fetchPreviews().catch(() => {});
             const batch = mail.nextReceipts(page.canReadEditAlerts);
             if (active && batch.length) {
@@ -1538,7 +1546,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       presence.enable(false);
       subscription.remove();
     };
-  }, [device, endSession, waitForChanges, mobile, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
+  }, [device, composerPreviews, endSession, waitForChanges, mobile, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
 
   const checkContact = useCallback((peer: string) => {
     if (session.current !== 'open') throw new Error('Pair this device again to send.');
@@ -1551,11 +1559,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
 
   const saveComposerDraft = useCallback((peer: string, draft: ComposerDraft) => {
     if (session.current !== 'open' || retired.current.has(peer)) return;
-    if (mail.saveComposerDraft(peer, draft)) {
+    if (mail.saveComposerDraft(peer, draft, composerPreviews.current(peer, draft.body)?.page === null)) {
       publishDrafts();
       wake.current();
     }
-  }, [publishDrafts]);
+  }, [publishDrafts, composerPreviews]);
 
   const setNewsSubscribed = useCallback((subscribed: boolean) => {
     if (session.current !== 'open' || !mail.setNewsSubscribed(subscribed)) return;
@@ -1605,12 +1613,21 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     wake.current();
   }, []);
 
-  const send = useCallback((peer: string, body: string, replyTo?: MessageRef, media?: ChatImage | ChatAttachment, mentions?: readonly Mention[]) => {
+  const send = useCallback((peer: string, body: string, replyTo?: MessageRef, media?: ChatImage | ChatAttachment, mentions?: readonly Mention[], prepared?: PreparedPreview) => {
     const contact = checkContact(peer);
     if (media) mail.checkMediaRecipient(device, contact);
     if (replyTo && !data.canReply) throw new Error('Replies are unavailable on this node.');
-    return queueSend(() => mail.enqueue(device, peer, body, replyTo, media, mentions));
-  }, [device, checkContact, data.canReply, queueSend]);
+    const paste = !media && prepared && composerPreviews.current(peer, body) === prepared ? prepared
+      : !media && mail.draftPreviewDismissed(peer, body) ? { page: null } : undefined;
+    const sent = queueSend(() => mail.enqueue(device, peer, body, replyTo, media, mentions, undefined, undefined, paste));
+    if (paste && 'pending' in paste && paste.pending) void paste.pending.then(page => {
+      if (session.current === 'open' && mail.finishPaste(sent, page)) {
+        setData(mail.snapshot());
+        wake.current();
+      }
+    }).catch(() => {});
+    return sent;
+  }, [device, checkContact, data.canReply, queueSend, composerPreviews]);
 
   const sendPhotos = useCallback((peer: string, body: string, replyTo: MessageRef | undefined, photos: ChatImage[], mentions?: readonly Mention[]) => {
     mail.checkMediaRecipient(device, checkContact(peer));
@@ -2095,6 +2112,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     },
     forward: canForward && connection !== 'revoked' ? forward : undefined,
     deleteMessage: canDelete && connection !== 'revoked' ? deleteMessage : undefined,
+    composerPreviews: connection !== 'revoked' ? composerPreviews : undefined,
     removeLinkPreview: data.canLinkPreview && connection !== 'revoked' ? removeLinkPreview : undefined,
     // Never ask for OS permission on a node without push. An existing
     // subscription must still be removable, even while the node is offline.

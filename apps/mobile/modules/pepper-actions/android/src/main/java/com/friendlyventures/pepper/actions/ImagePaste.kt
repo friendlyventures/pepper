@@ -3,6 +3,7 @@ package com.friendlyventures.pepper.actions
 import android.content.ContentResolver
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import androidx.core.view.ContentInfoCompat
 import androidx.core.view.ViewCompat
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 internal class ImagePaste(
   input: EditText,
   scope: CoroutineScope,
+  pastedText: (String) -> Unit,
   emit: (List<Map<String, Any>>, Boolean) -> Unit,
 ) {
   private val editor = WeakReference(input)
@@ -25,7 +27,15 @@ internal class ImagePaste(
   init {
     val media = arrayOf("image/*", "video/*")
     ViewCompat.setOnReceiveContentListener(input, media) { view, content ->
-      if (media.none { content.clip.description.hasMimeType(it) }) return@setOnReceiveContentListener content
+      if (media.none { content.clip.description.hasMimeType(it) }) {
+        // Only inspect text delivered to this editor by Paste. Do not read the
+        // system clipboard or resolve URIs. Return it unchanged for EditText.
+        if (attached && content.source == ContentInfoCompat.SOURCE_CLIPBOARD && content.clip.itemCount == 1) {
+          val text = content.clip.getItemAt(0).text
+          if (text != null && text.length in 1..4000) pastedText(text.toString())
+        }
+        return@setOnReceiveContentListener content
+      }
       val split = content.partition { it.uri?.scheme == ContentResolver.SCHEME_CONTENT }
       val photos = split.first ?: return@setOnReceiveContentListener content
       val context = view.context.applicationContext

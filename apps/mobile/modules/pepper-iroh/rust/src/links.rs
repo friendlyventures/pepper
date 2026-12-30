@@ -180,10 +180,32 @@ async fn read_head(mut response: reqwest::Response) -> Option<Vec<u8>> {
     Some(head)
 }
 
+// GitHub's generated repository artwork has a 64-hex cache key. Never
+// permit that opaque segment for arbitrary pages, images or click targets.
+fn github_repository(page: &Url) -> Option<&str> {
+    if page.domain()? != "github.com" || page.query().is_some() {
+        return None;
+    }
+    let path = page.path().strip_prefix('/')?;
+    let repo = path.strip_suffix('/').unwrap_or(path);
+    let (owner, name) = repo.split_once('/')?;
+    (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then_some(repo)
+}
+
 // Metadata is untrusted. Check the original spelling before resolving relative
 // paths, then apply the same URL and DNS policy as the document itself.
 fn image_url(page: &Url, raw: &str) -> Option<Url> {
     let raw = raw.trim();
+    if let Some(path) = raw.strip_prefix("https://opengraph.githubassets.com/") {
+        let (digest, repo) = path.split_once('/')?;
+        if digest.len() != 64
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || !repo.eq_ignore_ascii_case(github_repository(page)?)
+        {
+            return None;
+        }
+        return Url::parse(raw).ok();
+    }
     if raw.contains(':') {
         return eligible(raw);
     }
@@ -350,6 +372,10 @@ fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)>
         }
     }
     let title = og_title.or(twitter_title).or_else(|| plain(&title, 160))?;
+    let title = title
+        .strip_prefix("GitHub - ")
+        .filter(|suffix| !suffix.is_empty() && github_repository(url).is_some())
+        .unwrap_or(&title);
     let mut page = serde_json::json!({ "title": title });
     if let Some(description) = og_description.or(twitter_description).or(description) {
         page["description"] = description.into();
@@ -543,6 +569,44 @@ mod tests {
         let page = eligible("https://example.com").unwrap();
         let image = metadata(&page, html).unwrap().1.unwrap();
         assert_eq!(image.as_str(), "https://example.com/a.jpg");
+    }
+
+    #[test]
+    fn github_artwork_is_bound_to_the_repository() {
+        let page = eligible("https://github.com/Example/Repo-1/").unwrap();
+        let cdn = "https://opengraph.githubassets.com";
+        let digest = "ab".repeat(32);
+        let image = format!("{cdn}/{digest}/example/repo-1");
+        let head = format!(
+            r#"<meta property="og:title" content="GitHub - example/repo-1: A project">
+               <meta property="og:image" content="{image}">"#
+        );
+        let (card, art) = metadata(&page, head.as_bytes()).unwrap();
+        assert_eq!(art.unwrap().as_str(), image);
+        assert_eq!(card["title"], "example/repo-1: A project");
+        // This path is still ineligible as a generic link or unrelated artwork.
+        assert!(eligible(&image).is_none());
+        for origin in [
+            "https://example.com/Example/Repo-1",
+            "https://github.com.example.org/Example/Repo-1",
+            "https://github.com/Example/Repo-1/issues",
+            "https://github.com/Example/Repo-1?s=",
+        ] {
+            assert!(image_url(&eligible(origin).unwrap(), &image).is_none());
+        }
+        for raw in [
+            format!("{cdn}/{digest}/other/repo-1"),
+            format!("{cdn}/{digest}/example/other"),
+            format!("{cdn}/{digest}/example/../example/repo-1"),
+            format!("{cdn}/{digest}a/example/repo-1"),
+            format!("{cdn}/{}z/example/repo-1", &digest[..63]),
+            format!("{cdn}:443/{digest}/example/repo-1"),
+            format!("{cdn}.example.com/{digest}/example/repo-1"),
+            format!("{image}?s="),
+            format!("{image}#private"),
+        ] {
+            assert!(image_url(&page, &raw).is_none(), "{raw}");
+        }
     }
 
     #[test]

@@ -76,6 +76,8 @@ import { draftPoster, DraftPhotos, PhotoDropFeedback, usePhotoAttachments } from
 import type { QualityChoice, QualityRequest } from './DraftQuality';
 import { CopyCode } from '../../../mobile/links/CodeCopy';
 import { activateRun, CodeClipboard, MessageText, useMessageContent } from '../../../mobile/links/MessageText';
+import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
+import { DraftLink } from './DraftLink';
 import { Avatar, Button, Glyph, MacPressable, MenuAnchor, Note, OverlayScroller, s, useColors } from './ui';
 
 export type { Draft };
@@ -1354,6 +1356,19 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const canAddFile = active && !picked.active && supportsAttachments && !command && !draft.attachment && !attachment.phase &&
     !draft.images?.length && !preparing;
   const busy = preparing || !!attachment.phase || media.preparing;
+  const previewEnabled = active && !forwarding && !picked.active && !peer.bot && !peer.deleted && !command &&
+    !editing && !busy && !draft.attachment && !draft.images?.length;
+  const linkPreview = useComposerPreview(chat, peer.id, value, previewEnabled);
+  const paste = linkPreview.paste;
+  const pasteID = active && !forwarding && photosEnabled ? composerID : previewEnabled
+    ? composerID.replace('photo-composer:', 'text-composer:') : undefined;
+  useLayoutEffect(() => {
+    if (!previewEnabled) return;
+    const subscription = DeviceEventEmitter.addListener('PepperTextPaste', (event: { composer: string; insertedText: string }) => {
+      if (event.composer === pasteID) paste(event.insertedText);
+    });
+    return () => subscription.remove();
+  }, [paste, pasteID, previewEnabled]);
   // Selecting messages or opening the switcher doesn't create unsent work.
   const changedEdit = !!editing && canSaveRevision(editing, revision, revisionMentions);
   useLayoutEffect(() => {
@@ -1653,8 +1668,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       }
     }
     try {
-      const result = sendDraft(chat, peer.id, { ...prepared, text });
+      const result = sendDraft(chat, peer.id, { ...prepared, text }, linkPreview.submission(text));
       if (result.error) return setError(result.error);
+      linkPreview.clear();
       const { sent, stack, image } = result;
       if (!pinned.current) resetToLatest();
       else {
@@ -1882,7 +1898,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
               <Glyph name="plus" size={18} color={c.primary} />
             </GlassButton>
           </View>}
-          <Glass testID={active && !forwarding && photosEnabled ? composerID : undefined} style={s.fill}
+          <Glass testID={pasteID} style={s.fill}
             backdropTop={emptyGlass?.backdropTop}>
             {/* NSTextView uses symmetric insets. Constrain its actual width for
                 a caption, keeping the trailing space in the glass clickable. */}
@@ -1900,6 +1916,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
                 <Glyph name="xmark.circle.fill" color={c.muted} size={16} />
               </Button>
             </ComposerContext>}
+            {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} height={paneHeight} reply={!!draft.reply}
+              reduce={motion.reduce} dismiss={() => { linkPreview.dismiss(); field.current?.focus(); }} />}
             {audience && <View style={{ paddingTop: 8, paddingHorizontal: 12 }}><Note>{audience}</Note></View>}
             {attachment.phase && attachment.phase !== 'file' && <VoiceRecorder {...attachment} />}
             {!editing && draft.attachment && <DraftAttachment ref={motion.thumbnail} attachment={draft.attachment} remove={removeAttachment} />}

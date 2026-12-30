@@ -88,10 +88,10 @@ export function photoStack(images?: ChatImage[]) {
 // Both renderers animate the cover of a photo stack, or the last message
 // for a batch that includes a video. Keep the draft intact on failure.
 export function sendDraft(chat: Pick<ChatsProps, 'send' | 'sendPhotos' | 'sendAttachment' | 'canSendImages' | 'canSendVideos'>,
-  peer: string, draft: Draft) {
+  peer: string, draft: Draft, preview?: Parameters<ChatsProps['send']>[5]) {
   let queued = false;
   try {
-    const result = enqueueDraft(chat, peer, draft);
+    const result = enqueueDraft(chat, peer, draft, preview);
     queued = !result.error;
     return result;
   } finally {
@@ -100,7 +100,7 @@ export function sendDraft(chat: Pick<ChatsProps, 'send' | 'sendPhotos' | 'sendAt
 }
 
 function enqueueDraft(chat: Pick<ChatsProps, 'send' | 'sendPhotos' | 'sendAttachment' | 'canSendImages' | 'canSendVideos'>,
-  peer: string, { text, images, attachment, reply, mentions }: Draft) {
+  peer: string, { text, images, attachment, reply, mentions }: Draft, preview?: Parameters<ChatsProps['send']>[5]) {
   // With tokens, the mailbox must trim and rebase the UTF-16 ranges together.
   const body = mentions?.length ? text : text.trim();
   if (new TextEncoder().encode(body.trim()).length > 4000) return { error: 'Write a shorter message, up to 4,000 bytes.' } as const;
@@ -118,5 +118,5 @@ function enqueueDraft(chat: Pick<ChatsProps, 'send' | 'sendPhotos' | 'sendAttach
     const index = stack ? 0 : sent.length - 1;
     return { sent: sent[index], stack, image: images[index] };
   }
-  return { sent: chat.send(peer, body, quote, undefined, mentions), stack: false };
+  return { sent: chat.send(peer, body, quote, undefined, mentions, preview), stack: false };
 }

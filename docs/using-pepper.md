@@ -102,7 +102,9 @@ Draft text, mentions and the message you’re replying to sync through your home
 
 Type `@` and part of a name to mention someone. Mentions respect mute settings. Type `:` and an emoji name to see matching emoji. Use `**bold**`, `__italic__` or `~~strikethrough~~` in text and captions. Wrap code in backticks or triple backticks for multiple lines. Select formatted code to copy it. Links inside code stay literal.
 
-When you send a public link, including to **Saved Messages**, your device may ask the site for a title, description and thumbnail. The site and its image host can see your IP address. Your message keeps the original link. Opening a chat or syncing older messages won’t fetch previews.
+Paste a public link to see a preview as you write. You can send right away. Select **×** to keep the link and send without the preview. That choice stays with this draft on this device.
+
+Pasting or sending a link, including to **Saved Messages**, may request a title, description and thumbnail. The site and its image host can see your IP address even if you remove the preview or never send. Typing, opening a chat or restoring a draft won’t start a lookup.
 
 Share a place from Google Maps or paste the link in a message. Pepper can show the name and address beneath your note or in place of a long link. Select the card to open the original link. Some Apple Maps and OpenStreetMap links work too. If the place details are unavailable or a node needs an update, you’ll still see the link.
 
