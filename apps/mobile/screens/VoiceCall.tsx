@@ -56,7 +56,6 @@ function status(call: LiveCall) {
     case 'active': {
       if (call.room) return call.route === 'direct' ? 'Group voice call · Direct' : 'Group voice call';
       const video = call.visual;
-      if (video?.screenCountdown) return `Screen picker in ${video.screenCountdown}…`;
       if (video?.pendingSource === 'screen') return 'Starting screen share…';
       if (video?.pendingSource === 'camera') return 'Starting camera…';
       if (video?.cameraFailed && video.local === 'off') return 'Camera unavailable';

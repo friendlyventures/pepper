@@ -56,6 +56,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const { base, color, s } = useStyles();
   const [hidden, setHidden] = useState(false);
   const glass = useLiquidGlass();
+  const iconColor = glass ? color.text : color.primary;
   const reduceMotion = useReducedMotion();
   const name = contact?.name ?? 'Unknown contact';
   const chat = useChat();
@@ -87,7 +88,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => !glass && pressed && base.pressed}>
       <Capsule pointerEvents="box-none" animatedProps={effect}>
         <ButtonFace style={base.action} radius={actionSize / 2} fallback={color.surface}>
-          <SymbolView name={icon} weight="semibold" size={22} tintColor={color.primary} />
+          <SymbolView name={icon} weight="semibold" size={22} tintColor={iconColor} />
         </ButtonFace>
       </Capsule>
     </Pressable>;
@@ -114,7 +115,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     // inline back button stays fixed even when the contact scrolls away.
     <View ref={inlineBack ? ref : undefined} pointerEvents="box-none" style={[s.overlay, margins]}>
       {inlineBack && <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
-        {backLabel => <BackButton label={backLabel} />}
+        {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
       </ChatBackBadge>}
       <Animated.View ref={inlineBack || hidden ? undefined : ref}
         pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden}

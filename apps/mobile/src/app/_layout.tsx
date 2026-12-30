@@ -66,7 +66,10 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
           <SheetHost status={setSheetOpen}>
           <ChatSearchProvider>
             <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => {
-              const overlay = sheetOpen || !!value.calls?.current || viewingPhoto;
+              // The minimized strip covers the top status area, but the
+              // Duo's vertical indicators still sit over the transcript.
+              const call = value.calls?.current;
+              const overlay = sheetOpen || viewingPhoto || (!!call && !(vertical && call.minimized));
               return <ThemeProvider value={navigation}>
               {/* Native stack styles the activity. React Native also updates
                   open Android dialog windows and restores the theme on pop. */}
