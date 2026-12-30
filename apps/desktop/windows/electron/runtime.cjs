@@ -386,7 +386,6 @@ function visualHost(win) {
       const choice = await dialog.showMessageBox(win, {
         type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
         message: 'Use your camera for this call?',
-        detail: 'Your contact can see you once video connects. You can turn the camera off at any time.',
       });
       return choice.response === 1;
     },
