@@ -1,6 +1,8 @@
 import React, { useRef } from 'react';
 import { ActionSheetIOS, Alert, findNodeHandle, Text, View } from 'react-native';
 import type { Person } from '../../../mobile/model';
+import type { CallRecord } from '../../../mobile/calling';
+import { callEventTime, recordLabel } from '../../shared/callDisplay';
 import { useCalls } from '../../shared/useCalls';
 import { CallVideo } from './CallVideo';
 import { chatToolbar, type SidebarAction } from '../../shared/transcript';
@@ -10,13 +12,22 @@ import { Button, Glyph, s, useColors } from './ui';
 const { size } = chatToolbar;
 export const toolbarCircle = { width: size, height: size, borderRadius: size / 2, paddingHorizontal: 0, cursor: 'default' as const };
 
-export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
+export function CallButton({ peer, source = 'history', record, selecting }: {
+  peer: Person; source?: 'chat' | 'profile' | 'history'; record?: CallRecord; selecting?: boolean;
+}) {
   const c = useColors();
   const anchor = useRef<View>(null);
   const { start, callChoices, roster, unavailable } = useCalls(peer, source, !!CallVideo);
-  if (!start) return null;
+  const title = record && recordLabel(record);
+  const clock = record && callEventTime(record.startedAt);
+  const content = record && <>
+    <Text numberOfLines={1} style={{ color: record.outcome === 'missed' ? c.error : c.text, fontSize: 12, fontWeight: '600' }}>{title}</Text>
+    <Text style={{ color: c.muted, fontSize: 11 }}>{clock}</Text>
+  </>;
+  if (!start || selecting) return content;
   const profile = source === 'profile';
-  const button = <Button label={`Call ${peer.name}`} style={profile ? undefined : toolbarCircle} onPress={() => {
+  const button = <Button label={(record ? title + ', ' + clock + '. ' : '') + 'Call ' + peer.name}
+    style={record ? { minHeight: 40, borderRadius: 12, backgroundColor: c.surface } : profile ? undefined : toolbarCircle} onPress={() => {
     const reason = unavailable();
     if (reason) return Alert.alert('Call unavailable', reason);
     const info = roster.map(member => member.name);
@@ -31,13 +42,13 @@ export function CallButton({ peer, source = 'history' }: { peer: Person; source?
       if (stale) Alert.alert('Call unavailable', stale);
     });
   }}>
-    <View style={s.row}>
+    {content ?? <View style={s.row}>
       <Glyph name="phone" size={16} color={c.primary}/>
       {profile && <Text style={{ color: c.primary, fontSize: 13, fontWeight: '600' }}>Call</Text>}
-    </View>
+    </View>}
   </Button>;
   return <View ref={anchor} collapsable={false} style={profile && { marginBottom: 8 }}>
-    {profile ? button : <Glass toolbarButton>{button}</Glass>}
+    {profile || record ? button : <Glass toolbarButton>{button}</Glass>}
   </View>;
 }
 

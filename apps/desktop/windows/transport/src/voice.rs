@@ -2,7 +2,10 @@
 //! process on Close even if the worker is blocked in offer or connect.
 //! Only the local control pipe is read here. No PCM crosses that pipe.
 mod devices;
+mod group;
 pub(super) mod tones;
+#[cfg(feature = "visual-call")]
+pub(super) mod visual;
 mod wasapi;
 
 pub(super) fn ready() -> bool {
@@ -21,18 +24,59 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
-    Open { id: String, caller: bool },
-    Home { sequence: u32, json: String },
-    Retry { sequence: u32, json: String },
-    Probe { paired: String, home: String },
-    Confirm { paired: String, report: String },
-    Connect { offer: String, muted: bool },
-    ConnectObserved { offer: String, muted: bool },
-    Mute { muted: bool },
+    GroupOpen,
+    Group {
+        sequence: u32,
+        json: String,
+        #[serde(skip, default = "Instant::now")]
+        received: Instant,
+    },
+    Open {
+        id: String,
+        caller: bool,
+        #[cfg(feature = "visual-call")]
+        media: Option<visual::Media>,
+    },
+    #[cfg(feature = "visual-call")]
+    Visual {
+        sequence: u32,
+        json: String,
+    },
+    Home {
+        sequence: u32,
+        json: String,
+    },
+    Retry {
+        sequence: u32,
+        json: String,
+    },
+    Probe {
+        paired: String,
+        home: String,
+    },
+    Confirm {
+        paired: String,
+        report: String,
+    },
+    Connect {
+        offer: String,
+        muted: bool,
+    },
+    ConnectObserved {
+        offer: String,
+        muted: bool,
+    },
+    Mute {
+        muted: bool,
+    },
     Route,
-    Tone { cue: String },
+    Tone {
+        cue: String,
+    },
     Outputs,
-    Select { index: usize },
+    Select {
+        index: usize,
+    },
     Alive,
 }
 
@@ -56,7 +100,7 @@ impl Replies {
 
 // Home leases must be usable while a direct dial is blocked. The dedicated
 // control lane never touches WASAPI, never creates a call and serializes
-// requests on the same handle. Only home replies can arrive out of order.
+// requests on the same handle. Sequenced replies can arrive out of order.
 fn homes(handle: u64, requests: Receiver<(u32, String)>, replies: Replies) {
     for (sequence, json) in requests {
         let result = engine::home(handle, &json).unwrap_or_default();
@@ -86,6 +130,8 @@ pub(super) fn run() {
     });
     let (control, requests) = sync_channel(4);
     let (retry, retries) = sync_channel(2);
+    #[cfg(feature = "visual-call")]
+    let (video, visuals) = sync_channel(12);
     let (tx, rx) = sync_channel(4);
     thread::spawn(move || {
         let mut input = io::stdin().lock();
@@ -101,6 +147,12 @@ pub(super) fn run() {
                 || serde_json::from_slice(&line)
                     .ok()
                     .is_none_or(|command| match command {
+                        #[cfg(feature = "visual-call")]
+                        Command::Visual { sequence, json } => {
+                            json.len() > 1024
+                                || json.contains('\0')
+                                || video.try_send((sequence, json, Instant::now())).is_err()
+                        }
                         Command::Home { sequence, json } => {
                             json.len() > 4096
                                 || json.contains('\0')
@@ -120,7 +172,14 @@ pub(super) fn run() {
             }
         }
     });
-    let _ = session(rx, requests, retries, Replies(out));
+    let _ = session(
+        rx,
+        requests,
+        retries,
+        Replies(out),
+        #[cfg(feature = "visual-call")]
+        visuals,
+    );
 }
 
 fn session(
@@ -128,11 +187,27 @@ fn session(
     requests: Receiver<(u32, String)>,
     retries: Receiver<(u32, String)>,
     replies: Replies,
+    #[cfg(feature = "visual-call")] visuals: Receiver<(u32, String, Instant)>,
 ) -> Option<()> {
-    let Command::Open { id, caller } = commands.recv_timeout(Duration::from_secs(5)).ok()? else {
+    let first = commands.recv_timeout(Duration::from_secs(5)).ok()?;
+    if matches!(first, Command::GroupOpen) {
+        return group::run(commands, replies);
+    }
+    let Command::Open {
+        id,
+        caller,
+        #[cfg(feature = "visual-call")]
+        media,
+    } = first
+    else {
         return None;
     };
     let call = Session(engine::create(&id, caller)?);
+    #[cfg(feature = "visual-call")]
+    let owner = match media {
+        Some(media) => Some(media.enable(call.0)?),
+        None => None,
+    };
     let offer = engine::offer(call.0)?;
     let control = Replies(replies.0.clone());
     let handle = call.0;
@@ -183,6 +258,11 @@ fn session(
 
     let _com = wasapi::Apartment::enter().ok()?;
     let mut audio = wasapi::Audio::start(muted).ok()?;
+    #[cfg(feature = "visual-call")]
+    if let Some(owner) = owner {
+        let output = Replies(replies.0.clone());
+        thread::spawn(move || visual::run(handle, owner, visuals, output));
+    }
     replies.send(true)?;
     let mut heartbeat = Instant::now();
     while heartbeat.elapsed() < Duration::from_secs(10) {
@@ -206,7 +286,7 @@ fn session(
                 _ => return None,
             }
         }
-        audio.pump(call.0).ok()?;
+        audio.pump(wasapi::Source::Direct(call.0)).ok()?;
     }
     None
 }

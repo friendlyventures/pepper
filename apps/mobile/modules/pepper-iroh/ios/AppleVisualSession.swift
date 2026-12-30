@@ -46,8 +46,16 @@ private struct VideoPort {
 }
 
 @MainActor final class AppleVisualSession {
-  // Enable only after platform packaging, permissions and UI are integrated.
-  nonisolated static let supported = false
+  // A headless Mac can still share or receive a screen. Keep the build
+  // gate separate from the current camera inventory and user consent.
+  nonisolated static let supported = ["NSMicrophoneUsageDescription", "NSCameraUsageDescription"].allSatisfy {
+    guard let purpose = Bundle.main.object(forInfoDictionaryKey: $0) as? String else { return false }
+    return !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  nonisolated static var cameraAvailable: Bool {
+    supported && AppleCamera.Permission.system.present(.front)
+  }
+
   nonisolated static let inactive: [String: Any] = [
     "ready": false, "generation": 0, "local": "off", "remote": "off"
   ]
@@ -159,7 +167,7 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard screen == nil else { resolve(false); return }
+    guard screen == nil, permission.present(.front) else { resolve(false); return }
     guard foreground, reconcile() != nil, camera == nil, completion == nil else { resolve(false); return }
     completion = resolve
     attempt += 1
@@ -178,7 +186,8 @@ private struct VideoPort {
   }
 
   private func startCamera(_ ticket: Int) {
-    guard foreground, reconcile() != nil, attempt == ticket, permission.status() == .authorized,
+    guard foreground, reconcile() != nil, attempt == ticket, permission.present(.front),
+          permission.status() == .authorized,
           let epoch = port.source("camera", generation: generation) else { stopCamera(); return }
     self.epoch = epoch
     position = .front
@@ -214,7 +223,7 @@ private struct VideoPort {
 
   #if os(iOS)
   func flip(_ resolve: @escaping AppleVoiceSession.Resolve) {
-    guard reconcile() != nil, let camera, camera.state == .sending,
+    guard reconcile() != nil, permission.canFlip, let camera, camera.state == .sending,
           completion == nil else { resolve(false); return }
     completion = resolve
     position = position == .front ? .back : .front
@@ -329,12 +338,44 @@ private struct VideoPort {
   }
 }
 
-// One reader per remote publication. The Rust queue is bounded and the
-// decoder admits only two packets. Drop decoded frames if UI is congested.
+// One pending image per publication. Never make the decoder wait for the
+// main thread or discard the last update of a screen that has stopped moving.
+private final class LatestVideoFrame {
+  private let lock = NSLock()
+  private var pending: CVPixelBuffer?
+  private var closed = false
+
+  func submit(_ pixels: CVPixelBuffer, display: @escaping @MainActor (CVPixelBuffer) -> Void) {
+    let schedule = lock.withLock {
+      guard !closed else { return false }
+      let empty = pending == nil
+      pending = pixels
+      return empty
+    }
+    guard schedule else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let latest = self.lock.withLock {
+        defer { self.pending = nil }
+        return self.pending
+      }
+      if let latest { display(latest) }
+    }
+  }
+
+  func close() {
+    lock.withLock {
+      closed = true
+      pending = nil
+    }
+  }
+}
+
 private final class VideoReceiver {
   private let port: VideoPort
   private let state: VideoPort.Status
   private let decoder: AppleVideoDecoder
+  private let frames = LatestVideoFrame()
   private let timer: DispatchSourceTimer
   private var buffer = [UInt8](repeating: 0, count: VideoAnnexB.limit)
 
@@ -342,13 +383,8 @@ private final class VideoReceiver {
        display: @escaping @MainActor (CVPixelBuffer) -> Void) {
     self.port = port
     self.state = state
-    let slot = DispatchSemaphore(value: 1)
-    decoder = AppleVideoDecoder(output: { pixels, _, _ in
-      guard slot.wait(timeout: .now()) == .success else { return }
-      DispatchQueue.main.async {
-        defer { slot.signal() }
-        display(pixels)
-      }
+    decoder = AppleVideoDecoder(output: { [frames] pixels, _, _ in
+      frames.submit(pixels, display: display)
     }, needsIDR: { port.requestIDR(state.generation) })
     timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self] in self?.read() }
@@ -380,6 +416,7 @@ private final class VideoReceiver {
 
   func close() {
     timer.cancel()
+    frames.close()
     decoder.close()
   }
 }

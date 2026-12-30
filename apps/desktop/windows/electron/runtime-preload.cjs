@@ -13,22 +13,57 @@ function statement(kind, sql, args = []) {
   return sync(kind, index, args);
 }
 
-const voice = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const voice = capabilities.mode ?? capabilities;
+const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
+let visualReady = false;
+let cameraReady = false;
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera) => {
+  visualReady = ready === true;
+  cameraReady = visualReady && camera === true;
+});
 module.exports = {
   ...(voice && {
     voice: {
       voicePermission: async () => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'permission'),
+      ...(capabilities.group === true && {
+        groupVoiceSupported: true,
+        groupOpen: id => ipcRenderer.invoke('runtime:voice', 'groupOpen', id),
+        groupLease: (id, ms) => group(id, 'lease', ms),
+        groupOffer: (id, slot, edge, caller) => group(id, 'offer', slot, {edge, caller}),
+        groupConnect: (id, slot, edge, offer) => group(id, 'connect', slot, {edge, offer}),
+        groupAdmit: (id, first, second, muted) => group(id, 'admit', {first, second, muted}),
+        groupRevoke: (id, slot, edge) => group(id, 'revoke', slot, {edge}),
+        groupAlive: (id, slot, edge) => group(id, 'alive', slot, {edge}),
+        groupMute: (id, muted) => group(id, 'mute', muted),
+        groupClose: id => ipcRenderer.invoke('runtime:voice', 'groupClose', id),
+      }),
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
-      ...(voice === 'audio' && {
+      ...(voice === 'visual' && {
+        voiceVisualReady: () => visualReady,
+        voiceCameraReady: () => cameraReady,
+        voiceMediaPermission: async () => navigator.userActivation.isActive &&
+          ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
+        voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
+        voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
+        voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
+        voiceScreenIntent(id) {
+          if (!navigator.userActivation.isActive) return false;
+          void ipcRenderer.invoke('runtime:voice', 'screenIntent', id).catch(() => {});
+          return true;
+        },
+        voiceScreen: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'screen', id, enabled),
+      }),
+      ...((voice === 'audio' || voice === 'visual') && {
         voiceTone: (id, cue) => ipcRenderer.invoke('runtime:voice', 'tone', id, cue),
         voiceAudioRoute: id => ipcRenderer.invoke('runtime:voice', 'route', id),
         voiceChooseAudioRoute: async id => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'choose', id),
       }),
-      ...((voice === 'home' || voice === 'audio') && {
+      ...(['home', 'audio', 'visual'].includes(voice) && {
         voiceHome: (id, json) => typeof json === 'string' && json.length <= 4096 && !json.includes('\0')
           ? ipcRenderer.invoke('runtime:voice', 'home', id, json) : Promise.resolve(''),
       }),
-      ...((voice === 'observation' || voice === 'home' || voice === 'audio') && {
+      ...(['observation', 'home', 'audio', 'visual'].includes(voice) && {
         voiceProbe: (id, paired, home) => ipcRenderer.invoke('runtime:voice', 'probe', id, paired, home),
         voiceConfirm: (id, paired, report) => ipcRenderer.invoke('runtime:voice', 'confirm', id, paired, report),
         voiceConnectObserved: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connectObserved', id, offer, muted),

@@ -26,7 +26,7 @@ private const val PCM = AudioFormat.ENCODING_PCM_16BIT
 // One pair of audio-priority workers per accepted call. Blocking reads and
 // writes follow the hardware clocks. No allocations or JS calls per frame.
 internal class VoiceAudioIO(
-  context: Context,
+  private val context: Context,
   private val providedHandle: Long,
   private val lease: CallLease,
   private val interrupted: () -> Unit,
@@ -34,6 +34,7 @@ internal class VoiceAudioIO(
   private val activate: (() -> Long)? = null,
   private val retained: (() -> Boolean)? = null,
   private val callId: String = lease.id,
+  @Volatile private var system: SystemCall? = null,
 ) : VoiceAudio {
   companion object {
     // Focus is granted to the app. One session within the app must own it.
@@ -41,8 +42,9 @@ internal class VoiceAudioIO(
     val ownerId get() = owner.get()?.callId
     fun routes(id: String) = owner.get()?.takeIf { it.callId == id && it.live() && it.lease.running }?.routes
     fun dismissPicker() { owner.get()?.routes?.dismiss() }
-    fun available(context: Context) = owner.get() == null && runCatching {
-      context.getSystemService(AudioManager::class.java)?.mode == AudioManager.MODE_NORMAL
+    fun available(context: Context, ringing: Boolean = false) = owner.get() == null && runCatching {
+      val mode = context.getSystemService(AudioManager::class.java)?.mode
+      mode == AudioManager.MODE_NORMAL || ringing && mode == AudioManager.MODE_RINGTONE
     }.getOrDefault(false)
   }
 
@@ -60,7 +62,7 @@ internal class VoiceAudioIO(
   private var noteClaim: Runnable? = null
   private var mic: AudioRecord? = null
   @Volatile private var output: AudioTrack? = null
-  private val routes = CallAudioRoutes(manager, { output?.routedDevice }) {
+  private val routes = CallAudioRoutes(manager, { output?.routedDevice }, { system }) {
     owner.get() === this && lease.running && live()
   }
   private var echo: AcousticEchoCanceler? = null
@@ -68,7 +70,7 @@ internal class VoiceAudioIO(
   @Volatile private var captured = 0L
   @Volatile private var played = 0L
 
-  private fun live() = !stopped.get() && lease.valid() && retained?.invoke() != false
+  private fun live() = !stopped.get() && lease.valid() && system?.ended != true && retained?.invoke() != false
   private fun interrupt() {
     // The locked-answer owner may still be blocked in setup. Fence both
     // pumps immediately, before its serial worker can service teardown.
@@ -141,22 +143,39 @@ internal class VoiceAudioIO(
     if (owner.get() === this) return live() && noteClaim != null
     if (!live() || !owner.compareAndSet(null, this)) return false
     CallTones.takingFocus()
-    if (manager.mode != AudioManager.MODE_NORMAL || !takeFocus() || !live()) return false
+    if (system == null) {
+      if (manager.mode != AudioManager.MODE_NORMAL) return false
+      if (!group && lease.armed) system = SystemCall.add(context, lease.outgoing) { interrupt() }
+    }
+    // Telecom owns audio focus, communication mode and endpoint selection.
+    // A rejected transaction must never fall through to a competing focus.
+    when (system?.activate()) {
+      true -> Unit
+      false -> return false
+      null -> {
+        system?.close()
+        system = null
+        if (manager.mode != AudioManager.MODE_NORMAL || !takeFocus()) return false
+      }
+    }
+    if (!live()) return false
     // Both Expo modules are bundled independently. A missing or busy note
     // owner fails closed. No note is interrupted before a deliberate answer.
     noteClaim = runCatching {
       Class.forName("com.friendlyventures.pepper.actions.VoiceMessages")
         .getMethod("claimForCall").invoke(null) as Runnable
     }.getOrNull() ?: return false
-    return live() && manager.mode == AudioManager.MODE_NORMAL
+    return live() && canStart()
   }
+
+  private fun canStart() = if (system != null) modeAvailable() else manager.mode == AudioManager.MODE_NORMAL
 
   @Synchronized
   override fun start(): Boolean {
-    if (communication || !reserve() || manager.mode != AudioManager.MODE_NORMAL) return false
+    if (communication || !reserve() || !canStart()) return false
     val handle = activate?.invoke() ?: providedHandle
-    if (handle == 0L || !live() || manager.mode != AudioManager.MODE_NORMAL) return false
-    manager.mode = AudioManager.MODE_IN_COMMUNICATION
+    if (handle == 0L || !live() || !canStart()) return false
+    if (system == null) manager.mode = AudioManager.MODE_IN_COMMUNICATION
     communication = true
     var input = startInput()
     var track = startOutput()
@@ -185,6 +204,8 @@ internal class VoiceAudioIO(
         at += read
       }
       if (live()) {
+        // A system mute is additive. It never clears an in-app mute.
+        if (system?.muted == true) samples.fill(0)
         if (group) GroupNative.capture(handle, samples) else VoiceNative.capture(handle, samples)
       }
       captured = SystemClock.elapsedRealtime()
@@ -227,6 +248,7 @@ internal class VoiceAudioIO(
   override fun close() {
     // Signal cancellation even while a platform constructor blocks in start().
     stopped.set(true)
+    system?.close()
     release()
   }
 
@@ -255,13 +277,14 @@ internal class VoiceAudioIO(
     stopInput()
     stopOutput()
     runCatching {
-      if (communication && manager.mode == AudioManager.MODE_IN_COMMUNICATION)
+      if (system == null && communication && manager.mode == AudioManager.MODE_IN_COMMUNICATION)
         manager.mode = AudioManager.MODE_NORMAL
     }
     if (focused) runCatching {
       if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(checkNotNull(focus))
       else manager.abandonAudioFocus(listener)
     }
+    system?.close()
     noteClaim?.run()
     noteClaim = null
     owner.compareAndSet(this, null)

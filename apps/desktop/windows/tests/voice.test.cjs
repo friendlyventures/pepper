@@ -9,7 +9,7 @@ const { createVoice, probe } = require('../electron/voice.cjs');
 const id = '5897b429-7732-493c-8b79-48361fcf95de';
 const other = 'cb17a4a6-0b00-430e-b578-17818851733a';
 
-function fixture(audio) {
+function fixture(audio, host) {
   const state = { allowed: false, focused: true, workers: [], live: [], tones: [] };
   function launch(binary, args, options) {
     assert.equal(binary, 'helper');
@@ -27,7 +27,7 @@ function fixture(audio) {
     } else state.workers.push(child);
     return child;
   }
-  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, audio));
+  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, audio, host));
 }
 
 const endpoint = 'c'.repeat(64);
@@ -60,7 +60,7 @@ async function open(state, key = id, paired, peer, caller = true) {
 test('unsupported helpers and non-user actions cannot initiate calls', async () => {
   function run(output, error) {
     return (_, args, options, done) => {
-      assert.deepEqual(args, ['--voice-version', '--observation', '--home', '--audio']);
+      assert.deepEqual(args, ['--voice-version', '--observation', '--home', '--audio', '--visual']);
       done(error, output);
       return {};
     };
@@ -69,14 +69,16 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(await probe('helper', run('pepper-voice/1+observation')), 'observation');
   assert.equal(await probe('helper', run('pepper-voice/1+observation+home')), 'home');
   assert.equal(await probe('helper', run('pepper-voice/1+observation+home+audio')), 'audio');
+  assert.equal(await probe('helper', run('pepper-voice/1+observation+home+audio+visual')), 'visual');
   assert.equal(await probe('helper', run('pepper-voice/2')), false);
   assert.equal(await probe('helper', run('pepper-voice/1', new Error())), false);
 
   const source = readFileSync(require.resolve('../electron/runtime-preload.cjs'), 'utf8');
   const calls = [];
   const userActivation = { isActive: false };
+  let publish;
   function load(enabled) {
-    const ipcRenderer = { sendSync: () => enabled, invoke: (...args) => { calls.push(args); return true; } };
+    const ipcRenderer = { on: (_, callback) => { publish = callback; }, sendSync: () => enabled, invoke: async (...args) => { calls.push(args); return true; } };
     const module = {};
     runInNewContext(source, {
       module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation },
@@ -90,6 +92,22 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(load('home').voiceChooseAudioRoute, undefined);
   assert.equal(typeof load('audio').voiceHome, 'function');
   assert.equal(await load('audio').voiceChooseAudioRoute(id), false);
+  assert.equal(load('audio').voiceScreenIntent, undefined);
+  assert.equal(load('audio').voiceOpenMedia, undefined);
+  const visual = load('visual');
+  assert.equal(visual.voiceVisualReady(), false);
+  publish(null, true);
+  assert.equal(visual.voiceVisualReady(), true);
+  assert.equal(visual.voiceCameraReady(), false);
+  publish(null, true, true);
+  assert.equal(visual.voiceCameraReady(), true);
+  publish(null, false);
+  assert.equal(visual.voiceCameraReady(), false);
+  assert.equal(visual.voiceVisualReady(), false);
+  assert.equal(typeof visual.voiceHome, 'function');
+  assert.equal(typeof visual.voiceChooseAudioRoute, 'function');
+  assert.equal(visual.voiceScreenIntent(id), false);
+  assert.equal(await visual.voiceMediaPermission(), false);
   const voice = load(true);
   assert.equal(voice.voiceProbe, undefined);
   assert.equal(await voice.voicePermission(), false);
@@ -97,6 +115,32 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   userActivation.isActive = true;
   assert.equal(await voice.voicePermission(), true);
   assert.deepEqual(calls, [['runtime:voice', 'permission']]);
+  assert.equal(visual.voiceScreenIntent(id), true);
+  assert.deepEqual(calls.at(-1), ['runtime:voice', 'screenIntent', id]);
+});
+
+test('a failed, missing or incompatible helper proof never advertises a visual call', async () => {
+  const { visualProbe } = require('../electron/voice.cjs');
+  function result(output, error) {
+    return visualProbe('helper', (_, args, options, done) => {
+      assert.deepEqual(args, ['--visual-version']);
+      done(error, output);
+      return {};
+    });
+  }
+  assert.equal(await result('pepper-visual/1\r\n'), true);
+  assert.equal(await result('pepper-visual/1', new Error()), false);
+  assert.equal(await result(''), false);
+  assert.equal(await result('pepper-visual/2'), false);
+  assert.equal(await result('pepper-presenter/1'), false);
+  const { cameraProbe } = require('../electron/voice.cjs');
+  for (const present of [true, false]) {
+    assert.equal(await cameraProbe('helper', (_, args, options, done) => {
+      assert.deepEqual(args, ['--camera-present']);
+      done(present ? null : new Error(), 'pepper-camera/1');
+      return {};
+    }), present);
+  }
 });
 
 test('missing endpoints or a late device check cannot authorize capture', async () => {
@@ -493,4 +537,140 @@ test('only the caller initiates a retry and revoke bypasses a blocked prepare', 
   assert.equal(await control(prepare), '');
   assert.equal(await control({ ...prepare, generation: 2 }), '');
   reset();
+});
+
+test('a visual call requires the authenticated offer and a fresh local decision for each source', async t => {
+  const peer = 'b'.repeat(64);
+  let approvals = 0;
+  const state = fixture(undefined, {
+    focused: () => state.focused, visible: () => true,
+    owner: () => ({ hwnd: '42', pid: 123 }),
+    cameraAllowed: () => true,
+    confirmCamera: async () => { approvals++; return true; },
+    size: () => ({ width: 400, height: 300, scale: 1.5, zoomFactor: 1 }),
+  });
+  t.after(() => state.reset());
+  state.allowed = true;
+  const remote = JSON.stringify({ id: 'e'.repeat(64), ips: [address] });
+  const local = JSON.stringify({ id: endpoint, ips: ['192.0.2.15:2000'] });
+  const active = { id, state: 'connected', peer, mode: 'voice', direction: 'outgoing',
+    peerMedia: { video: true, screenSend: true, screenReceive: true }, camera: false, screen: false };
+  const page = (command, endpoint = home) => state.accountReply(endpoint, command, JSON.stringify({
+    status: 200, body: { version: 1, callsHome: 1, active },
+  }), performance.now());
+
+  await state.call('permission');
+  await assert.rejects(state.call('openMedia', id, true), /unavailable/);
+  await state.call('permission');
+  page({ action: 'sync' });
+  const opening = state.call('openMedia', id, true, { hwnd: 'untrusted' });
+  const child = state.workers.at(-1);
+  assert.deepEqual(child.commands[0], { op: 'open', id, caller: true, media: { hwnd: '42', pid: 123 } });
+  child.reply(local);
+  assert.equal(await opening, local);
+  active.signal = { generation: 1, data: remote };
+  const signal = { action: 'signal', id, generation: 1, data: local };
+  page(signal, peer);
+  await assert.rejects(state.call('connect', id, remote, true), /unavailable/);
+  page(signal);
+  await assert.rejects(state.call('connect', id, local, true), /unavailable/);
+  const connect = state.call('connect', id, remote, true);
+  child.reply(true);
+  await connect;
+
+  const commands = [];
+  let picker;
+  let stoppedEpoch;
+  child.stdin.on('data', line => {
+    const { op, sequence, json } = JSON.parse(line);
+    if (op !== 'visual') return child.reply(true);
+    const command = JSON.parse(json);
+    commands.push(command);
+    const respond = result => child.reply({ sequence, result: JSON.stringify(result) });
+    if (command.source === 'screen') picker = respond;
+    else if (command.source === 'off') respond({ ok: true, epoch: stoppedEpoch });
+    else if (command.op === 'status') respond({
+      ready: true, generation: 1, local: 'off', remote: 'screen',
+      remoteWidth: 1280, remoteHeight: 720, epoch: 999,
+    });
+    else respond({ ok: true });
+  });
+  assert.deepEqual(await state.call('visualStatus', id), {
+    ready: true, generation: 1, local: 'off', remote: 'screen', remoteWidth: 1280, remoteHeight: 720,
+  });
+  const rect = { x: 4, y: 60, width: 392, height: 160, zoom: 2, panX: -5, panY: 0, hwnd: 'other' };
+  assert.ok(await state.call('scene', id, rect));
+  assert.deepEqual(commands.at(-1).rect, { x: 6, y: 90, width: 588, height: 240, zoom: 2, panX: -7.5, panY: 0 });
+  assert.equal(await state.call('scene', id, { ...rect, width: 500 }), false);
+  assert.equal(commands.at(-1).rect, null);
+  assert.equal(await state.call('camera', id, true, false), false);
+  assert.ok(await state.call('camera', id, true, true));
+  assert.equal(approvals, 1);
+  assert.ok(await state.call('camera', id, false));
+  await state.call('visualStatus', id);
+  const request = { action: 'screen', id, enabled: true };
+  active.screen = true;
+  page(request);
+  assert.equal(await state.call('screen', id, true), false);
+  await state.call('screenIntent', id);
+  page(request, peer);
+  assert.equal(await state.call('screen', id, true), false);
+  assert.ok(await state.call('camera', id, true, true));
+  await state.call('screenIntent', id);
+  await state.call('camera', id, false);
+  page(request);
+  assert.equal(await state.call('screen', id, true), false, 'camera disappeared without an acknowledged epoch');
+  assert.equal(await state.call('screen', id, true), false, 'the gesture cannot be replayed');
+  assert.ok(await state.call('camera', id, true, true));
+  await state.call('screenIntent', id);
+  stoppedEpoch = 2;
+  const stopping = state.call('camera', id, false);
+  page(request);
+  const sharing = state.call('screen', id, true);
+  assert.ok(await stopping);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(commands.at(-1).expected, 2);
+  assert.equal(typeof picker, 'function');
+  assert.ok(await state.call('mute', id, true));
+  await state.hide();
+  picker({ ok: true });
+  assert.equal(await sharing, false);
+  assert.equal(await state.call('screen', id, true), false);
+  assert.equal(commands.filter(c => c.source === 'screen').length, 1);
+  assert.equal(commands.at(-2).source, 'off');
+  assert.equal(commands.at(-1).rect, null);
+  assert.ok(await state.call('alive', id));
+});
+
+test('only an authenticated session can activate the presenter once and stale probes are discarded', async () => {
+  const { readiness } = require('../electron/voice-visual.cjs');
+  const pending = [], events = [];
+  const gate = readiness(() => new Promise(resolve => pending.push(resolve)), ready => events.push(ready));
+  const ok = JSON.stringify({ status: 200, body: { version: 1 } });
+  const denied = JSON.stringify({ status: 401 });
+  gate.sync('a', 1, denied);
+  assert.equal(pending.length, 0);
+  gate.sync('a', 2, ok);
+  gate.sync('a', 3, ok);
+  assert.equal(gate.ready(), false);
+  assert.equal(pending.length, 1);
+  gate.sync('b', 4, ok);
+  gate.sync('a', 3, ok);
+  assert.equal(pending.length, 2);
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), false);
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), true);
+  gate.sync('b', 5, ok);
+  assert.equal(pending.length, 0);
+  gate.sync('b', 6, denied);
+  assert.deepEqual(events, [true, false]);
+  assert.equal(gate.ready(), false);
+  gate.sync('c', performance.now() + 1, ok);
+  gate.reset();
+  pending.shift()(true);
+  await Promise.resolve();
+  assert.equal(gate.ready(), false);
 });

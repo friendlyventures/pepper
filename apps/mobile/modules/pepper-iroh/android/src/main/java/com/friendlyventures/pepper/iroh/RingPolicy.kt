@@ -69,6 +69,9 @@ internal class RingInbox(var config: RingConfig) {
 // A cold answer can restore an invitation, never an earlier media session.
 // A status transition alone cannot authorize capture without the user's tap.
 internal class RingProgress(val invitation: Invitation) {
+  // The notification nonce can survive process death. Telecom callbacks
+  // belong exclusively to this in-memory instance of the ring.
+  val transaction = UUID.randomUUID().toString()
   var state = "resolving"
     private set
   var callId: String? = null
@@ -78,8 +81,10 @@ internal class RingProgress(val invitation: Invitation) {
     private set
   val connected get() = state == "connected" || state == "reconnecting"
   val won get() = connected || state == "connecting"
+  fun systemAnswerAllowed(nonce: String, token: String, now: Long) = !answered && state == "ringing" &&
+    token == transaction && nonce == invitation.nonce && now < deadline && invitation.valid(now)
   fun answer(now: Long): Boolean {
-    if (answered || !invitation.valid(now) || won) return false
+    if (answered || now >= deadline || !invitation.valid(now) || won) return false
     answered = true
     return true
   }

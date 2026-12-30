@@ -1,3 +1,10 @@
+.chat-call-event, .call-back { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.chat-call-event { min-width: 0; }
+.chat-call-event span { font-size: 12px; font-weight: 600; }
+.chat-call-event span[data-missed=true] { color: var(--error); }
+.chat-call-event time { font-size: 11px; color: var(--muted); }
+.call-back { background: var(--surface); border-radius: 12px; min-height: 40px; padding-inline: 10px; }
+.call-back:hover { color: var(--primary); }
 .call-history {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
@@ -23,6 +30,8 @@
 .call-line + .call-line { margin-top: 3px; }
 .call-line[data-missed=true] { color: var(--error); }
 .win-group-dialog.voice-call, .call-strip { background: #1b191f; color: white; display: flex; align-items: center; }
+/* Avoid scaling DOM controls independently of the native video window. */
+.win-group-dialog.voice-call[open] { animation: none; }
 .win-group-dialog.voice-call {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
@@ -33,27 +42,41 @@
   max-width: none;
   border-radius: 0;
   padding: 8px;
+  overflow: hidden;
+  isolation: isolate;
   flex-direction: column;
 }
-.voice-call header { display: grid; width: 100%; grid-template-columns: 42px 1fr 42px; align-items: center; text-align: center; }
-.voice-call header:has(.call-output) { grid-template-columns: 42px 1fr 90px; }
+.voice-call header { display: grid; width: 100%; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; text-align: center; font-size: 12px; }
+.voice-call header strong { display: block; font-size: 13px; }
+.call-scene {
+  flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
+  color: #ddd; touch-action: none;
+}
+.call-scene[data-zoomed] { cursor: grab; }
+.call-scene[data-zoomed]:active { cursor: grabbing; }
+.call-zoom { display: flex; align-items: center; gap: 3px; margin-top: 6px; }
+.call-zoom span { width: 44px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.call-zoom button[aria-disabled=true] { cursor: default; opacity: .45; }
+.voice-call header:has(.call-output) { grid-template-columns: 42px minmax(0, 1fr) 90px; }
 .voice-call .call-output { flex-direction: column; gap: 0; padding: 2px; }
+.voice-call .call-backdrop {
+  position: absolute; inset: -10%; width: 120%; height: 120%; z-index: -1;
+  object-fit: cover; filter: blur(36px); opacity: .36; pointer-events: none;
+}
 .voice-call section {
   flex: 1;
   width: 100%;
-  border-radius: 14px;
-  background: radial-gradient(ellipse at top, #794e44, #28222b);
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  padding: 18px;
+  padding: 4px;
 }
-.voice-call h2 { margin: 16px 0 0; overflow-wrap: anywhere; text-align: center; }
-.voice-call p { margin: 5px 0 0; }
-.voice-call h2.win-truncate { max-width: 100%; margin-top: 8px; }
+.voice-call h2.win-truncate { flex: none; max-width: 100%; margin: 10px 0 0; text-align: center; font-size: 28px; }
+.voice-call p { margin: 10px 0 0; font-size: 15px; }
 .voice-call .call-roster { gap: 10px; padding: 12px; }
-.voice-call .call-roster h2 { margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-call .call-roster h2 { font-size: 20px; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-member { display: flex; align-items: center; width: 100%; max-width: 340px; gap: 8px; font-size: 13px; }
 .call-member bdi { flex: 1; font-weight: 600; }
 .call-member span:last-child { font-size: 12px; }
@@ -72,11 +95,30 @@
   font-size: 12px;
 }
 .voice-call button { margin: 2px; }
-.voice-call footer button { flex-direction: column; width: 72px; }
+.voice-call .call-zoom button { min-width: 32px; margin: 0; padding-inline: 6px; }
+.voice-call footer { width: 100%; padding: 12px 0; gap: 6px; }
+.voice-call footer.incoming { gap: 18px; }
+.voice-call footer button {
+  width: 68px; min-width: 54px; margin: 0; padding: 0; flex-direction: column;
+  background: none; white-space: nowrap; font-weight: 500; border-radius: 12px;
+}
 .voice-call button svg, .call-strip button svg { width: 18px; height: 18px; flex: none; }
+.voice-call footer .stop-camera { min-width: 64px; }
+.voice-call footer button svg {
+  box-sizing: content-box; padding: 15px; width: 22px; height: 22px;
+  background: #ffffff26; border-radius: 50%;
+}
 .voice-call button:hover, .call-strip button:hover { filter: brightness(1.2); }
-.voice-call .answer { background: #14754a; }
-.voice-call .end, .call-strip .end { background: #c73428; }
-.voice-call [aria-pressed=true], .call-strip [aria-pressed=true] { color: #201e23; background: white; }
-.call-strip button.resume { flex: 1; max-width: 460px; text-align: start; justify-content: start; background: none; }
-.call-strip button:not(.resume) span { display: none; }
+.voice-call .answer svg { background: #14754a; }
+.voice-call .end svg, .call-strip .end { background: #db382e; }
+.voice-call [aria-pressed=true] svg, .call-strip [aria-pressed=true] { color: #201e23; background: white; }
+.voice-call .stop-sharing, .call-strip .stop-sharing { width: 94px; flex: none; }
+.voice-call .stop-sharing svg, .call-strip .stop-sharing { color: #201e23; background: #ffd18d; }
+@media (max-height: 480px) {
+  .voice-call section > .win-avatar { width: 80px !important; height: 80px !important; }
+  .voice-call h2.win-truncate { margin-top: 5px; font-size: 20px; }
+  .voice-call p { margin-top: 5px; }
+  .voice-call footer { padding: 3px 0; }
+}
+.call-strip button.resume { flex: 1; padding-inline: 0; min-width: 0; max-width: 460px; text-align: start; justify-content: start; background: none; }
+.call-strip button:not(.resume, .stop-sharing) span { display: none; }

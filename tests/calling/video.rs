@@ -235,14 +235,15 @@ async fn device(
                 }
                 let incoming = match (caller, stage) {
                     (false, 0) => Some("readCamera"),
-                    (false, 2) | (true, 4) => Some("readScreen"),
+                    (false, 1) | (true, 3) if !background => Some("readScreen"),
                     _ => None,
                 };
                 if let Some(read) = incoming {
                     ensure!(media.ask(read).await? == "true");
                 }
                 let local_camera = caller && stage == 0;
-                let local_screen = (caller && stage == 2) || (!caller && stage == 4);
+                let local_screen =
+                    !background && ((caller && stage == 1) || (!caller && stage == 3));
                 let mut snapshot = sync();
                 if background && stage == 1 {
                     // Neither a stale call ID nor the right ID on an unselected
@@ -281,7 +282,7 @@ async fn device(
                 json!(true)
             }
             "active" => {
-                ensure!(stage == if background { 3 } else { 6 });
+                ensure!(stage == if background { 3 } else { 5 });
                 ensure!(sources.next().is_none());
                 break;
             }

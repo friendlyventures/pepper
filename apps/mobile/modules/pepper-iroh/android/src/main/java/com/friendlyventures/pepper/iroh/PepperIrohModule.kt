@@ -30,11 +30,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 
 class PepperIrohModule : Module() {
-  // Keep both negotiation and explicit starts dormant until paired builds
-  // have verified capture, rendering and interruption on supported devices.
-  private val videoEnabled = false
-  private val groupEnabled = false
-  private val projectionEnabled get() = videoEnabled && BuildConfig.CALL_PROJECTION && Build.VERSION.SDK_INT >= 34
+  // Discover capabilities without opening the camera or asking for a grant.
+  // A device without a front camera can still present or watch a screen.
+  private val cameraEnabled get() = CallVideoCodecs.camera &&
+    appContext.reactContext?.packageManager?.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT) == true
+  private val flipEnabled get() = cameraEnabled &&
+    appContext.reactContext?.packageManager?.hasSystemFeature(PackageManager.FEATURE_CAMERA) == true
+  private val projectionEnabled get() = BuildConfig.CALL_PROJECTION && Build.VERSION.SDK_INT >= 34 &&
+    CallVideoCodecs.sendScreen &&
+    appContext.reactContext?.getSystemService(MediaProjectionManager::class.java) != null
+  private val groupEnabled = true
   private val displays = CallVideoDisplays()
   private val main = Handler(Looper.getMainLooper())
   private val foreground get() = (appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED
@@ -156,7 +161,7 @@ class PepperIrohModule : Module() {
   private fun requestVoice(promise: Promise, media: Boolean = false, incoming: Boolean = false) {
     val activity = appContext.currentActivity
     val permissions = appContext.permissions
-    if ((incoming && !supportsRinging) || (media && !videoEnabled) || upgrade != null || permission != null ||
+    if ((incoming && !supportsRinging) || (media && !cameraEnabled) || upgrade != null || permission != null ||
         activity == null || activity.isFinishing || activity.isDestroyed ||
         !foreground || permissions == null || !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) {
       promise.resolve(false)
@@ -234,7 +239,7 @@ class PepperIrohModule : Module() {
     }
     val activity = appContext.currentActivity
     val generation = session?.status()?.generation ?: 0L
-    if (sharing != null || !videoEnabled || session == null || generation <= 0 || !foreground ||
+    if (sharing != null || !cameraEnabled || (flip && !flipEnabled) || session == null || generation <= 0 || !foreground ||
         upgrade != null || permission != null || activity == null || activity.isDestroyed || activity.isFinishing) {
       promise.resolve(false)
       return
@@ -283,7 +288,9 @@ class PepperIrohModule : Module() {
     @Volatile var started = false
 
     fun allowed() = sharing === this && lease.retained() && (started || SystemClock.elapsedRealtime() < expires)
-    fun live() = allowed() && visuals(lease.id) === session && session.status().generation == generation
+    fun live() = allowed() && visuals(lease.id) === session && session.status().let {
+      it.generation == generation && it.remote != 2 && (started || it.local != 1)
+    }
 
     override fun run() {
       if (sharing !== this) return
@@ -366,6 +373,9 @@ class PepperIrohModule : Module() {
     sharing = request
     main.postDelayed(request, 250)
     try {
+      check(call.visible())
+      val bounds = host.windowManager.maximumWindowMetrics.bounds
+      checkNotNull(CallVideoCodecs.screenSize(bounds.width(), bounds.height()))
       val manager = checkNotNull(host.getSystemService(MediaProjectionManager::class.java))
       host.startActivityForResult(manager.createScreenCaptureIntent(), code)
     } catch (_: RuntimeException) { request.finish() }
@@ -607,8 +617,9 @@ class PepperIrohModule : Module() {
       appContext.reactContext?.packageManager?.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) == true
     }
     AsyncFunction("voicePermission") { promise: Promise -> requestVoice(promise) }.runOnQueue(Queues.MAIN)
-    Constant("videoSupported") { videoEnabled }
-    Constant("screenReceiveSupported") { videoEnabled }
+    Constant("videoSupported") { cameraEnabled }
+    Constant("flipCameraSupported") { flipEnabled }
+    Constant("screenReceiveSupported") { CallVideoCodecs.receiveScreen }
     Constant("screenSendSupported") { projectionEnabled }
     Function("voiceScreenPermissionPending") { id: String ->
       val share = sharing
@@ -631,7 +642,7 @@ class PepperIrohModule : Module() {
       request != null && request.id == id && visuals(id) === request.session
     }
     AsyncFunction("voiceOpenMedia") Coroutine { id: String, caller: Boolean ->
-      check(videoEnabled)
+      check(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)
       val context = checkNotNull(appContext.reactContext).applicationContext
       withContext(Dispatchers.IO) {
         voice.open(id, caller) { handle ->

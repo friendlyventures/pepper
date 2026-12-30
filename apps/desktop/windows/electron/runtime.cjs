@@ -180,7 +180,7 @@ function command(op, endpoint, payload, sequence, calls) {
       }
       check(/^\/v1\/(guests|recover)\/(start|finish)$/.test(frame.path)
         ? frame.token === undefined : matches(frame.token, tokenPattern));
-      if (frame.path === '/v1/calls') calls?.(frame.body);
+      if (frame.path === '/v1/calls') calls?.(frame.body, frame.token);
       if (op === 'transfer') {
         const sending = part ? part.action === 'put' : upload;
         return { op: sending ? 'upload' : 'request', endpoint, payload, transferId: sequence };
@@ -262,7 +262,12 @@ function transport(observe) {
   return {
     async call(op, endpoint, payload, sequence) {
       let calls;
-      const frame = command(op, endpoint, payload, sequence, body => { calls = body; });
+      let key;
+      const frame = command(op, endpoint, payload, sequence, (body, token) => {
+        calls = body;
+        if (body?.action === 'sync')
+          key = require('node:crypto').createHash('sha256').update(endpoint).update(token).digest('hex');
+      });
       if (smoke) {
         // Exercise the real renderer and IPC without starting a listener in CI.
         check(frame.endpoint === 'desktop-link');
@@ -274,7 +279,7 @@ function transport(observe) {
       active ??= start();
       const sent = calls && performance.now();
       const value = await active.send(frame);
-      if (observe && calls && frame.op === 'request') observe(frame.endpoint, calls, value, sent);
+      if (observe && calls && frame.op === 'request') observe(frame.endpoint, calls, value, sent, key);
       if (frame.op === 'progress' || frame.op === 'route') return Number(value);
       if (frame.op === 'cancel') return value === 'true';
       return frame.op === 'wake' ? value === 'ok' : value;
@@ -356,11 +361,47 @@ function readClock() {
   });
 }
 
-function voiceAvailable() {
-  return process.platform === 'win32' && !smoke && require('./voice.cjs').probe(binary('transport'));
+async function voiceAvailable() {
+  if (process.platform !== 'win32' || smoke) return false;
+  const file = binary('transport');
+  const mode = await require('./voice.cjs').probe(file);
+  if (mode !== 'audio' && mode !== 'visual') return mode;
+  return { mode, group: await require('./voice-group.cjs').groupProbe(file) };
 }
 
-function install(win, clock = null, voiceEnabled = false) {
+function visualHost(win) {
+  const { screen, dialog } = require('electron');
+  const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  return {
+    visible,
+    focused: () => visible() && win.isFocused(),
+    cameraAllowed: () => systemPreferences.getMediaAccessStatus('camera') === 'granted',
+    owner: () => ({ hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid }),
+    size() {
+      const area = win.getContentBounds();
+      return { ...area, scale: screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
+    },
+    async confirmCamera() {
+      if (!visible()) return false;
+      const choice = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
+        message: 'Use your camera for this call?',
+      });
+      return choice.response === 1;
+    },
+  };
+}
+
+function install(win, clock = null, capabilities = false) {
+  const voiceEnabled = capabilities.mode ?? capabilities;
+  const visuals = voiceEnabled === 'visual' && require('./voice-visual.cjs').readiness(
+    () => require('./voice.cjs').visualProbe(binary('transport')),
+    (ready, camera) => {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
+        win.webContents.send('runtime:visual-ready', ready, camera === true);
+    },
+    async () => systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
+      require('./voice.cjs').cameraProbe(binary('transport')));
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
@@ -369,23 +410,36 @@ function install(win, clock = null, voiceEnabled = false) {
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
-    }, spawn, voiceEnabled === 'audio' ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined);
+    }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
+    voiceEnabled === 'visual' ? visualHost(win) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
-    event.returnValue = isTrusted(event, win) && voiceEnabled;
+    event.returnValue = isTrusted(event, win) && capabilities;
   }
   ipcMain.on('runtime:voice-ready', onVoiceReady);
   if (voice) {
     ipcMain.handle('runtime:voice', (event, ...args) => {
       check(isTrusted(event, win));
+      if (['mediaPermission', 'openMedia', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
+        check(visuals && visuals.ready());
+      if (args[0] === 'mediaPermission' || (args[0] === 'camera' && args[2] === true))
+        check(visuals && visuals.camera());
       return voice.call(...args);
     });
     powerMonitor.on('suspend', voice.reset);
     powerMonitor.on('lock-screen', voice.reset);
     // Minimize keeps the call alive. Close also covers hiding to the tray.
     win.on('close', voice.reset);
+    if (voiceEnabled === 'visual') {
+      win.on('minimize', voice.hide);
+      win.on('hide', voice.hide);
+    }
   }
   const db = storage(app.getPath('userData'));
-  const client = transport((voiceEnabled === 'observation' || voiceEnabled === 'home' || voiceEnabled === 'audio') && voice.accountReply);
+  const client = transport(['observation', 'home', 'audio', 'visual'].includes(voiceEnabled) &&
+    ((endpoint, command, raw, sent, key) => {
+      if (visuals && key) visuals.sync(key, sent, raw);
+      voice.accountReply(endpoint, command, raw, sent);
+    }));
   const keys = passkeys(win);
   // Iroh already watches native IP and route changes. Resume can leave
   // those unchanged even if the previous NAT mapping has expired.
@@ -428,6 +482,7 @@ function install(win, clock = null, voiceEnabled = false) {
     return keys.perform(...args);
   });
   function reset() {
+    if (visuals) visuals.reset();
     if (voice) voice.reset();
     client.close();
     keys.close();
@@ -450,6 +505,8 @@ function install(win, clock = null, voiceEnabled = false) {
       ipcMain.removeHandler('runtime:voice');
       powerMonitor.off('suspend', voice.reset);
       powerMonitor.off('lock-screen', voice.reset);
+      win.off('minimize', voice.hide);
+      win.off('hide', voice.hide);
     }
     reset();
   });

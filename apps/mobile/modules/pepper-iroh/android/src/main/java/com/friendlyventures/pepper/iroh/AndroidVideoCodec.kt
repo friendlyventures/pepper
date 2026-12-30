@@ -64,6 +64,40 @@ private class VideoWorker(name: String) {
 
 private const val AVC = MediaFormat.MIMETYPE_VIDEO_AVC
 
+// The wire format has no per-peer size negotiation. Both orientations must
+// decode at the sender's ceiling. openCodec caps unverified codecs at VGA,
+// so only claim HD support on devices reporting hardware acceleration.
+internal object CallVideoCodecs {
+  private val codecs by lazy {
+    val available = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }
+      .getOrDefault(emptyArray())
+    available.mapNotNull { info ->
+      runCatching {
+        if (Build.VERSION.SDK_INT < 29 || !info.isHardwareAccelerated || AVC !in info.supportedTypes)
+          return@runCatching null
+        val caps = info.getCapabilitiesForType(AVC)
+        if (info.isEncoder && MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface !in caps.colorFormats)
+          return@runCatching null
+        caps.videoCapabilities?.let { info.isEncoder to it }
+      }.getOrNull()
+    }
+  }
+
+  private val encoders by lazy { codecs.filter { it.first }.map { it.second } }
+  private fun decode(w: Int, h: Int) = codecs.any { (encode, sizes) ->
+    !encode && sizes.isSizeSupported(w, h) && sizes.isSizeSupported(h, w)
+  }
+  val cameraHD by lazy { encoders.any { it.isSizeSupported(1280, 720) && it.isSizeSupported(720, 1280) } }
+  val camera by lazy {
+    decode(1280, 720) && (cameraHD || encoders.any { it.isSizeSupported(640, 480) && it.isSizeSupported(480, 640) })
+  }
+  val receiveScreen by lazy { decode(1920, 1080) }
+  fun screenSize(width: Int, height: Int) = ScreenSize.choose(width, height) { w, h ->
+    encoders.any { it.areSizeAndRateSupported(w, h, 30.0) }
+  }
+  val sendScreen by lazy { screenSize(1920, 1080) != null && screenSize(1080, 1920) != null }
+}
+
 private class Codec(val media: MediaCodec, val hardware: Boolean?, val input: Surface?)
 
 // On older Android, hardware status is unknown. Never assume acceleration

@@ -91,7 +91,12 @@ private func verify(_ frame: AppleVideoEncoder.Frame, width: Int, height: Int) {
     var previews: [Bool] = []
     var packets: [AppleVideoEncoder.Frame] = []
     var available = true
-    let camera = AppleCamera(permission: .init(status: { permission }, request: { grant = $0 }),
+    var frontAttached = false
+    var rearAttached = false
+    let access = AppleCamera.Permission(
+      present: { $0 == .front ? frontAttached : rearAttached },
+      status: { permission }, request: { grant = $0 })
+    let camera = AppleCamera(permission: access,
       makeSource: {
         let source = FakeSource()
         source.available = available
@@ -100,7 +105,12 @@ private func verify(_ frame: AppleVideoEncoder.Frame, width: Int, height: Int) {
       }, preview: { _, mirror in previews.append(mirror) },
       output: { frame in DispatchQueue.main.async { packets.append(frame) } }, state: { _ in })
     func start() { camera.start(position: .front, sending: true, bitrate: 4_000_000) }
-    precondition(sources.isEmpty && grant == nil)
+    start()
+    precondition(camera.state == .unavailable && sources.isEmpty && grant == nil)
+    frontAttached = true
+    precondition(!access.canFlip)
+    rearAttached = true
+    precondition(access.canFlip)
     start()
     precondition(camera.state == .requesting)
     let delayed = grant!

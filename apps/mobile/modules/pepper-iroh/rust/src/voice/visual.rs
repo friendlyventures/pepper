@@ -32,6 +32,10 @@ pub(super) struct Visual(Mutex<Weak<Session>>);
 pub(super) struct TrackGuard(CancellationToken);
 
 impl TrackGuard {
+    pub(super) fn retired(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
     pub(super) fn stop(&self) {
         self.0.cancel();
     }
@@ -72,6 +76,7 @@ impl Visual {
     ) -> TrackGuard {
         let guard = TrackGuard(path.child_token());
         let Ok(mut track) = direct.start_video() else {
+            guard.stop();
             return guard;
         };
         let session = Arc::new(Session {
@@ -93,6 +98,7 @@ impl Visual {
         // Only a weak pointer crosses the audio worker. Frame copies,
         // validation and codec controls never take place under this lock.
         let Ok(mut current) = self.0.lock() else {
+            guard.stop();
             return guard;
         };
         *current = Arc::downgrade(&session);
@@ -358,6 +364,14 @@ pub fn video_read(handle: u64) -> Option<(Metadata, Vec<u8>)> {
         keyframe: u8::from(frame.keyframe),
     };
     Some((meta, frame.data))
+}
+
+// Simulate a terminal track event without closing the audio connection.
+#[cfg(test)]
+pub(super) fn retire(handle: u64) {
+    let call = lookup(handle).unwrap();
+    let session = call.visual.get().unwrap().current().unwrap();
+    session.stop.cancel();
 }
 
 #[cfg(test)]

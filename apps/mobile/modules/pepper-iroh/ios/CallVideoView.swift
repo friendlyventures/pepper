@@ -78,20 +78,23 @@ final class PepperCallVideo: CallVideoBase {
     var presented = false
     for view in attached.allObjects where view.callId == id && view.local == local {
       if let pixels {
-        if !view.bounds.isEmpty, view.drawFrame(pixels, mirror: mirror) { presented = true }
+        // A busy renderer can leave an older frame visible indefinitely.
+        // Retry static shares until this view accepts a current picture.
+        view.hasCurrentFrame = !view.bounds.isEmpty && view.drawFrame(pixels, mirror: mirror)
+        if view.hasCurrentFrame { presented = true }
       } else { view.clear() }
     }
     return presented
   }
 
   static func needsPresentation(_ id: String) -> Bool {
-    attached.allObjects.contains { $0.callId == id && !$0.local && !$0.hasFrame && !$0.bounds.isEmpty }
+    attached.allObjects.contains { $0.callId == id && !$0.local && !$0.hasCurrentFrame && !$0.bounds.isEmpty }
   }
 
-  private var hasFrame = false
+  private var hasCurrentFrame = false
 
   private func clear() {
-    hasFrame = false
+    hasCurrentFrame = false
     display?.removeFromSuperlayer()
     display = nil
   }
@@ -127,7 +130,6 @@ final class PepperCallVideo: CallVideoBase {
     surface.setAffineTransform(CGAffineTransform(scaleX: mirror ? -1 : 1, y: 1))
     CATransaction.commit()
     renderer.enqueue(sample)
-    hasFrame = true
     return true
   }
 }

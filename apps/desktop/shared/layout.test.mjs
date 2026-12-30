@@ -194,6 +194,9 @@ test('tall link cards and new short messages only change their own reserved heig
   assert.equal(after[39], before[39]);
   assert.equal(after[46] - after[39], 33 + before[46] - before[40]);
   assert.equal(after[47] - after[46], 441);
+  const calls = new Map([['46', 96]]);
+  assert.equal(metrics.offsets(rows, calls)[47], after[47] + 96);
+  assert.deepEqual(metrics.offsets(rows), after);
   const initial = { first: 40, end: 50 };
   const range = transcriptRange(after, initial, after[41], 478);
   assert.ok(range.first < 40 && range.end === 50);

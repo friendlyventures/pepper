@@ -2,6 +2,13 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.19 beta
+
+- Choose Video call from a chat, or turn on the camera while you talk. You can answer a video call with audio only.
+- Share a window or display with your contact. Stop sharing to keep talking without showing your screen.
+- Open a three-person group chat and choose the phone to talk. All three people need the same Pepper Node and compatible apps open.
+- Select a call in a conversation to call back.
+
 ## Pepper 1.1.18 beta
 
 - Hear when a call is ringing, connects or ends. Use the audio button during a call to choose where you hear the other person.

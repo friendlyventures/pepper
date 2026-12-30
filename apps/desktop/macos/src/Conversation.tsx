@@ -34,6 +34,9 @@ import { emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
+import type { CallRecord } from '../../../mobile/calling';
+import { callEventHeight } from '../../shared/callDisplay';
+import { useCallTimeline } from '../../shared/useCalls';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { chatToolbar, type SidebarAction, avatarGutter, avatarSize, bubbleInsets, compactChat, composerHeight, gifPanel, jumpThreshold, maxPhotoWidth, maxTextBubble, receiptPlacement, savingClockSize, savingClockStyle, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
@@ -85,7 +88,8 @@ export type ConversationHandle = {
 type PendingPage = readonly AlbumRow[];
 type CellProps = { item: AlbumRow; children: React.ReactNode };
 
-function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
+function TranscriptList({ data, events, renderEvent, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
+  events: ReturnType<typeof useCallTimeline<AlbumRow>>; renderEvent: (record: CallRecord) => React.ReactNode;
   data: readonly AlbumRow[]; metrics: ReturnType<typeof transcriptMetrics<Message>>;
   Cell: React.ComponentType<CellProps>; renderItem: (props: { item: AlbumRow; index: number }) => React.ReactNode;
   destination: string | MessageRef | null; paneHeight: number; paging: React.RefObject<PendingPage | null>;
@@ -99,17 +103,23 @@ function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging
     const end = index < 0 ? data.length : Math.min(data.length, index + count + 1);
     return { data, first: Math.max(0, (index < 0 ? end : index) - count), end };
   });
+  const prefixes = useMemo(() => {
+    if (!events.before.size) return;
+    const heights = new Map<Message, number>();
+    for (const [item, rows] of events.before) heights.set(item, rows.length * callEventHeight);
+    return heights;
+  }, [events.before]);
   const pinned = !props.maintainVisibleContentPosition;
   const { first, end } = window;
   // A cold launch or window resize may not emit a scroll. If the mounted
   // rows don't fill the new viewport, extend them before the first wheel.
   const fill = useCallback(() => {
     if (window.data !== data || !pinned || !first) return;
-    const sizes = metrics.offsets(data);
+    const sizes = metrics.offsets(data, prefixes);
     let start = first;
     while (start && sizes[end] - sizes[start] < paneHeight * 1.5) start--;
     if (start !== first) setWindow({ ...window, first: start });
-  }, [window, first, end, data, pinned, metrics, paneHeight]);
+  }, [window, first, end, data, pinned, metrics, prefixes, paneHeight]);
   useLayoutEffect(fill, [fill]);
   // AppKit may preserve the visible row without sending an offset.
   // Once the replacement has painted, accept scrollbar jumps again.
@@ -130,7 +140,7 @@ function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging
     setWindow({ data, ...next });
     return null;
   }
-  const offsets = metrics.offsets(data);
+  const offsets = metrics.offsets(data, prefixes);
   return <ScrollView {...props} ref={ref} onContentSizeChange={(width, height) => {
     props.onContentSizeChange?.(width, height);
     fill();
@@ -149,7 +159,7 @@ function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging
         (end < data.length && y > top + offsets[end]))) return;
     paging.current = null;
     if (height > 0) {
-      const next = transcriptRange(metrics.offsets(data), window, y - top, height);
+      const next = transcriptRange(metrics.offsets(data, prefixes), window, y - top, height);
       if (next !== window) setWindow({ data, ...next });
     }
     onScroll?.(y === contentOffset.y ? event : {
@@ -157,10 +167,12 @@ function TranscriptList({ data, metrics, Cell, renderItem, acceptsScroll, paging
     });
   }}>
     <View collapsable={false} style={{ height: top + offsets[first] }} />
-    {data.slice(first, end).map((item, i) => <Cell key={albumKey(item)} item={item}>
-      {renderItem({ item, index: first + i })}
-    </Cell>)}
+    {data.slice(first, end).map((item, i) => <React.Fragment key={albumKey(item)}>
+      {events.before.get(item)?.map(renderEvent)}
+      <Cell item={item}>{renderItem({ item, index: first + i })}</Cell>
+    </React.Fragment>)}
     <View style={{ height: offsets[data.length] - offsets[end] }} />
+    {events.tail.map(renderEvent)}
     {footer}
   </ScrollView>;
 }
@@ -1071,6 +1083,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const selection = useRef<{ start: number; end: number } | undefined>(undefined);
   const emoticon = useRef<ComposerInput>({});
   const { inset, editorHeight } = narrow ? compactChat : wideChat;
+  const events = useCallTimeline(peer.id, history);
   const latest = thread.at(-1);
   const latestOutgoing = receiptRow(thread, account.id, hasNewer);
   const motion = useSendMotion(inset, latest, active && !detached && !hasNewer, latestOutgoing);
@@ -1654,7 +1667,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     <CodeClipboard colors={c} bottom={footerHeight + 10}>
     <DateHeaders ref={read.dates} rows={thread} before={before} frames={read.frames} top={transcriptTop}
       colors={c} Glass={Glass} reduce={motion.reduce}>
-    {latest || typingSlot > 0 ? <Animated.View testID={active && !forwarding && !picked.active && !times.inline ? times.id : undefined}
+    {latest || events.tail.length > 0 || typingSlot > 0 ? <Animated.View testID={active && !forwarding && !picked.active && !times.inline ? times.id : undefined}
       style={[s.fill, flight && { transform: [{ translateY: flight.lift }] }]}>
       {!times.inline && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
         menuOptions={{ menuId: times.id, showingTimes: times.shown }}
@@ -1665,6 +1678,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       <Selection.Provider value={selecting}>
       <MapPreviewsEnabled.Provider value={focused && !gifs.active && !read.restoring}>
       <TranscriptList key={windowId} ref={list} data={thread} metrics={read.metrics} top={transcriptTop} acceptsScroll={acceptsScroll}
+      events={events} renderEvent={record => <View key={'call:' + record.id} style={[s.center, { height: callEventHeight }]}>
+        <CallButton peer={peer} record={record} selecting={picked.active}/>
+      </View>}
       paging={paging} destination={read.target.current} paneHeight={paneHeight}
       maintainVisibleContentPosition={detached ? { minIndexForVisible: 1 } : undefined}
       footer={<View pointerEvents="none">

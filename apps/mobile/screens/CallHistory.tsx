@@ -2,7 +2,8 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { callable, type CallRecord, isCallContact } from '../calling';
+import { callable, isCallContact } from '../calling';
+import { callEventLabel } from '../callTimeline';
 import { useChat } from '../chatContext';
 import { isGroupId } from '../groups';
 import type { Person } from '../model';
@@ -11,23 +12,6 @@ import { CallLayer, CallOptions, canChooseCall } from './CallMenu';
 import { useScreen } from './Screen';
 import { mediaControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
-
-export function callDuration(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return (hours ? hours + ':' + two(minutes % 60) : minutes) + ':' + two(seconds % 60);
-}
-
-function summary(record: CallRecord) {
-  const outcome = {
-    declined: 'Declined', cancelled: 'Cancelled', failed: 'Failed', missed: 'Missed',
-    completed: record.incoming ? 'Incoming' : 'Outgoing',
-  }[record.outcome];
-  const length = record.durationMs > 0 ? ' · ' + callDuration(record.durationMs) : '';
-  return outcome + (isGroupId(record.peer) ? ' group voice call' : record.kind === 'video' ? ' video' : ' voice') + length;
-}
 
 // A split view may have several mounted Chats routes. Only the current
 // one owns the panel and its existing navigation and scroll restoration.
@@ -89,7 +73,7 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
                     <Text style={[base.title, item.outcome === 'missed' && s.missed]} numberOfLines={2}>
                       {available ? peer.name : isGroupId(item.peer) ? 'Unavailable group' : 'Unavailable contact'}
                     </Text>
-                    <Text style={base.note}>{summary(item)} · {timestamp(item.startedAt)}</Text>
+                    <Text style={base.note}>{callEventLabel(item)} · {timestamp(item.startedAt)}</Text>
                   </View>
                 </Pressable>
                 {available && isCallContact(chat, peer) &&

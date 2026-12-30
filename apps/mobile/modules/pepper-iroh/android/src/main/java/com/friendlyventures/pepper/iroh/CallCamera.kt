@@ -8,9 +8,6 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
-import android.media.MediaCodecInfo
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.view.Surface
@@ -62,13 +59,7 @@ internal class CameraInput(
       val caps = manager.getCameraCharacteristics(id)
       val sensor = checkNotNull(caps.get(CameraCharacteristics.SENSOR_ORIENTATION))
       val formats = checkNotNull(caps.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
-      val hardware = Build.VERSION.SDK_INT >= 29 &&
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
-          it.isEncoder && it.isHardwareAccelerated && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes &&
-            it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities?.let { sizes ->
-              sizes.isSizeSupported(1280, 720) && sizes.isSizeSupported(720, 1280)
-            } == true
-        }
+      val hardware = CallVideoCodecs.cameraHD
       val size = formats.getOutputSizes(SurfaceTexture::class.java).filter {
         VideoAnnexB.validSize(it.width, it.height) &&
           it.width <= (if (hardware) 1280 else 640) && it.height <= (if (hardware) 720 else 480)

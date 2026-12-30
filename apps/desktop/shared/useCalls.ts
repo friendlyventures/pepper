@@ -1,9 +1,20 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, callable, callUnavailable, isCallContact, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
+import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
-import type { Person } from '../../mobile/model';
-import { callStatus, groupCallRoster } from './callDisplay';
+import type { Message, Person } from '../../mobile/model';
+import { callStatus, callVisual, groupCallRoster } from './callDisplay';
+import { fitScreen } from './presentation';
+
+export function useCallTimeline<T extends Pick<Message, 'createdAt'>>(
+  peer: string, { rows, hasOlder, hasNewer }: { rows: readonly T[]; hasOlder: boolean; hasNewer: boolean },
+) {
+  const { calls, connection } = useChat();
+  const history = connection === 'revoked' ? undefined : calls?.history;
+  return useMemo(() => callTimeline(peer, history, rows, { hasOlder, hasNewer }),
+    [peer, history, rows, hasOlder, hasNewer]);
+}
 
 const choices = [
   { kind: 'voice', label: 'Voice call' },
@@ -16,7 +27,7 @@ export const CallAudio = createContext(false);
 // AppKit can deliver a menu selection after the contact changed. The main
 // menu also finishes its close animation before opening history on both OSes.
 // A video-capable peer or engine alone is insufficient. The desktop shell
-// must also have a native presentation surface (currently only on Mac).
+// must also have a native presentation surface.
 export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' = 'profile', hasRenderer = false) {
   const chat = useChat();
   const observe = chat.calls?.observe;
@@ -122,6 +133,11 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   const { contacts, account } = useChat();
   const peer = contacts.find(p => p.id === call.peer && !p.deleted);
   const ended = !calls.current;
+  const visual = callVisual(call, calls, hasRenderer);
+  const { remoteWidth: width = 0, remoteHeight: height = 0 } = call.visual ?? {};
+  // Keep the viewport through minimize, but reset on rotation or a new source.
+  const orientation = visual.remote === 'screen' && width && height ? (width > height ? 'wide' : 'tall') : undefined;
+  const saved = useMemo(() => ({ current: fitScreen }), [call.id, orientation]);
   const [now, tick] = useState(Date.now);
   const timing = !ended && call.phase === 'active' && call.connectedAt !== undefined;
   const output = calls.current?.id === call.id && call.phase === 'active' && !call.minimized && calls.chooseAudioRoute
@@ -138,6 +154,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     return () => clearInterval(timer);
   }, [timing]);
   return {
+    visual, width, height, saved,
     peer, name: peer?.name ?? 'Unknown contact', ended, output,
     incoming: !ended && call.phase === 'incoming',
     canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
@@ -145,7 +162,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',
     answer: call.room ? 'Join' : call.kind === 'video' ? 'Audio only' : 'Answer',
     video: !call.room && hasRenderer && calls.video === true && call.kind === 'video',
-    status: ended ? 'Call ended' : callStatus(call, now),
+    status: ended ? 'Call ended' : callStatus(call, now, visual.sending),
   };
 }
 

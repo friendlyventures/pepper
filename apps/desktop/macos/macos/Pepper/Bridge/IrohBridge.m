@@ -33,6 +33,7 @@ RCT_EXTERN_METHOD(cancelTransfer:(NSNumber *)transferID
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(waitForChanges:(NSString *)endpointID token:(NSString *)token revision:(NSNumber *)revision
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceCameraAvailable:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceMediaPermission:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceOpenMedia:(NSString *)callID caller:(BOOL)caller
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)

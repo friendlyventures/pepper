@@ -35,8 +35,12 @@
   <array><string>INSendMessageIntent</string></array>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Connect directly to your node when it’s on this network.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Show the window or display you select to the other person in a call.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Show your video to the other person when you turn on your camera in a call.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Make voice calls and record voice messages in your chats.</string>
+  <string>Make voice and video calls and record voice messages in your chats.</string>
   <key>SUFeedURL</key>
   <string>https://updates.peppermessenger.com/macos/appcast.xml</string>
   <key>SUPublicEDKey</key>

@@ -124,7 +124,7 @@ class RingReceiver : BroadcastReceiver() {
   }
 }
 
-// Started only by the immutable Answer action. Ringing itself has no FGS.
+// Started only by an immutable Answer action or an explicit Telecom answer.
 // No automatic restarts, microphone activation, or JS runtime dependency.
 @SuppressLint("NewApi")
 class RingService : Service() {
@@ -153,7 +153,7 @@ class RingService : Service() {
       ).apply { setReferenceCounted(false); acquire(30000L) }
       IncomingCalls.worker.execute {
         try {
-          if (!IncomingCalls.answer(this, key)) finish()
+          if (!IncomingCalls.answer(this, key, intent.getStringExtra("telecom"))) finish()
         } catch (_: Exception) {
           IncomingCalls.abort()
           finish()

@@ -174,25 +174,36 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     void begin(a, !!incoming);
   }
   async function begin(a: Attempt, incoming: boolean) {
+    const deadline = Date.now() + 30000;
+    const fresh = () => valid(a) && !base?.busy && Date.now() < deadline && (incoming
+      ? room?.id === a.id && room.state === 'invited' && room.expiresAt > Date.now()
+      : !room && eligible === a.group && performance.now() < synced + 45000);
+    function cancel() {
+      if (attempt !== a) return;
+      attempt = undefined;
+      if (incoming && room && room.expiresAt <= Date.now()) clear();
+      emit();
+    }
     try {
+      if (!fresh()) return cancel();
       const ok = await engine.voicePermission();
       if (attempt !== a) return;
       a.waitingPermission = false;
-      if (!ok || !valid(a) || base?.busy) {
-        attempt = undefined;
-        emit();
-        return;
-      }
+      if (!ok || !fresh()) return cancel();
       a.preparing = true;
       emit();
       await binding.prepareAudio?.();
-      if (!valid(a) || base?.busy || !await engine.groupOpen(a.id)) throw Error();
-      if (!valid(a)) { void engine.groupClose(a.id).catch(() => {}); return; }
+      if (!fresh()) return cancel();
+      if (!await engine.groupOpen(a.id)) throw Error();
+      if (!fresh()) {
+        void engine.groupClose(a.id).catch(() => {});
+        return cancel();
+      }
       a.opened = true;
       live = { id: a.id, peer: a.group, phase: 'connecting', muted: false, minimized: false,
         kind: 'voice', room: room ?? { starter: self, members: [], joining: [self] } };
       emit();
-      post(incoming ? { op: 'join', id: a.id } : { op: 'start', group: a.group, id: a.id });
+      post(incoming ? { op: 'join', id: a.id } : { op: 'start', group: a.group, id: a.id }, fresh);
     } catch {
       if (attempt !== a) return;
       clear();
@@ -230,6 +241,9 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
 
   async function reconcile(a: Attempt, r: Room, sent: number, renewal: boolean) {
     if (!valid(a) || a.group !== r.group || a.id !== r.id || !a.opened) throw Error();
+    // Each offer starts same-socket address discovery. An invitation or a
+    // waiting seat alone never authorizes a network probe for another member.
+    if (r.edges.length && r.state !== 'joining' && r.state !== 'connected') throw Error();
     const activeIds = [...r.members, ...r.joining];
     if (activeIds.length > 3 || new Set(activeIds).size !== activeIds.length ||
         activeIds.some(id => !a.roster.includes(id)) || !activeIds.includes(self) ||
@@ -308,7 +322,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       if (page.more && command.op === 'sync' && command.after !== undefined) { cursor = 0; dirty = true; }
     }
     const r = page.active;
-    if (!r) {
+    if (!r || (r.state === 'invited' && r.expiresAt <= Date.now())) {
       if (room || (attempt && (attempt.lease || (command.op !== 'sync' && command.op !== 'seen')))) clear();
       return;
     }
@@ -335,13 +349,17 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     };
   }
 
-  function post(command: Command) {
+  function post(command: Command, fresh?: () => boolean) {
     chain = chain.then(async () => {
       try {
         if (disposed || away || !options.supported()) return;
-        if ('edge' in command && (attempt?.id !== command.id || !attempt.legs.has(command.edge))) return;
-        if ((command.op === 'join' || command.op === 'start') &&
-            (attempt?.id !== command.id || !valid(attempt))) return;
+        if ('edge' in command && (attempt?.id !== command.id || !valid(attempt) ||
+            attempt.lease <= performance.now() || attempt.legs.get(command.edge)?.peer !== command.peer)) return;
+        if (command.op === 'join' || command.op === 'start') {
+          if (attempt?.id !== command.id) return;
+          // A previous sync may have held the queue throughout the prompt.
+          if (!fresh?.()) { clear(); sync(); return; }
+        }
         if (command.op === 'sync' && (live || base?.busy)) delete command.probe;
         const sent = performance.now();
         const page = await options.request({ action: 'group', ...command });
@@ -352,6 +370,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
           else clear();
         }
       } catch {
+        if (disposed || away || !options.supported() ||
+            ('id' in command && command.op !== 'leave' && attempt?.id !== command.id)) return;
         eligible = undefined;
         if (command.op === 'sync') {
           next = performance.now() + 3000;
@@ -388,7 +408,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     syncing = true;
     dirty = false;
     next = performance.now() + (live ? 10000 : 15000);
-    post({ op: 'sync', probe: !busy() && probe() || undefined, after: cursor || undefined });
+    post({ op: 'sync', probe: !live && !closing ? attempt?.group ?? probe() : undefined, after: cursor || undefined });
   }
   const direct = create({ ...binding, publish(actions) {
     base = actions;
@@ -409,6 +429,13 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     tick() {
       direct.tick();
       if (disposed || away) return;
+      if (live?.phase === 'incoming' && room && room.expiresAt <= Date.now()) {
+        // The invitation has already expired. Closing locally isn't a decline.
+        clear();
+        emit();
+        sync();
+        return;
+      }
       if (live && (!roster(live.peer) || !options.supported() ||
           (live.phase === 'incoming' && performance.now() >= synced + 30000))) return leave(live.id);
       const a = attempt;

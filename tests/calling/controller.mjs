@@ -171,8 +171,7 @@ if (video) {
     await rpc({ action: 'step', id, step: step++ });
   }
 
-  // Only the caller agreed to start a camera. Switching to the screen
-  // requires stopping it first. Each side then presents in turn.
+  // Only the caller agreed to start a camera.
   await check(caller ? 'camera' : 'off', caller ? 'off' : 'camera');
   if (background) {
     // Only the native lease timer is simulated. Renewal has to come from
@@ -197,12 +196,8 @@ if (video) {
     await new Promise(resolve => setTimeout(resolve, 400));
     await check('off', 'off');
   } else {
-    if (caller) {
-      actions.screen(id, true);
-      assert(!actions.current.visual.pending, 'first turn off the camera');
-      actions.camera(id, false);
-    }
-    await check('off', 'off');
+    // One Share action replaces the caller's live camera. Stopping the
+    // presentation must leave it off before the other side can share.
     for (const presenting of [caller, !caller]) {
       if (presenting) actions.screen(id, true);
       await check(presenting ? 'screen' : 'off', presenting ? 'off' : 'screen');

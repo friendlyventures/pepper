@@ -50,6 +50,9 @@ import { OverlayScrollbar } from './OverlayScrollbar';
 import { Avatar, OnlineDot } from './Avatar';
 import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
+import type { CallRecord } from '../../../mobile/calling';
+import { callEventHeight } from '../../shared/callDisplay';
+import { useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
 import { Composer, desktopChatStyle, Quote, type Draft, type Action, type Launch } from './chatComposer';
 import { DeleteMessageDialog, MessageMenu, type MenuTarget } from './chatMenu';
@@ -1029,13 +1032,20 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     return () => window.removeEventListener('resize', release);
   }, [gallery, reader]);
 
+  const events = useCallTimeline(peer.id, page);
   const rows = useMemo(() => {
     const neighbors = [...(predecessor ? [predecessor] : []), ...thread, ...(successor ? [successor] : [])];
     const cells = [];
     // Keep messages keyed independently, even when paging adds a new start
     // to a sender's run. Only its avatar spans multiple rows of the grid.
     let line = 1, runStart = 1;
+    const eventRow = (record: CallRecord) => <div key={'call:' + record.id} className="chat-call-event"
+      style={{ gridRow: line++, height: callEventHeight }}>
+      <CallButton peer={peer} record={record} selecting={selecting}/>
+    </div>;
     for (const [index, message] of thread.entries()) {
+      const calls = events.before.get(message);
+      if (calls) cells.push(...calls.map(eventRow));
       const before = thread[index - 1] ?? predecessor;
       const after = thread[index + 1] ?? successor;
       const nextDay = startsNewDay(before?.createdAt, message.createdAt);
@@ -1077,8 +1087,9 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
       </div>);
       line++;
     }
+    cells.push(...events.tail.map(eventRow));
     return cells;
-  }, [thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
+  }, [events, thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
 
   const allowed = menu && stored(menu.message, peer, account.id);
   const sources = menu && (menu.album ?? [menu.message]);

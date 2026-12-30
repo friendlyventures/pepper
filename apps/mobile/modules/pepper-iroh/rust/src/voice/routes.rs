@@ -218,7 +218,11 @@ impl Routes {
         } else {
             direct.link.is_some()
         };
-        call.retry.up.store(up, SeqCst);
+        // A visual track can end while QUIC still carries healthy voice.
+        // Only the retry scheduler needs a replacement. Keep the real audio
+        // route selected until a fresh, authenticated generation takes over.
+        let retired = direct.video.as_ref().is_some_and(|track| track.retired());
+        call.retry.up.store(up && !retired, SeqCst);
         call.retry.initial_done.store(!self.direct_pending, SeqCst);
         let next = self.choose(now);
         if !started && next.is_none() && now.duration_since(self.start) >= Duration::from_secs(10) {

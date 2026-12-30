@@ -147,10 +147,15 @@ import AppKit
     let prompted = DispatchSemaphore(value: 0)
     var permission: ((Bool) -> Void)?
     var approved = false
+    var attached = false
     let media = AppleVoiceSession(authorized: { true }, videoSupported: true,
-      cameraPermission: .init(status: { approved ? .authorized : .notDetermined },
+      cameraPermission: .init(present: { _ in attached }, status: { approved ? .authorized : .notDetermined },
                               request: { permission = $0; prompted.signal() }),
       notifications: { center })
+    // A headless host still gets a media channel for screen sharing.
+    media.permission(result(false), video: true)
+    wait()
+    precondition(permission == nil)
     media.permission(result(true))
     wait()
     media.open(id, caller: false, media: true, resolve: reply("local"), reject: reject)
@@ -158,6 +163,7 @@ import AppKit
     precondition(permission == nil && start_count() == 3)
     media.close(id) { _ in done.signal() }
     wait()
+    attached = true
     media.permission(result(false), video: true)
     precondition(prompted.wait(timeout: .now() + 2) == .success)
     media.close(id) { _ in done.signal() }
@@ -167,6 +173,10 @@ import AppKit
     wait()
     media.open(id, caller: true, media: true, resolve: { _ in fatalError() }, reject: { _, _ in done.signal() })
     wait()
+    attached = false
+    media.permission(result(false), video: true)
+    wait()
+    attached = true
     media.permission(result(true), video: true)
     wait()
     media.open(id, caller: true, media: true, resolve: reply("local"), reject: reject)
@@ -204,7 +214,7 @@ import AppKit
     // A pending second leg cannot stall the first, enter the mix without
     // approval, or resurrect itself after revoke, close or replacement.
     let before = start_count()
-    let group = AppleVoiceSession(authorized: { true }, supportsGroups: true,
+    let group = AppleVoiceSession(authorized: { true },
                                   audioFocus: { _, on in if !on { expired.signal() } },
                                   notifications: { center })
     let first = UUID().uuidString.lowercased()

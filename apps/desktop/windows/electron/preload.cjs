@@ -29,11 +29,15 @@ ipcRenderer.on('shell:invitation', (_event, url) => {
   else for (const listener of listeners) listener(url);
 });
 
+const runtime = require('./runtime-preload.cjs');
 contextBridge.exposeInMainWorld('pepper', {
-  runtime: require('./runtime-preload.cjs'),
+  runtime,
   notifications: require('./notifications-preload.cjs'),
   updater: require('./updater-preload.cjs'),
   shell: {
+    ...(runtime.voice?.voiceVisualReady && {
+      setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
+    }),
     // Only Chromium's granted File can supply the path. Keep it inside the
     // isolated preload and main process. In-memory files have no path.
     async isRegularFile(file) {

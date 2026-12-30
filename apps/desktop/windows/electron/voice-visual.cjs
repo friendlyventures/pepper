@@ -1,0 +1,213 @@
+'use strict';
+
+const id = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const source = value => ['camera', 'screen', 'off'].includes(value) ? value : 'off';
+const unavailable = { ready: false, generation: 0, local: 'off', remote: 'off' };
+
+// The renderer may position a picture in its own content area. It never
+// identifies a window, supplies an OS handle, or receives the picture.
+function bounds(rect, { width, height, scale, zoomFactor }) {
+  if (!rect || ![width, height, scale, zoomFactor, rect.x, rect.y, rect.width, rect.height,
+    rect.zoom, rect.panX, rect.panY].every(Number.isFinite)) return null;
+  const { zoom, panX, panY } = rect;
+  const factor = scale * zoomFactor;
+  const x = Math.round(rect.x * factor);
+  const y = Math.round(rect.y * factor);
+  const w = Math.round(rect.width * factor);
+  const h = Math.round(rect.height * factor);
+  if (factor <= 0 || Math.min(x, y) < 0 || Math.min(w, h) < 1 ||
+    x + w > Math.ceil(width * scale) || y + h > Math.ceil(height * scale) ||
+    zoom < 1 || zoom > 5 || Math.abs(panX) > rect.width * zoom || Math.abs(panY) > rect.height * zoom)
+    return null;
+  return { x, y, width: w, height: h, zoom, panX: panX * factor, panY: panY * factor };
+}
+
+function mediaSession(account, caller, host, send, cameraConsent) {
+  const { endpoint, peer, direction, accepted } = account;
+  if (!host || !id(endpoint) || !id(peer) || endpoint === peer || !accepted?.peerMedia ||
+    direction !== (caller ? 'outgoing' : 'incoming') || accepted.ringEvent ||
+    !['voice', 'video'].includes(accepted.mode)) return;
+  let camera = accepted.peerMedia.video === true;
+  let share = accepted.peerMedia.screenReceive === true;
+  let receive = accepted.peerMedia.screenSend === true;
+  if (!camera && !share && !receive) return;
+
+  let generation = 0;
+  let connected = 0;
+  let retired = false;
+  let permit;
+  let revision = 0;
+  let pending;
+  let live = accepted;
+  let sentAt = account.sent;
+  let automatic = cameraConsent && camera && live.camera === true;
+  let latest = unavailable;
+  let published = false;
+  let remoteOffer;
+  const fresh = () => !retired && host.visible() && performance.now() - sentAt < 45_000;
+  const request = async command => {
+    try { return JSON.parse(await send(command)); } catch { return null; }
+  };
+  function stop(transition = false) {
+    // The shared controller records the gesture before turning off the
+    // camera. Retain it exactly once across that acknowledged transition.
+    const handoff = transition && latest.local === 'camera' && !pending &&
+      permit?.generation === generation && !permit.stopped ? permit : undefined;
+    revision++;
+    pending = undefined;
+    permit = handoff;
+    latest = { ...latest, local: 'off' };
+    automatic = false;
+    const stopped = request({ op: 'source', source: 'off', generation });
+    if (handoff) handoff.stopped = stopped;
+    return stopped.then(result => result?.ok === true);
+  }
+  function hide() {
+    void stop();
+    return request({ op: 'scene', rect: null });
+  }
+  function reply(command, body, sent, local) {
+    if (retired || !Object.hasOwn(body, 'active') || !Number.isFinite(sent) || sent < sentAt) return;
+    const next = body.active;
+    if (next?.state !== 'connected' || next.id !== account.id || next.peer !== peer ||
+      next.direction !== direction || next.mode !== accepted.mode || next.ringEvent) {
+      retired = true;
+      void hide();
+      return;
+    }
+    sentAt = sent;
+    live = next;
+    if (command.action === 'signal' && command.id === account.id && command.generation === 1 &&
+      command.data === local && local) published = true;
+    if (live.signal?.generation === 1) remoteOffer = live.signal.data;
+    camera &&= live.peerMedia?.video === true;
+    share &&= live.peerMedia?.screenReceive === true;
+    receive &&= live.peerMedia?.screenSend === true;
+    automatic &&= live.camera === true;
+    if (permit && command.action === 'screen' && command.id === account.id &&
+      command.enabled === true && sent >= permit.start) permit.requested = true;
+    if (!share || live.peerScreen || (command.action === 'screen' && command.id === account.id &&
+      command.enabled === false) || (permit?.requested && !live.screenPending && !live.screen))
+      permit = undefined;
+    const localSource = pending ?? latest.local;
+    if ((localSource === 'screen' && (!share || !live.screen || live.peerScreen)) ||
+      (localSource === 'camera' && !camera)) void stop();
+  }
+
+  async function status() {
+    if (!fresh()) return unavailable;
+    const ticket = revision;
+    const s = await request({ op: 'status' });
+    if (!fresh()) return unavailable;
+    if (ticket !== revision) return latest;
+    const n = s?.ready === true && Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : 0;
+    if (generation && n !== generation) void stop();
+    generation = n;
+    if (!n) return latest = unavailable;
+    const remote = (s.remote === 'camera' ? camera : receive) ? source(s.remote) : 'off';
+    const result = { generation, ready: true, local: source(s.local), remote };
+    const { remoteWidth: w, remoteHeight: h } = s;
+    if (remote !== 'off' && Number.isInteger(w) && Number.isInteger(h) && Math.min(w, h) > 0 &&
+      Math.min(w, h) <= 1080 && Math.max(w, h) <= 1920) {
+      result.remoteWidth = w;
+      result.remoteHeight = h;
+    }
+    return latest = result;
+  }
+
+  async function start(kind, gesture) {
+    if (!fresh() || !host.focused() || !generation || pending || latest.local !== 'off') return false;
+    const reserved = permit;
+    permit = undefined;
+    const initial = automatic && generation === 1 && performance.now() - connected < 5000;
+    automatic = false;
+    const ticket = ++revision;
+    const permitted = () => kind === 'screen'
+      ? share && live.screen === true && !live.peerScreen : camera && host.cameraAllowed();
+    if (!permitted()) return false;
+    if (kind === 'screen') {
+      if (!reserved?.requested || reserved.generation !== generation || performance.now() - reserved.start >= 10_000)
+        return false;
+    } else if (!initial && gesture !== true) return false;
+    pending = kind;
+    try {
+      let expected;
+      if (kind === 'screen' && reserved?.stopped) {
+        const result = await reserved.stopped;
+        if (!result?.ok || !Number.isSafeInteger(result.epoch) || result.epoch <= 0 ||
+          reserved.generation !== generation || performance.now() - reserved.start >= 10_000) return false;
+        expected = result.epoch;
+      }
+      if (kind === 'camera' && !initial && !await host.confirmCamera()) return false;
+      if (ticket !== revision || !fresh() || !host.focused() || !permitted()) return false;
+      const result = await request({ op: 'source', generation, source: kind, expected });
+      if (ticket !== revision) return false;
+      if (!fresh() || !permitted() || result?.ok !== true) {
+        await stop();
+        return false;
+      }
+      latest = { ...latest, local: kind };
+      return true;
+    } finally {
+      if (ticket === revision) pending = undefined;
+    }
+  }
+  return {
+    reply, hide,
+    accepts: offer => !retired && published && remoteOffer === offer && performance.now() - sentAt < 30_000,
+    connected() { connected = performance.now(); },
+    async call(op, value, gesture) {
+      if (op === 'visualStatus') return status();
+      if (op === 'scene') {
+        const picture = latest.remote !== 'off' || latest.local === 'camera';
+        const rect = fresh() && picture && value ? bounds(value, host.size()) : null;
+        const result = await request({ op: 'scene', rect });
+        return result?.ok === true && (!value || !!rect);
+      }
+      if (op === 'screenIntent') {
+        if (!fresh() || !host.focused() || pending || !share || !generation || live.peerScreen) return false;
+        permit = { generation, start: performance.now(), requested: false };
+        return true;
+      }
+      if (op !== 'camera' && op !== 'screen') return false;
+      return value === false ? stop(op === 'camera') : value === true && start(op, gesture);
+    },
+  };
+}
+
+// A capable binary is not proof that the restricted worker can render from
+// this install. Check once on the first authenticated sync. A late result
+// cannot activate a different session, and no credentials enter the probe.
+function readiness(check, publish, camera) {
+  let current;
+  let newest = 0;
+  function reset() {
+    newest = performance.now();
+    if (current?.ready) publish(false);
+    current = undefined;
+  }
+  function sync(key, sent, response) {
+    if (!key || !Number.isFinite(sent) || sent < newest) return;
+    newest = sent;
+    const { status, body } = JSON.parse(response);
+    if (status === 401 || status === 403) {
+      if (current?.key === key) reset();
+      return;
+    }
+    if (status !== 200 || body?.version !== 1 || current?.key === key) return;
+    if (current?.ready) publish(false);
+    const attempt = { key, ready: false };
+    current = attempt;
+    void check().then(async ok => {
+      if (current !== attempt || !ok) return;
+      // A computer without a camera can still send and receive screens.
+      if (camera) attempt.camera = await camera().catch(() => false);
+      if (current !== attempt) return;
+      attempt.ready = true;
+      publish(true, attempt.camera === true);
+    });
+  }
+  return { reset, sync, ready: () => current?.ready === true, camera: () => current?.camera === true };
+}
+
+module.exports = { mediaSession, readiness };

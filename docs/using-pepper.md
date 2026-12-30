@@ -20,13 +20,13 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The phone button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
-Allow microphone access when asked. Your contact can see your IP address. After answer, Pepper can ask Iroh’s address discovery service how to reach your device. The service sees your network address and may stay connected until the call ends. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+Allow microphone access when asked. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio. [How call privacy works](https://peppermessenger.com/privacy.html)
 
 During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
-Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
+Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Recent call outcomes also appear beside your messages. **Call back** opens the same chooser as the phone button. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
 
 ### Receive calls while your phone is locked
 
@@ -36,21 +36,23 @@ Each phone has its own switch. Turning off incoming calls keeps message notifica
 
 You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
-## Testing camera and screen sharing
+## Video calls and screen sharing
 
-These controls are in development. The phone button stays in an eligible chat, next to Search. A video call can be answered with **Audio only**. That keeps your camera off while letting you see the caller. The microphone and camera have separate permission prompts.
+Open a contact’s chat, tap the phone and choose **Video call**. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. On phones with two supported cameras, use **Flip camera** to switch views.
 
-For a presentation, turn off your camera, choose **Share screen** and select the source in the system picker. On Mac, prefer a single window when you only need to show one app. A whole display may include other apps and notifications. Pepper uses your call microphone for speech and leaves system audio out of the presentation. **Stop sharing** ends the presentation and keeps the conversation going.
+Choose **Share screen** during a direct call and select the source in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
 
-On a phone, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
+Screen sharing is available on compatible Windows PCs, Macs, iPhones and iPads running iOS or iPadOS 27 or later, and Android devices running Android 14 or later. Older devices that support video can still view a shared screen. Android requires a visible ongoing call notification.
+
+On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
 
 Video and screen sharing require a direct connection. If audio moves to a participant’s node, the picture stops. When a direct connection returns, choose the camera or share action again to resume. Going to the background switches the camera off. An established audio call can continue on a supported mobile build while its node keeps confirming the same call. Android also needs an ongoing call notification. Keep Pepper open on other builds.
 
-## Testing three-person voice calls
+## Three-person voice calls
 
-When everyone in an eligible three-person group is on the same home node and has a compatible app open, tap the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**. Joining uses direct connections, so the other participants can see your IP address.
+All three people need to use the same home node and have a compatible app open. Select the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**.
 
-Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keeping a group call in the background is currently unsupported.
+Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keep Pepper open during a group call. You can minimize the call to use other chats. Group calls support voice only.
 
 ## Start a conversation
 
