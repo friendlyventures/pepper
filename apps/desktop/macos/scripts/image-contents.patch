@@ -1,0 +1,10 @@
+--- ReactApple/Libraries/RCTUIKit/RCTUIImageView.m
++++ ReactApple/Libraries/RCTUIKit/RCTUIImageView.m
+@@ -22,4 +22,7 @@
+   if (self = [super initWithFrame:frame]) {
+     [self setLayer:[[CALayer alloc] init]];
+     [self setWantsLayer:YES];
++    // Fabric can reuse this image view and replace its rounded mask in one
++    // commit. Either implicit animation can blend the previous image back in.
++    self.layer.actions = @{@"contents": (id)NSNull.null, @"mask": (id)NSNull.null};
+   }
