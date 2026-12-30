@@ -134,8 +134,11 @@ impl Path {
         }
     }
 
-    fn mutually_ready(&mut self) -> bool {
-        if self.upgrade.acknowledged && !self.upgrade.reply {
+    fn video_ready(&mut self, late: bool) -> bool {
+        // A peer may attach after our own offer. Answer its probe even if
+        // we already started our handshake. Only late owners send probes.
+        let ready = !late || self.upgrade.acknowledged;
+        if ready && !self.upgrade.reply {
             return true;
         }
         let Some(link @ Link::Direct(..)) = &self.link else {
@@ -160,7 +163,7 @@ impl Path {
             upgrade.reply = false;
             upgrade.replied = Some(now);
         }
-        if upgrade.acknowledged {
+        if ready {
             return true;
         }
         // A peer can remain audio-only until its owner returns to the foreground.
@@ -330,7 +333,7 @@ impl Routes {
                 guard.stop();
             }
         } else if !path.video.as_ref().is_some_and(|track| track.retired())
-            && (!visual.late || path.mutually_ready())
+            && path.video_ready(visual.late)
             && path.video.is_none()
             && let Some(Link::Direct(session, cancel)) = &path.link
         {

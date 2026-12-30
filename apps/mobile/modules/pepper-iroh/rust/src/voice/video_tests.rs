@@ -19,6 +19,31 @@ fn select(h: u64, generation: u64, source: &str) -> Option<u64> {
 }
 
 #[test]
+fn early_owner_acknowledges_a_late_peer_in_both_directions() {
+    let _guard = DEVICES.lock().unwrap();
+    for caller in [true, false] {
+        let late = Device::new(caller);
+        let early = Device::open(!caller, true);
+        thread::scope(|s| {
+            let other = s.spawn(|| early.connect(&late));
+            assert!(late.connect(&early));
+            assert!(other.join().unwrap());
+        });
+        assert_eq!(info(early.0)["ready"], false);
+        assert!(select(early.0, 1, "camera").is_none());
+        assert!(video(late.0, r#"{"op":"upgrade"}"#).is_some());
+        wait(|| info(late.0)["ready"] == true && info(early.0)["ready"] == true);
+        assert_eq!(info(late.0)["local"], "off");
+        assert_eq!(info(early.0)["local"], "off");
+        assert!(select(late.0, 1, "screen").is_some());
+        wait(|| info(early.0)["remote"] == "screen");
+        assert!(video(late.0, r#"{"op":"detach"}"#).is_some());
+        assert!(select(late.0, 1, "camera").is_none());
+        audio(&late, &early);
+    }
+}
+
+#[test]
 fn late_video_requires_both_owners_and_keeps_audio() {
     let _guard = DEVICES.lock().unwrap();
     let a = Device::new(true);
