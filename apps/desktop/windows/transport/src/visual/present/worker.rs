@@ -168,6 +168,13 @@ impl Worker {
         self.lease.close()
     }
 
+    pub fn exit_code(&self) -> Option<u32> {
+        let mut code = 0;
+        unsafe {
+            GetExitCodeProcess(HANDLE(self.process.as_raw_handle()), &mut code).ok()?;
+        }
+        Some(code)
+    }
     pub fn running(&self) -> bool {
         unsafe { WaitForSingleObject(HANDLE(self.process.as_raw_handle()), 0) == WAIT_TIMEOUT }
     }
@@ -206,7 +213,7 @@ impl Worker {
             .encode_wide()
             .chain([0])
             .collect::<Vec<_>>();
-        let lease = super::profile::Lease::open(&path)?;
+        let lease = super::profile::Lease::open(&path).map_err(|_| "temporary profile")?;
         let mut args = format!(
             "pepper-transport.exe --visual-present-worker {} {} {}\0",
             lease.nonce, handles[0].0 as usize, handles[1].0 as usize

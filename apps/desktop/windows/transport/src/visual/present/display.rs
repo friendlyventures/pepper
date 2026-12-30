@@ -490,14 +490,18 @@ pub fn run(
 
 // Run only in the verified worker, against the broker's offscreen test HWND.
 // Decode a fixed, local 160x90 IDR. Never open a media source or accept pixels.
-pub(super) fn check(hwnd: u64, pid: u32) -> Check<()> {
+pub(super) fn check(hwnd: u64, pid: u32, stage: &mut i32) -> Check<()> {
+    *stage = 10;
     let rt = Foundation::start()?;
+    *stage = 11;
     let mut panel = Panel::new(hwnd, pid)?;
     let size = Size {
         width: 160,
         height: 90,
     };
+    *stage = 12;
     let mut decoder = Decoder::new(&rt, size)?;
+    *stage = 13;
     let mut frames = decoder.push(&Picture {
         timestamp_us: 0,
         keyframe: true,
@@ -516,6 +520,7 @@ pub(super) fn check(hwnd: u64, pid: u32) -> Check<()> {
         track,
         ..Default::default()
     };
+    *stage = 14;
     remote.upload(&panel.target, size, &frame.nv12)?;
     if !remote
         .buffer
@@ -536,6 +541,7 @@ pub(super) fn check(hwnd: u64, pid: u32) -> Check<()> {
             pan_x: 0.,
             pan_y: 0.,
         };
+        *stage = 15;
         panel.paint(
             View {
                 rect,
@@ -545,6 +551,7 @@ pub(super) fn check(hwnd: u64, pid: u32) -> Check<()> {
             &remote,
             &Channel::default(),
         )?;
+        *stage = 16;
         let mut actual = RECT::default();
         unsafe {
             GetClientRect(panel.child.0, &mut actual)?;
@@ -556,5 +563,6 @@ pub(super) fn check(hwnd: u64, pid: u32) -> Check<()> {
             return Err("Unexpected panel geometry".into());
         }
     }
+    *stage = 17;
     panel.hide()
 }

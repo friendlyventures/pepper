@@ -407,7 +407,11 @@ fn restricted() -> Check<()> {
     let (hwnd, pid) = match Header::read(&mut pipe)?.0 {
         Header::Host { hwnd, pid } => (hwnd, pid),
         Header::Check { hwnd, pid } => {
-            display::check(hwnd, pid)?;
+            // Only report fixed startup stages during the local probe.
+            let mut stage = 1;
+            if display::check(hwnd, pid, &mut stage).is_err() {
+                std::process::exit(stage);
+            }
             unsafe {
                 SetEvent(signal)?;
             }

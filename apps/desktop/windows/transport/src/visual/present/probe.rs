@@ -4,8 +4,8 @@ use super::{Header, worker};
 use std::time::{Duration, Instant};
 use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
 
-pub fn self_test() -> Result<(), &'static str> {
-    let (child, mut pipe, event) = worker::Worker::connect().map_err(|_| "restricted launch")?;
+pub fn self_test() -> super::Check<()> {
+    let (child, mut pipe, event) = worker::Worker::connect()?;
     let owner = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -55,13 +55,27 @@ pub fn self_test() -> Result<(), &'static str> {
             break;
         }
     }
+    let exit = child.exit_code();
     let closed = child.finish();
     unsafe {
         let _ = DestroyWindow(owner);
     }
     closed.map_err(|_| "worker or profile cleanup")?;
     if !painted {
-        return Err("isolated decode, paint, resize and hide");
+        let stage = match exit {
+            Some(1) => "worker token or inherited pipe",
+            Some(10) => "Media Foundation",
+            Some(11) => "child window or Direct2D",
+            Some(12) => "decoder initialization",
+            Some(13) => "synthetic frame decoding",
+            Some(14) => "synthetic pixel upload",
+            Some(15) => "paint",
+            Some(16) => "resize",
+            Some(17) => "hide",
+            Some(259) => "timeout",
+            _ => "startup or acknowledgement",
+        };
+        return Err(format!("{stage} (exit {exit:?})").into());
     }
     Ok(())
 }
