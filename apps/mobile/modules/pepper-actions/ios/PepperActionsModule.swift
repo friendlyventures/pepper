@@ -285,6 +285,9 @@ final class ContactMenuView: ExpoView {
 // Track the same recognizer that arbitrates with scrolling and swipe-to-reply.
 // Only animate the presentation layer, keeping layout and hit targets stable.
 private final class BubbleHold: UILongPressGestureRecognizer {
+  private static let delay = 0.12
+  private static let compression = 0.2
+  static let recognitionTime = delay + compression
   private let key = "bubblePress"
   private var feedback: UIImpactFeedbackGenerator?
   private var preparation: DispatchWorkItem?
@@ -304,15 +307,16 @@ private final class BubbleHold: UILongPressGestureRecognizer {
       self.preparedMenu?.layoutIfNeeded()
     }
     preparation = prepare
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: prepare)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay, execute: prepare)
     guard !UIAccessibility.isReduceMotionEnabled else { return }
     let press = CABasicAnimation(keyPath: "transform.scale")
     press.fromValue = 1
-    // Limit the vertical displacement on very tall or narrow bubbles.
-    press.toValue = max(0.88, 1 - 15 / max(view.bounds.width, view.bounds.height))
-    press.beginTime = view.layer.convertTime(CACurrentMediaTime(), from: nil) + 0.12
-    press.duration = 0.2
-    press.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    // Sink by a consistent width. Bound vertical travel for long transcripts
+    // so the pressed line doesn't slide away from the finger.
+    press.toValue = max(0.7, 1 - 15 / max(view.bounds.width, view.bounds.height / 2))
+    press.beginTime = view.layer.convertTime(CACurrentMediaTime(), from: nil) + Self.delay
+    press.duration = Self.compression
+    press.timingFunction = CAMediaTimingFunction(name: .linear)
     press.fillMode = .forwards
     press.isRemovedOnCompletion = false
     view.layer.add(press, forKey: key)
@@ -338,7 +342,7 @@ private final class BubbleHold: UILongPressGestureRecognizer {
       let release = CABasicAnimation(keyPath: "transform.scale")
       release.fromValue = scale
       release.toValue = 1
-      release.duration = 0.16
+      release.duration = 0.2
       release.timingFunction = CAMediaTimingFunction(name: .easeOut)
       view?.layer.add(release, forKey: "bubbleRelease")
     }
@@ -379,7 +383,7 @@ final class MessageActionsView: ExpoView {
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     let hold = BubbleHold(target: self, action: #selector(held))
-    hold.minimumPressDuration = 0.32
+    hold.minimumPressDuration = BubbleHold.recognitionTime
     hold.allowableMovement = 8
     addGestureRecognizer(hold)
   }

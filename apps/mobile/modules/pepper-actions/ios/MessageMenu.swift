@@ -138,6 +138,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
   private var croppedTop = false
   private var croppedBottom = false
   private let edgeFade = CAGradientLayer()
+  private let backdrop = UIVisualEffectView()
   private let dim = UIControl()
   private let strip = UIStackView()
   private let actions = UIStackView()
@@ -176,9 +177,12 @@ final class MessageMenu: UIView, UITextViewDelegate {
     super.init(frame: window.bounds)
     accessibilityViewIsModal = true
     autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    backdrop.frame = bounds
+    backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    backdrop.isUserInteractionEnabled = false
+    addSubview(backdrop)
     dim.frame = bounds
     dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    dim.backgroundColor = .black.withAlphaComponent(0.55)
     dim.addAction(UIAction { [weak self] _ in self?.tapOutside() }, for: .touchUpInside)
     dim.accessibilityLabel = "Dismiss message actions"
     addSubview(dim)
@@ -347,18 +351,19 @@ final class MessageMenu: UIView, UITextViewDelegate {
       area.size.height = min(area.height, keyboard.minY - area.minY - 8)
     }
     // Keep the preview in place while text selection hides the reaction tray.
-    let top = bubble.choices.isEmpty ? 0.0 : 64.0
-    let space = max(0, area.height - top - 12)
+    let top = bubble.choices.isEmpty ? 0.0 : 60.0
+    let gap: CGFloat = 8
+    let space = max(0, area.height - top - gap)
     let actionHeight = rowHeight * CGFloat(actions.arrangedSubviews.count)
     let menuHeight = min(actionHeight + 16, max(60, space - min(source.height, 56)))
     let trayHeight = expanded ? min(area.height, 366) : 52
     // Keep the message attached below the picker whenever even one line
     // fits. With the keyboard up, give the grid the available height.
-    let room = expanded ? area.height - trayHeight - 12 : space - menuHeight
+    let room = expanded ? area.height - trayHeight - gap : space - menuHeight
     let height = min(source.height, max(0, room))
-    let anchor = max(area.minY + top, min(source.minY, area.maxY - menuHeight - 12 - height))
-    let trayY = expanded ? min(anchor - 64, area.maxY - height - trayHeight - 12) : anchor - 64
-    let y = expanded ? max(area.minY, trayY) + trayHeight + 12 : anchor
+    let anchor = max(area.minY + top, min(source.minY, area.maxY - menuHeight - gap - height))
+    let trayY = expanded ? min(anchor - top, area.maxY - height - trayHeight - gap) : anchor - top
+    let y = expanded ? max(area.minY, trayY) + trayHeight + gap : anchor
     let x = max(area.minX, min(source.minX, area.maxX - source.width))
     preview.isHidden = height < min(34, source.height)
     // A handle extends above the first line and below the last one.
@@ -366,17 +371,20 @@ final class MessageMenu: UIView, UITextViewDelegate {
     preview.frame = CGRect(x: x, y: y, width: source.width, height: height)
     updateFade()
 
-    func aligned(_ width: CGFloat) -> CGFloat {
-      let ideal = bubble.outgoing ? preview.frame.maxX - width : preview.frame.minX
-      return max(area.minX, min(ideal, area.maxX - width))
+    func aligned(_ x: CGFloat, width: CGFloat) -> CGFloat {
+      max(area.minX + 12, min(x, area.maxX - width - 12))
     }
-    let width = min(area.width - 16, 248)
-    menu.frame = CGRect(x: aligned(width), y: y + height + 12, width: width, height: menuHeight)
+    let width = min(area.width - 24, 248)
+    let menuX = bubble.outgoing ? preview.frame.maxX - width : preview.frame.minX
+    menu.frame = CGRect(x: aligned(menuX, width: width), y: y + height + gap, width: width, height: menuHeight)
     actionScroll.frame = menu.bounds.insetBy(dx: 4, dy: 8)
     actions.frame = CGRect(x: 0, y: 0, width: actionScroll.bounds.width, height: actionHeight)
     actionScroll.contentSize = actions.frame.size
-    let trayWidth = min(area.width - 16, 364)
-    tray.frame = CGRect(x: aligned(trayWidth), y: max(area.minY, trayY), width: trayWidth, height: trayHeight)
+    // The tray blooms from the edge facing the centre of the chat. The
+    // action list below stays aligned to the outer edge of the message.
+    let trayWidth = min(area.width - 24, 364)
+    let trayX = bubble.outgoing ? preview.frame.minX - 26 : preview.frame.maxX + 26 - trayWidth
+    tray.frame = CGRect(x: aligned(trayX, width: trayWidth), y: max(area.minY, trayY), width: trayWidth, height: trayHeight)
     more.frame = CGRect(x: trayWidth - 50, y: 4, width: 44, height: 44)
     let stripWidth = trayWidth - 56
     strip.frame = CGRect(x: 6, y: 4, width: stripWidth, height: 44)
@@ -460,64 +468,93 @@ final class MessageMenu: UIView, UITextViewDelegate {
     previousEditor = window.editingView
     window.addSubview(self)
     layoutIfNeeded()
-    preview.alpha = 0
+    let motion = !UIAccessibility.isReduceMotionEnabled
+    let blur = !UIAccessibility.isReduceTransparencyEnabled
+    dim.backgroundColor = .black.withAlphaComponent(blur ? 0.17 : 0.55)
     dim.alpha = 0
-    let trayEffect = tray.effect
+    UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .curveEaseInOut]) {
+      if blur { self.backdrop.effect = UIBlurEffect(style: .systemUltraThinMaterial) }
+      self.dim.alpha = 1
+    }
+
+    // Take over at the last presentation scale in one transaction. Leaving
+    // the real message visible behind the blur would create a second halo.
+    let destination = preview.frame
+    if motion {
+      preview.frame = source
+      if let bubble {
+        let rect = convert(source, to: bubble)
+        preview.transform = CGAffineTransform(scaleX: pressedScale, y: pressedScale)
+        preview.transform.ty = (rect.midY - bubble.bounds.midY) * (pressedScale - 1)
+      }
+      menu.transform = CGAffineTransform(translationX: source.midX - destination.midX,
+                                         y: source.maxY - menu.center.y)
+        .scaledBy(x: 0.01, y: 0.01)
+    } else {
+      preview.alpha = 0
+    }
+    bubble?.alpha = 0.01
     let menuEffect = menu.effect
-    tray.effect = nil
     menu.effect = nil
     actionScroll.alpha = 0
-    strip.alpha = 0
-    more.alpha = 0
-    let destination = preview.frame
-    let animateMotion = !UIAccessibility.isReduceMotionEnabled
-    let sourceRect = bubble.map { convert(source, to: $0) } ?? .zero
-    if animateMotion {
-      // Animate the viewport itself, keeping the snapshot at its source
-      // width. A tall message starts at its full height, not pre-cropped.
-      preview.frame = source
-      preview.layer.mask = nil
-      if let bubble {
-        if source.size != destination.size || croppedTop || croppedBottom {
-          prepareViewport(on: bubble, in: sourceRect)
-        }
-        bubble.transform = CGAffineTransform(scaleX: pressedScale, y: pressedScale)
-        preview.transform = bubble.transform
-        preview.transform.ty = (sourceRect.midY - bubble.bounds.midY) * (pressedScale - 1)
-      }
-      let dx = source.midX - destination.midX
-      menu.transform = CGAffineTransform(translationX: dx, y: source.maxY - destination.maxY)
-        .scaledBy(x: 0.86, y: 0.86)
-      tray.transform = CGAffineTransform(translationX: dx, y: source.minY - destination.minY)
-        .scaledBy(x: 0.86, y: 0.86)
+    UIView.animate(withDuration: motion ? 0.05 : 0.15) {
+      self.menu.effect = menuEffect
+      self.actionScroll.alpha = 1
     }
-    UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0) {
-      self.dim.alpha = 1
+    revealTray(over: destination, motion: motion)
+    UIView.animate(withDuration: motion ? 0.42 : 0.15, delay: 0,
+                   usingSpringWithDamping: 0.78, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
       self.preview.alpha = 1
       self.preview.transform = .identity
       self.preview.frame = destination
-      if animateMotion {
-        self.bubble?.transform = self.contentTransform(from: self.source)
-        self.viewportMask?.frame = CGRect(origin: sourceRect.origin, size: destination.size)
-      } else {
-        self.bubble?.alpha = 0.01
-      }
-      self.tray.effect = trayEffect
-      self.menu.effect = menuEffect
-      self.actionScroll.alpha = 1
-      self.strip.alpha = 1
-      self.more.alpha = 1
       self.menu.transform = .identity
-      self.tray.transform = .identity
     } completion: { _ in
       guard !self.closing else { return }
-      self.bubble?.alpha = 0.01
-      self.bubble?.transform = .identity
-      self.restoreViewport()
       self.opening = false
       self.updateFade()
     }
     UIAccessibility.post(notification: .screenChanged, argument: tray.isHidden ? actions.arrangedSubviews.first : strip.arrangedSubviews.first)
+  }
+
+  private func revealTray(over message: CGRect, motion: Bool) {
+    guard !tray.isHidden else { return }
+    let effect = tray.effect
+    tray.effect = nil
+    strip.alpha = 0
+    more.alpha = 0
+    UIView.animate(withDuration: 0.15, delay: motion ? 0.1 : 0) {
+      self.tray.effect = effect
+      self.strip.alpha = 1
+      self.more.alpha = 1
+    }
+    guard motion else { return }
+    let frame = tray.frame
+    let stripFrame = strip.frame
+    let moreFrame = more.frame
+    let tip = bubble?.outgoing == true ? message.minX : message.maxX
+    let radius = frame.height / 2
+    let origin = min(max(tip - radius, frame.minX), frame.maxX - frame.height)
+    let offset = origin - frame.minX
+    // Grow the glass from a circle. Counter-move the contents so their
+    // centres stay put rather than squeezing emoji as the bar widens.
+    tray.frame = CGRect(x: origin, y: frame.minY, width: frame.height, height: frame.height)
+    strip.frame = stripFrame.offsetBy(dx: -offset, dy: 0)
+    more.frame = moreFrame.offsetBy(dx: -offset, dy: 0)
+    UIView.animate(withDuration: 0.5, delay: 0.11, usingSpringWithDamping: 0.78, initialSpringVelocity: 0,
+                   options: [.allowUserInteraction]) {
+      self.tray.frame = frame
+      self.strip.frame = stripFrame
+      self.more.frame = moreFrame
+    }
+    for item in strip.arrangedSubviews + [more] where !item.isHidden {
+      let x = item === more ? moreFrame.midX : stripFrame.minX + item.center.x
+      let distance = abs(x - (offset + radius)) / frame.width
+      item.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
+      UIView.animate(withDuration: 0.3, delay: 0.01 + 0.3 * distance,
+                     usingSpringWithDamping: 0.68, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
+        item.transform = .identity
+      }
+    }
   }
 
   private func react(_ emoji: String, from label: UILabel?) {
@@ -675,6 +712,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
     // Cropped or interrupted previews still need the viewport transition.
     UIView.animate(withDuration: reacting ? fade : duration, delay: 0,
                    options: [.beginFromCurrentState, .curveEaseInOut]) {
+      self.backdrop.effect = nil
       self.dim.alpha = 0
       self.preview.alpha = 0
     }
@@ -683,10 +721,14 @@ final class MessageMenu: UIView, UITextViewDelegate {
       self.bubble?.alpha = 1
       if let bubble = self.bubble { self.viewportMask?.frame = bubble.bounds }
       if let returnFrame {
+        let travel = returnFrame.minY - self.preview.frame.minY
+        self.preview.transform = .identity
         self.preview.contentOffset = .zero
         self.preview.frame = returnFrame
-        self.tray.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
-        self.menu.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+        self.tray.transform = CGAffineTransform(translationX: 0, y: travel)
+          .scaledBy(x: 0.9, y: 0.9)
+        self.menu.transform = CGAffineTransform(translationX: 0, y: returnFrame.maxY - self.menu.center.y)
+          .scaledBy(x: 0.01, y: 0.01)
       }
     } completion: { _ in
       self.restoreViewport()
