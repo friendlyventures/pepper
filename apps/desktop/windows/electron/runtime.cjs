@@ -379,24 +379,25 @@ async function voiceAvailable() {
   if (!['win32', 'linux'].includes(process.platform) || smoke) return false;
   const file = binary('transport');
   const mode = await require('./voice.cjs').probe(file);
-  // Linux audio requires the helper's device preflight. The Windows
-  // presenter and camera permission checks below require native HWNDs.
-  if (process.platform === 'linux' && mode !== 'audio') return false;
+  // Linux audio requires the helper's device preflight.
+  if (process.platform === 'linux' && !['audio', 'visual'].includes(mode)) return false;
   if (mode !== 'audio' && mode !== 'visual') return mode;
   return { mode, group: await require('./voice-group.cjs').groupProbe(file) };
 }
 
-function visualHost(win) {
+function visualHost(win, linux) {
   const { screen, dialog } = require('electron');
   const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   return {
     visible,
     focused: () => visible() && win.isFocused(),
-    cameraAllowed: () => systemPreferences.getMediaAccessStatus('camera') === 'granted',
-    owner: () => ({ hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid }),
+    cameraAllowed: () => linux ? linux.camera : systemPreferences.getMediaAccessStatus('camera') === 'granted',
+    owner: () => linux ? { linux: true } :
+      { hwnd: win.getNativeWindowHandle().readBigUInt64LE().toString(), pid: process.pid },
+    broker: linux ? (stdio, control) => require('./linux-visual.cjs').broker(win, stdio, control) : undefined,
     size() {
       const area = win.getContentBounds();
-      return { ...area, scale: screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
+      return { ...area, scale: linux ? 1 : screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
     },
     async confirmCamera() {
       if (!visible()) return false;
@@ -411,14 +412,30 @@ function visualHost(win) {
 
 function install(win, clock = null, capabilities = false) {
   const voiceEnabled = capabilities.mode ?? capabilities;
+  const linux = process.platform === 'linux' && voiceEnabled === 'visual' &&
+    { camera: false, screen: false, encode: false };
   const visuals = voiceEnabled === 'visual' && require('./voice-visual.cjs').readiness(
-    () => require('./voice.cjs').visualProbe(binary('transport')),
-    (ready, camera) => {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
-        win.webContents.send('runtime:visual-ready', ready, camera === true);
+    async () => {
+      if (!await require('./voice.cjs').visualProbe(binary('transport'))) return false;
+      if (!linux) return true;
+      const proof = await require('./linux-video.cjs').probe();
+      linux.encode = proof.send === true;
+      linux.screen = linux.encode && proof.screen === true;
+      return proof.receive === true;
     },
-    async () => systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
-      require('./voice.cjs').cameraProbe(binary('transport')));
+    (ready, camera) => {
+      if (linux && !ready) voice?.hide();
+      if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.getURL() === appURL)
+        win.webContents.send('runtime:visual-ready', ready, camera === true, !linux || linux.screen);
+    },
+    async () => {
+      if (linux) {
+        linux.camera = linux.encode && await require('./linux-video.cjs').cameraPresent() === true;
+        return linux.camera;
+      }
+      return systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
+        require('./voice.cjs').cameraProbe(binary('transport'));
+    });
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => process.platform === 'linux' || systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
@@ -428,7 +445,7 @@ function install(win, clock = null, capabilities = false) {
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
     }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
-    voiceEnabled === 'visual' ? visualHost(win) : undefined, capabilities.group === true);
+    voiceEnabled === 'visual' ? visualHost(win, linux) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && capabilities;
   }
@@ -440,6 +457,8 @@ function install(win, clock = null, capabilities = false) {
         check(visuals && visuals.ready());
       if (args[0] === 'mediaPermission' || (args[0] === 'camera' && args[2] === true))
         check(visuals && visuals.camera());
+      if (linux && (args[0] === 'screenIntent' || (args[0] === 'screen' && args[2] === true)))
+        check(linux.screen);
       return voice.call(...args);
     });
     powerMonitor.on('suspend', voice.reset);

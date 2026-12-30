@@ -41,8 +41,11 @@ function probeFeature(binary, run, argument, version, timeout) {
 
 // One process for one call. A Close can interrupt even a blocked driver or
 // handshake without affecting chat. No playback samples are sent over IPC.
-function worker(binary, launch, onExit) {
-  const proc = launch(binary, ['--voice'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+function worker(binary, launch, onExit, broker) {
+  const stdio = ['pipe', 'pipe', 'ignore'];
+  if (broker) stdio.push('pipe', 'pipe');
+  const proc = launch(binary, ['--voice'], { windowsHide: true, stdio });
+  let video;
   const pending = [];
   const controls = new Map();
   let sequence = 0;
@@ -51,6 +54,7 @@ function worker(binary, launch, onExit) {
   function stop() {
     if (closed) return;
     closed = true;
+    video?.close();
     proc.stdin.destroy();
     proc.kill();
     for (const item of pending.splice(0)) {
@@ -151,7 +155,11 @@ function worker(binary, launch, onExit) {
     const timeout = command.op === 'offer' ? 5500 : command.op === 'connect' ? 11500 : 3000;
     return control('group', JSON.stringify(command), 8, timeout);
   }
-  return { send, stop, home, visual, group };
+  if (broker) {
+    try { video = broker(proc.stdio, visual); }
+    catch { stop(); throw unavailable(); }
+  }
+  return { send, stop, home, visual: video?.request ?? visual, group };
 }
 
 function audioControls(binary, win) {
@@ -329,7 +337,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
         tones?.close(id);
         if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
-      });
+      }, op === 'openMedia' ? host?.broker : undefined);
       active = session;
       if (op === 'groupOpen') {
         session.group = require('./voice-group.cjs').groupSession(id, session.worker, () => {

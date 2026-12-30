@@ -18,11 +18,13 @@ const voice = capabilities.mode ?? capabilities;
 const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 let visualReady = false;
 let cameraReady = false;
+let screenReady = false;
 let preparedScreen;
-if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera) => {
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera, screen) => {
   visualReady = ready === true;
   if (!visualReady) preparedScreen = undefined;
   cameraReady = visualReady && camera === true;
+  screenReady = visualReady && screen === true;
 });
 module.exports = {
   ...(voice && {
@@ -44,6 +46,7 @@ module.exports = {
       ...(voice === 'visual' && {
         voiceVisualReady: () => visualReady,
         voiceCameraReady: () => cameraReady,
+        voiceScreenReady: () => screenReady,
         voiceMediaPermission: async () => navigator.userActivation.isActive &&
           ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
@@ -51,7 +54,7 @@ module.exports = {
         voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
         // Keep one explicit call-and-share gesture through ringing. The
         // main process still requires a focused, live direct session, a
-        // presenter grant and the Windows picker before capture.
+        // presenter grant and the system picker before capture.
         voicePrepareScreen(id) {
           if (!visualReady || !navigator.userActivation.isActive || typeof id !== 'string' ||
               !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) return false;

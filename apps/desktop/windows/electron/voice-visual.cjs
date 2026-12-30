@@ -63,6 +63,7 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     return stopped.then(result => result?.ok === true);
   }
   function hide() {
+    send.withdraw?.();
     void stop();
     return request({ op: 'scene', rect: null });
   }
@@ -83,6 +84,8 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     camera &&= live.peerMedia?.video === true;
     share &&= live.peerMedia?.screenReceive === true;
     receive &&= live.peerMedia?.screenSend === true;
+    if ((latest.remote === 'camera' && !camera) || (latest.remote === 'screen' && !receive))
+      send.withdraw?.();
     automatic &&= live.camera === true;
     if (permit && command.action === 'screen' && command.id === account.id &&
       command.enabled === true && sent >= permit.start) permit.requested = true;
@@ -95,15 +98,18 @@ function mediaSession(account, caller, host, send, cameraConsent) {
   }
 
   async function status() {
-    if (!fresh()) return unavailable;
+    if (!fresh()) { send.status?.(null); return unavailable; }
     const ticket = revision;
     const s = await request({ op: 'status' });
-    if (!fresh()) return unavailable;
+    if (!fresh()) { send.status?.(null); return unavailable; }
     if (ticket !== revision) return latest;
     const n = s?.ready === true && Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : 0;
     if (generation && n !== generation) void stop();
     generation = n;
-    if (!n) return latest = unavailable;
+    if (!n) {
+      send.status?.(null);
+      return latest = unavailable;
+    }
     const remote = (s.remote === 'camera' ? camera : receive) ? source(s.remote) : 'off';
     const result = { generation, ready: true, local: source(s.local), remote };
     const { remoteWidth: w, remoteHeight: h } = s;
@@ -112,6 +118,7 @@ function mediaSession(account, caller, host, send, cameraConsent) {
       result.remoteWidth = w;
       result.remoteHeight = h;
     }
+    send.status?.(s, result, fresh);
     return latest = result;
   }
 
