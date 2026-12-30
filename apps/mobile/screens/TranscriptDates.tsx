@@ -23,6 +23,7 @@ type Geometry = { days: Marker[]; tops: Record<number, number> };
 // cell is -(y + height), relative to the bottom of the scrollable content.
 // Only publish day boundaries, and only once per batch of layout changes.
 function dateRegistry(geometry: SharedValue<Geometry>) {
+  const heights = new Map<string, number>();
   const cells = new Map<string, number>();
   let rows = new Map<string, { stamp: number; separator: boolean }>();
   let frame: number | undefined;
@@ -52,8 +53,9 @@ function dateRegistry(geometry: SharedValue<Geometry>) {
       rows = new Map(items.map((row, i) => [albumKey(row), { stamp: row.createdAt, separator: starts[i] }]));
       schedule();
     },
-    place(key: string, top: number) { cells.set(key, top); schedule(); },
-    remove(key: string) { cells.delete(key); schedule(); },
+    heights,
+    place(key: string, top: number, height: number) { heights.set(key, height); cells.set(key, top); schedule(); },
+    remove(key: string) { heights.delete(key); cells.delete(key); schedule(); },
     dispose() {
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
@@ -111,7 +113,7 @@ export const DateCell: Renderer = function DateCell(props) {
   useLayoutEffect(() => () => registry.remove(cellKey), [registry, cellKey]);
   const layout: NonNullable<typeof onLayout> = event => {
     const { y, height } = event.nativeEvent.layout;
-    registry.place(cellKey, inset - y - height);
+    registry.place(cellKey, inset - y - height, height);
     onLayout?.(event);
   };
   return grouped ? <GroupCell {...props} onLayout={layout} /> :
