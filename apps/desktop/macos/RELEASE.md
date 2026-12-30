@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.28 beta
+
+- If the other person answers from the lock screen, they can open Pepper on that phone and turn on video or share their screen during a direct call. Both people need compatible apps and Pepper Node 1.1.7 or later.
+
 ## Pepper 1.1.27 beta
 
 - Start a voice or video call from a profile. In a direct call, choose Share to show a window or screen. Switch to your camera or turn both off to keep talking.
