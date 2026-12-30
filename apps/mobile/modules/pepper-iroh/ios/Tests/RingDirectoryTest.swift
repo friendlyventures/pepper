@@ -1,6 +1,7 @@
 // swiftc -j 1 RingState.swift RingDirectory.swift Tests/RingDirectoryTest.swift -o /tmp/ring-names && /tmp/ring-names
 // Only synthetic labels and a disposable file. No device, contacts or push.
 import Foundation
+import UserNotifications
 
 @main struct RingDirectoryTest {
   static func main() throws {
@@ -40,12 +41,13 @@ import Foundation
     let duplicate = try JSONSerialization.data(withJSONObject: [good, good])
     precondition(!cache.replace(duplicate, revision: "third"))
     precondition(cold.label(peer, revision: "third") == nil)
-    for active in [false, true] {
-      for available in [false, true] {
-        precondition(!RingDirectory.Visibility.hidden.permits(active: active, protectedData: available))
-        precondition(RingDirectory.Visibility.always.permits(active: active, protectedData: available))
-        precondition(RingDirectory.Visibility.unlockedOnly.permits(active: active, protectedData: available)
-                     == (active && available))
+    for preview in [UNShowPreviewsSetting.always, .whenAuthenticated, .never] {
+      precondition(RingDirectory.permitsCallerID(.authorized, .enabled, preview) == (preview != .never))
+      for permission in [UNAuthorizationStatus.denied, .notDetermined, .provisional] {
+        precondition(!RingDirectory.permitsCallerID(permission, .enabled, preview))
+      }
+      for alerts in [UNNotificationSetting.disabled, .notSupported] {
+        precondition(!RingDirectory.permitsCallerID(.authorized, alerts, preview))
       }
     }
     print("Ring authentication, peer and registration binding, cold cache, purge and lock privacy passed")

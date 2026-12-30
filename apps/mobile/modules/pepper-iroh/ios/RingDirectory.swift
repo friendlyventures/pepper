@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 // The app projects approved contact labels only. Never consult Contacts,
 // the ordinary mailbox or an address supplied in the push.
@@ -24,14 +25,13 @@ struct RingDirectory {
 
   var empty: Bool { labels.isEmpty }
 
-  // Protected data can remain available briefly after locking. A
-  // restricted preview therefore also needs an active Pepper scene.
-  enum Visibility {
-    case hidden, unlockedOnly, always
-
-    func permits(active: Bool, protectedData: Bool) -> Bool {
-      self == .always || (self == .unlockedOnly && active && protectedData)
-    }
+  // CallKit caller ID is separate from notification content. Do not
+  // infer device authentication from Pepper's foreground state or assume
+  // that CallKit redacts a submitted name while the device is locked.
+  static func permitsCallerID(_ authorization: UNAuthorizationStatus, _ lockScreen: UNNotificationSetting,
+                              _ previews: UNShowPreviewsSetting) -> Bool {
+    authorization == .authorized && lockScreen == .enabled &&
+      (previews == .always || previews == .whenAuthenticated)
   }
 
   // A new random revision invalidates the previous snapshot even if
@@ -68,8 +68,6 @@ struct RingDirectory {
 }
 
 #if os(iOS)
-import UserNotifications
-import UIKit
 import CallKit
 
 extension AppleRing {
@@ -120,8 +118,8 @@ extension AppleRing {
     session.named = name != nil
   }
 
-  // A lock may race a foreground lookup. Revoke its ticket on every
-  // transition and check the current system policy again before disclosing.
+  // A return from Settings can change the policy mid-call. Invalidate
+  // pending lookups and recheck before submitting a name again.
   @objc func visibilityChanged(_ event: Notification) {
     queue.async {
       guard let call = self.call else { return }
@@ -140,24 +138,14 @@ extension AppleRing {
     Self.io.async { [weak session] in
       guard let name = Self.names.label(peer, revision: revision) else { return }
       UNUserNotificationCenter.current().getNotificationSettings { [weak session] settings in
-        guard settings.authorizationStatus == .authorized else { return }
-        let visibility: RingDirectory.Visibility
-        switch settings.showPreviewsSetting {
-        case .always: visibility = settings.lockScreenSetting == .enabled ? .always : .unlockedOnly
-        case .whenAuthenticated: visibility = .unlockedOnly
-        default: visibility = .hidden
-        }
-        DispatchQueue.main.async { [weak session] in
-          let app = UIApplication.shared
-          guard visibility.permits(active: app.applicationState == .active,
-                                   protectedData: app.isProtectedDataAvailable) else { return }
-          self.queue.async { [weak session] in
-            guard let session, self.call === session, session.lookup == ticket else { return }
-            self.poll(session)
-            guard self.call === session, session.lookup == ticket,
-                  session.state.verifiedPeer == peer, self.directoryRevision == revision else { return }
-            self.rename(session, name)
-          }
+        guard RingDirectory.permitsCallerID(settings.authorizationStatus, settings.lockScreenSetting,
+                                            settings.showPreviewsSetting) else { return }
+        self.queue.async { [weak session] in
+          guard let session, self.call === session, session.lookup == ticket else { return }
+          self.poll(session)
+          guard self.call === session, session.lookup == ticket,
+                session.state.verifiedPeer == peer, self.directoryRevision == revision else { return }
+          self.rename(session, name)
         }
       }
     }
