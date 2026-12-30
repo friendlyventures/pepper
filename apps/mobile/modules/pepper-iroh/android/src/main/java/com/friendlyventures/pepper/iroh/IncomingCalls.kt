@@ -31,6 +31,7 @@ internal object IncomingCalls {
     var system: SystemCall? = null
     var audio: VoiceAudioIO? = null
     var posted = false
+    var releaseJob: (() -> Unit)? = null
     var visibleAfter = Long.MAX_VALUE
     var renewAt = 0L
     var muted = false
@@ -39,20 +40,22 @@ internal object IncomingCalls {
   @Volatile private var session: Session? = null
   val ownsAlert get() = session != null
   private fun now() = System.currentTimeMillis()
+  private fun preferences(app: Context) = app.getSharedPreferences("pepper-ring-installation", Context.MODE_PRIVATE)
+  private fun wake(app: Context, value: String) = preferences(app).edit().putString("lastWake", value).apply()
   private fun changed(token: Boolean = false) {
     runCatching { listener.get()?.ringChanged(token) }
   }
 
   fun configure(app: Context, input: String): Boolean {
     val config = RingConfig.parse(input, now()) ?: return false
-    if (!supportsRinging || !RingAlerts(app).allowed()) return false
+    if (!supportsRinging || !RingAlerts(app).allowed(create = true)) return false
     val store = RingStore(app)
     val previous = session?.inbox ?: store.read(now())
-    val next = RingInbox(config)
+    val next = RingInbox(config, preferences(app).getString("fid", null))
     if (previous != null && previous.config.same(config)) {
       next.pending = previous.pending
       next.stopped.putAll(previous.stopped)
-      if (previous.config.expires == config.expires) return true
+      if (previous.config.expires == config.expires && previous.installation == next.installation) return true
     } else {
       clear(app)
     }
@@ -68,6 +71,7 @@ internal object IncomingCalls {
       RingAlerts(app).cancel()
     } finally {
       RingStore(app).erase()
+      preferences(app).edit().remove("lastWake").apply()
       changed(invalidated)
     }
   }
@@ -84,19 +88,32 @@ internal object IncomingCalls {
     val s = session
     val config = s?.inbox?.config ?: RingStore(app).read(now())?.config
     return JSONObject().put("active", s != null).put("available", available)
+      .put("lastWake", preferences(app).getString("lastWake", null))
       .put("pairing", config?.pairing).put("expiresAt", config?.expires)
       .put("callId", s?.progress?.callId ?: JSONObject.NULL)
       .put("state", s?.progress?.state ?: "idle")
       .put("muted", s?.muted ?: false).toString()
   }
 
-  fun present(app: Context, event: String, expires: Long): Boolean {
+  fun present(app: Context, event: String, expires: Long, cold: Boolean = false): Boolean {
+    fun refuse(reason: String): Boolean {
+      if (cold) wake(app, reason)
+      return false
+    }
     session?.let { return it.ticket.matches(event, expires) }
-    if (!supportsRinging || !RingAlerts(app).allowed()) return false
+    if (!supportsRinging) return false
+    if (cold) wake(app, "received")
     val store = RingStore(app)
-    val inbox = store.read(now()) ?: return false
-    val ticket = inbox.present(event, expires, now()) ?: return false
-    val s = open(app, inbox, ticket) ?: return false
+    val inbox = store.read(now()) ?: return refuse("unregistered")
+    if (!RingAlerts(app).allowed(create = true)) return refuse("unavailable")
+    val ticket = inbox.present(event, expires, now()) ?: return refuse("expired")
+    if (!VoiceAudioIO.available(app)) return refuse("busy")
+    val s = open(app, inbox, ticket) ?: return refuse("failed")
+    if (cold) {
+      wake(app, "resolving")
+      store.write(inbox)
+      RingResolution.schedule(app)
+    }
     poll(s)
     return session === s
   }
@@ -113,6 +130,20 @@ internal object IncomingCalls {
       CallTones.systemRing()
       changed()
     }
+  }
+
+  // The scheduled job carries no payload. A cold start after process death
+  // must still have its original, unexpired encrypted ticket and pass the
+  // same owner authentication. Never restore a previously answered call.
+  fun retainRing(app: Context, done: () -> Unit) {
+    if (session == null) {
+      val pending = RingStore(app).read(now())?.pending
+      if (pending != null) present(app, pending.event, pending.expires)
+    }
+    val s = session
+    if (s == null || s.progress.answered || !s.ticket.valid(now())) return done()
+    s.releaseJob?.invoke()
+    s.releaseJob = done
   }
 
   // A notification can outlive its process. Re-resolve from scratch using
@@ -138,6 +169,9 @@ internal object IncomingCalls {
       return false
     }
     s.service = service
+    s.releaseJob?.invoke()
+    s.releaseJob = null
+    wake(s.app, "answered")
     s.system?.answered()
     s.visibleAfter = SystemClock.elapsedRealtime() + 2000
     s.inbox.retire(s.ticket.event, s.ticket.expires, now())
@@ -149,18 +183,25 @@ internal object IncomingCalls {
 
   fun receive(app: Context, intent: Intent): Boolean {
     when (intent.action) {
-      "invalidate" -> clear(app, invalidated = true)
+      "invalidate" -> {
+        val bound = session?.inbox ?: RingStore(app).read(now())
+        if (bound?.invalidatedBy(intent.getStringExtra("previous")) != false) clear(app, invalidated = true)
+      }
       "ring", "stop" -> {
         val event = intent.getStringExtra("event") ?: return false
         val expires = intent.getStringExtra("expires")?.toLongOrNull() ?: return false
-        if (intent.action == "ring") return present(app, event, expires)
+        if (intent.action == "ring") return present(app, event, expires, cold = true)
         val s = session
         if (s != null && s.ticket.matches(event, expires)) {
           // Stop may mean another device answered, or that our own answer
           // won the race. Only the authenticated worker may end a winner.
-          if (!s.progress.answered) finish(s)
+          if (!s.progress.answered) {
+            finish(s)
+            wake(app, "stopped")
+          }
         } else {
           val inbox = s?.inbox ?: RingStore(app).read(now()) ?: return false
+          if (s == null && event !in inbox.stopped) wake(app, "stopped")
           if (inbox.retire(event, expires, now())) RingAlerts(app).cancel()
           RingStore(app).write(inbox)
         }
@@ -234,6 +275,7 @@ internal object IncomingCalls {
       RingStore(s.app).write(s.inbox)
       s.alerts.incoming(s.ticket)
       s.posted = true
+      wake(s.app, "posted")
       s.visibleAfter = elapsed + 2000
       // Never add a raw wake or a resolving ticket to Telecom. The user's
       // existing CallStyle notification remains the primary ring surface.
@@ -287,6 +329,9 @@ internal object IncomingCalls {
   private fun finish(s: Session, forget: Boolean = false) {
     if (session !== s) return
     session = null
+    s.releaseJob?.invoke()
+    s.releaseJob = null
+    if (!s.posted && !s.progress.answered) wake(s.app, "failed")
     s.system?.close()
     s.lease.finish()
     RingNative.audio(s.handle, false, true)

@@ -8,7 +8,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -85,7 +90,7 @@ internal class RingAlerts(private val context: Context) {
     val answer = PendingIntent.getForegroundService(context, NOTICE,
       Intent(context, RingService::class.java).setAction("answer").putExtra("nonce", ticket.nonce),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
-    val notification = base(INCOMING).setTimeoutAfter(remaining)
+    val notification = base(INCOMING).setOnlyAlertOnce(false).setTimeoutAfter(remaining)
       .setStyle(Notification.CallStyle.forIncomingCall(person("Pepper voice call"),
         button("decline", ticket.nonce), answer)).build()
     manager.notify(RING_TAG, NOTICE, notification)
@@ -103,6 +108,51 @@ internal class RingAlerts(private val context: Context) {
   }
 }
 
+// The owner may need several direct/relay attempts to authenticate the
+// invitation. Keep that work eligible after Firebase and goAsync return.
+// No FGS, mic, credentials, call IDs, persisted work or retry on expiry.
+class RingResolution : JobService() {
+  companion object {
+    fun schedule(app: Context) {
+      if (Build.VERSION.SDK_INT < 31) return
+      // Quota or OEM refusal must not cancel the already running resolver.
+      runCatching {
+        val job = JobInfo.Builder(0x50455052, ComponentName(app, RingResolution::class.java))
+          .setExpedited(true).build()
+        app.getSystemService(JobScheduler::class.java)?.schedule(job)
+      }
+    }
+  }
+
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var current: JobParameters? = null
+
+  override fun onStartJob(params: JobParameters): Boolean {
+    if (!supportsRinging) return false
+    current = params
+    val finish: () -> Unit = {
+      main.post {
+        if (current === params) {
+          current = null
+          jobFinished(params, false)
+        }
+      }
+    }
+    main.postDelayed({ finish() }, 30_000)
+    IncomingCalls.worker.execute {
+      if (current === params) try {
+        IncomingCalls.retainRing(applicationContext, finish)
+      } catch (_: Exception) { finish() }
+    }
+    return true
+  }
+
+  override fun onStopJob(params: JobParameters): Boolean {
+    if (current === params) current = null
+    return false
+  }
+}
+
 class RingReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (!supportsRinging) return
@@ -112,7 +162,7 @@ class RingReceiver : BroadcastReceiver() {
     // broadcast lifetime independently from that worker.
     val main = Handler(Looper.getMainLooper())
     val timeout = Runnable { pending.finish() }
-    main.postDelayed(timeout, 5000)
+    main.postDelayed(timeout, if (intent.action == "ring") 8000L else 5000L)
     IncomingCalls.worker.execute {
       try {
         if (IncomingCalls.receive(app, intent)) return@execute

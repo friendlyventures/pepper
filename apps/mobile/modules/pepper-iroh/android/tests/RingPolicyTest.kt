@@ -17,6 +17,11 @@ fun main() {
   check(parse(registration.json().put("expiresAt", start)) == null)
 
   val inbox = RingInbox(registration)
+  // A delayed invalidation for the prior installation cannot touch a
+  // replacement grant. Legacy records still honor a known rotation.
+  check(inbox.invalidatedBy("old"))
+  val replacement = RingInbox(registration, "new")
+  check(!replacement.invalidatedBy("old") && replacement.invalidatedBy("new"))
   check(inbox.present(event, expires + 1, start) == null)
   check(inbox.present(event, expires, expires) == null)
   check(inbox.present(event.uppercase(), expires, start) == null)

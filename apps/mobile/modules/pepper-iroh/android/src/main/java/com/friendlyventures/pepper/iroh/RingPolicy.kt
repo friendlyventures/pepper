@@ -38,7 +38,8 @@ internal class Invitation(val event: String, val expires: Long, val nonce: Strin
 
 // Persist just one actionable invitation and recent terminal events. OS
 // notification actions are bound to a fresh nonce, never to the last caller.
-internal class RingInbox(var config: RingConfig) {
+internal class RingInbox(var config: RingConfig, val installation: String? = null) {
+  fun invalidatedBy(previous: String?) = installation == null || previous == null || previous == installation
   var pending: Invitation? = null
   val stopped = mutableMapOf<String, Long>()
 

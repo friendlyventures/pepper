@@ -51,21 +51,28 @@ class MessageService : FirebaseMessagingService() {
     }
   }
 
+  private fun installationKey(fid: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(fid.encodeToByteArray())
+    return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+  }
+
   override fun onRegistered(fid: String) {
     if (BuildConfig.CALL_RINGING) {
       val installation = getSharedPreferences("pepper-ring-installation", MODE_PRIVATE)
-      val digest = java.security.MessageDigest.getInstance("SHA-256").digest(fid.encodeToByteArray())
-      val key = android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
-      if (installation.getString("fid", null) != key) {
+      val key = installationKey(fid)
+      val previous = installation.getString("fid", null)
+      if (previous != key) {
         installation.edit().putString("fid", key).commit()
-        ringIntent("invalidate")?.let(::sendBroadcast)
+        // After an app upgrade the first callback may be for the existing
+        // installation. Only a known rotation revokes the previous binding.
+        if (previous != null) ringIntent("invalidate")?.let { sendBroadcast(it.putExtra("previous", previous)) }
       }
     }
     listener.get()?.sendEvent("registered", mapOf("value" to fid))
   }
 
   override fun onUnregistered(fid: String) {
-    ringIntent("invalidate")?.let(::sendBroadcast)
+    ringIntent("invalidate")?.let { sendBroadcast(it.putExtra("previous", installationKey(fid))) }
   }
 
   // The explicit, non-exported receiver also runs on cold delivery. No
@@ -73,6 +80,7 @@ class MessageService : FirebaseMessagingService() {
   private fun ringIntent(action: String): Intent? =
     if (BuildConfig.CALL_RINGING && Build.VERSION.SDK_INT >= 31)
       Intent(action).setClassName(this, "com.friendlyventures.pepper.iroh.RingReceiver")
+        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
     else null
 }
 

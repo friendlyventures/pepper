@@ -34,7 +34,7 @@ internal class RingStore(context: Context) {
       cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
       val decoded = JSONObject(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
       val config = checkNotNull(RingConfig.parse(decoded.getJSONObject("binding").toString(), now))
-      RingInbox(config).apply {
+      RingInbox(config, decoded.opt("installation") as? String).apply {
         decoded.optJSONObject("pending")?.let {
           pending = Invitation(it.getString("event"), it.getLong("expires"), it.getString("nonce"))
         }
@@ -47,6 +47,7 @@ internal class RingStore(context: Context) {
 
   fun write(inbox: RingInbox) {
     val json = JSONObject().put("binding", inbox.config.json()).put("retired", JSONObject(inbox.stopped))
+      .put("installation", inbox.installation)
     inbox.pending?.let {
       json.put("pending", JSONObject().put("event", it.event).put("expires", it.expires).put("nonce", it.nonce))
     }
