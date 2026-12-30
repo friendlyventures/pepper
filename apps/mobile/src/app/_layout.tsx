@@ -127,7 +127,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
   const value = useMailbox(device, disconnect, setBusy, {
     add: () => invitations.setInvitation({ type: 'contact', value: '' }), setSharing: invitations.setSharing,
   }, !!CallVideo);
-  useWidgets(device, value, widget, hasWork);
+  useWidgets(device, value, widget, hasWork, assistant.allowsWidget);
   // The authenticated first sync supplies the host contact. Never infer a
   // profile from invitation text or interrupt another route while offline.
   const waiting = useRef(newGuest);

@@ -22,6 +22,8 @@ const bridge = requireOptionalNativeModule<{
 // signed out so one pairing cannot inherit another pairing's dictation.
 export function useAssistantInbox(device: Device | null | undefined) {
   const [pending, setPending] = useState<{ request: AssistantRequest; owner: Device }>();
+  const reads = useRef(Promise.resolve());
+  const reviewing = useRef(false);
   const receive = useEffectEvent((request: unknown, owner: Device | null) => {
     if (!validRequest(request) || owner !== device) return;
     if (!owner) {
@@ -29,25 +31,47 @@ export function useAssistantInbox(device: Device | null | undefined) {
       return;
     }
     deferAutomaticUpdate();
+    reviewing.current = true;
     // Keep the user's current review intact, including any edits.
     setPending(current => current?.owner === owner ? current : { request, owner });
   });
   useEffect(() => {
     if (device === undefined || !bridge?.takeAssistantRequest) return;
     let live = true;
-    const drain = async () => {
+    const read = async () => {
       if (!live || AppState.currentState !== 'active') return;
       const request = await bridge?.takeAssistantRequest?.().catch(() => null);
       if (live && request) receive(request, device);
     };
+    const drain = () => { reads.current = reads.current.then(read); };
     const subscription = bridge.addListener('onAssistantRequest', drain);
-    const activation = AppState.addEventListener('change', state => { if (state === 'active') void drain(); });
-    void Promise.resolve().then(drain);
-    return () => { live = false; subscription.remove(); activation.remove(); };
+    const activation = AppState.addEventListener('change', state => { if (state === 'active') drain(); });
+    drain();
+    return () => {
+      live = false;
+      reads.current = Promise.resolve();
+      reviewing.current = false;
+      subscription.remove();
+      activation.remove();
+    };
   }, [device]);
-  const close = useCallback(() => setPending(undefined), []);
+  // A native handoff and a widget can both arrive on the same foreground
+  // transition, before React has committed the first review.
+  const allowsWidget = useCallback(async () => {
+    let read;
+    do {
+      read = reads.current;
+      await read;
+    } while (read !== reads.current);
+    return !reviewing.current;
+  }, []);
+  const close = useCallback(() => {
+    reviewing.current = false;
+    setPending(undefined);
+  }, []);
   return {
     request: pending && pending.owner === device ? pending.request : undefined,
+    allowsWidget,
     close,
   };
 }
