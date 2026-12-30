@@ -39,9 +39,12 @@ here=$(dirname "$(realpath "$0")")
 cc -std=gnu11 -Wall -Wextra -Werror -O2 "$here/pulse.c" -lpulse -o "$runtime/check"
 "$runtime/check"
 if [[ ${2:-} == --loopback ]]; then
-  timeout 25s node "$here/loopback.mjs" "$helper"
-  timeout 25s node "$here/loopback.mjs" "$helper" --upgrade
-  timeout 25s node "$here/loopback.mjs" "$helper" --group
+  outcome=0
+  for mode in --direct --group --upgrade; do
+    echo "Running native media $mode"
+    timeout 25s node "$here/loopback.mjs" "$helper" "$mode" || outcome=1
+  done
+  test "$outcome" = 0
 fi
 test "$(streams source-outputs)" = "$inputs"
 test "$(streams sink-inputs)" = "$outputs"
