@@ -536,6 +536,7 @@ test('a visual call requires the authenticated offer and a fresh local decision 
 
   const commands = [];
   let picker;
+  let stoppedEpoch;
   child.stdin.on('data', line => {
     const { op, sequence, json } = JSON.parse(line);
     if (op !== 'visual') return child.reply(true);
@@ -543,6 +544,7 @@ test('a visual call requires the authenticated offer and a fresh local decision 
     commands.push(command);
     const respond = result => child.reply({ sequence, result: JSON.stringify(result) });
     if (command.source === 'screen') picker = respond;
+    else if (command.source === 'off') respond({ ok: true, epoch: stoppedEpoch });
     else if (command.op === 'status') respond({
       ready: true, generation: 1, local: 'off', remote: 'screen',
       remoteWidth: 1280, remoteHeight: 720, epoch: 999,
@@ -569,9 +571,21 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   await state.call('screenIntent', id);
   page(request, peer);
   assert.equal(await state.call('screen', id, true), false);
+  assert.ok(await state.call('camera', id, true, true));
   await state.call('screenIntent', id);
+  await state.call('camera', id, false);
+  page(request);
+  assert.equal(await state.call('screen', id, true), false, 'camera disappeared without an acknowledged epoch');
+  assert.equal(await state.call('screen', id, true), false, 'the gesture cannot be replayed');
+  assert.ok(await state.call('camera', id, true, true));
+  await state.call('screenIntent', id);
+  stoppedEpoch = 2;
+  const stopping = state.call('camera', id, false);
   page(request);
   const sharing = state.call('screen', id, true);
+  assert.ok(await stopping);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(commands.at(-1).expected, 2);
   assert.equal(typeof picker, 'function');
   assert.ok(await state.call('mute', id, true));
   await state.hide();
