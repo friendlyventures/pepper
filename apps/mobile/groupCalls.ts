@@ -480,9 +480,9 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   } });
   return {
     ...direct,
-    wake(value) {
-      direct.wake(value);
-      if (value !== revision || performance.now() >= next) sync();
+    wake(value, force = false) {
+      direct.wake(value, force);
+      if (force || value !== revision || performance.now() >= next) sync();
       revision = value;
     },
     tick() {

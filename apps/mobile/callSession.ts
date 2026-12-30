@@ -150,31 +150,38 @@ export function createCalls(binding: Binding) {
   // paired snapshot alone never adopts that audio or opens a second call.
   let systemCall: Active | undefined;
   let checkingSystem: Active | undefined;
-  let awaitingRing = false;
+  let presentations = 0;
+  let presentAfter = 0;
   let preparedSystemCall: string | undefined;
   const ring = engine.incomingCallsSupported && engine.ringPresent && engine.ringStatus && engine.ringAction
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
-  async function inspectSystem(present: boolean) {
+  async function inspectSystem() {
     const live = systemCall;
     if (!ring || !live || checkingSystem === live) return;
-    if (present && live.expiresAt <= Date.now()) return;
+    const observedRevision = revision;
     checkingSystem = live;
     try {
       const status = JSON.parse(await ring.ringStatus());
       if (disposed || live !== systemCall || !approved(live.peer)) return;
       if (live.state === 'ringing') {
-        // Poll through a closing sibling session or a failed status read.
-        // Never retry a presentation the OS might already have handled.
-        if (!present || live.expiresAt <= Date.now()) return;
-        if (status.active && status.callId !== live.id) return;
-        awaitingRing = false;
-        if (!status.active && (!status.pairing || status.available === false) && status.state === 'idle') {
-          // Opt-out or expired local authorization before the node noticed.
+        // Every attempt follows a fresh owner snapshot. Resolving, a prior
+        // session still closing and an ambiguous status all retain OS ownership.
+        const remaining = live.expiresAt - Date.now();
+        if (observedRevision !== revision || paused || inBackground || !live.ringEvent ||
+            !(remaining > 0 && remaining <= 30000) || status.active !== false || status.state !== 'idle') return;
+        if (!status.pairing || status.available === false || status.fallbackEvent === live.ringEvent) {
+          // Either this installation has no system registration or native
+          // explicitly retired this ticket before handing anything to the OS.
           systemCall = undefined;
           current = { id: live.id, peer: live.peer, kind: 'voice', phase: 'incoming', muted: false, minimized: false };
           emit();
-        } else if (!status.active && live.ringEvent) {
-          await ring.ringPresent(live.ringEvent, live.expiresAt);
+        } else if (presentations < 3 && Date.now() >= presentAfter) {
+          // Native deduplicates by event, including OS-filtered reports.
+          // An accepted bridge request alone doesn't prove the phone rang.
+          presentations++;
+          presentAfter = Date.now() + 900;
+          const accepted = await ring.ringPresent(live.ringEvent, live.expiresAt);
+          if (!accepted && systemCall === live) nextSync = Math.min(nextSync, presentAfter);
         }
         return;
       }
@@ -207,7 +214,7 @@ export function createCalls(binding: Binding) {
   }
   function systemAction(id: string, action: 'mute' | 'unmute' | 'end') {
     if (!disposed && ring && systemCall?.id === id && current?.id === id)
-      void ring.ringAction(id, action).then(() => inspectSystem(false), () => {});
+      void ring.ringAction(id, action).then(() => inspectSystem(), () => {});
   }
   let history: CallRecord[] = [];
   let historyOpen = false;
@@ -903,6 +910,8 @@ export function createCalls(binding: Binding) {
         !previous.videoPeers?.length && !page.videoPeers?.length &&
         previous.peers.length === page.peers.length && previous.peers.every((id, i) => id === page.peers[i])) return;
     const live = page.active && !expired(page.active) ? page.active : null;
+    if (live?.state === 'ringing' && live.direction === 'incoming')
+      nextSync = Math.min(nextSync, Date.now() + 2500);
     if (current?.phase === 'incoming' && current.id !== live?.id) permission = undefined;
     if (closing) {
       if (live?.id === closing.id) {
@@ -920,13 +929,18 @@ export function createCalls(binding: Binding) {
     consentPending = false;
     if (ring && live?.ringEvent && live.direction === 'incoming' && live.mode !== 'video' &&
         approved(live.peer) && !attempt && !(current?.id === live.id && current.phase === 'incoming')) {
-      const present = systemCall?.ringEvent !== live.ringEvent;
-      if (present) current = undefined;
-      if (present || live.state !== systemCall?.state || live.id !== systemCall?.id) {
-        systemCall = live;
-        awaitingRing = live.state === 'ringing';
-        void inspectSystem(awaitingRing);
+      const changed = systemCall?.ringEvent !== live.ringEvent || systemCall?.id !== live.id;
+      if (changed) {
+        current = undefined;
+        presentations = 0;
+        presentAfter = 0;
       }
+      if (changed || live.state !== systemCall?.state) {
+        systemCall = live;
+      }
+      if (live.state === 'ringing' && presentations < 3)
+        nextSync = Math.min(nextSync, Date.now() + 900);
+      void inspectSystem();
       emit();
       markSeen();
       return;
@@ -1036,7 +1050,13 @@ export function createCalls(binding: Binding) {
       const resume = command.action === 'sync' && !paused ? resumePermission : undefined;
       try {
         const sent = performance.now();
+        const requestedRevision = revision;
         const page = await binding.request(command);
+        // A newer mailbox wake already queued another sync. Don't let a
+        // canceled invitation seize the OS slot while a redial is pending.
+        if (command.action === 'sync' && dirty && requestedRevision !== revision &&
+            page.callsRevision !== revision && page.active?.direction === 'incoming' &&
+            page.active.state === 'ringing' && !attempt) return;
         if (!disposed && engine.voiceLease) await renewAudio(command, page, sent);
         if (!disposed && !paused && (!resumePermission || resume === resumePermission)) {
           if (command.action === 'signal' && command.id === attempt?.id &&
@@ -1125,7 +1145,7 @@ export function createCalls(binding: Binding) {
       return;
     }
     readOutput();
-    if (systemCall && (awaitingRing || systemCall.state === 'connected')) void inspectSystem(awaitingRing);
+    if (systemCall?.state === 'connected') void inspectSystem();
     if (a?.leaseUntil && performance.now() >= a.leaseUntil) return fail(a, 'lease');
     if (current && !approved(current.peer)) return end(current.id);
     if (a && !a.connected && Date.now() - (a.setupAt ?? a.startedAt) >= 30000) {
@@ -1229,13 +1249,13 @@ export function createCalls(binding: Binding) {
       foreground ??= new Promise<void>(resolve => { resumePermission = resolve; });
       return true;
     },
-    wake(value?: number) {
+    wake(value?: number, force = false) {
       if (disposed) return;
       if (paused) {
         paused = false;
         nextSync = 0;
       }
-      if (value !== revision || Date.now() >= nextSync) sync();
+      if (force || value !== revision || Date.now() >= nextSync) sync();
       revision = value;
     },
     tick,

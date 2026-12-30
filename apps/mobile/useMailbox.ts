@@ -535,12 +535,16 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let retainingCall = false;
     let supportsContinuation = false;
     let notification: { remove(): void } | undefined;
+    let ringChanges: { remove(): void } | undefined;
+    let callSupport: { continuation: boolean; revision?: number } | undefined;
     let callTimer: ReturnType<typeof setInterval> | undefined;
     let callPeers = new Set<string>();
     function detachCalls() {
       retainingCall = false;
       notification?.remove();
       notification = undefined;
+      ringChanges?.remove();
+      ringChanges = undefined;
       clearInterval(callTimer);
       calls?.dispose();
       calls = undefined;
@@ -549,15 +553,23 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     function updateCalls(page: import('./nodeApi').Page) {
       mediaVersion = hasCallVideo ? page.callsMedia : undefined;
       if (page.callsVersion !== 1) {
+        callSupport = undefined;
         setCanRing(false);
         return detachCalls();
       }
+      callPeers = new Set(page.contacts.filter(p => !p.deleted && !p.bot && !p.group && !p.saved).map(p => p.id));
+      callSupport = { continuation: page.callsContinuation === 1, revision: page.callsRevision ?? page.wakeRevision };
+      syncCalls();
+    }
+    // On return to this pairing, the previous mailbox read may still be
+    // blocked. Reuse only its negotiated capabilities, never its call state.
+    function syncCalls(force = false) {
+      if (!active || !open() || !callSupport) return;
       const engine = requireOptionalNativeModule<Partial<VoiceEngine>>('PepperIroh') ?? undefined;
       if (!hasVoiceEngine(engine)) return;
-      supportsContinuation = page.callsContinuation === 1 && engine.voiceContinuationSupported === true &&
+      supportsContinuation = callSupport.continuation && engine.voiceContinuationSupported === true &&
         (Platform.OS === 'ios' || (Platform.OS === 'android' && !!engine.voiceWait &&
           !!engine.voiceBackgroundReady && !!engine.addListener));
-      callPeers = new Set(page.contacts.filter(p => !p.deleted && !p.bot && !p.group && !p.saved).map(p => p.id));
       if (!calls) {
         let groups = false;
         calls = withGroupCalls(createCalls, {
@@ -569,9 +581,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           continuation: () => supportsContinuation,
           screenRequiresContinuation: Platform.OS === 'ios' || Platform.OS === 'android',
           request: async command => {
+            const owner = calls;
             const requestedAt = Date.now();
             const page = await callRequest(device, command);
-            if (command.action === 'sync' && !command.holding && open()) {
+            if (command.action === 'sync' && !command.holding && open() && owner === calls) {
               groups = page.callsGroupVoice === 1;
               setCanRing(page.callsRing === 1);
               if (page.callsRing === 1 && page.ringRegistered === false) missingRing.current?.(requestedAt);
@@ -616,9 +629,24 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         });
         if (Platform.OS === 'android' && engine.voiceContinuationSupported)
           notification = engine.addListener?.('onVoiceAction', calls.nativeAction);
+        if (mobile && engine.incomingCallsSupported) {
+          const system = requireOptionalNativeModule<Partial<import('./ringEnrollment').RingEngine>>('PepperIroh');
+          const owner = calls;
+          let pending = false;
+          ringChanges = system?.addListener?.('onRingChange', event => {
+            // Treat system call transitions as hints only. Token rotation
+            // belongs to enrollment. Always ask the authenticated home.
+            if (event.tokenChanged || pending || !active || owner !== calls) return;
+            pending = true;
+            queueMicrotask(() => {
+              pending = false;
+              if (owner === calls && active && open()) owner.wake(callSupport?.revision, true);
+            });
+          });
+        }
         callTimer = setInterval(calls.tick, 1000);
       }
-      calls.wake(page.callsRevision ?? page.wakeRevision);
+      calls.wake(callSupport.revision, force);
     }
 
     function offline() {
@@ -640,10 +668,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       // Even coalesced network changes invalidate a sample already in flight.
       pathEpoch++;
       setTransport(undefined);
-      resume();
+      resume(mobile);
     }
 
-    function resume() {
+    function resume(checkCalls = false) {
       if (!open() || !active) return;
       // A notification, retry tap or window focus asks for fresh data. None
       // invalidates a measured path. Background and disconnect clear it separately.
@@ -652,6 +680,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       const now = Date.now();
       if (now >= lastWake && now - lastWake < 1000) return;
       lastWake = now;
+      if (checkCalls) syncCalls(true);
       route++;
       retryWaitAt = 0;
       live = false;
@@ -1475,6 +1504,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       // On the next successful sync, repair even an unchanged icon count.
       // The chat rows keep their per-peer counts throughout.
       if (Platform.OS !== 'windows') setUnreadCount(undefined);
+      const returning = !active && state === 'active';
       active = state === 'active';
       if (active) {
         retainingCall = false;
@@ -1482,7 +1512,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         if (backgrounded) setSyncPhase('checking');
         backgrounded = false;
         if (sending.pending()) sending.start();
-        resume();
+        resume(mobile && returning);
       }
       else {
         if (state === 'background') {
@@ -1521,7 +1551,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       presence.enable(false);
       subscription.remove();
     };
-  }, [device, endSession, waitForChanges, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
+  }, [device, endSession, waitForChanges, mobile, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
 
   const checkContact = useCallback((peer: string) => {
     if (session.current !== 'open') throw new Error('Pair this device again to send.');
