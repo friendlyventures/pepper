@@ -146,17 +146,35 @@ pub(super) fn run(commands: Receiver<Command>, replies: Replies) -> Option<()> {
         } else {
             commands.recv_timeout(remaining).ok()?
         };
-        let Command::Group {
-            sequence,
-            json,
-            received,
-        } = command
-        else {
-            return None;
-        };
         if Instant::now() >= deadline {
             return None;
         }
+        // Output queries use the same ordered pipe as direct calls. Only
+        // admission creates audio. A last-leg revoke can race a picker reply.
+        let (sequence, json, received) = match command {
+            Command::Route => {
+                replies.send(audio.as_ref().map_or("other", wasapi::Audio::route))?;
+                continue;
+            }
+            Command::Outputs => {
+                let menu = audio.as_mut().map_or_else(
+                    || serde_json::json!({"names": [], "selected": null}),
+                    wasapi::Audio::outputs,
+                );
+                replies.send(menu)?;
+                continue;
+            }
+            Command::Select { index } => {
+                replies.send(audio.as_mut().is_some_and(|device| device.select(index)))?;
+                continue;
+            }
+            Command::Group {
+                sequence,
+                json,
+                received,
+            } => (sequence, json, received),
+            _ => return None,
+        };
         let action: Action = serde_json::from_str(&json).ok()?;
         match action {
             Action::Lease { ms: ms @ 1..=45000 } => {
