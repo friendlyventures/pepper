@@ -19,16 +19,30 @@ module.exports = {
     voice: {
       voicePermission: async () => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'permission'),
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
-      ...(voice === 'audio' && {
+      ...(voice === 'visual' && {
+        videoSupported: true, screenSendSupported: true, screenReceiveSupported: true,
+        voiceMediaPermission: async () => navigator.userActivation.isActive &&
+          ipcRenderer.invoke('runtime:voice', 'mediaPermission'),
+        voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
+        voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
+        voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
+        voiceScreenIntent(id) {
+          if (!navigator.userActivation.isActive) return false;
+          void ipcRenderer.invoke('runtime:voice', 'screenIntent', id).catch(() => {});
+          return true;
+        },
+        voiceScreen: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'screen', id, enabled),
+      }),
+      ...((voice === 'audio' || voice === 'visual') && {
         voiceTone: (id, cue) => ipcRenderer.invoke('runtime:voice', 'tone', id, cue),
         voiceAudioRoute: id => ipcRenderer.invoke('runtime:voice', 'route', id),
         voiceChooseAudioRoute: async id => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'choose', id),
       }),
-      ...((voice === 'home' || voice === 'audio') && {
+      ...(['home', 'audio', 'visual'].includes(voice) && {
         voiceHome: (id, json) => typeof json === 'string' && json.length <= 4096 && !json.includes('\0')
           ? ipcRenderer.invoke('runtime:voice', 'home', id, json) : Promise.resolve(''),
       }),
-      ...((voice === 'observation' || voice === 'home' || voice === 'audio') && {
+      ...(['observation', 'home', 'audio', 'visual'].includes(voice) && {
         voiceProbe: (id, paired, home) => ipcRenderer.invoke('runtime:voice', 'probe', id, paired, home),
         voiceConfirm: (id, paired, report) => ipcRenderer.invoke('runtime:voice', 'confirm', id, paired, report),
         voiceConnectObserved: (id, offer, muted) => ipcRenderer.invoke('runtime:voice', 'connectObserved', id, offer, muted),

@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFile, spawn } = require('node:child_process');
+const { mediaSession } = require('./voice-visual.cjs');
 const { homeRoutes } = require('./voice-home.cjs');
 const callId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const endpointId = /^[0-9a-f]{64}$/;
@@ -17,6 +18,16 @@ function probe(binary, run = execFile) {
         if (version === 'pepper-voice/1+observation+home') return resolve('home');
         resolve(version === 'pepper-voice/1+observation' ? 'observation' : version === 'pepper-voice/1');
       });
+    child.stdin?.end();
+  }).catch(() => false);
+}
+
+// The normal version probe stays byte-compatible with voice-only packages.
+function visualProbe(binary, run = execFile) {
+  return new Promise(resolve => {
+    const child = run(binary, ['--visual-version'],
+      { windowsHide: true, timeout: 2000, maxBuffer: 64 }, (error, output) =>
+        resolve(!error && output.trim() === 'pepper-visual/1'));
     child.stdin?.end();
   }).catch(() => false);
 }
@@ -97,19 +108,28 @@ function worker(binary, launch, onExit) {
     });
   }
   // A pending direct handshake never consumes a home response or vice versa.
-  function home(json, retry = false) {
-    const count = [...controls.values()].filter(item => item.retry === retry).length;
-    if (closed || count >= (retry ? 2 : 4) || Buffer.byteLength(json) > 4096) return Promise.resolve('');
+  function control(op, json, limit, timeout, lane = op) {
+    const count = [...controls.values()].filter(item => item.lane === lane).length;
+    if (closed || count >= limit || Buffer.byteLength(json) > 4096) return Promise.resolve('');
     const id = ++sequence;
-    const line = JSON.stringify({ op: retry ? 'retry' : 'home', sequence: id, json }) + '\n';
+    const line = JSON.stringify({ op, sequence: id, json }) + '\n';
     if (Buffer.byteLength(line) > 8192) return Promise.resolve('');
     return new Promise(resolve => {
-      const timer = setTimeout(() => { controls.delete(id); resolve(''); }, retry ? 6000 : 2000);
-      controls.set(id, { resolve, timer, retry });
+      const timer = setTimeout(() => { controls.delete(id); resolve(''); }, timeout);
+      controls.set(id, { resolve, timer, lane });
       proc.stdin.write(line);
     });
   }
-  return { send, stop, home };
+  function home(json, retry = false) {
+    return retry ? control('retry', json, 2, 6000) : control('home', json, 4, 2000);
+  }
+  function visual(command) {
+    const start = command.op === 'source' && command.source !== 'off';
+    const lane = command.source === 'off' || command.rect === null ? 'dismiss' : command.op;
+    const timeout = start ? 32_000 : lane === 'status' ? 4000 : 1500;
+    return control('visual', JSON.stringify(command), lane === 'scene' ? 2 : 4, timeout, lane);
+  }
+  return { send, stop, home, visual };
 }
 
 function audioControls(binary, win) {
@@ -141,9 +161,10 @@ function audioControls(binary, win) {
   };
 }
 
-function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
+function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host) {
   const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible);
   let grant = 0;
+  let cameraConsent = false;
   let revision = 0;
   let active;
   let accepted;
@@ -158,11 +179,14 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
     if (!active) {
       accepted = body.active?.state === 'connected' ? {
         id: body.active.id, endpoint, peer: body.active.peer, direction: body.active.direction,
-        homes: body.callsHome === 1,
+        homes: body.callsHome === 1, accepted: body.active, sent,
       } : undefined;
       return;
     }
-    if (active.paired === endpoint) active.homes?.reply(command, body, sent);
+    if (active.paired === endpoint) {
+      active.homes?.reply(command, body, sent);
+      active.media?.reply(command, body, sent, active.local);
+    }
     // Only the exact, short-lived offers issued by this device's own home
     // can be used. The raw payload, token and device history are never saved.
     if (active.phase !== 'offered' || active.paired !== endpoint || body.owner !== endpoint ||
@@ -184,16 +208,23 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
     revision++;
     accepted = undefined;
     grant = 0;
+    cameraConsent = false;
     active?.worker.stop();
   }
   async function call(op, id, value, detail) {
-    if (op === 'permission') {
+    if (op === 'permission' || op === 'mediaPermission') {
+      const ticket = ++revision;
+      grant = 0;
+      cameraConsent = false;
+      if (op === 'mediaPermission') {
+        if (active || !host || !focused() || !allowed() || !host.cameraAllowed() ||
+          !await host.confirmCamera() || ticket !== revision) return false;
+        cameraConsent = true;
+      }
       // Activated in the isolated preload on an explicit dial or answer.
       accepted = undefined;
-      grant = 0;
-      const check = ++revision;
       if (active || !focused() || !allowed() || (audio && !await audio.ready())) return false;
-      if (check !== revision || active || !focused() || !allowed()) return false;
+      if (ticket !== revision || active || !focused() || !allowed()) return false;
       grant = performance.now() + 45_000;
       return grant !== 0;
     }
@@ -204,7 +235,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
       if (!active || active.id === id) close();
       return;
     }
-    if (op === 'open') {
+    if (op === 'open' || op === 'openMedia') {
       const granted = grant > performance.now();
       grant = 0;
       if (!granted || active || typeof value !== 'boolean' || !allowed()) throw unavailable();
@@ -218,9 +249,19 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
         if (session.phase === 'live') onLive(false);
       });
       active = session;
-      // Process startup plus a bounded 4.5s native bind and discovery.
-      const offer = await session.worker.send({ op, id, caller: value }, 6500);
+      const open = { op: 'open', id, caller: value };
+      if (op === 'openMedia') {
+        session.media = account && Number.isFinite(account.sent) && performance.now() - account.sent < 30_000 &&
+          mediaSession(account, value, host, session.worker.visual, cameraConsent);
+        if (!session.media) {
+          reset();
+          throw unavailable();
+        }
+        open.media = host.owner();
+      }
+      const offer = await session.worker.send(open, 6500);
       if (active !== session) throw unavailable();
+      session.local = offer;
       session.endpoint = JSON.parse(offer).id;
       if (account?.homes) session.homes = homeRoutes(account, value, session.worker.home);
       session.phase = 'offered';
@@ -248,16 +289,19 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
       if (active !== session) throw unavailable();
       session.proof = op === 'probe' && result;
       session.observed = op === 'confirm' && !!result;
+      if (session.observed) session.local = result;
       session.phase = 'offered';
       return result;
     }
     const muted = detail;
     if ((op === 'connect' || (op === 'connectObserved' && session.observed)) &&
       session.phase === 'offered' && bounded(value) && typeof muted === 'boolean') {
+      if (session.media && !session.media.accepts(value)) throw unavailable();
       session.phase = 'connecting';
       await session.worker.send({ op, offer: value, muted }, 15_000);
       if (active !== session) throw unavailable();
       session.phase = 'live';
+      session.media?.connected();
       onLive(true);
       return true;
     }
@@ -279,12 +323,14 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio) {
         } catch { return false; }
         finally { session.picking = false; }
       }
+      if (session.media && ['visualStatus', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
+        return session.media.call(op, value, detail);
       if (op === 'alive') return session.worker.send({ op });
       if (op === 'mute' && typeof value === 'boolean') return session.worker.send({ op, muted: value });
     }
     throw unavailable();
   }
-  return { call, reset, accountReply };
+  return { call, reset, accountReply, hide: () => active?.media?.hide() };
 }
 
-module.exports = { probe, createVoice, audioControls };
+module.exports = { probe, visualProbe, createVoice, audioControls };
