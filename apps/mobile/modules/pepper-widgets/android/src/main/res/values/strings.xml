@@ -1,0 +1,12 @@
+<resources>
+  <string name="pepper_widget_pinned">Pinned chats</string>
+  <string name="pepper_widget_shortcuts">Shortcuts</string>
+  <string name="pepper_widget_pinned_description">Open your first pinned chats directly from your home screen.</string>
+  <string name="pepper_widget_shortcuts_description">Start a new message or jump to Saved Messages, chats and contacts.</string>
+  <string name="pepper_widget_empty">Pin a chat in Pepper to see it here.</string>
+  <string name="pepper_widget_compose">New message</string>
+  <string name="pepper_widget_new">New</string>
+  <string name="pepper_widget_saved">Saved</string>
+  <string name="pepper_widget_chats">Chats</string>
+  <string name="pepper_widget_contacts">Contacts</string>
+</resources>

@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <receiver android:name=".PinnedWidget" android:label="@string/pepper_widget_pinned" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/pepper_widget_pinned" />
+    </receiver>
+    <receiver android:name=".ShortcutsWidget" android:label="@string/pepper_widget_shortcuts" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/pepper_widget_shortcuts" />
+    </receiver>
+  </application>
+</manifest>

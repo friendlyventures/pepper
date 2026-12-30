@@ -32,6 +32,7 @@ import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, edit
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
+import { widgets } from './widgets';
 import { validDisplayName } from './pairing';
 import { usePush, revokePush } from './push';
 import { readInbox, readReactionAlerts, withPushPreviews, type PushSnapshot } from './pushInbox';
@@ -448,7 +449,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     try {
       lastSeen.replace([]);
       clearGifCache();
-      await Promise.all([revokePush(), mail.forget(), clearShareTargets()]);
+      await Promise.all([revokePush(), mail.forget(), clearShareTargets(), widgets?.clear(device)]);
       onDisconnect(action);
     } catch {
       // Never reopen a revoked archive because the OS refused local cleanup.

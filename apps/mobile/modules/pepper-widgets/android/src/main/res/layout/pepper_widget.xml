@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/PepperWidgetCard" android:id="@android:id/background">
+  <TextView style="@style/PepperWidgetTitle" android:id="@+id/pepper_widget_title" />
+  <LinearLayout style="@style/PepperWidgetRow" android:id="@+id/pepper_widget_row" />
+</LinearLayout>

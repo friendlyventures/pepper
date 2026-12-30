@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.friendlyventures.pepper'
+version = '1.0.0'
+
+def theme = new groovy.json.JsonSlurper().parse(file('../../../../../packages/brand/pepper.json'))
+
+android {
+  namespace 'expo.modules.pepperwidgets'
+  buildFeatures { resValues = true }
+  defaultConfig {
+    ['background', 'text', 'primary', 'selection', 'avatarBlue', 'avatarPeach', 'avatarViolet', 'avatarSky'].each { role ->
+      [light: theme.cayenne, dark: theme.ember].each { mode, colors ->
+        resValue 'color', "pepper_widget_${role}_${mode}", colors[role]
+      }
+    }
+  }
+}

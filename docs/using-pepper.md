@@ -16,6 +16,12 @@ Keep access to both the node and your passkey. A passkey alone can’t restore a
 
 On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
 
+## Open Pepper from a widget
+
+In your device’s Home Screen widget gallery, choose **Pepper**. Add **Pinned chats** to jump to the first chats you pinned, or **Shortcuts** to start a new message and open Saved Messages. Wider widgets also offer Chats and Contacts. On iOS 16 the small size opens only the first pin or New message.
+
+Widgets belong to this device. Your pin order follows your account. After Pepper syncs, the system refreshes the widget on its own schedule. Anyone who can see your Home Screen may see names and pictures in **Pinned chats**. Neither widget shows message text.
+
 ## Make a voice call
 
 Select your contact’s name or photo at the top of the chat, then choose **Voice**. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.

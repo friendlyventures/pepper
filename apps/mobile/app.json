@@ -100,6 +100,7 @@
       "./modules/pepper-iroh/withIncomingCalls.js",
       "./modules/pepper-share/withShare.js",
       "./modules/pepper-broadcast/withBroadcast.js",
+      "./modules/pepper-widgets/withWidgets.js",
       "./modules/pepper-actions/withAndroidShare.js",
       "./modules/pepper-actions/withPhotoSave.js",
       "./modules/pepper-actions/withAssistant.js",
