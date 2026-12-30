@@ -381,7 +381,8 @@ async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Resul
     let relay = Server::spawn(config).await?;
     let routes = Relays::configured(vec![
         format!("http://{}", relay.http_addr().unwrap()).parse()?,
-    ])?;
+    ])
+    .map_err(anyhow::Error::msg)?;
     for protocol in [PROTOCOL, MEDIA_PROTOCOL, RINGBACK_PROTOCOL] {
         let dir = tempfile::tempdir()?;
         let a = Store::open(&dir.path().join("a"), Some("Caller"))?;
