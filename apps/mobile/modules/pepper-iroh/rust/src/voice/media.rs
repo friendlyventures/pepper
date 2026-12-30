@@ -196,13 +196,21 @@ impl Jitter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Continuity {
+    capture: u64,
+    route: (usize, u64),
+    stamp: u32,
+}
+
 pub(super) struct Codec {
+    expected: Option<Continuity>,
     encoder: Encoder,
     decoder: Decoder,
 }
 
 impl Codec {
-    pub(super) fn new() -> opus::Result<Self> {
+    fn new_encoder() -> opus::Result<Encoder> {
         let mut encoder = Encoder::new(48_000, Channels::Mono, Application::Voip)?;
         encoder.set_bitrate(Bitrate::Bits(32_000))?;
         encoder.set_complexity(5)?;
@@ -210,10 +218,32 @@ impl Codec {
         // mode with no recoverable speech at the start of a syllable.
         encoder.set_inband_fec(true)?;
         encoder.set_packet_loss_perc(10)?;
+        Ok(encoder)
+    }
+
+    pub(super) fn new() -> opus::Result<Self> {
         Ok(Self {
-            encoder,
+            expected: None,
+            encoder: Self::new_encoder()?,
             decoder: Decoder::new(48_000, Channels::Mono)?,
         })
+    }
+
+    fn encode(&mut self, context: Continuity, input: &Frame, tx: &mut [u8]) -> opus::Result<usize> {
+        // A packet may include the preceding audio as well as lookahead.
+        // Never carry either over a mute, path change or skipped timestamp.
+        // A seamless switch keeps this tick's fresh capture and peer clock.
+        if self.expected.is_some_and(|next| next != context) {
+            // OPUS_RESET_STATE can keep prior mode decisions. Use a fresh
+            // encoder so even redundant data matches a new stream exactly.
+            self.encoder = Self::new_encoder()?;
+        }
+        self.expected = Some(Continuity {
+            stamp: context.stamp + STEP,
+            ..context
+        });
+        tx[..4].copy_from_slice(&context.stamp.to_be_bytes());
+        self.encoder.encode(input, &mut tx[4..]).map(|n| n + 4)
     }
 
     pub(super) async fn run(
@@ -232,7 +262,6 @@ impl Codec {
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut tx = [0u8; MAX_FRAME];
         let mut stamp = 0u32;
-        let mut generation = 0;
         let mut last_tick = Instant::now();
         let mut last_rx = last_tick;
         loop {
@@ -256,7 +285,8 @@ impl Codec {
                     if direct.is_some() && call.retry.initial_done.load(SeqCst) {
                         direct = None;
                     }
-                    let connected = routes.selected().is_some();
+                    let route = routes.selected_epoch();
+                    let connected = route.is_some();
                     if ready.is_some() {
                         if !connected { continue; }
                         last_rx = now;
@@ -288,22 +318,17 @@ impl Codec {
                         stamp += STEP * skipped as u32;
                     }
                     last_tick = now;
-                    if !connected {
+                    let Some(route) = route else {
                         stamp += STEP;
                         continue;
-                    }
-                    let epoch = audio.generation.load(SeqCst);
-                    if generation != epoch {
-                        // Drop any pre-mute signal still in Opus's look-ahead.
-                        if self.encoder.reset_state().is_err() { break; }
-                        generation = epoch;
-                    }
-                    tx[..4].copy_from_slice(&stamp.to_be_bytes());
+                    };
+                    let capture = audio.generation.load(SeqCst);
+                    let context = Continuity {capture, route, stamp};
                     stamp += STEP;
-                    let input = if active { audio.next_input(generation) } else { SILENCE };
-                    let Ok(len) = self.encoder.encode(&input, &mut tx[4..]) else { break; };
-                    if generation == audio.generation.load(SeqCst) && !call.cancel.is_cancelled() {
-                        routes.send(&tx[..4+len]);
+                    let input = if active { audio.next_input(capture) } else { SILENCE };
+                    let Ok(len) = self.encode(context, &input, &mut tx) else { break; };
+                    if capture == audio.generation.load(SeqCst) && !call.cancel.is_cancelled() {
+                        routes.send(&tx[..len]);
                     }
                     if !audio.pending.load(SeqCst) {
                         audio.output.force_push((now, jitter.tick(&mut self.decoder)));
@@ -496,6 +521,64 @@ mod tests {
             if tick >= 93 {
                 assert_eq!(jitter.last_played, Some((tick as u32 - 2) * STEP));
             }
+        }
+    }
+
+    #[test]
+    fn first_packet_after_a_boundary_contains_only_fresh_audio() {
+        let mut tone = SILENCE;
+        for (i, sample) in tone.iter_mut().enumerate() {
+            *sample = (9000. * (i as f32 * std::f32::consts::TAU / 80.).sin()) as i16;
+        }
+        let encode = |codec: &mut Codec, context, input: &Frame| {
+            let mut packet = [0; MAX_FRAME];
+            let len = codec.encode(context, input, &mut packet).unwrap();
+            packet[..len].to_vec()
+        };
+        let next = Continuity {
+            capture: 0,
+            route: (0, 1),
+            stamp: 12 * STEP,
+        };
+        let mut fresh = tone;
+        fresh.reverse();
+        for boundary in [
+            Continuity { capture: 1, ..next }, // mute
+            Continuity { capture: 2, ..next }, // quick mute/unmute or reconnect
+            Continuity {
+                route: (1, 1),
+                ..next
+            }, // direct to home
+            Continuity {
+                route: (0, 2),
+                ..next
+            }, // new direct session
+            Continuity {
+                stamp: next.stamp + 2 * STEP,
+                ..next
+            }, // skipped ticks
+        ] {
+            let mut codec = Codec::new().unwrap();
+            for i in 0..12 {
+                encode(
+                    &mut codec,
+                    Continuity {
+                        stamp: i * STEP,
+                        ..next
+                    },
+                    &tone,
+                );
+            }
+            let input = if boundary.capture == 1 {
+                &SILENCE
+            } else {
+                &fresh
+            };
+            let packet = encode(&mut codec, boundary, input);
+            let clean = encode(&mut Codec::new().unwrap(), boundary, input);
+            // This includes the in-band repair. Only the actual mute
+            // should encode silence. Every switch keeps the new waveform.
+            assert_eq!(packet, clean, "{boundary:?}");
         }
     }
 }
