@@ -57,7 +57,7 @@ Priority: optional
 Maintainer: Friendly Ventures LLC <support@friendlyventures.org>
 Homepage: https://peppermessenger.com
 Installed-Size: $(du -sk "$deb/opt" "$deb/usr" -c | tail -1 | cut -f1)
-Depends: libc6 (>= $glibc), libgtk-3-0t64 | libgtk-3-0, libnotify4, libnss3, libnspr4, libxss1, libxtst6, libx11-xcb1, libatspi2.0-0t64 | libatspi2.0-0, libasound2t64 | libasound2, libgbm1, libpulse0, libsecret-1-0, xdg-utils
+Depends: libc6 (>= $glibc), libgtk-3-0t64 | libgtk-3-0, libglib2.0-bin, libnotify4, libnss3, libnspr4, libxss1, libxtst6, libx11-xcb1, libatspi2.0-0t64 | libatspi2.0-0, libasound2t64 | libasound2, libgbm1, libpulse0, libsecret-1-0, xdg-utils
 Recommends: gnome-keyring | kwalletmanager, libayatana-appindicator3-1
 Description: Pepper desktop messenger
  Chat, share files and connect to your own Pepper Node.
