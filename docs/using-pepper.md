@@ -1,6 +1,6 @@
 # Using Pepper
 
-[Download Pepper](https://peppermessenger.com/download) for iPhone, Android, Mac or Windows. Your account lives on a server called your home node. You can [run your own](../apps/node/README.md) or join one run by someone you trust. Friends on different nodes can chat with each other.
+[Download Pepper](https://peppermessenger.com/download) for iPhone, Android, Mac, Windows or [Linux](https://peppermessenger.com/get/linux). Your account lives on a server called your home node. You can [run your own](../apps/node/README.md) or join one run by someone you trust. Friends on different nodes can chat with each other.
 
 **Choose your node carefully.** Pepper encrypts traffic between devices and nodes and between nodes. The operators of the nodes that store a conversation can read its messages and media. Pepper doesn’t provide end-to-end encryption between devices. Relays can see endpoint IDs and traffic patterns. Protect local caches, node storage and backups. Use test data while Pepper awaits a production security review.
 
@@ -8,7 +8,9 @@
 
 Open your node’s sign-in link or scan its sign-in QR code, then use your Pepper passkey for `peppermessenger.com`. If you know the public node ID, you can substitute its 64 lowercase hexadecimal characters for `NODE_ID` in `https://peppermessenger.com/connect#node=NODE_ID`.
 
-**On Mac or Windows**, you can also open Pepper on your computer and scan its pairing QR code from **Settings → Link desktop** on your signed-in phone. Compare the six digits on both screens. Approve only a match on your own computer, then use your passkey on your phone. Never approve a code someone sends you. Each computer gets its own session.
+**On Linux**, start on a signed-in phone with a current version of Pepper and Pepper Node 1.1.7 or later. Unlock your desktop keyring before opening Pepper.
+
+**To link a Mac, Windows or Linux computer**, open Pepper on your computer and scan its pairing QR code from **Settings → Link desktop** on your signed-in phone. Compare the six digits on both screens. Approve only a match on your own computer, then use your passkey on your phone. Never approve a code someone sends you. Each computer gets its own session.
 
 Keep access to both the node and your passkey. A passkey alone can’t restore a lost archive. [Signing out and deleting your account](../apps/node/README.md#log-out-or-delete-an-account) have different effects. Deleting your account leaves other people’s copies of your messages intact.
 
@@ -54,7 +56,7 @@ Start a **Voice** or **Video** call. Once you’re connected directly, choose **
 
 If you answered from the lock screen, unlock the device and open Pepper on that same device. On compatible versions, camera and sharing controls appear when both ends of the direct call are ready. Opening Pepper keeps the camera off. Calls using a private audio forwarder continue with audio only.
 
-You can share from a compatible Windows PC or Mac, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
+You can share from a compatible Windows, Mac or Linux computer, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
 
 On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
 
@@ -68,7 +70,7 @@ Check the names in the call to see who is connected and who is still joining. **
 
 ## Start a conversation
 
-Choose **New message** in Chats, then search for a person or group. On Mac, press **⌘N** to open the picker. On Windows, press **Ctrl+N**. If you have a contact link, choose **Add contact** and paste it there.
+Choose **New message** in Chats, then search for a person or group. On Mac, press **⌘N** to open the picker. On Windows or Linux, press **Ctrl+N**. If you have a contact link, choose **Add contact** and paste it there.
 
 **If you both use Pepper**, choose **Share my contact** in New message or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
 
@@ -117,6 +119,7 @@ To save something from another app, share text, a link, one file or up to six ph
 
 - **iPhone, iPad and Android.** Tap **Share → Pepper**, choose **Saved Messages**, then tap **Send**.
 - **Mac.** Choose **Share → Pepper → Save** to save directly to **Saved Messages**. For a single photo or video, select **Save as file** before saving if you want the original.
+- **Linux.** In **Saved Messages**, paste text, drag a file into the chat or select it with **+**. To share from Pepper, save files to a folder or copy text into another app.
 - **Windows.** Pepper doesn’t appear in the Windows share menu. Open **Saved Messages**, paste or drag the item into the chat, or use **+ → Choose File…**. Press **Send**.
 
 If Pepper was closed when you shared, open it to sync.
@@ -131,17 +134,17 @@ On iPhone and Android, turn on **Settings → Data and media → Conserve mobile
 
 **Longer videos.** To send or play a video over 64 MiB, use Pepper 1.1.1 or later. When you send it, everyone’s node needs to be online and running Pepper Node 1.1.1 or later. If someone can’t update yet, try **Data saver** or send the original as a file.
 
-**Playback.** Tap the video or move the pointer to show the controls. Drag the timeline to skip ahead or go back. The controls stay visible while you pause or drag. On Mac and Windows, press **Space** to play or pause and **M** to mute or unmute.
+**Playback.** Tap the video or move the pointer to show the controls. Drag the timeline to skip ahead or go back. The controls stay visible while you pause or drag. On desktop, press **Space** to play or pause and **M** to mute or unmute.
 
 **Video previews and replays.** When a large video appears in a chat, Pepper can load a few small parts of it to show a still frame. With **Conserve mobile data** on, Pepper waits for you to play the video on metered connections unless a preview is already on this device.
 
 After playback, Pepper can reuse the downloaded video on this device. Pepper makes room by removing older videos first. It keeps up to 2 GiB of large videos, or one larger video on its own. After seven days without playback, a video is eligible for cleanup. Your device can reclaim space sooner. Save a copy if you want to keep a video offline.
 
-**Motion and HDR.** Live Photos and supported Android Motion Photos start as stills. Tap the motion icon at the top left of the draft photo to include the clip and sound. Open the sent photo to play it. Copying the still leaves out motion and sound. High quality can preserve HDR on supported media. Playback depends on the display and decoder. Windows sends standard video.
+**Motion and HDR.** Live Photos and supported Android Motion Photos start as stills. Tap the motion icon at the top left of the draft photo to include the clip and sound. Open the sent photo to play it. Copying the still leaves out motion and sound. High quality can preserve HDR on supported media. Playback depends on the display and decoder. Windows and Linux send standard video.
 
 **Photo sets.** Send two to six still photos together. Swipe or use the desktop arrows to browse. The caption and quoted reply belong to the first photo. Reactions, replies and deletion apply to the selected photo.
 
-Open a photo to zoom or choose **…** to save the image as sent. iPhone saves to Photos and Android 10 or later to `Pictures/Pepper`. On desktop, use **⌘S** on Mac or **Ctrl+S** on Windows. Press **Esc** to close.
+Open a photo to zoom or choose **…** to save the image as sent. iPhone saves to Photos and Android 10 or later to `Pictures/Pepper`. On desktop, use **⌘S** on Mac or **Ctrl+S** on Windows or Linux. Press **Esc** to close.
 
 **GIFs.** Choose **+ → GIF** or type `@gif` followed by a space, then enter a search. Hold a result to preview it. **Tapping or clicking a result sends it immediately**, including any reply you started. Pepper’s search service and the GIF provider can see search terms. Recipients play the copy stored on their node. To review a GIF before sending, paste the original file.
 
@@ -157,15 +160,15 @@ In a direct chat, **Share live location** updates one message for 15 minutes, 1 
 
 Use **Stop** on the sending phone to end a share early. If you’re offline, the live label may remain until the stop arrives or the timer expires. The last position stays in the chat until deleted for everyone. Forwarding sends a fixed pin.
 
-When a pin scrolls into view, Apple Maps on iPhone, Mac and Windows or Google Maps on Android can see your IP address and the area shown. Opening directions passes the destination to the maps app. Your own position stays out of the conversation until you share it.
+When a pin scrolls into view, Apple Maps on iPhone, Mac, Windows and Linux or Google Maps on Android can see your IP address and the area shown. Opening directions passes the destination to the maps app. Your own position stays out of the conversation until you share it.
 
 ## Find a chat or attachment
 
 - Press and hold a chat and choose **Pin**, or right-click and choose **Pin chat** on desktop. Drag to reorder. Use the same menu to unpin. In **Settings → Chats → Pinned chats**, choose **Circles** for large avatars or **Rows** to see the latest message in each pinned chat. Your pins, order and layout sync across devices.
 - In the desktop chat list, use **↓** and **↑** or **J** and **K** to browse without marking messages as read. Press **Enter** to open the highlighted chat.
-- Press **/** to search all chats on desktop. In a text field, **/** types a slash. To search while writing, press **⇧⌘F** on Mac or **Ctrl+Shift+F** on Windows.
-- To switch chats immediately, use **⌥⌘↑** or **⌥⌘↓** on Mac, or **Alt+↑** or **Alt+↓** on Windows.
-- Press **⌘K** on Mac or **Ctrl+K** on Windows. Type a name or initials, use the arrows and press **Enter**. Pressing **Enter** immediately switches back to the last chat. Search works offline.
+- Press **/** to search all chats on desktop. In a text field, **/** types a slash. To search while writing, press **⇧⌘F** on Mac or **Ctrl+Shift+F** on Windows or Linux.
+- To switch chats immediately, use **⌥⌘↑** or **⌥⌘↓** on Mac, or **Alt+↑** or **Alt+↓** on Windows or Linux.
+- Press **⌘K** on Mac or **Ctrl+K** on Windows or Linux. Type a name or initials, use the arrows and press **Enter**. Pressing **Enter** immediately switches back to the last chat. Search works offline.
 - Select a chat title to browse media, files and links synced to this device. Opening **Shared links** uses stored previews without visiting the sites. On desktop, right-click the conversation and choose **Show Times** to see timestamps until you scroll.
 
 ## Delivery and notifications
@@ -186,12 +189,13 @@ The upload ring tracks progress to your node. Choose **×** to cancel just that 
 
 Offline, you can read cached chats and queue text, reactions and pin changes. Editing, deleting, forwarding and managing membership or invitations require a connection. If a message says **Sent** while the other node is offline, wait for delivery. You don't need to send it again.
 
-Set notifications on each device. **No previews** hides the sender and message. Windows uses the running desktop session. Reading a chat [clears matching alerts on other devices](../PUSH.md#notifications-across-devices) as they sync. [Unread counts](../PUSH.md#unread-counts) work with alerts off. If you enable icon badges, the push gateway and Apple or Google can see the total even with previews hidden.
+Set notifications on each device. **No previews** hides the sender and message. Windows and Linux use the running desktop session. Reading a chat [clears matching alerts on other devices](../PUSH.md#notifications-across-devices) as they sync. [Unread counts](../PUSH.md#unread-counts) work with alerts off. If you enable icon badges, the push gateway and Apple or Google can see the total even with previews hidden.
 
 ## Install and update Pepper
 
 - **iPhone and Android.** Open **Update** in Chats to install a downloaded update or get a new app build through TestFlight or Google Play. Compatible updates also apply automatically at a safe restart.
 - **Mac.** On macOS 14 or later, unzip the download and drag Pepper into Applications. Use **Update** in the title bar or **Pepper → Check for Updates…**. Pepper supports Apple silicon and Intel.
+- **Linux.** Use [Linux downloads](https://peppermessenger.com/get/linux) for verified packages and installation instructions. Update through APT or Nix if you installed with a package manager. Replace a standalone AppImage or .deb manually. Minimize Pepper to keep receiving notifications. Closing the window quits Pepper.
 - **Windows.** The x64 installer lacks a publisher signature, so Windows may show an unknown publisher warning. The app checks a signed checksum before installing updates. Close the window to keep Pepper running in the tray or choose **Quit** to stop notifications.
 
 Owners and [admins](../apps/node/ADMIN.md) can check for and install [node updates](../apps/node/README.md#node-updates) in **Settings → Pepper Node**. Automatic installation is off by default. Only the owner can turn it on or change the schedule. If both the app and node have updates, Pepper updates the node first and waits for it to reconnect.
