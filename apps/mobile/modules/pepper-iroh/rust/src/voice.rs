@@ -52,7 +52,6 @@ struct Call {
     id: String,
     role: Role,
     offered: AtomicBool,
-    discovery: bool,
     ring: Option<Arc<ring::Gate>>,
     visual: std::sync::OnceLock<visual::Visual>,
     endpoint: Mutex<Option<Prepared>>,
@@ -127,7 +126,6 @@ impl Call {
             id: id.to_owned(),
             role: if caller { Role::Caller } else { Role::Answerer },
             offered: AtomicBool::new(false),
-            discovery: false,
             ring: None,
             visual: Default::default(),
             endpoint: Mutex::new(None),
@@ -137,13 +135,6 @@ impl Call {
             homes: home::Homes::new(),
             retry: retry::Retry::default(),
             expires: std::time::Instant::now() + LIFETIME,
-        }
-    }
-
-    fn individual(id: &str, caller: bool) -> Self {
-        Self {
-            discovery: true,
-            ..Self::new(id, caller)
         }
     }
 
@@ -173,15 +164,12 @@ impl Call {
             }
         }
         .ok()?;
-        // Group legs are prepared before admission and remain local-only.
         while endpoint.addr().addrs.is_empty() {
             sleep(Duration::from_millis(25)).await;
         }
-        let endpoint = if self.discovery {
-            endpoint.discover(&pepper_relays::Relays::default()).await
-        } else {
-            endpoint
-        };
+        // Groups reach this point only for an authorized pair of joined
+        // devices. Each pair discovers on its own direct-only media socket.
+        let endpoint = endpoint.discover(&pepper_relays::Relays::default()).await;
         let json = Offer::encode(&endpoint.addr())?;
 
         Some((
@@ -240,7 +228,7 @@ pub fn create(id: &str, caller: bool) -> Option<u64> {
         return None;
     }
     let handle = NEXT.fetch_add(1, SeqCst);
-    let call = Call::individual(id, caller);
+    let call = Call::new(id, caller);
     calls.insert(handle, Arc::new(call));
     Some(handle)
 }

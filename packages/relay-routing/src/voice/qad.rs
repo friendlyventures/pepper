@@ -1,4 +1,4 @@
-//! Address discovery for accepted one-to-one calls only. Iroh 1.7.0 binds
+//! Address discovery for individual calls and joined group pairs. Iroh 1.7.0 binds
 //! transports once. After an IP-only bind, inserting entries into the empty
 //! RelayMap triggers same-socket QUIC address discovery without creating a
 //! relay sender or receiver. Keep this invariant tested when upgrading Iroh.

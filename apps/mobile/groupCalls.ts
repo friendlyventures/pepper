@@ -230,6 +230,9 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
 
   async function reconcile(a: Attempt, r: Room, sent: number, renewal: boolean) {
     if (!valid(a) || a.group !== r.group || a.id !== r.id || !a.opened) throw Error();
+    // Each offer starts same-socket address discovery. An invitation or a
+    // waiting seat alone never authorizes a network probe for another member.
+    if (r.edges.length && r.state !== 'joining' && r.state !== 'connected') throw Error();
     const activeIds = [...r.members, ...r.joining];
     if (activeIds.length > 3 || new Set(activeIds).size !== activeIds.length ||
         activeIds.some(id => !a.roster.includes(id)) || !activeIds.includes(self) ||
@@ -339,7 +342,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     chain = chain.then(async () => {
       try {
         if (disposed || away || !options.supported()) return;
-        if ('edge' in command && (attempt?.id !== command.id || !attempt.legs.has(command.edge))) return;
+        if ('edge' in command && (attempt?.id !== command.id || !valid(attempt) ||
+            attempt.lease <= performance.now() || attempt.legs.get(command.edge)?.peer !== command.peer)) return;
         if ((command.op === 'join' || command.op === 'start') &&
             (attempt?.id !== command.id || !valid(attempt))) return;
         if (command.op === 'sync' && (live || base?.busy)) delete command.probe;

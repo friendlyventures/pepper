@@ -48,11 +48,11 @@ On a phone or tablet, pinch to enlarge the shared screen and drag to move around
 
 Video and screen sharing require a direct connection. If audio moves to a participant’s node, the picture stops. When a direct connection returns, choose the camera or share action again to resume. Going to the background switches the camera off. An established audio call can continue on a supported mobile build while its node keeps confirming the same call. Android also needs an ongoing call notification. Keep Pepper open on other builds.
 
-## Testing three-person voice calls
+## Three-person voice calls
 
-When everyone in an eligible three-person group is on the same home node and has a compatible app open, tap the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**. Joining uses direct connections, so the other participants can see your IP address.
+All three people need to use the same home node and have a compatible app open. On iPhone, iPad, Android or Mac, tap the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**. Joining uses direct connections, so the other participants can see your IP address.
 
-Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keeping a group call in the background is currently unsupported.
+Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keep Pepper open during a group call. You can minimize the call to use other chats. Group calls support voice only.
 
 ## Start a conversation
 

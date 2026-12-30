@@ -162,7 +162,7 @@ pub fn offer(handle: u64, slot: u8, id: &str, caller: bool) -> Option<String> {
         tokio::select! {
             biased;
             _ = call.cancel.cancelled() => None,
-            offer = timeout(Duration::from_secs(3),call.offer()) => offer.ok().flatten(),
+            offer = timeout(OFFER_WAIT, call.offer()) => offer.ok().flatten(),
         }
     });
     if result.is_none() || call.cancel.is_cancelled() {

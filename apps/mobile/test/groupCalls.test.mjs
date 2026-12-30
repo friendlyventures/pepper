@@ -10,7 +10,7 @@ const first = { id: 'ab', role: 'caller', peer: 'bob', ready: false, signal: nul
 const signal = { generation: 1, data: 'remote' };
 const room = { id: 'call', group, state: 'joining', starter: 'alice', members: [], joining: ['alice', 'bob'], edges: [first] };
 
-function fixture(active = null, missed = 0) {
+function fixture(active = null, missed = 0, onStart = room) {
   let view, revision = 0, roster = people;
   const actions = [], requests = [];
   const engine = {
@@ -33,7 +33,7 @@ function fixture(active = null, missed = 0) {
     engine, self: 'alice', roster: () => roster, supported: () => true,
     request: async command => {
       requests.push(command);
-      if (command.op === 'start') active = room;
+      if (command.op === 'start') active = onStart;
       if (command.op === 'leave') active = null;
       if (command.op === 'seen' && command.through === 17) missed = 0;
       const history = missed && !command.after ? [{ id: 'old', seq: 17, group, starter: 'bob', startedAt: 1,
@@ -98,4 +98,37 @@ test('an expired group invitation cannot start audio through a stale Join action
   assert.equal(d.view.current, undefined);
   assert.deepEqual(d.actions, []);
   d.calls.dispose();
+});
+
+test('discovery cannot start on a waiting snapshot even if it carries an edge', async t => {
+  const waiting = { ...room, state: 'waiting', joining: ['alice'], edges: [] };
+  const d = fixture(null, 0, waiting);
+  t.after(() => d.calls.dispose());
+  await d.wake();
+  d.view.observe(group);
+  await settle();
+  d.view.start(group, 'voice');
+  await settle();
+  assert.deepEqual(d.actions, ['permission', 'open']);
+  // A stale edge while the owner still reports waiting is not authorization.
+  await d.wake({ ...waiting, edges: [first], joining: ['alice', 'bob'] });
+  assert.deepEqual(d.actions, ['permission', 'open', 'close']);
+  assert.equal(d.view.current, undefined);
+});
+
+test('leaving during discovery cancels the pending address exchange', async t => {
+  const d = fixture();
+  t.after(() => d.calls.dispose());
+  const offer = Promise.withResolvers();
+  d.engine.groupOffer = async () => { d.actions.push('discover'); return offer.promise; };
+  await d.wake();
+  d.view.observe(group);
+  await settle();
+  d.view.start(group, 'voice');
+  await settle();
+  assert.equal(d.actions.at(-1), 'discover');
+  d.view.end('call');
+  offer.resolve('late');
+  await settle();
+  assert.ok(!d.requests.some(c => c.op === 'signal'));
 });

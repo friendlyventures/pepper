@@ -46,7 +46,7 @@ final class AppleAudioClaim {
 /// One call per bridge. State, Core Audio setup and teardown are serialized.
 /// Waiting on a remote peer never occupies this queue, so Close always runs.
 final class AppleVoiceSession {
-  static let groupVoiceSupported = false
+  static let groupVoiceSupported = true
   typealias Resolve = (Any?) -> Void
   typealias Reject = (String, String) -> Void
 

@@ -204,7 +204,7 @@ import AppKit
     // A pending second leg cannot stall the first, enter the mix without
     // approval, or resurrect itself after revoke, close or replacement.
     let before = start_count()
-    let group = AppleVoiceSession(authorized: { true }, supportsGroups: true,
+    let group = AppleVoiceSession(authorized: { true },
                                   audioFocus: { _, on in if !on { expired.signal() } },
                                   notifications: { center })
     let first = UUID().uuidString.lowercased()

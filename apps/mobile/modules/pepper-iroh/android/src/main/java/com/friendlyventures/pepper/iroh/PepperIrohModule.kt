@@ -39,7 +39,7 @@ class PepperIrohModule : Module() {
   private val projectionEnabled get() = BuildConfig.CALL_PROJECTION && Build.VERSION.SDK_INT >= 34 &&
     CallVideoCodecs.sendScreen &&
     appContext.reactContext?.getSystemService(MediaProjectionManager::class.java) != null
-  private val groupEnabled = false
+  private val groupEnabled = true
   private val displays = CallVideoDisplays()
   private val main = Handler(Looper.getMainLooper())
   private val foreground get() = (appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED

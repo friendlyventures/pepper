@@ -21,7 +21,7 @@ Passing the isolated call tests does not enable any capability. Check the advert
 | Android | Camera and viewing where codecs and hardware support them. Screen sending on Android 14+ in continuation builds. | Verify microphone and mediaProjection service types and permissions in the merged app. Exercise fresh system selection with a visible notification, denial, screen resize, cancellation and stop. |
 | Windows | Voice only with the voice feature | The separate `visual` feature exercises synthetic Media Foundation codecs. It provides no camera, sharing or presentation surface. |
 
-Group voice is independent of camera support. `AppleVoiceSession.groupVoiceSupported` and Android `groupEnabled` are off by default. All three accounts must have compatible foreground sessions, a common authenticated home and the same verified roster. Every new edge needs a fresh identifier and both endpoints’ approval. Windows has no group audio adapter.
+Group voice is independent of camera support. Apple and Android clients support foreground groups of exactly three people. All three accounts must have compatible foreground sessions, a common authenticated home and the same verified roster. Every new edge needs a fresh identifier and both endpoints’ approval. Each pair can discover public UDP addresses on its own media sockets after both people join. An invitation alone must never start discovery. Group audio is direct only. Windows has no group audio adapter.
 
 ## Local voice checks
 
