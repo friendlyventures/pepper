@@ -1,6 +1,12 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'mac-pinned-photos', builds: { mac: '1.1.26' },
+    changes: [
+      'Pinned chats keep the correct contact photo as you return to Chats.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'public-testflight-22', builds: { ios: '1.1.3 · Public TestFlight build 22' },
     changes: [
       'Public TestFlight testers can make one-to-one voice calls when both people have Pepper 1.1.3 or later on their devices and nodes.',
