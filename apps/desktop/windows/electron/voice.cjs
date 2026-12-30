@@ -130,11 +130,22 @@ function worker(binary, launch, onExit) {
   function home(json, retry = false) {
     return retry ? control('retry', json, 2, 6000) : control('home', json, 4, 2000);
   }
+  let stopping;
   function visual(command) {
-    const start = command.op === 'source' && command.source !== 'off';
-    const lane = command.source === 'off' || command.rect === null ? 'dismiss' : command.op;
+    // A withdrawn scene only hides the surface. Even a flood of resize
+    // callbacks must leave room to stop capture. Until that stop is
+    // acknowledged there is no new source to release.
+    if (command.source === 'off') {
+      stopping ??= control('visual', JSON.stringify(command), 1, 1500, 'stop')
+        .finally(() => { stopping = undefined; });
+      return stopping;
+    }
+    const start = command.op === 'source';
+    if (start && stopping) return Promise.resolve('');
+    const lane = command.rect === null ? 'dismiss' : command.op;
     const timeout = start ? 32_000 : lane === 'status' ? 4000 : 1500;
-    return control('visual', JSON.stringify(command), lane === 'scene' ? 2 : 4, timeout, lane);
+    // Four two-slot lanes plus the stop above fit the native 12-entry queue.
+    return control('visual', JSON.stringify(command), 2, timeout, lane);
   }
   function group(command) {
     const timeout = command.op === 'offer' ? 5500 : command.op === 'connect' ? 11500 : 3000;

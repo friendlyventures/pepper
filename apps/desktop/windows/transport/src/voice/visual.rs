@@ -144,6 +144,36 @@ impl Track {
     }
 }
 
+// Media Foundation can retain the newest sample while returning an older
+// one. Let the existing idle timer advance the encoder without waiting for
+// another capture event. Repeats never move the target or replenish the cap.
+#[derive(Default)]
+struct ScreenTail {
+    target: std::cell::Cell<u64>,
+    remaining: std::cell::Cell<u8>,
+}
+
+impl ScreenTail {
+    fn input(&self, timestamp: u64, repeat: bool) {
+        if repeat {
+            self.remaining.set(self.remaining.get().saturating_sub(1));
+        } else {
+            self.target.set(timestamp);
+            self.remaining.set(6);
+        }
+    }
+
+    fn submitted(&self, timestamp: u64) {
+        if timestamp >= self.target.get() {
+            self.remaining.set(0);
+        }
+    }
+
+    fn pending(&self) -> bool {
+        self.remaining.get() != 0
+    }
+}
+
 struct Session {
     handle: u64,
     replies: Replies,
@@ -271,19 +301,28 @@ impl Session {
         let runtime = Foundation::start().ok()?;
         let mut codec = None;
         let force = std::cell::Cell::new(true);
+        let tail = ScreenTail::default();
         let bitrate = if screen { SCREEN } else { CAMERA };
-        let mut frame = |size: Size, pixels: &[u8], timestamp: u64| -> Option<()> {
+        let mut frame = |size: Size, pixels: &[u8], timestamp: u64, repeat: bool| -> Option<()> {
             let status = self.current()?;
             if !matches!(codec, Some((old, _)) if old == size) {
                 codec = Some((size, Encoder::new(&runtime, size, bitrate).ok()?));
                 force.set(true);
+            }
+            if screen {
+                tail.input(timestamp, repeat);
             }
             let encoder = &mut codec.as_mut()?.1;
             for picture in encoder
                 .push(pixels, timestamp, force.get() || status.keyframe)
                 .ok()?
             {
-                force.set(!self.submit(size, picture)?);
+                let pts = picture.timestamp_us;
+                let accepted = self.submit(size, picture)?;
+                if screen && accepted {
+                    tail.submitted(pts);
+                }
+                force.set(!accepted);
             }
             Some(())
         };
@@ -292,8 +331,12 @@ impl Session {
             owner.hwnd,
             owner.pid,
             || self.current().is_some(),
-            || force.get() || self.current().is_some_and(|status| status.keyframe),
-            |size, pixels, ts| frame(size, pixels, ts).is_some(),
+            || {
+                force.get()
+                    || tail.pending()
+                    || self.current().is_some_and(|status| status.keyframe)
+            },
+            |size, pixels, ts, repeat| frame(size, pixels, ts, repeat).is_some(),
         )
         .ok()
     }
@@ -433,6 +476,29 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_final_screen_sample_gets_bounded_idle_repeats() {
+        let tail = ScreenTail::default();
+        tail.input(100, false);
+        tail.submitted(100);
+        assert!(!tail.pending());
+        tail.input(200, false);
+        tail.input(300, false);
+        tail.submitted(200);
+        assert!(tail.pending());
+        tail.input(400, true);
+        tail.submitted(300);
+        assert!(!tail.pending());
+
+        // A non-progressing transform cannot drive idle capture indefinitely.
+        tail.input(500, false);
+        for i in 1..=6 {
+            assert!(tail.pending());
+            tail.input(500 + 100 * i, true);
+        }
+        assert!(!tail.pending());
+    }
 
     #[test]
     fn delayed_picker_and_encoder_cannot_reuse_consent() {

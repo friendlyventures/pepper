@@ -614,13 +614,15 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   const commands = [];
   let picker;
   let stoppedEpoch;
+  let withdrawals;
   child.stdin.on('data', line => {
     const { op, sequence, json } = JSON.parse(line);
     if (op !== 'visual') return child.reply(true);
     const command = JSON.parse(json);
     commands.push(command);
     const respond = result => child.reply({ sequence, result: JSON.stringify(result) });
-    if (command.source === 'screen') picker = respond;
+    if (command.rect === null && withdrawals) withdrawals.push(respond);
+    else if (command.source === 'screen') picker = respond;
     else if (command.source === 'off') respond({ ok: true, epoch: stoppedEpoch });
     else if (command.op === 'status') respond({
       ready: true, generation: 1, local: 'off', remote: 'screen',
@@ -639,7 +641,15 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   assert.equal(await state.call('camera', id, true, false), false);
   assert.ok(await state.call('camera', id, true, true));
   assert.equal(approvals, 1);
+  // Overlapping hide requests from recent layouts must never consume
+  // the slot needed to release the actual capture device.
+  withdrawals = [];
+  const hiding = Array.from({ length: 4 }, () => state.call('scene', id, null));
   assert.ok(await state.call('camera', id, false));
+  assert.equal(commands.at(-1).source, 'off');
+  for (const reply of withdrawals) reply({ ok: true });
+  withdrawals = undefined;
+  await Promise.all(hiding);
   await state.call('visualStatus', id);
   const request = { action: 'screen', id, enabled: true };
   active.screen = true;

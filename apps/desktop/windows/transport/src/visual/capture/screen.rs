@@ -227,7 +227,7 @@ pub(super) fn run(
         let data = converter.read(&frame.Surface()?)?;
         drop(release);
         drop(frame);
-        if !active() || !deliver(out, data) {
+        if !active() || !deliver(out, data, false) {
             break;
         }
         last = now;
@@ -253,7 +253,7 @@ fn idle_repair(
         return true;
     }
     *last = now;
-    deliver(size, pixels)
+    deliver(size, pixels, true)
 }
 
 #[test]
@@ -266,7 +266,8 @@ fn repair_static_window_without_another_frame_arrival() {
     };
     let pixels = vec![17; size.nv12()];
     let mut received = Vec::new();
-    let mut deliver = |s, data: &[u8]| {
+    let mut deliver = |s, data: &[u8], repeat: bool| {
+        assert!(repeat);
         assert_eq!(s, size);
         received.push(data[0]);
         true
@@ -311,6 +312,6 @@ fn repair_static_window_without_another_frame_arrival() {
         size,
         &pixels,
         || true,
-        &mut |_, _| false
+        &mut |_, _, _| false
     ));
 }

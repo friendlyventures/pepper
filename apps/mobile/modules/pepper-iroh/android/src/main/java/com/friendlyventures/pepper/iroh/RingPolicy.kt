@@ -79,16 +79,15 @@ internal class RingInbox(var config: RingConfig, var installation: String? = nul
     if (!incoming.valid(now) || now >= config.expires || event in stopped) return null
     val old = pending
     val queued = waiting
-    if (old?.event == event) return old.takeIf { it.expires == expires && (active || queued == null) }
-    if (old != null && expires <= old.expires) return null
-    if (queued != null && !queued.matches(event, expires) &&
-      (queued.event == event || expires <= queued.expires)) return null
+    if (old?.event == event) return old.takeIf { it.expires == expires }
+    if (queued?.event == event && queued.expires != expires) return null
     val selected = queued?.takeIf { it.matches(event, expires) } ?: incoming
-    if (active) {
+    // Deadlines come from different home clocks, so they cannot order
+    // invitations. Even after process death, resolve the pending event
+    // before letting a different wake displace it. Keep one successor.
+    if (active || old != null) {
       waiting = selected
     } else {
-      // After process death no session owns the persisted notification.
-      if (old != null) retire(old.event, old.expires, now)
       pending = selected
       waiting = null
     }

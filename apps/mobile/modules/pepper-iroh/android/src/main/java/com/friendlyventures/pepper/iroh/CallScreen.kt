@@ -76,7 +76,7 @@ internal class CallScreen(
       val renderer = CameraGl(texture)
       gl = renderer
       encoder = AndroidVideoEncoder(output = { picture ->
-        if (live() && send(picture)) handedOff = true
+        if (live() && pacing.hasFrame && send(picture)) handedOff = true
       }, failure = {}, detach = { renderer.detachEncoder() })
       texture.setOnFrameAvailableListener({
         if (!closed) {
@@ -121,7 +121,7 @@ internal class CallScreen(
           handedOff = false
           worker.post { completed(sent) }
         }) { out, ns ->
-          live() && renderer.render(out, null, target.width, target.height, 0, false, ns)
+          live() && pacing.hasFrame && renderer.render(out, null, target.width, target.height, 0, false, ns)
         }) completed(false)
   }
 
@@ -129,6 +129,8 @@ internal class CallScreen(
     if (closed) return
     pacing.finish(sent)
     if (!live()) return fail()
+    // A picture from before rotation neither starts nor fails this share.
+    if (!pacing.hasFrame) return schedule()
     if (sent) {
       failures = 0
       val notify = pending

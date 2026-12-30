@@ -68,8 +68,22 @@ fun main() {
   check(stale.waiting == null && stale.pending?.event == event)
   check(stale.present(call, expires + 500, start + 600) == null)
   val fresh = "32ac78ed-6073-45e3-88f5-a59ac8b6043e"
-  check(stale.present(fresh, expires + 700, start + 710)?.event == fresh)
-  check(stale.pending?.event == fresh && stale.present(event, expires, start + 720) == null)
+  // A different home can issue the next invitation with an earlier
+  // deadline. On restore verify the stored ticket first, then promote.
+  val next = checkNotNull(stale.present(fresh, expires - 700, start + 710))
+  check(stale.pending?.event == event && stale.waiting === next)
+  check(stale.present(fresh, expires, start + 715, active = true) == null)
+  check(stale.retire(event, expires, start + 720))
+  check(stale.present(fresh, expires - 700, start + 730) === next)
+  check(stale.pending === next && stale.present(event, expires, start + 740) == null)
+  check(!stale.retire(event, expires, start + 750) && stale.pending === next)
+
+  val ending = RingInbox(registration)
+  ending.present(event, start + 500, start)
+  val successor = checkNotNull(ending.present(call, expires, start + 100, active = true))
+  ending.prune(start + 501)
+  check(ending.pending == null && ending.waiting === successor)
+  check(ending.present(call, expires, start + 502) === successor && ending.pending === successor)
 
   fun status(state: String, id: String? = call, end: Long = expires) =
     JSONObject().put("state", state).put("callId", id ?: JSONObject.NULL).put("expiresAt", end).toString()

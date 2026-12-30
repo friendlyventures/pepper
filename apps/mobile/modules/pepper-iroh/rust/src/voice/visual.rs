@@ -53,6 +53,9 @@ struct Session {
     state: Mutex<State>,
 }
 
+const MAX_QUEUE_AGE: Duration = Duration::from_millis(320);
+const REPAIR_DELAY: Duration = Duration::from_millis(600);
+
 struct State {
     sender: VideoSender,
     ready: bool,
@@ -62,7 +65,7 @@ struct State {
     last: Option<(u64, u16, u16)>,
     remote: Source,
     remote_epoch: u64,
-    waiting: bool,
+    repair: Option<(Instant, Duration)>,
     pictures: VecDeque<(Instant, Picture)>,
 }
 
@@ -91,7 +94,7 @@ impl Visual {
                 last: None,
                 remote: Source::Off,
                 remote_epoch: 0,
-                waiting: true,
+                repair: None,
                 pictures: VecDeque::new(),
             }),
         });
@@ -141,7 +144,8 @@ impl State {
                 self.remote = source;
                 self.remote_epoch += 1;
                 self.pictures.clear();
-                self.waiting = true;
+                self.repair =
+                    matches!(source, Source::Live(_)).then(|| (Instant::now(), REPAIR_DELAY));
             }
             Event::KeyframeRequested => self.need_idr = matches!(self.local, Source::Live(_)),
             Event::Frame(frame) => {
@@ -150,8 +154,8 @@ impl State {
                 }
                 if frame.keyframe {
                     self.pictures.clear();
-                    self.waiting = false;
-                } else if self.waiting {
+                    self.repair = None;
+                } else if self.repair.is_some() {
                     return;
                 } else if self.pictures.len() >= 2 {
                     // The decoder fell behind. Dropping a delta breaks
@@ -164,9 +168,28 @@ impl State {
         }
     }
 
+    // Attaching a decoder can race the first and only picture of a static
+    // share. A fresh IDR is already an independent restart for this epoch.
+    fn refresh_decoder(&mut self) -> bool {
+        self.pictures.front().is_some_and(|(at, frame)| {
+            frame.keyframe && at.elapsed() <= MAX_QUEUE_AGE && frame.width.min(frame.height) >= 16
+        }) || self.resync()
+    }
+
+    // A missing IDR may never be followed by a delta on a still screen.
+    // Only an active decoder pull can retry. No timer survives hide or stop.
+    fn retry_repair(&mut self) {
+        if let Some((sent, delay)) = self.repair
+            && sent.elapsed() >= delay
+        {
+            self.repair = Some((Instant::now(), (delay * 2).min(Duration::from_secs(5))));
+            let _ = self.sender.request_keyframe();
+        }
+    }
+
     fn resync(&mut self) -> bool {
         self.pictures.clear();
-        self.waiting = true;
+        self.repair = Some((Instant::now(), REPAIR_DELAY));
         self.sender.request_keyframe().is_ok()
     }
 
@@ -266,7 +289,7 @@ pub fn video(handle: u64, json: &str) -> Option<String> {
             if state.ready
                 && generation == session.generation
                 && matches!(state.remote, Source::Live(_))
-                && state.resync() =>
+                && state.refresh_decoder() =>
         {
             Some(OK.to_owned())
         }
@@ -346,11 +369,14 @@ pub fn video_read(handle: u64) -> Option<(Metadata, Vec<u8>)> {
     let call = lookup(handle)?;
     let session = call.visual.get()?.current()?;
     let mut state = session.state.lock().ok()?;
-    let (at, frame) = state.pictures.pop_front()?;
     if session.stop.is_cancelled() || call.cancel.is_cancelled() {
         return None;
     }
-    if at.elapsed() > Duration::from_millis(320) || frame.width.min(frame.height) < 16 {
+    let Some((at, frame)) = state.pictures.pop_front() else {
+        state.retry_repair();
+        return None;
+    };
+    if at.elapsed() > MAX_QUEUE_AGE || frame.width.min(frame.height) < 16 {
         state.resync();
         return None;
     }

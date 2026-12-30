@@ -168,7 +168,7 @@ private final class Source: AppleCameraSource {
   precondition(!PepperCallVideo.show(still, id: id, local: false))
   precondition(!PepperCallVideo.needsPresentation(id))
   far.setFrameSize(NSSize(width: 120, height: 220))
-  precondition(PepperCallVideo.needsPresentation(id))
+  precondition(!hasPixels(far) && PepperCallVideo.needsPresentation(id))
   until { lock.withLock { repairs > previous + 1 } }
   until { PepperCallVideo.show(still, id: id, local: false) }
   precondition(!PepperCallVideo.needsPresentation(id))

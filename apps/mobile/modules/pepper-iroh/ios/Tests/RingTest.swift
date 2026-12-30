@@ -90,6 +90,22 @@ import Foundation
     nextPayload["event"] = UUID().uuidString.lowercased()
     nextPayload["expires"] = String(now + 31_000)
     let redial = RingInvite(nextPayload, now: now + 1000)!
+    // Home clocks can disagree. A redial with equal or earlier expiry
+    // can race cancellation and its own foreground sync.
+    var firstPayload = payload
+    firstPayload["expires"] = String(now + 32_000)
+    let first = RingInvite(firstPayload, now: now)!
+    let stopping = RingState(invite: first, received: now)
+    for offset: UInt64 in [29_000, 32_000] {
+      nextPayload["expires"] = String(now + offset)
+      let second = RingInvite(nextPayload, now: now + 1000)!
+      var ledger = RingLedger()
+      precondition(ledger.receive(second, current: first.event, enrolled: true, required: false,
+                                  now: now + 1000, foreground: true) == .ignore)
+      let decision = ledger.receive(second, current: first.event, enrolled: true, required: true,
+                                    now: now + 1001, canQueue: stopping.canQueue(second))
+      precondition(decision == .queue)
+    }
     precondition(prior.canQueue(redial))
     precondition(!prior.canQueue(invite))
     var queue = RingLedger()

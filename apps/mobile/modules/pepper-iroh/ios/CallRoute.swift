@@ -78,10 +78,11 @@ extension AppleVoiceSession {
       guard let claim, claim.dismissRoute == nil else { resolve(false); return }
       let sheet = RouteSheet { [weak self, weak claim] choice in
         guard let self else { resolve(false); return }
-        self.withAudio(id, dismissing: choice == nil) { [weak claim] current, _ in
+        self.withAudio(id, dismissing: true) { [weak claim] current, io in
           guard let claim, claim === current else { resolve(false); return }
           claim.dismissRoute = nil
-          resolve(choice?.apply(claim) ?? false)
+          guard io != nil, let choice else { resolve(false); return }
+          resolve(choice.apply(claim))
         }
       }
       claim.dismissRoute = { DispatchQueue.main.async { sheet.close() } }

@@ -22,6 +22,7 @@ const calls: CallActions = {
   answer: (id, kind) => log.push('answer/' + id + '/' + kind),
   end: id => log.push('end/' + id),
   mute: (id, on) => log.push('mute/' + id + '/' + on),
+  screen: (id, on) => log.push('screen/' + id + '/' + on),
   chooseAudioRoute: id => log.push('output/' + id),
   minimize: (id, on) => log.push('mini/' + id + '/' + on),
 };
@@ -150,6 +151,14 @@ async function exercise(update: (value: CallActions) => void) {
   output.click();
   if (log.pop() !== 'output/abc') throw Error('Wrong call for output picker');
   click('.voice-call', 'Mute');
+  const visual = { ready: true, local: 'off', remote: 'off', camera: true, screen: true } as const;
+  live({ phase: 'active', route: 'direct', visual: { ...visual, pending: true, pendingSource: 'screen' } });
+  if (!get('.voice-call section').textContent?.includes('Preparing to share')) throw Error('Missing share preparation');
+  live({ phase: 'active', route: 'direct', visual: { ...visual, local: 'screen' } });
+  if (!get('.voice-call section').textContent?.includes('Sharing your screen') ||
+      !get('.voice-call header').textContent?.includes('Direct call')) throw Error('Missing sharing state or route');
+  click('.voice-call', 'Stop sharing');
+  if (log.pop() !== 'screen/abc/false') throw Error('Wrong share stopped');
   live({ phase: 'reconnecting', muted: true, route: 'direct' });
   if (get('.call-output')) throw Error('Stale picker during reconnect');
   if (get('.voice-call').textContent?.includes('Direct')) throw Error('Stale call route');
