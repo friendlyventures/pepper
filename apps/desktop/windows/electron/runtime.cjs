@@ -411,7 +411,7 @@ function visualHost(win, linux) {
   };
 }
 
-function install(win, clock = null, capabilities = false) {
+function install(win, clock = null, capabilities = false, incoming) {
   const voiceEnabled = capabilities.mode ?? capabilities;
   const linux = process.platform === 'linux' && voiceEnabled === 'visual' &&
     { camera: false, screen: false, encode: false };
@@ -450,7 +450,7 @@ function install(win, clock = null, capabilities = false) {
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
-    }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
+    }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win, incoming) : undefined,
     voiceEnabled === 'visual' ? visualHost(win, linux) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
     event.returnValue = isTrusted(event, win) && capabilities;
@@ -471,7 +471,11 @@ function install(win, clock = null, capabilities = false) {
     powerMonitor.on('lock-screen', voice.reset);
     // Windows hides to the tray on close. On Linux a pending transfer can
     // cancel the close, so only the existing 'closed' teardown ends the call.
-    if (process.platform === 'win32') win.on('close', voice.reset);
+    if (process.platform === 'win32') {
+      win.on('close', voice.tray);
+      win.on('minimize', voice.background);
+      win.on('hide', voice.background);
+    }
     if (voiceEnabled === 'visual') {
       win.on('minimize', voice.hide);
       win.on('hide', voice.hide);

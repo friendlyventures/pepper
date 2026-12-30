@@ -135,7 +135,8 @@ function Notifications() {
       {settings.issue && <p role="alert">{settings.issue === 'blocked'
         ? isLinux ? 'Check notification settings for Pepper on your desktop.' : 'Check notifications for Pepper in Windows Settings.'
         : note}</p>}
-      {isLinux && <p>Minimize Pepper to keep receiving notifications. Closing the window quits the app.</p>}
+      {isLinux ? <p>Minimize Pepper to keep receiving notifications. Closing the window quits the app.</p>
+        : <p>These settings also control call alerts when Pepper is in the background. For sound, allow notifications to play a sound for Pepper in Windows Settings.</p>}
     </> : <p>Notifications are unavailable on this computer.</p>}
   </section>;
 }

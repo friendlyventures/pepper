@@ -211,9 +211,10 @@ function worker(binary, launch, onExit, broker) {
   return { send, stop, home, visual: video?.request ?? visual, group };
 }
 
-function audioControls(binary, win) {
+function audioControls(binary, win, incoming) {
   let picker;
   return {
+    incoming,
     audible: () => !win.isDestroyed() && !win.webContents.isAudioMuted(),
     // Check active endpoints on the explicit dial/answer gesture. The
     // subprocess never opens a stream or receives account credentials.
@@ -241,7 +242,7 @@ function audioControls(binary, win) {
 }
 
 function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host, groups = false) {
-  const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible);
+  const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible, audio.incoming);
   let grant = 0;
   let cameraConsent = false;
   let revision = 0;
@@ -483,7 +484,16 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
     throw unavailable();
   }
-  return { call, reset, accountReply, hide: () => active?.media?.hide() };
+  // Closing to the Windows tray must still revoke capture permission and
+  // any open device. An unanswered offer owns neither.
+  function tray() {
+    if (active) reset();
+    else {
+      close();
+      tones?.background();
+    }
+  }
+  return { call, reset, accountReply, tray, background: () => tones?.background(), hide: () => active?.media?.hide() };
 }
 
 module.exports = { probe, visualProbe, cameraProbe, confirmCamera, createVoice, audioControls };

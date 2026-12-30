@@ -5,7 +5,7 @@
 const loop = new Set(['incoming', 'ringback', 'connecting', 'reconnecting']);
 const finish = new Set(['busy', 'disconnected']);
 
-function callTones(binary, launch, audible) {
+function callTones(binary, launch, audible, incoming) {
   let current;
   let ringing;
   let direct = false;
@@ -33,8 +33,9 @@ function callTones(binary, launch, audible) {
     current = undefined;
     clearTimeout(player.timer);
     player.done(false);
-    player.proc.stdin.destroy();
-    player.proc.kill();
+    player.proc?.stdin.destroy();
+    player.proc?.kill();
+    player.alert?.dismiss?.();
   }
 
   // The invite can fail before the transport worker exists. Only the
@@ -59,7 +60,7 @@ function callTones(binary, launch, audible) {
     }
     const eligible = group ? active?.state === 'invited' : active?.state === 'ringing';
     ringing = eligible && !active.ringEvent && Number.isSafeInteger(active.expiresAt)
-      ? { id: active.id, incoming: group || active.direction === 'incoming', until: active.expiresAt, group }
+      ? { id: active.id, incoming: group || active.direction === 'incoming', until: active.expiresAt, group, video: !group && active.mode === 'video' }
       : undefined;
     if (current && (current.cue === 'incoming' || current.cue === 'ringback') &&
         (ringing?.id !== current.id || ringing.incoming !== (current.cue === 'incoming'))) stop();
@@ -92,16 +93,33 @@ function callTones(binary, launch, audible) {
       finished = id;
       dialing = recent = undefined;
     } else return false;
-    if (!audible()) {
+    const sound = audible();
+    if (!sound && (cue !== 'incoming' || !incoming)) {
       stop(id);
       return false;
     }
     if (current?.id === id && current.cue === cue) return current.ready;
     stop();
-    const proc = launch(binary, ['--voice-tone', cue], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     const { promise, resolve } = Promise.withResolvers();
-    const player = { id, cue, proc, done: resolve, ready: promise };
+    const player = { id, cue, done: resolve, ready: promise };
+    if (cue === 'incoming' && incoming) {
+      // Use the authenticated invitation, never a renderer-provided title,
+      // call type, expiry or OS notification ID.
+      player.alert = incoming(ringing, sound, () => { if (current === player) stop(); });
+      if (!player.alert) return false;
+    }
     current = player;
+    player.timer = setTimeout(() => { if (current === player) stop(); }, ms);
+    if (player.alert?.system) {
+      resolve(true);
+      return promise;
+    }
+    if (!sound) {
+      stop();
+      return false;
+    }
+    const proc = launch(binary, ['--voice-tone', cue], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    player.proc = proc;
     const ended = () => {
       if (current === player) current = undefined;
       clearTimeout(player.timer);
@@ -112,15 +130,23 @@ function callTones(binary, launch, audible) {
     proc.stdin.on('error', ended);
     proc.stdout.on('error', ended);
     proc.stdout.once('data', () => resolve(current === player));
-    player.timer = setTimeout(() => { if (current === player) stop(); }, ms);
     return promise;
   }
+
+  function background() {
+    if (current?.cue !== 'incoming' || !current.alert || current.alert.system) return;
+    // Transfer a foreground ring to the tray once, without extending it.
+    const id = current.id;
+    stop();
+    play(id, 'incoming');
+  }
+
   function reset() {
     stop();
     direct = false;
     dialing = recent = finished = ringing = undefined;
   }
-  return { play, snapshot, close, reset };
+  return { play, snapshot, close, reset, background };
 }
 
 module.exports = { callTones };
