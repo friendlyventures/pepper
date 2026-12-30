@@ -14,6 +14,14 @@ final class PepperIroh: NSObject {
 
   private var toneOwner: UUID { voice.toneOwner }
 
+  @objc(voiceRingOffer:expiresAt:video:resolve:reject:)
+  func voiceRingOffer(_ id: String, expiresAt: NSNumber, video: Bool, resolve: @escaping RCTPromiseResolveBlock,
+                      reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { [toneOwner] in
+      resolve(CallTones.shared.play(toneOwner, id: id, name: "incoming", expiresAt: expiresAt.doubleValue, video: video))
+    }
+  }
+
   @objc(voiceRing:expiresAt:resolve:reject:)
   func voiceRing(_ id: String, expiresAt: NSNumber, resolve: @escaping RCTPromiseResolveBlock,
                  reject: @escaping RCTPromiseRejectBlock) {

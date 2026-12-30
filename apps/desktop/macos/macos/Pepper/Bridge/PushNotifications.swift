@@ -7,6 +7,7 @@ import UserNotifications
 // attach a subscription-specific conversation handle after decrypting the alert.
 extension AppDelegate: UNUserNotificationCenterDelegate {
   func installPushNotifications() {
+    CallTones.shared.trackWindow { MacWindow.canReadTranscript }
     UNUserNotificationCenter.current().delegate = self
     NotificationReply.register()
   }
@@ -33,8 +34,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler complete: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    if notification.request.trigger == nil, notification.request.identifier == CallTones.alert {
-      complete([.sound])
+    let identifier = notification.request.identifier
+    if notification.request.trigger == nil, identifier.hasPrefix(CallTones.alert + ".") {
+      Task { @MainActor in
+        complete(CallTones.shared.presentation(identifier))
+      }
       return
     }
     let content = notification.request.content
@@ -66,6 +70,16 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler complete: @escaping () -> Void
   ) {
+    let request = response.notification.request
+    if request.trigger == nil, request.identifier.hasPrefix(CallTones.alert + ".") {
+      let identifier = request.identifier
+      let open = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+      Task { @MainActor in
+        if open, CallTones.shared.ringing(identifier) { AppDelegate.showConversationWindow() }
+        complete()
+      }
+      return
+    }
     if NotificationReply.handle(response, complete: complete) { return }
     let content = response.notification.request.content
     let body = content.userInfo["body"] as? [String: Any]

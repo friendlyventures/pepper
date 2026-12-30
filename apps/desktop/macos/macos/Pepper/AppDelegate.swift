@@ -176,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
     @objc static func showConversationWindow() {
         guard let delegate = NSApp.delegate as? AppDelegate else { return }
         delegate.dismissPhoto()
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if delegate.chats.isMiniaturized { delegate.chats.deminiaturize(nil) }
         NSApp.activate()
         delegate.chats.makeKeyAndOrderFront(nil)
     }
