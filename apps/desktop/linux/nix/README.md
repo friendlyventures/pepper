@@ -8,7 +8,7 @@ Run Pepper once without installing it in your profile.
 nix run github:friendlyventures/pepper#pepper
 ```
 
-For a launcher and a `pepper` command, [add the package to your profile](https://nix.dev/manual/nix/2.34/command-ref/new-cli/nix3-profile-add).
+For a launcher and a `pepper-messenger` command, [add the package to your profile](https://nix.dev/manual/nix/2.34/command-ref/new-cli/nix3-profile-add).
 
 ```sh
 nix profile add github:friendlyventures/pepper#pepper
@@ -40,4 +40,4 @@ The flake installs the verified Linux beta binary. It checks the same Debian pac
 
 1. Verify the Linux release signature and compare the uploaded Debian package with the signed SHA256SUMS. Record the exact version and lowercase hexadecimal SHA-256 in `release.json`. Change the Nixpkgs lock separately when needed.
 2. Run `nix flake check`, then `nix build .#pepper` on x86-64 Linux. The build checks the Debian architecture and version, desktop entry, app archive and transport startup.
-3. In a desktop session, open `./result/bin/pepper`, pair a test account and verify that it reopens after restarting. Check that the desktop launcher and Pepper links use the same profile.
+3. In a desktop session, open `./result/bin/pepper-messenger`, pair a test account and verify that it reopens after restarting. Check that the desktop launcher and Pepper links use the same profile.

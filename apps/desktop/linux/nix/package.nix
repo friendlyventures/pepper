@@ -28,6 +28,8 @@ pkgs.stdenv.mkDerivation {
     gtk3
     libdrm
     libgbm
+    libopus
+    libpulseaudio
     libx11
     libxcb
     libxcomposite
@@ -70,6 +72,7 @@ pkgs.stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
+    test "$(dpkg-deb -f "$src" Package)" = pepper-messenger
     test "$(dpkg-deb -f "$src" Architecture)" = amd64
     test "$(dpkg-deb -f "$src" Version)" = "$version"
     dpkg-deb --fsys-tarfile "$src" | tar -x --no-same-owner --no-same-permissions
@@ -80,13 +83,13 @@ pkgs.stdenv.mkDerivation {
     mv opt/Pepper "$out/lib/pepper"
     mv usr/share "$out/share"
     desktop=$out/share/applications/com.friendlyventures.pepper.desktop
-    substituteInPlace "$desktop" --replace-fail "Exec=pepper " "Exec=$out/bin/pepper "
+    substituteInPlace "$desktop" --replace-fail "Exec=pepper-messenger " "Exec=$out/bin/pepper-messenger "
     runHook postInstall
   '';
 
   # Keep the release resources beside the Electron executable.
   preFixup = ''
-    makeWrapper "$out/lib/pepper/pepper" "$out/bin/pepper" \
+    makeWrapper "$out/lib/pepper/pepper" "$out/bin/pepper-messenger" \
       "''${gappsWrapperArgs[@]}" \
       --suffix PATH : "${pkgs.lib.makeBinPath [ pkgs.xdg-utils ]}"
   '';
@@ -96,8 +99,8 @@ pkgs.stdenv.mkDerivation {
     runHook preInstallCheck
     desktop=$out/share/applications/com.friendlyventures.pepper.desktop
     desktop-file-validate "$desktop"
-    grep -F "Exec=$out/bin/pepper" "$desktop"
-    test -x "$out/bin/pepper"
+    grep -F "Exec=$out/bin/pepper-messenger" "$desktop"
+    test -x "$out/bin/pepper-messenger"
     test -x "$out/lib/pepper/pepper"
     test -s "$out/lib/pepper/resources/app.asar"
     "$out/lib/pepper/resources/pepper-transport" </dev/null
@@ -109,7 +112,7 @@ pkgs.stdenv.mkDerivation {
     homepage = "https://peppermessenger.com";
     license = pkgs.lib.licenses.asl20;
     platforms = [ "x86_64-linux" ];
-    mainProgram = "pepper";
+    mainProgram = "pepper-messenger";
     sourceProvenance = [ pkgs.lib.sourceTypes.binaryNativeCode ];
   };
 }
