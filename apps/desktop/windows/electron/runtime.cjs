@@ -436,11 +436,16 @@ function install(win, clock = null, capabilities = false) {
       return systemPreferences.getMediaAccessStatus('camera') === 'granted' &&
         require('./voice.cjs').cameraProbe(binary('transport'));
     });
+  let stopLockWatch;
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => process.platform === 'linux' || systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
     live => {
+      stopLockWatch?.();
+      stopLockWatch = undefined;
       if (win.isDestroyed()) return;
+      if (live && process.platform === 'linux')
+        stopLockWatch = require('./linux-lock.cjs').watch(app.isPackaged, voice.reset);
       // Keep the unread-count overlay and avoid exposing the caller's name.
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       if (process.platform === 'win32') win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
