@@ -75,6 +75,7 @@ function status(call: LiveCall) {
 // Only unobstructed, connected video gets this timer. Assistive technology
 // and active capture warnings keep the controls available indefinitely.
 function useVideoControls(enabled: boolean) {
+  const { vertical } = useScreen();
   const [reader, setReader] = useState(true);
   const [hidden, setHidden] = useState(false);
   const [touching, setTouching] = useState(false);
@@ -102,7 +103,8 @@ function useVideoControls(enabled: boolean) {
     const to = visible ? 1 : 0;
     alpha.set(reduced ? to : withTiming(to, { duration: visible ? 180 : 240 }));
   }, [alpha, reduced, visible]);
-  const fade = useAnimatedStyle(() => ({ opacity: alpha.get() }));
+  // Duo's system clock sits beside the picture, below the top safe area.
+  const fade = useAnimatedStyle(() => ({ opacity: vertical ? 1 : alpha.get() }));
   // Moving the glass intact avoids UIKit abruptly dropping its backdrop
   // if the opacity of a UIVisualEffectView ancestor falls below 1.
   const header = useAnimatedStyle(() => ({ transform: [{ translateY: (alpha.get() - 1) * (top + 172) }] }));
