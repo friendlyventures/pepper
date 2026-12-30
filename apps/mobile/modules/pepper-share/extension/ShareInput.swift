@@ -156,6 +156,7 @@ struct ShareInput {
     let browserImage = groups.count == 2 && groups[0].count == 1 && groups[1].count == 1
       && groups[0][0].1 == .media && groups[1][0].1 == .url
     var parts: [String] = []
+    var urls: [String] = []
     for (index, item) in items.enumerated() {
       var seen = Set<String>()
       func appendText(_ value: String) {
@@ -173,6 +174,7 @@ struct ShareInput {
           let caption = providers.count == 1 && items.count == 1 ? item.attributedContentText?.string : nil
           let text = try await readString(type, from: provider, caption: caption)
           try Task.checkCancellation()
+          if type == .url { urls.append(text) }
           appendText(text)
         }
       }
@@ -191,7 +193,40 @@ struct ShareInput {
         }
       }
     }
-    return Self(text: parts.joined(separator: "\n"), media: media, file: files.first)
+    let text = safariPage(items, urls: urls) ?? parts.joined(separator: "\n")
+    return Self(text: text, media: media, file: files.first)
+  }
+
+  // Safari can supply a titled canonical URL followed by the actual page
+  // URL. Its optional page hint distinguishes this from two chosen links.
+  // Unknown payloads keep all text. Never rewrite the address we send.
+  private static func safariPage(_ items: [NSExtensionItem], urls: [String]) -> String? {
+    guard (1...2).contains(items.count), urls.count == items.count,
+          items.allSatisfy({ item in
+            item.attributedTitle == nil && item.attachments?.count == 1 &&
+              item.attachments?.first?.registeredTypeIdentifiers == [UTType.url.identifier]
+          }),
+          items.last?.userInfo?["supportsJavaScript"] as? Bool == true,
+          let title = items[0].attributedContentText?.string,
+          let address = urls.last, let page = URLComponents(string: address),
+          let current = page.host, !current.isEmpty,
+          page.scheme == "https" || page.scheme == "http", page.user == nil, page.password == nil
+    else { return nil }
+    if items.count == 2 {
+      guard items[0].userInfo?["supportsJavaScript"] == nil, items[1].attributedContentText == nil,
+            var canonical = URLComponents(string: urls[0]), let host = canonical.host, !host.isEmpty
+      else { return nil }
+      if host == "www." + current || current == "www." + host { canonical.host = current }
+      guard canonical == page else { return nil }
+    }
+    // Preserve separate commentary rather than confusing it with a page title.
+    let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if urls.contains(label) || label == current || "www." + label == current { return address }
+    guard let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue),
+          !label.contains(where: { $0.isNewline }),
+          links.firstMatch(in: label, range: NSRange(label.startIndex..., in: label)) == nil
+    else { return title + "\n" + address }
+    return address
   }
 
   private static func isLink(_ caption: String) -> Bool {
