@@ -12,7 +12,7 @@ const invite = id => ({
 
 // One foreground controller per paired device. Capture each owner snapshot
 // before delaying its reply, independently of OS status and presentation.
-function device(t, { status = () => idle, present, reply, decide, release } = {}) {
+function device(t, { status = () => idle, present, reply, decide, release, engine } = {}) {
   const tones = [], reports = [], commands = [];
   let view, revision = 0;
   const page = { version: 1, peers: [], active: null, history: [], missed: 0, seen: 0 };
@@ -27,6 +27,7 @@ function device(t, { status = () => idle, present, reply, decide, release } = {}
       return response;
     },
     engine: {
+      ...engine,
       voiceTone: async (id, cue) => { tones.push([id, cue]); return true; },
       ...(present && {
         incomingCallsSupported: true, ringVideoSupported: true,
@@ -322,3 +323,45 @@ test('a deferred video alert transfers to the phone once and never repeats a ret
   assert.equal(phone.view.current.phase, 'incoming');
   assert.deepEqual(phone.reports, ['event-a']);
 });
+
+for (const result of ['native won', 'native won and rejected accept', 'foreground won but lost reply']) {
+  test(`a video answer keeps the winning audio owner when ${result}`, async t => {
+    clock(t);
+    const native = result !== 'foreground won but lost reply';
+    const response = Promise.withResolvers();
+    const media = [];
+    const phone = device(t, {
+      present: assert.fail,
+      status: () => native ? { active: true, state: 'connected', callId: 'a', muted: false } : idle,
+      engine: {
+        voicePermission: async () => true,
+        voiceOpen: async () => { media.push('open'); return 'local'; },
+        voiceConnect: async () => { media.push('connect'); return true; },
+        voiceMute: async () => true,
+        voiceClose: async () => { media.push('close'); },
+      },
+      reply: async (command, page) => {
+        if (command.action === 'accept') Object.assign(page, await response.promise);
+      },
+    });
+    const offer = { ...invite('a'), mode: 'video', ringEvent: undefined };
+    phone.page.callsRingVideo = 1;
+    phone.page.ringRegistered = true;
+    await phone.deliver(offer);
+    phone.view.answer('a', 'voice');
+    await settle();
+    assert.equal(phone.commands.at(-1).action, 'accept');
+    // The phone wake races the foreground Accept. Only the native winner
+    // retains its scoped event in the authoritative connected snapshot.
+    phone.page.active = { ...offer, state: 'connected', answeredAt: Date.now(),
+      ringEvent: native ? 'event-a' : undefined, signal: { generation: 1, data: 'remote' } };
+    if (result === 'native won') response.resolve(structuredClone(phone.page));
+    else response.reject(Error('accept response unavailable'));
+    await settle();
+    const actions = phone.commands.map(c => c.action).filter(action => action !== 'sync');
+    assert.deepEqual(actions, native ? ['accept'] : ['accept', 'signal']);
+    assert.deepEqual(media, native ? [] : ['open', 'connect']);
+    assert.equal(phone.view.current?.phase, 'active');
+    assert.equal(phone.view.current.kind, 'voice');
+  });
+}
