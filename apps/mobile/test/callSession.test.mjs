@@ -343,6 +343,26 @@ test('losing the last route gives thirty seconds from the first loss report', as
   assert.equal(d.requests.at(-1).action, 'end');
 });
 
+test('reopening without a push restores missed, cancelled and answered calls without ringing again', async () => {
+  const d = device({ visual: {
+    incomingCallsSupported: true, ringPresent: assert.fail, voiceTone: assert.fail,
+    ringStatus: async () => '{"active":false}',
+  } });
+  d.page.history = ['missed', 'canceled', 'completed'].map((outcome, index) => ({
+    seq: index + 1, id: 'prior-' + index, direction: 'incoming', peer: 'other',
+    startedAt: 100, answeredAt: index === 2 ? 150 : null, endedAt: 200, outcome,
+  }));
+  d.page.missed = 1;
+  await d.wake();
+  await d.wake();
+  assert.deepEqual(d.view.history.map(row => [row.outcome, row.durationMs]),
+    [['completed', 50], ['cancelled', 0], ['missed', 0]]);
+  assert.equal(d.view.missed, 1);
+  assert.equal(d.view.current, undefined);
+  assert.deepEqual(d.media, []);
+  assert.deepEqual(d.failures, []);
+});
+
 test('unchanged mailbox wakes skip calls and an empty heartbeat preserves visible history', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 100000 });
   const d = device();

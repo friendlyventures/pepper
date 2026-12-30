@@ -11,6 +11,7 @@ export type RingEngine = {
   ringProof?(route: string): Promise<string>;
   ringConfigure(json: string): Promise<boolean>;
   ringClear(): Promise<void>;
+  ringDirectory?(pairing: string, json: string): Promise<boolean>;
   ringStatus(): Promise<string>;
   ringPresent(event: string, expires: number): Promise<boolean>;
   ringAction(id: string, action: 'mute' | 'unmute' | 'end'): Promise<boolean>;
@@ -105,7 +106,21 @@ export function ringEnrollment({ engine, apple, read, write, subscription, post,
       }
       const status = JSON.parse(await engine.ringStatus());
       check();
-      if (status.pairing !== pairing || status.expiresAt !== old.expires) return remove(account);
+      // An Android app update or push token event can erase just the
+      // native copy. Reinstall the same live credential for the same route.
+      if (!apple && !status.pairing && !status.active && status.available === true) {
+        try {
+          if (!await engine.ringConfigure(JSON.stringify({
+            pairing, owner, credential: old.credential, expiresAt: old.expires,
+          }))) throw new Error();
+          check();
+          write({ ...prior, installedAt: Date.now() });
+        } catch (error) {
+          // A concurrent sign-out or opt-out can finish before configure.
+          await engine.ringClear();
+          throw error;
+        }
+      } else if (status.pairing !== pairing || status.expiresAt !== old.expires) return remove(account);
       if (old.expires - Date.now() > 2 * day || status.active) return;
     } else {
       if (!optIn || !await engine.ringPermission()) throw new Error();

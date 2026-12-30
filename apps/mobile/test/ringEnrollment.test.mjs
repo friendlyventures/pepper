@@ -72,6 +72,20 @@ test('Apple enrollment needs explicit permission and binds the native proof to t
   assert.equal(d.calls.at(-1), 'disable');
 });
 
+test('an Android opt-out wins over a late native credential restore', async () => {
+  const d = phone();
+  await d.sync(true);
+  d.config = { available: true, active: false };
+  const configure = d.engine.ringConfigure;
+  d.engine.ringConfigure = async json => {
+    await d.control.clearLocal();
+    return configure(json);
+  };
+  await assert.rejects(d.sync());
+  assert.equal(d.config, undefined);
+  assert.equal(d.record.grant, undefined);
+});
+
 test('Android opt-out removes local authority offline and retries both revocations without re-enrolling', async () => {
   const d = phone();
   await d.sync(true);

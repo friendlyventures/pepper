@@ -267,6 +267,7 @@ export type PairProps = {
 };
 export type NotificationMode = 'off' | 'generic' | 'preview';
 export type IncomingCalls = {
+  diagnostic?: string;
   // The phone's preference and a working registration are separate.
   wanted: boolean;
   enabled: boolean;
