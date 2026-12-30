@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - flake.nix
+      - flake.lock
       - '.github/workflows/linux.yml'
       - 'apps/desktop/linux/**'
       - 'apps/desktop/shared/**'
@@ -130,3 +132,23 @@ jobs:
             dbus-x11 gnome-keyring libsecret-tools xvfb xauth fonts-liberation \
             desktop-file-utils ./apps/desktop/linux/out/pepper_*_amd64.deb
           xvfb-run -a dbus-run-session -- bash apps/desktop/linux/verify.sh --installed
+
+  nix:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-amd64
+          path: apps/desktop/linux/out
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+      - run: bash apps/desktop/linux/nix/check.sh apps/desktop/linux/out/pepper_*_amd64.deb
+      - name: Verify the pinned public release
+        run: bash apps/desktop/linux/nix/check.sh --published
