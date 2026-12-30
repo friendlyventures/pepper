@@ -43,12 +43,28 @@ jobs:
           npm run build
           node --test ../shared/*.test.mjs
           npm test
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/windows/transport/target
+          key: pepper-linux-scratch-v1-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
       - name: Build and exercise the native helper
         working-directory: apps/desktop/windows/transport
         run: |
           cargo test --locked --release --features linux-visual
           cargo build --locked --release --features linux-visual
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/windows/transport/target
+          key: pepper-linux-scratch-v1-${{ hashFiles('apps/desktop/windows/transport/Cargo.lock') }}
       - name: Exercise isolated PulseAudio capture, mute and recovery
+        id: pulse
+        continue-on-error: true
         run: bash -x apps/desktop/linux/tests/audio.sh apps/desktop/windows/transport/target/release/pepper-transport
       - name: Assemble both Linux packages
         run: bash apps/desktop/linux/package.sh
@@ -64,6 +80,8 @@ jobs:
           path: ${{ runner.temp }}/pepper-smoke-*/screenshots/*.png
           if-no-files-found: ignore
           retention-days: 3
+      - name: Check PulseAudio result
+        run: test "${{ steps.pulse.outcome }}" = success
       - name: Preserve exact verified artifacts for independent release review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
