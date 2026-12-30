@@ -45,7 +45,7 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
         <Pressable accessibilityRole="button" accessibilityLabel="Remove link preview"
           accessibilityHint="Keeps the link in your message" testID="dismiss-link-preview"
           onPress={dismiss} style={styles.close}>
-          {({ pressed }) => <View style={[styles.circle, { backgroundColor: pressed ? color.line : color.surface }]}>
+          {({ pressed }) => <View style={[styles.circle, wide && styles.corner, { backgroundColor: pressed ? color.line : color.surface }]}>
             <SymbolView name="xmark" weight="bold" size={12} tintColor={color.text} />
           </View>}
         </Pressable>
@@ -64,5 +64,6 @@ const styles = StyleSheet.create({
   title: { fontWeight: '600', fontSize: 15, letterSpacing: -0.2 },
   note: { fontSize: 13 },
   close: { position: 'absolute', top: 0, right: 0, width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  corner: { marginLeft: 12, marginBottom: 12 },
   circle: { height: 26, width: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
 });
