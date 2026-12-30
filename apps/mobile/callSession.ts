@@ -49,7 +49,7 @@ export type CallPage = {
 // The native module owns capture, codecs, playout and the isolated media endpoint.
 // No raw frames, paths or remote addresses go into the mailbox database.
 export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
-  'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringPresent'>> & {
+  'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringDecide' | 'ringPresent'>> & {
   voiceSupported?: boolean;
   videoSupported?: boolean;
   voiceCameraAvailable?(): Promise<boolean>;
@@ -171,6 +171,8 @@ export function createCalls(binding: Binding) {
   let preparedSystemCall: string | undefined;
   const ring = engine.incomingCallsSupported && engine.ringPresent && engine.ringStatus && engine.ringAction
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
+  let deciding: Active | undefined;
+  let decisionDeadline = 0;
   async function inspectSystem() {
     const live = systemCall;
     if (!ring || !live || (checkingSystem === live && checkingRefresh === refresh)) return;
@@ -184,8 +186,23 @@ export function createCalls(binding: Binding) {
         // Every attempt follows a fresh owner snapshot. Resolving, a prior
         // session still closing and an ambiguous status all retain OS ownership.
         const remaining = live.expiresAt - Date.now();
-        if (paused || inBackground || !live.ringEvent ||
-            !(remaining > 0 && remaining <= 30000) || status.active !== false || status.state !== 'idle') return;
+        if (paused || inBackground || !live.ringEvent || !(remaining > 0 && remaining <= 30000)) return;
+        // Android may put the incoming alert in the shade without showing
+        // a heads-up. Mirror only that exact confirmed alert on unlock.
+        // Keep audio, receipt and both decisions with the native owner.
+        // A foreground-service request can fail after Android accepted
+        // dispatch. Allow another tap only if the same alert is still live.
+        if (deciding === live && performance.now() >= decisionDeadline) deciding = undefined;
+        const visible = ring.ringDecide && status.active === true && status.state === 'ringing' &&
+          status.callId === live.id && status.ringingEvent === live.ringEvent;
+        if (visible && !current) {
+          current = { id: live.id, peer: live.peer, kind: 'voice', phase: 'incoming', muted: false, minimized: false };
+          emit();
+        } else if (!visible && current?.phase === 'incoming') {
+          current = undefined;
+          emit();
+        }
+        if (status.active !== false || status.state !== 'idle') return;
         if (!status.pairing || status.available === false || status.fallbackEvent === live.ringEvent) {
           // Either this installation has no system registration or native
           // explicitly retired this ticket before handing anything to the OS.
@@ -241,6 +258,16 @@ export function createCalls(binding: Binding) {
     } finally {
       if (checkingSystem === live && checkingRefresh === observedRefresh) checkingSystem = undefined;
     }
+  }
+  function decideRing(live: Active, id: string, answer: boolean) {
+    if (disposed || paused || inBackground || live !== systemCall || deciding === live ||
+        !live.ringEvent || live.id !== id || !approved(live.peer) || !canAnswer(id, 'voice') || !ring?.ringDecide) return;
+    deciding = live;
+    decisionDeadline = performance.now() + 2000;
+    void ring.ringDecide(id, live.ringEvent, answer).catch(() => false).then(ok => {
+      if (!ok && deciding === live) deciding = undefined;
+      if (!disposed && live === systemCall) sync();
+    });
   }
   function systemAction(id: string, action: 'mute' | 'unmute' | 'end') {
     if (!disposed && ring && systemCall?.id === id && current?.id === id)
@@ -444,6 +471,7 @@ export function createCalls(binding: Binding) {
     const media = capabilities();
     publishedVideo = !!media?.video;
     const owner = attempt ?? systemVisual;
+    const alert = current?.phase === 'incoming' ? systemCall : undefined;
     const actions: CallActions = {
       presented,
       chooseAudioRoute: current?.phase === 'active' && engine.voiceChooseAudioRoute ? chooseAudioRoute : undefined,
@@ -455,10 +483,12 @@ export function createCalls(binding: Binding) {
         if (canStart(peer, kind)) void consent(peer, kind);
       },
       answer(id, kind) {
+        if (alert && kind === 'voice') return decideRing(alert, id, true);
+        if (systemCall) return;
         if (current && canAnswer(id, kind) && !permission && !attempt)
           void consent(current.peer, kind, id);
       },
-      end,
+      end: alert ? id => decideRing(alert, id, false) : end,
       camera: (owner?.visual?.video || owner?.wantCamera) ? (id, enabled) => chooseVisual(id, 'camera', enabled) : undefined,
       screen: owner?.visual?.screenSend ? (id, enabled) => chooseVisual(id, 'screen', enabled) : undefined,
       flipCamera: owner?.visual?.video && engine.flipCameraSupported !== false && engine.voiceFlipCamera ? id => {
@@ -1107,7 +1137,7 @@ export function createCalls(binding: Binding) {
     }
     consentPending = false;
     if (ring && live?.ringEvent && live.direction === 'incoming' && live.mode !== 'video' &&
-        approved(live.peer) && !attempt && !(current?.id === live.id && current.phase === 'incoming')) {
+        approved(live.peer) && !attempt && (systemCall || current?.id !== live.id || current.phase !== 'incoming')) {
       const changed = systemCall?.peer !== live.peer || systemCall?.ringEvent !== live.ringEvent || systemCall?.id !== live.id;
       if (changed || live.state !== 'connected' || page.callsAdoptVisual !== 1 ||
           (systemVisual?.adopted && !live.adoptVisual)) {
@@ -1116,13 +1146,14 @@ export function createCalls(binding: Binding) {
       }
       if (changed) {
         current = undefined;
+        deciding = undefined;
         presentations = 0;
         presentAfter = 0;
       }
       if (changed || live.state === 'connected' || live.state !== systemCall?.state) {
         systemCall = live;
       }
-      if (live.state === 'ringing' && presentations < 3)
+      if (live.state === 'ringing' && (presentations < 3 || ring.ringDecide))
         nextSync = Math.min(nextSync, Date.now() + 900);
       if (systemVisual && live.adoptVisual) reconcileVisual(systemVisual, live, command, refreshPending);
       void inspectSystem();

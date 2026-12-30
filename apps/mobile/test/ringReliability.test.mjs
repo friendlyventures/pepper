@@ -12,7 +12,7 @@ const invite = id => ({
 
 // One foreground controller per paired device. Capture each owner snapshot
 // before delaying its reply, independently of OS status and presentation.
-function device(t, { status = () => idle, present, reply } = {}) {
+function device(t, { status = () => idle, present, reply, decide } = {}) {
   const tones = [], reports = [], commands = [];
   let view, revision = 0;
   const page = { version: 1, peers: [], active: null, history: [], missed: 0, seen: 0 };
@@ -32,7 +32,7 @@ function device(t, { status = () => idle, present, reply } = {}) {
         incomingCallsSupported: true,
         ringStatus: async () => JSON.stringify(await status()),
         ringPresent: async event => { reports.push(event); return present(event); },
-        ringAction: assert.fail,
+        ringAction: assert.fail, ringDecide: decide,
       }),
     },
   });
@@ -240,4 +240,40 @@ test('an active native ring wins even if an earlier presentation callback return
   assert.deepEqual(phone.reports, ['event-a']);
   assert.equal(phone.view.current, undefined);
   assert.deepEqual(phone.tones, []);
+});
+
+test('unlock mirrors only the confirmed Android alert and keeps decisions with its native owner', async t => {
+  clock(t);
+  for (const answer of [true, false]) {
+    const decisions = [];
+    const status = { active: true, callId: 'a', state: 'ringing', ringingEvent: 'event-old' };
+    const phone = device(t, { status: () => status, present: assert.fail,
+      decide: async (...args) => { decisions.push(args); return true; } });
+    const a = invite('a');
+    await phone.deliver(a);
+    assert.equal(phone.view.current, undefined);
+    status.ringingEvent = a.ringEvent;
+    await phone.advance();
+    assert.equal(phone.view.current?.phase, 'incoming');
+    // A policy change or loss of our notification withdraws the mirror.
+    status.ringingEvent = undefined;
+    await phone.advance();
+    assert.equal(phone.view.current, undefined);
+    status.ringingEvent = a.ringEvent;
+    await phone.deliver(a);
+    await phone.deliver(a);
+    const shown = phone.view;
+    shown.presented('a');
+    if (answer) shown.answer('a', 'voice');
+    else shown.end('a');
+    shown.end('a');
+    await settle();
+    await phone.deliver(null);
+    shown.answer('a', 'voice');
+    shown.end('a');
+    assert.deepEqual(decisions, [['a', a.ringEvent, answer]]);
+    assert.ok(phone.commands.every(c => c.action === 'sync'));
+    assert.deepEqual(phone.tones, []);
+    assert.equal(phone.view.busy, false);
+  }
 });

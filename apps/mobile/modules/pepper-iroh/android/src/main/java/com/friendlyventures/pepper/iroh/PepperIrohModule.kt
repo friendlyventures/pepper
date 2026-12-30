@@ -557,6 +557,9 @@ class PepperIrohModule : Module() {
     AsyncFunction("ringPresent") { event: String, expires: Double, promise: Promise ->
       ringWork(promise) { expires.toLong().toDouble() == expires && IncomingCalls.present(it, event, expires.toLong()) }
     }
+    AsyncFunction("ringDecide") { id: String, event: String, answer: Boolean, promise: Promise ->
+      ringWork(promise) { foreground && IncomingCalls.decide(id, event, answer) }
+    }
     AsyncFunction("ringAction") { id: String, action: String, promise: Promise ->
       ringWork(promise) { IncomingCalls.action(id, action) }
     }

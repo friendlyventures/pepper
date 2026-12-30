@@ -177,6 +177,7 @@ internal object IncomingCalls {
       inbox?.stopped?.get(it.event) == it.expires && RingAlerts(app).allowsForeground() && VoiceAudioIO.available(app) }
     return JSONObject().put("active", s != null || opening != null).put("available", available)
       .put("fallbackEvent", released?.event)
+      .put("ringingEvent", s?.takeIf { mirrorable(it) }?.ticket?.event)
       .put("lastWake", preferences(app).getString("lastWake", null))
       .put("pairing", config?.pairing).put("expiresAt", config?.expires)
       .put("callId", s?.progress?.callId ?: JSONObject.NULL)
@@ -311,11 +312,32 @@ internal object IncomingCalls {
     return open(app, inbox, ticket)
   }
 
-  fun answer(service: RingService, nonce: String, transaction: String?): Boolean {
+  // The foreground controls mirror the current system alert. A retained
+  // button must never answer a redial or revive an alert after process death.
+  private fun mirrorable(s: Session) = s.posted && s.service == null && s.system?.ended != true &&
+    !s.progress.answered && s.progress.state == "ringing" && s.ticket.valid(now()) &&
+    now() < s.progress.ringDeadline && now() < s.inbox.config.expires &&
+    s.alerts.foregroundAllowed() && s.alerts.presented()
+
+  fun decide(id: String, event: String, answer: Boolean): Boolean {
+    val s = session ?: return false
+    if (s.progress.callId != id || s.ticket.event != event || !mirrorable(s)) return false
+    if (!answer) {
+      RingNative.decline(s.handle)
+      finish(s)
+      return true
+    }
+    return s.app.startForegroundService(Intent(s.app, RingService::class.java).setAction("answer")
+      .putExtra("nonce", s.ticket.nonce).putExtra("mirror", s.progress.transaction)) != null
+  }
+
+  fun answer(service: RingService, nonce: String, transaction: String?, mirror: String? = null): Boolean {
     if (service.stopped) return false
     // Unlike a notification, an external transaction must not survive its
     // original process, authenticated invitation or callback deadline.
-    val s = (if (transaction != null) session?.takeIf {
+    val s = (if (mirror != null) session?.takeIf {
+      it.progress.systemAnswerAllowed(nonce, mirror, now()) && mirrorable(it)
+    } else if (transaction != null) session?.takeIf {
       it.system?.ended == false && it.progress.systemAnswerAllowed(nonce, transaction, now())
     } else fromButton(service.applicationContext, nonce)) ?: return false
     if (s.service != null) return false

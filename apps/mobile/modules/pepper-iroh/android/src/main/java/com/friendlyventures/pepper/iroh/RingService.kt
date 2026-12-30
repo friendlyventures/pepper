@@ -65,11 +65,13 @@ internal class RingAlerts(private val context: Context) {
   }
 
   fun cancel() = manager.cancel(RING_TAG, NOTICE)
-  fun allowsForeground() = allowed() &&
+  fun allowsForeground() = foregroundAllowed() && !visible(false)
+
+  fun foregroundAllowed() = allowed() &&
     manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
     manager.getNotificationChannel(INCOMING)?.let {
       it.importance >= NotificationManager.IMPORTANCE_DEFAULT && it.sound != null
-    } == true && !visible(false)
+    } == true
 
   fun visible(ongoing: Boolean) = manager.activeNotifications.any {
     it.id == NOTICE && it.tag == (if (ongoing) null else RING_TAG)
@@ -224,7 +226,7 @@ class RingReceiver : BroadcastReceiver() {
   }
 }
 
-// Started only by an immutable Answer action or an explicit Telecom answer.
+// Started only by an explicit notification, foreground or Telecom answer.
 // No automatic restarts, microphone activation, or JS runtime dependency.
 @SuppressLint("NewApi")
 class RingService : Service() {
@@ -253,7 +255,7 @@ class RingService : Service() {
       ).apply { setReferenceCounted(false); acquire(30000L) }
       IncomingCalls.worker.execute {
         try {
-          if (!IncomingCalls.answer(this, key, intent.getStringExtra("telecom"))) finish()
+          if (!IncomingCalls.answer(this, key, intent.getStringExtra("telecom"), intent.getStringExtra("mirror"))) finish()
         } catch (_: Exception) {
           IncomingCalls.abort()
           finish()
