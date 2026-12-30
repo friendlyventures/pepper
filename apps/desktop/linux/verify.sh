@@ -19,6 +19,8 @@ test "$(readlink -f /usr/bin/pepper-messenger)" = /opt/Pepper/pepper
 test "$(stat -c '%u:%g:%a' /opt/Pepper/chrome-sandbox)" = 0:0:4755
 helper=/opt/Pepper/resources/pepper-transport
 cmp ../windows/transport/target/release/pepper-transport "$helper"
+test "$("$helper" --voice-version --observation --home --audio --visual)" = pepper-voice/1+observation+home+audio+visual
+test "$("$helper" --visual-version)" = pepper-visual/1
 
 # Test the installed desktop link path without pairing or contacting a live account.
 node --input-type=module - "$helper" <<'NODE'
