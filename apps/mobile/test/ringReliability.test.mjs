@@ -12,7 +12,7 @@ const invite = id => ({
 
 // One foreground controller per paired device. Capture each owner snapshot
 // before delaying its reply, independently of OS status and presentation.
-function device(t, { status = () => idle, present, reply, decide } = {}) {
+function device(t, { status = () => idle, present, reply, decide, release } = {}) {
   const tones = [], reports = [], commands = [];
   let view, revision = 0;
   const page = { version: 1, peers: [], active: null, history: [], missed: 0, seen: 0 };
@@ -32,7 +32,7 @@ function device(t, { status = () => idle, present, reply, decide } = {}) {
         incomingCallsSupported: true,
         ringStatus: async () => JSON.stringify(await status()),
         ringPresent: async event => { reports.push(event); return present(event); },
-        ringAction: assert.fail, ringDecide: decide,
+        ringAction: assert.fail, ringDecide: decide, ringRelease: release,
       }),
     },
   });
@@ -275,5 +275,31 @@ test('unlock mirrors only the confirmed Android alert and keeps decisions with i
     assert.ok(phone.commands.every(c => c.action === 'sync'));
     assert.deepEqual(phone.tones, []);
     assert.equal(phone.view.busy, false);
+  }
+});
+
+test('a stalled unposted Android resolver needs fresh owner confirmation after durable withdrawal', async t => {
+  clock(t);
+  for (const canceled of [false, true]) {
+    const a = invite('a');
+    const releases = [];
+    let status = { active: true, state: 'resolving', resolvingEvent: 'event-old' };
+    const phone = device(t, {
+      present: assert.fail, status: () => status,
+      release: async (event, expires) => {
+        releases.push([event, expires]);
+        status = { ...idle, fallbackEvent: event };
+        if (canceled) phone.page.active = null;
+        return true;
+      },
+    });
+    await phone.deliver(a);
+    assert.deepEqual(releases, []);
+    status.resolvingEvent = a.ringEvent;
+    await phone.deliver(a);
+    await phone.advance();
+    assert.deepEqual(releases, [[a.ringEvent, a.expiresAt]]);
+    assert.deepEqual(phone.tones, canceled ? [] : [['a', 'incoming']]);
+    assert.equal(phone.view.current?.id, canceled ? undefined : 'a');
   }
 });

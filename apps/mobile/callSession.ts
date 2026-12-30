@@ -49,7 +49,7 @@ export type CallPage = {
 // The native module owns capture, codecs, playout and the isolated media endpoint.
 // No raw frames, paths or remote addresses go into the mailbox database.
 export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
-  'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringDecide' | 'ringPresent'>> & {
+  'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringDecide' | 'ringRelease' | 'ringPresent'>> & {
   voiceSupported?: boolean;
   videoSupported?: boolean;
   voiceCameraAvailable?(): Promise<boolean>;
@@ -201,6 +201,14 @@ export function createCalls(binding: Binding) {
         } else if (!visible && current?.phase === 'incoming') {
           current = undefined;
           emit();
+        }
+        if (status.active === true && status.state === 'resolving' &&
+            status.resolvingEvent === live.ringEvent && ring.ringRelease) {
+          // A separate scoped connection can stall while the authenticated
+          // foreground path still works. Re-read the owner *after* native
+          // retires the ticket. Only the subsequent fallbackEvent may ring.
+          if (await ring.ringRelease(live.ringEvent, live.expiresAt) && !disposed && systemCall === live) sync();
+          return;
         }
         if (status.active !== false || status.state !== 'idle') return;
         if (!status.pairing || status.available === false || status.fallbackEvent === live.ringEvent) {

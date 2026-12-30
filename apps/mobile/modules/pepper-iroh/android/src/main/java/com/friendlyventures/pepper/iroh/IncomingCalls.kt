@@ -33,6 +33,8 @@ internal object IncomingCalls {
     var audio: VoiceAudioIO? = null
     var pump = 0L
     @Volatile var visual: RingVisual? = null
+    val openedAt = SystemClock.elapsedRealtime()
+    var fresh = false
     var posted = false
     var acknowledged = false
     var visibleAfter = Long.MAX_VALUE
@@ -177,6 +179,7 @@ internal object IncomingCalls {
       inbox?.stopped?.get(it.event) == it.expires && RingAlerts(app).allowsForeground() && VoiceAudioIO.available(app) }
     return JSONObject().put("active", s != null || opening != null).put("available", available)
       .put("fallbackEvent", released?.event)
+      .put("resolvingEvent", s?.takeIf { stalled(it) }?.ticket?.event)
       .put("ringingEvent", s?.takeIf { mirrorable(it) }?.ticket?.event)
       .put("lastWake", preferences(app).getString("lastWake", null))
       .put("pairing", config?.pairing).put("expiresAt", config?.expires)
@@ -253,6 +256,7 @@ internal object IncomingCalls {
     }
     val s = open(app, inbox, ticket)
     if (s != null) {
+      s.fresh = request.fresh
       opening = null
       poll(s)
     } else if (attempt < 4) {
@@ -310,6 +314,32 @@ internal object IncomingCalls {
     val inbox = RingStore(app).read(now()) ?: return null
     val ticket = inbox.pending?.takeIf { it.nonce == nonce } ?: return null
     return open(app, inbox, ticket)
+  }
+
+  // Allow one complete scoped exchange (4s) plus retry overhead. Never
+  // transfer a restored ticket, a pending successor, a posted alert or
+  // a user decision. The foreground must see the same authenticated event.
+  private fun stalled(s: Session) = s.fresh && !s.posted && !s.progress.answered &&
+    s.service == null && s.system == null && s.progress.state == "resolving" &&
+    s.inbox.waiting == null && s.inbox.pending === s.ticket &&
+    SystemClock.elapsedRealtime() - s.openedAt >= 4500 && s.ticket.valid(now()) &&
+    now() < s.progress.ringDeadline && now() < s.inbox.config.expires
+
+  fun releasePending(event: String, expires: Long): Boolean {
+    val s = session ?: return false
+    if (!s.ticket.matches(event, expires) || !stalled(s) || !s.alerts.allowsForeground() ||
+        !VoiceAudioIO.available(s.app)) return false
+    // Read the worker again on the serial queue: a positive resolution,
+    // a denial or an expiry since the last poll all veto the handoff.
+    val raw = RingNative.status(s.handle)?.decodeToString() ?: return false
+    val status = JSONObject(raw)
+    if (status.optString("state") != "resolving" || !status.isNull("callId") ||
+        status.optLong("expiresAt") <= now()) return false
+    finish(s)
+    val saved = RingStore(s.app).read(now()) ?: return false
+    if (!saved.config.same(s.inbox.config) || saved.pending != null || saved.stopped[event] != expires) return false
+    fallback = s.ticket
+    return true
   }
 
   // The foreground controls mirror the current system alert. A retained
