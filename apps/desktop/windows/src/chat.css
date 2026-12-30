@@ -191,7 +191,13 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
   isolation: isolate;
   position: absolute;
   inset: 0;
-  scroll-padding: 50px 0 var(--foot, 52px);
+  --head: 50px;
+  scroll-padding: var(--head) 0 var(--foot, 52px);
+  /* Match the Mac fade only under floating controls. The composer already
+     publishes its measured height, including multiline drafts and replies. */
+  mask-image: linear-gradient(to bottom,
+    transparent, #0002 calc(var(--head) * .54), black var(--head),
+    black calc(100% - var(--foot, 52px)), #0002 calc(100% - var(--foot, 52px) * .54), transparent);
   overflow: hidden auto;
   overscroll-behavior: contain;
   --clock: 0px;
@@ -202,7 +208,7 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
   grid-template-columns: minmax(0, 1fr);
   min-height: 100%;
   align-content: end;
-  padding: 50px var(--chat-inset) var(--foot, 52px);
+  padding: var(--head) var(--chat-inset) var(--foot, 52px);
 }
 /* Keep the draft's measured footprint so entering selection doesn't pull the
    transcript down when the draft has several lines or a reply preview. */

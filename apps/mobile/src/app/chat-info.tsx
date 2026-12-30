@@ -1,6 +1,6 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Link, useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../../chatContext';
@@ -10,7 +10,7 @@ import { MemberPresence } from '../../MemberPresence';
 import { OnlineDot } from '../../OnlineDot';
 import { BotProfileForm } from '../../screens/BotProfileForm';
 import { BotProfile } from '../../screens/Bots';
-import { useCallChooser } from '../../screens/CallMenu';
+import { ProfileCalls, useCallChooser } from '../../screens/CallMenu';
 import { useSearchJump } from '../../screens/ChatSearch';
 import { useChatHeaderMargins } from '../../screens/ConversationHeader';
 import { GroupMemberAction } from '../../screens/contacts';
@@ -28,6 +28,72 @@ const icons: Record<Exclude<SharedKind, 'gifs'>, SFSymbol> = {
   photos: 'photo.on.rectangle', videos: 'video', files: 'doc',
   audio: 'headphones', links: 'link', voice: 'mic',
 };
+
+type Fade = { opacity: Animated.AnimatedInterpolation<number> };
+
+function ToolbarSlot({ children, fade }: { children: ReactNode; fade?: Fade }) {
+  const { s } = useStyles();
+  return Platform.OS === 'android' ? <Animated.View style={[s.slot, fade]}>{children}</Animated.View>
+    : <View style={s.slot}>{children}</View>;
+}
+
+function ProfileBody({ children, fade, bottom }: { children: ReactNode; fade?: Fade; bottom: number }) {
+  const { s } = useStyles();
+  const props = { ...noScrollIndicators, contentInsetAdjustmentBehavior: 'never' as const,
+    contentContainerStyle: [s.content, { paddingBottom: bottom + 24 }], children };
+  return Platform.OS === 'android' ? <Animated.ScrollView {...props} style={fade} /> : <ScrollView {...props} />;
+}
+
+// Android detaches the outgoing native-stack screen before its last frame.
+// Finish a single Back on this page, then let the original action through.
+function AndroidProfilePage({ size, children }: { size: number; children: (fade?: Fade) => ReactNode }) {
+  const { fromHeader, headerWidth } = useLocalSearchParams<{ fromHeader?: string; headerWidth?: string }>();
+  const { width } = useWindowDimensions();
+  const { paddingLeft, paddingRight, paddingTop, belowStatusBar } = useScreen();
+  const { marginTop } = useChatHeaderMargins();
+  const reduced = useReducedMotion();
+  const x = Number(fromHeader);
+  const enabled = !reduced && x > 0 && x < width && Number(headerWidth) === width;
+  const [distance] = useState(() => new Animated.Value(enabled ? 1 : 0));
+  const [phase, setPhase] = useState<'idle' | 'leaving' | 'done'>('idle');
+  const closing = useRef(false);
+  useLayoutEffect(() => {
+    if (!enabled) distance.setValue(0);
+    else Animated.timing(distance, {
+      toValue: 0, duration: 290, useNativeDriver: true, easing: Easing.inOut(Easing.quad),
+    }).start();
+    return () => distance.stopAnimation();
+  }, [distance, enabled]);
+  usePreventRemove(enabled && phase !== 'done', ({ data: { action }, repeat }) => {
+    if (closing.current) return;
+    closing.current = true;
+    function finish() {
+      setPhase('done');
+      repeat();
+    }
+    if (action.type !== 'GO_BACK' && action.type !== 'POP') return finish();
+    setPhase('leaving');
+    Animated.timing(distance, {
+      toValue: 1, duration: 200, useNativeDriver: true, easing: Easing.inOut(Easing.quad),
+    }).start(finish);
+  });
+  const motion = useMemo(() => {
+    if (!enabled) return;
+    const center = (width + paddingLeft - paddingRight) / 2;
+    const top = (belowStatusBar ? 0 : paddingTop) + marginTop + size / 2;
+    return { transformOrigin: [center, top, 0], transform: [
+      { translateX: Animated.multiply(distance, x - center) },
+      { translateY: Animated.multiply(distance, (actionSize - size) / 2) },
+      { scale: distance.interpolate({ inputRange: [0, 1], outputRange: [1, 32 / size] }) },
+    ] };
+  }, [belowStatusBar, distance, enabled, marginTop, paddingLeft, paddingRight, paddingTop, size, width, x]);
+  const fade = useMemo(() => ({ opacity: distance.interpolate({
+    inputRange: [0, 0.45], outputRange: [1, 0], extrapolate: 'clamp',
+  }) }), [distance]);
+  return <Animated.View pointerEvents={phase === 'idle' ? 'auto' : 'none'} style={[{ flex: 1 }, motion]}>
+    {children(enabled ? fade : undefined)}
+  </Animated.View>;
+}
 
 export default function ChatInfo() {
   const { peer, groupId, fromPins, selected } = useLocalSearchParams<{
@@ -54,28 +120,32 @@ export default function ChatInfo() {
   const margins = useChatHeaderMargins();
   const [sheet, setSheet] = useState<'avatar' | 'edit'>();
   const group = contact?.group;
-  const chooser = useCallChooser(!group && !limited ? contact : undefined);
-  const groupPhoto = useGroupPhoto(contact, 72);
+  const chooser = useCallChooser(group && !limited ? contact : undefined);
+  const { height, width } = useWindowDimensions();
+  const portraitSize = height >= 640 && width >= 320 ? 112 : 72;
+  const groupPhoto = useGroupPhoto(contact, portraitSize);
   const kinds = sharedKinds.filter(kind => counts[kind] > 0);
   const roster = group ? [...group.members, ...(group.pending ?? [])] : [];
 
   if (contact && editor?.editing) return <BotProfileForm person={contact} editor={editor} />;
-  return (
+  const page = (fade?: Fade) => (
     <Screen extendTop extendBottom>
       <View style={[s.toolbar, margins]}>
-        <View style={s.slot}>
+        <ToolbarSlot fade={fade}>
           {!vertical && <BackButton label={groupId ? 'Back to group' : fromPins ? 'Back to chats' : 'Back to conversation'} />}
-        </View>
-        {contact && <View>
-          {groupPhoto.portrait ?? (contact.photo ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="View profile photo"
-              onPress={() => setSheet('avatar')} style={({ pressed }) => pressed && base.pressed}>
-              <Avatar person={contact} size={72} />
-            </Pressable>
-          ) : <Avatar person={contact} size={72} />)}
-          <OnlineDot online={presence.online} size={72} colors={color} background={color.background} reduceMotion={reduceMotion} />
-        </View>}
-        <View style={s.slot}>
+        </ToolbarSlot>
+        {contact && <Link.AppleZoomTarget>
+          <View collapsable={false}>
+            {groupPhoto.portrait ?? (contact.photo ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="View profile photo"
+                onPress={() => setSheet('avatar')} style={({ pressed }) => pressed && base.pressed}>
+                <Avatar person={contact} size={portraitSize} />
+              </Pressable>
+            ) : <Avatar person={contact} size={portraitSize} />)}
+            <OnlineDot online={presence.online} size={portraitSize} colors={color} background={color.background} reduceMotion={reduceMotion} />
+          </View>
+        </Link.AppleZoomTarget>}
+        <ToolbarSlot fade={fade}>
           {contact && !groupId && !contact.deleted && <IconButton name="magnifyingglass" label="Search this chat" testID="profile-search"
             onPress={() => {
               // Reuse the mounted conversation, including its unsent draft.
@@ -83,19 +153,19 @@ export default function ChatInfo() {
               if ((!fromPins || selected === peer) && router.canGoBack()) router.back();
               else router.replace({ pathname: '/conversation', params: { peer } });
             }} />}
-        </View>
+        </ToolbarSlot>
       </View>
-      {contact ? <ScrollView {...noScrollIndicators} contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={[s.content, { paddingBottom: bottom + 24 }]}>
+      {contact ? <ProfileBody fade={fade} bottom={bottom}>
         <View style={s.identity}>
           <Text selectable accessibilityRole="header" style={[s.name, s.centered]}>{contact.name}</Text>
           {presence.label && <Text style={[base.copy, s.centered, presence.online && s.online]}>{presence.label}</Text>}
           {group && <Text style={[base.copy, s.centered]}>{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</Text>}
         </View>
+        {!limited && !group && <ProfileCalls person={contact} />}
         {chooser && <Pressable accessibilityRole="button" accessibilityLabel={'Call ' + contact.name}
           testID="profile-call" onPress={chooser.show} style={({ pressed }) => [s.call, pressed && base.pressed]}>
           <SymbolView name="phone" size={21} tintColor={color.primary} />
-          <Text style={s.action}>Call</Text>
+          <Text style={s.action}>Group call</Text>
         </Pressable>}
         {!group && !contact.deleted && !contact.bot && !!contact.bio &&
           <Text selectable style={s.bio}>{contact.bio}</Text>}
@@ -151,7 +221,7 @@ export default function ChatInfo() {
             );
           })}
         </>}
-      </ScrollView> : <Text style={s.empty}>Chat unavailable</Text>}
+      </ProfileBody> : <Text style={s.empty}>Chat unavailable</Text>}
       {chooser?.menu}
       {contact && sheet === 'edit' && group && <GroupEditor existing={contact} close={() => setSheet(undefined)} />}
       {contact && sheet === 'avatar' && <Sheet close={() => setSheet(undefined)}>
@@ -162,6 +232,7 @@ export default function ChatInfo() {
       </Sheet>}
     </Screen>
   );
+  return Platform.OS === 'android' ? <AndroidProfilePage size={portraitSize}>{page}</AndroidProfilePage> : page();
 }
 
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({

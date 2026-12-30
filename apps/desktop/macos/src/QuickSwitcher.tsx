@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, DeviceEventEmitter, FlatList, NativeModules, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, DeviceEventEmitter, Dimensions, FlatList, NativeModules, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useChat } from '../../../mobile/chatContext';
 import { OnlineDot } from '../../../mobile/OnlineDot';
 import { contactOnline, type Person } from '../../../mobile/model';
 import { quickFrequent, quickItem, quickKey, quickLayout, quickMatches, quickOffset, type QuickMatch } from '../../shared/quickSwitcher';
+import { Glass } from './Glass';
 import { Avatar, Field, Glyph, MacPressable, s, TitleBarHeight, useColors } from './ui';
 
 const arrows = ['ArrowUp', 'ArrowDown'].map(key => ({
@@ -18,11 +19,12 @@ export function QuickSwitcher({ current, recent, sorted, open, opacity, reduced,
 }) {
   const c = useColors();
   const chat = useChat();
-  const window = useWindowDimensions();
+  // AppKit may resize a window without updating the global screen dimensions.
+  const [size, setSize] = useState<{ width: number; height: number }>(() => Dimensions.get('window'));
   // AppKit overlays its traffic lights on the content. Budget the title
   // bar when sizing a short panel, then center in the whole window.
   const titleBar = React.useContext(TitleBarHeight);
-  const g = quickLayout(window.width, window.height - titleBar);
+  const g = quickLayout(size.width, size.height - titleBar);
   const list = useRef<FlatList<QuickMatch>>(null);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string>();
@@ -76,13 +78,13 @@ export function QuickSwitcher({ current, recent, sorted, open, opacity, reduced,
   const radius = 18;
   const hint = [s.note, { color: c.muted }];
   return <Animated.View accessibilityViewIsModal={open} accessibilityElementsHidden={!open}
+    onLayout={({ nativeEvent }) => setSize(nativeEvent.layout)}
     pointerEvents={open ? 'auto' : 'box-only'} style={[StyleSheet.absoluteFill, {
       alignItems: 'center', justifyContent: 'center', backgroundColor: '#16162c37', opacity,
     }]}>
     <MacPressable focusable={false} accessibilityLabel="Dismiss switcher" style={StyleSheet.absoluteFill}
       disabled={!open} onPress={() => close()} />
-    <View style={{ width: g.width, height: g.height, borderRadius: radius, backgroundColor: c.panel,
-      shadowColor: 'black', shadowOpacity: 0.23, shadowRadius: 22, shadowOffset: { width: 0, height: 9 } }}>
+    <Glass radius={radius} style={{ width: g.width, height: g.height }}>
       <View style={[s.row, { height: g.headerHeight, paddingLeft: 16, paddingRight: 12, gap: 9,
         borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }]} testID="quick-switcher">
         <MacPressable accessible={false} focusable={false} style={[StyleSheet.absoluteFill, { cursor: 'text' }]}
@@ -150,7 +152,6 @@ export function QuickSwitcher({ current, recent, sorted, open, opacity, reduced,
         <Text style={hint}>↵  Open</Text>
         <Text style={hint}>Esc  Close</Text>
       </View>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, borderColor: c.line, borderWidth: StyleSheet.hairlineWidth }]} />
-    </View>
+    </Glass>
   </Animated.View>;
 }

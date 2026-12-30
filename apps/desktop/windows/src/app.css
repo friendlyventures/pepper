@@ -522,6 +522,7 @@ button.win-pending:hover { color: var(--primary); }
   min-width: 0;
   background: var(--background);
 }
+@property --profile-progress { syntax: "<number>"; inherits: false; initial-value: 0; }
 @media (prefers-reduced-motion: no-preference) {
   /* Keep the drawer motion separate from chat navigation. */
   :root { --ease-out-circ: cubic-bezier(0, .552285, .447715, 1); }
@@ -538,6 +539,49 @@ button.win-pending:hover { color: var(--primary); }
   :root:active-view-transition-type(chat-push)::view-transition-new(inbox) { animation-name: chat-enter; }
   :root:active-view-transition-type(chat-pop)::view-transition-new(inbox) { animation-name: list-return; }
   :root:active-view-transition-type(chat-pop)::view-transition-old(inbox) { animation-name: chat-exit; z-index: 1; }
+  /* Lift just the visible header pair out of the pane snapshots. Retained
+     transcripts and member profiles must never claim the same names. */
+  :root:active-view-transition-type(chat-profile) {
+    .chat-pane:not([inert]) > :not([inert]) > :is(.chat-person, .win-overview) > .win-chat-photo {
+      view-transition-name: profile-photo;
+    }
+    .chat-pane:not([inert]) > :not([inert]) :is(.chat-person > strong, .win-overview h2) {
+      view-transition-name: profile-name;
+    }
+    &::view-transition-group(profile-photo), &::view-transition-group(profile-name) {
+      animation-duration: var(--chat-slide-duration);
+      animation-timing-function: var(--chat-slide-curve);
+      z-index: 2;
+    }
+    &::view-transition-old(inbox) { animation-name: profile-out; }
+    &::view-transition-new(inbox) { animation-name: profile-in; z-index: 1; }
+    &::view-transition-image-pair(profile-name) {
+      --offset: calc(var(--profile-clearance) * min(var(--profile-progress) / .15, (1 - var(--profile-progress)) / .85));
+      translate: calc(var(--offset) * .25) var(--offset);
+      animation: profile-rise var(--chat-slide-duration) var(--chat-slide-curve) both;
+    }
+    &::view-transition-old(profile-name), &::view-transition-new(profile-name) {
+      height: 100%;
+      object-fit: contain;
+    }
+  }
+  :root:active-view-transition-type(chat-pop)::view-transition-image-pair(profile-name) { animation-name: profile-fall; }
+  /* Leave a clear canvas under the moving name before it reaches the log. */
+  :root:active-view-transition-type(chat-profile):active-view-transition-type(chat-push)::view-transition-old(inbox) {
+    animation-duration: 70ms;
+  }
+  :root:active-view-transition-type(chat-profile):active-view-transition-type(chat-pop)::view-transition-new(inbox) {
+    animation-timing-function: cubic-bezier(.75, 0, .8, .3);
+  }
+  /* Keep the higher-resolution portrait throughout, including the return. */
+  :root:active-view-transition-type(chat-push)::view-transition-old(profile-photo),
+  :root:active-view-transition-type(chat-pop)::view-transition-new(profile-photo) { animation: none; opacity: 0; }
+  :root:active-view-transition-type(chat-push)::view-transition-new(profile-photo),
+  :root:active-view-transition-type(chat-pop)::view-transition-old(profile-photo) { animation: none; }
+  @keyframes profile-rise { to { --profile-progress: 1; } }
+  @keyframes profile-fall { from { --profile-progress: 1; } }
+  @keyframes profile-out { to { opacity: 0; } }
+  @keyframes profile-in { from { opacity: 0; } }
   @keyframes list-away { to { transform: translateX(-100px); filter: brightness(.765); } }
   @keyframes list-return { from { transform: translateX(-100px); filter: brightness(.765); } }
   @keyframes chat-enter { from { transform: translateX(100%); } }

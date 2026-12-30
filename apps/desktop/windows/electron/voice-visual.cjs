@@ -194,18 +194,38 @@ function readiness(check, publish, camera) {
       if (current?.key === key) reset();
       return;
     }
-    if (status !== 200 || body?.version !== 1 || current?.key === key) return;
+    if (status !== 200 || body?.version !== 1) return;
+    if (current?.key === key) {
+      if (body.active || current.checking || sent < current.retryAt) return;
+      // A newly connected camera should not require restarting Pepper.
+      // Never restart the sandbox proof just to update the camera.
+      if (current.ready) {
+        if (!camera) return;
+        const previous = current;
+        previous.checking = true;
+        previous.retryAt = sent + 15000;
+        void camera().catch(() => false).then(present => {
+          previous.checking = false;
+          if (current !== previous || previous.camera === present) return;
+          previous.camera = present;
+          publish(true, present === true);
+        });
+        return;
+      }
+    }
     if (current?.ready) publish(false);
-    const attempt = { key, ready: false };
+    const attempt = { key, ready: false, checking: true, retryAt: sent + 60000 };
     current = attempt;
     void check().then(async ok => {
-      if (current !== attempt || !ok) return;
+      if (current !== attempt || !ok) { attempt.checking = false; return; }
       // A computer without a camera can still send and receive screens.
       if (camera) attempt.camera = await camera().catch(() => false);
       if (current !== attempt) return;
       attempt.ready = true;
+      attempt.checking = false;
+      attempt.retryAt = sent + 15000;
       publish(true, attempt.camera === true);
-    });
+    }, () => { attempt.checking = false; });
   }
   return { reset, sync, ready: () => current?.ready === true, camera: () => current?.camera === true };
 }

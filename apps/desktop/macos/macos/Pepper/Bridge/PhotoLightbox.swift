@@ -1056,9 +1056,36 @@ private final class MovieSlider: NSSlider {
     }
 }
 
+// Each floating group has one material. Keep the native buttons and sliders
+// in the glass content view so AppKit owns their drawing order and tracking.
+private class ViewerBar: NSView {
+    let content = NSView()
+
+    init(frame: NSRect, radius: CGFloat) {
+        super.init(frame: frame)
+        appearance = NSAppearance(named: .darkAqua)
+        content.frame = bounds
+        content.autoresizingMask = [.width, .height]
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.autoresizingMask = [.width, .height]
+            glass.cornerRadius = radius
+            glass.contentView = content
+            addSubview(glass)
+        } else {
+            wantsLayer = true
+            layer?.cornerRadius = radius
+            layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
+            addSubview(content)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // Navigation stays at the top. Only ordinary movies get a transport bar;
 // looping GIFs and the short motion paired with a Live Photo have no timeline.
-private final class MovieBar: NSView {
+private final class MovieBar: ViewerBar {
     let playback = NSButton()
     let sound = NSButton()
     let timeline = MovieSlider()
@@ -1067,13 +1094,7 @@ private final class MovieBar: NSView {
     private let duration = NSTextField(labelWithString: "")
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 52))
-        appearance = NSAppearance(named: .darkAqua)
-        wantsLayer = true
-        layer?.cornerRadius = 26
-        layer?.backgroundColor = NSColor(white: 0.11, alpha: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.90).cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 52), radius: 26)
         for button in [playback, sound] {
             button.title = ""
             button.isBordered = false
@@ -1093,7 +1114,7 @@ private final class MovieBar: NSView {
             label.textColor = .white
             label.setAccessibilityElement(false)
         }
-        for view in [playback, elapsed, timeline, duration, sound, volume] { addSubview(view) }
+        for view in [playback, elapsed, timeline, duration, sound, volume] { content.addSubview(view) }
         isHidden = true
     }
 
@@ -1165,7 +1186,7 @@ private final class MovieBar: NSView {
 
 // This view is independent of the gallery HUD. A ringing call must stay
 // actionable through idle fades and page changes without taking focus.
-private final class ViewerCallBar: NSView {
+private final class ViewerCallBar: ViewerBar {
     private let name = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let id: String
@@ -1189,16 +1210,12 @@ private final class ViewerCallBar: NSView {
         self.id = id
         self.action = action
         commands = Self.commands(call)
-        super.init(frame: .zero)
-        appearance = NSAppearance(named: .darkAqua)
-        wantsLayer = true
-        layer?.cornerRadius = 18
-        layer?.backgroundColor = NSColor(srgbRed: 0.106, green: 0.098, blue: 0.122, alpha: 0.97).cgColor
+        super.init(frame: .zero, radius: 18)
         for label in [name, status] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.textColor = .white
-            addSubview(label)
+            content.addSubview(label)
         }
         name.font = .systemFont(ofSize: 14, weight: .semibold)
         status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -1231,7 +1248,7 @@ private final class ViewerCallBar: NSView {
             button.contentTintColor = ["unmute", "cameraOff", "stopSharing"].contains(command) ? .black : .white
             button.setAccessibilityLabel(label)
             button.toolTip = label
-            addSubview(button)
+            content.addSubview(button)
             buttons.append(button)
         }
         updateLabels(call)
@@ -1315,7 +1332,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
             resizeControls()
         }
     }
-    private let controls = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 44))
+    private let controls = ViewerBar(frame: NSRect(x: 0, y: 0, width: 88, height: 44), radius: 22)
     private let more = NSButton()
     // Visible pixels alone can be a thumbnail or the previous page.
     private(set) var mediaReady = false {
@@ -1360,19 +1377,6 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         indicator.setAccessibilityLabel("Media download")
         addSubview(indicator)
 
-        controls.appearance = NSAppearance(named: .darkAqua)
-        controls.wantsLayer = true
-        if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            let glass = NSGlassEffectView(frame: controls.bounds)
-            glass.cornerRadius = 22
-            controls.layer?.cornerRadius = 22
-            controls.layer?.backgroundColor = NSColor(white: 0, alpha: 0.56).cgColor
-            glass.autoresizingMask = [.width, .height]
-            controls.addSubview(glass)
-        } else {
-            controls.layer?.cornerRadius = 22
-            controls.layer?.backgroundColor = NSColor(white: 0.13, alpha: 0.94).cgColor
-        }
         addControl(replyButton, x: 3, symbol: "arrowshape.turn.up.left.fill", label: "Reply", shortcut: "⌘R", action: #selector(replyToPhoto))
         replyButton.isHidden = true
         addControl(playback, x: 3, symbol: "pause.fill", label: "Pause", shortcut: "Space", action: #selector(togglePlayback))
@@ -1408,7 +1412,7 @@ private final class PhotoCanvas: NSView, NSMenuDelegate {
         button.toolTip = shortcut.map { "\(label) (\($0))" } ?? label
         button.target = self
         button.action = action
-        controls.addSubview(button)
+        controls.content.addSubview(button)
     }
 
     private func resizeControls() {

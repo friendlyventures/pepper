@@ -2,7 +2,7 @@ import { botAudience, botMediaError, deliveryCaption } from '../../shared/botCon
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Clipboard, DeviceEventEmitter, Easing, Image, NativeModules, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
+import { Animated, Clipboard, DeviceEventEmitter, Easing, Image, NativeModules, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
 
 
 import { albumCaption, albumKey, albumContains, albumReadIds, isAlbumPhoto, pendingAlbum, type AlbumRow } from '../../../mobile/albums';
@@ -28,7 +28,8 @@ import { selectionChanged, textChanged, type ComposerInput } from './composerEmo
 import { EmojiStrip } from './EmojiStrip';
 import { editorText, mentionKeys, MentionProfile } from './Mentions';
 import { GifPanel } from './GifPanel';
-import { Glass } from './Glass';
+import { ProfileTransition } from './ProfileTransition';
+import { Glass, GlassBezel, GlassButton } from './Glass';
 import { glassEditorHeight } from './GlassText';
 import { emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap, SendingBubble, SendRow,
   useSendMotion, type SendDateMotion } from './SendMotion';
@@ -36,7 +37,7 @@ import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
 import type { CallRecord } from '../../../mobile/calling';
 import { callEventHeight } from '../../shared/callDisplay';
-import { useCallTimeline } from '../../shared/useCalls';
+import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
 import { chatToolbar, type SidebarAction, avatarGutter, avatarSize, bubbleInsets, compactChat, composerHeight, gifPanel, jumpThreshold, maxPhotoWidth, maxTextBubble, receiptPlacement, savingClockSize, savingClockStyle, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
@@ -262,19 +263,21 @@ function JumpToLatest({ visible, unread, reduce, jump, bottom, right }: {
   const { label, badge } = jumpToLatestLabel(unread);
   return <Animated.View pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
     style={{ position: 'absolute', bottom, right, opacity }}>
-    <MacPressable accessibilityRole="button" accessibilityLabel={label} onPress={jump} disabled={!visible}
-      focusable={visible} style={({ pressed }) => ({ alignItems: 'center', paddingTop: badge ? 11 : 0,
-        cursor: 'pointer', opacity: pressed ? 0.7 : 1 })}>
-      <Glass style={[circle, s.center]}>
-        <Glyph name="chevron.down" size={16} color={c.primary} />
-      </Glass>
-      {badge && <View pointerEvents="none" accessibilityElementsHidden style={[s.center, {
-        position: 'absolute', top: 0, minWidth: 18, height: 18, borderRadius: 9,
-        paddingHorizontal: 5, backgroundColor: c.primary,
-      }]}>
-        <Text style={[s.tiny, { color: c.onPrimary, fontWeight: '600' }]}>{badge}</Text>
-      </View>}
-    </MacPressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={jump} disabled={!visible}
+      focusable={visible} enableFocusRing mouseDownCanMoveWindow={false} style={{ alignItems: 'center', paddingTop: badge ? 11 : 0, cursor: 'pointer' }}>
+      {({ pressed }) => <>
+        <View style={[circle, s.center]}>
+          <GlassBezel pressed={pressed} radius={18} />
+          <Glyph name="chevron.down" size={16} color={c.primary} />
+        </View>
+        {badge && <View pointerEvents="none" accessibilityElementsHidden style={[s.center, {
+          position: 'absolute', top: 0, minWidth: 18, height: 18, borderRadius: 9,
+          paddingHorizontal: 5, backgroundColor: c.primary,
+        }]}>
+          <Text style={[s.tiny, { color: c.onPrimary, fontWeight: '600' }]}>{badge}</Text>
+        </View>}
+      </>}
+    </Pressable>
   </Animated.View>;
 }
 
@@ -1017,6 +1020,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const chat = useChat();
   const controls = useChatSelection(peer, active && !forwarding);
   const picked = controls.selection;
+  const transition = React.useContext(ProfileTransition);
+  const hiddenIdentity = transition?.moving === peer.id && { opacity: 0 };
   const previewId = 'profile-preview:' + React.useId();
   const present = contactOnline(peer, chat);
   const botError = botSendError(peer);
@@ -1083,6 +1088,12 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const selection = useRef<{ start: number; end: number } | undefined>(undefined);
   const emoticon = useRef<ComposerInput>({});
   const { inset, editorHeight } = narrow ? compactChat : wideChat;
+  const photoLeft = inset + (back ? chatToolbar.size + chatToolbar.gap : 0) + 4;
+  useLayoutEffect(() => {
+    const anchor = transition?.header.current;
+    if (anchor?.id === peer.id) anchor.left = photoLeft;
+  }, [transition, peer.id, photoLeft]);
+  useCallProbe(peer);
   const events = useCallTimeline(peer.id, history);
   const latest = thread.at(-1);
   const latestOutgoing = receiptRow(thread, account.id, hasNewer);
@@ -1773,37 +1784,45 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       </View>}
     </DateHeaders>
     </CodeClipboard>
+    {/* Fade the transcript into its own canvas in the gaps between controls.
+        RN panes are not NSSplitViewItem accessories, so AppKit cannot provide
+        their scroll edge. Stop exactly at the reading insets. */}
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: transcriptTop,
+      experimental_backgroundImage: `linear-gradient(to bottom, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: footerHeight,
+      experimental_backgroundImage: `linear-gradient(to top, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
     <Animated.View testID="conversation-toolbar" pointerEvents="box-none"
       style={[s.row, { position: 'absolute', top: chatToolbar.top, gap: chatToolbar.gap, left: inset, right: inset, opacity: toolbarOpacity }]}>
       {picked.active ? <SelectionTitle controls={controls} /> : inlineSearch ? null : <>
       {back && <ChatBackBadge counts={chat.unreadByPeer} peer={peer.id} colors={c} desktop toSearch={backToSearch}>
-        {label => <Glass toolbarButton>
-          <Button label={label} onPress={back} style={toolbarCircle}>
-            <Glyph name="chevron.left" size={16} color={c.primary} />
-          </Button>
-        </Glass>}
+        {label => <GlassButton toolbarButton label={label} onPress={back} style={toolbarCircle}>
+          <Glyph name="chevron.left" size={16} color={c.primary} />
+        </GlassButton>}
       </ChatBackBadge>}
-      <Glass toolbarButton style={{ flexShrink: 1 }}>
-        <MacPressable accessibilityRole="button" testID={previewId} focusable
-          onLongPress={preview} keyDownEvents={[{ key: 'F10', shiftKey: true }]}
-          onKeyDown={({ nativeEvent }) => { if (nativeEvent.shiftKey && nativeEvent.key === 'F10') preview(); }}
-          accessibilityActions={[{ name: 'Preview profile' }]} onAccessibilityAction={preview}
-          accessibilityLabel={peer.name + (peer.bot ? ', Bot' : '') + (present ? ', Online' : '') + (peer.group ? ', group details' : ', profile')}
-          onPress={() => { field.current?.blur(); details(); }} highlight={c.surface}
-          style={[s.row, { height: 36, paddingLeft: 4, paddingRight: 13, gap: 7, borderRadius: 18,
-            cursor: 'default' }]}>
-          <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
-            menuOptions={{ menuId: previewId }} onMessageAction={preview} />
-          <View pointerEvents="none">
-            <Avatar person={peer} size={28} />
-            <OnlineDot size={28} online={present} reduceMotion={motion.reduce} colors={c} background={c.surface} />
-          </View>
-          <Text style={[s.name, { color: c.text, flexShrink: 1 }]} numberOfLines={1}>{peer.name}</Text>
-          <Glyph name="chevron.right" color={c.muted} size={11} />
-        </MacPressable>
-      </Glass>
+      <GlassButton toolbarButton testID={previewId}
+        onLongPress={preview} keyDownEvents={[{ key: 'F10', shiftKey: true }]}
+        onKeyDown={({ nativeEvent }) => { if (nativeEvent.shiftKey && nativeEvent.key === 'F10') preview(); }}
+        accessibilityActions={[{ name: 'Preview profile' }]} onAccessibilityAction={preview}
+        label={peer.name + (peer.bot ? ', Bot' : '') + (present ? ', Online' : '') + (peer.group ? ', group details' : ', profile')}
+        onPress={() => { field.current?.blur(); details(); }}
+        style={[s.row, { flexShrink: 1, height: 36, paddingLeft: 4, paddingRight: 13, gap: 7, borderRadius: 18,
+          cursor: 'default' }]}>
+        <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
+          menuOptions={{ menuId: previewId }} onMessageAction={preview} />
+        <View pointerEvents="none" style={hiddenIdentity}>
+          <Avatar person={peer} size={28} />
+          <OnlineDot size={28} online={present} reduceMotion={motion.reduce} colors={c} background={c.surface} />
+        </View>
+        <Text style={[s.name, { color: c.text, flexShrink: 1 }, hiddenIdentity]} numberOfLines={1}
+          onLayout={({ nativeEvent }) => {
+            if (transition) transition.header.current = {
+              id: peer.id, left: photoLeft,
+              labelWidth: nativeEvent.layout.width,
+            };
+          }}>{peer.name}</Text>
+        <Glyph name="chevron.right" color={c.muted} size={11} />
+      </GlassButton>
       <View pointerEvents="none" style={s.fill} />
-      <CallButton source="chat" key={peer.id} peer={peer} />
       <ToolbarActions search={peer.deleted ? undefined : find} sidebar={sidebar} />
       </>}
     </Animated.View>
@@ -1833,22 +1852,20 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       {botError || peer.deleted ? <Glass style={[s.center, { padding: 10 }]}><Note>{botError || 'This account has been deleted.'}</Note></Glass>
         : <View pointerEvents="box-none" style={[s.row, { alignItems: 'flex-end', width: '100%',
           maxWidth: maxTextBubble + slots, alignSelf: 'center' }]}>
-          {!editing && (supportsPhotos || supportsAttachments) && <Glass>
-            <View ref={attachment.anchor} collapsable={false}>
-              <Button label={peer.bot ? 'Attach photo' : canAddFile ? 'Add attachment' : 'Attach photos or videos'}
-                disabled={!canAttach && !canAddFile} style={circle} onPress={() => {
-                  const photos = () => {
-                    field.current?.focus();
-                    NativeModules.MacWindow.pickPhotos(composerID);
-                  };
-                  if (canAddFile) attachment.choose(canAttach ? photos : undefined,
-                    canAttach && allowGif && !value ? searchGifs : undefined);
-                  else photos();
-                }}>
-                <Glyph name="plus" size={18} color={c.primary} />
-              </Button>
-            </View>
-          </Glass>}
+          {!editing && (supportsPhotos || supportsAttachments) && <View ref={attachment.anchor} collapsable={false}>
+            <GlassButton label={peer.bot ? 'Attach photo' : canAddFile ? 'Add attachment' : 'Attach photos or videos'}
+              disabled={!canAttach && !canAddFile} style={circle} onPress={() => {
+                const photos = () => {
+                  field.current?.focus();
+                  NativeModules.MacWindow.pickPhotos(composerID);
+                };
+                if (canAddFile) attachment.choose(canAttach ? photos : undefined,
+                  canAttach && allowGif && !value ? searchGifs : undefined);
+                else photos();
+              }}>
+              <Glyph name="plus" size={18} color={c.primary} />
+            </GlassButton>
+          </View>}
           <Glass testID={active && !forwarding && photosEnabled ? composerID : undefined} style={s.fill}
             backdropTop={emptyGlass?.backdropTop}>
             {/* NSTextView uses symmetric insets. Constrain its actual width for
@@ -1951,17 +1968,15 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
                 paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal - 1 }} />
           </Glass>
           <Animated.View style={emptyGlass && { opacity: emptyGlass.sendOpacity }}>
-            <Glass>
-              {/* Keep the thumbnail and caption at their launch coordinates throughout export. */}
-              {media.preparing ? <Button label="Cancel preparing media" onPress={media.cancel} style={circle}>
-                <Glyph name="xmark" size={16} color={c.primary} />
-              </Button> : command ? <Button label="Cancel GIF search" onPress={cancelGif} style={circle}>
-                <Glyph name="xmark" size={16} color={c.muted} />
-              </Button> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
-                disabled={editing ? !canSave : busy || !media.available || !hasContent(draft)}>
-                <Glyph name={editing ? 'checkmark' : 'arrow.up'} size={18} color={c.onPrimary} />
-              </Button>}
-            </Glass>
+            {/* Keep the thumbnail and caption at their launch coordinates throughout export. */}
+            {media.preparing ? <GlassButton label="Cancel preparing media" onPress={media.cancel} style={circle}>
+              <Glyph name="xmark" size={16} color={c.primary} />
+            </GlassButton> : command ? <GlassButton label="Cancel GIF search" onPress={cancelGif} style={circle}>
+              <Glyph name="xmark" size={16} color={c.muted} />
+            </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
+              disabled={editing ? !canSave : busy || !media.available || !hasContent(draft)}>
+              <Glyph name={editing ? 'checkmark' : 'arrow.up'} size={18} color={c.onPrimary} />
+            </Button>}
           </Animated.View>
         </View>}
     </Animated.View>}

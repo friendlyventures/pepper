@@ -1,6 +1,7 @@
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
-import { CallAudio, useCalls, useCallShell } from '../../shared/useCalls';
+import { CallChooser, PresentCall } from './CallChooser';
+import { type CallPrompt, CallAudio, useCalls, useCallShell } from '../../shared/useCalls';
 import { callStripHeight } from '../../shared/callDisplay';
 import { CallHistory, VoiceCall } from './Calls';
 import { stopVoicePreview } from './AttachmentRow';
@@ -49,7 +50,7 @@ import { ChatProfile, ProfilePreview, SharedMediaPage } from './ChatProfile';
 import { useClipSession } from './Clips';
 import { Conversation, PortraitProfile, type ConversationHandle, type Draft, type ReadingPosition } from './Conversation';
 import { ForwardSheet } from './ForwardSheet';
-import { Glass } from './Glass';
+import { Glass, GlassButton } from './Glass';
 import { GroupDetails, GroupPicker } from './GroupPanels';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
@@ -309,6 +310,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [hidden, setHidden] = useState(false);
   const [menu, setMenu] = useState<{ restoreFocus: () => void; afterClose?: () => void } | null>(null);
   const { openHistory } = useCalls();
+  const [callPrompt, present] = useState<CallPrompt>();
   const [selected, setSelected] = useState<string | null>(() => demo ? contacts[0]?.id : null);
   const [notificationVisit, setNotificationVisit] = useState<{ peer: string; at: number }>();
   const [panel, setPanel] = useState<Panel>(null);
@@ -778,6 +780,11 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
     });
     const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
+      if (callPrompt) {
+        if (command === 'escape' || command === 'back') present(undefined);
+        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
       if (expanded || calls?.historyOpen) {
         if (command === 'escape' || command === 'back') {
           if (expanded && command === 'escape' && screenKey.current?.('Escape')) return;
@@ -893,12 +900,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     const emptyLabel = !showResults ? (connection === 'connecting' || chat.catchingUp ? null : 'No chats yet') :
       showProgress ? 'Searching…' : loading && !refreshing ? null : prompt ? 'Search messages' : 'No results';
     const size = rail ? 36 : 32;
-    const compose = <Glass radius={size / 2} style={rail && { alignSelf: 'center', marginVertical: 10 }}>
-      <Button label="New chat" onPress={newChat}
-        style={{ flexDirection: 'row', gap: 4, paddingHorizontal: (size - 18) / 2, height: size, borderRadius: size / 2 }}>
-        <Glyph name="square.and.pencil" size={18} color={c.primary} />
-      </Button>
-    </Glass>;
+    const compose = <GlassButton radius={size / 2} label="New chat" onPress={newChat}
+      style={[{ width: size, height: size }, rail && { alignSelf: 'center', marginVertical: 10 }]}>
+      <Glyph name="square.and.pencil" size={18} color={c.primary} />
+    </GlassButton>;
     const arrows = scope && <View style={[s.row, { gap: chatSearchBar.gap }]}>
       <Text style={[s.note, { flex: 1, color: c.muted, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>
         {stale ? 'Unavailable' : showProgress ? 'Searching…' : scoped.countLabel}
@@ -921,12 +926,10 @@ export function Inbox({ focused, invitation, dismiss }: {
       <View style={[s.row, { paddingHorizontal: floating ? chatSearchBar.margin : 12, paddingVertical: floating ? 5 : 8, gap: 10 },
         rail && { flexDirection: 'column' }]}>
         {!floating && <MenuButton expanded={!!menu} show={showMenu} />}
-        {rail ? <Glass>
-          <Button label={hint?.title ? 'Search chats, ' + hint.title : 'Search chats'} onPress={() => find()} style={{ height: 36, width: 36, borderRadius: 18 }}>
-            <Glyph name="magnifyingglass" color={c.primary} size={16} />
-            {hint && <ConnectionHint status={hint} rail reduced={reduced} />}
-          </Button>
-        </Glass> : <Glass radius={floating ? 18 : 16} style={[s.row, s.fill,
+        {rail ? <GlassButton label={hint?.title ? 'Search chats, ' + hint.title : 'Search chats'} onPress={() => find()} style={{ height: 36, width: 36, borderRadius: 18 }}>
+          <Glyph name="magnifyingglass" color={c.primary} size={16} />
+          {hint && <ConnectionHint status={hint} rail reduced={reduced} />}
+        </GlassButton> : <Glass radius={floating ? 18 : 16} style={[s.row, s.fill,
           { height: floating ? chatSearchBar.height : 32, paddingHorizontal: 10, gap: 6 }]}>
           {/* AppKit drops the field editor's vertical inset when Clear changes its width.
               Center one unpadded line and keep the whole glass surface clickable. */}
@@ -965,11 +968,9 @@ export function Inbox({ focused, invitation, dismiss }: {
               </View>
             </Button>}
         </Glass>}
-        {floating ? <Glass toolbarButton>
-          <Button label="Close search" onPress={closeFind} style={{ width: 36, height: 36, borderRadius: 18 }}>
-            <Glyph name="xmark" color={c.primary} size={14} />
-          </Button>
-        </Glass> : !rail && compose}
+        {floating ? <GlassButton toolbarButton label="Close search" onPress={closeFind} style={{ width: 36, height: 36, borderRadius: 18 }}>
+          <Glyph name="xmark" color={c.primary} size={14} />
+        </GlassButton> : !rail && compose}
       </View>
       {transcript ? <Glass style={{ marginHorizontal: chatSearchBar.margin, paddingHorizontal: 10 }}>{arrows}</Glass> : <>
       {showFilters && <View style={{ paddingHorizontal: 10, paddingBottom: 6, gap: 5 }}>
@@ -1141,7 +1142,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
-          peer={current} active={visible} obscured={covered} focused={visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
+          peer={current} active={visible} obscured={covered || !!callPrompt} focused={visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
           forward={visible && chat.forward ? openForward : undefined} forwarding={!!forwarding || switching || !!quality}
@@ -1172,7 +1173,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
 
   return <CallAudio.Provider value={audio}><View style={s.fill}>
-  <View style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
+  <PresentCall.Provider value={present}>
+  <View accessibilityElementsHidden={!!callPrompt} style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
     onLayout={({ nativeEvent }) => {
       const next = nativeEvent.layout.width;
@@ -1187,7 +1189,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       <PortraitProfile.Provider value={openPortrait}>
         <InvitationCreated.Provider value={inviteToast.show}>
         <OpenLocation.Provider value={location.open}>
-          <PaneStack reduce={reduced} route={route} retained={retained} shell={layout === 'split' ? 'split' : mode + (hidden ? '-hidden' : '')}
+          <PaneStack profile={!current?.deleted && !current?.saved && !inline ? current : undefined}
+            reduce={reduced} route={route} retained={retained} shell={layout === 'split' ? 'split' : mode + (hidden ? '-hidden' : '')}
             overlayWidth={menu ? windowWidth : undefined} railWidth={layout === 'rail' ? railWidth : 0}>{content}</PaneStack>
         </OpenLocation.Provider>
         </InvitationCreated.Provider>
@@ -1242,6 +1245,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       </Text>
     </View>}
   </View>
+  </PresentCall.Provider>
+  {callPrompt && <CallChooser request={callPrompt} close={() => present(undefined)}/>}
   {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
   </View></CallAudio.Provider>;
 }

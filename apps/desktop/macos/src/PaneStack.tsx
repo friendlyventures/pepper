@@ -1,7 +1,9 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { NativeModules, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native';
+import { Animated, NativeModules, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native';
 
 import { chatSlideCurve, chatSlideDuration } from '../../shared/chatSlide';
+import type { Person } from '../../../mobile/model';
+import { MovingProfile, ProfileTransition, useProfileTransition } from './ProfileTransition';
 import { s, useColors } from './ui';
 
 const idle = { id: 0 } as const;
@@ -23,8 +25,8 @@ type Stack<T> = {
 
 // A pane is always laid out at its final size. Only move the layers after
 // layout, so the transcript never rewraps during navigation.
-export function PaneStack<T extends Route>({ route, retained = [], shell, railWidth, overlayWidth, children, reduce }: {
-  route: T; retained?: T[]; shell: string; railWidth: number; overlayWidth?: number;
+export function PaneStack<T extends Route>({ route, profile, retained = [], shell, railWidth, overlayWidth, children, reduce }: {
+  profile?: Person; route: T; retained?: T[]; shell: string; railWidth: number; overlayWidth?: number;
   reduce: boolean;
   children: (pane: T, active: boolean, width: number, transitioning: boolean) => React.ReactNode;
 }) {
@@ -62,6 +64,12 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
   const settle = useCallback((id: number) => {
     setStack(state => state.slide && state.sequence === id ? { ...state, slide: undefined } : state);
   }, []);
+  const finishProfile = useCallback(() => settle(sequence), [sequence, settle]);
+  const peer = slide && profile && (slide.pop
+    ? route.id === profile.id && slide.from.id === 'details'
+    : slide.from.id === profile.id && route.id === 'details') ? profile : undefined;
+  const { header, moving, progress, anchor } = useProfileTransition(peer, !!slide?.pop, finishProfile);
+  const transition = useMemo(() => ({ header, moving }), [header, moving]);
   const onSettled = useCallback((event: Settled) => settle(event.nativeEvent.id), [settle]);
   useLayoutEffect(() => {
     if (!slide) return;
@@ -73,7 +81,7 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
 
   // Keep the native animation intact through mailbox and focus updates.
   const motion = useMemo(() => {
-    if (!slide) return;
+    if (!slide || moving) return;
     const common = {
       id: sequence, pop: slide.pop, compact: short, reverse: slide.reverse,
       duration: short ? 155 : chatSlideDuration,
@@ -83,32 +91,43 @@ export function PaneStack<T extends Route>({ route, retained = [], shell, railWi
       front: { ...common, front: true, travel: short ? 12 : width },
       back: { ...common, front: false, travel: short ? -5 : -100 },
     };
-  }, [slide, sequence, short, width]);
+  }, [slide, sequence, short, width, moving]);
   const panes = !slide ? [route] : slide.pop ? [route, slide.from] : [slide.from, route];
   // Keep the chat's native scroll position and editor alive while browsing
   // its profile. Reuse the same keyed pane when the back animation starts.
   const hidden = retained.filter(page => !panes.some(pane => pane.id === page.id));
-  return <View style={[s.fill, { overflow: 'hidden' }]}
+  // Clear the transcript before the heading crosses the first message.
+  const curtain = moving && progress.interpolate({
+    inputRange: [0, 0.2], outputRange: [0, 1], extrapolate: 'clamp',
+  });
+  return <View style={[s.fill, { overflow: 'hidden', backgroundColor: c.background }]}
     onLayout={event => {
       const next = event.nativeEvent.layout.width;
       if (next === measuredWidth.current) return;
       measuredWidth.current = next;
+      if (moving) settle(sequence);
       if (canGoBack && overlayWidth == null) syncBack();
     }}>
+    <ProfileTransition.Provider value={transition}>
     {[...hidden, ...panes].map((pane, index) => {
       const active = pane === route;
       const covered = index < hidden.length;
       const front = index === hidden.length + 1;
-      return <View key={pane.id} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
-        style={[StyleSheet.absoluteFill, covered && { opacity: 0 }]}>
+      return <Animated.View key={pane.id} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+        style={[StyleSheet.absoluteFill, covered && { opacity: 0 }, !!moving && front && { opacity: progress }]}>
         <PaneSlide motion={!motion || covered ? idle : front ? motion.front : motion.back} onSettled={onSettled} style={s.fill}>
           <View style={[s.fill, { backgroundColor: c.background, flexDirection: 'row' }]}>
             {children(pane, active, width, !!slide && !covered)}
-            {slide && !short && front && <View pointerEvents="none" style={styles.edge} />}
+            {!!curtain && !front && !covered && <Animated.View pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { left: railWidth, backgroundColor: c.background, opacity: curtain }]} />}
+            {slide && !moving && !short && front && <View pointerEvents="none" style={styles.edge} />}
           </View>
         </PaneSlide>
-      </View>;
+      </Animated.View>;
     })}
+    </ProfileTransition.Provider>
+    {!reduce && profile && (route.id === profile.id || route.id === 'details') &&
+      <MovingProfile key={profile.id} peer={profile} anchor={anchor} progress={progress} width={width} rail={railWidth} />}
   </View>;
 }
 

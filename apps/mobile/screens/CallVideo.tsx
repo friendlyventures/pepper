@@ -12,5 +12,3 @@ type VideoProps = ViewProps & {
 const props = globalThis.expo?.getViewConfig?.('PepperIroh')?.validAttributes;
 export const CallVideo = props?.callId && props.local && props.contentFit
   ? requireNativeView<VideoProps>('PepperIroh') : null;
-
-export const callKinds = CallVideo ? ['voice', 'video'] as const : ['voice'] as const;

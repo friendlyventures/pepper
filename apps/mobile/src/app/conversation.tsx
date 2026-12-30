@@ -36,7 +36,7 @@ import type { CallRecord } from '../../calling';
 import { callTimeline } from '../../callTimeline';
 import { CallEvents } from '../../screens/CallEvents';
 import { CallCover } from '../../screens/CallMenu';
-import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
+import { ConversationHeader, conversationHeaderInset, conversationHeaderTop } from '../../screens/ConversationHeader';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
@@ -574,6 +574,9 @@ const MessageHistory = memo(function MessageHistory({
 }) {
   const { base, color, s } = useStyles();
   const { vertical, chatBar, paddingTop } = useScreen();
+  const { progress } = headerMotion;
+  // The date and inline Back stay above the list when the title retracts.
+  const topEdge = useAnimatedStyle(() => ({ transform: [{ translateY: -18 * progress.value }] }));
   const accountId = account.id;
   const { pan, gutter, sent, clock } = useTranscriptMotion(showTimestamps || !!selection);
   const motion = useMemo(() => ({ gutter, sent, clock, showTimestamps }), [gutter, sent, clock, showTimestamps]);
@@ -970,6 +973,17 @@ const MessageHistory = memo(function MessageHistory({
           position: 'absolute', top: 0, left: 0, right: 0, height: paddingTop + 8,
           backgroundImage: `linear-gradient(to bottom, ${color.background}F2, ${color.background}99 60%, ${color.background}00)`,
         }} />}
+        {/* Fade just the transcript under the floating controls. Keep the
+            native glass untinted and release the reading area with the title. */}
+        <Animated.View pointerEvents="none" style={[{
+          position: 'absolute', top: 0, left: 0, right: 0,
+          height: conversationHeaderTop(vertical) + (chatBar?.marginTop ?? 0) + actionSize + 8,
+          backgroundImage: `linear-gradient(to bottom, ${color.background}, ${color.background}F5 70%, ${color.background}00)`,
+        }, !selection && !searching && topEdge]} />
+        <View pointerEvents="none" style={{
+          position: 'absolute', bottom: 0, left: 0, right: 0, height: bottom,
+          backgroundImage: `linear-gradient(to top, ${color.background}, ${color.background}F5 70%, ${color.background}00)`,
+        }} />
         <FloatingDate dates={dates} />
         {!rail && <LatestControl enabled={allowJump} offset={offset} bottom={bottom}
           hasNewer={hasNewer} unread={unread} onPress={resetToLatest} />}
@@ -1969,8 +1983,8 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   receiptPill: { maxWidth: '100%', paddingHorizontal: 15, paddingVertical: 8, borderRadius: 18,
     backgroundColor: Platform.OS === 'ios' ? undefined : color.text },
   confirmed: { ...base.note, color: Platform.OS === 'ios' ? color.text : color.background, textAlign: 'center', fontWeight: '500' },
-  // Leave room for the oldest date below the collapsed header.
-  history: { paddingBottom: 22 },
+  // Let the oldest date clear the whole edge even with the title expanded.
+  history: { paddingBottom: conversationHeaderInset },
   column: { alignSelf: 'center', width: '100%', maxWidth: maxColumn },
   suggestions: { position: 'absolute', top: 0, bottom: 0, width: '100%', zIndex: 1 },
   unreadStart: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
@@ -1996,7 +2010,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   readTime: { fontWeight: '400', fontVariant: ['tabular-nums'] },
   incomingNote: { alignSelf: 'flex-start', marginLeft: 5 },
   retry: { flexDirection: 'row', alignSelf: 'flex-end', gap: 6, alignItems: 'center', minHeight: 44 },
-  headerClearance: { flexGrow: 1, paddingBottom: conversationHeaderInset },
+  headerClearance: { flexGrow: 1 },
   empty: { flex: 1, paddingHorizontal: 25, gap: 10 },
   greeting: { ...base.title, marginTop: 7, fontSize: 22, textAlign: 'center', letterSpacing: -0.4 },
   hint: { ...base.copy, textAlign: 'center', maxWidth: 280 },

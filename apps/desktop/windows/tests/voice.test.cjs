@@ -81,7 +81,7 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
     const ipcRenderer = { on: (_, callback) => { publish = callback; }, sendSync: () => enabled, invoke: async (...args) => { calls.push(args); return true; } };
     const module = {};
     runInNewContext(source, {
-      module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation },
+      module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation }, performance,
     });
     return module.exports.voice;
   }
@@ -117,6 +117,19 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.deepEqual(calls, [['runtime:voice', 'permission']]);
   assert.equal(visual.voiceScreenIntent(id), true);
   assert.deepEqual(calls.at(-1), ['runtime:voice', 'screenIntent', id]);
+  const prepared = load('visual');
+  publish(null, true);
+  assert.equal(prepared.voicePrepareScreen(id), true);
+  userActivation.isActive = false;
+  assert.equal(prepared.voiceScreenIntent(id), true);
+  assert.equal(prepared.voiceScreenIntent(id), false);
+  assert.equal(prepared.voicePrepareScreen(id), false);
+  userActivation.isActive = true;
+  assert.equal(prepared.voicePrepareScreen(id), true);
+  userActivation.isActive = false;
+  publish(null, false);
+  publish(null, true);
+  assert.equal(prepared.voiceScreenIntent(id), false);
 });
 
 test('a failed, missing or incompatible helper proof never advertises a visual call', async () => {
@@ -640,6 +653,26 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   assert.equal(commands.at(-2).source, 'off');
   assert.equal(commands.at(-1).rect, null);
   assert.ok(await state.call('alive', id));
+});
+
+test('camera arrival refreshes on idle sync without repeating the presenter proof', async () => {
+  const { readiness } = require('../electron/voice-visual.cjs');
+  let camera = false, checks = 0;
+  const events = [];
+  const gate = readiness(async () => { checks++; return true; },
+    (...event) => events.push(event), async () => camera);
+  const sync = async (sent, active = null) => {
+    gate.sync('a', sent, JSON.stringify({ status: 200, body: { version: 1, active } }));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await sync(1);
+  camera = true;
+  await sync(50);
+  await sync(16000, {});
+  assert.deepEqual(events, [[true, false]]);
+  await sync(17000);
+  assert.deepEqual(events, [[true, false], [true, true]]);
+  assert.equal(checks, 1);
 });
 
 test('only an authenticated session can activate the presenter once and stale probes are discarded', async () => {

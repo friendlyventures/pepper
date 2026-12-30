@@ -57,7 +57,7 @@ export const draftPhotoStyles = {
 export const gifPanel = { width: 540, height: 420 };
 // Navigation stays at the pane edges when a chat opens its profile.
 // Only the profile content is width-limited on large displays.
-export const chatToolbar = { top: 5, size: 36, gap: 8, contentWidth: 540, groupPhoto: 72 };
+export const chatToolbar = { top: 5, size: 36, gap: 8, contentWidth: 540, profilePhoto: 96 };
 export type SidebarAction = { hidden: boolean; toggle: () => void };
 
 export const wideChat = { inset: 15, editorHeight: 116 };

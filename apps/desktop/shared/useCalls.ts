@@ -1,5 +1,5 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { audioRouteLabel, callable, callUnavailable, isCallContact, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
+import { audioRouteLabel, chooseCall, isCallContact, type CallActions, type CallChoice, type LiveCall } from '../../mobile/calling';
 import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
@@ -16,69 +16,87 @@ export function useCallTimeline<T extends Pick<Message, 'createdAt'>>(
     [peer, history, rows, hasOlder, hasNewer]);
 }
 
-const choices = [
-  { kind: 'voice', label: 'Voice call' },
-  { kind: 'video', label: 'Video call' },
+export const callOptions = [
+  { kind: 'voice', title: 'Voice call', short: 'Voice' },
+  { kind: 'video', title: 'Video call', short: 'Video' },
+  { kind: 'screen', title: 'Call and share screen', short: 'Call & share' },
 ] as const;
+export const shareCaption = 'Start a voice call, then choose what to share.';
 
 // Ringing on the receiving device must not take over its audio session.
 export const CallAudio = createContext(false);
 
-// AppKit can deliver a menu selection after the contact changed. The main
-// menu also finishes its close animation before opening history on both OSes.
-// A video-capable peer or engine alone is insufficient. The desktop shell
-// must also have a native presentation surface.
-export function useCalls(peer?: Person, source: 'profile' | 'chat' | 'history' = 'profile', hasRenderer = false) {
+export function useCallProbe(peer?: Person) {
   const chat = useChat();
   const observe = chat.calls?.observe;
-  // Groups can only be called from their chat, after previewing the roster.
-  const groupChat = !!peer?.group && source === 'chat' && !!chat.calls?.canGroupCall;
-  const direct = !!peer && isCallContact(chat, peer);
-  const id = source !== 'history' && (direct || groupChat) ? peer?.id : undefined;
-  const roster = groupChat ? groupCallRoster(peer, chat.account.id) : [];
+  const id = peer && (isCallContact(chat, peer) || (peer.group && chat.calls?.canGroupCall)) ? peer.id : undefined;
   useEffect(() => id ? observe?.(id) : undefined, [id, observe]);
-  const latest = useRef<{ chat: typeof chat; peer?: Person } | null>(null);
+}
+
+export type CallPrompt = {
+  peer: Person;
+  account: string;
+  roster: ReturnType<typeof groupCallRoster>;
+  live?: string;
+};
+
+// Profile actions and callbacks always recheck the current contact. Do not
+// await a probe here: the Windows capture picker needs user activation.
+export function useCalls(peer?: Person, profile = false, renderer = false) {
+  const chat = useChat();
+  useCallProbe(profile ? peer : undefined);
+  const latest = useRef<typeof chat | null>(null);
   useLayoutEffect(() => {
-    latest.current = { chat, peer };
+    latest.current = chat;
     return () => { latest.current = null; };
-  }, [chat, peer]);
-
-  function unavailable() {
-    const current = latest.current;
-    if (!direct || !current?.peer || current.peer.id !== peer?.id || current.chat.account.id !== chat.account.id) return;
-    return callUnavailable(current.chat, current.peer);
-  }
-
-  function start(kind: CallKind) {
-    const reason = unavailable();
-    if (reason) return reason;
-    const current = latest.current;
-    if (current?.chat.account.id === chat.account.id && current.peer && current.peer.id === peer?.id &&
-        !current.chat.calls?.current && callable(current.chat, current.peer) &&
-        (kind === 'voice' || (hasRenderer && callable(current.chat, current.peer, kind)))) {
-      if (current.peer.group || peer?.group) {
-        const group = current.chat.contacts.find(p => p.id === current.peer?.id);
-        const members = groupCallRoster(group, chat.account.id);
-        if (!roster.length || !members.length || roster.some(r => !members.some(m => m.person.id === r.person.id))) return;
-      }
-      current.chat.calls?.start(current.peer.id, kind);
-    }
-  }
+  }, [chat]);
 
   function openHistory() {
-    const current = latest.current?.chat;
+    const current = latest.current;
     if (current?.account.id === chat.account.id && current.connection !== 'revoked') current.calls?.openHistory();
   }
 
-  const eligible = peer && (direct || roster.length > 0) && !chat.calls?.current && callable(chat, peer);
-  return {
-    start: direct || eligible ? start : undefined,
-    unavailable, eligible: !!eligible,
-    roster,
-    callChoices: groupChat ? [{ kind: 'voice', label: 'Start voice call' }] as const
-      : hasRenderer && eligible && callable(chat, peer, 'video') ? choices : choices.slice(0, 1),
-    openHistory,
-  };
+  const direct = !!peer && isCallContact(chat, peer);
+  const roster = profile && peer?.group && chat.calls?.canGroupCall ? groupCallRoster(peer, chat.account.id) : [];
+  const prompt: CallPrompt | undefined = peer && (direct || roster.length)
+    ? { peer, account: chat.account.id, roster, live: chat.calls?.current?.id } : undefined;
+
+  function start(kind: CallChoice) {
+    const current = latest.current;
+    if (!current || !peer || current.account.id !== chat.account.id) return 'This account is no longer available.';
+    if (current.calls?.current) return 'Finish your current call before starting another.';
+    if (!renderer && kind !== 'voice') return kind === 'screen'
+      ? 'Screen sharing isn’t available in this version of Pepper.' : 'Video isn’t available in this version of Pepper.';
+    return chooseCall(current, peer, kind);
+  }
+
+  return { openHistory, prompt, start };
+}
+
+export function useCallPrompt(request: CallPrompt, renderer: boolean, close: () => void) {
+  const chat = useChat();
+  const peer = chat.contacts.find(person => person.id === request.peer.id);
+  const { start } = useCalls(peer, false, renderer);
+  useCallProbe(peer);
+  const [error, setError] = useState<string>();
+  const sent = useRef(false);
+  const { roster } = request;
+  const members = roster.length ? groupCallRoster(peer, request.account) : [];
+  const valid = chat.account.id === request.account && chat.connection !== 'revoked' &&
+    chat.calls?.current?.id === request.live && !!peer && (roster.length
+      ? members.length === roster.length && roster.every(r => members.some(m => m.person.id === r.person.id))
+      : isCallContact(chat, peer));
+  useLayoutEffect(() => { if (!valid) close(); }, [valid, close]);
+  const options = roster.length ? [{ kind: 'voice', title: 'Start voice call' }] as const : callOptions;
+  function select(kind: CallChoice) {
+    if (!valid || sent.current) return;
+    sent.current = true;
+    const reason = start(kind);
+    if (!reason) return close();
+    sent.current = false;
+    setError(reason);
+  }
+  return { error, options, select, title: roster.length ? 'Group voice call' : 'Call back' };
 }
 
 export function useCallShell(split: boolean, releasePlayback: () => Promise<void>) {

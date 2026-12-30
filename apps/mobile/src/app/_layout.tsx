@@ -17,6 +17,7 @@ import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
 import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
+import { SheetHost } from '../../screens/AttachedSheet';
 import { CallCoverProvider } from '../../screens/CallMenu';
 import { CallAudio } from '../../screens/CallAudio';
 import { CallStrip, VoiceCall } from '../../screens/VoiceCall';
@@ -50,6 +51,7 @@ type Invitations = {
 function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
   const { base, color, navigation } = useTheme();
   const sidebar = useChatPanes();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const { vertical } = useScreen();
   return (
     <GestureHandlerRootView style={base.screen}>
@@ -57,6 +59,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
         <ChatContext.Provider value={value}>
           <CallAudio.Provider value={value.calls?.audioClaimed === true}>
           <CallCoverProvider key={value.account.id}>
+          <SheetHost status={setSheetOpen}>
           <ChatSearchProvider>
             <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
               <ThemeProvider value={navigation}>
@@ -74,12 +77,14 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 headerBackButtonMenuEnabled: vertical ? false : undefined,
                 headerBackButtonDisplayMode: vertical ? 'default' : 'minimal',
                 headerTintColor: color.primary,
-                statusBarStyle: value.calls?.current || viewingPhoto || navigation.dark ? 'light' : 'dark',
+                statusBarStyle: sheetOpen || value.calls?.current || viewingPhoto || navigation.dark ? 'light' : 'dark',
                 statusBarHidden: hideStatus,
                 contentStyle: { backgroundColor: color.background },
               }}>
                 <Stack.Screen name="index" />
                 <Stack.Screen name="conversation" options={{ animation: sidebar ? 'none' : 'default' }} />
+                <Stack.Screen name="chat-info" options={({ route }) =>
+                  Platform.OS === 'android' && route.params && 'fromHeader' in route.params ? { animation: 'none' } : {}} />
                 <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
               </Stack>
               </NavigationInsets>
@@ -87,6 +92,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
             )}</PhotoLightboxProvider>
           </ChatSearchProvider>
           {value.calls?.current && <VoiceCall key={value.calls.current.id} call={value.calls.current} calls={value.calls} />}
+          </SheetHost>
           </CallCoverProvider>
           </CallAudio.Provider>
           {value.requests && invitations?.invitation?.type === 'contact' && (
