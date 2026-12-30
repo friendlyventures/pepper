@@ -5,15 +5,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const viewports = [[930, 630], [375, 540]];
 
 if (require.main === module) {
   require('node:child_process').execFileSync(require('electron'), ['.', '--smoke-test', '--switcher-smoke'], {
-    cwd: path.join(__dirname, '..'), stdio: 'inherit', timeout: 60_000,
+    // Allow one host deadline per viewport plus time to launch and exit.
+    cwd: path.join(__dirname, '..'), stdio: 'inherit', timeout: viewports.length * 45_000 + 15_000,
   });
 }
 exports.verify = verify;
 
-async function verify(page, screenshots) {
+async function verify(page, screenshots, nextViewport) {
   const cdp = (method, params) => page.debugger.sendCommand(method, params);
   const evaluate = source => page.executeJavaScript(source);
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
@@ -70,7 +72,9 @@ async function verify(page, screenshots) {
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
   await wait(query('[data-testid="demo"]:enabled'));
   await evaluate(query('[data-testid="demo"]') + '.click()');
-  for (const [width, height] of [[930, 630], [375, 540]]) {
+  for (const [index, [width, height]] of viewports.entries()) {
+    // Refresh only after all assertions at the previous size passed.
+    if (index > 0) nextViewport();
     console.log('Checking switcher at', width, height);
     await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
     await wait(`innerWidth === ${width} && innerHeight === ${height} && ${active('River Park')} &&
@@ -258,6 +262,7 @@ async function verify(page, screenshots) {
 
   // The short demo only overflows reliably in a compact window. Switch
   // away from the middle and back to catch snaps to the latest message.
+  console.log('Checking compact scroll restoration and multiline editing');
   const log = query('[role="log"]');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 392, deviceScaleFactor: 2, mobile: false });
   await wait(`${log}.scrollHeight - ${log}.clientHeight > 48`);
