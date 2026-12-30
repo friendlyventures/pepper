@@ -5,6 +5,7 @@ export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 
 export function previewSize(stage: Size, landscape = false): Size {
+  if (stage.width <= 0 || stage.height <= 0) return { width: 0, height: 0 };
   const ratio = landscape ? 4 / 3 : 3 / 4;
   const preferred = Math.min(stage.width * 0.29, stage.height * 0.4 * ratio);
   const minimum = Math.max(48, 48 * ratio);
