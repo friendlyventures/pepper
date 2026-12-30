@@ -85,7 +85,10 @@ jobs:
         run: bash apps/desktop/linux/package.sh
       - name: Install and exercise the packaged apps with a disposable keyring
         run: |
-          sudo apt-get install -y --no-install-recommends ./apps/desktop/linux/out/pepper_*_amd64.deb
+          timeout 120 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+            -o "Dir::Etc::sourcelist=$RUNNER_TEMP/jammy.list" -o Dir::Etc::sourceparts=- \
+            -o Acquire::Retries=2 -o Acquire::https::Timeout=15 \
+            install -y --no-install-recommends ./apps/desktop/linux/out/pepper_*_amd64.deb
           xvfb-run -a dbus-run-session -- bash apps/desktop/linux/verify.sh
       - name: Exercise voice, upgrade and visual revocation on isolated loopback helpers
         run: bash apps/desktop/linux/tests/loopback.sh
