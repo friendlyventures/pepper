@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'linux-desktop', builds: { linux: '1.1.1' },
+    changes: [
+      'Install Pepper on x86-64 Linux with APT, a Debian package, an AppImage or Nix.',
+      'To pair your computer, unlock your desktop keyring and open Settings → Link desktop on your phone. Pairing requires Pepper Node 1.1.7 or later.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'iphone-video-motion', builds: { ios: '1.1.10 · Internal TestFlight build 29' },
     changes: [
       'Video calls use speakerphone unless you’re using an accessory or chose another audio output.',

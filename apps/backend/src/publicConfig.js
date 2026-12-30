@@ -3,7 +3,14 @@
 const resume = 'After installing, reopen your original link. You can also sign in with your node ID and passkey.';
 export const downloads = {
   // Populate only from a verified pepper-linux release. See the backend guide.
-  linux: null,
+  linux: {
+    version: '1.1.1',
+    glibc: '2.34',
+    debSha256: '6338e1c0bee56b49bc0203cac55e10fbfd607e56e03c9de33df5c273ad5c125d',
+    appImageSha256: '77bcaa9309f2cf7d497f013eba45326c3af2f88d6f8cfe8db2e6834f9cb5917b',
+    aptKeySha256: 'b7446b2f7c22ab16d570794ac4c3622747702836706285707011328f034f33d6',
+    nix: true,
+  },
   android: {
     version: '1.1.10',
     url: 'https://play.google.com/apps/internaltest/4700506029455054493',
