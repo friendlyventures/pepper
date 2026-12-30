@@ -4,6 +4,7 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 ## Pepper 1.1.29 beta
 
+- Open a shared pin, then choose Open in new window to keep the map beside your chats. Your zoom and position follow the map.
 - Shared place links can show the name and address. Open the card to visit the original link. Map previews need Pepper Node 1.1.8 or later.
 - When you delete a message, the conversation slides into place while the messages below it stay put.
 
