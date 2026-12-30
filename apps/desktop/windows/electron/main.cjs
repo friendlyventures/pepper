@@ -257,10 +257,18 @@ async function runSmoke(page) {
       if (!(await fs.promises.readFile(file)).equals(clip)) throw new Error('Clipboard video changed');
     }
   }
-  if (!linux) await click('form button[type="button"]');
+  if (linux) {
+    // A spinner is also an SVG; require the rendered pairing code.
+    await waitFor(`${query('.win-link-frame svg title')}?.textContent === 'Phone sign-in QR code' &&
+      ${query('[data-testid="demo"]')} && !${query('[aria-label="Passkey provider"]')} &&
+      !Array.from(document.querySelectorAll('button')).some(b => /passkey/i.test(b.textContent))`);
+    await capture('node-link', '.win-auth-request button');
+    await click('.win-auth-request button');
+    await waitFor(`!${query('.win-auth-request')}`);
+  } else {
+    await click('form button[type="button"]');
+  }
   await capture('initial', '.win-link-frame svg');
-  if (linux) await waitFor(`${query('[data-testid="demo"]')} && !${query('[aria-label="Passkey provider"]')} &&
-    !Array.from(document.querySelectorAll('button')).some(b => /passkey/i.test(b.textContent))`);
   await click('[data-testid="demo"]');
   await capture('demo', firstChat);
   console.log('Checking the chat back badge with the sidebar hidden');
