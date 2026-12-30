@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2 } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
 import { CallButton } from './PeerProfile';
 import { Dialog } from './Dialog';
@@ -90,7 +90,18 @@ export function CallHistory({ calls, split, select }: {
   </section>;
 }
 
-export function VoiceCall(props: CallDisplay) {
+// Chromium stays unthrottled in the tray. The shell also tracks session
+// lock and suspend, neither of which reliably changes document.hidden.
+function watchWindow(refresh: () => void) {
+  document.addEventListener('pepper-window-visibility', refresh);
+  return () => document.removeEventListener('pepper-window-visibility', refresh);
+}
+
+function windowShown() {
+  return !document.documentElement.hasAttribute('data-window-hidden');
+}
+
+export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
   const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
     visual, width, height, saved } = useCallStatus(props, !!setCallScene);
@@ -100,6 +111,14 @@ export function VoiceCall(props: CallDisplay) {
   const scene = remote !== 'off' ? remote : visual.preview ? 'local' : undefined;
   const strip = call.minimized;
   const minimize = useRef<HTMLButtonElement>(null);
+  const answerButton = useRef<HTMLButtonElement>(null);
+  const shown = useSyncExternalStore(watchWindow, windowShown);
+  useCallPresentation(props, props.focused && shown, () => {
+    const button = answerButton.current;
+    if (!button?.closest(':modal') || document.hidden || !document.hasFocus() || !windowShown()) return false;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return width > 0 && height > 0 && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
   // Replacing a capture control (or the whole presentation) drops Chromium's
   // focused button. Keep subsequent keys in the call and off destructive actions.
   useLayoutEffect(() => {
@@ -132,7 +151,7 @@ export function VoiceCall(props: CallDisplay) {
       <PhoneOff/><span>{leave === 'End call' ? 'End' : leave}</span>
     </button>}
     {incoming && !strip && <>
-      <button className="answer" onClick={() => calls.answer(call.id, 'voice')}>
+      <button ref={answerButton} className="answer" onClick={() => calls.answer(call.id, 'voice')}>
         <Phone/><span>{answer}</span>
       </button>
       {video && <button className="answer" onClick={() => calls.answer(call.id, 'video')}><Video/><span>Video</span></button>}

@@ -28,35 +28,123 @@ struct RingRegistration: Codable {
 struct RingInvite {
   let event: UUID
   let expires: UInt64
+  let deadline: UInt64
+
+  // A required push can be late even though the answered call is
+  // still active. Equality can reuse that call, never create a new one.
+  func matches(_ payload: [AnyHashable: Any]) -> Bool {
+    payload["kind"] as? String == "call" && payload["action"] as? String == "ring" &&
+      payload["event"] as? String == event.uuidString.lowercased() &&
+      payload["expires"] as? String == String(expires)
+  }
 
   init?(_ payload: [AnyHashable: Any], now: UInt64) {
     guard payload["kind"] as? String == "call", payload["action"] as? String == "ring",
           let raw = payload["event"] as? String, let uuid = UUID(uuidString: raw),
           raw == uuid.uuidString.lowercased(), uuid.uuid.6 >> 4 == 4, uuid.uuid.8 >> 6 == 2,
           let stamp = payload["expires"] as? String, let end = UInt64(stamp), String(end) == stamp,
-          end > now, end - now <= 30_000 else { return nil }
+          end > now, end - now <= 35_000 else { return nil }
     event = uuid
+    // The node accepts up to five seconds of caller clock skew. Preserve
+    // the signed-in node's exact expiry for resolution, never ring longer.
     expires = end
+    deadline = now + min(30_000, end - now)
   }
 }
 
 // A sync and a VoIP push can arrive in either order. A duplicate mandatory
 // delivery reports the same CallKit UUID without creating a second session.
 struct RingLedger {
-  enum Decision: Equatable { case start, duplicate, dismiss, ignore }
-  private var seen = [UUID: UInt64]()
+  enum Decision: Equatable { case start, queue, duplicate, dismiss, ignore }
+  private struct Delivery {
+    let expires: UInt64
+    var report: UUID?
+  }
+  private var seen = [UUID: Delivery]()
+
+  // Mandatory redeliveries must be reported, even after local hangup.
+  // Keep the original opaque CallKit UUID so this is never a new call.
+  mutating func reportID(_ invite: RingInvite?, session: UUID?) -> UUID {
+    let id = session ?? invite.flatMap { seen[$0.event]?.report } ?? UUID()
+    if let invite { seen[invite.event]?.report = id }
+    return id
+  }
+
+  private var deferred: RingInvite?
+  private var retry: (invite: RingInvite, failures: Int)?
+  private var fallback: RingInvite?
+
+  mutating func invalidateRecovery() {
+    deferred = nil
+    retry = nil
+    fallback = nil
+  }
+
+  func fallbackEvent(now: UInt64) -> String? {
+    guard let fallback, now < fallback.deadline else { return nil }
+    return fallback.event.uuidString.lowercased()
+  }
 
   mutating func receive(_ invite: RingInvite?, current: UUID?, enrolled: Bool,
-                        required: Bool, now: UInt64) -> Decision {
-    seen = seen.filter { $0.value > now }
-    guard let invite else { return required ? .dismiss : .ignore }
+                        required: Bool, now: UInt64, foreground: Bool = false, canQueue: Bool = false) -> Decision {
+    seen = seen.filter { $0.value.expires > now }
+    let reject: Decision = required ? .dismiss : .ignore
+    guard let invite else { return reject }
     if current == invite.event { return .duplicate }
-    guard enrolled, seen[invite.event] == nil, seen.count < 64 else {
-      return required ? .dismiss : .ignore
+    guard enrolled else { return reject }
+    // During a rapid redial the previous worker may still be resolving
+    // cancellation. Only a fresh foreground sync can revisit a delivery
+    // that never went to CallKit. A mandatory report consumes it instead.
+    if deferred?.event == invite.event {
+      if deferred?.expires == invite.expires && ((foreground && current == nil) || (required && canQueue)) {
+        seen.removeValue(forKey: invite.event)
+        deferred = nil
+      } else if required { deferred = nil }
     }
-    seen[invite.event] = invite.expires
-    if current != nil { return required ? .dismiss : .ignore }
+    guard seen[invite.event] == nil, seen.count < 64 else { return reject }
+    seen[invite.event] = Delivery(expires: invite.expires)
+    if current != nil {
+      if required && canQueue { return .queue }
+      if !required { deferred = invite }
+      return reject
+    }
+    if !foreground || required || retry?.invite.event != invite.event || retry?.invite.expires != invite.expires {
+      invalidateRecovery()
+    }
     return .start
+  }
+
+  // Only for a foreground attempt that acquired neither a native handle
+  // nor an OS report. Never retry CallKit filtering or an answered, ended
+  // or declined event. A late push cannot reclaim a foreground handoff.
+  mutating func openFailed(_ invite: RingInvite) {
+    let failures = (retry?.failures ?? 0) + 1
+    if failures < 3 {
+      seen.removeValue(forKey: invite.event)
+      retry = (invite, failures)
+    } else {
+      retry = nil
+      fallback = invite
+    }
+  }
+}
+
+// Foreground and mandatory reports share one CallKit UUID. Either report
+// can win. Only the first success can submit a pending answer, and a
+// duplicate error must never tear down the winning session.
+struct RingReports {
+  enum Result { case accept, pending, duplicate, reject }
+  private var pending = 0
+  private(set) var accepted = false
+
+  mutating func begin() { pending += 1 }
+
+  mutating func finish(success: Bool) -> Result {
+    pending -= 1
+    if accepted { return .duplicate }
+    guard success else { return pending == 0 ? .reject : .pending }
+    accepted = true
+    return .accept
   }
 }
 
@@ -88,8 +176,24 @@ struct RingState {
     self.received = received
   }
 
+  // The receipt acknowledges an accepted native UI report only. Rust
+  // checks the same live handle again before latching the signal.
+  private var presentationSent = false
+  mutating func confirmPresentation(reported: Bool, send: () -> Bool) {
+    guard reported, !presentationSent, !terminal, !answered,
+          phase == .ringing, verifiedPeer != nil else { return }
+    presentationSent = send()
+  }
+
+  // Deadlines come from the same fixed-duration ringing window. A later
+  // one can be a redial, never evidence that the first call has ended.
+  func canQueue(_ next: RingInvite) -> Bool {
+    !terminal && !answered && (phase == .resolving || phase == .ringing) &&
+      next.event != invite.event && next.expires > invite.expires
+  }
+
   mutating func answer(now: UInt64) -> Bool {
-    guard !terminal, !answered, now < invite.expires else { return false }
+    guard !terminal, !answered, now < invite.deadline else { return false }
     answered = true
     return true
   }
@@ -124,7 +228,7 @@ struct RingState {
     }
     switch phase {
     case .resolving, .ringing, .answering:
-      guard !won, now < invite.expires, elapsed < invite.expires - received else { return stop() }
+      guard !won, now < invite.deadline, elapsed < invite.deadline - received else { return stop() }
       return .wait
     case .connecting, .connected, .reconnecting:
       guard answered, callID != nil, status.expiresAt - now <= 45_000 else { return stop() }

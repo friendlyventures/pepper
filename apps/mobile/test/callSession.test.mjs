@@ -98,6 +98,9 @@ test('outgoing ringing never restarts on sync and a decline has one terminal cue
   await d.wake();
   d.view.start('other', 'voice');
   await settle();
+  assert.deepEqual(heard, ['connecting']);
+  d.page.active.ringing = true;
+  await d.wake();
   await d.wake();
   assert.deepEqual(heard, ['connecting', 'ringback']);
   d.page.history.push({ ...d.page.active, outcome: 'declined', answeredAt: null, seq: 1 });
@@ -282,7 +285,7 @@ test('invite and hangup wait for consent, then call history advances only the ca
   await d.wake();
   d.view.start('other', 'voice');
   await settle();
-  assert.equal(d.view.current.phase, 'ringing');
+  assert.equal(d.view.current.phase, 'calling');
   assert.deepEqual(d.media, ['permission']);
   d.view.end('call');
   await settle();

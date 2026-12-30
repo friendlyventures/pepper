@@ -1247,6 +1247,6 @@ export function Inbox({ focused, invitation, dismiss }: {
   </View>
   </PresentCall.Provider>
   {callPrompt && <CallChooser request={callPrompt} close={() => present(undefined)}/>}
-  {display && calls && <VoiceCall key={display.id} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
+  {display && calls && <VoiceCall key={display.id} visible={focused && animationVisible} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
   </View></CallAudio.Provider>;
 }

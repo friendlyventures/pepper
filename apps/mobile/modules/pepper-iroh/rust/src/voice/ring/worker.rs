@@ -49,6 +49,9 @@ struct Active {
     answered_at: Option<u64>,
     expires_at: u64,
     signal: Option<Signal>,
+    // Negotiated on the scoped response envelope, never on the invitation.
+    #[serde(skip)]
+    ringback: bool,
 }
 fn voice() -> String {
     "voice".to_owned()
@@ -201,7 +204,9 @@ impl Owner {
             if result["status"] != 200 || result["body"]["version"] != 1 {
                 return None;
             }
-            let active: Active = serde_json::from_value(result["body"]["active"].take()).ok()?;
+            let mut active: Active =
+                serde_json::from_value(result["body"]["active"].take()).ok()?;
+            active.ringback = result["body"]["callsRingback"] == 1;
             let peer = endpoint_id(&active.peer)?;
             let deadline = active.started_at.checked_add(RING_MS)?;
             if active.direction != "incoming"
@@ -307,6 +312,28 @@ impl Owner {
         None
     }
 
+    async fn wait_for_answer(&mut self, s: &Session, sync: &Value) -> Option<()> {
+        loop {
+            match s.state.lock().ok()?.decision {
+                Decision::Answer => return Some(()),
+                Decision::Decline => return None,
+                Decision::Wait => {}
+            }
+            // An Answer must interrupt both the wait and a stalled read-only
+            // poll, including transport retries. Honor any ready rejection
+            // first. Resolve and the authoritative Accept are never bypassed.
+            let poll = async {
+                sleep(Duration::from_millis(750)).await;
+                self.update(s, sync.clone()).await
+            };
+            tokio::select! {
+                biased;
+                result = poll => { result?; }
+                _ = s.wake.notified() => continue,
+            }
+        }
+    }
+
     async fn drive(&mut self, s: &Session) -> Option<()> {
         // Only the paired node's verified response can identify a caller.
         let active = self.update(s, json!({"action":"resolve"})).await?;
@@ -320,16 +347,27 @@ impl Owner {
             }
         }
         let sync = json!({"action":"sync","id":id});
-        loop {
-            match s.state.lock().ok()?.decision {
-                Decision::Answer => break,
-                Decision::Decline => return None,
-                Decision::Wait => {}
-            }
+        if active.ringback {
+            // One advisory acknowledgement on an independent client. Neither
+            // a stale response nor a slow transport may interrupt Sync/Answer.
+            let mut lane = self.lane();
+            let receipt = async {
+                s.presented.notified().await;
+                if s.gate.valid() && s.state.lock().ok()?.phase == Phase::Ringing {
+                    lane.request(&json!({"action":"ringing","id":id})).await
+                } else {
+                    None
+                }
+            };
+            let wait = self.wait_for_answer(s, &sync);
+            tokio::pin!(wait);
             tokio::select! {
-                _=s.wake.notified()=>continue,
-                _=sleep(Duration::from_millis(750))=>{self.update(s,sync.clone()).await?;}
+                biased;
+                result = &mut wait => result?,
+                _ = receipt => wait.await?,
             }
+        } else {
+            self.wait_for_answer(s, &sync).await?;
         }
         self.update(s, json!({"action":"accept","id":id})).await?;
         let (handle, call) = s.install(&id)?;
@@ -483,6 +521,8 @@ impl Owner {
             _=self.drive(&s)=>{},
         }
         s.finish();
-        let _ = timeout(Duration::from_secs(5), self.terminal(&s)).await;
+        if let Ok(_permit) = TERMINALS.try_acquire() {
+            let _ = timeout(Duration::from_secs(5), self.terminal(&s)).await;
+        }
     }
 }

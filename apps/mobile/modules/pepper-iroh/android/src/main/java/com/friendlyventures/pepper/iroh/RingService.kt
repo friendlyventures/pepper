@@ -24,6 +24,7 @@ import java.io.File
 import org.json.JSONObject
 import android.media.AudioAttributes
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import java.util.UUID
@@ -33,6 +34,7 @@ import android.os.Looper
 internal const val INCOMING = "incoming-voice"
 private const val ACTIVE = "answered-voice"
 private const val NOTICE = 1704
+private const val PRESENTATION = "pepper.call.presentation"
 internal const val RING_TAG = "pepper.native.voice"
 
 internal val supportsRinging get() = BuildConfig.CALL_RINGING && Build.VERSION.SDK_INT >= 31
@@ -40,6 +42,9 @@ internal val supportsRinging get() = BuildConfig.CALL_RINGING && Build.VERSION.S
 @SuppressLint("NewApi", "MissingPermission")
 internal class RingAlerts(private val context: Context) {
   private val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
+  // Notification IDs are reused across calls. This local marker identifies
+  // the current post without exposing a call ID, event or action nonce.
+  private val presentation by lazy { UUID.randomUUID().toString() }
 
   fun allowed(create: Boolean = false, answered: Boolean = false): Boolean {
     if (!supportsRinging || !manager.areNotificationsEnabled() ||
@@ -60,8 +65,19 @@ internal class RingAlerts(private val context: Context) {
   }
 
   fun cancel() = manager.cancel(RING_TAG, NOTICE)
+  fun allowsForeground() = allowed() &&
+    manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
+    manager.getNotificationChannel(INCOMING)?.let {
+      it.importance >= NotificationManager.IMPORTANCE_DEFAULT && it.sound != null
+    } == true && !visible(false)
+
   fun visible(ongoing: Boolean) = manager.activeNotifications.any {
     it.id == NOTICE && it.tag == (if (ongoing) null else RING_TAG)
+  }
+
+  fun presented() = manager.activeNotifications.any {
+    it.id == NOTICE && it.tag == RING_TAG && it.notification.channelId == INCOMING &&
+      it.notification.extras?.getString(PRESENTATION) == presentation
   }
 
   private fun base(channel: String): Notification.Builder {
@@ -108,10 +124,10 @@ internal class RingAlerts(private val context: Context) {
     return caller.build()
   }
 
-  fun incoming(ticket: Invitation, pairing: String, peer: String?, update: Boolean = false) {
-    val who = peer?.let { caller(pairing, it) }
-    val remaining = ticket.expires - System.currentTimeMillis()
-    if (remaining !in 1..30000) return
+  fun incoming(ticket: Invitation, pairing: String, progress: RingProgress, update: Boolean = false): Boolean {
+    val who = progress.peer?.let { caller(pairing, it) }
+    val remaining = progress.ringDeadline - System.currentTimeMillis()
+    if (remaining !in 1..30000) return false
     // Direct notification interaction is the user's explicit microphone
     // service start. FCM cannot reach this path or request permissions.
     val answer = PendingIntent.getForegroundService(context, NOTICE,
@@ -119,10 +135,12 @@ internal class RingAlerts(private val context: Context) {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
     val decline = button("decline", ticket.nonce)
     fun alert(caller: Person) = base(INCOMING).setOnlyAlertOnce(update).setTimeoutAfter(remaining)
+      .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
       .setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer))
     val generic = alert(person("Pepper voice call")).build()
     val notification = if (who == null) generic else alert(who).setPublicVersion(generic).build()
     manager.notify(RING_TAG, NOTICE, notification)
+    return true
   }
 
   fun ongoing(nonce: String, revision: String, label: String, muted: Boolean, connected: Boolean): Notification {

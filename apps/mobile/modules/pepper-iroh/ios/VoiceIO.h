@@ -62,6 +62,7 @@ bool PepperVoiceChooseOutput(PepperVoiceIO * _Nonnull io, uint32_t device);
 uint64_t pepper_ring_open(const char * _Nonnull owner, const char * _Nonnull credential,
                           const char * _Nonnull event, uint64_t expires_at_ms);
 char * _Nullable pepper_ring_status(uint64_t handle);
+bool pepper_ring_presented(uint64_t handle);
 bool pepper_ring_answer(uint64_t handle);
 bool pepper_ring_decline(uint64_t handle);
 uint64_t pepper_ring_audio(uint64_t handle, bool active, bool muted);

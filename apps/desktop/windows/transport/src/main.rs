@@ -9,8 +9,8 @@ mod voice;
 
 use pepper_iroh_native::{
     TYPING_WAIT, cancel_transfer, device_request, device_transfer, link_preview,
-    pepper_iroh_network_change, small_media_read, transfer_progress, transfer_route, typing_only,
-    wait_for_changes,
+    pepper_iroh_network_change, ring_receipt, small_media_read, transfer_progress, transfer_route,
+    typing_only, wait_for_changes,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -173,6 +173,9 @@ fn run(mut input: impl BufRead) -> io::Result<()> {
     let uploads = Uploads::default();
     thread::scope(|scope| {
         let (requests, request_rx) = sync_channel(8);
+        // A delayed presentation acknowledgement must not hold the FIFO
+        // worker that submits Answer. Keep at most one redial waiting.
+        let (ringing, ringing_rx) = sync_channel(1);
         let (upload_lane, upload_rx) = sync_channel(1);
         // A short avatar or file preview cannot wait in a FIFO behind three long
         // downloads. It still shares the same three native download slots.
@@ -182,6 +185,7 @@ fn run(mut input: impl BufRead) -> io::Result<()> {
         let (wakes, wake_rx) = sync_channel(1);
         let (previews, preview_rx) = sync_channel(3);
         scope.spawn(|| worker(request_rx, &uploads));
+        scope.spawn(|| worker(ringing_rx, &uploads));
         scope.spawn(|| worker(small_media_rx, &uploads));
         scope.spawn(|| worker(upload_rx, &uploads));
         scope.spawn(|| worker(wake_rx, &uploads));
@@ -258,12 +262,12 @@ fn run(mut input: impl BufRead) -> io::Result<()> {
             }
             let lane = match command.op.as_str() {
                 "request" if command.transfer_id.is_some() => &downloads,
-                "request"
-                    if command.payload.len() <= 32 * 1024
-                        && serde_json::from_str(&command.payload)
-                            .is_ok_and(|frame| small_media_read(&frame)) =>
-                {
-                    &small_media
+                "request" if command.payload.len() <= 32 * 1024 => {
+                    match serde_json::from_str(&command.payload) {
+                        Ok(frame) if ring_receipt(&frame) => &ringing,
+                        Ok(frame) if small_media_read(&frame) => &small_media,
+                        _ => &requests,
+                    }
                 }
                 "request" => &requests,
                 "wake" => &wakes,

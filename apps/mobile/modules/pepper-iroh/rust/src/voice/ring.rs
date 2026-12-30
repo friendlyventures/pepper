@@ -13,10 +13,12 @@ use worker::Owner;
 mod tests;
 
 const RING_MS: u64 = 30_000;
+const CLOCK_SKEW_MS: u64 = 5_000;
 const LEASE_MS: u64 = 45_000;
 static CURRENT: Mutex<Option<Arc<Session>>> = Mutex::new(None);
-// At most one active session and one bounded best-effort terminal request.
-static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+// CURRENT owns the only live invitation. Old best-effort declines/ends
+// have a separate bounded budget so they cannot silence a rapid redial.
+static TERMINALS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub(super) fn unix_ms() -> u64 {
     SystemTime::now()
@@ -81,6 +83,7 @@ struct Session {
     gate: Arc<Gate>,
     state: Mutex<State>,
     wake: Notify,
+    presented: Notify,
 }
 
 impl Session {
@@ -137,7 +140,9 @@ impl Session {
 }
 
 pub(super) fn active() -> bool {
-    CURRENT.lock().map_or(true, |c| c.is_some())
+    CURRENT.lock().map_or(true, |c| {
+        c.as_ref().is_some_and(|s| !s.gate.stop.is_cancelled())
+    })
 }
 
 fn session(handle: u64) -> Option<Arc<Session>> {
@@ -158,11 +163,13 @@ pub fn open(paired: &str, credential: &str, event: &str, expires_at_ms: u64) -> 
 
 fn start(owner: Owner, expires: u64) -> Option<u64> {
     let now = unix_ms();
-    if !(1..=RING_MS).contains(&expires.checked_sub(now)?) {
+    // A fresh push can arrive before the device clock reaches the node's
+    // start time. Keep the original expiry for exact authenticated matching,
+    // but grant at most 30s locally, including across subsequent syncs.
+    if !(1..=RING_MS + CLOCK_SKEW_MS).contains(&expires.checked_sub(now)?) {
         return None;
     }
     let runtime = RUNTIME.as_ref().ok()?;
-    let permit = WORKERS.try_acquire().ok()?;
     let handle = NEXT.fetch_add(1, SeqCst);
     let s = Arc::new(Session {
         original: expires,
@@ -170,7 +177,7 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
         gate: Arc::new(Gate {
             start: Instant::now(),
             wall: now,
-            expires: AtomicU64::new(expires),
+            expires: AtomicU64::new(expires.min(now.saturating_add(RING_MS))),
             activated: AtomicBool::new(false),
             stop: CancellationToken::new(),
         }),
@@ -182,6 +189,7 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
             voice: None,
         }),
         wake: Notify::new(),
+        presented: Notify::new(),
     });
     {
         let calls = CALLS.write().ok()?;
@@ -189,15 +197,17 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
             return None;
         }
         let mut current = CURRENT.lock().ok()?;
-        if current.is_some() {
+        // Ended sessions remain inspectable until platform close or the next
+        // invitation. Cancellation is final, and CALLS above guards the pump.
+        if current
+            .as_ref()
+            .is_some_and(|s| !s.gate.stop.is_cancelled())
+        {
             return None;
         }
         *current = Some(s.clone());
     }
-    runtime.spawn(async move {
-        let _permit = permit;
-        owner.run(s).await;
-    });
+    runtime.spawn(owner.run(s));
     Some(handle)
 }
 
@@ -208,6 +218,22 @@ pub fn status(handle: u64) -> Option<String> {
     }
     let state = s.state.lock().ok()?;
     Some(serde_json::json!({"state":state.phase,"callId":state.id,"peer":state.peer,"expiresAt":s.gate.expires.load(SeqCst)}).to_string())
+}
+
+// Platform proof means CallKit accepted this incoming call or Android
+// observed this ticket's posted notification. An open handle is not proof.
+fn presented(handle: u64) -> bool {
+    let Some(s) = session(handle) else {
+        return false;
+    };
+    let Ok(state) = s.state.lock() else {
+        return false;
+    };
+    if !s.gate.valid() || state.phase != Phase::Ringing || state.decision != Decision::Wait {
+        return false;
+    }
+    s.presented.notify_one();
+    true
 }
 
 /// Explicit OS answer. Even an early answer waits for authenticated resolution.

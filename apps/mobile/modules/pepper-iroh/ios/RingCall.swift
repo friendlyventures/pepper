@@ -11,7 +11,11 @@ final class RingCall {
   var handle: UInt64 = 0
   var audio: OpaquePointer?
   var muted = false
-  var reported = false
+  // A newer mandatory delivery can race the previous worker's cancel
+  // poll. It has a CallKit report only, no native handle or audio.
+  var successor: RingCall?
+  var reports = RingReports()
+  var reported: Bool { reports.accepted }
   var lookup: UUID?
   var named = false
   var pendingAnswer: CXAnswerCallAction?
@@ -45,17 +49,43 @@ extension AppleRing: CXProviderDelegate {
   // PushKit and foreground sync can race. One OS call and one native
   // session per event. Mandatory deliveries must report even if invalid,
   // or if the same UUID is already known to CallKit. Never await React.
-  func present(_ payload: [AnyHashable: Any], required: Bool, reply: @escaping Reply) {
+  func present(_ payload: [AnyHashable: Any], required: Bool, foreground: Bool = false,
+               reply: @escaping Reply) {
     let time = now
     let invite = RingInvite(payload, now: time)
+    // The worker may have ended between 175 ms polls. Release it before
+    // the ledger decides whether a new event is a busy second caller.
+    if let current = call, let invite, invite.event != current.state.invite.event {
+      poll(current)
+    }
     let current = call
-    let decision = ledger.receive(invite, current: current?.state.invite.event, enrolled: registration != nil,
-                                  required: required, now: time)
+    let match = invite.flatMap { event in
+      current?.successor.flatMap { $0.state.invite.event == event.event ? $0 : nil }
+    } ?? current
+    let decision: RingLedger.Decision
+    if required, invite == nil, current?.state.answered == true, current?.state.invite.matches(payload) == true {
+      decision = .duplicate
+    } else {
+      let canQueue = current?.successor == nil && invite.map { current?.state.canQueue($0) == true } == true
+      decision = ledger.receive(invite, current: match?.state.invite.event, enrolled: registration != nil,
+                                required: required, now: time, foreground: foreground, canQueue: canQueue)
+    }
     if decision == .ignore { reply(false); return }
     if decision == .duplicate && !required { reply(true); return }
-    let candidate = decision == .start ? invite.map { RingCall($0, now: time) } : nil
-    let duplicate = decision == .duplicate
-    let uuid = (duplicate ? current?.uuid : candidate?.uuid) ?? UUID()
+    let candidate = decision == .start || decision == .queue ? invite.map { RingCall($0, now: time) } : nil
+    if let candidate, foreground && !required {
+      // No system report has been attempted. Only this path can safely
+      // allow another authenticated foreground sync to retry a busy open.
+      guard let registration, registration.expiresAt > now, authorized else { reply(false); return }
+      guard open(candidate, registration) else {
+        ledger.openFailed(candidate.state.invite)
+        reply(false)
+        return
+      }
+    }
+    let session = decision == .duplicate ? match : candidate
+    let uuid = ledger.reportID(invite, session: session?.uuid)
+    session?.reports.begin()
     let update = CXCallUpdate()
     update.localizedCallerName = "Pepper voice call"
     update.remoteHandle = CXHandle(type: .generic, value: "Pepper")
@@ -65,35 +95,49 @@ extension AppleRing: CXProviderDelegate {
     update.supportsDTMF = false
     provider.reportNewIncomingCall(with: uuid, update: update) { [self] error in
       queue.async { [self] in
-        if duplicate, let current, call === current {
-          if error == nil { resetName(current) }
-          reply(true)
-          return
-        }
-        guard let candidate, call === candidate else {
+        guard let session, call === session || call?.successor === session else {
           if error == nil { provider.reportCall(with: uuid, endedAt: nil, reason: .failed) }
           reply(false)
           return
         }
-        if error != nil {
-          end(candidate, .failed, report: false)
-          reply(false)
-          return
+        switch session.reports.finish(success: error == nil) {
+        case .reject:
+          if call === session { end(session, .failed, report: false) }
+          else if let call { discardSuccessor(of: call, report: false) }
+        case .accept:
+          if call === session {
+            if session.pendingAnswer != nil { submitAnswer(session) }
+            poll(session)
+          }
+        case .pending:
+          break
+        case .duplicate:
+          if error == nil { resetName(session) }
         }
-        candidate.reported = true
-        if candidate.pendingAnswer != nil { submitAnswer(candidate) }
-        poll(candidate)
-        reply(call === candidate)
+        reply(call === session)
       }
     }
     guard let candidate else { return }
-    // The report completion ends rejected mandatory deliveries. Never
-    // advertise a second active call to React if the engine is busy.
-    guard let registration, registration.expiresAt > now, authorized else { return }
-    let event = candidate.state.invite
-    candidate.handle = pepper_ring_open(registration.owner, registration.credential,
-                                        event.event.uuidString.lowercased(), event.expires)
-    guard candidate.handle != 0 else { return }
+    if decision == .queue, let current {
+      current.successor = candidate
+      // One sync interval plus the worker's four-second request timeout.
+      let grace = min(5000, candidate.state.invite.deadline - time)
+      queue.asyncAfter(deadline: .now() + .milliseconds(Int(grace))) { [weak self, weak current] in
+        guard let self, let current, self.call === current, current.successor === candidate else { return }
+        self.discardSuccessor(of: current)
+      }
+      return
+    }
+    // Always submit mandatory PushKit reports immediately. Their failures
+    // never transfer ownership back to the foreground path.
+    if candidate.handle == 0 {
+      guard let registration, registration.expiresAt > now, authorized,
+            open(candidate, registration) else { return }
+    }
+    install(candidate)
+  }
+
+  private func install(_ candidate: RingCall) {
     call = candidate
     notify()
     let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -103,6 +147,23 @@ extension AppleRing: CXProviderDelegate {
     timer.schedule(deadline: .now(), repeating: .milliseconds(175), leeway: .milliseconds(10))
     candidate.timer = timer
     timer.resume()
+    if candidate.reported, candidate.pendingAnswer != nil { submitAnswer(candidate) }
+  }
+
+  private func discardSuccessor(of prior: RingCall, report: Bool = true) {
+    guard let next = prior.successor else { return }
+    prior.successor = nil
+    _ = next.state.stop()
+    if let answer = next.pendingAnswer, answer.timeoutDate > Date() { answer.fail() }
+    next.pendingAnswer = nil
+    if report && next.reported { provider.reportCall(with: next.uuid, endedAt: nil, reason: .failed) }
+  }
+
+  private func open(_ candidate: RingCall, _ registration: RingRegistration) -> Bool {
+    let event = candidate.state.invite
+    candidate.handle = pepper_ring_open(registration.owner, registration.credential,
+                                        event.event.uuidString.lowercased(), event.expires)
+    return candidate.handle != 0
   }
 
   func poll(_ session: RingCall) {
@@ -139,6 +200,9 @@ extension AppleRing: CXProviderDelegate {
       break
     }
     guard call === session else { return }
+    session.state.confirmPresentation(reported: session.reported) {
+      pepper_ring_presented(session.handle)
+    }
     if session.reported { identify(session) }
     if previous != status.state || previousID != status.callId { notify() }
   }
@@ -192,20 +256,36 @@ extension AppleRing: CXProviderDelegate {
     if let action = session.pendingAnswer, action.timeoutDate > Date() { action.fail() }
     session.pendingAnswer = nil
     if report && session.reported { provider.reportCall(with: session.uuid, endedAt: nil, reason: reason) }
+    // Only a terminal worker, never a push or local dismissal, can retire
+    // the predecessor for a queued redial. Resolve the new event afresh.
+    if let next = session.successor, report, reason == .remoteEnded, !session.state.answered,
+       next.elapsed < 5000, now < next.state.invite.deadline,
+       let registration, registration.expiresAt > now, authorized, open(next, registration) {
+      session.successor = nil
+      install(next)
+      return
+    }
+    discardSuccessor(of: session)
     notify()
   }
 
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
     guard action.timeoutDate > Date() else { return }
-    guard let call, call.uuid == action.callUUID, authorized,
-          now < (registration?.expiresAt ?? 0), call.state.answer(now: now) else { action.fail(); return }
+    guard let call, authorized, now < (registration?.expiresAt ?? 0) else { action.fail(); return }
+    if let next = call.successor, next.uuid == action.callUUID {
+      guard next.state.answer(now: now) else { action.fail(); return }
+      next.pendingAnswer = action
+      return
+    }
+    guard call.uuid == action.callUUID, call.state.answer(now: now) else { action.fail(); return }
+    discardSuccessor(of: call)
     call.pendingAnswer = action
     if call.reported { submitAnswer(call) }
   }
 
   private func submitAnswer(_ session: RingCall) {
     guard let action = session.pendingAnswer, action.timeoutDate > Date(),
-          authorized, now < (registration?.expiresAt ?? 0), now < session.state.invite.expires,
+          authorized, now < (registration?.expiresAt ?? 0), now < session.state.invite.deadline,
           pepper_ring_answer(session.handle) else { end(session, .failed); return }
   }
 
@@ -236,6 +316,11 @@ extension AppleRing: CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+    if let call, call.successor?.uuid == action.callUUID {
+      discardSuccessor(of: call, report: false)
+      if action.timeoutDate > Date() { action.fulfill() }
+      return
+    }
     guard let call, call.uuid == action.callUUID else {
       if action.timeoutDate > Date() { action.fail() }
       return
@@ -246,7 +331,13 @@ extension AppleRing: CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-    guard let action = action as? CXCallAction, let call, action.callUUID == call.uuid else { return }
+    guard let action = action as? CXCallAction, let call else { return }
+    if let next = call.successor, action.callUUID == next.uuid {
+      if action === next.pendingAnswer { next.pendingAnswer = nil }
+      discardSuccessor(of: call)
+      return
+    }
+    guard action.callUUID == call.uuid else { return }
     if action === call.pendingAnswer { call.pendingAnswer = nil }
     end(call, .failed)
   }
@@ -254,6 +345,7 @@ extension AppleRing: CXProviderDelegate {
   func providerDidReset(_ provider: CXProvider) {
     if let call {
       call.pendingAnswer = nil
+      discardSuccessor(of: call, report: false)
       end(call, .failed, report: false)
     }
   }

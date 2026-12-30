@@ -182,6 +182,9 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
   // Pin the connection used for the authenticated account response independently
   // of any candidate, peer signaling or observation report supplied later.
   function accountReply(endpoint, command, raw, sent) {
+    // Presentation uses an independent connection. Its older snapshot
+    // can arrive after Answer and must never replace the current grant.
+    if (command.action === 'ringing') return;
     if (!tones && !active && grant <= performance.now()) return;
     const { status, body } = JSON.parse(raw);
     if (status !== 200 || body?.version !== 1) return;

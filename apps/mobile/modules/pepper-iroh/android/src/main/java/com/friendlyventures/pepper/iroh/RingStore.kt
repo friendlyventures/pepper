@@ -60,9 +60,11 @@ internal class RingStore(context: Context) {
       val decoded = JSONObject(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
       val config = checkNotNull(RingConfig.parse(decoded.getJSONObject("binding").toString(), now))
       RingInbox(config, decoded.opt("installation") as? String).apply {
-        decoded.optJSONObject("pending")?.let {
-          pending = Invitation(it.getString("event"), it.getLong("expires"), it.getString("nonce"))
+        fun ticket(name: String) = decoded.optJSONObject(name)?.let {
+          Invitation(it.getString("event"), it.getLong("expires"), it.getString("nonce"))
         }
+        pending = ticket("pending")
+        waiting = ticket("waiting")
         val retired = decoded.getJSONObject("retired")
         for (event in retired.keys()) stopped[event] = retired.getLong(event)
         prune(now)
@@ -73,9 +75,9 @@ internal class RingStore(context: Context) {
   fun write(inbox: RingInbox) {
     val json = JSONObject().put("binding", inbox.config.json()).put("retired", JSONObject(inbox.stopped))
       .put("installation", inbox.installation)
-    inbox.pending?.let {
-      json.put("pending", JSONObject().put("event", it.event).put("expires", it.expires).put("nonce", it.nonce))
-    }
+    fun ticket(it: Invitation) = JSONObject().put("event", it.event).put("expires", it.expires).put("nonce", it.nonce)
+    inbox.pending?.let { json.put("pending", ticket(it)) }
+    inbox.waiting?.let { json.put("waiting", ticket(it)) }
     store(file, json.toString().encodeToByteArray())
   }
 

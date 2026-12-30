@@ -18,7 +18,7 @@ async function lateAnswer(t) {
     failed: message => errors.push(message),
     async request(command) {
       if (command.action === 'invite') page.active = {
-        id: 'call', peer: 'bob', direction: 'outgoing', state: 'ringing',
+        id: 'call', peer: 'bob', direction: 'outgoing', state: 'ringing', ringing: true,
         startedAt: Date.now(), expiresAt: Date.now() + 30000, answeredAt: null, signal: null,
       };
       if (command.action === 'end') page.active = null;

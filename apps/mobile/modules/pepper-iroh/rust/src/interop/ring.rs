@@ -53,7 +53,13 @@ fn answer() {
     assert_eq!(pepper_ring_audio(h, false, false), 0);
     reply(&ringing.to_string());
 
-    let command = read();
+    let mut command = read();
+    if command.as_bytes() == b"presented" {
+        assert!(pepper_ring_presented(h));
+        assert!(pepper_ring_presented(h));
+        reply("presented");
+        command = read();
+    }
     if matches!(command.as_bytes(), b"lost" | b"expired") {
         if command.as_bytes() == b"expired" {
             assert_eq!(status(h)["state"], "ended");

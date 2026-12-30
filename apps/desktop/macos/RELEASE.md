@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.23 beta
+
+- Fix missed voice calls when someone hangs up and calls back right away.
+- You’ll now hear ringing once a device on the other end confirms the call appeared. With older apps or nodes, you may see Calling until someone answers.
+
 ## Pepper 1.1.22 beta
 
 - Select a contact’s name or photo at the top of a chat to start a voice or video call.

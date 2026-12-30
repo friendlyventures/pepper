@@ -5,7 +5,7 @@ import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { GlassBezel, GlassButton } from './Glass';
 import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
@@ -78,7 +78,7 @@ export function CallHistory({ calls, split, select }: {
   </View>;
 }
 
-export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
+export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
   const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
     visual, width, height, saved } = useCallStatus(props, !!CallVideo);
@@ -87,6 +87,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
   const strip = call.minimized;
   const [compact, setCompact] = React.useState(false);
   const first = usePanelFocus(!strip);
+  const [laidOut, setLaidOut] = React.useState(false);
+  useCallPresentation(props, props.visible && laidOut);
   const screen = remote === 'screen';
   // The native full-screen media panel sits above the React Native window.
   // Mirror call controls there without activating a different window.
@@ -217,7 +219,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey }) {
           <Text style={styles.status}>{member.status}</Text>
         </View>) : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{incoming ? status : subtitle}</Text>}
     </View>}
-    <View style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>
+    <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
+      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>
   </View>;
 }
 

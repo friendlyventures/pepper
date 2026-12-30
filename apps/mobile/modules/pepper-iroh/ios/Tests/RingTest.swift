@@ -9,12 +9,16 @@ import Foundation
     let id = UUID()
     let payload = ["kind": "call", "action": "ring", "event": event, "expires": String(now + 30_000)]
     let invite = RingInvite(payload, now: now)!
-    precondition(RingInvite(payload, now: now - 1) == nil)
-    precondition(RingInvite(payload, now: now + 30_000) == nil)
+    let skewed = RingInvite(payload, now: now - 5000)!
+    precondition(skewed.expires == invite.expires && skewed.deadline == now + 25_000)
+    precondition(RingInvite(payload, now: now - 5001) == nil)
+    var limited = RingState(invite: skewed, received: now - 5000)
+    precondition(!limited.answer(now: skewed.deadline))
+    precondition(RingInvite(payload, now: now + 30_000) == nil && invite.matches(payload))
     for (key, bad) in [("kind", "message"), ("action", "stop"), ("event", "missing"), ("expires", "NaN")] {
       var invalid = payload
       invalid[key] = bad
-      precondition(RingInvite(invalid, now: now) == nil)
+      precondition(RingInvite(invalid, now: now) == nil && !invite.matches(invalid))
     }
     let hex = String(repeating: "a", count: 64)
     let config: [String: Any] = ["pairing": hex, "owner": hex, "credential": "ring1." + hex,
@@ -46,8 +50,77 @@ import Foundation
       precondition(busy.receive(invite, current: nil, enrolled: true, required: true, now: now + 2) == .dismiss)
     }
 
+    // Both completions can arrive in either order. An early answer must
+    // be submitted just once even if the first report loses the race.
+    for results in [[true, false], [false, true], [true, true], [false, false]] {
+      var reports = RingReports()
+      reports.begin()
+      reports.begin()
+      let steps = results.map { reports.finish(success: $0) }
+      precondition(steps.filter { $0 == .accept }.count == (results.contains(true) ? 1 : 0))
+      precondition(steps.contains(.reject) == !results.contains(true))
+    }
+
+    var overlap = RingLedger()
+    precondition(overlap.receive(invite, current: id, enrolled: true, required: false, now: now) == .ignore)
+    precondition(overlap.receive(invite, current: nil, enrolled: true, required: false, now: now + 1,
+                                 foreground: true) == .start)
+    let providerID = UUID()
+    precondition(overlap.reportID(invite, session: providerID) == providerID)
+    precondition(overlap.receive(invite, current: nil, enrolled: true, required: true, now: now + 2) == .dismiss)
+    precondition(overlap.reportID(invite, session: nil) == providerID)
+    precondition(overlap.receive(invite, current: nil, enrolled: true, required: false, now: now + 3,
+                                 foreground: true) == .ignore)
+
+    var retry = RingLedger()
+    for _ in 1...3 {
+      precondition(retry.fallbackEvent(now: now) == nil)
+      precondition(retry.receive(invite, current: nil, enrolled: true, required: false,
+                                 now: now, foreground: true) == .start)
+      retry.openFailed(invite)
+    }
+    precondition(retry.fallbackEvent(now: now) == event)
+    precondition(retry.fallbackEvent(now: invite.deadline) == nil)
+    precondition(retry.receive(invite, current: nil, enrolled: true, required: true, now: now) == .dismiss)
+    retry.invalidateRecovery()
+    precondition(retry.fallbackEvent(now: now) == nil)
+
+    var prior = RingState(invite: invite, received: now)
+    var nextPayload = payload
+    nextPayload["event"] = UUID().uuidString.lowercased()
+    nextPayload["expires"] = String(now + 31_000)
+    let redial = RingInvite(nextPayload, now: now + 1000)!
+    precondition(prior.canQueue(redial))
+    precondition(!prior.canQueue(invite))
+    var queue = RingLedger()
+    precondition(queue.receive(redial, current: invite.event, enrolled: true, required: true,
+                               now: now + 1000, canQueue: prior.canQueue(redial)) == .queue)
+    precondition(queue.receive(redial, current: redial.event, enrolled: true, required: true,
+                               now: now + 1001) == .duplicate)
+    precondition(prior.answer(now: now + 1002) && !prior.canQueue(redial))
+    // Dismissing the queued report must not create a foreground retry.
+    precondition(queue.receive(redial, current: nil, enrolled: true, required: false, now: now + 1003,
+                               foreground: true) == .ignore)
+
     func fresh() -> RingState { RingState(invite: invite, received: now) }
     let resolving = RingState.Status(state: .resolving, callId: nil, expiresAt: invite.expires)
+    let ringing = RingState.Status(state: .ringing, callId: id, expiresAt: invite.expires, peer: hex)
+    var visible = fresh()
+    var receipts = 0
+    func send() -> Bool { receipts += 1; return true }
+    visible.confirmPresentation(reported: true, send: send)
+    precondition(visible.advance(ringing, now: now, elapsed: 0, allowed: true) == .wait)
+    visible.confirmPresentation(reported: false, send: send)
+    var answered = visible
+    precondition(answered.answer(now: now))
+    answered.confirmPresentation(reported: true, send: send)
+    var canceled = visible
+    _ = canceled.stop()
+    canceled.confirmPresentation(reported: true, send: send)
+    precondition(receipts == 0)
+    visible.confirmPresentation(reported: true, send: send)
+    visible.confirmPresentation(reported: true, send: send)
+    precondition(receipts == 1)
     let status = try JSONDecoder().decode(RingState.Status.self, from: Data(
       #"{"state":"connected","callId":"\#(id.uuidString.lowercased())","expiresAt":\#(now + 45000)}"#.utf8))
     let won = RingState.Status(state: .connecting, callId: id, expiresAt: now + 45_000)

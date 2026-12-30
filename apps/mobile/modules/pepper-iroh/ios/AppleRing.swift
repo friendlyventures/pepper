@@ -73,13 +73,14 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
                  UIApplication.protectedDataDidBecomeAvailableNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: nil)
     }
-    // A cold launch before the first unlock cannot read this device's
-    // registration. Retry locally after unlock without waiting for React.
-    NotificationCenter.default.addObserver(self, selector: #selector(didUnlock),
-                                           name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+    // A cold launch can race the first unlock or miss its notification.
+    // Recheck the installation's own stored grant when returning as well.
+    for name in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(restoreRegistration), name: name, object: nil)
+    }
   }
 
-  @objc private func didUnlock() {
+  @objc private func restoreRegistration(_ notification: Notification) {
     queue.async { [self] in
       guard registration == nil, RingStore.enrolled, let restored = RingStore.read(now: now) else { return }
       if let token, token != restored.token {
@@ -235,7 +236,10 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
         $0.token == next.token && $0.expiresAt > now
     } ?? false
     guard renewing || (optingIn && proven.map { $0 > .now } == true) else { return false }
-    if !renewing, let call { end(call, .failed) }
+    if !renewing {
+      ledger.invalidateRecovery()
+      if let call { end(call, .failed) }
+    }
     guard RingStore.write(next) else { return false }
     clearDirectory()
     registration = next
@@ -247,6 +251,7 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
   func clear() -> Bool {
     cancelPending()
     clearDirectory()
+    ledger.invalidateRecovery()
     registration = nil
     if let call { end(call, .failed) }
     let erased = RingStore.erase()
@@ -263,6 +268,7 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
     if let registration, authorized, registration.expiresAt > now {
       state["pairing"] = registration.pairing
       state["expiresAt"] = registration.expiresAt
+      if call == nil, let event = ledger.fallbackEvent(now: now) { state["fallbackEvent"] = event }
     }
     guard let value = try? JSONSerialization.data(withJSONObject: state) else { return "" }
     return String(decoding: value, as: UTF8.self)

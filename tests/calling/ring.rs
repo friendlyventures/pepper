@@ -126,7 +126,11 @@ impl Rig {
         let body = json!({"event":ring["event"],"request":{"action":"resolve"}});
         let page = self.scoped.call(RING, body, code).await?;
         if code == 200 {
-            ensure!(page == json!({"version":1,"active":page["active"]}));
+            let mut expected = json!({"version":1,"active":page["active"]});
+            if !page["active"].is_null() {
+                expected["callsRingback"] = json!(1);
+            }
+            ensure!(page == expected);
         }
         Ok(page["active"].clone())
     }
@@ -167,6 +171,14 @@ async fn answer() -> Result<()> {
         .call(CALLS, json!({"action":"sync"}), 200)
         .await?;
     ensure!(before["active"]["state"] == "ringing" && before["active"]["signal"].is_null());
+    // Resolving a wake cannot start ringback. Only the verified phone
+    // reports actual presentation, without claiming the answer.
+    ensure!(before["active"]["ringing"] == false);
+    ensure!(receiver.ask("presented").await? == "presented");
+    let shown = wait_call(&rig.caller, &rig.relay, |p| p["active"]["ringing"] == true).await?;
+    ensure!(shown["active"]["id"] == id.to_string());
+    ensure!(shown["active"]["answeredAt"].is_null());
+    ensure!(!shown.to_string().contains(ring["event"].as_str().unwrap()));
     let exe = std::env::var_os("PEPPER_TEST_VOICE_BIN").context("caller worker")?;
     let mut sender = Audio::new(Path::new(&exe), "caller")?;
     let outbound = sender.ask(&id.to_string()).await?;

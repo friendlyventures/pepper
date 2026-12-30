@@ -9,6 +9,7 @@ const EVENT: &str = "ffc6418c-7178-4c76-9bd0-5467d8d39686";
 struct Node {
     requests: mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
     deadline: u64,
+    event: String,
     h: u64,
 }
 impl Drop for Node {
@@ -19,21 +20,26 @@ impl Drop for Node {
 
 impl Node {
     fn open(ttl: u64) -> Self {
+        Self::try_open(ttl, EVENT).unwrap()
+    }
+
+    fn try_open(ttl: u64, event: &str) -> Option<Self> {
         let (tx, requests) = mpsc::unbounded_channel();
         let paired = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
         let relays =
             pepper_relays::Relays::configured(vec!["http://127.0.0.1:1".parse().unwrap()]).unwrap();
         let mut owner =
-            Owner::with_relays(&paired, &format!("ring1.{}", "f".repeat(64)), EVENT, relays)
+            Owner::with_relays(&paired, &format!("ring1.{}", "f".repeat(64)), event, relays)
                 .unwrap();
         owner.mock = Some(tx);
         let deadline = unix_ms() + ttl;
-        let h = start(owner, deadline).unwrap();
-        Self {
+        let h = start(owner, deadline)?;
+        Some(Self {
+            event: event.to_owned(),
             requests,
             deadline,
             h,
-        }
+        })
     }
 
     async fn expect(&mut self, action: &str) -> (Value, oneshot::Sender<Value>) {
@@ -51,7 +57,7 @@ impl Node {
     fn snapshot(&self, connected: bool) -> Value {
         let peer = iroh::SecretKey::from_bytes(&[9; 32]).public().to_string();
         json!({"status":200,"body":{"version":1,"active":{
-            "id":ID,"peer":peer,"direction":"incoming","mode":"voice","ringEvent":EVENT,
+            "id":ID,"peer":peer,"direction":"incoming","mode":"voice","ringEvent":self.event,
             "state":if connected{"connected"}else{"ringing"},"startedAt":self.deadline-RING_MS,
             "answeredAt":connected.then(unix_ms),"expiresAt":if connected{unix_ms()+LEASE_MS}else{self.deadline},"signal":null
         }}})
@@ -73,6 +79,176 @@ impl Node {
         .await
         .unwrap()
     }
+}
+
+#[test]
+fn ringback_requires_verified_invite_visible_ui_and_node_support() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut old = Node::open(25_000);
+        let mut unsupported = old.snapshot(false);
+        // A field inside the invitation cannot substitute for the capability.
+        unsupported["body"]["active"]["ringback"] = json!(true);
+        old.expect("resolve").await.1.send(unsupported).unwrap();
+        old.wait("ringing").await;
+        assert!(pepper_ring_presented(old.h));
+        let (_, _legacy_poll) = old.expect("sync").await;
+        close(old.h);
+
+        let mut node = Node::open(25_000);
+        let (_, resolve) = node.expect("resolve").await;
+        assert!(!pepper_ring_presented(node.h));
+        let mut supported = node.snapshot(false);
+        supported["body"]["callsRingback"] = json!(1);
+        resolve.send(supported.clone()).unwrap();
+        node.wait("ringing").await;
+        assert!(!pepper_ring_presented(old.h));
+        // Authenticated resolve alone has not triggered ringback.
+        let (_, poll) = node.expect("sync").await;
+        assert!(pepper_ring_presented(node.h));
+        assert!(pepper_ring_presented(node.h));
+        let (request, receipt) = node.expect("ringing").await;
+        assert_eq!(request, json!({"action":"ringing","id":ID}));
+        receipt.send(json!({"status":409})).unwrap();
+        poll.send(supported).unwrap();
+        let (_, _next_poll) = node.expect("sync").await;
+        assert!(decline(node.h));
+        assert!(!pepper_ring_presented(node.h));
+        node.expect("decline")
+            .await
+            .1
+            .send(json!({"status":200}))
+            .unwrap();
+    });
+}
+
+#[test]
+fn stalled_presentation_receipt_does_not_delay_answer() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut node = Node::open(25_000);
+        let mut supported = node.snapshot(false);
+        supported["body"]["callsRingback"] = json!(1);
+        node.expect("resolve").await.1.send(supported).unwrap();
+        node.wait("ringing").await;
+        assert!(pepper_ring_presented(node.h));
+        let (_, receipt) = node.expect("ringing").await;
+        assert!(answer(node.h));
+        assert!(!pepper_ring_presented(node.h));
+        let (_, accept) = timeout(Duration::from_millis(500), node.expect("accept"))
+            .await
+            .unwrap();
+        assert!(receipt.is_closed());
+        accept.send(json!({"status":403})).unwrap();
+        node.wait("ended").await;
+    });
+}
+
+#[test]
+fn fresh_invite_allows_small_skew_without_extending_local_ringing() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        assert!(Node::try_open(0, EVENT).is_none());
+        assert!(Node::try_open(36_000, EVENT).is_none());
+        let mut node = Node::open(34_000);
+        let s = session(node.h).unwrap();
+        let local_limit = s.gate.wall + RING_MS;
+        assert_eq!(s.gate.expires.load(SeqCst), local_limit);
+        assert!(local_limit < node.deadline);
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        node.wait("ringing").await;
+        node.expect("sync")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        let (_, next) = node.expect("sync").await;
+        assert_eq!(s.gate.expires.load(SeqCst), local_limit);
+        let mut tampered = node.snapshot(false);
+        tampered["body"]["active"]["startedAt"] = json!(s.gate.wall);
+        next.send(tampered).unwrap();
+        node.wait("ended").await;
+    });
+}
+
+#[test]
+fn answer_preempts_a_stalled_ringing_poll_but_requires_node_confirmation() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut node = Node::open(25_000);
+        node.expect("resolve")
+            .await
+            .1
+            .send(node.snapshot(false))
+            .unwrap();
+        let (_, pending) = node.expect("sync").await;
+        assert!(answer(node.h));
+        let (_, confirm) = timeout(Duration::from_millis(500), node.expect("accept"))
+            .await
+            .unwrap();
+        assert!(pending.is_closed());
+        assert!(audio(node.h, true, false).is_none());
+        confirm.send(json!({"status":403})).unwrap();
+        node.wait("ended").await;
+        assert!(CALLS.read().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn ended_handle_does_not_own_next_invite_before_platform_close() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut expired = Node::open(25_000);
+        let (_, reply) = expired.expect("resolve").await;
+        assert!(Node::try_open(25_000, ID).is_none());
+        reply
+            .send(json!({"status":200,"body":{"version":1,"active":null}}))
+            .unwrap();
+        expired.wait("ended").await;
+        assert!(!active());
+        let mut next = Node::try_open(25_000, ID).unwrap();
+        assert!(!answer(expired.h));
+        close(expired.h);
+        next.expect("resolve")
+            .await
+            .1
+            .send(next.snapshot(false))
+            .unwrap();
+        next.wait("ringing").await;
+    });
+}
+
+#[test]
+fn slow_decline_cleanup_does_not_silence_rapid_redial() {
+    let _serial = DEVICES.lock().unwrap();
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let mut pending = Vec::new();
+        for event in [EVENT, ID] {
+            let mut node = Node::try_open(25_000, event).unwrap();
+            node.expect("resolve")
+                .await
+                .1
+                .send(node.snapshot(false))
+                .unwrap();
+            node.wait("ringing").await;
+            assert!(decline(node.h));
+            close(node.h);
+            pending.push(node.expect("decline").await.1);
+        }
+        let mut latest = Node::try_open(25_000, "168f14e2-0dda-47fa-b625-cbcbe9f09712").unwrap();
+        latest
+            .expect("resolve")
+            .await
+            .1
+            .send(latest.snapshot(false))
+            .unwrap();
+        latest.wait("ringing").await;
+        assert!(pending.iter().all(|reply| !reply.is_closed()));
+    });
 }
 
 #[test]

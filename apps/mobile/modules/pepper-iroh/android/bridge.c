@@ -329,6 +329,7 @@ JNIEXPORT void JNICALL GROUP(close)(JNIEnv *env, jobject obj, jlong handle) {
 
 uint64_t pepper_ring_open(const char *, const char *, const char *, uint64_t);
 char *pepper_ring_status(uint64_t);
+bool pepper_ring_presented(uint64_t);
 bool pepper_ring_answer(uint64_t);
 bool pepper_ring_decline(uint64_t);
 uint64_t pepper_ring_audio(uint64_t, bool, bool);
@@ -351,6 +352,10 @@ JNIEXPORT jlong JNICALL RING(open)(JNIEnv *env, jobject obj, jbyteArray home,
 
 JNIEXPORT jbyteArray JNICALL RING(status)(JNIEnv *env, jobject obj, jlong h) {
     return take_json(env, pepper_ring_status(h));
+}
+
+JNIEXPORT jboolean JNICALL RING(presented)(JNIEnv *env, jobject obj, jlong h) {
+    return pepper_ring_presented(h);
 }
 
 JNIEXPORT jboolean JNICALL RING(answer)(JNIEnv *env, jobject obj, jlong h) {

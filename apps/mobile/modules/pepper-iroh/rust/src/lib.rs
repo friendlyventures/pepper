@@ -17,7 +17,6 @@ mod desktop_link;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use desktop_link::desktop_link_request;
 
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use pepper_relays::device::DEVICE_PROTOCOL as ALPN;
 pub use pepper_relays::device::MAX_DOWNLOADS;
 use pepper_relays::{
@@ -103,6 +102,17 @@ enum Direction {
     Download,
     SmallMedia,
     Typing,
+    RingReceipt,
+}
+
+// Only this advisory action can run out of order. Keep decisions and all
+// other authenticated commands on their existing ordered connection.
+pub fn ring_receipt(frame: &serde_json::Value) -> bool {
+    let body = &frame["body"];
+    frame["path"] == "/v1/calls"
+        && body["action"] == "ringing"
+        && body["id"].is_string()
+        && body.as_object().is_some_and(|fields| fields.len() == 2)
 }
 
 // A hint stuck behind a control request may already be obsolete by the time
@@ -191,11 +201,15 @@ fn request_options(json: &str) -> Result<(Duration, Option<Direction>)> {
         Some(Direction::Upload(frame))
     } else if typing_only(&frame) {
         Some(Direction::Typing)
+    } else if ring_receipt(&frame) {
+        Some(Direction::RingReceipt)
     } else {
         None
     };
     let deadline = if matches!(direction, Some(Direction::Download | Direction::Upload(_))) {
         MEDIA_LIMIT
+    } else if matches!(direction, Some(Direction::RingReceipt)) {
+        Duration::from_secs(3)
     } else {
         Duration::from_secs(12)
     };
@@ -418,6 +432,52 @@ fn sync_reports_only_local_relay_time_and_preserves_the_page() {
     }
 }
 
+async fn with_control<T>(
+    lane: Channel<'_>,
+    route: Option<Direction>,
+    exchange: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    let mut client = match (lane, route) {
+        (Channel::Wake, _) => WATCHER.lock().await,
+        (_, Some(Direction::Typing)) => timeout(TYPING_WAIT, DEVICE.requests.lock())
+            .await
+            .map_err(|_| c"Typing update expired.")?,
+        (Channel::Device(None), Some(Direction::RingReceipt)) => {
+            // A lost reply must not occupy the Answer connection. Allow a
+            // redial to overlap one stale receipt, never queue a backlog.
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let _slot = SLOTS.try_acquire().map_err(|_| UNREACHABLE)?;
+            return exchange(&mut DEVICE.wake_client(ALPN)).await;
+        }
+        _ => DEVICE.requests.lock().await,
+    };
+    exchange(&mut client).await
+}
+
+#[test]
+fn unanswered_ring_receipt_cannot_queue_an_answer() {
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let send = |action: &str| {
+            let json = serde_json::json!({"path":"/v1/calls","body":{"action":action,"id":"call"}});
+            request_options(&json.to_string()).unwrap().1
+        };
+        let (sent, waiting) = tokio::sync::oneshot::channel();
+        let lost = with_control(Channel::Device(None), send("ringing"), async move |_| {
+            sent.send(()).unwrap();
+            std::future::pending::<Result<()>>().await
+        });
+        tokio::select! {
+            result = lost => panic!("unexpected receipt response: {result:?}"),
+            result = async {
+                waiting.await.unwrap();
+                timeout(Duration::from_secs(2), with_control(
+                    Channel::Device(None), send("accept"), async |_| Ok(())
+                )).await
+            } => result.expect("Answer waited on the lost response").unwrap(),
+        }
+    });
+}
+
 fn request(channel: Channel<'_>, endpoint: &CStr, payload: &CStr) -> Result<CString> {
     let endpoint = endpoint.to_str().map_err(|_| BAD_INPUT)?;
     let json = payload.to_str().map_err(|_| BAD_INPUT)?;
@@ -481,19 +541,13 @@ fn request(channel: Channel<'_>, endpoint: &CStr, payload: &CStr) -> Result<CStr
                     .map_err(|_| UNREACHABLE)?,
                 (Channel::Device(Some(_)), _) => return Err(BAD_INPUT),
                 (lane, route) => {
-                    let mut client = match (lane, route) {
-                        (Channel::Wake, _) => WATCHER.lock().await,
-                        (_, Some(Direction::Typing)) => {
-                            timeout(TYPING_WAIT, DEVICE.requests.lock())
-                                .await
-                                .map_err(|_| c"Typing update expired.")?
-                        }
-                        _ => DEVICE.requests.lock().await,
-                    };
-                    client
-                        .exchange(id, json.as_bytes())
-                        .await
-                        .map_err(|_| UNREACHABLE)?
+                    with_control(lane, route, async |client| {
+                        client
+                            .exchange(id, json.as_bytes())
+                            .await
+                            .map_err(|_| UNREACHABLE)
+                    })
+                    .await?
                 }
             };
             let mut text = String::from_utf8(reply).map_err(|_| BAD_RESPONSE)?;

@@ -388,7 +388,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     // foreground return or a denied Join, even if the native sound was quiet.
     if (r.state === 'invited' && !a && r.id !== lastInvite && Number.isSafeInteger(r.expiresAt)) {
       lastInvite = ringing = r.id;
-      void engine.voiceTone?.(r.id, 'incoming').catch(() => false);
+      if (engine.voiceRing) void engine.voiceRing(r.id, r.expiresAt).catch(() => false);
+      else void engine.voiceTone?.(r.id, 'incoming').catch(() => false);
     }
     room = r;
     const connected = r.state === 'connected';
