@@ -1,6 +1,40 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'public-testflight-22', builds: { ios: '1.1.3 · Public TestFlight build 22' },
+    changes: [
+      'Public TestFlight testers can make one-to-one voice calls when both people have Pepper 1.1.3 or later on their devices and nodes.',
+      'To receive calls on a locked iPhone, use Pepper Node 1.1.4 or later and finish setup in Settings → Notifications.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'call-controls', builds: { ios: '1.1.9 · Internal TestFlight build 28', android: '1.1.9 · Google Play internal build 18', mac: '1.1.25', windows: '1.1.23' },
+    changes: [
+      'Starting or answering a call on a slow connection no longer gets stuck waiting for repeated updates.',
+      'A second call can ring while the phone finishes closing the previous one.',
+      'Call controls leave more room for video on phones and in narrow desktop windows.',
+      'You can see when you’re sharing your screen and stop from Chats, even with larger text.',
+      'Shared screens refresh after movement stops, and audio recovers more quickly after a burst of delayed packets.',
+      'On Windows, minimizing the window stops screen sharing.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'new-message-picker', builds: { ios: 'App update · 1.1.8', android: 'App update · 1.1.8', mac: '1.1.24', windows: '1.1.22' },
+    changes: [
+      'In New message, search for a person, group or bot, or choose Add contact to paste a contact link.',
+      'On desktop, the New message title and search field stay in place as you scroll.',
+      'Press Escape to go back a step or close the desktop picker.',
+      'On Mac, opening the camera preview, incoming video or a shared screen no longer crashes Pepper.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'node-1-1-6', builds: { node: '1.1.6' },
+    changes: [
+      'When you call back right away, Pepper allows more time for the other node to finish ending the first call before reporting a busy line.',
+      'An incoming call alert no longer keeps an inactive device marked as active.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'incoming-voice-calls', builds: { ios: '1.1.8 · Internal TestFlight build 27', android: '1.1.8 · Google Play internal build 17', mac: '1.1.23', windows: '1.1.21' },
     changes: [
       'Fixed a problem that could leave your phone silent when someone hung up and called right back.',
