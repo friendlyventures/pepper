@@ -63,21 +63,21 @@ export function DesktopSignIn({ notice, device, account, endpoint, scanned, clos
     }
   }
 
+  const title = !endpoint ? 'Link desktop' : stage.type === 'review'
+    ? stage.hello.platform === 'macos' ? 'Sign in on Mac?' : 'Sign in on Windows?'
+    : stage.type === 'checking' ? 'Checking sign-in code…'
+    : stage.type === 'approved' ? 'Sign-in approved' : 'Couldn’t confirm sign-in';
   return (
-    <Sheet close={close} pending={pending}>
+    <Sheet title={title} close={close} pending={pending}>
       <ScrollView {...noScrollIndicators} contentContainerStyle={s.content}>
         {!!notice && <Text accessibilityRole="alert" style={s.copy}>{notice}</Text>}
         {!endpoint ? <PairScanner onDesktop={scanned} /> : stage.type === 'checking' ? <>
           <ActivityIndicator size="large" color={color.primary} />
-          <Text accessibilityRole="header" style={s.copy}>Checking sign-in code…</Text>
         </> : stage.type === 'review' ? <>
           <View style={s.identity}>
             <Avatar person={account} size={60} />
             <Text style={s.name}>{account.name}</Text>
           </View>
-          <Text accessibilityRole="header" style={s.heading}>
-            {stage.hello.platform === 'macos' ? 'Sign in on Mac?' : 'Sign in on Windows?'}
-          </Text>
           <Text style={s.copy}>Only approve if this code matches the one on your own computer.</Text>
           <Text testID="desktop-code" style={s.code} numberOfLines={1} adjustsFontSizeToFit
             accessibilityLabel={stage.hello.code.split('').join(' ')}>
@@ -102,9 +102,6 @@ export function DesktopSignIn({ notice, device, account, endpoint, scanned, clos
           {stage.type === 'approved' && <View style={base.center}>
             <SymbolView name="checkmark" size={46} tintColor={color.primary} />
           </View>}
-          <Text accessibilityRole="header" style={s.heading}>
-            {stage.type === 'approved' ? 'Sign-in approved' : 'Couldn’t confirm sign-in'}
-          </Text>
           <Text style={s.copy}>{stage.type === 'approved' ? 'Continue on your computer.' : stage.message}</Text>
           <Pressable accessibilityRole="button" onPress={close} style={({ pressed }) => [s.cancel, pressed && base.pressed]}>
             <Text style={[base.title, { color: color.primary }]}>Done</Text>
@@ -119,7 +116,6 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   content: { flexGrow: 1, justifyContent: 'center', padding: 24, paddingBottom: 56, width: '100%', maxWidth: 440, alignSelf: 'center', gap: 14 },
   identity: { ...base.center, gap: 8, marginBottom: 10 },
   name: { ...base.title, textAlign: 'center' },
-  heading: { ...base.heading, fontSize: 27, textAlign: 'center' },
   copy: { ...base.copy, textAlign: 'center' },
   code: { ...base.heading, fontVariant: ['tabular-nums'], fontSize: 44, letterSpacing: 3, color: color.primary,
     textAlign: 'center', borderRadius: 22, overflow: 'hidden', backgroundColor: color.surface, padding: 16 },

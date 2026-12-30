@@ -224,7 +224,7 @@ export default function ChatInfo() {
       </ProfileBody> : <Text style={s.empty}>Chat unavailable</Text>}
       {chooser?.menu}
       {contact && sheet === 'edit' && group && <GroupEditor existing={contact} close={() => setSheet(undefined)} />}
-      {contact && sheet === 'avatar' && <Sheet close={() => setSheet(undefined)}>
+      {contact && sheet === 'avatar' && <Sheet title="Profile photo" close={() => setSheet(undefined)}>
         <View style={s.portrait}>
           <Avatar person={contact} size={160} />
           <Text selectable style={s.name}>{contact.name}</Text>

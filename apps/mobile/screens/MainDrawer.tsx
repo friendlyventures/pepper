@@ -9,6 +9,7 @@ import { avatarRail } from '../chatPanes';
 import { useChat } from '../chatContext';
 import type { Person } from '../model';
 import { useCover } from './CallMenu';
+import { newChatContacts } from './recipients';
 import { useScreen } from './Screen';
 import { type SFSymbol, SymbolView } from './symbols';
 import { cameraControl, themedStyles } from './theme';
@@ -128,8 +129,7 @@ function DrawerPanel({ close, open, share, newGroup, width, inset }: Props & { w
   const { topBar, bottom } = useScreen();
   const { s, color, base } = useStyles();
   const saved = contacts.find(person => person.saved && !person.deleted);
-  const people = directory ? contacts.filter(person => !person.deleted && !person.saved && !person.group && !person.bot)
-    .sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const people = directory ? newChatContacts(contacts, '', true) : [];
   const back = () => setDirectory(false);
   function visit(action: () => void) {
     close();
