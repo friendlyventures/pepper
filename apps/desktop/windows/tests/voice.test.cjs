@@ -683,6 +683,11 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   const rect = { x: 4, y: 60, width: 392, height: 160, zoom: 2, panX: -5, panY: 0, hwnd: 'other' };
   assert.ok(await state.call('scene', id, rect));
   assert.deepEqual(commands.at(-1).rect, { x: 6, y: 90, width: 588, height: 240, zoom: 2, panX: -7.5, panY: 0 });
+  const preview = { x: 303, y: 21, width: 89, height: 139, hwnd: 'untrusted' };
+  assert.ok(await state.call('scene', id, { ...rect, preview }));
+  assert.deepEqual(commands.at(-1).rect.preview, { x: 455, y: 32, width: 133, height: 208 });
+  assert.equal(await state.call('scene', id, { ...rect, preview: { ...preview, x: 304 } }), false);
+  assert.equal(commands.at(-1).rect, null);
   assert.equal(await state.call('scene', id, { ...rect, width: 500 }), false);
   assert.equal(commands.at(-1).rect, null);
   assert.equal(await state.call('camera', id, true, false), false);

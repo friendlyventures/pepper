@@ -19,7 +19,20 @@ function bounds(rect, { width, height, scale, zoomFactor }) {
     x + w > Math.ceil(width * scale) || y + h > Math.ceil(height * scale) ||
     zoom < 1 || zoom > 5 || Math.abs(panX) > rect.width * zoom || Math.abs(panY) > rect.height * zoom)
     return null;
-  return { x, y, width: w, height: h, zoom, panX: panX * factor, panY: panY * factor };
+  const result = { x, y, width: w, height: h, zoom, panX: panX * factor, panY: panY * factor };
+  if (rect.preview !== undefined) {
+    const p = rect.preview;
+    if (!p || ![p.x, p.y, p.width, p.height].every(Number.isFinite) ||
+      Math.min(p.x, p.y) < 0 || Math.min(p.width, p.height) <= 0 ||
+      p.x + p.width > rect.width || p.y + p.height > rect.height) return null;
+    // Preview coordinates are scene-relative, independent of remote zoom/pan.
+    // Round the edges so a snapped tile never spills outside at fractional DPI.
+    const left = Math.round(p.x * factor), top = Math.round(p.y * factor);
+    const right = Math.round((p.x + p.width) * factor), bottom = Math.round((p.y + p.height) * factor);
+    if (right <= left || bottom <= top) return null;
+    result.preview = { x: left, y: top, width: right - left, height: bottom - top };
+  }
+  return result;
 }
 
 function mediaSession(account, caller, host, send, { cameraConsent = false, dormant = false }) {
