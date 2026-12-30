@@ -316,8 +316,16 @@ internal class AndroidVideoDecoder(
       worker.lost(::lost)
       return false
     }
-    return worker.submit(loss = ::lost) {
+    // Transport stops its repair timer on receipt of each IDR. If that
+    // replacement is unusable too, a still screen may never send again.
+    // Rearm even when the IDR expires in the queue. Coalesce failed deltas.
+    val replacement = expectedIDR == true
+    return worker.submit(loss = {
+      if (replacement) waiting = false
+      lost()
+    }) {
       try {
+        if (replacement) waiting = false
         if (discontinuity) reset()
         val picture = VideoAnnexB.picture(bytes)
         val next = picture.format

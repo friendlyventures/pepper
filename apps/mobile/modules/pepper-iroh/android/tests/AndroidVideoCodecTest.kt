@@ -175,8 +175,12 @@ fun main() {
         check(decoded.poll(3, TimeUnit.SECONDS) == "loss")
       }
       if (i == 4) {
-        check(decoder.submit(result.bytes, pts, expectedWidth = w + 16))
-        check(decoded.poll(3, TimeUnit.SECONDS) == "loss")
+        // A rejected replacement IDR must request another even when no
+        // decoded frame separated the failures (e.g. a still screen).
+        repeat(2) {
+          check(decoder.submit(result.bytes, pts, expectedWidth = w + 16, expectedIDR = true))
+          check(decoded.poll(3, TimeUnit.SECONDS) == "loss") { "Missing repair request ${it + 1}" }
+        }
       }
       if (i == 1) {
         check(!result.idr && decoder.submit(result.bytes, pts, discontinuity = true))
