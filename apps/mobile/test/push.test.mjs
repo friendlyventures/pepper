@@ -66,7 +66,7 @@ export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) 
   return { ok: true, inbox: upgrade ? inbox : undefined };
 };
 
-let system, ringHarness;
+let system, ringHarness, phone;
 let microphone = false, failEnrollment = false;
 export const requireOptionalNativeModule = name => name === 'ExpoCamera'
   ? { async getMicrophonePermissionsAsync() { return { granted: microphone }; } } : system;
@@ -87,7 +87,7 @@ before(async () => {
   try {
     ({ chooseNotifications } = await import('../notificationChoice.ts'));
     ({ usePush, revokePush } = await import('../push.native.ts'));
-    system = {
+    phone = system = {
       incomingCallsSupported: true, addListener() {}, ringPresent: assert.fail, ringAction: assert.fail,
       async ringPermission() { calls.push('permission'); return true; },
       async ringConfigure(raw) { this.config = JSON.parse(raw); return true; },
@@ -219,6 +219,64 @@ test('legacy removal, an explicit off and a failed automatic install survive rem
   next.change(true);
   await setImmediate();
   assert.ok(mountCalls().incomingCalls.enabled);
+});
+
+test('Android restores a missing native grant only for its authenticated pairing without prompting', async () => {
+  microphone = true;
+  mountCalls();
+  await setImmediate();
+  const saved = phone.config;
+  assert.ok(saved?.credential);
+  phone.config = { active: false, available: true };
+  mountCalls();
+  await setImmediate();
+  assert.deepEqual(phone.config, saved);
+  assert.equal(calls.filter(x => x === 'call-enroll').length, 1);
+  assert.equal(calls.filter(x => x === 'permission').length, 1);
+  assert.deepEqual(prompts, []);
+});
+
+test('a prior On choice can recover after a lost route, but never loops on a failed repair', async () => {
+  microphone = true;
+  setItem('pepper.ring.choice.me', 'on');
+  setItem(ringKey, 'null');
+  failEnrollment = true;
+  mountCalls();
+  await setImmediate();
+  assert.equal(calls.filter(x => x === 'call-enroll').length, 1);
+  mountCalls();
+  await setImmediate();
+  assert.equal(calls.filter(x => x === 'call-enroll').length, 1);
+  failEnrollment = false;
+  mountCalls().incomingCalls.change(true);
+  await setImmediate();
+  assert.ok(mountCalls().incomingCalls.enabled);
+});
+
+test('caller directory is bound to the current preview-enabled account, excludes groups, and clears on downgrade', async t => {
+  microphone = true;
+  save(true, scope);
+  setItem('pepper.preview.me', 'preview');
+  const paired = { ...device, url: 'iroh://' + hash('home') };
+  const contacts = [...book.contacts, { id: hash('old'), name: 'Old', deleted: true },
+    { id: hash('group'), name: 'Group', group: { members: [] } }, { id: hash('bot'), bot: {}, name: 'Bot' }];
+  const sent = [];
+  phone.ringDirectory = async (pairing, json) => { sent.push([pairing, JSON.parse(json)]); return true; };
+  t.after(() => { delete phone.ringDirectory; });
+  const open = account => ringHarness(paired, () => {}, true, undefined, {device: paired, inbox},
+    { ...book, contacts, account }, undefined, undefined, undefined, true);
+  open(device.account);
+  await setImmediate();
+  open({ id: 'other' });
+  await setImmediate();
+  const before = sent.length;
+  const valid = open(device.account);
+  await setImmediate();
+  assert.ok(sent.length > before);
+  assert.deepEqual(sent.at(-1), [hash(device.token), [{ peer: hash('peer'), name: 'Alex', scope }]]);
+  valid.change('generic');
+  await setImmediate();
+  assert.deepEqual(sent.at(-1), [hash(device.token), []]);
 });
 
 test('initial message setup includes selected ringing only after the explicit choice', async t => {

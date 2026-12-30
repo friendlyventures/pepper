@@ -7,7 +7,7 @@ import Security
 // never the ordinary Pepper mailbox or message notification credential.
 enum RingStore {
   private static let marker = "pepper.call.registration"
-  private static var current: String? { UserDefaults.standard.string(forKey: marker) }
+  static var current: String? { UserDefaults.standard.string(forKey: marker) }
   static var enrolled: Bool { current != nil }
 
   private static func query(_ id: String) -> [CFString: Any] {

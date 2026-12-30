@@ -179,6 +179,17 @@ impl Routes {
         self.selected
     }
 
+    // A transport can be replaced without changing its selected slot.
+    pub(super) fn selected_epoch(&self) -> Option<(usize, u64)> {
+        let slot = self.selected?;
+        let path = &self.paths[slot];
+        let generation = match path.link.as_ref()? {
+            Link::Direct(..) => path.generation,
+            Link::Home(lease) => lease.generation,
+        };
+        Some((slot, generation))
+    }
+
     pub(super) fn refresh(&mut self, call: &Call, now: Instant, started: bool) -> bool {
         let leases = call.homes.leases();
         self.negotiated = leases.iter().any(Option::is_some);

@@ -1,6 +1,6 @@
 {
   "name": "pepper-windows",
-  "version": "1.1.18",
+  "version": "1.1.19",
   "private": true,
   "type": "module",
   "description": "Private conversations on your own server",

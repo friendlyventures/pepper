@@ -421,7 +421,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       if (session.current === 'open') setData(mail.snapshot());
     });
   }, [device]);
-  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', unreadCount, pushSnapshot, data, unreadByPeer, reply, reconnect, canRing && connection === 'online');
+  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', unreadCount, pushSnapshot, data, unreadByPeer, reply,
+    reconnect, canRing && connection === 'online', calling?.device === device && calling.actions.busy);
   useEffect(() => {
     missingRing.current = notifications?.missingRing;
     return () => { missingRing.current = undefined; };

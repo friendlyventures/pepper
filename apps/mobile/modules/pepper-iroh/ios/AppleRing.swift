@@ -68,6 +68,11 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
     provider = CXProvider(configuration: config)
     super.init()
     provider.setDelegate(self, queue: queue)
+    for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+                 UIApplication.protectedDataWillBecomeUnavailableNotification,
+                 UIApplication.protectedDataDidBecomeAvailableNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: nil)
+    }
     // A cold launch before the first unlock cannot read this device's
     // registration. Retry locally after unlock without waiting for React.
     NotificationCenter.default.addObserver(self, selector: #selector(didUnlock),
@@ -232,6 +237,7 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
     guard renewing || (optingIn && proven.map { $0 > .now } == true) else { return false }
     if !renewing, let call { end(call, .failed) }
     guard RingStore.write(next) else { return false }
+    clearDirectory()
     registration = next
     cancelPending()
     notify()
@@ -240,6 +246,7 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
 
   func clear() -> Bool {
     cancelPending()
+    clearDirectory()
     registration = nil
     if let call { end(call, .failed) }
     let erased = RingStore.erase()

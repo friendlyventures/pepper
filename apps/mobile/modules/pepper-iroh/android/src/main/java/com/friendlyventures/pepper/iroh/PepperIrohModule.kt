@@ -504,6 +504,9 @@ class PepperIrohModule : Module() {
     AsyncFunction("ringConfigure") { json: String, promise: Promise ->
       ringWork(promise) { foreground && IncomingCalls.configure(it, json) }
     }
+    AsyncFunction("ringDirectory") { pairing: String, json: String, promise: Promise ->
+      ringWork(promise) { IncomingCalls.directory(it, pairing, json) }
+    }
     AsyncFunction("ringClear") { promise: Promise ->
       ringWork(promise) { IncomingCalls.clear(it); null }
     }

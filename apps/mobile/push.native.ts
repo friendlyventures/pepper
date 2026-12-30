@@ -136,13 +136,50 @@ function rememberRinging(device: Device, wanted: boolean) {
   });
 }
 
-function useIncomingCalls(device: Device, available: boolean, messages: boolean) {
+const retryKey = (device: Device) => 'pepper.ring.retry.' + device.account.id;
+function deferRepair(device: Device, ms: number) {
+  SecureStore.setItem(retryKey(device), String(Date.now() + ms), {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+}
+
+// Keep platform errors and identifiers out of Settings.
+const wakeDetails = new Map<string, string>([
+  ['posted', 'Android posted the last call alert.'],
+  ['answered', 'The last call alert was answered.'],
+  ['expired', 'The last alert arrived after the call expired.'],
+  ['busy', 'Another call was already in progress.'],
+  ['received', 'The last alert reached this phone.'],
+  ['resolving', 'The last alert reached this phone.'],
+  ['unavailable', 'Android couldn’t show the last call alert.'],
+  ['failed', 'Pepper couldn’t confirm the last call in time.'],
+  ['stopped', 'The last call stopped ringing.'],
+]);
+
+function useIncomingCalls(device: Device, available: boolean, messages: boolean, inCall: boolean) {
   const [wanted, setWanted] = useState(() => !!ringing && ringPreference(device));
   const [enabled, setEnabled] = useState(() => !!(ringing && wanted && SecureStore.getItem(ringChoice(device)) &&
     ringRecord()?.grant && !read()?.disabling && ringRecord()?.pairing === read()?.pairing));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const active = useRef(false);
+  const [installed, setInstalled] = useState(() => ringRecord()?.installedAt);
+  const [check, setCheck] = useState(0);
+  const [diagnostic, setDiagnostic] = useState<{ device: Device; text?: string }>();
+  useEffect(() => {
+    if (!android || !system || !enabled || !available) return;
+    let live = true;
+    const readStatus = async () => {
+      const pairing = await hash(device.token);
+      const status = JSON.parse(await system.ringStatus());
+      if (!live || status?.pairing !== pairing || ringRecord()?.pairing !== pairing) return;
+      const text = status.available === false ? 'Check microphone and call notification permissions in Android settings.'
+        : wakeDetails.get(status.lastWake);
+      setDiagnostic({ device, text });
+    };
+    void readStatus().catch(() => {});
+    return () => { live = false; };
+  }, [available, device, check, enabled, installed]);
   const update = useCallback((action: 'enable' | 'disable' | 'refresh') => {
     if (!ringing || (action === 'enable' && active.current)) return;
     if (action === 'refresh' && (active.current || !ringRecord())) return;
@@ -175,6 +212,7 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
         }
         setError(undefined);
       } catch {
+        if (action === 'enable' && current()) deferRepair(device, 120_000);
         setError(action === 'enable' ? 'Couldn’t enable calls. Check permissions and keep Pepper open during setup.'
           : 'Couldn’t confirm the change with your node. Pepper will retry when you reconnect.');
       } finally {
@@ -185,6 +223,7 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
         if (current()) {
           const stored = ringRecord();
           setEnabled(!!stored?.grant && stored.pairing === pairing);
+          setInstalled(stored && stored.pairing === pairing ? stored.installedAt : undefined);
         }
       }
     });
@@ -192,6 +231,7 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
   const refresh = useCallback(() => {
     if (!ringing || AppState.currentState !== 'active') return;
     if (!ringRecord()?.grant) setEnabled(false);
+    setCheck(value => value + 1);
     update('refresh');
   }, [update]);
   useEffect(() => {
@@ -225,11 +265,18 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
     const task = setTimeout(refresh, 0);
     return () => clearTimeout(task);
   }, [available, refresh, device, wanted]);
-  // Upgrade a known pairing once. Never open a permission prompt on mount.
-  // An old choice, failed install or logout means wait for a fresh tap.
+  // A call can be the first time the user grants microphone access. Recheck
+  // on return, after a call, and on message route changes. No prompt or timer.
+  // A failed install backs off across remounts. A manual retry stays immediate.
   useEffect(() => {
-    if (!ringing || !available || !messages || !wanted || enabled || busy ||
-        SecureStore.getItem(ringChoice(device)) || SecureStore.getItem(ringKey) != null) return;
+    if (!ringing || !available || !messages || !wanted || enabled || busy || inCall) return;
+    const permitted = () => {
+      const saved = SecureStore.getItem(ringChoice(device));
+      const prior = SecureStore.getItem(ringKey);
+      return (saved === 'on' || (!saved && prior == null)) && !ringRecord() &&
+        prior !== '' && !(Number(SecureStore.getItem(retryKey(device))) > Date.now());
+    };
+    if (!permitted()) return;
     const mic = requireOptionalNativeModule<{
       getMicrophonePermissionsAsync(): Promise<{ granted: boolean }>;
     }>('ExpoCamera');
@@ -241,17 +288,18 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
       const eligible = () => {
         const push = read();
         return live && !active.current && start === revision && AppState.currentState === 'active' &&
-          push?.pairing === pairing && !push.disabling && !SecureStore.getItem(ringChoice(device)) &&
-          SecureStore.getItem(ringKey) == null && choice(device) !== 'off';
+          push?.pairing === pairing && !push.disabling && permitted() && choice(device) !== 'off';
       };
       if (!eligible() || !(await provider.permissions(false)).granted ||
           !(await mic.getMicrophonePermissionsAsync()).granted || !eligible()) return;
       rememberRinging(device, true);
+      deferRepair(device, 120_000);
       update('enable');
     });
     return () => { live = false; };
-  }, [available, messages, wanted, enabled, busy, device, update]);
+  }, [available, messages, wanted, enabled, busy, device, update, inCall, check]);
   const control = ringing && (available || enabled || error) ? {
+    diagnostic: enabled && available && diagnostic?.device === device ? diagnostic.text : undefined,
     wanted, enabled, ready: available && messages, busy, error, change(next: boolean) {
       if (busy || active.current || (next && !available)) return;
       rememberRinging(device, next);
@@ -274,10 +322,38 @@ function useIncomingCalls(device: Device, available: boolean, messages: boolean)
     rememberRinging(device, true);
     update('enable');
   }
-  return { control, refresh, missing, afterMessages };
+  return { control, refresh, missing, afterMessages, installed };
+}
+
+// Never put identity in the wake payload. The local phone resolves the
+// authenticated caller only after its scoped invitation has been verified.
+function callerDirectory(contacts: AddressBook['contacts'], self: string, scope?: string) {
+  const encoder = new TextEncoder();
+  const entries: string[] = [];
+  const seen = new Set<string>();
+  let size = 2;
+  for (const contact of contacts) {
+    const { id: peer, name } = contact;
+    if (peer === self || !valid(peer) || seen.has(peer) || contact.deleted || contact.saved ||
+        contact.bot || contact.group || !name?.trim() || encoder.encode(name).length > 256) continue;
+    const entry = JSON.stringify({ peer, name, scope: android && scope && /^[a-f0-9]{32}$/.test(scope) ? scope : undefined });
+    size += encoder.encode(entry).length + 1;
+    if (size > 1024 * 1024) break;
+    seen.add(peer);
+    entries.push(entry);
+    if (entries.length === 4096) break;
+  }
+  return '[' + entries.join(',') + ']';
 }
 
 async function clearPrivateState(reset: boolean) {
+  const registered = ringRecord();
+  if (registered?.grant && system?.ringDirectory) {
+    // Erase names before attempting a remote preview downgrade, even offline.
+    try {
+      if (!await system.ringDirectory(registered.pairing, '[]')) await ringing?.clearLocal();
+    } catch { await ringing?.clearLocal(); }
+  }
   await provider.setKey(null);
   if (provider.supportsInbox) {
     await provider.setAvatars('{}');
@@ -532,7 +608,7 @@ export async function submitBackgroundReply(action: NativeReply): Promise<boolea
 
 export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supported: boolean, unreadCount?: number,
   snapshot?: PushSnapshot, book?: AddressBook, _unreadByPeer?: Record<string, number>, reply?: ReplyHandler,
-  wake?: () => void, canRing = false): NotificationControl | undefined {
+  wake?: () => void, canRing = false, inCall = false): NotificationControl | undefined {
   const [enabled, setEnabled] = useState(() => {
     const current = read();
     return !!current && !current.disabling;
@@ -546,7 +622,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
   const [blocked, setBlocked] = useState(false);
   const [repairFailed, setRepairFailed] = useState(false);
 
-  const incoming = useIncomingCalls(device, canRing && provider.configured, enabled && !busy && !blocked && !repairFailed);
+  const incoming = useIncomingCalls(device, canRing && provider.configured, enabled && !busy && !blocked && !repairFailed, inCall);
   const refreshRings = incoming.refresh;
 
   // Do not queue the local read behind push enrollment or a slow network.
@@ -804,6 +880,35 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
     });
     return () => { live = false; };
   }, [canSync, enabled, device, scope, snapshot, unreadCount]);
+
+  const directory = useRef<{ pairing: string; installed?: number; json: string } | undefined>(undefined);
+  const registration = incoming.installed;
+  const canIdentify = !!incoming.control?.enabled && enabled && previews && mode === 'preview';
+  useEffect(() => {
+    if (!system?.ringDirectory || !canIdentify) {
+      directory.current = undefined;
+      return;
+    }
+    if (book?.account.id !== device.account.id || !canSync) return;
+    const json = callerDirectory(book.contacts, device.account.id,
+      scope === snapshot.inbox?.scope ? scope : undefined);
+    const start = revision;
+    let live = true;
+    void run(async () => {
+      const pairing = await hash(device.token);
+      const sub = read();
+      const registered = ringRecord();
+      if (!live || start !== revision || sub?.pairing !== pairing || sub.disabling ||
+          !sub.previews || sub.clearPending || sub.scope !== scope || choice(device) !== 'preview' ||
+          !registered?.grant || registered.pairing !== pairing || registered.route !== sub.route ||
+          registered.installedAt !== registration || !ringPreference(device, pairing)) return;
+      const last = directory.current;
+      if (last?.pairing === pairing && last.installed === registration && last.json === json) return;
+      if (await system.ringDirectory!(pairing, json) && live)
+        directory.current = { pairing, installed: registration, json };
+    });
+    return () => { live = false; };
+  }, [device, canIdentify, registration, scope, canSync, snapshot?.inbox?.scope, book?.contacts, book?.account.id]);
 
   // The bounded cache goes only to the local native provider. Reuse it
   // across foreground repairs until photos, consent or the scope change.
