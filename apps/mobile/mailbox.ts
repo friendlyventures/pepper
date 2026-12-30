@@ -183,6 +183,14 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
   `));
 }
 
+// A pending native lookup cannot survive a process restart. Never refetch it
+// on replay. A fully prepared card and an explicit dismissal both survive.
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('queue') WHERE name = 'pastePreview'")) {
+  db.execSync('ALTER TABLE queue ADD COLUMN pastePreview TEXT');
+}
+db.execSync(`UPDATE queue SET pastePreview='' WHERE pastePreview=submissionId;
+  DELETE FROM pending_previews WHERE body IS NOT NULL AND preview IS NOT NULL;`);
+
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'canSavedLinkPreview'")) {
   db.execSync('ALTER TABLE device ADD COLUMN canSavedLinkPreview INTEGER NOT NULL DEFAULT 0');
 }
@@ -1248,7 +1256,8 @@ export function checkMediaRecipient(device: Device, captured: Person) {
 }
 
 export function enqueue(device: Device, peer: string, text: string, replyTo?: MessageRef, media?: ChatImage | ChatAttachment,
-  mentions?: readonly Mention[], id: string = randomUUID(), locationStartUntil?: number) {
+  mentions?: readonly Mention[], id: string = randomUUID(), locationStartUntil?: number,
+  prepared?: import('./links/composerPreview').PreparedPreview) {
   if (peer === device.account.id && !current()?.canSaveMessages) throw new Error('Update your node to use Saved Messages.');
   let accessRevision: string | undefined;
   const room = isGroupId(peer) ? joined(peer) : undefined;
@@ -1312,8 +1321,12 @@ export function enqueue(device: Device, peer: string, text: string, replyTo?: Me
       }
     }
   }
-  db.runSync('INSERT INTO queue (submissionId, message, jpeg, localFileId) VALUES (?, ?, ?, ?)',
-    id, JSON.stringify(locationStartUntil ? { ...message, locationStartUntil } : message), media?.jpeg ?? null, localFileId ?? null);
+  // Keep local paste state outside the wire message. NULL delegates to normal
+  // post-send lookup, empty suppresses it, and the submission ID awaits a result.
+  const paste = !media && prepared && body === text.trim() ? prepared : undefined;
+  const preview = !paste ? null : paste.pending ? id : paste.page ? JSON.stringify(paste.page) : '';
+  db.runSync('INSERT INTO queue (submissionId, message, jpeg, localFileId, pastePreview) VALUES (?, ?, ?, ?, ?)',
+    id, JSON.stringify(locationStartUntil ? { ...message, locationStartUntil } : message), media?.jpeg ?? null, localFileId ?? null, preview);
   return message;
 }
 
@@ -1611,8 +1624,9 @@ function save(message: Message, localId: string, canLinkPreview: number, roster?
   } else if (!bot && !message.image && !message.attachment && canLinkPreview && submissionId && message.status !== 'failed') {
     // Only an exact match for a draft on this installation can start a fetch.
     // Never take a URL from restored history or another sender/device.
-    db.runSync(`INSERT OR IGNORE INTO pending_previews (sender,id,peer,body)
-      SELECT ?,?,?,json_extract(message,'$.body') FROM queue WHERE submissionId=? AND failed=0
+    db.runSync(`INSERT OR IGNORE INTO pending_previews (sender,id,peer,body,preview)
+      SELECT ?,?,?,CASE WHEN pastePreview IS NULL OR pastePreview=submissionId THEN json_extract(message,'$.body') END,
+      pastePreview FROM queue WHERE submissionId=? AND failed=0 AND pastePreview IS NOT ''
       AND json_extract(message,'$.recipient')=? AND json_extract(message,'$.body')=?`,
       sender, id, recipient, submissionId, recipient, body);
   }
@@ -2177,8 +2191,26 @@ export function finishReaction({ sender, id: wireId, peer, emoji, target }: Reac
   return current;
 }
 
-// A non-null body is an unprocessed local send. Once processed, the row is
-// either an upload (serialized preview) or a removal (both fields null).
+// The ACK can move the job from queue to pending_previews while the same
+// native request is in flight. Replace only its exact marker. Edits, removal,
+// deletion or a pairing reset invalidate it, even if the URL is reused.
+export function finishPaste({ id, sender, recipient, body }: Message, page: LinkPreview | null) {
+  const json = page && JSON.stringify(page);
+  if (db.runSync(`UPDATE queue SET pastePreview=? WHERE submissionId=? AND pastePreview=submissionId
+    AND peer=? AND json_extract(message,'$.sender')=? AND json_extract(message,'$.body')=?`,
+  json ?? '', id, recipient, sender, body).changes) return false;
+  if (!json) {
+    db.runSync('DELETE FROM pending_previews WHERE sender=? AND peer=? AND body=? AND preview=?', sender, recipient, body, id);
+    return false;
+  }
+  const updated = db.runSync('UPDATE pending_previews SET body=NULL,preview=? WHERE sender=? AND peer=? AND body=? AND preview=?',
+    json, sender, recipient, body, id).changes;
+  if (updated) shared.invalidate(recipient);
+  return !!updated;
+}
+
+// A body without a marker is an unprocessed local send. Once processed, the
+// row is either an upload (serialized preview) or a removal (both fields null).
 type FetchJob = MessageRef & { peer: string; body: string };
 type PreviewUpdate = MessageRef & { peer: string; preview: string | null };
 
@@ -2192,7 +2224,7 @@ function setPreview(message: Message, preview: string | null) {
 }
 
 export function nextPreviewFetch() {
-  return wireJob(db.getFirstSync<FetchJob>('SELECT sender,id,peer,body FROM pending_previews WHERE body IS NOT NULL ORDER BY rowid LIMIT 1'));
+  return wireJob(db.getFirstSync<FetchJob>('SELECT sender,id,peer,body FROM pending_previews WHERE body IS NOT NULL AND preview IS NULL ORDER BY rowid LIMIT 1'));
 }
 
 export function finishPreviewFetch({ sender, id: wireId, peer }: FetchJob, preview: LinkPreview | null) {

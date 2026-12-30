@@ -60,7 +60,7 @@ export function createComposerPreviews(initial: Support | null = { rich: true, s
     },
     current(peer: string, body: string) {
       const entry = entries.get(peer);
-      return entry && previewLink(body)?.href === entry.href ? entry : undefined;
+      return entry && link(peer, body)?.href === entry.href ? entry : undefined;
     },
   };
 }

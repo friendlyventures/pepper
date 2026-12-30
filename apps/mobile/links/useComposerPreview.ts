@@ -22,11 +22,14 @@ export function useComposerPreview({ composerPreviews: store }: Pick<ChatsProps,
     if (!intent) return;
     if (!enabled || !store || store !== intent.store || peer !== intent.peer || store.match(peer, text, intent.value)) {
       setIntent(undefined);
-      return;
     }
-    const timer = setTimeout(() => setIntent(undefined), 350);
-    return () => clearTimeout(timer);
   }, [intent, enabled, peer, text, store]);
+  // Edits cannot extend the lifetime of an unmatched paste.
+  useEffect(() => {
+    if (!intent) return;
+    const timer = setTimeout(() => setIntent(last => last === intent ? undefined : last), 350);
+    return () => clearTimeout(timer);
+  }, [intent]);
   return {
     card: current ? current.card : undefined,
     paste,
