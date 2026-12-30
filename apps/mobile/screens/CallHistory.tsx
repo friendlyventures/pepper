@@ -43,6 +43,10 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
   }
   if (target && !choose) setTarget(undefined);
   const close = () => calls.closeHistory();
+  function openChat(peer: Person) {
+    close();
+    open(peer);
+  }
   const list = (
     <View pointerEvents="box-none" style={[s.flex, { paddingLeft, paddingRight }]}>
       <View testID="call-history" style={[s.panel, { width: fold?.start ?? width ?? '100%', paddingTop, paddingBottom: bottom }]}>
@@ -70,7 +74,7 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
                 <Pressable accessibilityRole={available ? 'button' : 'text'} disabled={!available}
                   accessibilityHint={available ? 'Open conversation' : undefined}
                   style={({ pressed }) => [s.contact, pressed && base.pressed]}
-                  onPress={() => { if (available) { close(); open(peer); } }}>
+                  onPress={() => { if (available) openChat(peer); }}>
                   {available && <Avatar person={peer} size={38} />}
                   <View style={s.flex}>
                     <Text style={[base.title, item.outcome === 'missed' && s.missed]} numberOfLines={2}>
@@ -87,7 +91,7 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
         </View>
         {!phone && choose && <View style={[s.confirm, { paddingTop: paddingTop + 12, paddingBottom: Math.max(16, bottom) }]} accessibilityViewIsModal>
           <Pressable accessibilityLabel="Cancel" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} />
-          <CallOptions person={choose} close={cancel} />
+          <CallOptions person={choose} close={cancel} openChat={() => openChat(choose)} />
         </View>}
       </View>
     </View>
@@ -95,7 +99,7 @@ export function CallHistory({ open, width }: { open: (person: Person) => void; w
   if (!phone) return <CallLayer close={choose ? cancel : close}>{list}</CallLayer>;
   return <CallLayer close={choose ? motion.dismiss : close} sheet>
     <SheetBackground progress={motion.progress}>{list}</SheetBackground>
-    {choose && <CallSheet person={choose} close={cancel} motion={motion} />}
+    {choose && <CallSheet person={choose} close={cancel} openChat={() => openChat(choose)} motion={motion} />}
   </CallLayer>;
 }
 

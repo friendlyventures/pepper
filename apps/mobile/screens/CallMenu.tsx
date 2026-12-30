@@ -5,7 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { OverKeyboardView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 
-import { chooseCall, type CallChoice, isCallContact } from '../calling';
+import { chooseCall, type CallKind, isCallContact } from '../calling';
 import { useChat } from '../chatContext';
 import type { Person } from '../model';
 import { showAlert } from '../showAlert';
@@ -115,10 +115,9 @@ const shade = { ...StyleSheet.absoluteFill, backgroundColor: mediaControl.fill }
 const actions = [
   { kind: 'voice', icon: 'phone', title: 'Voice call', compact: 'Voice' },
   { kind: 'video', icon: 'video', title: 'Video call', compact: 'Video' },
-  { kind: 'screen', icon: 'rectangle.on.rectangle', title: 'Call and share screen', compact: 'Call & share' },
 ] as const;
 
-export function ProfileCalls({ person }: { person: Person }) {
+export function ProfileCalls({ person, openChat }: { person: Person; openChat: () => void }) {
   const chat = useChat();
   const { s, color, base } = useStyles();
   if (!isCallContact(chat, person)) return null;
@@ -126,6 +125,7 @@ export function ProfileCalls({ person }: { person: Person }) {
     {actions.map(({ kind, icon, title, compact }) =>
       <Pressable key={kind} testID={'profile-' + kind} accessibilityRole="button" accessibilityLabel={title}
         onPress={() => {
+          openChat();
           const reason = chooseCall(chat, person, kind);
           if (reason) showAlert('Call unavailable', reason);
         }} style={({ pressed }) => [s.action, pressed && base.pressed]}>
@@ -135,7 +135,7 @@ export function ProfileCalls({ person }: { person: Person }) {
   </View>;
 }
 
-export function useCallChooser(person?: Person, split?: boolean) {
+export function useCallChooser(person?: Person, split?: boolean, openChat?: () => void) {
   const chat = useChat();
   const [target, setTarget] = useState<string>();
   useFocusEffect(useCallback(() => () => setTarget(undefined), []));
@@ -148,45 +148,47 @@ export function useCallChooser(person?: Person, split?: boolean) {
       if (chat.calls?.current) showAlert('Call unavailable', 'Finish your current call before starting another.');
       else setTarget(person.id);
     },
-    menu: open && <CallChooser person={person} split={split} close={() => setTarget(undefined)} />,
+    menu: open && <CallChooser person={person} split={split} close={() => setTarget(undefined)} openChat={openChat} />,
   };
 }
 
-export function CallChooser({ person, close, split }: { person: Person; close: () => void; split?: boolean }) {
+type ChoiceProps = { person: Person; close: Dismiss; openChat?: () => void };
+
+function CallChooser({ split, ...choice }: ChoiceProps & { split?: boolean }) {
+  const { close } = choice;
   const { s } = useStyles();
   const { paddingTop, bottom, fold, paddingLeft, paddingRight } = useScreen();
   const phone = usePhoneSheet() && !split;
   const motion = useSheetMotion(phone, close);
   if (phone) return <CallLayer close={motion.dismiss} sheet>
-    <CallSheet person={person} close={close} motion={motion} />
+    <CallSheet {...choice} motion={motion} />
   </CallLayer>;
   return <CallLayer close={close}>
     <View pointerEvents="box-none" style={[s.frame, split && s.wide, {
       paddingLeft: paddingLeft + (fold ? fold.start + fold.gap : 0) + 12, paddingRight: paddingRight + 12,
       paddingTop: paddingTop + (split ? 68 : 12), paddingBottom: Math.max(16, bottom),
     }]}>
-      <CallOptions person={person} close={close} compact={split} />
+      <CallOptions {...choice} compact={split} />
     </View>
   </CallLayer>;
 }
 
-export function CallSheet({ person, close, motion }: {
-  person: Person; close: Dismiss; motion: ReturnType<typeof useSheetMotion>;
-}) {
+export function CallSheet({ motion, ...choice }: ChoiceProps & { motion: ReturnType<typeof useSheetMotion> }) {
   return <AttachedSheet motion={motion}>
-    <CallOptions person={person} close={close} motion={motion} />
+    <CallOptions {...choice} motion={motion} />
   </AttachedSheet>;
 }
 
-export function CallOptions({ person, close, compact, motion }: {
-  person: Person; close: Dismiss; compact?: boolean; motion?: ReturnType<typeof useSheetMotion>;
+export function CallOptions({ person, close, openChat, compact, motion }: ChoiceProps & {
+  compact?: boolean; motion?: ReturnType<typeof useSheetMotion>;
 }) {
   const chat = useChat();
   const { s, base, color } = useStyles();
   const reduced = useReducedMotion();
-  function choose(kind: CallChoice) {
+  function choose(kind: CallKind) {
     if (motion?.closing.get()) return;
     close();
+    openChat?.();
     const reason = chooseCall(chat, person, kind);
     if (reason) showAlert('Call unavailable', reason);
   }
