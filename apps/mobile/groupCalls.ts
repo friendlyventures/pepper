@@ -49,6 +49,7 @@ type Leg = {
 };
 type Attempt = {
   id: string; group: string; roster: string[]; legs: Map<string, Leg>; lease: number;
+  picking?: boolean; readingRoute?: symbol;
   preparing?: boolean; opened?: boolean; admitted?: string; waitingPermission?: boolean;
 };
 type Options = {
@@ -107,6 +108,36 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     if (eligible !== id) sync();
     return () => { watched.delete(key); };
   }
+  function hasOutput(a: Attempt) {
+    return valid(a) && !!a.admitted && a.lease > performance.now() &&
+      live?.id === a.id && live.phase === 'active';
+  }
+
+  function readOutput(a: Attempt) {
+    if (!engine.voiceAudioRoute || a.picking || a.readingRoute || !hasOutput(a)) return;
+    const token = a.readingRoute = Symbol();
+    void engine.voiceAudioRoute(a.id).catch(() => 'other').then(value => {
+      if (a.readingRoute !== token) return;
+      a.readingRoute = undefined;
+      if (!live || !hasOutput(a)) return;
+      const audioRoute = value === 'speaker' || value === 'receiver' || value === 'bluetooth' ||
+        value === 'wired' ? value : 'other';
+      if (live.audioRoute === audioRoute) return;
+      live = { ...live, audioRoute };
+      emit();
+    });
+  }
+
+  function chooseOutput(a: Attempt, id: string) {
+    if (!engine.voiceChooseAudioRoute || id !== a.id || a.picking || !hasOutput(a)) return;
+    a.picking = true;
+    a.readingRoute = undefined;
+    void engine.voiceChooseAudioRoute(id).catch(() => false).then(() => {
+      a.picking = false;
+      readOutput(a);
+    });
+  }
+
   function emit() {
     if (disposed || !base) return;
     if (base.historyOpen && missed > 0 && cursor > Math.max(seen, pendingSeen) && !away && options.supported()) {
@@ -114,11 +145,15 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       post({ op: 'seen', through: cursor });
     }
     const active = live;
+    const owner = attempt;
+    const chooser = owner && engine.voiceChooseAudioRoute && hasOutput(owner)
+      ? (id: string) => chooseOutput(owner, id) : undefined;
     const groupBusy = busy();
     binding.publish({
       ...base, observe, canGroupCall: allowed, missed: base.missed + missed,
       busy: base.busy || groupBusy, audioClaimed: base.audioClaimed || !!attempt?.preparing,
       current: active ?? base.current,
+      chooseAudioRoute: active ? chooser : base.chooseAudioRoute,
       history: [...history, ...base.history].sort((a, b) => b.startedAt - a.startedAt).slice(0, 100),
       canCall: (peer, kind) => !busy() && !!base?.canCall(peer, kind),
       start(peer, kind) {
@@ -345,8 +380,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       phase: r.state === 'invited' ? 'incoming' : connected ? 'active' : r.state === 'waiting' ? 'ringing' : 'connecting',
       muted: live?.muted ?? false, minimized: live?.minimized ?? false,
       room: { starter: r.starter, joining: r.joining, members: r.members },
-      ...(connected ? { route: 'direct', connectedAt: live?.connectedAt ?? Date.now() } : {}),
+      ...(connected ? {
+        audioRoute: live?.id === r.id ? live.audioRoute : undefined,
+        route: 'direct', connectedAt: live?.connectedAt ?? Date.now(),
+      } : {}),
     };
+    if (connected && a && !live.audioRoute) readOutput(a);
   }
 
   function post(command: Command, fresh?: () => boolean) {
@@ -442,6 +481,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       if (a && (!valid(a) || (a.lease && performance.now() >= a.lease))) return leave(a.id);
       if (performance.now() >= next) sync();
       if (!a) return;
+      readOutput(a);
       for (const leg of a.legs.values()) {
         if (leg.state !== 'connected' || leg.checking) continue;
         leg.checking = true;
