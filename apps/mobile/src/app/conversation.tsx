@@ -268,7 +268,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const prefix = receiptPrefix(showEdited, statusLabel, readTime, noteTime ? time : undefined);
   const overlay = bare && { ...bare, width: bare.width - (mediaTime ? timePlateWidth : shortVideo(item, bare) ? 38 : 0) };
   const actions = { contact, outgoing, delivery, onSelect, onSelectAlbum, onForward, onReply, onEdit,
-    timestamp: motion.showTimestamps && !bare && !emoji ? { time, ref: opening?.footer } : undefined,
+    timestamp: motion.showTimestamps && !bare && !emoji && !point ? { time, ref: opening?.footer } : undefined,
     album: stack?.photos, reactionWidth: media && stack ? media.width : photoWidth,
     parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
@@ -314,7 +314,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                   joinTop={joinTop} joinBottom={joinBottom} />;
               const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
                 point ? <LocationCard point={point} sender={locationSender} visible={!!locationVisible} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
-                onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
+                time={motion.showTimestamps ? time : undefined} onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}

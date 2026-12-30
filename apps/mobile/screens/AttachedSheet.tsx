@@ -78,8 +78,8 @@ export function useSheetMotion(open: boolean, close: () => void, local = false) 
   return { progress, closing, reduced, dismiss };
 }
 
-export function AttachedSheet({ motion, children }: {
-  motion: ReturnType<typeof useSheetMotion>; children: ReactNode;
+export function AttachedSheet({ motion, children, fullHeight, locked }: {
+  motion: ReturnType<typeof useSheetMotion>; children: ReactNode; fullHeight?: boolean; locked?: boolean;
 }) {
   const { s } = useStyles();
   const { bottom, paddingTop, paddingLeft, paddingRight } = useScreen();
@@ -92,7 +92,7 @@ export function AttachedSheet({ motion, children }: {
     transform: [{ translateY: reduced ? 0 : (1 - progress.get()) * height.get() }],
   }));
   const drag = usePanGesture({
-    maxPointers: 1, activeOffsetY: 6, failOffsetX: [-16, 16],
+    enabled: !locked, maxPointers: 1, activeOffsetY: 6, failOffsetX: [-16, 16],
     onActivate: () => {
       'worklet';
       start.set(progress.get());
@@ -109,22 +109,29 @@ export function AttachedSheet({ motion, children }: {
       else progress.set(withTiming(1, { duration: reduced ? 0 : 245, easing: Easing.out(Easing.cubic) }));
     },
   });
-  return <View style={[styles.frame, { paddingTop: paddingTop + 12 }]} accessibilityViewIsModal onAccessibilityEscape={dismiss}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={StyleSheet.absoluteFill} onPress={dismiss}>
+  // Maps have their own pan and zoom gestures. Only the top grip can drag a
+  // full-height sheet. Its content owns the safe area, including the bottom.
+  const surface = <Animated.View onLayout={event => height.set(event.nativeEvent.layout.height)}
+    style={[s.surface, fullHeight ? styles.full : { paddingLeft, paddingRight, paddingBottom: Math.max(16, bottom) }, slide]}>
+    {fullHeight ? <GestureDetector gesture={drag}>
+      <View style={styles.handle}><View style={s.grip} /></View>
+    </GestureDetector> : <View style={s.grip} />}
+    {children}
+  </Animated.View>;
+  return <View style={[styles.frame, { paddingTop: paddingTop + 12 }]} accessibilityViewIsModal
+    onAccessibilityEscape={locked ? undefined : dismiss}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={StyleSheet.absoluteFill}
+      disabled={locked} onPress={dismiss}>
       <Animated.View style={[styles.shade, shade]} />
     </Pressable>
-    <GestureDetector gesture={drag}>
-      <Animated.View onLayout={event => height.set(event.nativeEvent.layout.height)}
-        style={[s.surface, { paddingLeft, paddingRight, paddingBottom: Math.max(16, bottom) }, slide]}>
-        <View style={s.grip} />
-        {children}
-      </Animated.View>
-    </GestureDetector>
+    {fullHeight ? surface : <GestureDetector gesture={drag}>{surface}</GestureDetector>}
   </View>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, borderCurve: 'continuous', transformOrigin: 'top' },
+  full: { flex: 1, maxWidth: 720, alignSelf: 'center' },
+  handle: { height: 24, justifyContent: 'center' },
   frame: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: cameraControl.backdrop },
 });
