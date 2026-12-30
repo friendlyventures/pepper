@@ -539,6 +539,7 @@ class PepperIrohModule : Module() {
     Constant("hasNetworkCost") { true }
     Events("onReconnect", "onNetworkCost", "onVoiceAction", "onRingChange")
     Constant("incomingCallsSupported") { supportsRinging }
+    Constant("ringVideoSupported") { supportsRinging }
     AsyncFunction("ringPermission") { promise: Promise ->
       requestVoice(promise, incoming = true)
     }.runOnQueue(Queues.MAIN)

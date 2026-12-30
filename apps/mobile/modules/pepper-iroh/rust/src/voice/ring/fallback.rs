@@ -40,7 +40,7 @@ impl Owner {
     }
 
     pub(super) async fn homes(mut self, call: &Arc<Call>, s: &Session) {
-        let Some((_, peer)) = self.invitation.as_ref() else {
+        let Some((_, peer, _)) = self.invitation.as_ref() else {
             return;
         };
         let parties = [*peer, self.paired];

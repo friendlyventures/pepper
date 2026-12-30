@@ -83,6 +83,7 @@ public final class PepperIrohModule: Module {
     Constant("hasNetworkCost") { true }
     Events("onReconnect", "onNetworkCost", "onRingChange")
     Constant("incomingCallsSupported") { AppleRing.supported && RingProof.supported }
+    Constant("ringVideoSupported") { AppleRing.supported && RingProof.supported }
     OnStartObserving("onRingChange") { [weak self] in
       guard let self, AppleRing.supported, ringObserver == nil else { return }
       ringObserver = NotificationCenter.default.addObserver(forName: AppleRing.changed, object: nil, queue: .main) {
