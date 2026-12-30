@@ -26,6 +26,18 @@ extension PepperIroh {
     voice.open(id, caller: caller, media: true, resolve: resolve) { reject($0, $1, nil) }
   }
 
+  @objc(voiceAdoptVisual:event:resolve:reject:)
+  func voiceAdoptVisual(_ id: String, event: String,
+                        resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    voice.adoptVisual(id, event: event, resolve: resolve)
+  }
+
+  @objc(voiceDetachVisual:event:resolve:reject:)
+  func voiceDetachVisual(_ id: String, event: String,
+                         resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    voice.detachVisual(id, event: event, resolve: resolve)
+  }
+
   @objc(voiceCamera:enabled:resolve:reject:)
   func voiceCamera(_ id: String, enabled: Bool,
                    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {

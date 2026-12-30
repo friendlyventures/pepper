@@ -23,6 +23,9 @@ private func move(_ generation: UInt64) {
 func fakeControl(_ handle: UInt64, _ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
   let text = String(cString: json)
   return lock.withLock {
+    if text == #"{"op":"upgrade"}"# || text == #"{"op":"detach"}"# {
+      return strdup(#"{"ok":true}"#)
+    }
     if text.contains("\"enable\"") { return strdup(#"{"ok":true}"#) }
     if text.contains("\"keyframe\"") {
       repairs += 1

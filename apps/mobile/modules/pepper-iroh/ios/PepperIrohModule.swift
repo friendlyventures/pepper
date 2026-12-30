@@ -225,6 +225,12 @@ public final class PepperIrohModule: Module {
     AsyncFunction("voiceOpenMedia") { (id: String, caller: Bool, promise: Promise) in
       voice.open(id, caller: caller, media: true, resolve: { promise.resolve($0) }) { promise.reject($0, $1) }
     }
+    AsyncFunction("voiceAdoptVisual") { (id: String, event: String, promise: Promise) in
+      voice.adoptVisual(id, event: event) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceDetachVisual") { (id: String, event: String, promise: Promise) in
+      voice.detachVisual(id, event: event) { promise.resolve($0) }
+    }
     AsyncFunction("voiceCamera") { (id: String, enabled: Bool, promise: Promise) in
       voice.camera(id, enabled: enabled) { promise.resolve($0) }
     }
