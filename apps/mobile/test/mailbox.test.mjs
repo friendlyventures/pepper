@@ -5139,6 +5139,33 @@ test('Saved Messages previews follow this installation’s exact accepted text o
   assert.equal(mail.nextPreviewFetch(), null);
 });
 
+test('paste results follow their own submission across acknowledgement without repeating the request', () => {
+  mail.applyPage(device, { ...page, canLinkPreview: true, messages: [] });
+  for (const stage of ['dismiss', 'ready', 'before', 'after']) {
+    const prepared = stage === 'dismiss' ? { page: null } : stage === 'ready'
+      ? { page: preview } : { pending: Promise.resolve(preview) };
+    const draft = mail.enqueue(device, peer.id, href, undefined, undefined, undefined, undefined, undefined, prepared);
+    assert.equal(mail.nextDraft().body, href);
+    if (stage === 'before') mail.finishPaste(draft, preview);
+    const sent = { ...draft, id: 'wire-' + stage, status: 'sent' };
+    mail.accepted(device, sent);
+    assert.equal(mail.nextPreviewFetch(), null);
+    if (stage === 'after') {
+      assert.equal(mail.nextPreviewUpdate(), null);
+      assert.ok(mail.finishPaste(draft, preview));
+    }
+    if (stage === 'dismiss') {
+      assert.equal(mail.nextPreviewUpdate(), null);
+      continue;
+    }
+    const update = mail.nextPreviewUpdate();
+    assert.equal(update.id, sent.id);
+    assert.deepEqual(JSON.parse(update.preview), preview);
+    mail.finishPreviewUpdate(update, true);
+    assert.equal(mail.finishPaste(draft, preview), false);
+  }
+});
+
 test('a quick Maps share sends the text first and queues one card after confirmation', () => {
   const href = 'https://maps.app.goo.gl/Example123?g_st=ic';
   const text = 'Lunch\n' + href;

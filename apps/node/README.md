@@ -306,7 +306,7 @@ On upload, `image.size` is the total. Device sync and message responses give the
 
 For Google Maps share links, update both nodes so the recipient can see the card. Older peers still receive the original link and subsequent messages. For groups, update every member’s node so any member can relay the complete card. Older nodes can still relay text or the original link. Message delivery works independently of previews.
 
-For eligible public HTTPS links in new messages, the sending device requests the page or the site’s own metadata endpoint. It uses oEmbed for supported X, Reddit and YouTube links and reads public page metadata for TikTok and Instagram. It leaves out tracking parameters when looking up these posts. If the site doesn’t provide usable metadata, the link still works.
+For eligible public HTTPS links, the sending device can request the page or the site’s metadata endpoint on paste, before sending. A quick send reuses the pending lookup. The device can also fetch a preview after sending a link without a prepared preview. A dismissal stays local to the draft on that device, outside the draft sync payload. It uses oEmbed for supported X, Reddit and YouTube links and reads public page metadata for TikTok and Instagram. It leaves out tracking parameters when looking up these posts. If the site doesn’t provide usable metadata, the link still works.
 
 The site and its image host can see the sender’s IP address and the time of the request. The node stores and forwards the title, optional description, original URL and optional thumbnail. Neither the node nor the recipient fetches the page to display the card.
 
