@@ -38,13 +38,15 @@ With **Previews** on, the incoming call screen can show the caller’s name afte
 
 If Android didn’t ring, check **Settings → Notifications → Calls on this device**. When available, the note below the switch shows what happened to the last call alert on this phone. It doesn’t record names, numbers or conversations.
 
-You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
+You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. A soft pulse means Pepper is trying to connect. Ringback starts when a compatible device confirms it displayed the incoming call. Older versions may stay on **Calling** until someone answers. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
 ## Video calls and screen sharing
 
 Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. On phones with two supported cameras, use **Flip camera** to switch views.
 
-Choose **Call & share** on a contact’s profile to start a voice call. When you’re connected directly and both devices support sharing, choose what to show in the system picker. You can also choose **Share** or **Share screen** during a direct call. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
+Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and keeps your microphone setting. Switching back to the camera stops sharing. Pepper leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to continue with audio.
+
+If you answered from the lock screen, unlock the device and open Pepper on that same device. On compatible versions, camera and sharing controls appear when both ends of the direct call are ready. Opening Pepper keeps the camera off. Calls using a private audio forwarder continue with audio only.
 
 You can share from a compatible Windows PC or Mac, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
 
