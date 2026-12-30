@@ -1,4 +1,69 @@
 import AVFoundation
+#if os(macOS)
+import AppKit
+
+/// This owns only local publication. Minimizing or switching apps is fine
+/// while presenting. Returning to the session never starts a source.
+@MainActor private final class CapturePrivacy: NSObject {
+  private let workspace: NotificationCenter
+  private let application: NotificationCenter
+  private let locks: NotificationCenter
+  private let stop: () -> Void
+  private var away = false
+  private var sleeping = false
+  private var locked = false
+  var permitsStart: Bool { !away && !sleeping && !locked }
+
+  init(notifications: NotificationCenter?, stop: @escaping () -> Void) {
+    workspace = notifications ?? NSWorkspace.shared.notificationCenter
+    application = notifications ?? NotificationCenter.default
+    locks = notifications ?? DistributedNotificationCenter.default()
+    self.stop = stop
+    super.init()
+    for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
+                 NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+      workspace.addObserver(self, selector: #selector(change), name: name, object: nil)
+    }
+    application.addObserver(self, selector: #selector(change), name: NSApplication.didBecomeActiveNotification, object: nil)
+    // The lock-only name is undocumented and delivery isn't guaranteed.
+    // Treat this solely as a stop request. Ignore payloads and unlock broadcasts.
+    let lock = Notification.Name("com.apple.screenIsLocked")
+    if let distributed = locks as? DistributedNotificationCenter {
+      distributed.addObserver(self, selector: #selector(change), name: lock, object: nil,
+                              suspensionBehavior: .deliverImmediately)
+    } else {
+      locks.addObserver(self, selector: #selector(change), name: lock, object: nil)
+    }
+  }
+
+  @objc private nonisolated func change(_ event: Notification) {
+    let name = event.name
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { update(name) }
+    } else {
+      DispatchQueue.main.async { [weak self] in self?.update(name) }
+    }
+  }
+
+  private func update(_ name: Notification.Name) {
+    switch name {
+    case NSWorkspace.sessionDidResignActiveNotification: away = true
+    case NSWorkspace.sessionDidBecomeActiveNotification: away = false
+    case NSWorkspace.screensDidSleepNotification: sleeping = true
+    case NSWorkspace.screensDidWakeNotification: sleeping = false
+    case NSApplication.didBecomeActiveNotification: locked = false
+    default: locked = true
+    }
+    if !permitsStart { stop() }
+  }
+
+  deinit {
+    workspace.removeObserver(self)
+    application.removeObserver(self)
+    locks.removeObserver(self)
+  }
+}
+#endif
 
 /// Local, synchronous Rust operations only. Signaling, audio and codec work
 /// all have separate queues. No sample or transport address crosses into JS.
@@ -76,7 +141,16 @@ private struct VideoPort {
   private var screen: (any IOSScreenSelection)?
   #else
   private var screen: CallScreen?
+  private var privacy: CapturePrivacy?
   #endif
+
+  private var canStart: Bool {
+    #if os(macOS)
+    foreground && privacy?.permitsStart == true
+    #else
+    foreground
+    #endif
+  }
   private var screenEpoch: UInt64?
   private var selection: AppleVoiceSession.Resolve?
   private var position: AVCaptureDevice.Position = .front
@@ -90,11 +164,18 @@ private struct VideoPort {
   private let pullQueue = DispatchQueue(label: "com.pepper.video.receive", qos: .userInitiated)
 
   init(id: String, handle: UInt64, permission: AppleCamera.Permission = .system,
+       notifications: NotificationCenter? = nil,
        makeSource: @escaping () -> AppleCameraSource = { AppleCameraCapture() }) {
     self.id = id
     port = VideoPort(handle: handle)
     self.permission = permission
     self.makeSource = makeSource
+    #if os(macOS)
+    privacy = CapturePrivacy(notifications: notifications) { [weak self] in
+      self?.stopScreen(signal: true)
+      self?.stopCamera(signal: true)
+    }
+    #endif
     let timer = DispatchSource.makeTimerSource(queue: .main)
     timer.setEventHandler { [weak self] in self?.poll() }
     timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(8))
@@ -105,6 +186,9 @@ private struct VideoPort {
   func close() {
     guard !closed else { return }
     closed = true
+    #if os(macOS)
+    privacy = nil
+    #endif
     timer?.cancel()
     timer = nil
     stopScreen(signal: true)
@@ -168,7 +252,7 @@ private struct VideoPort {
       return
     }
     guard screen == nil, permission.present(.front) else { resolve(false); return }
-    guard foreground, reconcile() != nil, camera == nil, completion == nil else { resolve(false); return }
+    guard canStart, reconcile() != nil, camera == nil, completion == nil else { resolve(false); return }
     completion = resolve
     attempt += 1
     let ticket = attempt
@@ -186,7 +270,7 @@ private struct VideoPort {
   }
 
   private func startCamera(_ ticket: Int) {
-    guard foreground, reconcile() != nil, attempt == ticket, permission.present(.front),
+    guard canStart, reconcile() != nil, attempt == ticket, permission.present(.front),
           permission.status() == .authorized,
           let epoch = port.source("camera", generation: generation) else { stopCamera(); return }
     self.epoch = epoch
@@ -257,7 +341,7 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard foreground, reconcile()?.local == "off", screen == nil, camera == nil, completion == nil else {
+    guard canStart, reconcile()?.local == "off", screen == nil, camera == nil, completion == nil else {
       resolve(false)
       return
     }

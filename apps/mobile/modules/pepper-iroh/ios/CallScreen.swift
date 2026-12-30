@@ -32,7 +32,7 @@ import UIKit
 
   func present() {
     let app = UIApplication.shared
-    guard !closed, Self.owner == nil, valid(), app.applicationState == .active,
+    guard !closed, Self.owner == nil, valid(), app.isProtectedDataAvailable, app.applicationState == .active,
           SCContentSharingPicker.shared.isAvailable,
           let scene = app.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil }),
@@ -81,7 +81,8 @@ import UIKit
   }
 
   private func start(_ filter: SCContentFilter) {
-    guard filter.style == .display, UIApplication.shared.applicationState != .background,
+    guard filter.style == .display, UIApplication.shared.isProtectedDataAvailable,
+          UIApplication.shared.applicationState != .background,
           let size = ScreenFrames.size(points: filter.contentRect.size, scale: CGFloat(filter.pointPixelScale)),
           valid(), let output = selected?(), !closed else { finish(); return }
     selected = nil

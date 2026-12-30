@@ -72,6 +72,9 @@ import AppKit
     // response even if a replacement session reuses the same call ID.
     engine.home(id, json: "delayed", resolve: reply(""))
     wait_connecting()
+    // Display and session interruptions retire visuals only.
+    center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+    center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
     engine.mute(id, muted: true, resolve: result(true))
     wait()
     precondition(start_count() == 1 && close_count() == 1 && focus == [true])
