@@ -77,6 +77,7 @@ function setup(t, env = { DISPLAY: ':1' }) {
     desktopCapturer: {
       getSources: async options => {
         assert.equal(options.thumbnailSize.width, 0);
+        env.portal?.(window);
         return [{ id: 'window:17:0', name: 'Shared window' }];
       },
     },
@@ -99,6 +100,37 @@ function setup(t, env = { DISPLAY: ':1' }) {
 
 const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
 const bytes = Buffer.alloc(8, 7);
+
+test('Screen drag distances are in the same CSS coordinates as the zoomed chat', t => {
+  const { picture, tasks, drags } = setup(t);
+  picture.remote(2);
+  picture.scene({ x: 20, y: 40, width: 320, height: 280, zoom: 2, panX: 0, panY: 0 });
+  for (const [type, x] of [['mouseDown', 125], ['mouseMove', 175], ['mouseUp', 175]]) {
+    tasks[0].emit('before-mouse-event', { preventDefault() {} }, { type, x, y: 100, button: 'left' });
+  }
+  assert.deepEqual(drags, [['picture:pan', 'mouseDown', 100, 80], ['picture:pan', 'mouseMove', 140, 80],
+    ['picture:pan', 'mouseUp', 140, 80]]);
+});
+
+test('A Wayland portal may restore focus late but cannot revive a withdrawn picker', async t => {
+  const { picture, choices, window } = setup(t, { WAYLAND_DISPLAY: 'wayland-0',
+    portal(win) { win.isFocused = () => false; } });
+  const launch = picture.acquire('screen');
+  await next();
+  assert.equal(choices.length, 0);
+  window.isFocused = () => true;
+  for (let i = 0; i < 15 && !choices.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(choices.length, 1);
+  choices[0].items[2].click();
+  assert.equal(await launch, true);
+  picture.stop();
+  const withdrawn = picture.acquire('screen');
+  await next();
+  picture.stop();
+  window.isFocused = () => true;
+  assert.equal(await withdrawn, false);
+  assert.equal(choices.length, 1);
+});
 
 test('Linux selects an exact camera before opening it and ignores abandoned picker actions', async t => {
   const cameras = [
