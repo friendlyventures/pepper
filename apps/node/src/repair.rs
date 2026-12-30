@@ -113,13 +113,13 @@ impl Batch {
         Ok(None)
     }
 
-    pub(crate) fn downgrade_previews(&mut self, rich: bool) {
+    pub(crate) fn downgrade_previews(&mut self, level: super::LegacyPreview) {
         for item in &mut self.items {
             item.metadata.preview = item
                 .metadata
                 .preview
                 .as_ref()
-                .and_then(|change| change.compatible(rich));
+                .and_then(|change| change.compatible(level));
         }
     }
 }

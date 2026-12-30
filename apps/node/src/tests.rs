@@ -130,7 +130,11 @@ async fn saved_preview_wakes_another_device_without_peer_activity() -> Result<()
     let id = store.submit(me, Uuid::new_v4(), href.into(), None)?.id;
     let db = Shared::new(store);
     let before = db.sync_device(desktop.clone(), 0, None).await?;
-    assert!(before.can_saved_link_preview && before.can_social_link_preview);
+    assert!(
+        before.can_saved_link_preview
+            && before.can_social_link_preview
+            && before.can_map_link_preview
+    );
     let card = json!({"href":href,"title":"Story"});
     let publish = json!({"peer":me,"linkPreview":{"id":id,"preview":card}});
     let write = |value| {

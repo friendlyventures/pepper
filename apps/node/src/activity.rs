@@ -229,11 +229,14 @@ impl Update {
         }
     }
 
-    pub(crate) fn compatible_preview_wire(&self, rich: bool) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn compatible_preview_wire(
+        &self,
+        level: super::LegacyPreview,
+    ) -> Result<Option<Vec<u8>>> {
         let changes: Vec<_> = self
             .link_previews
             .iter()
-            .filter_map(|change| change.compatible(rich))
+            .filter_map(|change| change.compatible(level))
             .collect();
         if changes.is_empty() {
             return Ok(None);

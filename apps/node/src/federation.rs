@@ -3,7 +3,10 @@ use crate::{
     contact, device,
     device::updates::MediaWrites,
     protocol::PEER_NAMESPACE_V1,
-    store::{MAX_HEADER, Shared, calls::home as call_home, digest, images, repair, split_event},
+    store::{
+        LegacyPreview, MAX_HEADER, Shared, calls::home as call_home, digest, images, repair,
+        split_event,
+    },
     store::{group_activity, groups, repair::files::Transfer},
 };
 use anyhow::{Context, Result, ensure};
@@ -41,7 +44,9 @@ const LARGE_FILES: &[u8] = b"pepper/large-files/1";
 // separate preflight. The underlying event bytes (and repair digest) stay
 // identical on either side of an upgrade.
 const MENTION_DIRECT: &[u8] = b"pepper/federation/3";
-// Social URLs expand preview validation on both the live and repair paths.
+// Negotiate expanded URL validation for both live cards and history.
+const MAP_REPAIR: &[u8] = b"pepper/repair/7";
+const MAP_ACTIVITY: &[u8] = b"pepper/activity/8";
 const SOCIAL_REPAIR: &[u8] = b"pepper/repair/6";
 const SOCIAL_ACTIVITY: &[u8] = b"pepper/activity/7";
 // Version 5 adds a bounded media advertisement to the response only.
@@ -82,6 +87,7 @@ const PEER_PROTOCOLS: &[&[u8]] = &[
     GROUP_BOTS,
     GROUP_POSTS,
     MENTION_DIRECT,
+    MAP_REPAIR,
     SOCIAL_REPAIR,
     MEDIA_REPAIR,
     MENTION_REPAIR,
@@ -104,6 +110,7 @@ const PEER_PROTOCOLS: &[&[u8]] = &[
     PNG_ACTIVITY,
     BIO_ACTIVITY,
     TIMED_ACTIVITY,
+    MAP_ACTIVITY,
     SOCIAL_ACTIVITY,
     RICH_ACTIVITY,
     REPAIR,
@@ -667,7 +674,7 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     let _ = timeout(MEDIA_DEADLINE, accept(db, connection)).await;
                 }
                 REPAIR | RICH_REPAIR | LARGE_REPAIR | MENTION_REPAIR | MEDIA_REPAIR
-                | SOCIAL_REPAIR => {
+                | SOCIAL_REPAIR | MAP_REPAIR => {
                     let Ok(_inflight) = crate::runtime::admit() else {
                         return;
                     };
@@ -686,8 +693,8 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                         let _ = timeout(MEDIA_DEADLINE, serve_group_history(db, connection)).await;
                     }
                 }
-                ACTIVITY | SOCIAL_ACTIVITY | RICH_ACTIVITY | TIMED_ACTIVITY | PNG_ACTIVITY
-                | CAPTION_ACTIVITY | MENTION_EDIT | BIO_ACTIVITY => {
+                ACTIVITY | MAP_ACTIVITY | SOCIAL_ACTIVITY | RICH_ACTIVITY | TIMED_ACTIVITY
+                | PNG_ACTIVITY | CAPTION_ACTIVITY | MENTION_EDIT | BIO_ACTIVITY => {
                     let _ = timeout(DEADLINE, receive_activity(db, connection)).await;
                 }
                 contact::PROTOCOL | contact::GROUP_PROTOCOL => {
@@ -963,6 +970,14 @@ async fn run_groups(db: Shared, endpoint: Endpoint, relay: Relays, recovery: Rou
     }
 }
 
+fn legacy_preview(protocol: &[u8]) -> LegacyPreview {
+    match protocol {
+        SOCIAL_REPAIR | SOCIAL_ACTIVITY => LegacyPreview::Social,
+        REPAIR | ACTIVITY => LegacyPreview::Text,
+        _ => LegacyPreview::Rich,
+    }
+}
+
 async fn serve_history(db: Shared, connection: Connection) -> Result<()> {
     let peer = connection.remote_id();
     ensure!(db.run(move |s| s.trusted(peer)).await?, "unknown peer");
@@ -970,20 +985,20 @@ async fn serve_history(db: Shared, connection: Connection) -> Result<()> {
     let protocol = peer_protocol(connection.alpn());
     let tip = serde_json::from_slice(&recv.read_to_end(512).await?)?;
     let mut batch = db.run(move |s| s.repair_batch(peer, tip)).await?;
-    if matches!(protocol, MEDIA_REPAIR | SOCIAL_REPAIR) {
+    if matches!(protocol, MEDIA_REPAIR | SOCIAL_REPAIR | MAP_REPAIR) {
         batch.media = Some(crate::store::peer_media::MediaSupport::local());
     } else if protocol != MENTION_REPAIR {
         batch.strip_mentions();
     }
-    if protocol != SOCIAL_REPAIR {
-        batch.downgrade_previews(protocol != REPAIR);
+    if protocol != MAP_REPAIR {
+        batch.downgrade_previews(legacy_preview(protocol));
     }
     let transfer = batch.transfer()?;
     ensure!(
         transfer.is_none()
             || matches!(
                 protocol,
-                LARGE_REPAIR | MENTION_REPAIR | MEDIA_REPAIR | SOCIAL_REPAIR
+                LARGE_REPAIR | MENTION_REPAIR | MEDIA_REPAIR | SOCIAL_REPAIR | MAP_REPAIR
             )
     );
     send.write_all(&serde_json::to_vec(&batch)?).await?;
@@ -1007,6 +1022,7 @@ async fn fetch_history(
         &endpoint,
         addr,
         &[
+            MAP_REPAIR,
             SOCIAL_REPAIR,
             MEDIA_REPAIR,
             MENTION_REPAIR,
@@ -1026,13 +1042,13 @@ async fn fetch_history(
         batch.media.is_none()
             || matches!(
                 peer_protocol(connection.alpn()),
-                MEDIA_REPAIR | SOCIAL_REPAIR
+                MEDIA_REPAIR | SOCIAL_REPAIR | MAP_REPAIR
             )
     );
     if let Some(file) = batch.transfer()? {
         ensure!(matches!(
             peer_protocol(connection.alpn()),
-            LARGE_REPAIR | MENTION_REPAIR | MEDIA_REPAIR | SOCIAL_REPAIR
+            LARGE_REPAIR | MENTION_REPAIR | MEDIA_REPAIR | SOCIAL_REPAIR | MAP_REPAIR
         ));
         if !receive_file(&db, &connection, file).await? {
             connection.close(0u32.into(), b"next page");
@@ -1291,7 +1307,7 @@ async fn send_activity(
         ActivityQueue::Standard => &[PNG_ACTIVITY, TIMED_ACTIVITY, ACTIVITY],
         ActivityQueue::Captions => &[CAPTION_ACTIVITY],
         ActivityQueue::Bios => &[BIO_ACTIVITY],
-        ActivityQueue::Previews => &[SOCIAL_ACTIVITY, RICH_ACTIVITY, ACTIVITY],
+        ActivityQueue::Previews => &[MAP_ACTIVITY, SOCIAL_ACTIVITY, RICH_ACTIVITY, ACTIVITY],
         _ => &[ACTIVITY],
     };
     let connection = connect_peer(&endpoint, addr, protocols).await?;
@@ -1319,8 +1335,8 @@ async fn send_activity(
     if !matches!(protocol, TIMED_ACTIVITY | PNG_ACTIVITY) {
         update.strip_read_times();
     }
-    let wire = if matches!(queue, ActivityQueue::Previews) && protocol != SOCIAL_ACTIVITY {
-        let Some(wire) = update.compatible_preview_wire(protocol == RICH_ACTIVITY)? else {
+    let wire = if matches!(queue, ActivityQueue::Previews) && protocol != MAP_ACTIVITY {
+        let Some(wire) = update.compatible_preview_wire(legacy_preview(protocol))? else {
             // Keep the card locally for future repair, but don't block later
             // previews or send an empty update to the authenticated peer.
             connection.close(0u32.into(), b"unsupported preview");
