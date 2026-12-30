@@ -185,7 +185,12 @@ function capture(camera) {
         });
       }
       return true;
-    } catch { reset(); return false; }
+    } catch {
+      // A dismissed picker is an ungranted acquisition, not withdrawal
+      // of an active track. The caller closes this single-use worker.
+      stream?.getTracks().forEach(track => track.stop());
+      return false;
+    }
   });
 }
 
