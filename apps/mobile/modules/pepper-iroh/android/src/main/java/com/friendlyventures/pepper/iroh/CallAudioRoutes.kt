@@ -17,6 +17,7 @@ import android.widget.ArrayAdapter
 internal class CallAudioRoutes(
   private val manager: AudioManager,
   private val playing: () -> AudioDeviceInfo?,
+  private val system: () -> SystemCall?,
   private val active: () -> Boolean,
 ) {
   private val main = Handler(Looper.getMainLooper())
@@ -41,7 +42,7 @@ internal class CallAudioRoutes(
 
   fun route(): String = runCatching {
     if (!active()) return "other"
-    current()?.let { kind(it.type) }
+    system()?.current?.kind ?: current()?.let { kind(it.type) }
   }.getOrNull() ?: "other"
 
   private fun label(device: AudioDeviceInfo): String = when (kind(device.type)) {
@@ -94,11 +95,22 @@ internal class CallAudioRoutes(
   fun choose(activity: Activity, complete: (Boolean) -> Unit) {
     if (!active() || dialog != null || activity.isFinishing || activity.isDestroyed) return complete(false)
     val adapter = ArrayAdapter<String>(activity, android.R.layout.select_dialog_singlechoice)
-    var options = emptyList<AudioDeviceInfo>()
+    val call = system()
+    var options = emptyList<CallOutput>()
     var accepted = false
+    var pending = false
     val sheet = AlertDialog.Builder(activity).setTitle("Audio output")
       .setSingleChoiceItems(adapter, -1) { view, index ->
-        accepted = runCatching { options.getOrNull(index)?.let(::select) == true }.getOrDefault(false)
+        val option = options.getOrNull(index)
+        if (option != null && active()) {
+          if (call != null) {
+            pending = true
+            call.select(option) { ok -> main.post { complete(ok && active()) } }
+          } else accepted = runCatching {
+            devices().firstOrNull { it.id.toString() == option.id && kind(it.type) == option.kind }
+              ?.let(::select) == true
+          }.getOrDefault(false)
+        }
         view.dismiss()
       }
       .setNegativeButton(android.R.string.cancel, null).create()
@@ -107,11 +119,11 @@ internal class CallAudioRoutes(
       if (dialog !== sheet) return
       if (!active()) return sheet.dismiss()
       runCatching {
-        options = devices()
+        options = call?.outputs ?: devices().map { CallOutput(it.id.toString(), kind(it.type), label(it)) }
         if (options.isEmpty()) return sheet.dismiss()
-        val id = current()?.id
+        val id = if (call == null) current()?.id?.toString() else call.current?.id
         adapter.clear()
-        adapter.addAll(options.map(::label))
+        adapter.addAll(options.map { it.name })
         sheet.listView.clearChoices()
         val index = options.indexOfFirst { it.id == id }
         if (index >= 0) sheet.listView.setItemChecked(index, true)
@@ -124,17 +136,18 @@ internal class CallAudioRoutes(
     sheet.setOnDismissListener {
       if (dialog === sheet) {
         dialog = null
-        runCatching { manager.unregisterAudioDeviceCallback(observer) }
-        complete(accepted)
+        if (call != null) call.changed = null else runCatching { manager.unregisterAudioDeviceCallback(observer) }
+        if (!pending) complete(accepted)
       }
     }
     try {
       sheet.show()
-      manager.registerAudioDeviceCallback(observer, main)
+      if (call != null) call.changed = { main.post { update() } }
+      else manager.registerAudioDeviceCallback(observer, main)
       update()
     } catch (_: RuntimeException) {
       dialog = null
-      runCatching { manager.unregisterAudioDeviceCallback(observer) }
+      if (call != null) call.changed = null else runCatching { manager.unregisterAudioDeviceCallback(observer) }
       runCatching { sheet.dismiss() }
       complete(false)
     }

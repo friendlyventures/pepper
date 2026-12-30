@@ -42,7 +42,7 @@ internal interface VoiceVisual : AutoCloseable {
 
 // A lease belongs to one immutable native call. It is never persisted.
 // Legacy foreground-only calls have no deadline until the first renewal.
-internal class CallLease(val id: String, private val now: () -> Long) {
+internal class CallLease(val id: String, private val now: () -> Long, val outgoing: Boolean = false) {
   @Volatile private var until = Long.MAX_VALUE
   @Volatile var muted = true
   @Volatile var running = false
@@ -122,7 +122,7 @@ internal class VoiceSession(
       require(id.length == 36 && '\u0000' !in id)
       val handle = transport.create(id.encodeToByteArray(), caller)
       check(handle != 0L)
-      Call(id, handle, CallLease(id, now)).also { current = it }
+      Call(id, handle, CallLease(id, now, caller)).also { current = it }
     }
     try {
       if (visual != null) synchronized(this) {

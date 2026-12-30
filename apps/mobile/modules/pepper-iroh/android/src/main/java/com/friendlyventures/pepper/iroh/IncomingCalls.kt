@@ -28,6 +28,7 @@ internal object IncomingCalls {
     val alerts = RingAlerts(app)
     val lease = CallLease(ticket.event, SystemClock::elapsedRealtime)
     var service: RingService? = null
+    var system: SystemCall? = null
     var audio: VoiceAudioIO? = null
     var posted = false
     var visibleAfter = Long.MAX_VALUE
@@ -123,16 +124,21 @@ internal object IncomingCalls {
     return open(app, inbox, ticket)
   }
 
-  fun answer(service: RingService, nonce: String): Boolean {
+  fun answer(service: RingService, nonce: String, transaction: String?): Boolean {
     if (service.stopped) return false
-    val s = fromButton(service.applicationContext, nonce) ?: return false
+    // Unlike a notification, an external transaction must not survive its
+    // original process, authenticated invitation or callback deadline.
+    val s = (if (transaction != null) session?.takeIf {
+      it.system?.ended == false && it.progress.systemAnswerAllowed(nonce, transaction, now())
+    } else fromButton(service.applicationContext, nonce)) ?: return false
     if (s.service != null) return false
-    if (!s.alerts.allowed() || !VoiceAudioIO.available(s.app) ||
+    if (s.system?.ended == true || !s.alerts.allowed() || !VoiceAudioIO.available(s.app, s.system != null) ||
       !s.progress.answer(now()) || !RingNative.answer(s.handle)) {
       finish(s)
       return false
     }
     s.service = service
+    s.system?.answered()
     s.visibleAfter = SystemClock.elapsedRealtime() + 2000
     s.inbox.retire(s.ticket.event, s.ticket.expires, now())
     RingStore(s.app).write(s.inbox)
@@ -229,6 +235,20 @@ internal object IncomingCalls {
       s.alerts.incoming(s.ticket)
       s.posted = true
       s.visibleAfter = elapsed + 2000
+      // Never add a raw wake or a resolving ticket to Telecom. The user's
+      // existing CallStyle notification remains the primary ring surface.
+      s.system = SystemCall.add(s.app, outgoing = false, answer = {
+        session === s && s.ticket.valid(now()) && s.alerts.allowed() &&
+          s.app.startForegroundService(Intent(s.app, RingService::class.java).setAction("answer")
+            .putExtra("nonce", s.ticket.nonce).putExtra("telecom", s.progress.transaction)) != null
+      }) { rejected ->
+        worker.execute {
+          if (session === s) {
+            if (rejected && !s.progress.answered) RingNative.decline(s.handle)
+            finish(s)
+          }
+        }
+      }
     }
     if (s.progress.won) {
       if (service == null || !s.lease.renew(ms.toDouble())) return false
@@ -240,7 +260,7 @@ internal object IncomingCalls {
         val io = VoiceAudioIO(s.app, 0L, s.lease, {
           worker.execute { if (session === s) finish(s) }
         }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) },
-          retained = { !service.stopped }, callId = checkNotNull(s.progress.callId))
+          retained = { !service.stopped }, callId = checkNotNull(s.progress.callId), system = s.system)
         s.audio = io
         // The authenticated winner stops a voice note for handoff now.
         // Wait for media connectivity before opening the call microphone.
@@ -267,6 +287,7 @@ internal object IncomingCalls {
   private fun finish(s: Session, forget: Boolean = false) {
     if (session !== s) return
     session = null
+    s.system?.close()
     s.lease.finish()
     RingNative.audio(s.handle, false, true)
     RingNative.close(s.handle)

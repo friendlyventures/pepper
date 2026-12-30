@@ -19,7 +19,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import java.util.UUID
 
-private const val CHANNEL = "ongoing-calls"
+internal const val CHANNEL = "ongoing-calls"
 private const val NOTICE = 1703
 
 // Holds only an already-answered session. No dialing, background starts,
