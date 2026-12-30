@@ -24,18 +24,33 @@ export type MenuTarget = {
   x: number; y: number; removable: boolean; bubble: HTMLElement;
 };
 
+// The lift scales around the center. ResizeObserver can run mid-spring,
+// so use the live center but the unscaled layout size for both surfaces.
+// Otherwise the backdrop blurs a rim of the photo until the lift ends.
+function messageBounds(bubble: HTMLElement) {
+  const rect = bubble.getBoundingClientRect();
+  const width = bubble.offsetWidth, height = bubble.offsetHeight;
+  return new DOMRect(rect.x + (rect.width - width) / 2, rect.y + (rect.height - height) / 2, width, height);
+}
+
 // Cut a window around the live bubble instead of cloning its text, photo
 // or video. The modal dialog still owns every pointer and keyboard event.
 function messageFocus(bubble: HTMLElement, pane: Element) {
+  const transcript = bubble.closest('.chat-scroll')!;
   const focus = document.createElement('div');
   focus.className = 'chat-message-focus';
   focus.ariaHidden = 'true';
   pane.append(focus);
   function update() {
     const frame = focus.getBoundingClientRect();
-    const box = bubble.getBoundingClientRect();
-    const x = box.left - frame.left - 1, y = box.top - frame.top - 1;
-    const width = box.width + 2, height = box.height + 2;
+    const box = messageBounds(bubble);
+    // A partially visible photo continues under the floating toolbar and
+    // composer. Keep both controls behind the blur, including their text.
+    const style = getComputedStyle(transcript);
+    const top = Math.max(box.top, frame.top + parseFloat(style.scrollPaddingTop));
+    const bottom = Math.min(box.bottom, frame.bottom - parseFloat(style.scrollPaddingBottom));
+    const x = box.left - frame.left - 1, y = top - frame.top - 1;
+    const width = box.width + 2, height = Math.max(0, bottom - top + 2);
     const r = Math.min(16, width / 2, height / 2);
     const outer = `M0 0 H${frame.width} V${frame.height} H0 Z`;
     const inner = `M${x+r} ${y} h${width-2*r} q${r} 0 ${r} ${r} v${height-2*r} q0 ${r} ${-r} ${r} ` +
@@ -50,7 +65,6 @@ function messageFocus(bubble: HTMLElement, pane: Element) {
     if (reduced) return;
     lift = bubble.animate([{ scale: '0.965', transformOrigin: 'center' }, { scale: '1', transformOrigin: 'center' }],
       { duration: messageLift.spring * 1000, easing: 'cubic-bezier(.18,1.5,.32,1)' });
-    lift.onfinish = update;
   }, close() {
     pane.removeEventListener('scroll', update, true);
     lift?.cancel();
@@ -115,7 +129,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
       const actions = el.querySelector('.chat-actions');
       if (actions) menuHeight = el.offsetHeight + actions.scrollHeight - actions.clientHeight;
       const frame = pane.getBoundingClientRect();
-      const layout = messageMenuLayout(frame, { x, y }, menuHeight, allowReaction, bubble.getBoundingClientRect());
+      const layout = messageMenuLayout(frame, { x, y }, menuHeight, allowReaction, messageBounds(bubble));
       el.style.width = layout.width + 'px';
       let maxHeight = grid.current ? frame.height - 16 : layout.maxHeight;
       if (actions && maxHeight < menuHeight) {
