@@ -424,6 +424,7 @@ final class MessageMenu: UIView, UITextViewDelegate {
     let top = croppedTop || rect.minY > 0.5
     let bottom = croppedBottom || rect.maxY < source.height - 0.5
     guard rect.height > 0, top || bottom else {
+      preview.layer.mask = nil
       return
     }
     CATransaction.begin()
