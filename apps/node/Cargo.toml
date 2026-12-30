@@ -1,6 +1,6 @@
 [package]
 name = "pepper-node"
-version = "1.1.6"
+version = "1.1.7"
 default-run = "pepper-node"
 edition = "2024"
 publish = false
