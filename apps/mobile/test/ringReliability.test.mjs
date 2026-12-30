@@ -29,7 +29,7 @@ function device(t, { status = () => idle, present, reply, decide, release } = {}
     engine: {
       voiceTone: async (id, cue) => { tones.push([id, cue]); return true; },
       ...(present && {
-        incomingCallsSupported: true,
+        incomingCallsSupported: true, ringVideoSupported: true,
         ringStatus: async () => JSON.stringify(await status()),
         ringPresent: async event => { reports.push(event); return present(event); },
         ringAction: assert.fail, ringDecide: decide, ringRelease: release,
@@ -302,4 +302,23 @@ test('a stalled unposted Android resolver needs fresh owner confirmation after d
     assert.deepEqual(phone.tones, canceled ? [] : [['a', 'incoming']]);
     assert.equal(phone.view.current?.id, canceled ? undefined : 'a');
   }
+});
+
+test('a deferred video alert transfers to the phone once and never repeats a retired event', async t => {
+  clock(t);
+  let status = idle;
+  const phone = device(t, { present: () => true, status: () => status });
+  const offer = { ...invite('a'), mode: 'video' };
+  phone.page.callsRingVideo = 1;
+  await phone.deliver({ ...offer, ringEvent: undefined });
+  assert.equal(phone.view.current.kind, 'video');
+  await phone.deliver(offer);
+  assert.deepEqual(phone.reports, ['event-a']);
+  assert.ok(!phone.view.current);
+  status = { ...idle, fallbackEvent: offer.ringEvent };
+  await phone.deliver(offer);
+  assert.equal(phone.view.current.phase, 'incoming');
+  await phone.deliver(offer);
+  assert.equal(phone.view.current.phase, 'incoming');
+  assert.deepEqual(phone.reports, ['event-a']);
 });

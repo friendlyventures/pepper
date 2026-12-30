@@ -13,7 +13,7 @@ type VisualStatus = {
 const noPicture = { remote: 'off', remoteWidth: undefined, remoteHeight: undefined } as const;
 
 export type CallCommand =
-  | { action: 'sync'; holding?: string; adoptVisual?: { id: string; event: string }; probe?: string; after?: number; media?: Capabilities }
+  | { action: 'sync'; ringVideo?: boolean; holding?: string; adoptVisual?: { id: string; event: string }; probe?: string; after?: number; media?: Capabilities }
   | { action: 'seen'; through: number }
   | { action: 'ringing'; id: string }
   | { action: 'invite'; id: string; peer: string; mode?: 'video' }
@@ -37,6 +37,7 @@ export type CallPage = {
   callsHome?: number;
   callsGroupVoice?: number;
   callsRing?: number;
+  callsRingVideo?: number;
   ringRegistered?: boolean;
   more?: boolean;
   peers: string[];
@@ -51,6 +52,7 @@ export type CallPage = {
 export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringDecide' | 'ringRelease' | 'ringPresent'>> & {
   voiceSupported?: boolean;
+  ringVideoSupported?: boolean;
   videoSupported?: boolean;
   voiceCameraAvailable?(): Promise<boolean>;
   screenSendSupported?: boolean;
@@ -796,7 +798,8 @@ export function createCalls(binding: Binding) {
     const live = snapshot?.active;
     if (!valid(a) || !a.connected || paused || inBackground || current?.id !== a.id ||
         current.phase !== 'active' || snapshot?.callsAdoptVisual !== 1 ||
-        live?.id !== a.id || live.peer !== a.peer || live.state !== 'connected' || live.mode === 'video') return;
+        live?.id !== a.id || live.peer !== a.peer || live.state !== 'connected' ||
+        (live.mode === 'video' && snapshot.callsRingVideo !== 1)) return;
     if (event ? systemVisual !== a || live.ringEvent !== event || !live.adoptVisual
       : !a.caller || live.direction !== 'outgoing') return;
     return visualPair(live.peerMedia);
@@ -1056,7 +1059,10 @@ export function createCalls(binding: Binding) {
           current = { ...current, visual: undefined };
         }
         if (a.visual && current?.id === a.id) {
-          if (!a.visual.video) a.wantCamera = false;
+          // An OS answer to a video offer selects voice. A fast unlock may
+          // supply peerMedia before we even observe the initial answer.
+          if (!a.visual.video || (snapshot?.callsRingVideo === 1 && snapshot.active?.mode === 'video' &&
+              snapshot.active.camera === false)) a.wantCamera = false;
           current = { ...current, visual: {
             pending: !!a.wantCamera, pendingSource: a.wantCamera ? 'camera' : undefined,
             ready: false, camera: a.visual.video, screen: a.visual.screenSend, local: 'off', remote: 'off',
@@ -1122,6 +1128,12 @@ export function createCalls(binding: Binding) {
       page.history = additions.length ? [...previous.history, ...additions].slice(-100) : previous.history;
     }
     snapshot = page;
+    // After the first authenticated snapshot, advertise support even for a
+    // registration installed before this upgrade. The owner stores the bit
+    // on that existing device grant only.
+    if (ring?.ringVideoSupported && page.callsRingVideo === 1 && page.ringRegistered &&
+        !(previous?.callsRingVideo === 1 && previous.ringRegistered) &&
+        command.action === 'sync' && command.ringVideo === undefined && !command.adoptVisual) dirty = true;
     if (previous?.history !== page.history) history = recent(page);
     if ((command.action !== 'sync' || previous?.active) && !page.active && foregroundPeer()) sync();
     if (command.action === 'sync' && previous && !previous.active && !page.active &&
@@ -1156,8 +1168,12 @@ export function createCalls(binding: Binding) {
       current = undefined;
     }
     consentPending = false;
-    if (ring && live?.ringEvent && live.direction === 'incoming' && live.mode !== 'video' &&
-        approved(live.peer) && !attempt && (systemCall || current?.id !== live.id || current.phase !== 'incoming')) {
+    // A foreground video offer has no event until the owner dispatches
+    // the phone wake. Yield once then, keeping a retired fallback local.
+    const phoneVideo = live?.mode === 'video' && page.callsRingVideo === 1 && ring?.ringVideoSupported;
+    if (ring && live?.ringEvent && live.direction === 'incoming' && (live.mode !== 'video' || phoneVideo) &&
+        approved(live.peer) && !attempt && (systemCall || current?.id !== live.id || current.phase !== 'incoming' ||
+          (phoneVideo && previous?.active?.ringEvent !== live.ringEvent))) {
       const changed = systemCall?.peer !== live.peer || systemCall?.ringEvent !== live.ringEvent || systemCall?.id !== live.id;
       if (changed || live.state !== 'connected' || page.callsAdoptVisual !== 1 ||
           (systemVisual?.adopted && !live.adoptVisual)) {
@@ -1165,6 +1181,7 @@ export function createCalls(binding: Binding) {
         if (current?.visual) current = { ...current, visual: undefined };
       }
       if (changed) {
+        permission = undefined;
         current = undefined;
         deciding = undefined;
         presentations = 0;
@@ -1277,6 +1294,9 @@ export function createCalls(binding: Binding) {
             !systemCall?.adoptVisual && Date.now() >= a.nextGrant) {
           command.adoptVisual = { id: a.id, event: a.event };
           a.nextGrant = Date.now() + 10000;
+        } else if (!paused && !inBackground && !command.holding && snapshot?.callsRingVideo === 1 &&
+            ring?.ringVideoSupported) {
+          command.ringVideo = media?.video === true;
         }
       }
       if (command.action === 'sync' && snapshot) {
