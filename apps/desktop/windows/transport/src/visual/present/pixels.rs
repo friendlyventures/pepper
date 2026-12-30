@@ -47,8 +47,32 @@ impl Link {
         Self { commands, replies }
     }
     pub fn check(&mut self) -> Check<Vec<u8>> {
-        Header::Check.send(&mut self.commands, &[])?;
-        let frame = read(&mut self.replies, PROOF)?.ok_or("Missing decoded image")?;
+        // Exercise the same streaming decoder as a stationary screen after
+        // restore. A transform may buffer the first IDR; never drain it here.
+        let mut result = None;
+        for i in 0..6 {
+            let header = Header::Picture {
+                local: false,
+                track: Track {
+                    generation: 1,
+                    epoch: 1,
+                    screen: true,
+                },
+                width: PROOF.width as u16,
+                height: PROOF.height as u16,
+                idr: true,
+                timestamp: i * 1_000_000,
+                len: annex_b::RED.len(),
+            };
+            result = self.decode(header, annex_b::RED)?;
+            if result.is_some() {
+                break;
+            }
+        }
+        let frame = result.ok_or("Missing decoded image")?;
+        // Discard the test stream before accepting any real picture. The
+        // second check also starts at PTS zero to prove the reset worked.
+        self.reset()?;
         let (y, uv) = frame.split_at((PROOF.width * PROOF.height) as usize);
         if !y.iter().all(|v| v.abs_diff(81) < 4)
             || !uv
@@ -96,21 +120,6 @@ pub(super) fn serve(mut input: File, mut output: File, stage: &mut i32) -> Check
                 streams = [None, None];
                 continue;
             }
-            Header::Check => {
-                *stage = 12;
-                let mut decoder = Decoder::new(&rt, PROOF)?;
-                *stage = 13;
-                let mut list = decoder.push(&Picture {
-                    timestamp_us: 0,
-                    keyframe: true,
-                    annex_b: annex_b::RED.to_vec(),
-                })?;
-                list.extend(decoder.finish()?);
-                if list.len() != 1 {
-                    return Err("Probe frame count".into());
-                }
-                (PROOF, list.pop())
-            }
             Header::Picture {
                 track,
                 local,
@@ -134,12 +143,14 @@ pub(super) fn serve(mut input: File, mut output: File, stage: &mut i32) -> Check
                         output.write_all(&[0])?;
                         continue;
                     }
+                    *stage = 12;
                     *lane = Some(Stream {
                         track,
                         size,
                         decoder: Decoder::new(&rt, size)?,
                     });
                 }
+                *stage = 13;
                 let decoder = &mut lane.as_mut().ok_or("Decoder missing")?.decoder;
                 (
                     size,

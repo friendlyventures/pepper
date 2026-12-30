@@ -296,6 +296,10 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
     let mut hidden = 0;
     let mut last = None;
     let mut renew = 0;
+    // A valid IDR permits dependent pictures, but the display can still be
+    // blank until the decoder returns pixels. Keep asking for a fresh IDR
+    // on stationary sources until it does.
+    let mut admitted = None;
     let mut resync = 0;
     loop {
         let now = clock();
@@ -319,7 +323,8 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
             if s.hide != hide || s.stopped {
                 continue;
             }
-            if remote != last.and_then(|v: View| v.remote) {
+            if hide != hidden || remote != last.and_then(|v: View| v.remote) {
+                admitted = None;
                 s.dimensions = None;
                 resync = 0;
             }
@@ -353,12 +358,21 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
                     let valid = annex_b::validate(&bytes, size, m.keyframe == 1);
                     let mut s = shared.lock().map_err(|_| "Presentation state")?;
                     let dims = Some((track, size.width, size.height));
-                    if !valid || (m.keyframe != 1 && s.dimensions != dims) {
+                    if !valid || (m.keyframe != 1 && admitted != dims) {
+                        admitted = None;
                         s.dimensions = None;
                     } else if s.hide == hide && !s.stopped {
-                        s.dimensions = dims;
+                        if admitted != dims {
+                            admitted = dims;
+                            s.dimensions = None;
+                        }
                         drop(s);
-                        send_picture(&mut out, &surface, track, m, false, &bytes)?;
+                        if send_picture(&mut out, &surface, track, m, false, &bytes)? {
+                            let mut s = shared.lock().map_err(|_| "Presentation state")?;
+                            if s.hide == hide && !s.stopped {
+                                s.dimensions = dims;
+                            }
+                        }
                     }
                 }
             }
@@ -396,7 +410,7 @@ fn send_picture(
     m: Metadata,
     local: bool,
     bytes: &[u8],
-) -> Check<()> {
+) -> Check<bool> {
     let header = Header::Picture {
         local,
         track,
@@ -408,8 +422,9 @@ fn send_picture(
     };
     if let Some(frame) = out.decode(header, bytes)? {
         surface.send((header, frame))?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 pub fn run_worker() -> ! {

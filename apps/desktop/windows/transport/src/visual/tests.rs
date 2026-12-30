@@ -61,6 +61,48 @@ fn decodes_external_baseline_with_cropped_luma_and_interleaved_chroma() -> Resul
     Ok(())
 }
 
+// Reproduce one capture event, then only idle keyframe requests. Neither
+// transform may depend on end-of-stream to show the initial or restored image.
+#[test]
+fn static_screen_restores_without_capture_events_or_drain() -> Result<()> {
+    let runtime = Foundation::start()?;
+    let size = Size {
+        width: 320,
+        height: 240,
+    };
+    let pixels = pattern(size, 0);
+    let mut encoder = Encoder::new(&runtime, size, 1_000_000)?;
+    let mut timestamp = 0;
+    for _ in 0..2 {
+        let mut decoder = Decoder::new(&runtime, size)?;
+        let mut decoded = None;
+        for _ in 0..6 {
+            for picture in encoder.push(&pixels, timestamp, true)? {
+                if picture.keyframe {
+                    decoded = decoder.push(&picture)?.pop();
+                    if decoded.is_some() {
+                        break;
+                    }
+                }
+            }
+            timestamp += 1_000_000;
+            if decoded.is_some() {
+                break;
+            }
+        }
+        let frame = decoded.expect("stationary screen never displayed");
+        assert_eq!(frame.nv12.len(), pixels.len());
+        let error: usize = frame
+            .nv12
+            .iter()
+            .zip(&pixels)
+            .map(|(a, b)| a.abs_diff(*b) as usize)
+            .sum();
+        assert!(error < pixels.len() * 8);
+    }
+    Ok(())
+}
+
 #[test]
 fn synthetic_round_trip_and_recovery() -> Result<()> {
     let runtime = Foundation::start()?;

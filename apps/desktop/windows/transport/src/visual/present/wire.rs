@@ -20,7 +20,6 @@ pub struct View {
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub enum Header {
-    Check,
     Reset,
     Scene {
         view: Option<View>,

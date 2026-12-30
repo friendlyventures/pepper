@@ -11,7 +11,6 @@ pub fn self_test() -> super::Check<()> {
         .name("visual-proof".into())
         .spawn(move || {
             if let Ok(first) = link.check()
-                && link.reset().is_ok()
                 && let Ok(restored) = link.check()
             {
                 let _ = tx.send((first, restored));
