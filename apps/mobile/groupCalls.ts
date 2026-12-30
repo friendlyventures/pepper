@@ -203,7 +203,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       live = { id: a.id, peer: a.group, phase: 'connecting', muted: false, minimized: false,
         kind: 'voice', room: room ?? { starter: self, members: [], joining: [self] } };
       emit();
-      post(incoming ? { op: 'join', id: a.id } : { op: 'start', group: a.group, id: a.id });
+      post(incoming ? { op: 'join', id: a.id } : { op: 'start', group: a.group, id: a.id }, fresh);
     } catch {
       if (attempt !== a) return;
       clear();
@@ -349,14 +349,17 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     };
   }
 
-  function post(command: Command) {
+  function post(command: Command, fresh?: () => boolean) {
     chain = chain.then(async () => {
       try {
         if (disposed || away || !options.supported()) return;
         if ('edge' in command && (attempt?.id !== command.id || !valid(attempt) ||
             attempt.lease <= performance.now() || attempt.legs.get(command.edge)?.peer !== command.peer)) return;
-        if ((command.op === 'join' || command.op === 'start') &&
-            (attempt?.id !== command.id || !valid(attempt))) return;
+        if (command.op === 'join' || command.op === 'start') {
+          if (attempt?.id !== command.id) return;
+          // A previous sync may have held the queue throughout the prompt.
+          if (!fresh?.()) { clear(); sync(); return; }
+        }
         if (command.op === 'sync' && (live || base?.busy)) delete command.probe;
         const sent = performance.now();
         const page = await options.request({ action: 'group', ...command });
@@ -367,6 +370,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
           else clear();
         }
       } catch {
+        if (disposed || away || !options.supported() ||
+            ('id' in command && command.op !== 'leave' && attempt?.id !== command.id)) return;
         eligible = undefined;
         if (command.op === 'sync') {
           next = performance.now() + 3000;

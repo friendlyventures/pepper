@@ -10,7 +10,7 @@ const first = { id: 'ab', role: 'caller', peer: 'bob', ready: false, signal: nul
 const signal = { generation: 1, data: 'remote' };
 const room = { id: 'call', group, state: 'joining', starter: 'alice', members: [], joining: ['alice', 'bob'], edges: [first] };
 
-function fixture(active = null, missed = 0, onStart = room) {
+function fixture(active = null, missed = 0, onStart = room, hooks = {}) {
   let view, revision = 0, roster = people;
   const actions = [], requests = [];
   const engine = {
@@ -27,12 +27,13 @@ function fixture(active = null, missed = 0, onStart = room) {
   };
   const calls = withGroupCalls(createCalls, {
     approved: peer => peer === 'bob', uuid: () => 'call', engine,
-    publish: a => { view = a; }, failed: assert.fail,
+    publish: a => { view = a; }, failed: hooks.failed ?? assert.fail,
     request: async () => ({ version: 1, peers: ['bob'], history: [], active: null, missed: 0, seen: 0 }),
   }, {
     engine, self: 'alice', roster: () => roster, supported: () => true,
     request: async command => {
       requests.push(command);
+      if (hooks.wait) await hooks.wait(command);
       if (command.op === 'start') active = onStart;
       if (command.op === 'leave') active = null;
       if (command.op === 'seen' && command.through === 17) missed = 0;
@@ -173,4 +174,51 @@ test('a later sync cannot extend a group invitation past its original deadline',
   assert.deepEqual(d.actions, []);
   assert.ok(d.requests.every(c => c.op === 'sync'));
   d.calls.dispose();
+});
+
+test('a queued group start cannot outlive consent while waiting for a foreground sync', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const grant = Promise.withResolvers();
+  const sync = Promise.withResolvers();
+  const hooks = {};
+  const d = fixture(null, 0, room, hooks);
+  t.after(() => d.calls.dispose());
+  d.engine.voicePermission = () => grant.promise;
+  await d.wake();
+  d.view.observe(group);
+  await settle();
+  d.view.start(group, 'voice');
+  assert.equal(d.calls.pauseForPermission(), true);
+  t.mock.timers.tick(29000);
+  hooks.wait = command => command.op === 'sync' ? sync.promise : undefined;
+  d.calls.foreground();
+  await settle();
+  grant.resolve(true);
+  await settle();
+  assert.ok(d.actions.includes('open'));
+  t.mock.timers.tick(2000);
+  sync.resolve();
+  await settle();
+  assert.ok(!d.requests.some(c => c.op === 'start'));
+  assert.ok(d.actions.includes('close'));
+  assert.equal(d.view.busy, false);
+});
+
+test('a failed start from a disposed account cannot alert the next account', async () => {
+  const start = Promise.withResolvers();
+  const failures = [];
+  const d = fixture(null, 0, room, {
+    wait: command => command.op === 'start' ? start.promise : undefined,
+    failed: message => failures.push(message),
+  });
+  await d.wake();
+  d.view.observe(group);
+  await settle();
+  d.view.start(group, 'voice');
+  await settle();
+  assert.equal(d.requests.at(-1).op, 'start');
+  d.calls.dispose();
+  start.reject(Error('Offline'));
+  await settle();
+  assert.deepEqual(failures, []);
 });
