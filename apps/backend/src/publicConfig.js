@@ -8,13 +8,13 @@ export const downloads = {
     requirements: resume,
   },
   mac: {
-    version: '1.1.23',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.23-20261230052930-universal.zip',
+    version: '1.1.25',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.25-20261230061133-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.1.21',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.21/Pepper-Setup-1.1.21-x64.exe',
+    version: '1.1.23',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.23/Pepper-Setup-1.1.23-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
