@@ -47,7 +47,7 @@ test('route scope, strict envelope, independent renewal, revocation and lease ca
   assert.equal(await validate('call-enroll', { route }, management, {}), undefined);
   for (const extra of [
     { token: random() }, { title: 'Private' }, { event: random() }, { action: 'anything' },
-    { event: '11111111-1111-1111-a111-111111111111' }, { expires: body.expires + 1 },
+    { event: '11111111-1111-1111-a111-111111111111' }, { expires: body.expires + 5001 },
     { event: 'A' + body.event.slice(1) }, { expires: String(body.expires) },
   ]) assert.equal(await validate('call-send', { ...body, ...extra }, call.trigger, env), undefined);
   assert.equal(await post('call-send', body, management), 410);
@@ -57,11 +57,26 @@ test('route scope, strict envelope, independent renewal, revocation and lease ca
   t.mock.timers.tick(30_000);
   assert.equal(await post('call-send', body, call.trigger), 204);
   assert.deepEqual(sent, []);
-  assert.deepEqual(await post('call-renew', grant, management), { expires: call.expires });
+  assert.deepEqual(await post('call-renew', grant, management), { expires: call.expires + 5000 });
   assert.equal(await post('renew', { route }, management), 204);
   assert.deepEqual(await post('call-renew', grant, management), { expires: call.expires + 30_000 });
   assert.equal(await post('revoke', { route }, management), 204);
   assert.equal(await post('call-send', event(call), call.trigger), 410);
+});
+
+test('a fast home can retry the same deadline, but a stop wins even during skew', async t => {
+  const { post, enroll, event, sent } = await device(t);
+  const call = await enroll();
+  assert.ok(call.expires <= Date.now() - 5000 + 30 * 86400_000);
+  const first = { ...event(call), expires: Date.now() + 30_250 };
+  const next = { ...first, event: crypto.randomUUID() };
+  assert.equal(await post('call-send', first, call.trigger), 503);
+  assert.equal(await post('call-send', { ...first, action: 'stop' }, call.trigger), 204);
+  assert.equal(await post('call-send', next, call.trigger), 503);
+  assert.deepEqual(sent, []);
+  t.mock.timers.tick(250);
+  for (const packet of [first, next, next]) assert.equal(await post('call-send', packet, call.trigger), 204);
+  assert.deepEqual(sent.map(({ event, expires }) => [event, expires]), [[next.event, next.expires]]);
 });
 
 test('late ring, reordered stop and rotation cannot resurrect a call', async t => {

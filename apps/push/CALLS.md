@@ -102,6 +102,10 @@ UUIDv4 per device. Both `ring` and `stop` use the same event and original
 30-second ring deadline. A 204 includes expired and duplicate no-ops and does
 not confirm ringing. Handle 400 as invalid input, 410 as lost call authority,
 429 as limited and 503 as transient. Never extend expiry to retry.
+If a home clock is up to five seconds ahead, a ring gets 503 until its
+remaining lifetime is at most 30 seconds. A stop still takes effect immediately.
+Device call grants end at least five seconds short of the 30-day maximum
+when issued, and no later than their parent message registration.
 
 * iOS rings use production `api.push.apple.com`, topic
   `com.friendlyventures.pepper.voip`, type `voip`, priority 10 and expiration 0.
