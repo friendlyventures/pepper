@@ -285,7 +285,9 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
             .send(json!({"status":409}))
             .unwrap();
         let (offer, reply) = node.expect("signal").await;
-        let caller = Arc::new(Call::new(ID, true));
+        let mut peer = Call::new(ID, true);
+        peer.upgradable = true;
+        let caller = Arc::new(peer);
         let mut snapshot = node.snapshot(true);
         snapshot["body"]["active"]["signal"] =
             json!({"generation":1,"data":caller.offer().await.unwrap()});
@@ -309,17 +311,44 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
             reply.send(response).unwrap();
         }
         node.wait("connected").await;
+        let pending = session(h)
+            .unwrap()
+            .state
+            .lock()
+            .unwrap()
+            .voice
+            .as_ref()
+            .unwrap()
+            .0;
+        let upgrade = r#"{"op":"upgrade"}"#;
+        assert!(super::super::video(pending, upgrade).is_none());
         let borrowed = pepper_ring_audio(h, true, false);
-        assert_ne!(borrowed, 0);
+        assert_eq!(borrowed, pending);
+        assert!(super::super::video(borrowed, upgrade).is_some());
+        let camera = r#"{"op":"source","generation":1,"source":"camera"}"#;
+        assert!(super::super::video(borrowed, camera).is_none());
+        // The other device runs outside the one-winner registry. Simulate
+        // its foreground authorization only after the audio call is active.
+        visual::upgrade(&caller).unwrap();
+        timeout(Duration::from_secs(2), async {
+            while super::super::video(borrowed, camera).is_none() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         assert!(!super::super::mute(borrowed, false));
         let pcm = [100; SAMPLES];
         assert!(super::super::capture(borrowed, &pcm));
         assert_eq!(pepper_ring_audio(h, false, false), 0);
         assert!(!super::super::capture(borrowed, &pcm));
+        assert!(super::super::video(borrowed, upgrade).is_none());
+        assert!(super::super::video(borrowed, camera).is_none());
         assert_eq!(pepper_ring_audio(h, true, true), borrowed);
         // No network response or JS timer required to close a stale lease.
         session(h).unwrap().gate.expires.store(unix_ms(), SeqCst);
         assert!(!super::super::capture(borrowed, &pcm));
+        assert!(super::super::video(borrowed, upgrade).is_none());
         node.wait("ended").await;
         assert!(lookup(borrowed).is_none());
         assert_eq!(pepper_ring_audio(h, true, false), 0);

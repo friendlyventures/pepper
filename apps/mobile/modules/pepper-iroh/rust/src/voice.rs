@@ -54,6 +54,7 @@ struct Call {
     role: Role,
     offered: AtomicBool,
     ring: Option<Arc<ring::Gate>>,
+    upgradable: bool,
     visual: std::sync::OnceLock<visual::Visual>,
     endpoint: Mutex<Option<Prepared>>,
     cancel: CancellationToken,
@@ -128,6 +129,7 @@ impl Call {
             role: if caller { Role::Caller } else { Role::Answerer },
             offered: AtomicBool::new(false),
             ring: None,
+            upgradable: false,
             visual: Default::default(),
             endpoint: Mutex::new(None),
             cancel: CancellationToken::new(),
@@ -156,7 +158,11 @@ impl Call {
         let lifetime = self
             .expires
             .checked_duration_since(std::time::Instant::now())?;
-        let endpoint = match (self.visual.get().is_some(), cfg!(test)) {
+        // A 1:1 audio call can gain a foreground video owner after answer.
+        // Reserve stream windows at bind, but no inbound frame credit or
+        // media handshake until both owners opt in. Groups stay audio only.
+        let capable = self.upgradable || self.ring.is_some() || self.visual.get().is_some();
+        let endpoint = match (capable, cfg!(test)) {
             (false, false) => VoiceEndpoint::bind(&self.id, generation, lifetime).await,
             (false, true) => VoiceEndpoint::bind_loopback(&self.id, generation, lifetime).await,
             (true, false) => VoiceEndpoint::bind_video(&self.id, generation, lifetime).await,
@@ -229,7 +235,8 @@ pub fn create(id: &str, caller: bool) -> Option<u64> {
         return None;
     }
     let handle = NEXT.fetch_add(1, SeqCst);
-    let call = Call::new(id, caller);
+    let mut call = Call::new(id, caller);
+    call.upgradable = true;
     calls.insert(handle, Arc::new(call));
     Some(handle)
 }
