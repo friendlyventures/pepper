@@ -331,6 +331,10 @@ impl Status {
 }
 
 type Surface = std::sync::mpsc::SyncSender<(Header, Vec<u8>)>;
+// A keyframe request flushes the receiver's prediction queue and bars
+// deltas at the sender. Allow the initial access unit to arrive and the
+// transform to consume subsequent frames before asking for a replacement.
+const FIRST_PAINT_GRACE_MS: u64 = 320;
 fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<State>) -> Check<()> {
     let mut hidden = 0;
     let mut last = None;
@@ -365,7 +369,7 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
             if hide != hidden || remote != last.and_then(|v: View| v.remote) {
                 admitted = None;
                 s.dimensions = None;
-                resync = 0;
+                resync = now + FIRST_PAINT_GRACE_MS;
             }
             s.local.select(view.and_then(|v| v.local));
             s.local.queued.take()
@@ -404,6 +408,7 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
                         if admitted != dims {
                             admitted = dims;
                             s.dimensions = None;
+                            resync = resync.max(now + FIRST_PAINT_GRACE_MS);
                         }
                         drop(s);
                         send_picture(&mut out, &surface, track, m, false, &bytes)?;

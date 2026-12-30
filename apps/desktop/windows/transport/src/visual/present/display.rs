@@ -223,7 +223,17 @@ impl Panel {
             }
             self.target.EndDraw(None, None)?;
             if self.bounds.is_none() {
-                let _ = ShowWindow(self.child.0, SW_SHOWNOACTIVATE);
+                // A hidden console launch may override the process's first
+                // ShowWindow. Reveal only our validated, already-painted child.
+                SetWindowPos(
+                    self.child.0,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                )?;
                 if !IsWindowVisible(self.child.0).as_bool() {
                     return Err("Cannot show isolated video surface".into());
                 }
