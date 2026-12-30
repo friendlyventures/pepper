@@ -2,6 +2,10 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.32 beta
+
+- Public links can now show a preview when a site redirects between its address with and without www.
+
 ## Pepper 1.1.31 beta
 
 - Keep your camera on while sharing with someone on the latest Pepper. Stop either feed independently.
