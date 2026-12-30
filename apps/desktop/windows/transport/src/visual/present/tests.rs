@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn opening_deltas_survive_buffering_and_static_scenes_still_recover() {
+    let mut repair = PaintRecovery::default();
+    repair.new_scene(0);
+    assert!(!repair.request(0, false));
+    // A late first IDR needs the following deltas to release pixels.
+    repair.first_idr(300);
+    for now in (300..500).step_by(33) {
+        assert!(!repair.request(now, false));
+    }
+    assert!(!repair.request(2000, true));
+    // After restoring a hidden stationary desktop there may be no further input.
+    repair.new_scene(3000);
+    assert!(repair.request(3320, false));
+    repair.first_idr(3350);
+    assert!(!repair.request(3710, false));
+    assert!(repair.request(4320, false));
+    assert!(!repair.request(5500, true));
+    assert!(repair.request(5501, false));
+}
+
+#[test]
 fn local_preview_needs_a_fresh_keyframe_on_restore_or_frame_loss() {
     let mut preview = Preview::default();
     let camera = Track {

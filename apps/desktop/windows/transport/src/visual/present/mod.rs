@@ -334,7 +334,25 @@ type Surface = std::sync::mpsc::SyncSender<(Header, Vec<u8>)>;
 // A keyframe request flushes the receiver's prediction queue and bars
 // deltas at the sender. Allow the initial access unit to arrive and the
 // transform to consume subsequent frames before asking for a replacement.
-const FIRST_PAINT_GRACE_MS: u64 = 320;
+#[derive(Default)]
+struct PaintRecovery {
+    next: u64,
+}
+impl PaintRecovery {
+    fn new_scene(&mut self, now: u64) {
+        self.next = now + 320;
+    }
+    fn first_idr(&mut self, now: u64) {
+        self.next = self.next.max(now + 320);
+    }
+    fn request(&mut self, now: u64, painted: bool) -> bool {
+        if painted || now < self.next {
+            return false;
+        }
+        self.next = now + 1000;
+        true
+    }
+}
 fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<State>) -> Check<()> {
     let mut hidden = 0;
     let mut last = None;
@@ -343,7 +361,7 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
     // blank until the decoder returns pixels. Keep asking for a fresh IDR
     // on stationary sources until it does.
     let mut admitted = None;
-    let mut resync = 0;
+    let mut recovery = PaintRecovery::default();
     loop {
         let now = clock();
         let (scene, hide) = {
@@ -369,7 +387,7 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
             if hide != hidden || remote != last.and_then(|v: View| v.remote) {
                 admitted = None;
                 s.dimensions = None;
-                resync = now + FIRST_PAINT_GRACE_MS;
+                recovery.new_scene(now);
             }
             s.local.select(view.and_then(|v| v.local));
             s.local.queued.take()
@@ -408,22 +426,20 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
                         if admitted != dims {
                             admitted = dims;
                             s.dimensions = None;
-                            resync = resync.max(now + FIRST_PAINT_GRACE_MS);
+                            recovery.first_idr(now);
                         }
                         drop(s);
                         send_picture(&mut out, &surface, track, m, false, &bytes)?;
                     }
                 }
             }
-            if now >= resync
-                && (admitted.is_none()
-                    || shared.lock().map_err(|_| "Presentation state")?.dimensions != admitted)
-            {
+            let painted = admitted.is_some()
+                && shared.lock().map_err(|_| "Presentation state")?.dimensions == admitted;
+            if recovery.request(now, painted) {
                 let _ = voice::video(
                     handle,
                     &format!(r#"{{"op":"keyframe","generation":{}}}"#, track.generation),
                 );
-                resync = now + 1000;
             }
         }
         if let (Some(track), Some((m, bytes))) = (view.and_then(|v| v.local), local)
