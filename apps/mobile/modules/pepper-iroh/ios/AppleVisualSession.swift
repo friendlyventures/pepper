@@ -257,16 +257,16 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard #available(iOS 27, *) else { resolve(false); return }
     guard foreground, reconcile()?.local == "off", screen == nil, camera == nil, completion == nil else {
       resolve(false)
       return
     }
     let authorized = generation
-    let chooser = CallScreen(valid: { [weak self] in
+    let valid = { [weak self] in
       guard let self, let state = self.port.status() else { return false }
       return !self.closed && state.ready && state.generation == authorized
-    }, selected: { [weak self] in
+    }
+    let selected: () -> ((AppleVideoEncoder.Frame) -> Bool)? = { [weak self] in
       guard let self, let callback = self.selection,
             self.reconcile()?.local == "off", self.generation == authorized,
             let token = self.port.source("screen", generation: authorized) else { return nil }
@@ -276,7 +276,18 @@ private struct VideoPort {
       return { [port = self.port] frame in
         port.send(frame, generation: authorized, epoch: token, kind: 2)
       }
-    }, stopped: { [weak self] in self?.stopScreen(signal: true) })
+    }
+    let stopped: () -> Void = { [weak self] in self?.stopScreen(signal: true) }
+    #if os(iOS)
+    let chooser: any IOSScreenSelection
+    if #available(iOS 27, *) {
+      chooser = CallScreen(valid: valid, selected: selected, stopped: stopped)
+    } else {
+      chooser = LegacyScreen(valid: valid, selected: selected, stopped: stopped)
+    }
+    #else
+    let chooser = CallScreen(valid: valid, selected: selected, stopped: stopped)
+    #endif
     selection = resolve
     screen = chooser
     chooser.present()

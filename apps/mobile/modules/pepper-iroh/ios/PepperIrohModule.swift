@@ -12,10 +12,13 @@ public final class PepperIrohModule: Module {
   private var ringObserver: NSObjectProtocol?
 
   private static var canShare: Bool {
-    guard #available(iOS 27, *), AppleVisualSession.supported,
-          SCContentSharingPicker.shared.isAvailable else { return false }
-    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
-    return modes?.contains("audio") == true && modes?.contains("screen-capture") == true
+    guard AppleVisualSession.supported,
+          let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String],
+          modes.contains("audio") else { return false }
+    if #available(iOS 27, *) {
+      return modes.contains("screen-capture") && SCContentSharingPicker.shared.isAvailable
+    }
+    return LegacyScreen.available
   }
 
   deinit {

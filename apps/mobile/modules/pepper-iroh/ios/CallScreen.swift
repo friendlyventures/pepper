@@ -4,6 +4,7 @@ import UIKit
 
 // Keep iOS 16–26 call sessions free of strong references to iOS 27 types.
 @MainActor protocol IOSScreenSelection: AnyObject {
+  func present()
   func close()
   func requestIDR()
 }

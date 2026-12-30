@@ -99,6 +99,7 @@
       "./modules/pepper-preview/withPreview.js",
       "./modules/pepper-iroh/withIncomingCalls.js",
       "./modules/pepper-share/withShare.js",
+      "./modules/pepper-broadcast/withBroadcast.js",
       "./modules/pepper-actions/withAndroidShare.js",
       "./modules/pepper-actions/withPhotoSave.js",
       "./modules/pepper-layout/withKeyboardTracking.js",

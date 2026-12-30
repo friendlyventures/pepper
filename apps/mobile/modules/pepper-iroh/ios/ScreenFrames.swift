@@ -167,11 +167,11 @@ final class ScreenRotation {
   private let converted = ScreenPool()
   private let rotated = ScreenPool()
 
-  func apply(_ image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation) -> CVPixelBuffer? {
+  func apply(_ image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, copy: Bool = false) -> CVPixelBuffer? {
     let source = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
     guard let size = ScreenFrames.size(points: source, scale: 1) else { return nil }
     var normalized = image
-    if source != size || CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
+    if copy || source != size || CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
       if transfer == nil, VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) != noErr {
         return nil
       }
