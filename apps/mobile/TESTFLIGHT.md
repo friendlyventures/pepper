@@ -1,7 +1,5 @@
-Share a place from Google Maps. Choose Pepper and check that the place link appears before you select a conversation and tap Send. Try a web page from Safari and a photo from Photos too.
+Share a Google Maps link through the iOS share sheet. Choose Pepper and select a conversation. Check that the right place is queued, then open the link in the chat. On Pepper Node 1.1.8 or later, look for the place name and address when available.
 
-Press and hold a message near the top or bottom of a chat. Choose a reaction or dismiss the menu. Tap a shared location, then swipe down and check that you return to the same spot.
+Press and hold a tall photo near the top of a chat. Watch the edges of the photo as the reaction menu opens and closes.
 
-Start a voice or video call. Listen for the difference between calling, ringing and a failed call. Drag your camera preview to another corner. Check that both pictures keep moving after you flip cameras. In a direct call, switch between your camera and screen sharing, then return to voice. Try answering a voice call from the lock screen and opening Pepper on the same phone.
-
-Add Pinned chats and Shortcuts to your Home Screen. Try “Write a message in Pepper” with Siri. Check the recipient and message before you tap Send.
+In Saved Messages, send three short messages. Delete the middle one and then the last one. Check that the messages above move smoothly and the composer stays in place.
