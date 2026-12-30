@@ -47,7 +47,9 @@ async fn link() -> Result<()> {
         .call(APPROVE, owner_key.assertion(&start, &owner_key), 401)
         .await?;
 
-    let start = phone.call(LINK, request.clone(), 200).await?;
+    let start = phone
+        .call(LINK, json!({"platform":"linux", "verifier":verifier}), 200)
+        .await?;
     assert_eq!(start["nodeId"], node_id);
     let proof = key.assertion(&start, &key);
     let approval = phone.call(APPROVE, proof.clone(), 200).await?;
