@@ -21,10 +21,10 @@ from pathlib import Path
 import sys
 file = Path(sys.argv[1])
 source = file.read_text()
-key = "(self.visual.get().is_some(), cfg!(test))"
+key = "(capable, cfg!(test))"
 if source.count(key) != 1 or "VoiceEndpoint::bind_video_loopback(" not in source:
     raise SystemExit("Review the loopback bind before running this test.")
-file.write_text(source.replace(key, "(self.visual.get().is_some(), true)"))
+file.write_text(source.replace(key, "(capable, true)"))
 PY
 
 # Reuse dependencies, but never use a hard link or a shared package target.
