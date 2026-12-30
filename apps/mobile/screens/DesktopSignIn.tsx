@@ -64,7 +64,7 @@ export function DesktopSignIn({ notice, device, account, endpoint, scanned, clos
   }
 
   const title = !endpoint ? 'Link desktop' : stage.type === 'review'
-    ? stage.hello.platform === 'macos' ? 'Sign in on Mac?' : 'Sign in on Windows?'
+    ? stage.hello.platform === 'macos' ? 'Sign in on Mac?' : stage.hello.platform === 'linux' ? 'Sign in on Linux?' : 'Sign in on Windows?'
     : stage.type === 'checking' ? 'Checking sign-in code…'
     : stage.type === 'approved' ? 'Sign-in approved' : 'Couldn’t confirm sign-in';
   return (
