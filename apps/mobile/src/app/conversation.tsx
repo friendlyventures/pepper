@@ -318,6 +318,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
+                  mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />}
                   outgoing={outgoing} flushArtwork={!joinTop && !item.image && !item.attachment && !stack} />
               </View>;
               const contents = <>

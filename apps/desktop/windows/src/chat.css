@@ -743,6 +743,11 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-row[data-mine="true"] .chat-card span { color: var(--outgoingNote); }
 .chat-card span, .chat-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .chat-card strong { font-weight: 600; -webkit-line-clamp: 3; }
+.chat-card:first-child [data-place], .chat-author + .chat-card [data-place] { padding-top: var(--bubble-y); }
+.chat-card [data-place] strong { font-size: 14px; }
+.chat-row .chat-card [data-place] .chat-address { color: inherit; font-size: 13px; -webkit-line-clamp: 3; }
+.chat-card [data-place] small { display: flex; align-items: center; gap: 4px; padding-top: 2px; }
+.chat-card:has(button + button) [data-place] :is(strong, .chat-address) { margin-right: 28px; }
 .chat-card button + button { position: absolute; width: 24px; height: 24px; right: 3px; top: 3px; opacity: 0; background: var(--panel); }
 .chat-reactions {
   position: relative;

@@ -4,7 +4,7 @@ import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer'
 import { LocationCard, LocationViewer } from './Location';
 import { MapPreviewsEnabled } from './LocationMap';
 import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
@@ -822,12 +822,20 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />
         </div>}
         {card && <div className="chat-card" inert={!!selection} style={{ width: card.width }}>
-          <button onClick={() => openLink(card.link)} title={card.link.href}>
-            {card.artwork && <img src={card.artwork.uri} alt="" draggable={false}
-              style={{ aspectRatio: card.artwork.aspectRatio }} />}
-            <small>{card.link.host}</small>
-            <strong>{card.page.title}</strong>
-            {!card.artwork && card.page.description && <span>{card.page.description}</span>}
+          <button onClick={() => openLink(card.link)} title={card.link.href} aria-label={card.place && card.label}
+            data-place={card.place && true}>
+            {card.place ? <>
+              <strong dir="auto">{card.place.name}</strong>
+              {card.place.address && <span dir="auto" className="chat-address">{card.place.address}</span>}
+              {card.place.details && <span dir="auto">{card.place.details}</span>}
+              <small><MapPin size={13} aria-hidden="true"/>{card.link.host}</small>
+            </> : <>
+              {card.artwork && <img src={card.artwork.uri} alt="" draggable={false}
+                style={{ aspectRatio: card.artwork.aspectRatio }} />}
+              <small>{card.link.host}</small>
+              <strong>{card.page.title}</strong>
+              {!card.artwork && card.page.description && <span>{card.page.description}</span>}
+            </>}
           </button>
           {removable && <button aria-label="Remove preview" onClick={() => {
             try { removeLinkPreview(caption); } catch { report('Couldn’t remove preview.'); }
