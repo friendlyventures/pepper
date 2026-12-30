@@ -26,12 +26,17 @@ probe=$("$helper" --voice-input)
 test -z "$probe"
 pactl load-module module-remap-source master=pepper_out.monitor source_name=pepper_test
 pactl set-default-source pepper_test
+# The remap module owns a source-output even without application clients.
+# Check for leaked streams against that baseline, ignoring idle/running state.
+streams() { pactl list short "$1" | cut -f1-4; }
+inputs=$(streams source-outputs)
+outputs=$(streams sink-inputs)
 test "$("$helper" --voice-input)" = ready
-test -z "$(pactl list short source-outputs)"
-test -z "$(pactl list short sink-inputs)"
+test "$(streams source-outputs)" = "$inputs"
+test "$(streams sink-inputs)" = "$outputs"
 # Drive a synthetic test through the real native callback boundary.
 here=$(dirname "$(realpath "$0")")
 cc -std=gnu11 -Wall -Wextra -Werror -O2 "$here/pulse.c" -lpulse -o "$runtime/check"
 "$runtime/check"
-test -z "$(pactl list short source-outputs)"
-test -z "$(pactl list short sink-inputs)"
+test "$(streams source-outputs)" = "$inputs"
+test "$(streams sink-inputs)" = "$outputs"
