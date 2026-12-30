@@ -35,38 +35,24 @@ export const home = /* HTML */ `
           <a class="line source" href="https://github.com/friendlyventures/pepper">Open source</a>
         </div>
       </div>
-      <div class="story" role="group" aria-label="A conversation with Maya">
-        <div class="firstmsg"><span class="sr">Maya: </span>Who jumped in first?</div>
-        <div class="answer">
-          <span class="sr">You: </span>
-          <img src="/site/splash.webp" width="840" height="560" alt="A dog racing down the dock" />
-          <div class="caption">Guess.</div>
-          <div class="reaction" role="img" aria-label="Maya reacted with a heart">
-            <span aria-hidden="true">❤️</span><span class="initial" aria-hidden="true">M</span>
+      <div class="example">
+        <div class="story" role="group" aria-label="A conversation with Maya">
+          <div class="firstmsg"><span class="sr">Maya: </span>Who jumped in first?</div>
+          <div class="answer">
+            <span class="sr">You: </span>
+            <img src="/site/splash.webp" width="840" height="560" alt="A dog racing down the dock" />
+            <div class="caption">Guess.</div>
+            <div class="reaction" role="img" aria-label="Maya reacted with a heart">
+              <span aria-hidden="true">❤️</span><span class="initial" aria-hidden="true">M</span>
+            </div>
           </div>
-        </div>
-        <div class="receipt"><strong>Read</strong> <time datetime="15:45">15:45</time></div>
-      </div>
-    </section>
-    <section class="movie" id="watch" aria-labelledby="film-title" tabindex="-1">
-      <div class="in screening">
-        <h2 id="film-title">A day at <em>the lake.</em></h2>
-        <div class="cinema">
-          <div class="stage">
-            <video muted playsinline preload="none" aria-label="Pepper on iPhone" aria-describedby="demo-summary"></video>
-            <a class="film-file" href="/site/overview.mp4">
-              <img loading="lazy" src="/site/overview.webp" width="900" height="1600" alt="Play the film" />
-            </a>
-          </div>
-          <div class="console" hidden>
-            <button class="simple" aria-label="Play video"><span></span></button>
-            <span class="elapsed">0:00</span>
-            <input aria-label="Video position" type="range" min="0" value="0" max="100" step="any" disabled />
-            <span class="total">0:23</span>
-          </div>
-          <p class="film-error" role="alert" hidden>Video unavailable. <a href="/site/overview.mp4">Open the film</a></p>
+          <div class="receipt"><strong>Read</strong> <time datetime="15:45">15:45</time></div>
         </div>
       </div>
+      <a class="movie" id="watch" href="/site/overview.mp4" aria-label="Play video" aria-describedby="demo-summary">
+        <video muted playsinline preload="none" aria-hidden="true"></video>
+        <img loading="lazy" src="/site/overview.webp" width="900" height="1600" alt="" />
+      </a>
       <span hidden id="demo-summary">
         “How’s the water?” Maya sends a photo of her dog racing down the dock. “Finn’s testing it.”
         A long press adds a heart. “And he’s back.” Finn shakes himself dry in the next photo.
