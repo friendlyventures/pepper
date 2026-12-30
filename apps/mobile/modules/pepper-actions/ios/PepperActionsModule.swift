@@ -24,7 +24,15 @@ public final class PepperActionsModule: Module {
       let cycle = Locale.autoupdatingCurrent.hourCycle
       return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
     }
-    Events("onImagePaste", "onVoiceEnd")
+    Events("onImagePaste", "onVoiceEnd", "onAssistantRequest")
+    AsyncFunction("takeAssistantRequest") { [weak self] () -> [String: String]? in
+      MainActor.assumeIsolated {
+        // Subscribe and drain atomically so a shortcut arriving during JS
+        // startup cannot fall between reading the inbox and observing it.
+        AssistantInbox.shared.notify = { [weak self] in self?.sendEvent("onAssistantRequest", [:]) }
+        return AssistantInbox.shared.take()
+      }
+    }.runOnQueue(.main)
     AsyncFunction("exportDraftMedia") { (id: String, options: [String: Any]) async throws -> [String: Any] in
       try await DraftMedia.shared.export(id, options: options)
     }
