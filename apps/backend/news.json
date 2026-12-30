@@ -98,5 +98,17 @@
       "height": 900,
       "alt": "The call bar shows River Park’s name, a timer, mute and end buttons. The chat below stays open with “I see you!” ready to send."
     }
+  },
+  {
+    "id": 9,
+    "publishedAt": "2026-12-30T01:50:02Z",
+    "title": "Share your screen during a call",
+    "body": "Open Pepper on both devices and start a direct video call. Choose Share on Mac or Windows, or Share screen on iPhone, iPad or Android 14 and later. You can stop sharing and keep talking.",
+    "media": {
+      "image": "share-screen.png",
+      "width": 900,
+      "height": 900,
+      "alt": "The Android call controls show Share screen beside Turn camera off. On the Mac, Maya’s shared screen shows when to meet at the trailhead."
+    }
   }
 ]

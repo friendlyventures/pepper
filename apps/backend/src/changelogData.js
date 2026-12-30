@@ -1,6 +1,41 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'desktop-video-calls', builds: { mac: '1.1.20', windows: '1.1.18' },
+    changes: [
+      'Open Pepper on both devices and choose Video call in a contact’s chat.',
+      'You can answer with audio only and turn on your camera later.',
+      'On a direct call, choose Share to show a window or display without sending its sound.',
+      'To start a voice call in a three-person group, all three people need compatible apps open and accounts on the same Pepper Node.',
+      'Select a call in the conversation to call your contact back.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'group-call-audio', builds: { ios: '1.1.6 · Internal TestFlight build 25', android: '1.1.6 · Google Play internal build 15' },
+    changes: [
+      'On iOS and iPadOS 16.4 through 26, choose Share screen, tap the broadcast button and select Start Broadcast.',
+      'You can choose where you hear a three-person call and see who is still talking after the person who started it leaves.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'mobile-video-calls', builds: { ios: '1.1.5 · Internal TestFlight build 24', android: '1.1.5 · Google Play internal build 14' },
+    changes: [
+      'With both apps open, you can make a direct video call or answer with audio only on supported devices.',
+      'Choose Share screen during a direct call on iOS or iPadOS 27 or later, or Android 14 or later.',
+      'Calls answered from the lock screen stay voice only.',
+      'You can start a voice call in a three-person group when everyone has Pepper open and uses the same Pepper Node.',
+      'Tap a call in a chat to call your contact back.',
+      'Open the menu in Chats to see recent calls and missed calls.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'call-setup', builds: { ios: 'App update', android: 'App update' },
+    changes: [
+      'On Pepper 1.1.4, you can start a call without a separate first-call notice.',
+      'If you already allow notifications and microphone access, Pepper tries to set up incoming calls unless you turned them off.',
+    ],
+  },
+  {
     date: '2026-12-29', id: 'voice-call-audio', builds: { ios: '1.1.4 · Internal TestFlight build 23', android: '1.1.4 · Google Play internal build 13', mac: '1.1.18', windows: '1.1.17' },
     changes: [
       'Update both apps so either device can make the direct audio connection after you answer.',
