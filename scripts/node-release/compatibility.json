@@ -1,5 +1,5 @@
 {
-  "version": "1.1.8",
+  "version": "1.1.9",
   "minimum": "0.66.0",
-  "notes": "Show place details for supported map links shared from updated Pepper apps. The original link still opens when a preview is unavailable."
+  "notes": "Compatible phones can ring for video calls while locked. Answering from the lock screen starts with audio only. Open Pepper to turn on your camera."
 }
