@@ -147,10 +147,10 @@ impl Pair {
         Ok(())
     }
 
-    pub(super) fn renew(&mut self, side: usize, caps: Option<Media>, local_pair: bool) {
+    pub(super) fn renew(&mut self, side: usize, caps: Option<Media>, local_pair: bool) -> bool {
         let track = &mut self.tracks[side];
         if track.caps == caps {
-            return;
+            return false;
         }
         track.caps = caps;
         track.revision += 1;
@@ -166,6 +166,7 @@ impl Pair {
         if local_pair || side == 0 {
             self.arbitrate();
         }
+        true
     }
 
     fn reconcile(&mut self, side: usize) {
@@ -214,8 +215,11 @@ impl Pair {
         Ok(true)
     }
 
+    pub(super) fn has_caps(&self, side: usize) -> bool {
+        self.tracks[side].caps.is_some()
+    }
+
     pub(super) fn describe(&self, active: &mut Value, side: usize, connected: bool) {
-        active["mode"] = json!(self.mode);
         let local = self.tracks[side];
         let peer = self.tracks[1 - side];
         if let Some(own) = local.caps {

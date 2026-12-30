@@ -169,6 +169,7 @@ pub(super) async fn probe(home: &Shared, token: &str, peer: EndpointId) -> Resul
                     &local,
                     &token,
                     Request::Sync {
+                        adopt_visual: None,
                         holding: None,
                         media: None,
                         after: None,
@@ -270,8 +271,11 @@ impl Session {
     pub(super) fn supports_ringing(&self) -> bool {
         self.protocol == Protocol::Ringback
     }
+    pub(super) fn supports_media(&self) -> bool {
+        self.protocol != Protocol::Voice
+    }
     pub(super) fn update(&self, call: &Call) {
-        let extended = self.protocol != Protocol::Voice;
+        let extended = self.supports_media();
         if call.answered.is_none() {
             // Send the selected caller's current intent with the invitation.
             // A later camera-off tap supersedes any ring still in flight.
