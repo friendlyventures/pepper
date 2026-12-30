@@ -170,7 +170,16 @@ async function runSmoke(page) {
     console.log('Checking ' + name);
     await waitFor(`${query(selector)}?.getClientRects().length`);
     await delay(500);
-    const image = await page.capturePage();
+    const image = await page.capturePage().catch(async error => {
+      // A first-frame compositor copy can fail on Linux virtual displays.
+      // Retry the snapshot once, without replaying any UI action.
+      if (!linux || error?.message !== 'UnknownVizError') throw error;
+      console.warn('Retrying Linux screenshot after UnknownVizError:', name);
+      page.invalidate();
+      await delay(250);
+      await waitFor(`${query(selector)}?.getClientRects().length`);
+      return page.capturePage();
+    });
     if (image.isEmpty()) throw new Error('Missing screenshot');
     await fs.promises.writeFile(path.join(screenshots, name + '.png'), image.toPNG());
   }
