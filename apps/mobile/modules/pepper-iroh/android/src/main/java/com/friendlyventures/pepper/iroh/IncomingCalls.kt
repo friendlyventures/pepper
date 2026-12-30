@@ -31,6 +31,8 @@ internal object IncomingCalls {
     var service: RingService? = null
     var system: SystemCall? = null
     var audio: VoiceAudioIO? = null
+    var pump = 0L
+    @Volatile var visual: RingVisual? = null
     var posted = false
     var acknowledged = false
     var visibleAfter = Long.MAX_VALUE
@@ -39,6 +41,33 @@ internal object IncomingCalls {
   }
 
   @Volatile private var session: Session? = null
+  class RingVisual(val owner: PepperIrohModule, val id: String, val session: CallVideoSession)
+
+  fun visual(owner: PepperIrohModule) = session?.visual?.takeIf { it.owner === owner }
+
+  // On the serial ringing worker only. Keep all authority, audio and the
+  // deadline with the authenticated system winner. Never activate a handle
+  // just because the app came to the foreground or received a wake.
+  fun adoptVisual(owner: PepperIrohModule, id: String, event: String,
+                  open: (Long) -> CallVideoSession?): Boolean {
+    val s = session ?: return false
+    if (s.ticket.event != event || s.progress.callId != id || !s.progress.answered ||
+        s.progress.state != "connected" || s.pump == 0L || !s.lease.running ||
+        !s.lease.valid() || s.service?.stopped != false || VoiceAudioIO.routes(id) == null ||
+        listener.get() !== owner) return false
+    s.visual?.let { return it.owner === owner }
+    val video = open(s.pump) ?: return false
+    s.visual = RingVisual(owner, id, video)
+    return true
+  }
+
+  fun detachVisual(owner: PepperIrohModule) {
+    val s = session ?: return
+    val video = s.visual?.takeIf { it.owner === owner } ?: return
+    s.visual = null
+    video.session.close()
+  }
+
   // A retiring Telecom call can own audio briefly after Pepper has closed
   // it. Recheck on the serial worker without blocking stops or answers.
   private class Opening(val inbox: RingInbox, val ticket: Invitation, val fresh: Boolean)
@@ -424,7 +453,9 @@ internal object IncomingCalls {
       if (s.audio == null) {
         val io = VoiceAudioIO(s.app, 0L, s.lease, {
           worker.execute { if (session === s) finish(s) }
-        }, activate = { if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted) },
+        }, activate = {
+          if (service.stopped) 0L else RingNative.audio(s.handle, true, s.muted).also { s.pump = it }
+        },
           retained = { !service.stopped }, callId = checkNotNull(s.progress.callId), system = s.system)
         s.audio = io
         // The authenticated winner stops a voice note for handoff now.
@@ -455,6 +486,7 @@ internal object IncomingCalls {
     if (!s.posted && !s.progress.answered) wake(s.app, "failed")
     s.system?.close()
     s.lease.finish()
+    s.visual?.session?.close()
     RingNative.audio(s.handle, false, true)
     RingNative.close(s.handle)
     runCatching { s.audio?.close() }

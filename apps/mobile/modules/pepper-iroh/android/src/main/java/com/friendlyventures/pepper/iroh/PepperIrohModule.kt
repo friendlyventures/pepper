@@ -201,6 +201,33 @@ class PepperIrohModule : Module() {
     appContext.reactContext?.checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED
 
   private fun visuals(id: String) = voice.visual(id) as? CallVideoSession
+    ?: IncomingCalls.visual(this)?.takeIf { it.id == id }?.session
+
+  private fun videoSession(id: String, handle: Long): CallVideoSession {
+    val context = checkNotNull(appContext.reactContext).applicationContext
+    return CallVideoSession(id, handle, displays, ::hasCameraPermission, { handler ->
+      CameraInput(context, handler) {
+        @Suppress("DEPRECATION")
+        (appContext.currentActivity?.windowManager?.defaultDisplay?.rotation ?: 0) * 90
+      }
+    })
+  }
+
+  private fun adoptVisual(id: String, event: String): Boolean {
+    val app = appContext.reactContext ?: return false
+    fun allowed() = foreground && app.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+      app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+    if (!allowed() || !(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)) return false
+    fun open(handle: Long): CallVideoSession? {
+      val video = videoSession(id, handle)
+      if (!video.adopt()) return null
+      if (allowed()) return video
+      video.close()
+      return null
+    }
+    if (event.isEmpty()) return voice.adoptVisual(id, ::open)
+    return supportsRinging && IncomingCalls.adoptVisual(this, id, event, ::open)
+  }
 
   // The OS dialog pauses the host. Only that specific prompt may preserve
   // an existing audio session, and only until stop, timeout, or a decision.
@@ -536,10 +563,12 @@ class PepperIrohModule : Module() {
       main.post {
         if (received) finishPermission(true)
         voice.lease()?.let { visuals(it.id)?.resumeVisual() }
+        IncomingCalls.visual(this@PepperIrohModule)?.session?.resumeVisual()
         upgrade?.takeIf { it.returned }?.finish(true)
       }
     }
     OnActivityEntersBackground {
+      IncomingCalls.visual(this@PepperIrohModule)?.session?.pauseVisual()
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       group.close()
@@ -550,6 +579,7 @@ class PepperIrohModule : Module() {
       else voice.suspendAudio()
     }
     OnActivityDestroys {
+      IncomingCalls.visual(this@PepperIrohModule)?.session?.pauseVisual()
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       group.close()
@@ -560,6 +590,7 @@ class PepperIrohModule : Module() {
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       if (IncomingCalls.listener.get() === this@PepperIrohModule) IncomingCalls.listener.clear()
+      if (supportsRinging) IncomingCalls.worker.execute { IncomingCalls.detachVisual(this@PepperIrohModule) }
       group.close()
       voice.suspendAudio(destroy = true)
       main.post { finishPermission(false); upgrade?.finish(false) }
@@ -648,18 +679,13 @@ class PepperIrohModule : Module() {
       val request = upgrade
       request != null && request.id == id && visuals(id) === request.session
     }
+    AsyncFunction("voiceAdoptVisual") { id: String, event: String, promise: Promise ->
+      ringWork(promise) { adoptVisual(id, event) }
+    }
     AsyncFunction("voiceOpenMedia") Coroutine { id: String, caller: Boolean ->
       check(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)
-      val context = checkNotNull(appContext.reactContext).applicationContext
       withContext(Dispatchers.IO) {
-        voice.open(id, caller) { handle ->
-          CallVideoSession(id, handle, displays, ::hasCameraPermission, { handler ->
-            CameraInput(context, handler) {
-              @Suppress("DEPRECATION")
-              (appContext.currentActivity?.windowManager?.defaultDisplay?.rotation ?: 0) * 90
-            }
-          })
-        }
+        voice.open(id, caller) { videoSession(id, it) }
       }
     }
     AsyncFunction("voiceCamera") { id: String, enabled: Boolean, promise: Promise ->

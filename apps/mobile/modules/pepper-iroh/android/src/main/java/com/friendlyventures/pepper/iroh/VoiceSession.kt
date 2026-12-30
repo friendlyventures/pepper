@@ -257,6 +257,18 @@ internal class VoiceSession(
   fun visual(id: String): VoiceVisual? =
     current?.takeIf { it.id == id && it.phase == Phase.RUNNING }?.visual
 
+  // Attach to this exact caller's existing transport, without consuming
+  // another permission grant or reopening either audio stream.
+  @Synchronized
+  fun adoptVisual(id: String, open: (Long) -> VoiceVisual?): Boolean {
+    val call = current ?: return false
+    if (call.id != id || !call.lease.outgoing || !call.lease.valid() ||
+        call.phase != Phase.RUNNING || !authorized()) return false
+    if (call.visual != null) return true
+    call.visual = open(call.handle) ?: return false
+    return true
+  }
+
   @Synchronized
   fun mute(id: String, muted: Boolean): Boolean {
     val call = current ?: return false
