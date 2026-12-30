@@ -1816,11 +1816,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     </DeletionMotion>
     </BubbleIDs.Provider>
     </CodeClipboard>
-    {/* Fade the transcript into its own canvas in the gaps between controls.
-        RN panes are not NSSplitViewItem accessories, so AppKit cannot provide
-        their scroll edge. Stop exactly at the reading insets. */}
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: transcriptTop,
-      experimental_backgroundImage: `linear-gradient(to bottom, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
+    {/* Toolbar glass provides contrast locally. Only fade beneath the composer. */}
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: footerHeight,
       experimental_backgroundImage: `linear-gradient(to top, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
     <Animated.View testID="conversation-toolbar" pointerEvents="box-none"
