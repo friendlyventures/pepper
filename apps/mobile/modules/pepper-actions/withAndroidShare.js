@@ -12,6 +12,14 @@ const withShareManifest = config => withAndroidManifest(config, mod => {
     }
   }
   const filters = activity['intent-filter'] ??= [];
+  // Android 13+ checks the filters even for explicit external intents.
+  const assistant = ['SEARCH', 'MESSAGE', 'CALL'].map(name => 'com.friendlyventures.pepper.assistant.' + name);
+  if (!filters.some(filter => filter.action?.some(item => item.$['android:name'] === assistant[0]))) {
+    filters.push({
+      action: assistant.map(name => ({ $: { 'android:name': name } })),
+      category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+    });
+  }
   for (const action of ['android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE']) {
     if (filters.some(filter => filter.action?.some(item => item.$['android:name'] === action))) continue;
     // Single streams can be sent as original files, just like the file picker.
@@ -29,19 +37,31 @@ const withShareManifest = config => withAndroidManifest(config, mod => {
 // Intercept before Expo drops savedInstanceState or forwards to a React
 // context that may not yet exist when a singleTask activity is restored.
 module.exports = config => withMainActivity(withShareManifest(config), mod => {
-  const source = mod.modResults.contents;
+  let source = mod.modResults.contents;
   const receive = 'com.friendlyventures.pepper.actions.IncomingShare.receive';
-  if (source.includes(receive)) return mod;
-  const start = '  override fun onCreate(savedInstanceState: Bundle?) {';
-  if (mod.modResults.language !== 'kt' || !source.includes(start) || source.includes('override fun onNewIntent(')) {
-    throw new Error('Review MainActivity lifecycle hooks for Android sharing');
-  }
-  mod.modResults.contents = source.replace(start, `  override fun onNewIntent(intent: android.content.Intent) {
+  const assistant = 'com.friendlyventures.pepper.actions.AssistantRequests.receive';
+  if (!source.includes(receive)) {
+    const start = '  override fun onCreate(savedInstanceState: Bundle?) {';
+    if (mod.modResults.language !== 'kt' || !source.includes(start) || source.includes('override fun onNewIntent(')) {
+      throw new Error('Review MainActivity lifecycle hooks for Android sharing');
+    }
+    source = source.replace(start, `  override fun onNewIntent(intent: android.content.Intent) {
     ${receive}(this, intent, false)
     super.onNewIntent(intent)
   }
 
 ${start}
     ${receive}(this, intent, savedInstanceState != null)`);
+  }
+  // Incremental prebuild may already have the share hooks. Pass the same
+  // restoration flag so Android cannot replay a request after process death.
+  for (const restored of ['false', 'savedInstanceState != null']) {
+    const args = `(this, intent, ${restored})`;
+    if (!source.includes(receive + args)) throw new Error('Review Android sharing lifecycle hooks');
+    if (!source.includes(assistant + args)) {
+      source = source.replace(receive + args, assistant + args + '\n    ' + receive + args);
+    }
+  }
+  mod.modResults.contents = source;
   return mod;
 });

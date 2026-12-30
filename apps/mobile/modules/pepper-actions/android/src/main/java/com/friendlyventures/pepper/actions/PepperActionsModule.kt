@@ -68,10 +68,12 @@ class PepperActionsModule : Module() {
       val display = withContext(Dispatchers.Main) { appContext.currentActivity?.window?.decorView?.display }
       withContext(Dispatchers.Default) { canPlayHdrVideo(display, width, height) }
     }
-    Events("onImagePaste", "onVoiceEnd", "onShare")
+    Events("onImagePaste", "onVoiceEnd", "onShare", "onAssistantRequest")
     OnNewIntent { _ ->
+      if (AssistantRequests.hasPending()) sendEvent("onAssistantRequest", emptyMap<String, Any>())
       if (shares.hasPending()) sendEvent("onShare", emptyMap<String, Any>())
     }
+    AsyncFunction("takeAssistantRequest") { AssistantRequests.take(context) }.runOnQueue(Queues.MAIN)
     AsyncFunction("pendingShare") Coroutine { ->
       withContext(Dispatchers.Main) { shares.pending(appContext) }
     }
@@ -89,12 +91,18 @@ class PepperActionsModule : Module() {
       withContext(Dispatchers.IO) { selectionShare.abort(id) }
     }
     AsyncFunction("syncShareTargets") Coroutine { accountId: String, targets: List<ShareTarget> ->
-      withContext(Dispatchers.Main) { shares.bind(accountId) }
+      withContext(Dispatchers.Main) {
+        AssistantRequests.bind(accountId)
+        shares.bind(accountId)
+      }
       withContext(Dispatchers.IO) { ShareShortcuts.sync(context, accountId, targets) }
     }
     AsyncFunction("donateShare") { accountId: String, peer: String -> ShareShortcuts.used(context, accountId, peer) }
     AsyncFunction("clearShareTargets") Coroutine { ->
-      withContext(Dispatchers.Main) { shares.bind(null) }
+      withContext(Dispatchers.Main) {
+        AssistantRequests.bind(null)
+        shares.bind(null)
+      }
       withContext(Dispatchers.IO) { ShareShortcuts.sync(context, null, emptyList()) }
     }
     AsyncFunction("prepareCameraCapture") Coroutine { uri: String, video: Boolean ->
