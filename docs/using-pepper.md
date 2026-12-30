@@ -26,7 +26,7 @@ During a call, open the audio menu to choose a speaker, wired headphones or a pa
 
 Choose **Mute** to silence your microphone. Minimize the call to keep chatting, then tap the call bar to return. **Reconnecting** means Pepper is trying to restore audio. If no route works within about 30 seconds, the call ends.
 
-Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
+Open the menu in Chats and choose **Calls** for recent and missed calls. Selecting a call opens the conversation. Recent call outcomes also appear beside your messages. **Call back** opens the same chooser as the phone button. Call history and missed status follow your account across paired devices. Microphone permission is specific to each device.
 
 ### Receive calls while your phone is locked
 
