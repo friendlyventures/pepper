@@ -491,7 +491,7 @@ internal object IncomingCalls {
       wake(s.app, "posted")
       s.visibleAfter = elapsed + 2000
       // Never add a raw wake or a resolving ticket to Telecom. The user's
-      // existing CallStyle notification remains the primary ring surface.
+      // existing call notification remains the primary ring surface.
       s.system = SystemCall.add(s.app, outgoing = false, answer = {
         session === s && s.ticket.valid(now()) && s.alerts.allowed() &&
           s.app.startForegroundService(Intent(s.app, RingService::class.java).setAction("answer")

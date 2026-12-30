@@ -41,7 +41,7 @@ internal interface SystemCall : AutoCloseable {
       if (!BuildConfig.CALL_CONTINUATION || Build.VERSION.SDK_INT < 34 ||
         !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELECOM) ||
         context.checkSelfPermission(MANAGE_OWN_CALLS) != PackageManager.PERMISSION_GRANTED) return null
-      // Only integrate calls that can post their own CallStyle notification.
+      // Only integrate calls that can post their own call notification.
       // Never use self-managed call privileges to bypass notification settings.
       return try {
         val notices = context.getSystemService(NotificationManager::class.java) ?: return null

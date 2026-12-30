@@ -136,9 +136,16 @@ internal class RingAlerts(private val context: Context) {
       Intent(context, RingService::class.java).setAction("answer").putExtra("nonce", ticket.nonce),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
     val decline = button("decline", ticket.nonce)
+    // Before Answer there is no foreground service, user-initiated job
+    // or full-screen intent. Android rejects a standalone CallStyle here.
+    // Keep the call channel, private identity and explicit native actions.
     fun alert(caller: Person) = base(INCOMING).setOnlyAlertOnce(update).setTimeoutAfter(remaining)
       .addExtras(Bundle().apply { putString(PRESENTATION, presentation) })
-      .setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer))
+      .setContentTitle(caller.name)
+      .setContentText("Incoming voice call")
+      .setLargeIcon(caller.icon)
+      .addAction(Notification.Action.Builder(null, "Decline", decline).build())
+      .addAction(Notification.Action.Builder(null, "Answer", answer).build())
     val generic = alert(person("Pepper voice call")).build()
     val notification = if (who == null) generic else alert(who).setPublicVersion(generic).build()
     manager.notify(RING_TAG, NOTICE, notification)
