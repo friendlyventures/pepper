@@ -32,10 +32,23 @@ async function until(check, reason) {
   assert.fail(reason);
 }
 
-function peer(caller) {
-  const child = spawn(helper, ['--voice'], { stdio: ['pipe', 'pipe', 'inherit', 'pipe', 'pipe'] });
+function client(visual) {
+  const stdio = ['pipe', 'pipe', 'inherit'];
+  if (visual) stdio.push('pipe', 'pipe');
+  const child = spawn(helper, ['--voice'], { stdio });
   clients.push(child);
   const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  async function send(command) {
+    child.stdin.write(JSON.stringify(command) + '\n');
+    const line = await replies.next();
+    assert(!line.done, 'helper exited during ' + command.op);
+    return JSON.parse(line.value);
+  }
+  return { child, send };
+}
+
+function peer(caller) {
+  const { child, send } = client(true);
   const frames = [];
   let buffer = Buffer.alloc(0);
   child.stdio[4].on('data', bytes => {
@@ -48,12 +61,6 @@ function peer(caller) {
       buffer = buffer.subarray(n + 34);
     }
   });
-  async function send(command) {
-    child.stdin.write(JSON.stringify(command) + '\n');
-    const line = await replies.next();
-    assert(!line.done, 'helper exited during ' + command.op);
-    return JSON.parse(line.value);
-  }
   let sequence = 0;
   async function visual(command) {
     const response = await send({ op: 'visual', sequence: ++sequence, json: JSON.stringify(command) });
@@ -80,14 +87,67 @@ function peer(caller) {
   return { send, offer, status, visual, frame, frames };
 }
 
-try {
+function checkOffer(offer) {
+  const ips = JSON.parse(offer).ips;
+  assert(ips.length && ips.every(ip => /^127\.0\.0\.1:\d+$/.test(ip)));
+}
+
+async function group() {
+  const people = await Promise.all([0, 1, 2].map(async () => {
+    const { send } = client(false);
+    assert.equal(await send({ op: 'groupOpen' }), true);
+    let sequence = 0;
+    async function control(command) {
+      const answer = await send({ op: 'group', sequence: ++sequence, json: JSON.stringify(command) });
+      assert.equal(answer.sequence, sequence);
+      if (command.op === 'offer') checkOffer(answer.result);
+      else assert.equal(answer.result, 'ok');
+      return answer.result;
+    }
+    await control({ op: 'lease', ms: 20000 });
+    return { send, control, edges: [] };
+  }));
+  const [a, b, c] = people;
+  async function connect(left, right) {
+    const edge = randomUUID();
+    const first = left.edges.push(edge);
+    const second = right.edges.push(edge);
+    const [one, two] = await Promise.all([
+      left.control({ op: 'offer', edge, slot: first, caller: true }),
+      right.control({ op: 'offer', edge, slot: second, caller: false }),
+    ]);
+    await Promise.all([
+      left.control({ op: 'connect', edge, slot: first, offer: two }),
+      right.control({ op: 'connect', edge, slot: second, offer: one }),
+    ]);
+  }
+  await connect(a, b);
+  await connect(a, c);
+  await connect(b, c);
+  assert.equal(streams(), baseline);
+  assert.deepEqual((await a.send({ op: 'outputs' })).names, []);
+  await Promise.all(people.map(({ control, edges: [first, second] }) =>
+    control({ op: 'admit', first, second, muted: false })));
+  await until(() => streams() === baseline + 3, 'missing admitted microphones');
+  assert.equal((await a.send({ op: 'outputs' })).names.length, 1);
+  await c.control({ op: 'mute', muted: true });
+  await until(() => streams() === baseline + 2, 'third microphone remained open');
+  for (const member of [a, b]) {
+    await member.control({ op: 'revoke', slot: 2, edge: member.edges[1] });
+    await member.control({ op: 'alive', slot: 1, edge: member.edges[0] });
+  }
+  await Promise.all(people.map(({ control, edges }) =>
+    control({ op: 'revoke', slot: 1, edge: edges[0] })));
+  await c.control({ op: 'revoke', slot: 2, edge: c.edges[1] });
+  await until(() => streams() === baseline, 'group microphones remained after revocation');
+  console.log('Linux native group passed: pending isolation, three peers, output, mute, revoke');
+}
+
+async function direct() {
   const a = peer(true);
   const b = peer(false);
   const [first, second] = await Promise.all([a.offer, b.offer]);
-  for (const offer of [first, second]) {
-    const ips = JSON.parse(offer).ips;
-    assert(ips.length && ips.every(ip => /^127\.0\.0\.1:\d+$/.test(ip)));
-  }
+  [first, second].forEach(checkOffer);
   assert.deepEqual(await Promise.all([
     a.send({ op: 'connect', offer: second, muted: true }),
     b.send({ op: 'connect', offer: first, muted: true }),
@@ -138,6 +198,10 @@ try {
   }
   for (const peer of [a, b]) assert.equal(await peer.send({ op: 'alive' }), true);
   console.log('Linux native loopback passed: microphone, mute, camera, revoke, screen, voice survival');
+}
+try {
+  if (process.argv[3] === '--group') await group();
+  else await direct();
 } finally {
   await Promise.all(clients.map(async child => {
     if (child.exitCode !== null || child.signalCode) return;

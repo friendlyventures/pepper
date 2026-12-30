@@ -41,6 +41,7 @@ cc -std=gnu11 -Wall -Wextra -Werror -O2 "$here/pulse.c" -lpulse -o "$runtime/che
 if [[ ${2:-} == --loopback ]]; then
   timeout 25s node "$here/loopback.mjs" "$helper"
   timeout 25s node "$here/loopback.mjs" "$helper" --upgrade
+  timeout 25s node "$here/loopback.mjs" "$helper" --group
 fi
 test "$(streams source-outputs)" = "$inputs"
 test "$(streams sink-inputs)" = "$outputs"
