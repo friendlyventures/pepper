@@ -150,14 +150,20 @@ final class AppleVideoEncoder {
       codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
       compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &encoder) == noErr,
       let encoder else { return nil }
+    // Some VideoToolbox encoders reject Constrained Baseline after a
+    // successful session creation. Keep the same H.264 baseline family
+    // and low-delay settings for both camera and screen on those encoders.
+    let profile = kVTCompressionPropertyKey_ProfileLevel
+    let constrained = VTSessionSetProperty(encoder, key: profile, value: kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel)
     let settings: [CFString: Any] = [
-      kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel,
       kVTCompressionPropertyKey_RealTime: true,
       kVTCompressionPropertyKey_AllowFrameReordering: false,
       kVTCompressionPropertyKey_ExpectedFrameRate: 30,
       kVTCompressionPropertyKey_MaxKeyFrameInterval: 120,
     ]
-    guard VTSessionSetProperties(encoder, propertyDictionary: settings as CFDictionary) == noErr,
+    guard constrained == noErr ||
+            VTSessionSetProperty(encoder, key: profile, value: kVTProfileLevel_H264_Baseline_AutoLevel) == noErr,
+          VTSessionSetProperties(encoder, propertyDictionary: settings as CFDictionary) == noErr,
           setBitrate(target, on: encoder),
           VTCompressionSessionPrepareToEncodeFrames(encoder) == noErr else {
       VTCompressionSessionInvalidate(encoder)
