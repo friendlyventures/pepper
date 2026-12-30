@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colorsById } from '../appearance';
@@ -15,6 +16,21 @@ import { type SFSymbol, SymbolView } from './symbols';
 import { Avatar, ButtonFace, ControlSurface, noScrollIndicators, useLiquidGlass } from './ui';
 
 type Props = { calls: CallActions; call: LiveCall };
+
+function CallingPulse() {
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(0);
+  useEffect(() => {
+    if (reduced) return;
+    progress.set(withRepeat(withTiming(1, { duration: 1650, easing: Easing.out(Easing.quad) }), -1));
+    return () => cancelAnimation(progress);
+  }, [progress, reduced]);
+  const style = useAnimatedStyle(() => {
+    const t = progress.get();
+    return { opacity: 0.36 * (1 - t), transform: [{ scale: 1 + 0.18 * t }] };
+  });
+  return reduced ? null : <Animated.View pointerEvents="none" aria-hidden style={[s.pulse, style]} />;
+}
 
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
@@ -309,7 +325,10 @@ export function VoiceCall({ call, calls }: Props) {
           <View style={[s.stage, paired && s.pairedStage]}>
             {preview && !fold && !shortPreview && <Preview calls={calls} call={call} paired={paired && !short} />}
             {!remote && <View style={[s.identity, paired && s.pairedIdentity]}>
-              {peer && <Avatar person={peer} size={compact ? 88 : 144} />}
+              {peer && <View>
+                {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
+                <Avatar person={peer} size={compact ? 88 : 144} />
+              </View>}
               {!compact && identity}
             </View>}
           </View>
@@ -332,6 +351,7 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: ink.background },
   statusBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: ink.background + '99' },
   center: { textAlign: 'center' },
+  pulse: { ...StyleSheet.absoluteFill, borderRadius: 72, backgroundColor: ink.primary },
   content: { paddingHorizontal: 12, paddingTop: 12 },
   close: { alignSelf: 'center', marginVertical: 12 },
   closeFace: { minWidth: 140, minHeight: 48, padding: 12, justifyContent: 'center', alignItems: 'center' },
