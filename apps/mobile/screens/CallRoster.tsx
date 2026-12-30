@@ -1,20 +1,12 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { colorsById } from '../appearance';
-import type { LiveCall } from '../calling';
+import { participantStatus, type LiveCall } from '../calling';
 import { useChat } from '../chatContext';
 import { groupAuthor } from '../groups';
 import type { Person } from '../model';
 import { useTheme } from './theme';
 import { Avatar } from './ui';
-
-function participantStatus(call: LiveCall, id: string) {
-  const { room, phase } = call;
-  if (!room) return;
-  if (room.members.includes(id)) return id === room.starter ? 'Started call' : 'In call';
-  if (room.joining.includes(id)) return 'Joining…';
-  return phase === 'incoming' || phase === 'ringing' || phase === 'calling' ? 'Invited' : 'Not in call';
-}
 
 export function CallRoster({ group, call }: { group?: Person; call?: LiveCall }) {
   const { account } = useChat();
@@ -30,7 +22,7 @@ export function CallRoster({ group, call }: { group?: Person; call?: LiveCall })
       const member = roster.find(person => person.id === id && !person.deleted);
       const person = member && group ? groupAuthor(group, id) : undefined;
       const name = id === account.id ? 'You' : person?.name ?? 'Former member';
-      const status = call && participantStatus(call, id);
+      const status = room && participantStatus(room, id, call.phase);
       return <View key={id} style={s.member} accessible>
         {person && <Avatar person={person} size={room ? 42 : 32} />}
         <View style={s.identity}>

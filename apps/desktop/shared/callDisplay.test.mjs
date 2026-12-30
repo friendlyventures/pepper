@@ -12,6 +12,10 @@ test('three-person preview uses the joined roster and distinguishes identical na
   assert.deepEqual(groupCallRoster(peer, 'me').map(p => p.name), ['You', 'Sam · a123', 'Sam · b123']);
   const room = { starter: 'a123', members: ['me', 'a123'], joining: ['b123'] };
   assert.deepEqual(groupCallRoster(peer, 'me', room).map(p => p.status), ['In call', 'Started call', 'Joining…']);
+  // The starter can leave while the two remaining members keep talking.
+  const pair = { ...room, members: ['me', 'b123'], joining: [] };
+  assert.deepEqual(groupCallRoster(peer, 'me', pair, 'active').map(p => p.status),
+    ['In call', 'Not in call', 'In call']);
   assert.deepEqual(groupCallRoster(peer, 'other'), []);
   members.push({ id: 'p', name: 'Pat' });
   assert.deepEqual(groupCallRoster(peer, 'me'), []);

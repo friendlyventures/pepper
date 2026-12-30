@@ -158,7 +158,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     peer, name: peer?.name ?? 'Unknown contact', ended, output,
     incoming: !ended && call.phase === 'incoming',
     canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
-    roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room) : [],
+    roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room, call.phase) : [],
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',
     answer: call.room ? 'Join' : call.kind === 'video' ? 'Audio only' : 'Answer',
     video: !call.room && hasRenderer && calls.video === true && call.kind === 'video',
