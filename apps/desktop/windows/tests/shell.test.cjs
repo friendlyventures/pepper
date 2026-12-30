@@ -139,7 +139,10 @@ test('a labeled link opens only the validated destination after native confirmat
       assert.equal(options.cancelId, 0);
       return { response };
     } },
-    shell: { openExternal(url) { opened.push(url); } },
+    shell: { async openExternal(url) {
+      if (url.startsWith('https://maps.apple.com/')) throw new Error('Cannot open ' + url);
+      opened.push(url);
+    } },
   });
   const link = { confirm: 'https://example.org/path' };
   await assert.rejects(open(event, { confirm: 'file:///secret' }), /Invalid web address/);
@@ -149,6 +152,8 @@ test('a labeled link opens only the validated destination after native confirmat
   await open(event, link);
   await open(event, 'https://example.org/plain');
   assert.deepEqual(opened, [link.confirm, 'https://example.org/plain']);
+  // An OS failure must not include the pin in the Electron IPC error.
+  await assert.rejects(open(event, 'https://maps.apple.com/?ll=51.5,0'), { message: 'Could not open the link' });
 });
 
 test('only the viewer window can request the fixed photo menu, with no renderer-supplied actions', async () => {
