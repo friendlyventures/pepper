@@ -2,7 +2,7 @@ import React, { useContext, useLayoutEffect, useRef } from 'react';
 import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
@@ -139,7 +139,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     const tint = active ? '#201e23' : 'white';
     const backgroundColor = active ? 'white' : color;
     return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable enableFocusRing mouseDownCanMoveWindow={false}
-      style={[s.center, strip ? styles.round : [styles.action, caption === 'Stop video' && { minWidth: 64 }]]}>
+      style={[s.center, strip ? styles.round : [styles.action, canMute && { width: 54 }, caption === 'Stop video' && { minWidth: 64 }]]}>
       {({ pressed }) => <>
         <View style={[s.center, strip ? styles.round : styles.disc, { backgroundColor },
           !!backgroundColor && pressed && { opacity: 0.7 }]}>
@@ -243,7 +243,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
           : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
-      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>
+      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' },
+        canMute && connectedCallBar]}>{controls}</View>
   </View>;
 }
 

@@ -139,6 +139,7 @@
   background: none; white-space: nowrap; font-weight: 500; border-radius: 12px;
 }
 .voice-call button svg, .call-strip button svg { width: 18px; height: 18px; flex: none; }
+.voice-call footer.connected button:not(.stop-sharing) { width: 54px; }
 .voice-call footer .stop-camera { min-width: 64px; }
 .voice-call footer button svg {
   box-sizing: content-box; padding: 15px; width: 22px; height: 22px;

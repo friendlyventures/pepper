@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
@@ -213,6 +213,7 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
           <span>{member.status}</span>
         </div>) : failed ? <p role="alert">{status}</p> : !ended && <p>{subtitle}</p>}
     </section>}
-    <footer className={incoming ? 'incoming' : undefined}>{controls}</footer>
+    <footer className={incoming ? 'incoming' : canMute ? 'connected' : undefined}
+      style={canMute ? connectedCallBar : undefined}>{controls}</footer>
   </Dialog>;
 }
