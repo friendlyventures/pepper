@@ -9,7 +9,7 @@ use regex::Regex;
 use reqwest::{
     Client, Url,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{ACCEPT, CONTENT_TYPE},
+    header::{ACCEPT, CONTENT_TYPE, LOCATION},
 };
 use std::{
     ffi::{CStr, CString, c_char},
@@ -135,13 +135,46 @@ fn preview_client() -> Option<Client> {
         .ok()
 }
 
-async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwest::Response> {
-    let response = client
+async fn request(client: &Client, url: &Url, accept: &'static str) -> Option<reqwest::Response> {
+    client
         .get(url.clone())
         .header(ACCEPT, accept)
         .send()
         .await
-        .ok()?;
+        .ok()
+}
+
+async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwest::Response> {
+    accepted(request(client, url, accept).await?, accept)
+}
+
+// Only a permanent redirect on this exact public document or artwork can
+// add/remove www. Never infer equivalence from the two hostnames alone.
+fn www_alias(from: &Url, status: u16, headers: &reqwest::header::HeaderMap) -> Option<Url> {
+    if !matches!(status, 301 | 308) || from.query().is_some() {
+        return None;
+    }
+    let mut locations = headers.get_all(LOCATION).iter();
+    let to = eligible(locations.next()?.to_str().ok()?)?;
+    if locations.next().is_some() || to.query().is_some() || to.path() != from.path() {
+        return None;
+    }
+    let (a, b) = (from.domain()?, to.domain()?);
+    (a.strip_prefix("www.") == Some(b) || b.strip_prefix("www.") == Some(a)).then_some(to)
+}
+
+async fn fetch_with_www(
+    client: &Client,
+    url: &Url,
+    accept: &'static str,
+) -> Option<reqwest::Response> {
+    let response = request(client, url, accept).await?;
+    if response.status().is_redirection() {
+        let target = www_alias(url, response.status().as_u16(), response.headers())?;
+        // Use the same filtered DNS resolver and original timeout. The
+        // second request must return 200. No general redirect handling.
+        return fetch(client, &target, accept).await;
+    }
     accepted(response, accept)
 }
 
@@ -241,7 +274,7 @@ async fn bounded_bytes(mut response: reqwest::Response, limit: usize) -> Option<
 }
 
 async fn image_bytes(client: &Client, url: &Url) -> Option<Vec<u8>> {
-    let response = fetch(client, url, "image/jpeg, image/png, image/webp").await?;
+    let response = fetch_with_www(client, url, "image/jpeg, image/png, image/webp").await?;
     bounded_bytes(response, IMAGE_LIMIT).await
 }
 
@@ -405,7 +438,11 @@ async fn lookup(client: &Client, page: &Page) -> Option<(serde_json::Value, Opti
     match page {
         Page::Social(url) => social::lookup(client, url).await,
         Page::Map(url) => Some((maps::lookup(client, url).await?, None)),
-        Page::Standard(url) => metadata(url, &page_head(client, url).await?),
+        Page::Standard(url) => {
+            let response = fetch_with_www(client, url, "text/html").await?;
+            let base = response.url().clone();
+            metadata(&base, &read_head(response).await?)
+        }
     }
 }
 
@@ -518,6 +555,40 @@ mod tests {
         }
         assert!(public_address("2606:4700:4700::1111".parse().unwrap()));
         assert!(public_address("1.1.1.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn permits_only_unambiguous_permanent_www_redirects() {
+        let redirect = |from: &str, status, locations: &[&str]| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            for value in locations {
+                headers.append(LOCATION, value.parse().unwrap());
+            }
+            www_alias(&eligible(from).unwrap(), status, &headers)
+        };
+        let from = "https://example.com/image.png";
+        let to = "https://www.example.com/image.png";
+        assert_eq!(redirect(from, 308, &[to]), eligible(to));
+        assert_eq!(redirect(to, 301, &[from]), eligible(from));
+        assert!(redirect(from, 302, &[to]).is_none());
+        assert!(redirect(from, 308, &[to, to]).is_none());
+        assert!(redirect(from, 308, &[]).is_none());
+        assert!(redirect("https://example.com/image.png?s=", 308, &[to]).is_none());
+        for target in [
+            from,
+            "http://www.example.com/image.png",
+            "https://www.example.com:443/image.png",
+            "https://user@www.example.com/image.png",
+            "https://www.example.com/image.png#secret",
+            "https://www.example.com/image.png?s=",
+            "https://www.example.com/new.png",
+            "https://www.example.com/test/../image.png",
+            "https://www.example.com.mirror.org/image.png",
+            "https://cdn.example.com/image.png",
+            "https://127.0.0.1/image.png",
+        ] {
+            assert!(redirect(from, 308, &[target]).is_none(), "{target}");
+        }
     }
 
     #[test]
