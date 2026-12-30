@@ -129,7 +129,11 @@ function worker(binary, launch, onExit) {
     const timeout = start ? 32_000 : lane === 'status' ? 4000 : 1500;
     return control('visual', JSON.stringify(command), lane === 'scene' ? 2 : 4, timeout, lane);
   }
-  return { send, stop, home, visual };
+  function group(command) {
+    const timeout = command.op === 'offer' ? 5500 : command.op === 'connect' ? 11500 : 3000;
+    return control('group', JSON.stringify(command), 8, timeout);
+  }
+  return { send, stop, home, visual, group };
 }
 
 function audioControls(binary, win) {
@@ -161,7 +165,7 @@ function audioControls(binary, win) {
   };
 }
 
-function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host) {
+function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host, groups = false) {
   const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible);
   let grant = 0;
   let cameraConsent = false;
@@ -174,6 +178,13 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     if (!tones && !active && grant <= performance.now()) return;
     const { status, body } = JSON.parse(raw);
     if (status !== 200 || body?.version !== 1) return;
+    // Group sync also returns an active field. It must never replace a
+    // one-to-one ringing, screen-sharing or observation authorization.
+    if (command.action === 'group') {
+      active?.group?.reply(endpoint, command, body, sent);
+      return;
+    }
+    if (active?.group) return;
     tones?.snapshot(body);
     if (!active && grant <= performance.now()) return;
     if (!active) {
@@ -230,25 +241,50 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     }
     if (op === 'home' && (!active || active.id !== id)) return '';
     if (typeof id !== 'string' || !callId.test(id)) throw unavailable();
+    if (op === 'groupClose') {
+      if (active && (!active.group || active.id !== id)) return false;
+      close();
+      return true;
+    }
+    if (active?.group) {
+      if (op !== 'group' || active.id !== id) return false;
+      if (!allowed()) {
+        reset();
+        return false;
+      }
+      return active.group.call(value?.op, value?.value, value?.detail);
+    }
     if (op === 'tone') return tones?.play(id, value, active, grant > performance.now()) ?? false;
     if (op === 'close') {
       if (!active || active.id === id) close();
       return;
     }
-    if (op === 'open' || op === 'openMedia') {
+    if (op === 'open' || op === 'openMedia' || op === 'groupOpen') {
       const granted = grant > performance.now();
       grant = 0;
-      if (!granted || active || typeof value !== 'boolean' || !allowed()) throw unavailable();
+      if (op === 'groupOpen') {
+        if (!groups || !granted || active || !focused() || !allowed() || cameraConsent) return false;
+      } else if (!granted || active || typeof value !== 'boolean' || !allowed()) throw unavailable();
       const account = accepted?.id === id ? accepted : undefined;
       const session = { id, phase: 'opening', paired: account?.endpoint };
       accepted = undefined;
       session.worker = worker(binary, launch, () => {
+        session.group?.dispose();
         active = undefined;
         tones?.close(id);
         if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
       });
       active = session;
+      if (op === 'groupOpen') {
+        session.group = require('./voice-group.cjs').groupSession(id, session.worker, () => {
+          if (active !== session || session.phase === 'live') return;
+          session.phase = 'live';
+          onLive(true);
+        });
+        await session.worker.send({ op });
+        return active === session;
+      }
       const open = { op: 'open', id, caller: value };
       if (op === 'openMedia') {
         session.media = account && Number.isFinite(account.sent) && performance.now() - account.sent < 30_000 &&

@@ -108,7 +108,37 @@ pub struct Audio {
     flush: bool,
 }
 
+#[derive(Clone, Copy)]
+pub enum Source {
+    Direct(u64),
+    Group(u64, Instant),
+}
+
+impl Source {
+    fn capture(self, frame: &crate::frames::Frame) -> bool {
+        match self {
+            Self::Direct(handle) => engine::capture(handle, frame),
+            Self::Group(handle, until) => Instant::now() < until && engine::group::capture(handle, frame),
+        }
+    }
+
+    fn playout(self) -> Option<crate::frames::Frame> {
+        match self {
+            Self::Direct(handle) => engine::playout(handle),
+            Self::Group(handle, until) if Instant::now() < until => engine::group::playout(handle),
+            _ => None,
+        }
+    }
+}
+
 impl Audio {
+    // Neither partial packets nor queued microphone samples can cross a roster change.
+    pub fn reset_mix(&mut self) {
+        self.output.frames.discard();
+        self.input.frames.discard();
+        self.flush = true;
+    }
+
     pub fn start(muted: bool) -> Result<Self> {
         unsafe {
             let devices = devices::enumerator()?;
@@ -221,7 +251,7 @@ impl Audio {
         self.flush = !muted;
     }
 
-    pub fn pump(&mut self, handle: u64) -> Result<()> {
+    pub fn pump(&mut self, source: Source) -> Result<()> {
         if let Ok(snapshot) = self.changes.try_recv() {
             self.audible = Some(snapshot.audible);
             self.options = snapshot.outputs;
@@ -240,19 +270,22 @@ impl Audio {
         if ready != WAIT_OBJECT_0 && ready.0 != WAIT_OBJECT_0.0 + 1 {
             return Err(E_FAIL.into());
         }
+        if matches!(source, Source::Group(_, until) if Instant::now() >= until) {
+            return Err(E_FAIL.into());
+        }
         let invalidated = |e: &windows::core::Error| {
             matches!(
                 e.code(),
                 AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED
             )
         };
-        if let Err(e) = self.capture_ready(handle) {
+        if let Err(e) = self.capture_ready(source) {
             if !invalidated(&e) {
                 return Err(e);
             }
             self.replace_input()?;
         }
-        if let Err(e) = self.render_ready(handle) {
+        if let Err(e) = self.render_ready(source) {
             if !invalidated(&e) {
                 return Err(e);
             }
@@ -267,7 +300,7 @@ impl Audio {
         Ok(())
     }
 
-    fn capture_ready(&mut self, handle: u64) -> Result<()> {
+    fn capture_ready(&mut self, source: Source) -> Result<()> {
         // A silent packet is allowed to have no data pointer. Every successful
         // nonempty GetBuffer must be paired with ReleaseBuffer on this thread.
         unsafe {
@@ -291,7 +324,7 @@ impl Audio {
                     if ok {
                         self.input.frames.capture(
                             std::slice::from_raw_parts(data.cast::<i16>(), count as usize),
-                            |pcm| engine::capture(handle, pcm),
+                            |pcm| source.capture(pcm),
                         );
                     }
                 } else {
@@ -310,7 +343,7 @@ impl Audio {
         Ok(())
     }
 
-    fn render_ready(&mut self, handle: u64) -> Result<()> {
+    fn render_ready(&mut self, source: Source) -> Result<()> {
         unsafe {
             let count = self
                 .capacity
@@ -328,7 +361,7 @@ impl Audio {
             let mut samples = [0; N];
             self.output
                 .frames
-                .render(&mut samples[..count as usize], || engine::playout(handle));
+                .render(&mut samples[..count as usize], || source.playout());
             if let (Some(tone), Some(audible)) = (&mut self.tone, self.audible)
                 && (!audible || !tone.mix(&mut samples[..count as usize]))
             {

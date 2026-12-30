@@ -362,7 +362,9 @@ async function voiceAvailable() {
   const file = binary('transport');
   const audio = await probe(file);
   // A separately built and validated helper must explicitly report support.
-  return audio === 'audio' && await visualProbe(file) ? 'visual' : audio;
+  if (audio !== 'audio') return audio;
+  const [visual, group] = await Promise.all([visualProbe(file), require('./voice-group.cjs').groupProbe(file)]);
+  return { mode: visual ? 'visual' : 'audio', group };
 }
 
 function visualHost(win) {
@@ -389,7 +391,8 @@ function visualHost(win) {
   };
 }
 
-function install(win, clock = null, voiceEnabled = false) {
+function install(win, clock = null, capabilities = false) {
+  const voiceEnabled = capabilities.mode ?? capabilities;
   const voice = voiceEnabled && require('./voice.cjs').createVoice(binary('transport'),
     () => systemPreferences.getMediaAccessStatus('microphone') === 'granted',
     () => win.isFocused() && win.isVisible() && !win.isMinimized(),
@@ -399,9 +402,9 @@ function install(win, clock = null, voiceEnabled = false) {
       win.setTitle(live ? 'Pepper · Voice call' : 'Pepper');
       win.setThumbnailToolTip(live ? 'Voice call in progress' : '');
     }, spawn, ['audio', 'visual'].includes(voiceEnabled) ? require('./voice.cjs').audioControls(binary('transport'), win) : undefined,
-    voiceEnabled === 'visual' ? visualHost(win) : undefined);
+    voiceEnabled === 'visual' ? visualHost(win) : undefined, capabilities.group === true);
   function onVoiceReady(event) {
-    event.returnValue = isTrusted(event, win) && voiceEnabled;
+    event.returnValue = isTrusted(event, win) && capabilities;
   }
   ipcMain.on('runtime:voice-ready', onVoiceReady);
   if (voice) {

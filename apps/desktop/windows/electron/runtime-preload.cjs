@@ -13,11 +13,25 @@ function statement(kind, sql, args = []) {
   return sync(kind, index, args);
 }
 
-const voice = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const capabilities = process.platform === 'win32' && ipcRenderer.sendSync('runtime:voice-ready');
+const voice = capabilities.mode ?? capabilities;
+const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'group', id, { op, value, detail });
 module.exports = {
   ...(voice && {
     voice: {
       voicePermission: async () => navigator.userActivation.isActive && ipcRenderer.invoke('runtime:voice', 'permission'),
+      ...(capabilities.group === true && {
+        groupVoiceSupported: true,
+        groupOpen: id => ipcRenderer.invoke('runtime:voice', 'groupOpen', id),
+        groupLease: (id, ms) => group(id, 'lease', ms),
+        groupOffer: (id, slot, edge, caller) => group(id, 'offer', slot, {edge, caller}),
+        groupConnect: (id, slot, edge, offer) => group(id, 'connect', slot, {edge, offer}),
+        groupAdmit: (id, first, second, muted) => group(id, 'admit', {first, second, muted}),
+        groupRevoke: (id, slot, edge) => group(id, 'revoke', slot, {edge}),
+        groupAlive: (id, slot, edge) => group(id, 'alive', slot, {edge}),
+        groupMute: (id, muted) => group(id, 'mute', muted),
+        groupClose: id => ipcRenderer.invoke('runtime:voice', 'groupClose', id),
+      }),
       voiceOpen: (id, caller) => ipcRenderer.invoke('runtime:voice', 'open', id, caller),
       ...(voice === 'visual' && {
         videoSupported: true, screenSendSupported: true, screenReceiveSupported: true,

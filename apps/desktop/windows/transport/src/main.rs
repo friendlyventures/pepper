@@ -310,7 +310,10 @@ fn main() {
             std::process::exit(2);
         }
         #[cfg(all(windows, feature = "voice"))]
-        if mode == "--voice-version" {
+        if mode == "--group-voice-version" {
+            println!("pepper-group-voice/1");
+            return;
+        } else if mode == "--voice-version" {
             if std::env::args_os()
                 .nth(2)
                 .is_some_and(|a| a == "--observation")

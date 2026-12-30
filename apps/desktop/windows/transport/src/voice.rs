@@ -2,6 +2,7 @@
 //! process on Close even if the worker is blocked in offer or connect.
 //! Only the local control pipe is read here. No PCM crosses that pipe.
 mod devices;
+mod group;
 pub(super) mod tones;
 #[cfg(feature = "visual-call")]
 pub(super) mod visual;
@@ -23,6 +24,13 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    GroupOpen,
+    Group {
+        sequence: u32,
+        json: String,
+        #[serde(skip, default = "Instant::now")]
+        received: Instant,
+    },
     Open {
         id: String,
         caller: bool,
@@ -181,12 +189,16 @@ fn session(
     replies: Replies,
     #[cfg(feature = "visual-call")] visuals: Receiver<(u32, String, Instant)>,
 ) -> Option<()> {
+    let first = commands.recv_timeout(Duration::from_secs(5)).ok()?;
+    if matches!(first, Command::GroupOpen) {
+        return group::run(commands, replies);
+    }
     let Command::Open {
         id,
         caller,
         #[cfg(feature = "visual-call")]
         media,
-    } = commands.recv_timeout(Duration::from_secs(5)).ok()?
+    } = first
     else {
         return None;
     };
@@ -274,7 +286,7 @@ fn session(
                 _ => return None,
             }
         }
-        audio.pump(call.0).ok()?;
+        audio.pump(wasapi::Source::Direct(call.0)).ok()?;
     }
     None
 }
