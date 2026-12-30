@@ -157,3 +157,20 @@ test('delayed microphone consent cannot start a stale group call or join an expi
     d.calls.dispose();
   }
 });
+
+test('a later sync cannot extend a group invitation past its original deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const d = fixture({ ...room, starter: 'bob', state: 'invited', edges: [], joining: ['bob'], expiresAt: 101000 });
+  await d.wake();
+  const stale = d.view;
+  assert.equal(stale.current.phase, 'incoming');
+  t.mock.timers.tick(1001);
+  d.calls.tick();
+  assert.equal(d.view.current, undefined);
+  stale.answer('call', 'voice');
+  await settle();
+  assert.equal(d.view.current, undefined);
+  assert.deepEqual(d.actions, []);
+  assert.ok(d.requests.every(c => c.op === 'sync'));
+  d.calls.dispose();
+});

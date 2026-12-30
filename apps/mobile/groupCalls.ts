@@ -424,6 +424,13 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     tick() {
       direct.tick();
       if (disposed || away) return;
+      if (live?.phase === 'incoming' && room && room.expiresAt <= Date.now()) {
+        // The invitation has already expired. Closing locally isn't a decline.
+        clear();
+        emit();
+        sync();
+        return;
+      }
       if (live && (!roster(live.peer) || !options.supported() ||
           (live.phase === 'incoming' && performance.now() >= synced + 30000))) return leave(live.id);
       const a = attempt;
