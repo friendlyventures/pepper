@@ -1,6 +1,77 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'camera-and-screen', builds: { ios: '1.1.13 · Internal TestFlight build 32', android: '1.1.13 · Google Play internal build 22', mac: '1.1.31', windows: '1.1.28', linux: '1.1.4' },
+    changes: [
+      'Update both devices to keep your camera on while you share a screen and stop either feed separately.',
+      'Choose Auto, Save data or HD in Settings → Data and media to set camera quality on this device.',
+      'Video adjusts to the connection, and the display stays awake while you watch or share.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'call-windows', builds: { mac: '1.1.31', windows: '1.1.28', linux: '1.1.4' },
+    changes: [
+      'Open the other person’s video or shared screen in a floating window and keep working in Pepper or another app.',
+      'On Mac, Escape leaves full screen before minimizing a call.',
+      'Incoming calls can alert you while you’re working in another app.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'phone-call-picture', builds: { ios: '1.1.13 · Internal TestFlight build 32', android: '1.1.13 · Google Play internal build 22' },
+    changes: [
+      'On supported devices, tap Picture in Picture to keep watching a call when you switch apps.',
+      'The floating picture shows the shared screen first and returns to the other person’s camera when sharing ends.',
+      'On Android, camera video keeps moving after a lens change and speech plays more evenly during video calls.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'locked-video-invitations', builds: { node: '1.1.9' },
+    changes: [
+      'Update your node and phone to receive video invitations on the lock screen when incoming calls are on.',
+      'Answering from the lock screen starts with audio only, and you can open Pepper to turn on your camera.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'transcript-header', builds: { ios: 'App update · 1.1.12', android: 'App update · 1.1.12', mac: '1.1.30', windows: '1.1.27', linux: '1.1.3' },
+    changes: [
+      'Messages and photos scroll behind the chat controls without a visible band across the top.',
+      'On iPhone, Back and Search are easier to see over bright photos.',
+      'On phones, Share screen opens the system picker without an extra countdown in Pepper.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'composer-links', builds: { ios: '1.1.12 · Internal TestFlight build 31', android: '1.1.12 · Google Play internal build 21', mac: '1.1.29', windows: '1.1.26', linux: '1.1.2' },
+    changes: [
+      'Paste a supported public link to see its preview above your draft.',
+      'Close the preview to send just the link.',
+      'Public GitHub repository links can show the project’s artwork.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'separate-map-window', builds: { mac: '1.1.29', windows: '1.1.26', linux: '1.1.2' },
+    changes: [
+      'Open a shared map in its own window to keep it in view while you chat.',
+      'Your map keeps its position and zoom when you move it into the new window.',
+      'On Pepper Node 1.1.8 or later, supported map links can show a place name and address.',
+      'Nearby messages slide into place when you delete a message.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'mobile-map-links', builds: { ios: '1.1.11 · Internal TestFlight build 30', android: '1.1.11 · Google Play internal build 20' },
+    changes: [
+      'On Pepper Node 1.1.8 or later, supported map links can show a place name and address.',
+      'Nearby messages slide into place when you delete a message.',
+      'Photos keep their shading as you open and close reactions.',
+      'On iPhone, sharing a Google Maps link works when the app supplies the URL as text.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'node-1-1-8', builds: { node: '1.1.8' },
+    changes: [
+      'Update your node to share place previews for supported Google Maps, Apple Maps and OpenStreetMap links.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'linux-desktop', builds: { linux: '1.1.1' },
     changes: [
       'Install Pepper on x86-64 Linux with APT, a Debian package, an AppImage or Nix.',
@@ -12,7 +83,7 @@ export const releases = [
     changes: [
       'Video calls use speakerphone unless you’re using an accessory or chose another audio output.',
       'You can drag your preview to another corner without interrupting video.',
-      'Video keeps moving when several frames arrive together.',
+      'Video playback handles several frames arriving together.',
       'Switch between your camera and screen sharing during a direct call, or turn both off to keep talking.',
       'Add Pinned chats or Shortcuts to your Home Screen.',
       'Ask Siri to write a message in Pepper, then review it before you send.',
@@ -30,7 +101,7 @@ export const releases = [
     changes: [
       'Video calls start on speakerphone unless you’re using headphones, Bluetooth or a route you chose.',
       'The camera preview stays in its corner as the call connects, and you can drag it to another corner.',
-      'Fixes a sideways picture from Android cameras and a freeze that could leave both people looking at a single frame.',
+      'Corrects the orientation of Android camera video and handles video frames that arrive together.',
       'Press and hold a message to react or tap a shared location to see the map and directions.',
       'Add Pinned chats or Shortcuts to your Home Screen.',
     ],
