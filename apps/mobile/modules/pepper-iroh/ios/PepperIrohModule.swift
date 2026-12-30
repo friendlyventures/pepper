@@ -114,6 +114,12 @@ public final class PepperIrohModule: Module {
       guard let ring = AppleRing.shared else { promise.resolve(false); return }
       ring.queue.async { promise.resolve(ring.configure(json)) }
     }
+    AsyncFunction("ringDirectory") { (pairing: String, json: String, promise: Promise) in
+      guard let ring = AppleRing.shared else { promise.resolve(false); return }
+      ring.queue.async {
+        ring.replaceDirectory(pairing: pairing, json: json) { promise.resolve($0) }
+      }
+    }
     AsyncFunction("ringClear") { (promise: Promise) in
       guard let ring = AppleRing.shared else { promise.resolve(nil); return }
       ring.queue.async {

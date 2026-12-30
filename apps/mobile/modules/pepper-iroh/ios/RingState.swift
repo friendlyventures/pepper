@@ -68,6 +68,7 @@ struct RingState {
     let state: Phase
     let callId: UUID?
     let expiresAt: UInt64
+    var peer: String? = nil
   }
   enum Step { case wait, fulfill, audio, stop }
   let invite: RingInvite
@@ -77,6 +78,8 @@ struct RingState {
   private(set) var activated = false
   private var activationDeadline: UInt64?
   private(set) var callID: UUID?
+  private var firstPeer: String?
+  private(set) var verifiedPeer: String?
   private(set) var phase = Status.Phase.resolving
   private(set) var terminal = false
 
@@ -97,6 +100,7 @@ struct RingState {
   }
 
   mutating func stop() -> Step {
+    verifiedPeer = nil
     terminal = true
     activated = false
     return .stop
@@ -111,6 +115,13 @@ struct RingState {
           callID == nil || status.callId == callID else { return stop() }
     phase = status.state
     callID = status.callId
+    // Only the paired node's authenticated, event-bound native status
+    // can select a local contact. Older engines have no peer field.
+    verifiedPeer = nil
+    if phase != .resolving, callID != nil, let peer = status.peer, RingRegistration.hex(peer) {
+      if firstPeer == nil { firstPeer = peer }
+      if firstPeer == peer { verifiedPeer = peer }
+    }
     switch phase {
     case .resolving, .ringing, .answering:
       guard !won, now < invite.expires, elapsed < invite.expires - received else { return stop() }

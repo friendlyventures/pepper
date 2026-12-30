@@ -12,6 +12,8 @@ final class RingCall {
   var audio: OpaquePointer?
   var muted = false
   var reported = false
+  var lookup: UUID?
+  var named = false
   var pendingAnswer: CXAnswerCallAction?
   var timer: DispatchSourceTimer?
   var pump: DispatchSourceTimer?
@@ -63,7 +65,11 @@ extension AppleRing: CXProviderDelegate {
     update.supportsDTMF = false
     provider.reportNewIncomingCall(with: uuid, update: update) { [self] error in
       queue.async { [self] in
-        if duplicate, call === current { reply(true); return }
+        if duplicate, let current, call === current {
+          if error == nil { resetName(current) }
+          reply(true)
+          return
+        }
         guard let candidate, call === candidate else {
           if error == nil { provider.reportCall(with: uuid, endedAt: nil, reason: .failed) }
           reply(false)
@@ -99,7 +105,7 @@ extension AppleRing: CXProviderDelegate {
     timer.resume()
   }
 
-  private func poll(_ session: RingCall) {
+  func poll(_ session: RingCall) {
     guard call === session else { return }
     guard let raw = pepper_ring_status(session.handle) else { end(session, .failed); return }
     defer { pepper_iroh_free(raw) }
@@ -132,6 +138,8 @@ extension AppleRing: CXProviderDelegate {
     case .wait:
       break
     }
+    guard call === session else { return }
+    if session.reported { identify(session) }
     if previous != status.state || previousID != status.callId { notify() }
   }
 
