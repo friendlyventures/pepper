@@ -1,4 +1,5 @@
 /// <reference lib="esnext.typedarrays" />
+import { isLinux } from './platform';
 import { MAX_ATTACHMENT_BYTES, safeFileName } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatAttachment } from '../../../mobile/model';
 import { discardFile, MAX_LARGE_FILE_BYTES } from '../../../mobile/largeFiles';
@@ -126,7 +127,8 @@ export async function startVoice(): Promise<void> {
     stream?.getTracks().forEach(track => track.stop());
     if (request !== generation) throw new DOMException('Recording canceled', 'AbortError');
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
-      throw new Error('Allow microphone access in Windows privacy settings.');
+      throw new Error(isLinux ? 'Allow microphone access for Pepper in your desktop settings.'
+        : 'Allow microphone access in Windows privacy settings.');
     }
     throw new Error('Could not start recording. Check your microphone.');
   }

@@ -1,7 +1,6 @@
 'use strict';
-const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { isTrusted } = require('./shell.cjs');
+const { isTrusted, appIcon } = require('./shell.cjs');
 
 const validPeer = id => typeof id === 'string' &&
   /^(?:[a-f0-9]{64}|group:[a-f0-9]{64}:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
@@ -9,11 +8,11 @@ const validCount = n => Number.isInteger(n) && n > 0 && n <= 0x7fffffff;
 const validEntry = n => Number.isSafeInteger(n) && n > 0;
 const validBitmap = (pixels, size) => pixels instanceof Uint8Array && pixels.byteLength === size * size * 4;
 
-function install(win, { checkForUpdates } = {}, electron = require('electron')) {
+function install(win, { checkForUpdates } = {}, electron = require('electron'), platform = process.platform) {
+  const linux = platform === 'linux';
   const { app, ipcMain, Tray, Menu, Notification, nativeImage } = electron;
   const smoke = process.argv.includes('--smoke-test');
-  const icon = app.isPackaged ? path.join(process.resourcesPath, 'bin', 'pepper.ico')
-    : path.resolve(__dirname, '../assets/pepper.ico');
+  const icon = appIcon(app);
   const tray = smoke ? null : new Tray(icon);
   let quitting = false;
   let mode = 'off';
@@ -50,7 +49,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     if (!quitting && tray && !win.isDestroyed()) {
       tray.setToolTip('Pepper');
       tray.setImage(icon);
-      win.setOverlayIcon(null, '');
+      if (linux) app.setBadgeCount(0);
+      else win.setOverlayIcon(null, '');
     }
   }
 
@@ -59,16 +59,18 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     tray.on('click', open);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open Pepper', click: open },
-      ...(checkForUpdates ? [{ label: 'Check for updates', click() { open(); checkForUpdates(); } }] : []),
+      ...(!linux && checkForUpdates ? [{ label: 'Check for updates', click() { open(); checkForUpdates(); } }] : []),
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() },
     ]));
-    win.on('close', event => {
+    // A Linux desktop may never display a tray. Let Close actually quit
+    // there and keep receiving notifications while minimized.
+    if (!linux) win.on('close', event => {
       if (quitting) return;
       event.preventDefault();
       win.hide();
     });
-    app.once('before-quit', () => {
+    app.once(linux ? 'will-quit' : 'before-quit', () => {
       quitting = true;
       reset();
       tray.destroy();
@@ -91,7 +93,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
   }
   // Normally quitting removes every toast. After a crash, Windows can
   // activate an orphan with no trusted session. Never route by launch args.
-  if (tray && Notification.handleActivation) {
+  if (!linux && tray && Notification.handleActivation) {
     Notification.handleActivation(details => {
       if (details.type !== 'reply' || quitting) return;
       const tag = new URLSearchParams(details.arguments).get('tag');
@@ -148,7 +150,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     const text = total ? 'Pepper · ' + total + ' unread' : 'Pepper';
     tray.setToolTip(text);
     tray.setImage(overlay ?? icon);
-    win.setOverlayIcon(overlay, text);
+    if (linux) app.setBadgeCount(total);
+    else win.setOverlayIcon(overlay, text);
   });
 
   function clearRequests() {
@@ -200,7 +203,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
       options.title = preview.title;
       options.body = preview.body;
       options.icon = bitmap(preview.icon, 96);
-      if (typeof replySession === 'string' && /^[0-9a-f-]{36}$/.test(replySession)) {
+      if (!linux && typeof replySession === 'string' && /^[0-9a-f-]{36}$/.test(replySession)) {
         options.hasReply = true;
         options.replyPlaceholder = 'Message';
       }
@@ -225,7 +228,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron')) 
     };
     toast.on('failed', forget);
     toast.on('close', event => {
-      if (event?.reason === 'userCanceled' || event?.reason === 'applicationHidden') forget();
+      if (linux || event?.reason === 'userCanceled' || event?.reason === 'applicationHidden') forget();
     });
     if (options.hasReply) toast.once('reply', ({ reply }) => {
       if (alerts.get(peer) !== toast || win.isDestroyed() || quitting) return;
