@@ -1,10 +1,17 @@
 //! Electron keeps one process alive for its entire session. Only the host's
 //! stdin/stdout pipes carry credentials, messages and URLs.
-#[cfg(any(test, all(windows, feature = "voice")))]
+#[cfg(any(
+    test,
+    all(windows, feature = "voice"),
+    all(target_os = "linux", feature = "linux-audio")
+))]
 mod frames;
 #[cfg(all(windows, feature = "visual"))]
 pub mod visual;
-#[cfg(all(windows, feature = "voice"))]
+#[cfg(any(
+    all(windows, feature = "voice"),
+    all(target_os = "linux", feature = "linux-audio")
+))]
 mod voice;
 
 use pepper_iroh_native::{
@@ -305,6 +312,13 @@ fn main() {
             }
             return;
         }
+        // The Linux build advertises the protocol, not hardware. The
+        // broker must additionally prove the sandbox and both codecs.
+        #[cfg(all(target_os = "linux", feature = "linux-visual"))]
+        if mode == "--visual-version" {
+            println!("pepper-visual/1");
+            return;
+        }
         #[cfg(all(windows, feature = "visual-call"))]
         if mode == "--camera-present" {
             if visual::capture::camera_present() {
@@ -319,7 +333,10 @@ fn main() {
             }
             std::process::exit(2);
         }
-        #[cfg(all(windows, feature = "voice"))]
+        #[cfg(any(
+            all(windows, feature = "voice"),
+            all(target_os = "linux", feature = "linux-audio")
+        ))]
         if mode == "--group-voice-version" {
             println!("pepper-group-voice/1");
             return;
@@ -332,7 +349,10 @@ fn main() {
                     if std::env::args_os().nth(4).is_some_and(|a| a == "--audio") {
                         // This identifies a compiled candidate only. Electron
                         // must still obtain a successful --visual-version.
-                        #[cfg(feature = "visual-call")]
+                        #[cfg(any(
+                            all(windows, feature = "visual-call"),
+                            all(target_os = "linux", feature = "linux-visual")
+                        ))]
                         if std::env::args_os().nth(5).is_some_and(|a| a == "--visual") {
                             println!("pepper-voice/1+observation+home+audio+visual");
                             return;

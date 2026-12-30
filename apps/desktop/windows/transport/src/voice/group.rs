@@ -1,7 +1,7 @@
 //! One silent reservation, two independent direct handshakes and one audio pump.
 //! The main process verifies the authenticated roster. Only an exact admission
 //! opens WASAPI. No camera, presenter, home routing or credential commands here.
-use super::{Command, Replies, wasapi};
+use super::{Command, Replies, audio};
 use pepper_iroh_native::voice::group;
 use serde::Deserialize;
 use std::{
@@ -131,8 +131,9 @@ pub(super) fn run(commands: Receiver<Command>, replies: Replies) -> Option<()> {
     let mut deadline = Instant::now() + Duration::from_secs(45);
     let mut leased = false;
     let mut preference = None;
+    #[cfg(windows)]
     let mut apartment = None;
-    let mut audio: Option<wasapi::Audio> = None;
+    let mut audio: Option<audio::Audio> = None;
     replies.send(true)?;
     loop {
         let remaining = deadline.checked_duration_since(Instant::now())?;
@@ -140,7 +141,7 @@ pub(super) fn run(commands: Receiver<Command>, replies: Replies) -> Option<()> {
             if let Ok(command) = commands.try_recv() {
                 command
             } else {
-                device.pump(wasapi::Source::Group(handle, deadline)).ok()?;
+                device.pump(audio::Source::Group(handle, deadline)).ok()?;
                 continue;
             }
         } else {
@@ -153,13 +154,13 @@ pub(super) fn run(commands: Receiver<Command>, replies: Replies) -> Option<()> {
         // admission creates audio. A last-leg revoke can race a picker reply.
         let (sequence, json, received) = match command {
             Command::Route => {
-                replies.send(audio.as_ref().map_or("other", wasapi::Audio::route))?;
+                replies.send(audio.as_ref().map_or("other", audio::Audio::route))?;
                 continue;
             }
             Command::Outputs => {
                 let menu = audio.as_mut().map_or_else(
                     || serde_json::json!({"names": [], "selected": null}),
-                    wasapi::Audio::outputs,
+                    audio::Audio::outputs,
                 );
                 replies.send(menu)?;
                 continue;
@@ -261,13 +262,14 @@ pub(super) fn run(commands: Receiver<Command>, replies: Replies) -> Option<()> {
                 if let Some(device) = &mut audio {
                     device.reset_mix();
                 } else {
+                    #[cfg(windows)]
                     if apartment.is_none() {
-                        apartment = Some(wasapi::Apartment::enter().ok()?);
+                        apartment = Some(audio::Apartment::enter().ok()?);
                     }
                     if Instant::now() >= deadline {
                         return None;
                     }
-                    audio = Some(wasapi::Audio::start(muted).ok()?);
+                    audio = Some(audio::Audio::start(muted).ok()?);
                 }
                 for leg in legs.iter_mut().flatten() {
                     leg.admitted = true;

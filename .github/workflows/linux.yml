@@ -1,0 +1,83 @@
+name: Linux desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/linux.yml'
+      - 'apps/desktop/linux/**'
+      - 'apps/desktop/shared/**'
+      - 'apps/desktop/windows/**'
+      - 'apps/mobile/**'
+      - 'packages/brand/**'
+      - 'packages/relay-routing/**'
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify temporary APT signing, installation and upgrade
+        run: bash apps/desktop/linux/repository/test.sh
+
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Linux build and isolated desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dbus-x11 libglib2.0-bin gnome-keyring libsecret-tools xvfb xauth fonts-liberation \
+            desktop-file-utils dpkg-dev file binutils squashfs-tools xz-utils \
+            libpulse-dev pulseaudio pulseaudio-utils libgtk-3-0t64 libgbm1 libxtst6 libnotify4
+      - name: Build and check the shared desktop renderer
+        working-directory: apps/desktop/windows
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          node --test ../shared/*.test.mjs
+          npm test
+      - name: Build and exercise the native helper
+        working-directory: apps/desktop/windows/transport
+        run: |
+          cargo test --locked --release --features linux-visual
+          cargo build --locked --release --features linux-visual
+      - name: Exercise isolated PulseAudio capture, mute and recovery
+        run: bash -x apps/desktop/linux/tests/audio.sh apps/desktop/windows/transport/target/release/pepper-transport
+      - name: Assemble both Linux packages
+        run: bash apps/desktop/linux/package.sh
+      - name: Install and exercise the packaged apps with a disposable keyring
+        run: |
+          sudo apt-get install -y --no-install-recommends ./apps/desktop/linux/out/pepper_*_amd64.deb
+          xvfb-run -a dbus-run-session -- bash apps/desktop/linux/verify.sh
+      - name: Preserve synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-screenshots
+          path: ${{ runner.temp }}/pepper-smoke-*/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Preserve exact verified artifacts for independent release review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-amd64
+          path: |
+            apps/desktop/linux/out/*.AppImage
+            apps/desktop/linux/out/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -6,15 +6,16 @@ mod transfer;
     target_os = "macos",
     target_os = "ios",
     target_os = "android",
+    target_os = "linux",
     target_os = "windows"
 ))]
 pub mod voice;
 pub use links::link_preview;
 use transfer::Attempt;
 pub use transfer::{cancel_transfer, transfer_progress, transfer_route};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod desktop_link;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use desktop_link::desktop_link_request;
 
 use pepper_relays::device::DEVICE_PROTOCOL as ALPN;
@@ -562,7 +563,7 @@ fn request(channel: Channel<'_>, endpoint: &CStr, payload: &CStr) -> Result<CStr
 }
 
 pub fn device_request(endpoint: &CStr, json: &CStr) -> Result<CString> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if endpoint == c"desktop-link" {
         return RUNTIME
             .as_ref()

@@ -1,15 +1,32 @@
 //! One disposable process owns one accepted call. The parent kills this
 //! process on Close even if the worker is blocked in offer or connect.
 //! Only the local control pipe is read here. No PCM crosses that pipe.
+#[cfg(windows)]
+mod wasapi;
+#[cfg(windows)]
+use wasapi as audio;
+#[cfg(target_os = "linux")]
+#[path = "linux/audio.rs"]
+mod audio;
+#[cfg(windows)]
 mod devices;
 mod group;
 pub(super) mod tones;
-#[cfg(feature = "visual-call")]
+#[cfg(all(windows, feature = "visual-call"))]
 pub(super) mod visual;
-mod wasapi;
+#[cfg(all(target_os = "linux", feature = "linux-visual"))]
+#[path = "linux/visual.rs"]
+pub(super) mod visual;
 
 pub(super) fn ready() -> bool {
-    devices::ready().is_ok()
+    #[cfg(windows)]
+    {
+        devices::ready().is_ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        audio::ready()
+    }
 }
 
 use pepper_iroh_native::voice as engine;
@@ -34,10 +51,16 @@ enum Command {
     Open {
         id: String,
         caller: bool,
-        #[cfg(feature = "visual-call")]
+        #[cfg(any(
+            all(windows, feature = "visual-call"),
+            all(target_os = "linux", feature = "linux-visual")
+        ))]
         media: Option<visual::Media>,
     },
-    #[cfg(feature = "visual-call")]
+    #[cfg(any(
+        all(windows, feature = "visual-call"),
+        all(target_os = "linux", feature = "linux-visual")
+    ))]
     Visual {
         sequence: u32,
         json: String,
@@ -130,7 +153,10 @@ pub(super) fn run() {
     });
     let (control, requests) = sync_channel(4);
     let (retry, retries) = sync_channel(2);
-    #[cfg(feature = "visual-call")]
+    #[cfg(any(
+        all(windows, feature = "visual-call"),
+        all(target_os = "linux", feature = "linux-visual")
+    ))]
     let (video, visuals) = sync_channel(12);
     let (tx, rx) = sync_channel(4);
     thread::spawn(move || {
@@ -147,7 +173,10 @@ pub(super) fn run() {
                 || serde_json::from_slice(&line)
                     .ok()
                     .is_none_or(|command| match command {
-                        #[cfg(feature = "visual-call")]
+                        #[cfg(any(
+                            all(windows, feature = "visual-call"),
+                            all(target_os = "linux", feature = "linux-visual")
+                        ))]
                         Command::Visual { sequence, json } => {
                             json.len() > 1024
                                 || json.contains('\0')
@@ -177,7 +206,10 @@ pub(super) fn run() {
         requests,
         retries,
         Replies(out),
-        #[cfg(feature = "visual-call")]
+        #[cfg(any(
+            all(windows, feature = "visual-call"),
+            all(target_os = "linux", feature = "linux-visual")
+        ))]
         visuals,
     );
 }
@@ -187,7 +219,11 @@ fn session(
     requests: Receiver<(u32, String)>,
     retries: Receiver<(u32, String)>,
     replies: Replies,
-    #[cfg(feature = "visual-call")] visuals: Receiver<(u32, String, Instant)>,
+    #[cfg(any(
+        all(windows, feature = "visual-call"),
+        all(target_os = "linux", feature = "linux-visual")
+    ))]
+    visuals: Receiver<(u32, String, Instant)>,
 ) -> Option<()> {
     let first = commands.recv_timeout(Duration::from_secs(5)).ok()?;
     if matches!(first, Command::GroupOpen) {
@@ -196,14 +232,20 @@ fn session(
     let Command::Open {
         id,
         caller,
-        #[cfg(feature = "visual-call")]
+        #[cfg(any(
+            all(windows, feature = "visual-call"),
+            all(target_os = "linux", feature = "linux-visual")
+        ))]
         media,
     } = first
     else {
         return None;
     };
     let call = Session(engine::create(&id, caller)?);
-    #[cfg(feature = "visual-call")]
+    #[cfg(any(
+        all(windows, feature = "visual-call"),
+        all(target_os = "linux", feature = "linux-visual")
+    ))]
     let owner = match media {
         Some(media) => Some(media.enable(call.0)?),
         None => None,
@@ -256,12 +298,16 @@ fn session(
         return None;
     }
 
-    let _com = wasapi::Apartment::enter().ok()?;
-    let mut audio = wasapi::Audio::start(muted).ok()?;
-    #[cfg(feature = "visual-call")]
+    #[cfg(windows)]
+    let _com = audio::Apartment::enter().ok()?;
+    let mut audio = audio::Audio::start(muted).ok()?;
+    #[cfg(all(windows, feature = "visual-call"))]
     if owner.is_some() || caller {
-        // A voice-only caller may receive a late visual grant from the
-        // answering device. Wait on the control pipe, away from WASAPI.
+        let output = Replies(replies.0.clone());
+        thread::spawn(move || visual::run(handle, owner, visuals, output));
+    }
+    #[cfg(all(target_os = "linux", feature = "linux-visual"))]
+    if let Some(owner) = owner {
         let output = Replies(replies.0.clone());
         thread::spawn(move || visual::run(handle, owner, visuals, output));
     }
@@ -288,7 +334,7 @@ fn session(
                 _ => return None,
             }
         }
-        audio.pump(wasapi::Source::Direct(call.0)).ok()?;
+        audio.pump(audio::Source::Direct(call.0)).ok()?;
     }
     None
 }
