@@ -45,7 +45,7 @@ import { continuationGap, PortraitButton, PortraitStage } from '../../shared/nat
 import { canSaveRevision, gifShortcut, hasContent, photoStack, sendDraft, type Draft } from '../../shared/composer';
 import { reportUpdateWork } from './updateGuard';
 import { useDesktopDraft } from '../../shared/useDesktopDraft';
-import { canAnimateToLatest, jumpOffset, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from '../../shared/layout';
+import { canAnimateToLatest, jumpOffset, messageLift, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from '../../shared/layout';
 import { readWindow } from '../../../mobile/readWindow';
 import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
@@ -554,6 +554,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const deleteScope = canDiscardFailed(chat, item) ? 'unsent' : stored && deleteMessage ? deletionMode(peer, item.sender, account.id) : undefined;
   const menuId = 'message-menu:' + React.useId() + (album ? ':' + galleryKey(item) : '');
   const menuOptions = {
+    messageLift,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
     reply: !botSendError(peer) && stored && !!canReply && !!reply, forward: forwardable, edit: editable, react: reactOnMessage, remove: !!remove,
     // The wire format for both regular videos and looping GIFs is MP4.

@@ -763,10 +763,10 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   const pendingMedia = mine && (message.image || message.attachment) &&
     (status === 'queued' || album?.some(item => item.status === 'queued'));
   const progress = pendingMedia && message.image && <PhotoUpload row={row}/>;
-  const show = (x: number, y: number, origin: EventTarget) => {
+  const show = (x: number, y: number, origin: EventTarget, bubble: HTMLElement) => {
     const text = origin instanceof Element && origin.closest('.chat-text, .chat-card, .chat-bubble > .chat-reactions');
     const target = text ? caption : message;
-    menu({ message: target, slide: message, album, x, y, removable: removable && target === caption,
+    menu({ message: target, slide: message, album, x, y, bubble, removable: removable && target === caption,
       reactionTarget: text && separateCaption ? 'caption' : undefined });
   };
   const openLink = (link: WebLink) => void openExternal(link.destination ? { confirm: link.href } : link.href)
@@ -791,7 +791,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
           e.preventDefault();
           const frame = (e.target instanceof Element ? e.target : e.currentTarget).getBoundingClientRect();
-          show(frame.left + frame.width / 2, frame.top + frame.height / 2, e.target);
+          show(frame.left + frame.width / 2, frame.top + frame.height / 2, e.target, e.currentTarget);
         }}
         onContextMenuCapture={e => {
           if (selection || (e.target instanceof Element && e.target.closest('dialog'))) return;
@@ -799,7 +799,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           const range = window.getSelection();
           if (range && !range.isCollapsed && range.containsNode(e.currentTarget, true)) return;
           e.preventDefault();
-          show(e.clientX, e.clientY, e.target);
+          show(e.clientX, e.clientY, e.target, e.currentTarget);
         }}>
         {run && showAuthor && <bdi className="chat-author" style={{ color: 'var(--' + run.colorKey + ')' }}>{run.author.name}</bdi>}
         {message.forwardedFrom && <ForwardLabel name={message.forwardedFrom}/>}

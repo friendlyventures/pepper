@@ -8,7 +8,7 @@ import { useChat } from '../../../mobile/chatContext';
 import { canReactToMessage } from '../../../mobile/bots';
 import { defaultQuickReactions, deletionMode, type ChatsProps, type Message, type Person } from '../../../mobile/model';
 import { deliveryCaption } from '../../shared/botContacts';
-import { messageMenuLayout, emojiPickerHeight } from '../../shared/layout';
+import { messageLift, messageMenuLayout, emojiPickerHeight } from '../../shared/layout';
 import { receiptFor } from '../../../mobile/receipt';
 import { categories, searchReactions } from '../../shared/reactionCatalog';
 import { copyClip, copyPhoto } from './shell';
@@ -21,8 +21,44 @@ const categoryIcons = [Smile, Hand, Leaf, Utensils, Car, Volleyball, Lightbulb, 
 
 export type MenuTarget = {
   message: Message; slide: Message; album?: readonly Message[]; reactionTarget?: 'caption';
-  x: number; y: number; removable: boolean;
+  x: number; y: number; removable: boolean; bubble: HTMLElement;
 };
+
+// Cut a window around the live bubble instead of cloning its text, photo
+// or video. The modal dialog still owns every pointer and keyboard event.
+function messageFocus(bubble: HTMLElement, pane: Element) {
+  const focus = document.createElement('div');
+  focus.className = 'chat-message-focus';
+  focus.ariaHidden = 'true';
+  pane.append(focus);
+  function update() {
+    const frame = focus.getBoundingClientRect();
+    const box = bubble.getBoundingClientRect();
+    const x = box.left - frame.left - 1, y = box.top - frame.top - 1;
+    const width = box.width + 2, height = box.height + 2;
+    const r = Math.min(16, width / 2, height / 2);
+    const outer = `M0 0 H${frame.width} V${frame.height} H0 Z`;
+    const inner = `M${x+r} ${y} h${width-2*r} q${r} 0 ${r} ${r} v${height-2*r} q0 ${r} ${-r} ${r} ` +
+      `h${2*r-width} q${-r} 0 ${-r} ${-r} v${2*r-height} q0 ${-r} ${r} ${-r} Z`;
+    focus.style.clipPath = `path(evenodd, "${outer} ${inner}")`;
+  }
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const fade = focus.animate([{ opacity: 0 }, { opacity: 1 }], reduced ? 0 : messageLift.backdrop * 1000);
+  let lift: Animation | undefined;
+  pane.addEventListener('scroll', update, true);
+  return { update, lift() {
+    if (reduced) return;
+    lift = bubble.animate([{ scale: '0.965', transformOrigin: 'center' }, { scale: '1', transformOrigin: 'center' }],
+      { duration: messageLift.spring * 1000, easing: 'cubic-bezier(.18,1.5,.32,1)' });
+    lift.onfinish = update;
+  }, close() {
+    pane.removeEventListener('scroll', update, true);
+    lift?.cancel();
+    if (reduced || !bubble.isConnected || document.hidden || !document.hasFocus()) return focus.remove();
+    fade.reverse();
+    fade.finished.then(() => focus.remove(), () => focus.remove());
+  } };
+}
 
 export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edit, remove, requestDelete, failed, showTimes, toggleTimes, select, selectAlbum }: {
   select?: () => void;
@@ -34,7 +70,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
 }) {
   const chat = useChat();
   const { account, react, loadImage, quickReactions = defaultQuickReactions } = chat;
-  const { x, y, message, removable, reactionTarget } = target;
+  const { x, y, bubble, message, removable, reactionTarget } = target;
   const allowReaction = stored && canReactToMessage(peer, message, chat, reactionTarget);
   // A sync should never move a reaction under the pointer while the menu is open.
   const [quick] = useState(quickReactions);
@@ -60,6 +96,10 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
   const [copy, setCopy] = useState<'loading' | 'failed'>();
   const media = message.image?.kind ? 'video' : 'photo';
   const dialog = useRef<HTMLDialogElement>(null);
+  const position = useRef<() => void>(undefined);
+  // A constrained dialog can have the exact same height after switching
+  // to search. ResizeObserver alone won't report that content change.
+  useLayoutEffect(() => { position.current?.(); }, [expanded]);
   useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -67,28 +107,68 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
     // still enters the row, with a visible ring on the focused control.
     el.focus({ preventScroll: true });
     const pane = el.closest('.chat-pane')!;
+    const focus = messageFocus(bubble, pane);
     let menuHeight = 0;
     const place = () => {
-      // Keep the strip anchored when swapping actions for emoji search.
-      if (!grid.current) menuHeight = el.offsetHeight;
+      if (!bubble.isConnected || !bubble.offsetWidth) return el.requestClose();
+      // Include actions below the fold when returning from emoji search.
+      const actions = el.querySelector('.chat-actions');
+      if (actions) menuHeight = el.offsetHeight + actions.scrollHeight - actions.clientHeight;
       const frame = pane.getBoundingClientRect();
-      const layout = messageMenuLayout(frame, { x, y }, menuHeight, allowReaction);
+      const layout = messageMenuLayout(frame, { x, y }, menuHeight, allowReaction, bubble.getBoundingClientRect());
       el.style.width = layout.width + 'px';
-      el.style.maxHeight = layout.maxHeight + 'px';
+      let maxHeight = grid.current ? frame.height - 16 : layout.maxHeight;
+      if (actions && maxHeight < menuHeight) {
+        // End a compact scroll viewport between rows, with space for a
+        // focus ring. Every button remains reachable by wheel and Tab.
+        const chrome = el.offsetHeight - actions.clientHeight;
+        const row = Array.from(actions.querySelectorAll('button')).reverse().find(button =>
+          button.offsetTop + button.offsetHeight + 4 <= maxHeight - chrome);
+        if (row) maxHeight = chrome + row.offsetTop + row.offsetHeight + 4;
+      }
+      const top = grid.current ? Math.min(layout.top, frame.height - Math.min(maxHeight, emojiPickerHeight) - 8) : layout.top;
+      el.style.maxHeight = maxHeight + 'px';
       el.style.left = frame.x + layout.left + 'px';
-      el.style.top = frame.y + layout.top + 'px';
+      el.style.top = frame.y + top + 'px';
+      focus.update();
     };
-    const observer = new ResizeObserver(place);
+    let frameRequest = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frameRequest);
+      frameRequest = requestAnimationFrame(place);
+    });
     observer.observe(el);
     observer.observe(pane);
+    observer.observe(bubble);
+    position.current = place;
     place();
+    focus.lift();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const rect = el.getBoundingClientRect();
+      const origin = Math.max(0, Math.min(rect.width, x - rect.left));
+      el.style.transformOrigin = origin + 'px ' + Math.max(0, Math.min(rect.height, y - rect.top)) + 'px';
+      const spring = { duration: messageLift.spring * 1000, easing: 'cubic-bezier(.18,1.24,.32,1)' };
+      el.animate([{ scale: String(messageLift.scale) }, { scale: '1' }], spring);
+      el.animate([{ opacity: 0 }, { opacity: 1 }], 60);
+      for (const button of el.querySelectorAll<HTMLElement>('.chat-quick button')) {
+        const distance = Math.abs(button.offsetLeft + button.offsetWidth / 2 - origin);
+        button.animate([{ scale: '0.28', opacity: 0 }, { scale: '1', opacity: 1 }],
+          { ...spring, fill: 'backwards', delay: messageLift.wave * 1000 * distance / rect.width });
+      }
+    }
+    const close = () => el.requestClose();
+    window.addEventListener('blur', close);
     window.addEventListener('resize', place);
     return () => {
       el.close();
       observer.disconnect();
+      position.current = undefined;
+      cancelAnimationFrame(frameRequest);
+      focus.close();
+      window.removeEventListener('blur', close);
       window.removeEventListener('resize', place);
     };
-  }, [x, y, allowReaction]);
+  }, [x, y, bubble, allowReaction]);
 
   function choose(emoji: string) {
     dismiss();
@@ -98,13 +178,21 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
 
   const reaction = (emoji: string, label?: string) => <button key={emoji} title={label || emoji}
     aria-pressed={mine === emoji} onClick={() => choose(emoji)}>{emoji}</button>;
-  return <dialog className="chat-menu" ref={dialog} aria-label="Message actions"
+  return <dialog className="chat-menu chat-message-menu" ref={dialog} aria-label="Message actions"
     style={{ height: expanded && allowReaction ? emojiPickerHeight : undefined }}
     closedby="any"
     // Repeated right-clicks can land on the menu that just opened.
     // Only an outside press or a menu action should dismiss it.
     onContextMenu={e => e.preventDefault()}
     onCancel={dismiss} onKeyDown={e => {
+      if (!expanded && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        const rows = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.chat-actions button:enabled'));
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+        e.preventDefault();
+        e.stopPropagation();
+        rows[index < 0 ? (step === 1 ? 0 : rows.length - 1) : (index + step + rows.length) % rows.length]?.focus();
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
