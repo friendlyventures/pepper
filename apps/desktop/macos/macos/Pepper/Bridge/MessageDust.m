@@ -73,7 +73,9 @@ static CALayer *Scatter(NSData *pixels, size_t width, size_t height, CGRect fram
 }
 
 static NSView *FindBubble(NSView *root, NSString *identifier) {
-    if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+    NSString *name = root.accessibilityIdentifier;
+    if ([name isEqualToString:identifier] ||
+        ([name hasPrefix:@"dust:"] && [[name substringFromIndex:5] isEqualToString:identifier])) return root;
     for (NSView *view in root.subviews) {
         NSView *found = FindBubble(view, identifier);
         if (found) return found;
@@ -99,11 +101,10 @@ static NSRect VisiblePart(NSView *view) {
 @implementation MessageDust {
     __weak NSView *_bubble, *_stage;
     NSMapTable<NSView *, MessageDustPosition *> *_rows;
-    CGRect _frame;
-    size_t _width, _height;
-    NSData *_pixels;
+    CGFloat _span;
+    NSTimeInterval _duration;
+    CAMediaTimingFunction *_curve;
     NSString *_scene, *_token, *_identifier;
-    BOOL _confirmed;
     CFRunLoopObserverRef _layout;
     CALayer *_cloud;
 }
@@ -125,9 +126,7 @@ RCT_EXPORT_MODULE()
     [_cloud removeFromSuperlayer];
     for (NSView *row in _rows) [row.layer removeAnimationForKey:@"closeGap"];
     _cloud = nil;
-    _pixels = nil;
     _scene = _token = _identifier = nil;
-    _confirmed = NO;
     _rows = nil;
 }
 
@@ -137,44 +136,62 @@ RCT_EXPORT_METHOD(cancel:(NSString *)scene) {
     if ([_scene isEqualToString:scene]) [self clear];
 }
 
-RCT_EXPORT_METHOD(capture:(NSString *)identifier scene:(NSString *)scene
-                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) { resolve(nil); return; }
+// Enqueued from React's pre-mutation snapshot. Only the removed, visible
+// bubbles are rasterized. The image never leaves this layout transaction.
+RCT_EXPORT_METHOD(removeRows:(NSArray<NSString *> *)identifiers scene:(NSString *)scene
+                  duration:(double)duration curve:(NSArray<NSNumber *> *)curve) {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || curve.count != 4) return;
     NSWindow *window = NSApp.mainWindow;
-    NSView *bubble = FindBubble(window.contentView, identifier);
-    NSScrollView *scroll = bubble.enclosingScrollView;
-    NSView *stage = scroll;
-    while (stage && ![stage.accessibilityIdentifier hasPrefix:@"photo-drop:"]) stage = stage.superview;
-    NSRect visible = VisiblePart(bubble);
-    if (!stage.layer || !bubble.layer || NSIsEmptyRect(visible) || bubble.hiddenOrHasHiddenAncestor ||
-        !(window.occlusionState & NSWindowOcclusionStateVisible)) { resolve(nil); return; }
+    if (!(window.occlusionState & NSWindowOcclusionStateVisible)) return;
 
-    [self clear];
-    _bubble = bubble;
-    _stage = stage;
-    _scene = scene;
-    _identifier = identifier;
-    _token = NSUUID.UUID.UUIDString;
-    _frame = [stage convertRect:visible fromView:bubble];
-    CGFloat scale = MIN(window.backingScaleFactor, sqrt(180000.0 / (visible.size.width * visible.size.height)));
-    _width = MAX(1, round(visible.size.width * scale));
-    _height = MAX(1, round(visible.size.height * scale));
-    NSMutableData *bitmap = [NSMutableData dataWithLength:_width * _height * 4];
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(bitmap.mutableBytes, _width, _height, 8, _width * 4, space,
-                                              (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!ctx) { [self clear]; resolve(nil); return; }
-    CGContextTranslateCTM(ctx, 0, _height);
-    CGContextScaleCTM(ctx, _width/visible.size.width, -(CGFloat)_height/visible.size.height);
-    CGContextTranslateCTM(ctx, -visible.origin.x, -visible.origin.y);
-    [bubble.layer renderInContext:ctx];
-    CGContextRelease(ctx);
-    _pixels = bitmap;
+    NSView *bubble = nil;
+    NSScrollView *scroll = nil;
+    NSView *stage = nil;
+    CALayer *cloud = [CALayer layer];
+    CGFloat budget = 180000;
+    CGFloat span = 0;
+    for (NSString *identifier in identifiers) {
+        NSView *item = FindBubble(window.contentView, identifier);
+        if (!item.layer || item.hiddenOrHasHiddenAncestor) continue;
+        NSRect visible = VisiblePart(item);
+        if (NSIsEmptyRect(visible)) continue;
+        if (!scroll) {
+            scroll = item.enclosingScrollView;
+            stage = scroll;
+            while (stage && ![stage.accessibilityIdentifier hasPrefix:@"photo-drop:"]) stage = stage.superview;
+            if (!stage.layer) return;
+            cloud.frame = stage.bounds;
+            cloud.zPosition = 1;
+            bubble = item;
+        }
+        if (item.enclosingScrollView != scroll) continue;
+        span += NSHeight(item.bounds) + 80;
+        if (budget <= 0 || cloud.sublayers.count >= 8) continue;
+        CGFloat scale = MIN(window.backingScaleFactor, sqrt(budget / (visible.size.width * visible.size.height)));
+        size_t width = MAX(1, round(visible.size.width * scale));
+        size_t height = MAX(1, round(visible.size.height * scale));
+        budget -= width * height;
+        NSMutableData *bitmap = [NSMutableData dataWithLength:width * height * 4];
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(bitmap.mutableBytes, width, height, 8, width * 4, space,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        if (!ctx) continue;
+        CGContextTranslateCTM(ctx, 0, height);
+        CGContextScaleCTM(ctx, width/visible.size.width, -(CGFloat)height/visible.size.height);
+        CGContextTranslateCTM(ctx, -visible.origin.x, -visible.origin.y);
+        [item.layer renderInContext:ctx];
+        CGContextRelease(ctx);
+        [cloud addSublayer:Scatter(bitmap, width, height, [stage convertRect:visible fromView:item])];
+    }
+    if (!stage) return;
 
-    // Record cell positions in viewport coordinates. The bottom anchor and
-    // reading-back mode can move opposite sides of the deleted row.
-    _rows = [NSMapTable weakToStrongObjectsMapTable];
+    _span = span;
+    _duration = duration / 1000.0;
+    _curve = [CAMediaTimingFunction functionWithControlPoints:curve[0].floatValue :curve[1].floatValue
+                                                          :curve[2].floatValue :curve[3].floatValue];
+    // Retarget an interrupted close from its visible position.
+    NSMapTable<NSView *, MessageDustPosition *> *rows = [NSMapTable weakToStrongObjectsMapTable];
     for (NSView *v = bubble; v && v != scroll.documentView; v = v.superview) {
         if (v.superview.subviews.count < 2) continue;
         for (NSView *row in v.superview.subviews) {
@@ -184,9 +201,20 @@ RCT_EXPORT_METHOD(capture:(NSString *)identifier scene:(NSString *)scene
             MessageDustPosition *position = [MessageDustPosition new];
             position.tag = tag;
             position.y = [stage convertRect:row.bounds fromView:row].origin.y;
-            [_rows setObject:position forKey:row];
+            if ([row.layer animationForKey:@"closeGap"]) {
+                position.y += row.layer.presentationLayer.transform.m42;
+            }
+            [rows setObject:position forKey:row];
         }
     }
+    [self clear];
+    _bubble = bubble;
+    _stage = stage;
+    _rows = rows;
+    _scene = scene;
+    _token = NSUUID.UUID.UUIDString;
+    _identifier = bubble.accessibilityIdentifier;
+    _cloud = cloud;
     // Observe the final native geometry before Core Animation commits. A JS
     // timer or display link can expose one frame of the already-collapsed list.
     _layout = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 0,
@@ -197,17 +225,9 @@ RCT_EXPORT_METHOD(capture:(NSString *)identifier scene:(NSString *)scene
     [center addObserver:self selector:@selector(interrupted:) name:NSWindowWillStartLiveResizeNotification object:window];
     [center addObserver:self selector:@selector(interrupted:) name:NSWindowDidResignKeyNotification object:window];
     NSString *token = _token;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if ([self->_token isEqual:token]) [self clear];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (self->_layout && [self->_token isEqual:token]) [self clear];
     });
-    resolve(token);
-}
-
-RCT_EXPORT_METHOD(finish:(NSString *)token success:(BOOL)success) {
-    if (![_token isEqual:token]) return;
-    if (!success) { [self clear]; return; }
-    _confirmed = YES;
-    [self checkLayout];
 }
 
 - (void)checkLayout {
@@ -216,24 +236,11 @@ RCT_EXPORT_METHOD(finish:(NSString *)token success:(BOOL)success) {
         [self clear];
         return;
     }
-    if (_bubble.window && [_bubble.accessibilityIdentifier isEqual:_identifier]) {
-        if (!NSEqualRects(_frame, [stage convertRect:VisiblePart(_bubble) fromView:_bubble])) [self clear];
-        return;
-    }
+    if (_bubble.window && [_bubble.accessibilityIdentifier isEqual:_identifier]) return;
     [self stopObservingLayout];
     NSString *token = _token;
-    if (!_confirmed) {
-        // A sync may remove the bubble before the local acknowledgement.
-        // Only accept a result in the same frame, never replay it later.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self->_confirmed && [self->_token isEqual:token]) [self clear];
-        });
-        return;
-    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _cloud = Scatter(_pixels, _width, _height, _frame);
-    _pixels = nil;
     _cloud.beginTime = [stage.layer convertTime:CACurrentMediaTime() fromLayer:nil];
     [stage.layer addSublayer:_cloud];
     for (NSView *row in _rows) {
@@ -243,12 +250,12 @@ RCT_EXPORT_METHOD(finish:(NSString *)token success:(BOOL)success) {
         if (row.reactTag.integerValue != position.tag) continue;
         if (![row isDescendantOf:stage] || NSIsEmptyRect(VisiblePart(row))) continue;
         CGFloat dy = position.y - [stage convertRect:row.bounds fromView:row].origin.y;
-        if (fabs(dy) < 1 || fabs(dy) > _frame.size.height + 120) continue;
+        if (fabs(dy) < 1 || fabs(dy) > _span + 40) continue;
         CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
         move.fromValue = @(dy);
         move.toValue = @0;
-        move.duration = 0.45;
-        move.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.3333 :0.6667 :0.6667 :1];
+        move.duration = _duration;
+        move.timingFunction = _curve;
         [row.layer addAnimation:move forKey:@"closeGap"];
     }
     [CATransaction commit];

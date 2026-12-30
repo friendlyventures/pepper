@@ -104,6 +104,8 @@ Type `@` and part of a name to mention someone. Mentions respect mute settings. 
 
 When you send a public link, including to **Saved Messages**, your device may ask the site for a title, description and thumbnail. The site and its image host can see your IP address. Your message keeps the original link. Opening a chat or syncing older messages won’t fetch previews.
 
+Share a place from Google Maps or paste the link in a message. Pepper can show the name and address beneath your note or in place of a long link. Select the card to open the original link. Some Apple Maps and OpenStreetMap links work too. If the place details are unavailable or a node needs an update, you’ll still see the link.
+
 Press and hold a message or right-click it on desktop to open its menu.
 
 - **Reply or react.** Choose the same emoji again to remove your reaction or another to replace it. [Reaction alerts](../PUSH.md#reaction-notifications) leave unread counts unchanged.

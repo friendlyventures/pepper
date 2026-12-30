@@ -3,6 +3,8 @@ import { registerHooks } from 'node:module';
 import { before, test } from 'node:test';
 import { contactLink } from '../contactLink.ts';
 import { connectLink, nodeLink } from '../nodeLink.ts';
+import { isMapLink } from '../links/mapsPreview.ts';
+import maps from '../../../packages/relay-routing/src/maps-cases.json' with { type: 'json' };
 import { linkCard } from '../links/linkCard.ts';
 
 // Substitute the native policy/HTTP boundary so an accidental request during
@@ -15,7 +17,7 @@ const thumbnail = { jpeg: '/9j/2Q==', width: 114, height: 400 };
 export function requireNativeModule(name) {
   assert.equal(name, 'PepperIroh');
   return {
-    canPreview: href => href === social || href === tiktok || href === product ||
+    canPreview: href => isMapLink(href) || href === social || href === tiktok || href === product ||
       /^https:\/\/peppermessenger\.com(?:\/|$)/.test(href) || /^https:\/\/www\.example\.org\/[a-z]+$/.test(href),
     async preview(href) {
       requests.push(href);
@@ -274,6 +276,31 @@ test('social cards keep the original link and wait for node support without chan
     assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
     const oldCard = { href: product, title: 'Old card' };
     assert.equal(messageContent(body + ' ' + product, oldCard).card.link.href, product);
+    assert.deepEqual(requests.slice(start), [href]);
+  }
+});
+
+test('map selection matches the native URL policy on the unmodified input', () => {
+  for (const [raw, lookup] of Object.entries(maps)) {
+    assert.equal(isMapLink(raw), lookup !== null, raw);
+  }
+});
+
+test('shared places open the original URL and never fetch while rendering or on older nodes', async () => {
+  for (const href of ['https://maps.app.goo.gl/Example123?g_st=ic', 'https://maps.google.com/?q=Coffee%20Shop&hl=en',
+    'https://maps.apple.com/?q=Cafe&address=10+Main+St', 'https://www.google.com/maps/place/Market+Hall']) {
+    const start = requests.length;
+    const body = 'Meet here\n' + href;
+    assert.equal(await createLinkPreview(body, true, true), null);
+    const page = await createLinkPreview(body, true, true, true);
+    assert.equal(page.href, href);
+    const result = linkCard(messageContent(body, { href, title: 'Cafe · 4.5★ (20) · Coffee', description: '10 Main St' }));
+    assert.equal(result.standalone, false);
+    assert.equal(result.link.href, href);
+    assert.equal(result.label, 'Cafe, 10 Main St, 4.5★ (20) · Coffee, ' + new URL(href).host);
+    assert.deepEqual(result.place, { name: 'Cafe', details: '4.5★ (20) · Coffee', address: '10 Main St' });
+    assert.equal(messageContent(body + ' ' + social, { href: social, title: 'Post' }).card.link.href, social);
+    assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
     assert.deepEqual(requests.slice(start), [href]);
   }
 });

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { albumKey } from '../../../mobile/albums';
-import type { ChatsProps } from '../../../mobile/model';
+import { closeGap } from '../../shared/deletionMotion';
 
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -11,7 +10,9 @@ const properties = ('display position inset width height box-sizing margin paddi
   'line-height text-decoration text-align text-overflow white-space overflow-wrap tab-size direction ' +
   'flex-wrap gap align-items justify-content grid-template-columns -webkit-line-clamp -webkit-box-orient').split(' ');
 
-async function capture(bubble: HTMLElement, width: number, height: number, crop: number) {
+type Raster = { pixels: ImageData; scale: number };
+
+async function capture(bubble: HTMLElement, width: number, height: number, crop: number, budget: number) {
   const copy = bubble.cloneNode(true) as HTMLElement;
   const originals = [bubble, ...bubble.querySelectorAll<HTMLElement>('*')];
   [copy, ...copy.querySelectorAll<HTMLElement>('*')].forEach((child, i) => {
@@ -48,7 +49,7 @@ async function capture(bubble: HTMLElement, width: number, height: number, crop:
   const raster = document.createElement('canvas');
   // Photos fit this budget at one grain per CSS pixel. Downsample only
   // unusually large text blocks so work stays bounded on tall displays.
-  const scale = Math.min(1, Math.sqrt(240_000 / (width * height)));
+  const scale = Math.min(1, Math.sqrt(budget / (width * height)));
   raster.width = Math.ceil(width * scale);
   raster.height = Math.ceil(height * scale);
   const ctx = raster.getContext('2d', { willReadFrequently: true })!;
@@ -112,86 +113,80 @@ function scatter(source: ImageData, scale: number, left: number, top: number, li
   paint();
 }
 
-function prepare(list: HTMLElement, key: string) {
+function prepare(list: HTMLElement, keys: string[]) {
   if (motion.matches || document.hidden) return;
-  const bubble = list.querySelector<HTMLElement>('[data-key="' + CSS.escape(key) + '"] .chat-bubble');
-  // Removing one slide keeps the bubble mounted. Only disintegrate a whole row.
-  if (!bubble || bubble.closest('[data-stack]')) return;
   const viewport = list.getBoundingClientRect();
-  const rect = bubble.getBoundingClientRect();
-  const top = Math.max(viewport.top, rect.top);
-  const width = Math.ceil(rect.width);
-  const height = Math.ceil(Math.min(rect.bottom, viewport.bottom) - top);
-  if (!width || height <= 0) return;
-
-  const raster = capture(bubble, width, height, Math.round(top - rect.top)).catch(() => undefined);
+  if (!viewport.width || !viewport.height) return;
+  const removed = new Set(keys);
+  const grains: { raster: Promise<Raster | undefined>; left: number; top: number }[] = [];
+  let height = 0;
+  // Bound raster work even for a large selection. All rows still participate
+  // in the same layout transition, including date and receipt changes.
+  let budget = 240_000;
+  for (const row of list.querySelectorAll<HTMLElement>('[data-key]')) {
+    if (!removed.has(row.dataset.key!)) continue;
+    const bubble = row.querySelector<HTMLElement>('.chat-bubble');
+    if (!bubble) continue;
+    const rect = bubble.getBoundingClientRect();
+    const top = Math.max(viewport.top, rect.top);
+    const width = Math.ceil(rect.width);
+    const visible = Math.ceil(Math.min(rect.bottom, viewport.bottom) - top);
+    if (!width || visible <= 0) continue;
+    height += rect.height;
+    if (budget <= 0 || grains.length >= 8 || bubble.closest('[data-stack]')) continue;
+    grains.push({
+      raster: capture(bubble, width, visible, Math.round(top - rect.top), budget).catch(() => undefined),
+      left: rect.left - viewport.left, top: top - viewport.top,
+    });
+    budget -= width * visible;
+  }
+  if (!height) return;
   const positions = new Map<HTMLElement, number>();
   for (const row of list.querySelectorAll<HTMLElement>('.chat-history > div')) {
     const box = row.getBoundingClientRect();
-    if (box.bottom >= viewport.top - rect.height && box.top <= viewport.bottom + rect.height) {
-      positions.set(row, box.top);
-    }
+    if (box.bottom >= viewport.top - height && box.top <= viewport.bottom + height) positions.set(row, box.top);
   }
-
-  return {
-    bubble,
-    play() {
-      if (Math.abs(viewport.width - list.clientWidth) > 1 || Math.abs(viewport.height - list.clientHeight) > 1) return;
-      const controller = new AbortController();
-      const { signal } = controller;
-      const cancel = () => controller.abort();
-      const scrollTop = list.scrollTop;
-      list.addEventListener('scroll', () => { if (list.scrollTop !== scrollTop) cancel(); }, { signal });
-      window.addEventListener('resize', cancel, { signal });
-      motion.addEventListener('change', cancel, { signal });
-      document.addEventListener('visibilitychange', cancel, { signal });
-      const timer = window.setTimeout(cancel, 1450);
-      signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-      // Compare against final DOM positions after the normal history and
-      // bottom-anchor effects. A pinned timeline moves the rows above the gap.
-      for (const [row, previous] of positions) {
-        if (!row.isConnected) continue;
-        const delta = previous - row.getBoundingClientRect().top;
-        if (Math.abs(delta) < .5) continue;
-        const animation = row.animate([{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }],
-          { duration: 450, easing: 'cubic-bezier(.333,.667,.667,1)' });
-        signal.addEventListener('abort', () => animation.cancel(), { once: true });
-      }
+  return () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancel = () => controller.abort();
+    const scrollTop = list.scrollTop;
+    list.addEventListener('scroll', () => { if (list.scrollTop !== scrollTop) cancel(); }, { signal });
+    window.addEventListener('resize', cancel, { signal });
+    motion.addEventListener('change', cancel, { signal });
+    document.addEventListener('visibilitychange', cancel, { signal });
+    const timer = window.setTimeout(cancel, 1450);
+    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+    for (const [row, previous] of positions) {
+      if (!row.isConnected) continue;
+      const delta = previous - row.getBoundingClientRect().top;
+      if (Math.abs(delta) < .5) continue;
+      const animation = row.animate([{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }],
+        { duration: closeGap.duration, easing: 'cubic-bezier(' + closeGap.curve.join(',') + ')' });
+      signal.addEventListener('abort', () => animation.cancel(), { once: true });
+    }
+    for (const { raster, left, top } of grains) {
       void raster.then(data => {
-        if (data && !signal.aborted) scatter(data.pixels, data.scale, rect.left - viewport.left, top - viewport.top, list, signal);
+        if (data && !signal.aborted) scatter(data.pixels, data.scale, left, top, list, signal);
       });
-      return controller;
-    },
+    }
+    return controller;
   };
 }
 
-export function useMessageDeletion(list: RefObject<HTMLElement | null>, remove: ChatsProps['deleteMessage']) {
+export function useMessageDeletion(list: RefObject<HTMLElement | null>) {
   const ready = useRef<ReturnType<typeof prepare>>(undefined);
   const running = useRef<AbortController | undefined>(undefined);
-  function afterCommit() {
-    const job = ready.current;
-    if (!job || job.bubble.isConnected) return;
+  // useTimeline has already reconciled the live end or reading anchor.
+  useLayoutEffect(() => {
+    const play = ready.current;
     ready.current = undefined;
-    if (list.current && !motion.matches && !document.hidden) {
-      running.current?.abort();
-      running.current = job.play();
-    }
-  }
-  useLayoutEffect(afterCommit);
-  useLayoutEffect(() => () => {
-    ready.current = undefined;
-    running.current?.abort();
-  }, []);
-
-  // Demo deletes can commit before the promise resolves. Network deletes
-  // can commit afterwards. Both must succeed before anything animates.
-  const confirm: ChatsProps['deleteMessage'] = remove && (async (message, scope) => {
-    const node = list.current;
-    const job = node && prepare(node, albumKey(message));
-    await remove(message, scope);
-    if (!job || list.current !== node) return;
-    ready.current = job;
-    afterCommit();
+    if (play && list.current && !motion.matches && !document.hidden) running.current = play();
   });
-  return confirm;
+  useLayoutEffect(() => () => running.current?.abort(), []);
+  return (keys: string[]) => {
+    // Read presentation positions before interrupting an earlier close.
+    ready.current = list.current ? prepare(list.current, keys) : undefined;
+    running.current?.abort();
+  };
 }

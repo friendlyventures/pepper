@@ -101,7 +101,7 @@ export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemo
   return useMemo(() => messageContent(body, preview, mentions), [body, preview, mentions]);
 }
 
-export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention }: {
+export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention, mapPin }: {
   content: ReturnType<typeof messageContent>;
   colors: Colors & Record<'onOutgoing' | 'outgoingNote', string>;
   outgoing?: boolean;
@@ -111,6 +111,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
   pressable?: React.ComponentType<PressableProps>;
   remove?: () => void;
   hover?: boolean;
+  mapPin?: React.ReactNode;
   moving?: boolean;
   match?: [number, number];
   onMention?: OpenMention;
@@ -137,7 +138,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
     </Text>}
     {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 8 }}>
       <Pressable testID="link-preview" accessibilityRole="link"
-        accessibilityLabel={card.link.host + ' · ' + card.page.title}
+        accessibilityLabel={card.label}
         onPress={() => openLink(card.link)} style={({ pressed }) => ({
           ...(flush && { marginHorizontal: -inset, marginTop: -7 }),
           cursor: 'pointer', opacity: pressed ? 0.8 : 1,
@@ -148,7 +149,19 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
           <Image accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
             style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />
         </View>}
-        <View style={{ paddingHorizontal: flush ? inset : 0, gap: 3 }}>
+        {card.place ? <View style={{ gap: 3 }}>
+          <Text numberOfLines={3} style={{ color: outgoing ? c.onOutgoing : c.text,
+            fontWeight: '600', fontSize: desktop ? 14 : 16, marginRight: removeSpace }}>{card.place.name}</Text>
+          {!!card.place.address && <Text numberOfLines={3} style={{ color: outgoing ? c.onOutgoing : c.text,
+            fontSize: desktop ? 13 : 14, marginRight: removeSpace }}>{card.place.address}</Text>}
+          {!!card.place.details && <Text numberOfLines={2} style={{ color: outgoing ? c.outgoingNote : c.muted,
+            fontSize: desktop ? 12 : 13 }}>{card.place.details}</Text>}
+          <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', marginTop: 2 }}>
+            {mapPin}
+            <Text numberOfLines={1} ellipsizeMode="head" style={{ flexShrink: 1, fontSize: desktop ? 11 : 13,
+              color: c.primaryHover, fontWeight: '600' }}>{card.link.host}</Text>
+          </View>
+        </View> : <View style={{ paddingHorizontal: flush ? inset : 0, gap: 3 }}>
           <Text style={{ color: c.primaryHover, fontSize: desktop ? 11 : 13, fontWeight: '600', marginRight: removeSpace }}
             numberOfLines={1} ellipsizeMode="head">{card.link.host}</Text>
           <Text style={{ color: outgoing ? c.onOutgoing : c.text, fontWeight: '600', fontSize: desktop ? 13 : 15, marginRight: removeSpace }} numberOfLines={3}>
@@ -157,7 +170,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
           {!card.artwork && !!card.page.description && <Text style={{ color: outgoing ? c.outgoingNote : c.muted, fontSize: desktop ? 12 : 14 }} numberOfLines={2}>
             {card.page.description}
           </Text>}
-        </View>
+        </View>}
       </Pressable>
       {remove && hover && <Pressable testID="link-preview-remove" accessibilityRole="button"
         accessibilityLabel="Remove link preview" onPress={remove}

@@ -4,7 +4,7 @@ import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer'
 import { LocationCard, LocationViewer } from './Location';
 import { MapPreviewsEnabled } from './LocationMap';
 import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
@@ -33,7 +33,7 @@ import { useConversationHistory, useGallery } from '../../../mobile/useConversat
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { canAnimateToLatest } from '../../shared/layout';
 import { checkDiameter, checkGutter, selectionEnterMs, selectionExitMs } from '../../shared/selectionMotion';
-import { avatarSize, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
+import { avatarSize, bubbleInsets, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
 import { contactOnline, contactTyping, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { localTime } from '../../../mobile/localClock';
@@ -56,6 +56,7 @@ import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
 import { Composer, desktopChatStyle, Quote, type Draft, type Action, type Launch } from './chatComposer';
 import { DeleteMessageDialog, MessageMenu, type MenuTarget } from './chatMenu';
+import { DeletionMotion } from '../../shared/deletionMotion';
 import { useMessageDeletion } from './chatDeletion';
 import { BubblePhoto, Gallery, type PhotoSelection } from './chatPhotos';
 import { AttachmentRow, stopVoicePreview } from './AttachmentRow';
@@ -821,13 +822,22 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           tabIndex={separateCaption ? 0 : undefined} aria-keyshortcuts={separateCaption ? 'Shift+F10 ContextMenu' : undefined}>
           <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />
         </div>}
-        {card && <div className="chat-card" inert={!!selection} style={{ width: card.width }}>
-          <button onClick={() => openLink(card.link)} title={card.link.href}>
-            {card.artwork && <img src={card.artwork.uri} alt="" draggable={false}
-              style={{ aspectRatio: card.artwork.aspectRatio }} />}
-            <small>{card.link.host}</small>
-            <strong>{card.page.title}</strong>
-            {!card.artwork && card.page.description && <span>{card.page.description}</span>}
+        {card && <div className="chat-card" inert={!!selection}
+          style={{ width: card.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card.width }}>
+          <button onClick={() => openLink(card.link)} title={card.link.href} aria-label={card.place && card.label}
+            data-place={card.place && true}>
+            {card.place ? <>
+              <strong dir="auto">{card.place.name}</strong>
+              {card.place.address && <span dir="auto" className="chat-address">{card.place.address}</span>}
+              {card.place.details && <span dir="auto">{card.place.details}</span>}
+              <small><MapPin size={13} aria-hidden="true"/>{card.link.host}</small>
+            </> : <>
+              {card.artwork && <img src={card.artwork.uri} alt="" draggable={false}
+                style={{ aspectRatio: card.artwork.aspectRatio }} />}
+              <small>{card.link.host}</small>
+              <strong>{card.page.title}</strong>
+              {!card.artwork && card.page.description && <span>{card.page.description}</span>}
+            </>}
           </button>
           {removable && <button aria-label="Remove preview" onClick={() => {
             try { removeLinkPreview(caption); } catch { report('Couldn’t remove preview.'); }
@@ -972,7 +982,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     // Consume the request so selecting the very same result jumps again.
     handled();
   }, [target, handled, timeline.locate, peer.id, account.id]);
-  const deleteMessage = useMessageDeletion(timeline.list, chat.deleteMessage);
+  const beforeRemoval = useMessageDeletion(timeline.list);
   const composing = !hasNewer && contactTyping(peer, chat);
   const end = useCallback(() => setPending(undefined), []);
   // Paging a message off screen does not mean it has been deleted.
@@ -1141,6 +1151,8 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
       }}
       onPointerCancel={e => { if (showTimes && e.pointerType === 'touch') setShowTimes(false); }}>
       <OverlayScrollbar />
+      <DeletionMotion chat={chat} peer={peer.id} rows={thread}
+        beforeRemoval={focused && !covered && !details && !gallery && !peer.deleted ? beforeRemoval : undefined}>
       <History rows={thread} anchor={timeline.anchor} content={timeline.history}>
         {!rows.length && !composing && <div className="chat-empty">
           <Avatar person={peer} size={60}/>
@@ -1156,6 +1168,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
           {composing && <TypingIndicator peer={peer} accountId={account.id} ids={chat.typingMembers?.[peer.id]} />}
         </div>
       </History>
+      </DeletionMotion>
     </div>
     </CodeCopy>
     <DatePin history={timeline.history} rows={thread} preceding={predecessor?.createdAt} inlineSearch={inlineSearch} />
@@ -1229,7 +1242,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         if (result) notify(result);
       }}/>}
     {notice && <div role="status" className="chat-copied">{notice}</div>}
-    {deleting && <DeleteMessageDialog message={deleting} peer={peer} deleteMessage={deleteMessage}
+    {deleting && <DeleteMessageDialog message={deleting} peer={peer} deleteMessage={chat.deleteMessage}
       dismiss={() => setDeleting(current => current === deleting ? undefined : current)}/>}
     {gallery && media && <Gallery items={media} start={gallery} dismiss={dismiss}
       showInChat={showInChat && (item => jumpFromMedia(gallery.profilePeer ?? peer.id, item))}

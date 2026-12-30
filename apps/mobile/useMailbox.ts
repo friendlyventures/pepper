@@ -506,6 +506,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let richPreviews: boolean | undefined;
     let savedPreviews = false;
     let socialPreviews = false;
+    let mapPreviews = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 1200;
     const hints = createTypingRoster(showTyping, device.account.id, showTypingMembers);
@@ -874,7 +875,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           const job = mail.nextPreviewFetch();
           if (!job) break;
           const preview = job.peer === device.account.id && !savedPreviews
-            ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews);
+            ? null : await createLinkPreview(job.body, richPreviews === true, socialPreviews, mapPreviews);
           if (!open()) return;
           if (mail.finishPreviewFetch(job, preview)) {
             setData(mail.snapshot());
@@ -1046,7 +1047,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         if (update) {
           const preview = update.preview === null ? null : JSON.parse(update.preview);
           const incompatible = (update.peer === device.account.id && !savedPreviews) ||
-            (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews)));
+            (preview && ((!richPreviews && preview.image) || !supportsPreviewHref(preview.href, richPreviews === true, socialPreviews, mapPreviews)));
           const result = incompatible ? { accepted: false } : await previews.attempt(() => isGroupId(update.peer)
             ? changeGroup(device, update.peer, { action: 'preview', id: update.id, preview })
             : activity(device, update.peer, { linkPreview: { id: update.id, preview } }));
@@ -1156,6 +1157,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             richPreviews = page.canRichLinkPreview === true;
             savedPreviews = !!page.canLinkPreview && !!page.canSaveMessages && page.canSavedLinkPreview === true;
             socialPreviews = richPreviews && page.canSocialLinkPreview === true;
+            mapPreviews = socialPreviews && page.canMapLinkPreview === true;
             if (page.canLinkPreview) void fetchPreviews().catch(() => {});
             const batch = mail.nextReceipts(page.canReadEditAlerts);
             if (active && batch.length) {
