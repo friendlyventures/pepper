@@ -79,6 +79,7 @@ internal class VoiceSession(
     var home: String? = null
     var io: VoiceAudio? = null
     var visual: VoiceVisual? = null
+    var adopted = false
   }
 
   private var current: Call? = null
@@ -266,7 +267,18 @@ internal class VoiceSession(
         call.phase != Phase.RUNNING || !authorized()) return false
     if (call.visual != null) return true
     call.visual = open(call.handle) ?: return false
+    call.adopted = true
     return true
+  }
+
+  @Synchronized
+  fun detachVisual(id: String): VoiceVisual? {
+    val call = current?.takeIf { it.id == id && it.adopted } ?: return null
+    val video = call.visual ?: return null
+    call.visual = null
+    call.adopted = false
+    video.close()
+    return video
   }
 
   @Synchronized

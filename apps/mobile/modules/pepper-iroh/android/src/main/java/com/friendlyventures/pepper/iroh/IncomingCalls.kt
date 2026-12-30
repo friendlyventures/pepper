@@ -70,11 +70,15 @@ internal object IncomingCalls {
     return true
   }
 
-  fun detachVisual(owner: PepperIrohModule) {
-    val s = session ?: return
-    val video = s.visual?.takeIf { it.owner === owner } ?: return
+  // The module teardown path has no JS arguments. All explicit withdrawals
+  // must match both authenticated identifiers, even if a new call has begun.
+  fun detachVisual(owner: PepperIrohModule, id: String? = null, event: String? = null): CallVideoSession? {
+    val s = session ?: return null
+    val video = s.visual?.takeIf { it.owner === owner } ?: return null
+    if ((id != null || event != null) && (video.id != id || s.ticket.event != event)) return null
     s.visual = null
     video.session.close()
+    return video.session
   }
 
   // A retiring Telecom call can own audio briefly after Pepper has closed

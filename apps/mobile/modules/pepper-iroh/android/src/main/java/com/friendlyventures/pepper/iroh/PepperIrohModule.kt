@@ -229,6 +229,17 @@ class PepperIrohModule : Module() {
     return supportsRinging && IncomingCalls.adoptVisual(this, id, event, ::open)
   }
 
+  private fun detachVisual(id: String, event: String): Boolean {
+    val video = if (event.isEmpty()) voice.detachVisual(id)
+      else IncomingCalls.detachVisual(this, id, event)
+    if (video == null) return false
+    main.post {
+      upgrade?.takeIf { it.session === video }?.finish(false)
+      sharing?.takeIf { it.session === video }?.finish()
+    }
+    return true
+  }
+
   // The OS dialog pauses the host. Only that specific prompt may preserve
   // an existing audio session, and only until stop, timeout, or a decision.
   @Volatile private var upgrade: Upgrade? = null
@@ -634,7 +645,10 @@ class PepperIrohModule : Module() {
         true
       } ?: false
     }
-    Function("voiceBackgroundReady") { id: String -> voice.lease(id)?.retained() == true }
+    Function("voiceBackgroundReady") { id: String ->
+      voice.lease(id)?.retained() == true ||
+        IncomingCalls.visual(this@PepperIrohModule)?.let { it.id == id && it.retained() } == true
+    }
     AsyncFunction("voiceWait") Coroutine { id: String, ms: Double ->
       val lease = voice.lease(id)
       if (lease == null || !ms.isFinite() || ms < 0 || ms > 60_000) false
@@ -681,6 +695,9 @@ class PepperIrohModule : Module() {
     }
     AsyncFunction("voiceAdoptVisual") { id: String, event: String, promise: Promise ->
       ringWork(promise) { adoptVisual(id, event) }
+    }
+    AsyncFunction("voiceDetachVisual") { id: String, event: String, promise: Promise ->
+      ringWork(promise) { detachVisual(id, event) }
     }
     AsyncFunction("voiceOpenMedia") Coroutine { id: String, caller: Boolean ->
       check(cameraEnabled || CallVideoCodecs.receiveScreen || projectionEnabled)
