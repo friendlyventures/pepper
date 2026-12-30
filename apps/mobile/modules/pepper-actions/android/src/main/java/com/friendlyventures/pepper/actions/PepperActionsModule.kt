@@ -7,7 +7,9 @@ import android.os.Build
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.EditText
 import android.widget.PopupMenu
 import androidx.core.view.WindowCompat
@@ -335,8 +337,13 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
       if (!isAttachedToWindow || popup != null || maxOf(width, height) == 0) return
       if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return
       pressing = true
-      val scale = (1f - 15f * resources.displayMetrics.density / maxOf(width, height)).coerceAtLeast(0.88f)
-      animate().scaleX(scale).scaleY(scale).setDuration(200).setInterpolator(DecelerateInterpolator())
+      // Contract by a consistent distance. Limit vertical travel for a tall
+      // paragraph and keep the system's long-press timeout, including TalkBack.
+      val side = maxOf(width.toFloat(), height / 2f, 1f)
+      val scale = (1f - 15f * resources.displayMetrics.density / side).coerceAtLeast(0.7f)
+      val duration = (ViewConfiguration.getLongPressTimeout() - ViewConfiguration.getTapTimeout())
+        .coerceIn(1, 300).toLong()
+      animate().scaleX(scale).scaleY(scale).setDuration(duration).setInterpolator(LinearInterpolator())
     }
     override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
       releasePress()

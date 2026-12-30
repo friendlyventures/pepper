@@ -31,6 +31,7 @@ internal class ReactionFlight(
   preview: View,
   private val crop: Int,
   private val menu: View,
+  private val dimAlpha: Int,
 ) : View(bubble.context), View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
   private val origin = IntArray(2)
   private val point = IntArray(2)
@@ -169,7 +170,7 @@ internal class ReactionFlight(
       menu.draw(canvas)
       return
     }
-    if (elapsed < 208f) canvas.drawARGB((reactionDimAlpha * (1f - elapsed / 208f)).toInt(), 0, 0, 0)
+    if (elapsed < 208f) canvas.drawARGB((dimAlpha * (1f - elapsed / 208f)).toInt(), 0, 0, 0)
     if (elapsed < 105f) {
       val save = canvas.saveLayerAlpha(null, (255 * (1f - elapsed / 105f)).toInt())
       canvas.translate((menuStart[0] - origin[0]).toFloat(), (menuStart[1] - origin[1]).toFloat())
