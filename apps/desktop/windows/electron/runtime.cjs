@@ -469,8 +469,9 @@ function install(win, clock = null, capabilities = false) {
     });
     powerMonitor.on('suspend', voice.reset);
     powerMonitor.on('lock-screen', voice.reset);
-    // Minimize keeps the call alive. Close also covers hiding to the tray.
-    win.on('close', voice.reset);
+    // Windows hides to the tray on close. On Linux a pending transfer can
+    // cancel the close, so only the existing 'closed' teardown ends the call.
+    if (process.platform === 'win32') win.on('close', voice.reset);
     if (voiceEnabled === 'visual') {
       win.on('minimize', voice.hide);
       win.on('hide', voice.hide);
