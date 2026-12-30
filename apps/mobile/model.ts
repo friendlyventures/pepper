@@ -294,6 +294,7 @@ export type NotificationControl = {
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
 
 export type ChatsProps = {
+  composerPreviews?: import('./links/composerPreview').ComposerPreviews;
   calls?: import('./calling').CallActions;
   incomingCalls?: IncomingCalls;
   nodeId?: string;
@@ -397,7 +398,8 @@ export type ChatsProps = {
   saveLargeFile?: (message: Message, sink?: import('./largeFiles').DownloadSink) => Promise<void>;
   sendAttachment?: (peer: string, body: string, replyTo: MessageRef | undefined, attachment: ChatAttachment, mentions?: readonly Mention[]) => Message;
   sendPhotos?: (peer: string, body: string, replyTo: MessageRef | undefined, photos: ChatImage[], mentions?: readonly Mention[]) => Message[];
-  send: (peer: string, body: string, replyTo?: MessageRef, image?: ChatImage, mentions?: readonly Mention[]) => Message;
+  send: (peer: string, body: string, replyTo?: MessageRef, image?: ChatImage, mentions?: readonly Mention[],
+    preview?: import('./links/composerPreview').PreparedPreview) => Message;
   editMessage?: (message: Message, body: string, mentions?: readonly Mention[]) => Promise<void>;
   forward?: (messages: readonly Message[], recipient: string, options: import('./forwarding').ForwardOptions) => Promise<void>;
   deleteMessage?: (message: Message, scope: DeleteScope) => Promise<void>;
