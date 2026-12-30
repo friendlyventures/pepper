@@ -9,7 +9,7 @@ const { createVoice, probe } = require('../electron/voice.cjs');
 const id = '5897b429-7732-493c-8b79-48361fcf95de';
 const other = 'cb17a4a6-0b00-430e-b578-17818851733a';
 
-function fixture(audio, host) {
+function fixture(audio, host, groups = false) {
   const state = { allowed: false, focused: true, workers: [], live: [], tones: [] };
   function launch(binary, args, options) {
     assert.equal(binary, 'helper');
@@ -27,7 +27,7 @@ function fixture(audio, host) {
     } else state.workers.push(child);
     return child;
   }
-  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, audio, host));
+  return Object.assign(state, createVoice('helper', () => state.allowed, () => state.focused, live => state.live.push(live), launch, audio, host, groups));
 }
 
 const endpoint = 'c'.repeat(64);
@@ -673,4 +673,36 @@ test('only an authenticated session can activate the presenter once and stale pr
   pending.shift()(true);
   await Promise.resolve();
   assert.equal(gate.ready(), false);
+});
+
+test('a foreground group invitation has its own ringtone grant, independent from direct sync', async () => {
+  let audible = false;
+  const f = fixture({ audible: () => audible }, undefined, true);
+  const update = (action, active) => f.accountReply(home, { action, op: 'sync' },
+    JSON.stringify({ status: 200, body: { version: 1, active } }));
+  const invite = { id, group: 'group:alice:trip', state: 'invited', expiresAt: Date.now() + 15000 };
+  update('group', invite);
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  assert.equal(f.tones.length, 0);
+  audible = true;
+  update('group', { ...invite, expiresAt: Date.now() - 1 });
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  update('group', invite);
+  assert.equal(await f.call('tone', id, 'ringback'), false);
+  assert.equal(await f.call('tone', id, 'incoming'), true);
+  update('sync', null);
+  assert.equal(f.tones[0].child.killed, false);
+  update('group', null);
+  assert.equal(f.tones[0].child.killed, true);
+  update('sync', { id: other, direction: 'incoming', state: 'ringing', expiresAt: invite.expiresAt });
+  assert.equal(await f.call('tone', other, 'incoming'), true);
+  update('group', invite);
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  assert.equal(f.tones[1].child.killed, false);
+  update('sync', { id: other, state: 'ringing', ringEvent: 'system-handled', expiresAt: invite.expiresAt });
+  update('group', invite);
+  assert.equal(f.tones[1].child.killed, true);
+  assert.equal(await f.call('tone', id, 'incoming'), false);
+  f.reset();
+  assert.equal(f.workers.length, 0);
 });

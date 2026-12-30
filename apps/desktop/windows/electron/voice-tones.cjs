@@ -8,6 +8,7 @@ const finish = new Set(['busy', 'disconnected']);
 function callTones(binary, launch, audible) {
   let current;
   let ringing;
+  let direct = false;
   let recent;
 
   function stop(id) {
@@ -26,11 +27,19 @@ function callTones(binary, launch, audible) {
     recent = { id, until: performance.now() + 3000 };
   }
 
-  function snapshot(body) {
+  function snapshot(body, group = false) {
     if (!Object.hasOwn(body, 'active')) return;
     const active = body.active;
-    ringing = active?.state === 'ringing' && !active.ringEvent && Number.isSafeInteger(active.expiresAt)
-      ? { id: active.id, incoming: active.direction === 'incoming', until: active.expiresAt }
+    // The account sends independent direct and group pages. A direct call
+    // (including a system-owned ring) takes priority over a group invitation.
+    if (group && direct) return;
+    if (!group) {
+      direct = !!active;
+      if (!active && ringing?.group) return;
+    }
+    const eligible = group ? active?.state === 'invited' : active?.state === 'ringing';
+    ringing = eligible && !active.ringEvent && Number.isSafeInteger(active.expiresAt)
+      ? { id: active.id, incoming: group || active.direction === 'incoming', until: active.expiresAt, group }
       : undefined;
     if (current && (current.cue === 'incoming' || current.cue === 'ringback') &&
         (ringing?.id !== current.id || ringing.incoming !== (current.cue === 'incoming'))) stop();
@@ -81,6 +90,7 @@ function callTones(binary, launch, audible) {
   }
   function reset() {
     stop();
+    direct = false;
     recent = ringing = undefined;
   }
   return { play, snapshot, close, reset };

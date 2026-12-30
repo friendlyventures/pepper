@@ -84,6 +84,8 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   let missed = 0, seen = 0, pendingSeen = 0;
   let disposed = false, away = false, syncing = false, dirty = false;
   let closing: string | undefined;
+  let lastInvite: string | undefined;
+  let ringing: string | undefined;
   let revision: number | undefined;
   let chain = Promise.resolve();
   const watched = new Map<object, string>();
@@ -187,7 +189,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       },
     });
   }
+  function silence() {
+    if (ringing) void engine.voiceTone?.(ringing, 'stop').catch(() => false);
+    ringing = undefined;
+  }
   function clear() {
+    silence();
     const a = attempt;
     attempt = live = room = undefined;
     if (a) void engine.groupClose(a.id).catch(() => {});
@@ -204,6 +211,7 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
     if (disposed || away || !people || !options.supported() || base?.busy || attempt || closing) return;
     const a: Attempt = { group, id: incoming ?? binding.uuid(), roster: people.map(p => p.id),
       lease: 0, legs: new Map(), waitingPermission: true };
+    silence();
     attempt = a;
     emit();
     void begin(a, !!incoming);
@@ -373,6 +381,12 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       else await reconcile(a, r, sent, false);
       if (!valid(a)) return;
     } else if (a?.opened) return;
+    // Only an authenticated invitation may ring. Never restart on a sync,
+    // foreground return or a denied Join, even if the native sound was quiet.
+    if (r.state === 'invited' && !a && r.id !== lastInvite && Number.isSafeInteger(r.expiresAt)) {
+      lastInvite = ringing = r.id;
+      void engine.voiceTone?.(r.id, 'incoming').catch(() => false);
+    }
     room = r;
     const connected = r.state === 'connected';
     live = {
@@ -451,7 +465,10 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
   }
   const direct = create({ ...binding, publish(actions) {
     base = actions;
-    if (!base) return binding.publish(undefined);
+    if (!base) {
+      silence();
+      return binding.publish(undefined);
+    }
     if (!options.supported() || base.busy) {
       if (busy()) clear();
       eligible = undefined;

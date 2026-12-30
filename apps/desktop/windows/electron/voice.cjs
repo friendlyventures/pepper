@@ -188,6 +188,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
     // Group sync also returns an active field. It must never replace a
     // one-to-one ringing, screen-sharing or observation authorization.
     if (command.action === 'group') {
+      if (groups && !active) tones?.snapshot(body, true);
       active?.group?.reply(endpoint, command, body, sent);
       return;
     }

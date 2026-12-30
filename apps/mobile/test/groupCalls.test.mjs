@@ -262,3 +262,28 @@ test('only admitted group audio owns the output picker and a delayed choice cann
   assert.equal(d.view.current, undefined);
   d.calls.dispose();
 });
+
+test('one foreground invitation rings once, stopping before Join even when permission is denied', async t => {
+  const invite = { ...room, starter: 'bob', state: 'invited', edges: [], joining: ['bob'], expiresAt: Date.now() + 20000 };
+  const d = fixture(invite);
+  t.after(() => d.calls.dispose());
+  d.engine.voiceTone = async (id, cue) => { d.actions.push([id, cue]); return true; };
+  d.engine.voicePermission = async () => { d.actions.push('permission'); return false; };
+  await d.wake();
+  await d.wake();
+  assert.deepEqual(d.actions, [['call', 'incoming']]);
+  d.view.answer('call', 'voice');
+  await settle();
+  await d.wake();
+  assert.deepEqual(d.actions, [['call', 'incoming'], ['call', 'stop'], 'permission']);
+  await d.wake({ ...invite, id: 'other' });
+  d.calls.background();
+  assert.deepEqual(d.actions.slice(3), [['other', 'incoming'], ['other', 'stop']]);
+  d.calls.foreground();
+  await d.wake();
+  assert.equal(d.actions.length, 5);
+  await d.wake({ ...invite, id: 'last' });
+  await d.wake(null);
+  assert.deepEqual(d.actions.slice(5), [['last', 'incoming'], ['last', 'stop']]);
+  assert.ok(d.requests.every(request => request.op === 'sync'));
+});
