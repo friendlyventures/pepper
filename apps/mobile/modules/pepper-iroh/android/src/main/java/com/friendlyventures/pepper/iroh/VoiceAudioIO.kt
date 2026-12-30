@@ -23,8 +23,8 @@ private const val RATE = 48_000
 private const val SAMPLES = 960
 private const val PCM = AudioFormat.ENCODING_PCM_16BIT
 
-// One pair of audio-priority workers per accepted call. Blocking reads and
-// writes follow the hardware clocks. No allocations or JS calls per frame.
+// One pair of audio-priority workers per accepted call. Input follows the mic,
+// output follows the decoder. No allocations or JS calls per frame.
 internal class VoiceAudioIO(
   private val context: Context,
   private val providedHandle: Long,
@@ -210,23 +210,25 @@ internal class VoiceAudioIO(
       }
       captured = SystemClock.elapsedRealtime()
     }
+    val playout = VoicePlayout()
     worker("Pepper voice output") { samples ->
-      if (group) GroupNative.playout(handle, samples) else VoiceNative.playout(handle, samples)
-      var at = 0
-      while (live() && at < SAMPLES) {
-        val written = track.write(samples, at, SAMPLES - at, AudioTrack.WRITE_BLOCKING)
-        if (written == AudioTrack.ERROR_DEAD_OBJECT) {
-          synchronized(this) {
-            check(live() && modeAvailable() && SystemClock.elapsedRealtime() >= nextOutputReset)
-            stopOutput()
-            track = startOutput()
-            nextOutputReset = SystemClock.elapsedRealtime() + 2000
-          }
-          return@worker
-        }
-        check(written > 0)
-        at += written
+      playout.next(samples, ::live) {
+        if (group) GroupNative.playout(handle, it) else VoiceNative.playout(handle, it)
       }
+      val written = playout.write(samples, ::live) { at, remaining ->
+        track.write(samples, at, remaining, AudioTrack.WRITE_NON_BLOCKING)
+      }
+      if (written == AudioTrack.ERROR_DEAD_OBJECT) {
+        synchronized(this) {
+          check(live() && modeAvailable() && SystemClock.elapsedRealtime() >= nextOutputReset)
+          stopOutput()
+          track = startOutput()
+          nextOutputReset = SystemClock.elapsedRealtime() + 2000
+        }
+        return@worker
+      }
+      if (written == 0 || !live()) return@worker
+      check(written == SAMPLES)
       played = SystemClock.elapsedRealtime()
     }
     return true
