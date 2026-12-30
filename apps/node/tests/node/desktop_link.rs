@@ -7,10 +7,15 @@ const REDEEM: &str = "/v1/link/redeem";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desktop_link_requires_phone_approval_and_syncs_the_right_archive() -> Result<()> {
-    timeout(Duration::from_secs(60), link()).await?
+    timeout(Duration::from_secs(60), link("windows")).await?
 }
 
-async fn link() -> Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn linux_link_requires_phone_approval_and_syncs_the_right_archive() -> Result<()> {
+    timeout(Duration::from_secs(60), link("linux")).await?
+}
+
+async fn link(platform: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
     let relay = format!("http://{addr}").parse()?;
@@ -32,7 +37,7 @@ async fn link() -> Result<()> {
     for byte in Sha256::digest(secret) {
         write!(verifier, "{byte:02x}")?;
     }
-    let request = json!({"platform":"windows", "verifier":verifier});
+    let request = json!({"platform":platform, "verifier":verifier});
     desktop.call(LINK, request.clone(), 401).await?;
 
     // A valid assertion for a different purpose or account cannot approve a link.
@@ -47,9 +52,7 @@ async fn link() -> Result<()> {
         .call(APPROVE, owner_key.assertion(&start, &owner_key), 401)
         .await?;
 
-    let start = phone
-        .call(LINK, json!({"platform":"linux", "verifier":verifier}), 200)
-        .await?;
+    let start = phone.call(LINK, request.clone(), 200).await?;
     assert_eq!(start["nodeId"], node_id);
     let proof = key.assertion(&start, &key);
     let approval = phone.call(APPROVE, proof.clone(), 200).await?;
