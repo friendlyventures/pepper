@@ -66,7 +66,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceLease?(id: string, remainingMs: number): Promise<boolean>;
   voiceCameraPermissionPending?(id: string): boolean;
   voiceScreenIntent?(id: string): boolean;
-  voicePrepareScreen?(id: string): boolean;
+  voiceCameraIntent?(id: string): boolean;
   voiceScreenPermissionPending?(id: string): boolean;
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
@@ -114,7 +114,6 @@ type Attempt = {
   retry?: Retry;
   leaseUntil?: number;
   wantCamera?: boolean;
-  wantScreen?: boolean;
   visual?: Capabilities;
   checkingVisual?: boolean;
   generation?: number;
@@ -146,7 +145,6 @@ export function createCalls(binding: Binding) {
   const { engine, approved } = binding;
   let disposed = false;
   let snapshot: CallPage | undefined;
-  let publishedScreen = false;
   let publishedVideo = false;
   let attempt: Attempt | undefined;
   let current: LiveCall | undefined;
@@ -399,7 +397,6 @@ export function createCalls(binding: Binding) {
       routeQuery = undefined;
     } else if (!current.audioRoute) readOutput();
     const media = capabilities();
-    publishedScreen = !!media?.screenSend;
     publishedVideo = !!media?.video;
     const actions: CallActions = {
       presented,
@@ -411,13 +408,6 @@ export function createCalls(binding: Binding) {
       start(peer, kind) {
         if (canStart(peer, kind)) void consent(peer, kind);
       },
-      startScreen: publishedScreen ? peer => {
-        if (!canStart(peer, 'voice') || !capabilities()?.screenSend) return;
-        const id = binding.uuid();
-        if (engine.voicePrepareScreen && !engine.voicePrepareScreen(id))
-          return binding.failed('Select Call and share screen again to start sharing.');
-        void consent(peer, 'voice', undefined, id);
-      } : undefined,
       answer(id, kind) {
         if (current && canAnswer(id, kind) && !permission && !attempt)
           void consent(current.peer, kind, id);
@@ -448,9 +438,9 @@ export function createCalls(binding: Binding) {
       },
       minimize(id, minimized) {
         if (!disposed && current?.id === id) {
-          if (minimized && attempt) {
-            attempt.wantScreen = false;
-            if (attempt.requested) turnOff(attempt, 'screen');
+          if (minimized && attempt && current.visual?.pendingSource) {
+            turnOff(attempt, current.visual.pendingSource);
+            if (current?.id !== id) return;
           }
           current = { ...current, minimized };
           emit();
@@ -475,7 +465,7 @@ export function createCalls(binding: Binding) {
     }
   }
 
-  async function consent(peer: string, kind: CallKind, incoming?: string, shareId?: string) {
+  async function consent(peer: string, kind: CallKind, incoming?: string) {
     if (disposed || !approved(peer)) return;
     const requestedAt = Date.now();
     const ticket = { preparing: false };
@@ -489,7 +479,7 @@ export function createCalls(binding: Binding) {
     if (disposed || permission !== ticket) return;
     const eligible = () => Date.now() - requestedAt < 30000 && approved(peer) && (incoming
       ? current?.peer === peer && canAnswer(incoming, kind)
-      : available(peer) && supports(peer, kind) && (!shareId || !!capabilities()?.screenSend));
+      : available(peer) && supports(peer, kind));
     if (!allowed || !eligible()) {
       permission = undefined;
       if (!allowed) binding.failed(video ? 'Allow camera and microphone access to make a video call.' :
@@ -508,10 +498,10 @@ export function createCalls(binding: Binding) {
       }
     }
     permission = undefined;
-    const id = incoming ?? shareId ?? binding.uuid();
+    const id = incoming ?? binding.uuid();
     consentPending = true;
     attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video,
-      wantScreen: !!shareId, operation: 0, muteRevision: 0 };
+      operation: 0, muteRevision: 0 };
     current = { id, peer, phase: incoming ? 'connecting' : 'calling', kind, muted: false, minimized: false };
     if (video) current.visual = {
       camera: true, screen: false, ready: false, local: 'off', remote: 'off',
@@ -695,7 +685,6 @@ export function createCalls(binding: Binding) {
 
   function turnOff(a: Attempt, source: 'camera' | 'screen') {
     ++a.operation;
-    a.wantScreen = false;
     a.wantCamera = false;
     a.requested = undefined;
     const stop = !a.connected ? undefined : source === 'camera' ? engine.voiceCamera?.(a.id, false) : engine.voiceScreen?.(a.id, false);
@@ -737,22 +726,38 @@ export function createCalls(binding: Binding) {
   function chooseVisual(id: string, source: 'camera' | 'screen', enabled: boolean) {
     const a = attempt;
     if (!a || id !== a.id || !valid(a)) return;
-    a.wantScreen = false;
     const view = visualView(a);
     if (!enabled) {
       if (view?.local === source || view?.pendingSource === source || (source === 'camera' && a.wantCamera))
         turnOff(a, source);
       return;
     }
-    if (inBackground || current?.phase !== 'active' || !view?.ready || !view[source] || view.pending) return;
+    if (inBackground || current?.phase !== 'active' || current.minimized || !view?.ready || !view[source] || view.pending) return;
     if (source === 'camera') {
       if (view.local === 'off') void publishVisual(a, source);
+      else if (view.local === 'screen' && (!engine.voiceCameraIntent || engine.voiceCameraIntent(id)))
+        void switchToCamera(a);
       return;
     }
     if (view.local === 'screen' || view.remote === 'screen' || snapshot?.active?.peerScreen || !canPresent(a)) return;
     // Windows needs the original button gesture before we await anything.
     if (engine.voiceScreenIntent && !engine.voiceScreenIntent(id)) return;
     void requestScreen(a, view.local === 'camera');
+  }
+
+  // The Camera tap authorizes only this transition. Wait for native
+  // capture to stop, and never restart sharing after a denial or cancel.
+  async function switchToCamera(a: Attempt) {
+    const operation = ++a.operation;
+    const generation = a.generation;
+    updateView(a, { local: 'off', pending: true, pendingSource: 'camera' });
+    enqueue({ action: 'screen', id: a.id, enabled: false });
+    const stopped = await engine.voiceScreen?.(a.id, false).catch(() => false);
+    if (!valid(a) || a.operation !== operation) return;
+    if (!stopped || generation !== a.generation || inBackground || current?.minimized ||
+        current?.phase !== 'active' || !visualView(a)?.ready || !visualView(a)?.camera)
+      return turnOff(a, 'screen');
+    await publishVisual(a, 'camera');
   }
 
   async function requestScreen(a: Attempt, replaceCamera: boolean) {
@@ -806,8 +811,7 @@ export function createCalls(binding: Binding) {
       const changed = a.generation && a.generation !== state.generation;
       if (!ready || changed) {
         if (view.ready || changed || (current.route && current.route !== 'direct') ||
-            ((a.wantCamera || a.wantScreen) && current.connectedAt && Date.now() - current.connectedAt >= 5000)) {
-          a.wantScreen = false;
+            (a.wantCamera && current.connectedAt && Date.now() - current.connectedAt >= 5000)) {
           a.wantCamera = false;
           if (view.local !== 'off' || view.pending) turnOff(a, view.pendingSource ?? (view.local === 'screen' ? 'screen' : 'camera'));
         }
@@ -826,13 +830,7 @@ export function createCalls(binding: Binding) {
         screen: !!a.visual?.screenSend && canPresent(a),
         remoteWidth: measured ? w : undefined, remoteHeight: measured ? h : undefined });
 
-      // A pre-call share is a one-time request for the picker, never a
-      // capture grant. Only the device that answered can negotiate it.
-      if (a.wantScreen) {
-        a.wantScreen = false;
-        if (!current.minimized && state.local === 'off' && Date.now() - (current.connectedAt ?? a.startedAt) < 5000)
-          chooseVisual(a.id, 'screen', true);
-      } else if (a.wantCamera) {
+      if (a.wantCamera) {
         if (Date.now() - (current.connectedAt ?? a.startedAt) < 5000) void publishVisual(a, 'camera');
         else turnOff(a, 'camera');
       }
@@ -841,7 +839,6 @@ export function createCalls(binding: Binding) {
       const view = visualView(a);
       if (!view || operation !== a.operation) return;
       a.wantCamera = false;
-      a.wantScreen = false;
       if (view.local !== 'off' || view.pending) turnOff(a, view.pendingSource ?? (view.local === 'screen' ? 'screen' : 'camera'));
       updateView(a, { ready: false, local: 'off', ...noPicture });
     }).finally(() => { a.checkingVisual = false; });
@@ -897,10 +894,6 @@ export function createCalls(binding: Binding) {
         if (!unmuted) return fail(a, 'mute');
       }
       current = { ...current, phase: 'active', route: a.homes ? undefined : 'direct', connectedAt: Date.now() };
-      if (a.wantScreen && !a.visual?.screenSend) {
-        a.wantScreen = false;
-        binding.failed('Your contact answered on a device that can’t receive a shared screen. Voice is still connected.');
-      }
       refreshRoute(a);
       inspectVisual(a);
       emit();
@@ -933,7 +926,7 @@ export function createCalls(binding: Binding) {
     if (command.action === 'sync' && previous && !previous.active && !page.active &&
         !current && !attempt && !closing && !permission && previous.history === page.history &&
         previous.missed === page.missed && previous.seen === page.seen &&
-        publishedScreen === !!capabilities()?.screenSend && publishedVideo === !!capabilities()?.video &&
+        publishedVideo === !!capabilities()?.video &&
         !previous.videoPeers?.length && !page.videoPeers?.length &&
         previous.peers.length === page.peers.length && previous.peers.every((id, i) => id === page.peers[i])) return;
     const live = page.active && !expired(page.active) ? page.active : null;
@@ -1231,7 +1224,6 @@ export function createCalls(binding: Binding) {
           a.lostAt = Date.now();
           a.queryingRoute = undefined;
           current = { ...current, phase: 'reconnecting', route: undefined };
-          a.wantScreen = false;
           emit();
         } else if (!ok && a.lostAt !== undefined && Date.now() - a.lostAt >= 30000) {
           fail(a, 'lost');
@@ -1282,7 +1274,6 @@ export function createCalls(binding: Binding) {
       try { if (engine.voiceBackgroundReady && !engine.voiceBackgroundReady(a.id)) return false; }
       catch { return false; }
       inBackground = true;
-      a.wantScreen = false;
       feedback();
       const visual = current.visual;
       if (a.wantCamera || visual?.local === 'camera' || visual?.pendingSource === 'camera') turnOff(a, 'camera');

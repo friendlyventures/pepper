@@ -158,9 +158,6 @@ export function withGroupCalls(create: Direct, binding: Binding, options: Option
       chooseAudioRoute: active ? chooser : base.chooseAudioRoute,
       history: [...history, ...base.history].sort((a, b) => b.startedAt - a.startedAt).slice(0, 100),
       canCall: (peer, kind) => !busy() && !!base?.canCall(peer, kind),
-      startScreen: base.startScreen ? peer => {
-        if (!disposed && !away && !busy()) base?.startScreen?.(peer);
-      } : undefined,
       start(peer, kind) {
         if (peer.startsWith('group:')) {
           if (kind === 'voice' && allowed(peer)) request(peer);

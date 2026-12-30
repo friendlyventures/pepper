@@ -1,7 +1,7 @@
 import type { ChatsProps, Person } from './model';
 
 export type CallKind = 'voice' | 'video';
-export type CallChoice = CallKind | 'screen';
+export type CallChoice = CallKind;
 export type AudioRoute = 'speaker' | 'receiver' | 'bluetooth' | 'wired' | 'other';
 export function audioRouteLabel(route: AudioRoute = 'other') {
   return { speaker: 'Speaker', receiver: 'Phone', bluetooth: 'Bluetooth', wired: 'Headphones', other: 'Audio' }[route];
@@ -34,7 +34,8 @@ export type LiveCall = {
   id: string;
   peer: string;
   kind: CallKind;
-  phase: 'incoming' | 'calling' | 'ringing' | 'connecting' | 'active' | 'reconnecting';
+  phase: 'incoming' | 'calling' | 'ringing' | 'connecting' | 'active' | 'reconnecting' | 'failed';
+  failure?: string;
   connectedAt?: number;
   visual?: VisualState;
   room?: { starter: string; members: string[]; joining: string[] };
@@ -57,7 +58,6 @@ export type CallActions = {
   canGroupCall?: (group: string) => boolean;
   canCall: (peer: string, kind: CallKind) => boolean;
   start: (peer: string, kind: CallKind) => void;
-  startScreen?: (peer: string) => void;
   video?: boolean;
   camera?: (id: string, enabled: boolean) => void;
   flipCamera?: (id: string) => void;
@@ -110,21 +110,16 @@ export function callable(chat: Pick<ChatsProps, 'account' | 'contacts' | 'calls'
   return isCallContact(chat, peer) && calls.canCall(peer.id, kind);
 }
 
-// Validate at selection time. A screen invitation starts as audio; a
-// video invitation must never silently fall back to a different action.
+// Check at selection time, including stale controls from an older client.
 export function chooseCall(chat: Pick<ChatsProps, 'account' | 'contacts' | 'calls' | 'connection'>,
   peer: Person, choice: CallChoice): string | undefined {
   const { calls } = chat;
+  if (choice !== 'voice' && choice !== 'video') return 'Choose a voice or video call.';
   if (peer.group) {
     if (choice !== 'voice' || !calls || !callable(chat, peer)) return 'This group can’t take a voice call right now.';
   } else {
     const reason = callUnavailable(chat, peer);
     if (reason || !calls) return reason ?? 'Calls are unavailable.';
-    if (choice === 'screen') {
-      if (!calls.startScreen) return 'Screen sharing isn’t available on this device right now.';
-      calls.startScreen(peer.id);
-      return;
-    }
     if (choice === 'video') {
       if (!calls.video) return 'Video is unavailable. Check that this device has a camera and Pepper is up to date.';
       if (!calls.canCall(peer.id, choice)) return 'Ask your contact to open Pepper on a device with a camera, then try again.';
