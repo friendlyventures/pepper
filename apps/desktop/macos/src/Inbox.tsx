@@ -1238,7 +1238,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </PortraitProfile.Provider>
     </MentionProfile.Provider>
     {!composing && invitationNotice}
-    {location.point && <LocationViewer point={location.point} close={location.close} />}
+    {location.point && <LocationViewer reduceMotion={reduced} point={location.point} sender={location.sender} close={location.close} />}
     {layout === 'detail' && signIn.notice && !location.point && !menu && !forwarding && !switching && !preview &&
       <SignInEntry {...signInEntry} top={titleBar + 62} />}
     {signIn.message && <SignInMessage color={c} message={signIn.message} close={signIn.close} />}

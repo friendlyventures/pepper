@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
                     MacWindow.command(backward ? "switchPrevious" : "switchNext")
                     return nil
                 }
-                if self.composeTab(backward: backward) { return nil }
+                if self.sheetTab(backward: backward) { return nil }
             }
             // Holding Return to accept a suggestion must never send the draft
             // on repeat. React Native's key event omits AppKit's repeat bit.
@@ -297,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
 
     // A page-sized sheet retains its inbox. Keep AppKit's native focus order
     // and field editors, but wrap inside the sheet instead of entering the draft.
-    private func composeTab(backward: Bool) -> Bool {
+    private func sheetTab(backward: Bool) -> Bool {
         guard chats.isKeyWindow, chats.attachedSheet == nil else { return false }
         var field = chats.firstResponder as? NSView
         if let editor = field as? NSTextView, editor.isFieldEditor {
@@ -305,7 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         }
         guard let field else { return false }
         var parent: NSView? = field
-        while let view = parent, view.accessibilityIdentifier() != "compose-sheet" {
+        while let view = parent, view.accessibilityIdentifier() != "compose-sheet",
+              view.accessibilityIdentifier() != "location-sheet" {
             parent = view.superview
         }
         guard let sheet = parent else { return false }

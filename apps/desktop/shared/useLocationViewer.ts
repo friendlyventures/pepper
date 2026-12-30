@@ -1,15 +1,17 @@
 import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { useChat } from '../../mobile/chatContext';
 import { isLiveLocation, locationCoordinates, locationLabel, messageLocation, type SharedLocation } from '../../mobile/location';
 import { inConversation } from '../../mobile/mediaGallery';
 import type { ChatsProps, MessageRef } from '../../mobile/model';
 
 export const OpenLocation = createContext<(message: MessageRef) => void>(() => {});
-export const locationCardSize = { width: 240, height: 106 };
+export const locationCardSize = { width: 300, height: 150 };
 
 export function locationMapSize(width: number, height: number) {
   return {
-    width: Math.max(1, Math.min(620, Math.floor(width) - 36)),
-    height: Math.max(104, Math.min(420, Math.floor(height) - 182)),
+    width: Math.max(1, Math.min(620, Math.floor(width) - 32)),
+    // Keep the controls, live update and any external map error above the bottom edge.
+    height: Math.max(104, Math.min(460, Math.floor(height) - 176)),
   };
 }
 
@@ -28,11 +30,14 @@ export function useLocationViewer({ history, messages, account }: ChatsProps, pe
   useEffect(() => {
     if (target && !point) setTarget(undefined);
   }, [target, point]);
-  return { point, open, close: () => setTarget(undefined) };
+  return { point, sender: target?.sender, open, close: () => setTarget(undefined) };
 }
 
 // The countdown is local. No polling, and no timer at all for a static pin.
-export function useLocationDetails(point: SharedLocation) {
+export function useLocationDetails(point: SharedLocation, sender?: string) {
+  const { account, contacts } = useChat();
+  const person = !point.expiresAt || !sender ? undefined :
+    sender === account.id ? account : contacts.find(contact => contact.id === sender);
   const [, tick] = useState(0);
   const now = Date.now();
   const remaining = (point.expiresAt ?? 0) - now;
@@ -54,5 +59,5 @@ export function useLocationDetails(point: SharedLocation) {
     ...(!today && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit',
   });
   const subtitle = point.expiresAt ? 'Updated ' + when : coordinates;
-  return { title, countdown, coordinates, subtitle };
+  return { title, countdown, coordinates, subtitle, person };
 }

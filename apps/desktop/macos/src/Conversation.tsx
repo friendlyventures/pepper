@@ -670,7 +670,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       accessibilityLabel={run && plainText ? run.author.name + ', ' + content.text : undefined}
       {...(!picked && plainText && messageActions)}>
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
-      point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} /> :
+      point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} end={end} mine={mine} hasFooter={times.inline || !!pills.length} /> :
       <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
         flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}

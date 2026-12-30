@@ -1240,6 +1240,6 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         closeSearch?.();
         setPending({ reply: item });
       } : undefined}/>}
-    {location.point && <LocationViewer point={location.point} close={location.close} />}
+    {location.point && <LocationViewer point={location.point} sender={location.sender} close={location.close} />}
   </section>;
 }
