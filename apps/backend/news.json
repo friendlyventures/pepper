@@ -110,5 +110,17 @@
       "height": 900,
       "alt": "The Android call controls show Share screen beside Turn camera off. On the Mac, Maya’s shared screen shows when to meet at the trailhead."
     }
+  },
+  {
+    "id": 10,
+    "publishedAt": "2026-12-30T04:32:13Z",
+    "title": "Start a call from a profile",
+    "body": "On desktop and in the 1.1.7 mobile beta, select a friend’s name at the top of your chat for Voice or Video. Choose Call & share to start a voice call and pick what to show after they answer.",
+    "media": {
+      "image": "calls-in-profiles.png",
+      "width": 900,
+      "height": 900,
+      "alt": "Maya Chen’s profile shows Voice, Video and Call & share below her name."
+    }
   }
 ]

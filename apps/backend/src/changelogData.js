@@ -1,6 +1,28 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'profile-calls', builds: { ios: 'App update · 1.1.7', android: 'App update · 1.1.7', mac: '1.1.22', windows: '1.1.20' },
+    changes: [
+      'Select a contact’s name at the top of a chat to open their profile and choose Voice, Video or Call & share.',
+      'Call & share starts a voice call. Once you’re connected directly, you can choose what to show, even on a computer without a camera.',
+      'When you call back from a chat or your call history, you can choose how to call before dialing.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'chats-drawer', builds: { ios: 'App update · 1.1.7', android: 'App update · 1.1.7' },
+    changes: [
+      'Opening the menu in Chats no longer draws a dark stripe across contact photos.',
+      'On phones, call options slide up from the bottom. Drag down to dismiss them.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'glass-controls', builds: { ios: 'App update · 1.1.7', mac: '1.1.22' },
+    changes: [
+      'Toolbar buttons respond to presses with native Liquid Glass on supported devices.',
+      'Messages fade behind the controls as you scroll so the chat stays readable.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'voice-alerts', builds: { ios: '1.1.7 · Internal TestFlight build 26', android: '1.1.7 · Google Play internal build 16' },
     changes: [
       'Open Pepper once after updating so your phone can refresh incoming calls and caller names.',
