@@ -46,6 +46,12 @@ fn channel(fd: i32) -> Option<UnixStream> {
 
 impl Media {
     pub(super) fn enable(self, handle: u64) -> Option<Owner> {
+        let owner = self.owner()?;
+        engine::video(handle, r#"{"op":"enable"}"#)?;
+        Some(owner)
+    }
+
+    fn owner(self) -> Option<Owner> {
         if !self.linux {
             return None;
         }
@@ -56,7 +62,6 @@ impl Media {
         incoming
             .set_write_timeout(Some(Duration::from_millis(50)))
             .ok()?;
-        engine::video(handle, r#"{"op":"enable"}"#)?;
         Some(Owner { outgoing, incoming })
     }
 }
@@ -110,6 +115,10 @@ fn read(input: &mut impl Read) -> Option<(Metadata, Vec<u8>)> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    Upgrade {
+        media: Media,
+    },
+    Detach {},
     Status {},
     Source {
         generation: u64,
@@ -227,12 +236,59 @@ fn source(handle: u64, generation: u64, label: &str) -> Option<u64> {
     serde_json::from_str::<Value>(&response).ok()?["epoch"].as_u64()
 }
 
-pub(super) fn run(
+type Commands = Receiver<(u32, String, Instant)>;
+
+fn reply(replies: &Replies, sequence: u32, value: Value) -> Option<()> {
+    replies.send(json!({"sequence":sequence,"result":value.to_string()}))
+}
+
+// An outgoing voice call has no media grant yet. Do not touch either
+// inherited socket or bind a visual track before the main process upgrades.
+fn await_upgrade(handle: u64, commands: &Commands, replies: &Replies) -> Option<Owner> {
+    for (sequence, json, at) in commands {
+        if at.elapsed() < LEASE
+            && let Ok(Command::Upgrade { media }) = serde_json::from_str(&json)
+            && let Some(owner) = media.owner()
+            && let Some(result) = engine::video(handle, r#"{"op":"upgrade"}"#)
+            && serde_json::from_str::<Value>(&result).is_ok_and(|v| v["ok"] == true)
+        {
+            if reply(replies, sequence, json!({"ok":true})).is_none() {
+                let _ = engine::video(handle, r#"{"op":"detach"}"#);
+                return None;
+            }
+            return Some(owner);
+        }
+        reply(replies, sequence, json!({"ok":false}))?;
+    }
+    None
+}
+
+pub(super) fn run(handle: u64, owner: Option<Owner>, commands: Commands, replies: Replies) {
+    let late = owner.is_none();
+    if let Some(owner) = owner.or_else(|| await_upgrade(handle, &commands, &replies)) {
+        let detach = serve(handle, owner, late, &commands, &replies);
+        if late {
+            let _ = engine::video(handle, r#"{"op":"detach"}"#);
+        }
+        if let Some(sequence) = detach {
+            let _ = reply(&replies, sequence, json!({"ok":true}));
+        }
+    }
+    // A lost media socket or delayed control after detach must never
+    // disconnect the control channel and tear down the voice session.
+    for (sequence, _, _) in commands {
+        let _ = reply(&replies, sequence, json!({"ok":false}));
+    }
+}
+
+fn serve(
     handle: u64,
     mut owner: Owner,
-    commands: Receiver<(u32, String, Instant)>,
-    replies: Replies,
-) {
+    late: bool,
+    commands: &Commands,
+    replies: &Replies,
+) -> Option<u32> {
+    let mut detach = None;
     // Never let a stalled encoder delay a stop request or the audio thread.
     // A single waiting picture provides backpressure on the capture socket.
     let (tx, rx) = sync_channel(1);
@@ -250,14 +306,15 @@ pub(super) fn run(
         }
         match commands.recv_timeout(TICK) {
             Ok((sequence, json, at)) => {
-                let result = serde_json::from_str(&json)
-                    .ok()
+                let command = serde_json::from_str(&json).ok();
+                if late && matches!(command, Some(Command::Detach {})) {
+                    detach = Some(sequence);
+                    break;
+                }
+                let result = command
                     .and_then(|command| lease.command(handle, command, at))
                     .unwrap_or_else(|| json!({"ok":false}));
-                if replies
-                    .send(json!({"sequence":sequence,"result":result.to_string()}))
-                    .is_none()
-                {
+                if reply(replies, sequence, result).is_none() {
                     break;
                 }
                 continue;
@@ -299,6 +356,7 @@ pub(super) fn run(
         }
     }
     lease.stop(handle);
+    detach
 }
 
 #[cfg(test)]

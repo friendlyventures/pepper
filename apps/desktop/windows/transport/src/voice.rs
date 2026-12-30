@@ -301,13 +301,11 @@ fn session(
     #[cfg(windows)]
     let _com = audio::Apartment::enter().ok()?;
     let mut audio = audio::Audio::start(muted).ok()?;
-    #[cfg(all(windows, feature = "visual-call"))]
+    #[cfg(any(
+        all(windows, feature = "visual-call"),
+        all(target_os = "linux", feature = "linux-visual")
+    ))]
     if owner.is_some() || caller {
-        let output = Replies(replies.0.clone());
-        thread::spawn(move || visual::run(handle, owner, visuals, output));
-    }
-    #[cfg(all(target_os = "linux", feature = "linux-visual"))]
-    if let Some(owner) = owner {
         let output = Replies(replies.0.clone());
         thread::spawn(move || visual::run(handle, owner, visuals, output));
     }
