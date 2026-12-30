@@ -21,6 +21,56 @@ internal interface CallCamera : AutoCloseable {
   fun requestIDR()
 }
 
+// A SurfaceTexture producer can replace a queued image without another
+// callback until updateTexImage consumes it. Remember one pending image
+// across both the frame-rate delay and a busy encoder. Confine scheduling
+// to the visual worker, even when the codec releases an expired job.
+internal class CameraFrames(
+  private val worker: Handler,
+  private val texture: SurfaceTexture,
+  private val draw: (Long, (Boolean) -> Unit) -> Unit,
+) : AutoCloseable {
+  private var pending = false
+  private var busy = false
+  private var closed = false
+  private var next = 0L
+  private val render = Runnable {
+    if (closed) return@Runnable
+    pending = false
+    val now = System.nanoTime() / 1000L
+    next = now + 30_000L
+    draw(now, ::released)
+  }
+
+  init {
+    texture.setOnFrameAvailableListener({
+      pending = true
+      schedule()
+    }, worker)
+  }
+
+  private fun schedule() {
+    if (closed || busy || !pending) return
+    busy = true
+    val delay = (next - System.nanoTime() / 1000L).coerceAtLeast(0)
+    worker.postDelayed(render, (delay + 999) / 1000)
+  }
+
+  private fun released(consumed: Boolean) {
+    worker.post {
+      busy = false
+      if (!consumed) pending = true
+      schedule()
+    }
+  }
+
+  override fun close() {
+    closed = true
+    texture.setOnFrameAvailableListener(null)
+    worker.removeCallbacks(render)
+  }
+}
+
 // Keep camera state on the visual worker. Deliver device opens through main
 // so a late callback can still release its camera after that worker quits.
 internal class CameraInput(
@@ -38,7 +88,7 @@ internal class CameraInput(
   private var pending: ((Boolean) -> Unit)? = null
   private val force = AtomicBoolean(true)
   @Volatile private var closed = false
-  private var last = -1L
+  private var pump: CameraFrames? = null
   private var failures = 0
 
   override fun requestIDR() { force.set(true) }
@@ -102,13 +152,11 @@ internal class CameraInput(
         }
         orientation?.enable()
       }
-      frames.setOnFrameAvailableListener({
+      pump = CameraFrames(worker, frames) { now, released ->
         if (!live()) {
           fail()
-          return@setOnFrameAvailableListener
+          return@CameraFrames
         }
-        val now = System.nanoTime() / 1000L
-        if (now - last < 30_000L) return@setOnFrameAvailableListener
         val display = displayRotation()
         val device = physicalRotation ?: display
         val rotation = CameraOrientation.encoded(sensor, front, device)
@@ -116,11 +164,17 @@ internal class CameraInput(
         val w = if (swap) size.height else size.width
         val h = if (swap) size.width else size.height
         val idr = force.getAndSet(false)
-        if (codec.submit(w, h, now, if (hardware) 1_800_000 else 600_000, rotation, idr) { out, ns ->
-            live() && gl.render(out, track.sink, w, h, device, front, ns, display)
-          }) last = now
-        else if (idr) force.set(true)
-      }, worker)
+        var consumed = false
+        fun complete() {
+          if (!consumed && idr) force.set(true)
+          released(consumed)
+        }
+        if (!codec.submit(w, h, now, if (hardware) 1_800_000 else 600_000, rotation, idr,
+            release = ::complete) { out, ns ->
+            consumed = live() && gl.render(out, track.sink, w, h, device, front, ns, display)
+            consumed
+          }) complete()
+      }
       check(live())
       manager.openCamera(id, object : CameraDevice.StateCallback() {
         override fun onOpened(cam: CameraDevice) {
@@ -177,7 +231,7 @@ internal class CameraInput(
     closed = true
     runCatching { orientation?.disable() }
     orientation = null
-    texture?.setOnFrameAvailableListener(null)
+    pump?.close()
     runCatching { session?.close() }
     runCatching { device?.close() }
     input?.release()
