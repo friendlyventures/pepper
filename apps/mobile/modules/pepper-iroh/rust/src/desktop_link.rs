@@ -1,9 +1,9 @@
 //! A short-lived, relay-only endpoint for the phone scanning the desktop QR.
 //! Local commands and wire requests are intentionally disjoint protocols.
 use super::{ALPN, BAD_INPUT, LINK_TTL as TTL, Result, UNREACHABLE};
-use pepper_relays::Relays;
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use iroh::{Endpoint, EndpointId, RelayMode, endpoint::presets};
+use pepper_relays::Relays;
 use ring::{
     digest::{SHA256, digest},
     rand::{SecureRandom, SystemRandom},
@@ -179,7 +179,7 @@ pub async fn desktop_link_request(relays: &Relays, frame: &CStr) -> Result<CStri
     }
     let command: Local = serde_json::from_slice(bytes).map_err(|_| BAD_INPUT)?;
     let reply = match command {
-        Local::Begin { platform } if matches!(platform.as_str(), "macos" | "windows") => {
+        Local::Begin { platform } if matches!(platform.as_str(), "macos" | "windows" | "linux") => {
             begin(relays, platform).await?
         }
         Local::Poll { endpoint } if valid_id(&endpoint) => {

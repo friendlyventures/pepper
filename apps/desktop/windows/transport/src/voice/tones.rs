@@ -1,11 +1,13 @@
 //! Before and after a call use System Sounds. During live audio use the
 //! local playback queue so the cue follows the selected endpoint.
+use std::time::{Duration, Instant};
+#[cfg(windows)]
 use std::{
     io::{self, Read},
     sync::mpsc::channel,
     thread,
-    time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::{
     UI::{
         Notifications::{ToastNotificationManager, ToastNotificationMode},
@@ -19,6 +21,7 @@ use windows::{
     core::PCSTR,
 };
 
+#[cfg(windows)]
 pub(super) fn permitted() -> bool {
     // Older Windows versions lack one or both WinRT queries. Always check
     // the shell as well for locked sessions, presentations and quiet time.
@@ -43,6 +46,7 @@ macro_rules! wave {
     };
 }
 
+#[cfg(windows)]
 pub(crate) fn play(cue: &str) {
     let (wav, repeat): (&'static [u8], bool) = match cue {
         "incoming" => (wave!("incoming"), true),
@@ -90,6 +94,47 @@ pub(crate) fn play(cue: &str) {
             let _ = PlaySoundA(PCSTR::null(), None, SND_NODEFAULT);
         }
         RoUninitialize();
+    }
+}
+
+// Standalone cues never open an input and use PulseAudio's event role.
+#[cfg(target_os = "linux")]
+pub(crate) fn play(cue: &str) {
+    use std::{io::Read, sync::mpsc, thread};
+    let (wav, repeat): (&'static [u8], bool) = match cue {
+        "incoming" => (wave!("incoming"), true),
+        "connecting" => (wave!("connecting"), true),
+        "ringback" => (wave!("ringback"), true),
+        "busy" => (wave!("busy"), false),
+        "disconnected" => (wave!("disconnected"), false),
+        _ => return,
+    };
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = std::io::stdin().read(&mut [0u8]);
+        let _ = tx.send(());
+    });
+    let Ok(mut stream) = super::audio::Stream::event() else {
+        return;
+    };
+    let mut tone = Live {
+        repeat,
+        data: &wav[44..],
+        position: 0,
+        until: Instant::now() + Duration::from_secs(30),
+    };
+    println!("playing");
+    let mut active = true;
+    while active && rx.try_recv().is_err() && stream.step().is_ok() {
+        if stream.render(|pcm| active = tone.mix(pcm)).is_err() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Drain the short final fragment, unless the owner has already closed.
+    let until = Instant::now() + Duration::from_millis(100);
+    while Instant::now() < until && rx.try_recv().is_err() && stream.step().is_ok() {
+        thread::sleep(Duration::from_millis(2));
     }
 }
 

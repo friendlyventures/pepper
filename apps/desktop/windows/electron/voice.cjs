@@ -88,8 +88,11 @@ function probeFeature(binary, run, argument, version, timeout) {
 
 // One process for one call. A Close can interrupt even a blocked driver or
 // handshake without affecting chat. No playback samples are sent over IPC.
-function worker(binary, launch, onExit) {
-  const proc = launch(binary, ['--voice'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+function worker(binary, launch, onExit, broker) {
+  const stdio = ['pipe', 'pipe', 'ignore'];
+  if (broker) stdio.push('pipe', 'pipe');
+  const proc = launch(binary, ['--voice'], { windowsHide: true, stdio });
+  let video;
   const pending = [];
   const controls = new Map();
   let sequence = 0;
@@ -98,6 +101,7 @@ function worker(binary, launch, onExit) {
   function stop() {
     if (closed) return;
     closed = true;
+    video?.close();
     proc.stdin.destroy();
     proc.kill();
     for (const item of pending.splice(0)) {
@@ -200,7 +204,11 @@ function worker(binary, launch, onExit) {
     const timeout = command.op === 'offer' ? 5500 : command.op === 'connect' ? 11500 : 3000;
     return control('group', JSON.stringify(command), 8, timeout);
   }
-  return { send, stop, home, visual, group };
+  if (broker) {
+    try { video = broker(proc.stdio, visual); }
+    catch { stop(); throw unavailable(); }
+  }
+  return { send, stop, home, visual: video?.request ?? visual, group };
 }
 
 function audioControls(binary, win) {
@@ -374,13 +382,18 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       const account = accepted?.id === id ? accepted : undefined;
       const session = { id, phase: 'opening', paired: account?.endpoint };
       accepted = undefined;
+      // A native audio answer can acquire video later. Reserve the pipes
+      // when spawning this caller, but wait for an authenticated offer pair
+      // and a successful upgrade before using them. No owner in audio open.
+      const dormant = op === 'open' && value && host && Number.isFinite(account?.sent) &&
+        account.direction === 'outgoing' && !account.accepted.ringEvent && !account.accepted.peerMedia;
       session.worker = worker(binary, launch, () => {
         session.group?.dispose();
         active = undefined;
         if (!session.group) tones?.close(id, true);
         if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
-      });
+      }, op === 'openMedia' || dormant ? host?.broker : undefined);
       active = session;
       if (op === 'groupOpen') {
         session.group = require('./voice-group.cjs').groupSession(id, session.worker, () => {
@@ -400,7 +413,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
           throw unavailable();
         }
         open.media = host.owner();
-      } else if (account && value && host && Number.isFinite(account.sent)) {
+      } else if (dormant) {
         // The answering device may still be in its native audio call.
         // Pin the offer exchange now, before the peer acquires visuals.
         session.dormant = mediaSession(account, value, host, session.worker.visual, { dormant: true });

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type NodeUpdates, useUpdateWindow } from '../../../mobile/nodeUpdates';
 import { desktopNodeUpdate, showOrderedNodeUpdate } from '../../shared/nodeUpdate';
 import { Dialog } from './Dialog';
+import { isLinux } from './platform';
 import { Mark } from './Avatar';
 import { NodeRoute } from './NodeRoute';
 import { applyUpdate, setNodeUpdateGate, useAppUpdate } from './updates';
@@ -93,7 +94,7 @@ export function TitleBar({ node }: { node?: NodeUpdates }) {
   }
 
   return <>
-    <header className="win-titlebar">
+    <header className="win-titlebar" data-linux={isLinux || undefined}>
       <Mark size={16} />Pepper<NodeRoute />
       {(app || info || updating) && <button className="win-update" title={hint} aria-label={hint}
         disabled={installing} onClick={update}>
