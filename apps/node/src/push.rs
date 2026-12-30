@@ -34,6 +34,11 @@ CREATE INDEX IF NOT EXISTS push_due ON push_jobs(due);
 
 pub(super) fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch(SCHEMA)?;
+    // Existing registrations can wake voice-only workers. Require explicit
+    // support on this installation before dispatching video invitations.
+    if !db.column_exists(None, "call_ring_routes", "ring_video")? {
+        db.execute_batch("ALTER TABLE call_ring_routes ADD COLUMN ring_video INTEGER NOT NULL DEFAULT 0 CHECK(ring_video IN (0,1));")?;
+    }
     // Existing clients may have received any position up to the current tip.
     // New pairings start at zero and advance only on authenticated sync.
     if !db.column_exists(None, "devices", "issued_cursor")? {
