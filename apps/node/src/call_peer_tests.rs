@@ -37,6 +37,7 @@ async fn ack(mut send: SendStream, conn: Connection) -> Result<()> {
 
 fn sync() -> Request {
     Request::Sync {
+        adopt_visual: None,
         holding: None,
         media: None,
         after: None,
@@ -75,6 +76,7 @@ async fn check_legacy_redial(relays: &Relays, protocol: &'static [u8]) -> Result
     .await?;
     let home = Shared::new(s).with_federation(a.clone(), relays.clone());
     let sync_probe = Request::Sync {
+        adopt_visual: None,
         holding: None,
         media: Some(Media::default()),
         after: None,

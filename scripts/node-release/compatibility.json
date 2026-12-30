@@ -1,5 +1,5 @@
 {
-  "version": "1.1.6",
+  "version": "1.1.7",
   "minimum": "0.66.0",
-  "notes": "Fix a problem where calling back right away could give you a busy signal while the other node was still ending the first call. An incoming call alert also no longer keeps an inactive device marked as active."
+  "notes": "This node accepts Linux pairing requests from compatible phones. It also lets the phone that answered a voice call on the lock screen request video or screen sharing after you open Pepper. Both clients must support the switch."
 }

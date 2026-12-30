@@ -29,9 +29,18 @@ const PAGE: usize = 100;
 const MAX_SEQ: i64 = (1 << 53) - 1;
 type Device = [u8; 32];
 
-// An explicitly null call ID must not become a foreground registration.
-fn holding_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Uuid>, D::Error> {
-    Uuid::deserialize(d).map(Some)
+// An explicitly null binding must not become a foreground registration.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AdoptVisual {
+    id: Uuid,
+    event: Uuid,
 }
 
 #[derive(Deserialize)]
@@ -40,8 +49,10 @@ pub(crate) enum Request {
     Group(group::Op),
     Sync {
         after: Option<i64>,
-        #[serde(default, deserialize_with = "holding_id")]
+        #[serde(default, deserialize_with = "present")]
         holding: Option<Uuid>,
+        #[serde(rename = "adoptVisual", default, deserialize_with = "present")]
+        adopt_visual: Option<AdoptVisual>,
         probe: Option<EndpointId>,
         media: Option<Media>,
     },
@@ -268,8 +279,16 @@ impl Call {
         {
             return None;
         }
-        self.view(side, device, hub)
+        let mut active = self.view(side, device, hub)?;
+        self.media
+            .describe(&mut active, side, self.answered.is_some());
+        if self.native_winner(who, device) && self.media.has_caps(side) {
+            active["adoptVisual"] = json!(true);
+        }
+        Some(active)
     }
+    // The scoped wake credential may receive this view, never the full
+    // owner's negotiated camera and presentation state.
     fn view(&self, side: usize, device: Device, hub: &Hub) -> Option<Value> {
         let expires = if self.answered.is_some() {
             (0..2)
@@ -291,12 +310,10 @@ impl Call {
         let signal = self.signals[1 - side]
             .as_ref()
             .map(|(generation, data)| json!({"generation":generation,"data":data}));
-        let mut active = json!({"id":self.id,"peer":self.parties[1-side],
+        let mut active = json!({"id":self.id,"peer":self.parties[1-side],"mode":self.media.mode,
             "direction":if side==0 {"outgoing"} else {"incoming"},
             "state":if self.answered.is_some() {"connected"} else {"ringing"},
             "startedAt":self.started,"answeredAt":self.answered,"expiresAt":expires,"signal":signal});
-        self.media
-            .describe(&mut active, side, self.answered.is_some());
         if side == 0
             && self.answered.is_none()
             && self
@@ -832,11 +849,35 @@ impl Hub {
             Request::Sync { probe, .. } => *probe,
             _ => None,
         };
-        // An app waking behind a system call can read its snapshot. Only
-        // the event-scoped native owner proves liveness and owns media.
-        let native_winner = self
+        // Only the native owner proves audio liveness. A foreground owner
+        // may advertise visual support for this exact answered event.
+        let native = self
             .position(me)
-            .is_some_and(|i| self.live[i].native_winner(me, device));
+            .filter(|&i| self.live[i].native_winner(me, device));
+        let native_winner = native.is_some();
+        if let Request::Sync {
+            adopt_visual: Some(binding),
+            media,
+            ..
+        } = &request
+        {
+            let i = native.ok_or(Denied::CallUnavailable)?;
+            let call = &mut self.live[i];
+            ensure!(
+                call.id == binding.id
+                    && call.answered.is_some()
+                    && call.media.mode == Mode::Voice
+                    && call.rings.event(device) == Some(binding.event)
+                    // Both sides must have published audio setup. A route
+                    // change can put their generation numbers out of step.
+                    && call.signals.iter().all(Option::is_some)
+                    && call.remote.as_ref().is_none_or(peer::Session::supports_media),
+                Denied::CallUnavailable
+            );
+            if call.media.renew(1, *media, call.remote.is_none()) {
+                call.changed(&self.members);
+            }
+        }
         let member = self.members.get_mut(&me).ok_or(Denied::CallUnavailable)?;
         if let Request::Group(op) = request {
             return self.group_command(me, device, token, op, time);
@@ -871,12 +912,10 @@ impl Hub {
                     // The caller restarted without video support. Do not let a
                     // later answer restore the original camera preference.
                     self.complete(i, time, "interrupted")?;
-                } else if call.devices[side] == Some(device) {
-                    let old = call.media.tracks[side];
-                    call.media.renew(side, caps, call.remote.is_none());
-                    if old != call.media.tracks[side] {
-                        call.changed(&self.members);
-                    }
+                } else if call.devices[side] == Some(device)
+                    && call.media.renew(side, caps, call.remote.is_none())
+                {
+                    call.changed(&self.members);
                 }
             }
         }
@@ -957,6 +996,7 @@ impl Hub {
         if holding.is_none() {
             response["callsGroupVoice"] = json!(1);
             response["callsRingback"] = json!(1);
+            response["callsAdoptVisual"] = json!(1);
         }
         if home
             .observer
@@ -994,6 +1034,19 @@ impl Shared {
         } = &request
         {
             ensure!((0..=MAX_SEQ).contains(seq), Denied::Invalid);
+        }
+        if let Request::Sync {
+            adopt_visual: Some(_),
+            media,
+            holding,
+            probe,
+            ..
+        } = &request
+        {
+            ensure!(
+                holding.is_none() && probe.is_none() && media.is_some(),
+                Denied::Invalid
+            );
         }
         if let Request::Sync {
             probe: Some(peer),
@@ -1099,6 +1152,7 @@ mod tests {
         let b = Shared::new(b);
         let mut hub = a.calls.lock().unwrap();
         let sync = || Request::Sync {
+            adopt_visual: None,
             holding: None,
             media: None,
             after: None,
@@ -1187,6 +1241,7 @@ mod tests {
             t,
         )?;
         let hold = || Request::Sync {
+            adopt_visual: None,
             holding: Some(id),
             media: None,
             probe: None,
@@ -1223,6 +1278,7 @@ mod tests {
             &b,
             &sibling,
             Request::Sync {
+                adopt_visual: None,
                 holding: None,
                 media: None,
                 after: Some(1),

@@ -598,6 +598,7 @@ impl Store {
             label: match platform {
                 "macos" => "Pepper on macOS",
                 "windows" => "Pepper on Windows",
+                "linux" => "Pepper on Linux",
                 _ => return Err(Denied::Invalid.into()),
             },
         };
