@@ -22,6 +22,7 @@ import { useMessageSelection, type MessageSelection } from '../../useMessageSele
 import { shareSelection } from '../../shareSelection';
 import { ForwardSheet } from '../../screens/ForwardSheet';
 import { sendHaptic, useDeferredSendHaptic } from '../../screens/haptics';
+import type { ClosingSpace } from '../../deletionMotion';
 import { ClosingGap, MessageDust, useDeletionEffects } from '../../screens/MessageDust';
 import { BubbleTime, DockSpace, emojiFrame, EmojiGlyph, fitsTimePlate, FlyingMessage, type Insertion, mediaCorners, PhotoHandoff, SendSpace, timePlateWidth, useMessageGutter, useMessageStyles, useSendMotion, useTranscriptMotion } from '../../screens/MessageMotion';
 import { emojiReplyLayout, largeEmoji } from '../../largeEmoji';
@@ -63,6 +64,9 @@ import { editMentions, gifCompletion, insertMention, maxMentions, mentionMember,
 import { InlineGifPanel } from '../../screens/InlineGifPanel';
 import { gifQuery, useInlineGif, type GifItem } from '../../inlineGif';
 import { TypingIndicator, typingBubbleHeight } from '../../TypingBubble';
+import { useComposerPreview } from '../../links/useComposerPreview';
+import { ComposerLinkPreview } from '../../screens/ComposerLinkPreview';
+import { useTextPaste } from '../../screens/useImagePaste';
 import { usePhotoDraft } from '../../screens/PhotoDraft';
 import { discardDraftExports, prepareDraftSend, prepareOriginalFile } from '../../mobileMediaExport';
 import { discardOriginal } from '../../mobileLargeFiles';
@@ -171,7 +175,7 @@ type BubbleProps = BubbleActions & {
   locationPreview?: 'visible' | 'held';
   searchNeedle?: string;
   browsing?: boolean;
-  gap?: number;
+  gap?: ClosingSpace[];
   accountId: string; sequence?: Message[]; groupIndex: number;
   availableWidth: number; outgoingInset: number;
   item: AlbumRow; outgoing: boolean; date?: number; retry?: (id: string) => void; contact?: Person;
@@ -228,7 +232,8 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const split = !!caption.body && isAlbumPhoto(item);
   const content = useMessageContent(caption);
   const emoji = largeEmoji(item);
-  const match = searchNeedle && !linkCard(content)?.standalone ? matchRange(content.text, searchNeedle) : undefined;
+  const card = linkCard(content);
+  const match = searchNeedle && !card?.standalone ? matchRange(content.text, searchNeedle) : undefined;
   const textStyle = [message.type, outgoing && message.sentText];
   const failed = item.status === 'failed' ? item : stack?.photos.find(photo => photo.status === 'failed');
   const failure = retry && !(contact && botSendError(contact)) && failed?.submissionId;
@@ -272,7 +277,9 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
     album: stack?.photos, reactionWidth: media && stack ? media.width : photoWidth,
     parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
-  const label = [sender, attribution, mediaLabel(item.image, item.attachment), point ? locationLabel(point) : content.text, showEdited && 'Edited', time, readTime ? `${delivery} ${readTime}` : delivery,
+  // VoiceOver and TalkBack group the whole bubble into one accessible element.
+  const bodyLabel = card?.place ? (card.standalone ? card.label : content.text + ', ' + card.label) : content.text;
+  const label = [sender, attribution, mediaLabel(item.image, item.attachment), point ? locationLabel(point) : bodyLabel, showEdited && 'Edited', time, readTime ? `${delivery} ${readTime}` : delivery,
     original && `In reply to ${author}, ${quotedPhoto ?? messagePreview(original)}`].filter(Boolean).join(', ');
   const divider = unreadStart && <View ref={unreadLanding} collapsable={false} style={s.unreadStart}>
     <View style={s.unreadLine} />
@@ -318,6 +325,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
+                  mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />}
                   outgoing={outgoing} flushArtwork={!joinTop && !item.image && !item.attachment && !stack} />
               </View>;
               const contents = <>
@@ -344,7 +352,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
                   {!grid && pending && media && <MediaReactions item={item}>
                     <UploadBadge row={row} size={media} />
                   </MediaReactions>}
-                  {split ? <MessageActions {...actions} item={caption} region="caption" label={content.text} selecting={!!selection}
+                  {split ? <MessageActions {...actions} item={caption} region="caption" label={bodyLabel} selecting={!!selection}
                     onSelect={onSelect && (() => onSelect(item))}>
                     {footer => <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
                       {body}
@@ -406,7 +414,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
           </Pressable>
         </Animated.View>
       )}
-      {!!gap && <ClosingGap height={gap + 2 * rowMargin} />}
+      {gap?.map(space => <ClosingGap key={space.key} height={space.height} />)}
       {run && groupCell && <Animated.View pointerEvents={mode.marks || browsing ? 'none' : 'box-none'} style={[StyleSheet.absoluteFill, mode.restore]}>
         <GroupPortrait cell={groupCell} run={run} open={mode.marks || browsing ? undefined : onAuthor} />
       </Animated.View>}
@@ -538,13 +546,14 @@ function LatestControl({ offset, bottom, railRight, enabled, hasNewer, onPress, 
 const MessageHistory = memo(function MessageHistory({
   calls, split,
   searching, matchKey, needle, typingMembers, onLocation, mapOpen, pendingReadIds, initialUnread, firstUnread, arrivingUnread, focused, syncing,
-  ref, offset, headerMotion, rows: messages, active, unread, account, contact, typing, insertions, receipt, retry, onRead, header, bottom, cancel, onAuthor, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, rail, outgoingInset, showTimestamps,
+  ref, offset, headerMotion, rows: messages, active, animateDeletes, unread, account, contact, typing, insertions, receipt, retry, onRead, header, bottom, cancel, onAuthor, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, rail, outgoingInset, showTimestamps,
   before: preceding, after: following, hasOlder, hasNewer, loadOlder, loadNewer, latest, resolve, jumpTo, setReadingBack, setRailJump,
 }: BubbleActions & ReturnType<typeof useConversationHistory> & {
   calls?: CallRecord[];
   mapOpen: boolean;
   split: boolean;
   active: boolean;
+  animateDeletes: boolean;
   focused: boolean;
   syncing: boolean;
   initialUnread?: MessageRef;
@@ -624,7 +633,6 @@ const MessageHistory = memo(function MessageHistory({
   const readingBack = hasNewer || pastOrigin;
   const allowJump = !selection && !searching;
   const reduceMotion = useReducedMotion();
-  const deletion = useDeletionEffects(thread, active && !reduceMotion);
   const [availableWidth, setAvailableWidth] = useState(0);
   const { column, paddingHorizontal } = transcriptLayout(availableWidth, !!rail);
   // Measure before paint. A warm photo can decode on the very first mount,
@@ -636,6 +644,8 @@ const MessageHistory = memo(function MessageHistory({
   // Saved Messages never has a delivery receipt. A temporary pending
   // clock must not contribute to the measured landing or row height.
   const latestOutgoing = contact?.saved ? undefined : receiptRow(messages, accountId, hasNewer);
+  const deletion = useDeletionEffects(thread, animateDeletes && !reduceMotion, hasNewer, dates.starts, dates.context.registry.heights,
+    latestOutgoing && albumKey(latestOutgoing), receiptMinHeight + 2 * receiptMargin);
   // Retire the old receipt's space at its own position. Any intervening
   // replies still need to travel the full distance of the insertion.
   const sending = insertions.some(item => item.flight);
@@ -932,7 +942,7 @@ const MessageHistory = memo(function MessageHistory({
                 : undefined,
               motion, target: opening?.target, receipt: item === latestOutgoing ? receipt : undefined,
               opening, previous: receipts.get(index),
-              gap: deletion.gap?.anchor === galleryKey(item) ? deletion.gap.height : undefined,
+              gap: deletion.gaps?.get(albumKey(item)),
               accountId, sequence, groupIndex: sequence ? thread.length - 1 - index + (preceding ? 1 : 0) : 0,
               // Native text wraps with its parent. Only rows that calculate
               // media, reply or reaction geometry need each live divider position.
@@ -1347,6 +1357,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const gifMode = allowMedia && !searching && !picks && !editing && !file.active && gifQuery(text) !== null;
   const latestRow = history.rows.at(-1);
   const profile = useProfileVisit(input, peerTyping, latestRow && albumKey(latestRow));
+  // An Android confirmation dialog temporarily takes window focus. Keep
+  // the deletion overlay mounted while the chat remains in the foreground,
+  // without marking anything read through the dialog or notification shade.
+  const [foreground, setForeground] = useState(false);
   const [focused, setFocused] = useState(false);
   const interactive = focused && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
   const { list, offset, headerMotion, keyboardInset } = useTranscriptList(interactive, profile.keyboard);
@@ -1418,6 +1432,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   };
   const botTarget = editing ? undefined : contact?.group?.members.find(p => p.bot &&
     (p.id === reply?.sender || mentions?.some(m => m.id === p.id)));
+  const previewEnabled = interactive && allowMedia && !covered && !editing && !hasMedia && !gifMode;
+  const linkPreview = useComposerPreview(chat, peer, text, previewEnabled);
+  useTextPaste(input, previewEnabled, linkPreview.paste);
   const error = editing?.error ?? sendError;
   // Leaving the conversation cancels a pending choice. Switching apps
   // while a selected GIF downloads is still part of the same send.
@@ -1493,8 +1510,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
 
   useFocusEffect(useCallback(() => {
     setInChat(true);
+    setForeground(AppState.currentState === 'active');
     setFocused(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', state => {
+      setForeground(state === 'active');
       setFocused(state === 'active');
       if (state !== 'active') stopTyping();
     });
@@ -1506,9 +1525,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       sub.remove();
       if (blur) blur.remove();
       if (focus) focus.remove();
-      writer.flush(); stopTyping(); setInChat(false); setFocused(false);
+      writer.flush(); stopTyping(); setInChat(false); setFocused(false); setForeground(false);
     };
   }, [stopTyping, writer]));
+  const showingTranscript = !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation;
   const reading = available && !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !covered && !draft.active && !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
   useReactionReceipts(peer, reading);
   const onRead = useCallback((ids: string[]) => markRead?.(peer, ids), [markRead, peer]);
@@ -1717,7 +1737,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         ? [chat.sendAttachment(peer, body, replyTo, attachment, mentions)]
         : photos.length && sendPhotos
         ? sendPhotos(peer, body, replyTo, prepared ?? photos.map(photo => photo.image), mentions)
-        : [send(peer, body, replyTo, undefined, mentions)];
+        : [send(peer, body, replyTo, undefined, mentions, linkPreview.submission(body))];
+      linkPreview.clear();
       // The durable queue now owns any exported files, even if animation fails.
       original = undefined;
       prepared = undefined;
@@ -1772,6 +1793,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
     : null;
 
+  // Let the preview use the space above Send, including its hit target.
+  // Keep the input's wrapping width and flight origin exactly as before.
+  const expandEditor = !!linkPreview.card && !!action;
   return (
     <View testID="chat-detail" style={base.screen}>
       <View style={s.viewport} ref={stage} collapsable={false} onLayout={cancel}>
@@ -1784,7 +1808,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
-          <MessageHistory {...history} calls={connection === 'revoked' ? undefined : chat.calls?.history} split={split} headerMotion={headerMotion} active={focused && !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation}
+          <MessageHistory {...history} calls={connection === 'revoked' ? undefined : chat.calls?.history} split={split} headerMotion={headerMotion} active={focused && showingTranscript}
+            animateDeletes={foreground && !dismissCall && showingTranscript}
             focused={focused} initialUnread={initialUnread} firstUnread={chat.history?.firstUnread} arrivingUnread={chat.arrivingUnread?.[peer]}
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
               !!chat.history?.previews?.some(m => inConversation(m, peer, account.id))}
@@ -1853,7 +1878,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
               </View>
               <ComposerGesture scrollDraft={scrollDraft} releasing={extraHeight > 0}>
                 <View style={[s.compose, !rail && s.column, leading && s.leading, composerInsets]}>
-                  <View style={[s.editor, leading && s.leading]}>
+                  <View style={[s.editor, leading && s.leading,
+                    expandEditor && (leading ? { marginLeft: -capsuleSpace } : { marginRight: -capsuleSpace })]}>
                     {editing ? <IconButton compact testID="cancel-edit" label="Cancel edit" name="xmark" disabled={editing.saving} onPress={cancelEdit} />
                       : file.active ? <IconButton compact label={file.pending?.kind === 'voice' ? 'Cancel recording' : 'Remove attachment'}
                         name="xmark" onPress={() => { file.discard(); setError(''); }} />
@@ -1862,7 +1888,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         : activeTray ? 'Close photos' : 'Add photo'}
                       name="plus" disabled={gifMode || (!activeTray && (exporting || draft.original || (!!contact.bot && slots.length > 0)))} iconStyle={addStyle} onPress={draft.toggle} />}
                     <View style={s.field}>
-                      <View pointerEvents="none" style={[s.fieldSurface, { top: -extraHeight }, action && (leading ? { left: -capsuleSpace } : { right: -capsuleSpace })]}>
+                      <View pointerEvents="none" style={[s.fieldSurface, { top: -extraHeight }, action && !expandEditor && (leading ? { left: -capsuleSpace } : { right: -capsuleSpace })]}>
                         {/* The launch height must be correct on the React commit,
                             before the first UI-thread frame. */}
                         {surfaceProgress && <Animated.View style={surfaceInset} />}
@@ -1870,6 +1896,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           <ControlSurface radius={20} fallback={color.surface} />
                         </View>
                       </View>
+                      {linkPreview.card && <ComposerLinkPreview key={linkPreview.card.href}
+                        card={linkPreview.card} dismiss={linkPreview.dismiss} color={color}
+                        compact={!!reply || scrollDraft || activeTray} reduceMotion={reduceMotion} />}
                       {editing && <View style={s.editHeader}>
                         <SymbolView name="pencil" size={15} tintColor={color.primary} />
                         <Text style={s.editLabel}>{editing.saving ? 'Saving…' : editCaption ? 'Edit caption' : 'Edit message'}</Text>
@@ -1886,7 +1915,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         toggleMotion={pick => { draft.toggleMotion(pick); setError(''); }}
                         changeQuality={(ids, choice) => { draft.changeQuality(ids, choice); setError(''); }}
                         flightIndex={flightIndex} thumbnail={thumbnail} remove={draft.remove} setPreviewing={draft.setPreviewing} />}
-                      <View style={[s.inputRow, !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
+                      <View style={[s.inputRow, expandEditor && (leading ? { marginLeft: capsuleSpace } : { marginRight: capsuleSpace }),
+                        !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
                         const height = event.nativeEvent.layout.height;
                         if (height && !text && !idleHeight) setIdleHeight(height);
                         // Only a full-height draft needs its own vertical pan.

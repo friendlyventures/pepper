@@ -42,6 +42,56 @@ struct ShareInput {
     case media, url, text, file(String)
   }
 
+  private static func isPlainText(_ type: UTType) -> Bool {
+    type == .text || type.conforms(to: .plainText)
+  }
+
+  // loadObject can fail on the first advertised type even when the host
+  // offers another usable encoding. Request that exact representation.
+  private static func string(_ type: UTType, from provider: NSItemProvider) async -> String? {
+    let bytes: Data? = await withCheckedContinuation { continuation in
+      _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+        continuation.resume(returning: data)
+      }
+    }
+    guard let bytes, !bytes.isEmpty else { return nil }
+    // Legacy providers can vend an NSString under public.url or public.plain-text.
+    // Foundation exposes its keyed archive as data and may coerce it to a relative URL.
+    if bytes.starts(with: "bplist00".utf8) {
+      guard bytes.count <= 32 * 1024 else { return nil }
+      return try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSString.self, from: bytes) as String?
+    }
+    if type == .utf16PlainText || type == .utf16ExternalPlainText {
+      return String(data: bytes, encoding: .utf16)
+    }
+    return String(data: bytes, encoding: .utf8)
+  }
+
+  private static func readString(_ kind: Kind, from provider: NSItemProvider, caption: String?) async throws -> String {
+    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    if kind == .url {
+      if let url = try? await load(NSURL.self, from: provider) as URL, let scheme = url.scheme?.lowercased() {
+        guard !url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        if !["https", "http"].contains(scheme) || url.host?.isEmpty == false { return url.absoluteString }
+      }
+    } else if let text = try? await load(NSString.self, from: provider) as String,
+              !text.contains("\0"), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return text
+    }
+    let links = kind == .url ? types.filter { $0.conforms(to: .url) } : []
+    for type in links + types.filter(isPlainText) {
+      try Task.checkCancellation()
+      guard let text = await string(type, from: provider), !text.contains("\0"),
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      if kind == .text { return text }
+      if isLink(text) { return text }
+    }
+    // A host may supply the link as the item's attributed content as well.
+    // Never substitute a title or another item's URL for a failed provider.
+    if kind == .url, let caption, isLink(caption) { return caption }
+    throw CocoaError(.fileReadCorruptFile)
+  }
+
   // A provider offers alternative representations of one item in fidelity
   // order. A link can have a preview image, or a photo a source URL.
   private static func representation(_ provider: NSItemProvider) throws -> Kind {
@@ -53,7 +103,7 @@ struct ShareInput {
     let fileURL = types.contains { $0.conforms(to: .fileURL) }
     let namedFile = fileURL || (provider.suggestedName?.isEmpty == false && !types.contains(.url)) ||
       !provider.registeredTypeIdentifiers(fileOptions: .openInPlace).isEmpty
-    let plain = types.contains { $0.conforms(to: .plainText) }
+    let plain = types.contains(where: isPlainText)
     for type in types {
       if type.conforms(to: .svg) { return .file(type.identifier) }
       if type.conforms(to: .livePhoto) { return .media }
@@ -119,12 +169,11 @@ struct ShareInput {
       }
       for (provider, type) in groups[index] {
         try Task.checkCancellation()
-        if type == .url && !hasAttachment {
-          let url = try await load(NSURL.self, from: provider) as URL
-          guard !url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-          appendText(url.absoluteString)
-        } else if type == .text {
-          appendText(try await load(NSString.self, from: provider) as String)
+        if type == .text || (type == .url && !hasAttachment) {
+          let caption = providers.count == 1 && items.count == 1 ? item.attributedContentText?.string : nil
+          let text = try await readString(type, from: provider, caption: caption)
+          try Task.checkCancellation()
+          appendText(text)
         }
       }
     }
@@ -138,11 +187,16 @@ struct ShareInput {
         let origin = try? await load(NSURL.self, from: source) as URL
         parts.removeAll { value in
           guard let url = webURL(value) else { return false }
-          return origin == nil || url == origin
+          return origin?.scheme == nil || url == origin
         }
       }
     }
     return Self(text: parts.joined(separator: "\n"), media: media, file: files.first)
+  }
+
+  private static func isLink(_ caption: String) -> Bool {
+    let value = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !value.contains(where: { $0.isWhitespace }) && webURL(value)?.host?.isEmpty == false
   }
 
   private static func webURL(_ caption: String) -> URL? {

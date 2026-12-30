@@ -35,7 +35,7 @@ export function history(now = Date.now()): Message[] {
   }));
 }
 
-// Disposable demo. Only links sent by the user can request a preview.
+// Disposable demo. Only links pasted or sent by the user can request a preview.
 export function Demo({ exit, focused }: { exit: () => void; focused: boolean }) {
   const [messages, setMessages] = useState(history);
   const [unread, setUnread] = useState<Record<string, number>>({ jo: 1, milo: 1 });

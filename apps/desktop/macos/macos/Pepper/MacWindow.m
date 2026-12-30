@@ -349,7 +349,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(uses24HourClock) {
 
 - (NSArray<NSString *> *)supportedEvents {
   return @[@"PepperCommand", @"PepperOpenURL", @"PepperWindowKey", @"PepperDesktopActivity", @"PepperWindowVisible", @"PepperTitleBarHeight", @"PepperPathAvailable",
-           @"PepperPhotoPaste", @"PepperPhotoGallery", @"PepperViewerCall", @"PepperTimestampSwipe", @"PepperAlbumStep"];
+           @"PepperTextPaste", @"PepperPhotoPaste", @"PepperPhotoGallery", @"PepperViewerCall", @"PepperTimestampSwipe", @"PepperAlbumStep"];
 }
 
 RCT_EXPORT_METHOD(observeActivity:(BOOL)enabled) {
@@ -574,6 +574,10 @@ RCT_EXPORT_METHOD(setBackGestureEnabled:(BOOL)enabled paneWidth:(double)width co
 
 + (void)command:(NSString *)name {
   [current sendEventWithName:@"PepperCommand" body:name];
+}
+
++ (void)textPaste:(NSDictionary<NSString *,id> *)event {
+  [current sendEventWithName:@"PepperTextPaste" body:event];
 }
 
 + (void)photoPaste:(NSDictionary<NSString *,id> *)event {

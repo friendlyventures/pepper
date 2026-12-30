@@ -102,6 +102,7 @@ async fn older_peers_skip_social_previews_without_blocking_later_cards_or_histor
     // Seed the persisted queue independently of the current URL policy.
     let db = rusqlite::Connection::open(home.join("node.sqlite"))?;
     for href in [
+        "https://maps.app.goo.gl/Example123?g_st=ic",
         "https://www.tiktok.com/@author/video/1234567890123456789",
         "https://x.com/author/status/1234567890123456789?s=12",
         "https://example.org/?s=",
@@ -115,17 +116,18 @@ async fn older_peers_skip_social_previews_without_blocking_later_cards_or_histor
             rusqlite::params![a.to_string(), id.to_string(), href, b.to_string()],
         )?;
     }
-    for rich in [false, true] {
+    for (level, first_card) in [
+        (LegacyPreview::Text, 4),
+        (LegacyPreview::Rich, 3),
+        (LegacyPreview::Social, 1),
+    ] {
         let mut batch = author.repair_batch(b, None)?;
-        batch.downgrade_previews(rich);
+        batch.downgrade_previews(level);
         let page = to_value(batch)?;
         let items = page["items"].as_array().unwrap();
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 5);
         for (i, item) in items.iter().enumerate() {
-            assert_eq!(
-                item["metadata"]["preview"].is_object(),
-                i == 3 || (i == 2 && rich)
-            );
+            assert_eq!(item["metadata"]["preview"].is_object(), i >= first_card);
         }
     }
     let mut config = ServerConfig::default();
@@ -143,7 +145,7 @@ async fn older_peers_skip_social_previews_without_blocking_later_cards_or_histor
     timeout(Duration::from_secs(30), async {
         tokio::join!(src.online(), dst.online());
         dst.set_alpns(vec![RICH_ACTIVITY.to_vec(), ACTIVITY.to_vec()]);
-        for _ in 0..4 {
+        for _ in 0..5 {
             send_activity(
                 author.clone(),
                 src.clone(),
@@ -155,10 +157,34 @@ async fn older_peers_skip_social_previews_without_blocking_later_cards_or_histor
         }
         assert!(author.run(|s| s.waiting_previews()).await?.is_empty());
         let page = reader.run(|s| s.sync(0)).await?;
-        assert_eq!(page.messages.len(), 4);
+        assert_eq!(page.messages.len(), 5);
         for (i, message) in page.messages.iter().enumerate() {
-            assert_eq!(message.link_preview.is_some(), i >= 2);
+            assert_eq!(message.link_preview.is_some(), i >= 3);
             assert!(!message.link_preview_removed);
+        }
+        // Only a new peer accepts the original map share URL. A social-only
+        // peer still gets the following post without a stuck map update.
+        for protocol in [SOCIAL_ACTIVITY, MAP_ACTIVITY] {
+            dst.set_alpns(vec![protocol.to_vec()]);
+            db.execute("UPDATE link_previews SET pending_peer=?", [b.to_string()])?;
+            for _ in 0..5 {
+                send_activity(
+                    author.clone(),
+                    src.clone(),
+                    relays.clone(),
+                    b,
+                    ActivityQueue::Previews,
+                )
+                .await?;
+            }
+            assert!(author.run(|s| s.waiting_previews()).await?.is_empty());
+            let page = reader.run(|s| s.sync(0)).await?;
+            assert_eq!(page.messages.len(), 5);
+            assert_eq!(
+                page.messages[0].link_preview.is_some(),
+                protocol == MAP_ACTIVITY
+            );
+            assert!(page.messages[1..].iter().all(|m| m.link_preview.is_some()));
         }
         Ok::<_, anyhow::Error>(())
     })

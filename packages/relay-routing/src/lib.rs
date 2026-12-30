@@ -1,8 +1,10 @@
 //! Keep the available rendezvous points identical for nodes and native clients.
 //! A peer may be listening on any of them, independently of our own choice.
 pub mod device;
+mod maps;
 mod social;
 pub mod voice;
+pub use maps::maps_preview_url;
 pub use social::social_preview_url;
 
 /// Shared wire policy for optional preview queries. Check the raw spelling

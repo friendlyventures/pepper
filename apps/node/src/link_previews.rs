@@ -72,6 +72,13 @@ fn plain(text: &str, limit: usize) -> bool {
             '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
+fn simple_path(href: &str) -> bool {
+    href.strip_prefix("https://").is_some_and(|path| {
+        path.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b))
+    })
+}
+
 // Clients decide eligibility before fetching and again before displaying.
 // Require a complete HTTPS link from the immutable text, allowing www.,
 // sentence punctuation, host case and the URL parser's default slash/port.
@@ -106,14 +113,12 @@ fn matches_body(href: &str, body: &str) -> bool {
     {
         return false;
     }
-    // A public post may have a recognized share query or an @handle.
-    // Compare its complete, original URL below, never its lookup URL.
-    let social = pepper_relays::social_preview_url(href).is_some();
-    if !social {
-        let path = href[8..].split('?').next().unwrap_or_default();
-        if !path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b))
+    // Only recognized posts and map links can extend the ordinary URL policy.
+    // Match the original URL below. Lookup URLs may omit share parameters.
+    let special = pepper_relays::social_preview_url(href).is_some()
+        || pepper_relays::maps_preview_url(href).is_some();
+    if !special {
+        if !simple_path(href.split('?').next().unwrap_or_default())
             || url
                 .query()
                 .is_some_and(|q| !pepper_relays::valid_preview_query(q))
@@ -145,7 +150,7 @@ fn matches_body(href: &str, body: &str) -> bool {
                 return false;
             }
             let (host, path) = target.split_once('/').unwrap_or((target, ""));
-            let host = if social {
+            let host = if special {
                 host
             } else {
                 host.strip_suffix(":443").unwrap_or(host)
@@ -192,17 +197,30 @@ impl Preview {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegacyPreview {
+    Text,
+    Rich,
+    Social,
+}
+
 impl Change {
-    // Pre-social peers reject @handles and all but the original query
-    // allowlist. Omit those cards entirely, never synthesize a removal.
-    pub(super) fn compatible(&self, rich: bool) -> Option<Self> {
+    // Omit cards a previous peer would reject. Never synthesize a removal.
+    pub(super) fn compatible(&self, level: LegacyPreview) -> Option<Self> {
         let mut change = self.clone();
         if let Some(card) = &mut change.preview {
-            if card.href.contains('@')
-                || card
-                    .href
-                    .split_once('?')
-                    .is_some_and(|(_, query)| !rich || !pepper_relays::valid_preview_query(query))
+            let rich = level != LegacyPreview::Text;
+            let social = level == LegacyPreview::Social
+                && pepper_relays::social_preview_url(&card.href).is_some();
+            let (path, query) = card
+                .href
+                .split_once('?')
+                .map_or((card.href.as_str(), None), |(path, query)| {
+                    (path, Some(query))
+                });
+            if !social
+                && (!simple_path(path)
+                    || query.is_some_and(|q| !rich || !pepper_relays::valid_preview_query(q)))
             {
                 return None;
             }
@@ -309,6 +327,40 @@ impl Store {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn map_cards_require_the_full_original_destination() {
+        let cases: BTreeMap<String, Option<String>> = serde_json::from_str(include_str!(
+            "../../../packages/relay-routing/src/maps-cases.json"
+        ))
+        .unwrap();
+        for (raw, expected) in cases {
+            assert_eq!(pepper_relays::maps_preview_url(&raw), expected, "{raw}");
+            if expected.is_some() {
+                let href = Url::parse(&raw).unwrap().to_string();
+                assert!(
+                    matches_body(
+                        &href,
+                        &format!(
+                            "Cafe
+{raw}"
+                        )
+                    ),
+                    "{raw}"
+                );
+            }
+        }
+        let href = "https://maps.app.goo.gl/Example123?g_st=ic";
+        assert!(!matches_body("https://maps.app.goo.gl/Example123", href));
+        assert!(!matches_body(
+            href,
+            "https://maps.app.goo.gl/Example123?g_st=ac"
+        ));
+        assert!(!matches_body(
+            href,
+            "https://maps.app.goo.gl:443/Example123?g_st=ic"
+        ));
+    }
 
     #[test]
     fn social_lookup_strips_share_parameters_but_card_still_requires_original_link() {

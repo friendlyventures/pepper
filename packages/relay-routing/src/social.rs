@@ -16,22 +16,8 @@ fn video_id(id: &str) -> bool {
     id.len() == 11 && token(id, 11, b"_-")
 }
 
-/// Accept only explicit share parameters on a recognized host and route.
-/// Drop every parameter except YouTube's video ID when constructing the URL.
-/// See apps/desktop/windows/src/adapters/socialPreview.ts for the synchronous
-/// Windows check. Do not use this policy for image sources or arbitrary links.
-pub fn social_preview_url(raw: &str) -> Option<String> {
-    if raw.len() > 2048 || !raw.is_ascii() || !raw.get(..8)?.eq_ignore_ascii_case("https://") {
-        return None;
-    }
-    let (host, tail) = raw[8..].split_once('/')?;
-    let host = host.to_ascii_lowercase();
-    let (path, query) = tail
-        .split_once('?')
-        .map_or((tail, None), |(p, q)| (p, Some(q)));
-    let path = path.strip_suffix('/').unwrap_or(path);
-    // Preserve the sensitive route exclusions even on shortlink hosts.
-    if path.split(['/', '_', '-', '.']).any(|part| {
+pub(super) fn sensitive(path: &str) -> bool {
+    path.split(['/', '_', '-', '.']).any(|part| {
         matches!(
             part.to_ascii_lowercase().as_str(),
             "invite"
@@ -56,7 +42,25 @@ pub fn social_preview_url(raw: &str) -> Option<String> {
                 | "activate"
                 | "secret"
         )
-    }) {
+    })
+}
+
+/// Accept only explicit share parameters on a recognized host and route.
+/// Drop every parameter except YouTube's video ID when constructing the URL.
+/// See apps/desktop/windows/src/adapters/socialPreview.ts for the synchronous
+/// Windows check. Do not use this policy for image sources or arbitrary links.
+pub fn social_preview_url(raw: &str) -> Option<String> {
+    if raw.len() > 2048 || !raw.is_ascii() || !raw.get(..8)?.eq_ignore_ascii_case("https://") {
+        return None;
+    }
+    let (host, tail) = raw[8..].split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    let (path, query) = tail
+        .split_once('?')
+        .map_or((tail, None), |(p, q)| (p, Some(q)));
+    let path = path.strip_suffix('/').unwrap_or(path);
+    // Preserve the sensitive route exclusions even on shortlink hosts.
+    if sensitive(path) {
         return None;
     }
     let mut keys = Vec::new();

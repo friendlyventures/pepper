@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo';
 
 import { validMentions } from '../mentions';
 import type { LinkPreview, Mention, Message } from '../model';
+import { isMapLink } from './mapsPreview';
 import { isLink, messageLinks, type WebLink } from './messageLinks';
 
 type NativeLinks = {
@@ -14,21 +15,23 @@ const legacyQuery = /^(?:s=(?:&igrules=(?:true|false))?|igrules=(?:true|false)(?
 
 // Shared by the composer and pending-card replay. Native eligibility checks
 // the URL itself separately before any fetch.
-export function supportsPreviewHref(href: string, rich: boolean, social: boolean): boolean {
+export function supportsPreviewHref(href: string, rich: boolean, social: boolean, maps = false): boolean {
   if (!href.startsWith('https://') || href.includes('#')) return false;
   const query = href.indexOf('?');
+  // An older social-capable node still rejects map parameters and escaped paths.
+  if (isMapLink(href) && (query >= 0 || /[%+,]/.test(href))) return rich && social && maps;
   if (rich && social) return true;
   if (href.includes('@')) return false;
   return query < 0 || (rich && legacyQuery.test(href.slice(query + 1)));
 }
 
-function firstEligible(parts: ReturnType<typeof messageLinks>, rich = true, social = true) {
+function firstEligible(parts: ReturnType<typeof messageLinks>, rich = true, social = true, maps = true) {
   try {
     const native = requireNativeModule<NativeLinks>('PepperIroh');
     return parts.find((link): link is WebLink => {
       // Private links can carry an invitation or pairing grant in the fragment.
       // Never send those targets across the preview bridge.
-      if (!isLink(link) || !supportsPreviewHref(link.href, rich, social)) return false;
+      if (!isLink(link) || !supportsPreviewHref(link.href, rich, social, maps)) return false;
       // Check the spelling before URL normalization as well. Dot segments,
       // explicit ports and escapes must not disappear before policy runs.
       const source = link.destination ?? link.text;
@@ -68,11 +71,15 @@ function metadata(href: string, data: unknown, rich = true): LinkPreview | null 
   return { href, title, ...(description && { description }), ...(image && { image }) };
 }
 
-// Only the author's send path calls this. Rendering a transcript never
+export function previewLink(body: string, rich = true, social = true, maps = true) {
+  return firstEligible(messageLinks(body), rich, social, maps);
+}
+
+// Only explicit pastes and the author’s send path call this. Rendering a transcript never
 // contacts the linked site, even for our own messages.
-export async function createLinkPreview(body: string, rich = true, social = false): Promise<LinkPreview | null> {
+export async function createLinkPreview(body: string, rich = true, social = false, maps = false): Promise<LinkPreview | null> {
   try {
-    const link = firstEligible(messageLinks(body), rich, social);
+    const link = firstEligible(messageLinks(body), rich, social, maps);
     if (!link) return null;
     const raw = await requireNativeModule<NativeLinks>('PepperIroh').preview(link.href);
     return raw ? metadata(link.href, JSON.parse(raw), rich) : null;
@@ -93,10 +100,12 @@ export function messageContent(body: string, preview: Message['linkPreview'], me
   let link: WebLink | undefined;
   if (preview && typeof preview.href === 'string') {
     link = firstEligible(links);
+    // Older senders may have skipped an earlier map link.
+    if (link?.href !== preview.href) link = firstEligible(links, true, true, false);
     if (link?.href !== preview.href) {
       link = firstEligible(links, preview.href.includes('?') || !!preview.image, false);
     }
   }
   const page = link && link.href === preview?.href ? metadata(link.href, preview) : null;
-  return { parts, text, codes, links, card: page && link ? { link, page } : null };
+  return { parts, text, codes, links, card: page && link ? { link, page, map: isMapLink(link.href) } : null };
 }

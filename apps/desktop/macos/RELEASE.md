@@ -2,6 +2,13 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.29 beta
+
+- Paste a public link to preview it before sending. Remove the preview to send just the link.
+- Open a shared pin, then choose Open in new window to keep the map beside your chats. Your zoom and position follow the map.
+- Shared place links can show the name and address. Open the card to visit the original link. Map previews need Pepper Node 1.1.8 or later.
+- When you delete a message, the conversation slides into place while the messages below it stay put.
+
 ## Pepper 1.1.28 beta
 
 - If the other person answers from the lock screen, they can open Pepper on that phone and turn on video or share their screen during a direct call. Both people need compatible apps and Pepper Node 1.1.7 or later.

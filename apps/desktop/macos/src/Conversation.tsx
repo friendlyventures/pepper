@@ -1,4 +1,5 @@
 import { botAudience, botMediaError, deliveryCaption } from '../../shared/botContacts';
+import { closeGap, DeletionMotion } from '../../shared/deletionMotion';
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -75,6 +76,8 @@ import { draftPoster, DraftPhotos, PhotoDropFeedback, usePhotoAttachments } from
 import type { QualityChoice, QualityRequest } from './DraftQuality';
 import { CopyCode } from '../../../mobile/links/CodeCopy';
 import { activateRun, CodeClipboard, MessageText, useMessageContent } from '../../../mobile/links/MessageText';
+import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
+import { DraftLink } from './DraftLink';
 import { Avatar, Button, Glyph, MacPressable, MenuAnchor, Note, OverlayScroller, s, useColors } from './ui';
 
 export type { Draft };
@@ -450,6 +453,8 @@ function ReactionSize({ available, caption, initial, exiting, onExit, trailing, 
 }
 
 type Slide = { key: string; direction: number };
+const BubbleIDs = React.createContext<Map<string, string> | null>(null);
+
 function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote, locate, reply, forward, edit, beginSelection, narrow, photoWidth, gallery, slots, moving, dateMotion, reserveHeight, tail, receiptRef, retiringHeight, times, reduceMotion, visible, highlight, searchTerm, unreadStart }: {
   unreadStart: boolean;
   searchTerm?: string;
@@ -553,6 +558,13 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const forwardable = !!forward && (album ? album.every(canForward) : canForward(item));
   const deleteScope = canDiscardFailed(chat, item) ? 'unsent' : stored && deleteMessage ? deletionMode(peer, item.sender, account.id) : undefined;
   const menuId = 'message-menu:' + React.useId() + (album ? ':' + galleryKey(item) : '');
+  const bubbleIDs = React.useContext(BubbleIDs);
+  const rowKey = albumKey(row);
+  useLayoutEffect(() => {
+    if (!bubbleIDs) return;
+    bubbleIDs.set(rowKey, menuId);
+    return () => { bubbleIDs.delete(rowKey); };
+  }, [bubbleIDs, rowKey, menuId]);
   const menuOptions = {
     messageLift,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
@@ -612,14 +624,9 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       if (!deleteMessage || !deleteScope) return;
       const scope = action === 'deleteEveryone' ? 'everyone' : 'me';
       if (deleteScope !== 'direct' && deleteScope !== scope) return;
-      const dust = gallery && !reduceMotion ? NativeModules.MessageDust : undefined;
-      // The operation must still go through if the view can't be captured.
-      const token = await dust?.capture(menuId, gallery).catch(() => null);
       try {
         await deleteMessage(item, scope);
-        if (token) dust.finish(token, true);
       } catch (cause) {
-        if (token) dust.finish(token, false);
         setError(cause instanceof Error ? cause.message : 'Couldn’t delete this message.');
       }
     } else {
@@ -673,6 +680,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
       point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} end={end} mine={mine} hasFooter={times.inline || !!pills.length} /> :
       <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
+        mapPin={content.card?.map && <Glyph name="mappin.and.ellipse" color={c.primaryHover} size={13} />}
         flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}
         style={[textMetrics, { color: mine ? c.onOutgoing : c.text }]} />}
@@ -702,7 +710,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
           The hover clock can still use the space reserved for its buttons. */}
       <View style={[s.row, (moving?.glass || moving?.emoji) && { opacity: 0 }, { width: '100%', paddingLeft: run ? avatarGutter : gutter, flexDirection: mine ? 'row-reverse' : 'row', gap: 4 }]}>
         {run?.last && <GroupPortrait run={run} reduce={reduceMotion} />}
-        <Animated.View ref={moving?.target.bubble} testID={picked ? undefined : menuId} focusable={!picked} enableFocusRing={false}
+        <Animated.View ref={moving?.target.bubble} testID={picked ? 'dust:' + menuId : menuId} focusable={!picked} enableFocusRing={false}
           pointerEvents={picked ? album && !preview ? 'box-none' : 'none' : 'auto'} accessibilityElementsHidden={!!selecting?.active && !album}
           accessibilityLabel={preview ? [run?.author.name, waiting ? `Loading photo ${waiting.index + 1} of ${waiting.count}` :
             item.image && 'Loading photo', content.text].filter(Boolean).join(', ') : undefined}
@@ -1348,6 +1356,19 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const canAddFile = active && !picked.active && supportsAttachments && !command && !draft.attachment && !attachment.phase &&
     !draft.images?.length && !preparing;
   const busy = preparing || !!attachment.phase || media.preparing;
+  const previewEnabled = active && !forwarding && !picked.active && !peer.bot && !peer.deleted && !command &&
+    !editing && !busy && !draft.attachment && !draft.images?.length;
+  const linkPreview = useComposerPreview(chat, peer.id, value, previewEnabled);
+  const paste = linkPreview.paste;
+  const pasteID = active && !forwarding && photosEnabled ? composerID : previewEnabled
+    ? composerID.replace('photo-composer:', 'text-composer:') : undefined;
+  useLayoutEffect(() => {
+    if (!previewEnabled) return;
+    const subscription = DeviceEventEmitter.addListener('PepperTextPaste', (event: { composer: string; insertedText: string }) => {
+      if (event.composer === pasteID) paste(event.insertedText);
+    });
+    return () => subscription.remove();
+  }, [paste, pasteID, previewEnabled]);
   // Selecting messages or opening the switcher doesn't create unsent work.
   const changedEdit = !!editing && canSaveRevision(editing, revision, revisionMentions);
   useLayoutEffect(() => {
@@ -1490,6 +1511,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     field.current?.focus();
   }, [drafts, peer.id, update]);
   const allowPhotoReply = chat.canReply && !botError && !peer.deleted && !forwarding && !busy && !editing && !saving && !picked.active;
+  const [bubbleIDs] = useState(() => new Map<string, string>());
   const gallery = usePhotoGallery(peer.id, active, history.gallery, item => {
     if (!hasChatMessage(chat, peer.id, item)) return setError('Message no longer available.');
     if (searchActive) closeSearch();
@@ -1646,8 +1668,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       }
     }
     try {
-      const result = sendDraft(chat, peer.id, { ...prepared, text });
+      const result = sendDraft(chat, peer.id, { ...prepared, text }, linkPreview.submission(text));
       if (result.error) return setError(result.error);
+      linkPreview.clear();
       const { sent, stack, image } = result;
       if (!pinned.current) resetToLatest();
       else {
@@ -1677,6 +1700,12 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     if (flight && (layout.width !== flight.stage.width || layout.height !== flight.stage.height)) motion.stop();
   }}>
     <CodeClipboard colors={c} bottom={footerHeight + 10}>
+    <BubbleIDs.Provider value={bubbleIDs}>
+    <DeletionMotion chat={chat} peer={peer.id} rows={thread}
+      beforeRemoval={gallery && !motion.reduce && !peer.deleted ? keys => {
+        const ids = keys.flatMap(key => bubbleIDs.get(key) ?? []);
+        if (ids.length) NativeModules.MessageDust?.removeRows?.(ids, gallery, closeGap.duration, closeGap.curve);
+      } : undefined}>
     <DateHeaders ref={read.dates} rows={thread} before={before} frames={read.frames} top={transcriptTop}
       colors={c} Glass={Glass} reduce={motion.reduce}>
     {latest || events.tail.length > 0 || typingSlot > 0 ? <Animated.View testID={active && !forwarding && !picked.active && !times.inline ? times.id : undefined}
@@ -1784,6 +1813,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
         </> : <Note>No messages yet</Note>}
       </View>}
     </DateHeaders>
+    </DeletionMotion>
+    </BubbleIDs.Provider>
     </CodeClipboard>
     {/* Fade the transcript into its own canvas in the gaps between controls.
         RN panes are not NSSplitViewItem accessories, so AppKit cannot provide
@@ -1867,7 +1898,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
               <Glyph name="plus" size={18} color={c.primary} />
             </GlassButton>
           </View>}
-          <Glass testID={active && !forwarding && photosEnabled ? composerID : undefined} style={s.fill}
+          <Glass testID={pasteID} style={s.fill}
             backdropTop={emptyGlass?.backdropTop}>
             {/* NSTextView uses symmetric insets. Constrain its actual width for
                 a caption, keeping the trailing space in the glass clickable. */}
@@ -1885,6 +1916,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
                 <Glyph name="xmark.circle.fill" color={c.muted} size={16} />
               </Button>
             </ComposerContext>}
+            {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} height={paneHeight} reply={!!draft.reply}
+              reduce={motion.reduce} dismiss={() => { linkPreview.dismiss(); field.current?.focus(); }} />}
             {audience && <View style={{ paddingTop: 8, paddingHorizontal: 12 }}><Note>{audience}</Note></View>}
             {attachment.phase && attachment.phase !== 'file' && <VoiceRecorder {...attachment} />}
             {!editing && draft.attachment && <DraftAttachment ref={motion.thumbnail} attachment={draft.attachment} remove={removeAttachment} />}

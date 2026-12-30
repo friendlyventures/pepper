@@ -1,3 +1,16 @@
+// Presentation identity survives a changed cover photo or acknowledgement.
+// Only consult the archive for missing keys: evicting a page isn't deletion.
+export function removedRowKeys<T>(before: readonly T[], after: readonly T[], key: (row: T) => string,
+  deleted: (row: T) => boolean) {
+  const kept = new Set(after.map(key));
+  const removed: string[] = [];
+  for (const row of before) {
+    const id = key(row);
+    if (!kept.has(id) && deleted(row)) removed.push(id);
+  }
+  return removed;
+}
+
 // Reserve only the unmounted rows. A rolling average would resize the
 // whole spacer every time one tall link or short message comes into view.
 export function transcriptMetrics<T>(key: (row: T) => string) {

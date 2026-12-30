@@ -18,12 +18,14 @@ final class ImagePaste: NSObject, UITextPasteDelegate {
   private let originalAllowsAttributes: Bool
   private var restoreFormatting: (() -> Void)?
   private let emit: ([[String: Any]], Bool) -> Void
+  private let pastedText: (String) -> Void
   private var pending = [NSItemProvider]()
   private var images = [[String: Any]]()
   private var skipped = false
   private var loading: Progress?
 
-  init?(_ view: UIView, importer: AppleDraftImporter, emit: @escaping ([[String: Any]], Bool) -> Void) {
+  init?(_ view: UIView, importer: AppleDraftImporter, pastedText: @escaping (String) -> Void,
+        emit: @escaping ([[String: Any]], Bool) -> Void) {
     self.importer = importer
     // The Fabric multiline input hosts its native editor as a direct subview.
     guard let editor = view as? UITextView ?? view.subviews.compactMap({ $0 as? UITextView }).first,
@@ -31,6 +33,7 @@ final class ImagePaste: NSObject, UITextPasteDelegate {
     self.editor = editor
     original = editor.pasteConfiguration
     originalAllowsAttributes = editor.allowsEditingTextAttributes
+    self.pastedText = pastedText
     self.emit = emit
     super.init()
     // UIKit only offers Paste for an image when attachments are editable.
@@ -62,7 +65,13 @@ final class ImagePaste: NSObject, UITextPasteDelegate {
   func textPasteConfigurationSupporting(_ supporting: UITextPasteConfigurationSupporting,
                                         combineItemAttributedStrings strings: [NSAttributedString],
                                         for range: UITextRange) -> NSAttributedString {
-    NSAttributedString(string: strings.map(\.string).joined(), attributes: editor?.typingAttributes)
+    let text = strings.map(\.string).joined()
+    // UIKit has already supplied these items for an explicit paste or drop.
+    // Keep the default insertion. JS matches the URL to the resulting draft.
+    if editor?.pasteDelegate === self, !text.isEmpty, text.utf16.count <= 4000 {
+      pastedText(text)
+    }
+    return NSAttributedString(string: text, attributes: editor?.typingAttributes)
   }
 
   func textPasteConfigurationSupporting(_ supporting: UITextPasteConfigurationSupporting,

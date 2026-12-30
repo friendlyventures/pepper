@@ -22,6 +22,7 @@ use std::{
 };
 use tokio::{net::lookup_host, sync::Semaphore, time::timeout};
 
+mod maps;
 mod social;
 
 const HEAD_LIMIT: usize = 128 * 1024;
@@ -141,6 +142,10 @@ async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwe
         .send()
         .await
         .ok()?;
+    accepted(response, accept)
+}
+
+fn accepted(response: reqwest::Response, accept: &str) -> Option<reqwest::Response> {
     let mime = response
         .headers()
         .get(CONTENT_TYPE)?
@@ -156,7 +161,10 @@ async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwe
 }
 
 async fn page_head(client: &Client, url: &Url) -> Option<Vec<u8>> {
-    let mut response = fetch(client, url, "text/html").await?;
+    read_head(fetch(client, url, "text/html").await?).await
+}
+
+async fn read_head(mut response: reqwest::Response) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
         let start = head.len().saturating_sub(6);
@@ -172,10 +180,32 @@ async fn page_head(client: &Client, url: &Url) -> Option<Vec<u8>> {
     Some(head)
 }
 
+// GitHub's generated repository artwork has a 64-hex cache key. Never
+// permit that opaque segment for arbitrary pages, images or click targets.
+fn github_repository(page: &Url) -> Option<&str> {
+    if page.domain()? != "github.com" || page.query().is_some() {
+        return None;
+    }
+    let path = page.path().strip_prefix('/')?;
+    let repo = path.strip_suffix('/').unwrap_or(path);
+    let (owner, name) = repo.split_once('/')?;
+    (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then_some(repo)
+}
+
 // Metadata is untrusted. Check the original spelling before resolving relative
 // paths, then apply the same URL and DNS policy as the document itself.
 fn image_url(page: &Url, raw: &str) -> Option<Url> {
     let raw = raw.trim();
+    if let Some(path) = raw.strip_prefix("https://opengraph.githubassets.com/") {
+        let (digest, repo) = path.split_once('/')?;
+        if digest.len() != 64
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || !repo.eq_ignore_ascii_case(github_repository(page)?)
+        {
+            return None;
+        }
+        return Url::parse(raw).ok();
+    }
     if raw.contains(':') {
         return eligible(raw);
     }
@@ -342,6 +372,10 @@ fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)>
         }
     }
     let title = og_title.or(twitter_title).or_else(|| plain(&title, 160))?;
+    let title = title
+        .strip_prefix("GitHub - ")
+        .filter(|suffix| !suffix.is_empty() && github_repository(url).is_some())
+        .unwrap_or(&title);
     let mut page = serde_json::json!({ "title": title });
     if let Some(description) = og_description.or(twitter_description).or(description) {
         page["description"] = description.into();
@@ -349,14 +383,18 @@ fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)>
     Some((page, og_image.or(twitter_image)))
 }
 
-// Social share parameters are only meaningful for pages. Image URLs must
+// Social and map parameters are only meaningful for pages. Image URLs must
 // still pass the original, stricter policy even when supplied by a provider.
 enum Page {
     Standard(Url),
     Social(Url),
+    Map(Url),
 }
 
 fn page_url(raw: &str) -> Option<Page> {
+    if let Some(map) = pepper_relays::maps_preview_url(raw) {
+        return Some(Page::Map(Url::parse(&map).ok()?));
+    }
     match pepper_relays::social_preview_url(raw) {
         Some(clean) => Some(Page::Social(Url::parse(&clean).ok()?)),
         None => eligible(raw).map(Page::Standard),
@@ -366,6 +404,7 @@ fn page_url(raw: &str) -> Option<Page> {
 async fn lookup(client: &Client, page: &Page) -> Option<(serde_json::Value, Option<Url>)> {
     match page {
         Page::Social(url) => social::lookup(client, url).await,
+        Page::Map(url) => Some((maps::lookup(client, url).await?, None)),
         Page::Standard(url) => metadata(url, &page_head(client, url).await?),
     }
 }
@@ -530,6 +569,44 @@ mod tests {
         let page = eligible("https://example.com").unwrap();
         let image = metadata(&page, html).unwrap().1.unwrap();
         assert_eq!(image.as_str(), "https://example.com/a.jpg");
+    }
+
+    #[test]
+    fn github_artwork_is_bound_to_the_repository() {
+        let page = eligible("https://github.com/Example/Repo-1/").unwrap();
+        let cdn = "https://opengraph.githubassets.com";
+        let digest = "ab".repeat(32);
+        let image = format!("{cdn}/{digest}/example/repo-1");
+        let head = format!(
+            r#"<meta property="og:title" content="GitHub - example/repo-1: A project">
+               <meta property="og:image" content="{image}">"#
+        );
+        let (card, art) = metadata(&page, head.as_bytes()).unwrap();
+        assert_eq!(art.unwrap().as_str(), image);
+        assert_eq!(card["title"], "example/repo-1: A project");
+        // This path is still ineligible as a generic link or unrelated artwork.
+        assert!(eligible(&image).is_none());
+        for origin in [
+            "https://example.com/Example/Repo-1",
+            "https://github.com.example.org/Example/Repo-1",
+            "https://github.com/Example/Repo-1/issues",
+            "https://github.com/Example/Repo-1?s=",
+        ] {
+            assert!(image_url(&eligible(origin).unwrap(), &image).is_none());
+        }
+        for raw in [
+            format!("{cdn}/{digest}/other/repo-1"),
+            format!("{cdn}/{digest}/example/other"),
+            format!("{cdn}/{digest}/example/../example/repo-1"),
+            format!("{cdn}/{digest}a/example/repo-1"),
+            format!("{cdn}/{}z/example/repo-1", &digest[..63]),
+            format!("{cdn}:443/{digest}/example/repo-1"),
+            format!("{cdn}.example.com/{digest}/example/repo-1"),
+            format!("{image}?s="),
+            format!("{image}#private"),
+        ] {
+            assert!(image_url(&page, &raw).is_none(), "{raw}");
+        }
     }
 
     #[test]

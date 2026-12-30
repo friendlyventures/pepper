@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 
 import { albumIds } from './albums';
 import { createLinkPreview } from './links/preview';
+import { createComposerPreviews, type PreparedPreview } from './links/composerPreview';
 import { attachmentInfo } from './attachments';
 import { defaultMediaQuality, type MediaQuality } from './mediaQuality';
 import { trimMentions } from './mentions';
@@ -17,7 +18,7 @@ const echo = { id: 'echo', name: 'Echo' };
 export function useDemo(exit: () => void): ChatsProps {
   const [messages, setMessages] = useState<Message[]>(() => [{
     id: 'welcome', sender: echo.id, recipient: account.id, createdAt: Date.now(), status: 'received',
-    body: 'Hi, I’m Echo. I’ll repeat what you send. This chat clears when you leave. Your device opens links you send to create previews.',
+    body: 'Hi, I’m Echo. I’ll repeat what you send. This chat clears when you leave. Your device can request previews of links you paste or send.',
   }]);
   const actions = useDemoEcho(account.id, [echo], setMessages);
   return {
@@ -27,12 +28,13 @@ export function useDemo(exit: () => void): ChatsProps {
 }
 
 // The echo mirrors the sender's preview, even if it arrives after the reply.
-// Only an explicit send can fetch metadata. Seed messages never do.
+// Only an explicit paste or send can fetch metadata. Seed messages never do.
 export function useDemoEcho(
   local: string, contacts: ChatsProps['contacts'], setMessages: Dispatch<SetStateAction<Message[]>>,
   onEcho?: (peer: string) => void,
 ) {
   const sequence = useRef(0);
+  const [composerPreviews] = useState(() => createComposerPreviews());
   // Messages drive rendering. Keep the byte store and loaders stable so
   // attaching a new picture doesn't blank every earlier photo in Echo.
   const media = useRef(new Map<string, string>());
@@ -86,7 +88,7 @@ export function useDemoEcho(
   }
 
   function send(peer: string, text: string, replyTo?: MessageRef, file?: ChatImage | ChatAttachment,
-    mentions?: readonly Mention[], submissionId?: string) {
+    mentions?: readonly Mention[], prepared?: PreparedPreview, submissionId?: string) {
     const body = text.trim();
     if (!contacts.some(contact => contact.id === peer) || (!body && !file) || new TextEncoder().encode(body).length > 4000) {
       throw new Error('Write a shorter message, up to 4,000 bytes.');
@@ -112,7 +114,8 @@ export function useDemoEcho(
     }
     schedule(250, () => advance('delivered'));
     schedule(800, () => advance('read'));
-    if (!file) void createLinkPreview(body).then(value => {
+    if (!file) void (prepared ? prepared.pending ?? Promise.resolve(prepared.page)
+      : createLinkPreview(body, true, true, true)).then(value => {
       if (value) preview(id, value);
     }).catch(() => {});
     // One continuous typing indicator per peer, even for a burst of photos.
@@ -151,7 +154,7 @@ export function useDemoEcho(
           ? { ...message, [key]: emoji ? { mine: emoji } : undefined }
           : message));
     },
-    send, typing, canSendImages: true, canSendVideos: true, loadImage, sendAttachment: send, loadAttachment,
+    send, composerPreviews, typing, canSendImages: true, canSendVideos: true, loadImage, sendAttachment: send, loadAttachment,
     pinned, composerDrafts, saveComposerDraft, hideSenderByDefault, setHideSenderByDefault,
     pinsAsRows, setPinsAsRows,
     photoQuality, setPhotoQuality, videoQuality, setVideoQuality,
@@ -181,7 +184,7 @@ export function useDemoEcho(
     sendPhotos(peer: string, text: string, replyTo: MessageRef | undefined, images: ChatImage[], mentions?: readonly Mention[]) {
       if (!images.length || images.length > 6) throw new Error('Choose up to six photos.');
       const ids = albumIds(images, randomUUID);
-      return images.map((image, i) => send(peer, i ? '' : text, i ? undefined : replyTo, image, i ? undefined : mentions, ids?.[i]));
+      return images.map((image, i) => send(peer, i ? '' : text, i ? undefined : replyTo, image, i ? undefined : mentions, undefined, ids?.[i]));
     },
     removeLinkPreview(message: Message) {
       if (message.sender === local && message.linkPreview) preview(message.id, null);

@@ -329,7 +329,12 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       });
       if (response !== 1) return;
     }
-    return shell.openExternal(url);
+    try {
+      await shell.openExternal(url);
+    } catch {
+      // Native errors can contain private URLs including shared coordinates.
+      throw new Error('Could not open the link');
+    }
   });
   function actionMenu(value, label, icon) {
     const { x, y } = value ?? {};

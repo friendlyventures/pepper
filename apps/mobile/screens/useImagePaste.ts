@@ -6,8 +6,28 @@ import type { DraftMedia } from '../draftMedia';
 import { releaseDraftSource } from '../mobileMediaExport';
 
 type Paste = { tag: number; images: DraftMedia[]; skipped: boolean; error?: string };
-declare class Actions extends NativeModule<{ onImagePaste: (paste: Paste) => void }> {
+declare class Actions extends NativeModule<{
+  onImagePaste: (paste: Paste) => void;
+  onTextPaste: (paste: { tag: number; text: string }) => void;
+}> {
   setImagePaste(tag: number, enabled: boolean): Promise<boolean>;
+}
+
+// The existing media paste delegate also reports text it is about to insert.
+export function useTextPaste(input: RefObject<ComponentRef<typeof TextInput> | null>, enabled: boolean,
+  paste: (text: string) => void) {
+  const receive = useEffectEvent((text: string) => {
+    if (enabled) paste(text);
+  });
+  useEffect(() => {
+    if (!enabled || !input.current) return;
+    const tag = findNodeHandle(input.current);
+    if (tag == null) return;
+    const listener = requireNativeModule<Actions>('PepperActions').addListener('onTextPaste', event => {
+      if (event.tag === tag) receive(event.text);
+    });
+    return () => listener.remove();
+  }, [enabled, input]);
 }
 
 export function useImagePaste(input: RefObject<ComponentRef<typeof TextInput> | null>, enabled: boolean,

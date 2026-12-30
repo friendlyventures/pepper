@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         Task.detached(priority: .utility) { MacDraftMedia.cleanAbandonedDrafts() }
         installPushNotifications()
         installMenus()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(willSendMenuAction), name: NSMenu.willSendActionNotification, object: nil)
+        center.addObserver(self, selector: #selector(didSendMenuAction), name: NSMenu.didSendActionNotification, object: nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -248,6 +251,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
         NSApp.mainMenu = bar
+    }
+
+    // AppKit routes Edit > Paste and the text view's context menu through different
+    // selectors. Read only the committed insertion, never the general pasteboard.
+    private var finishPaste: (() -> Void)?
+
+    @objc private func willSendMenuAction(_ notification: Notification) {
+        finishPaste = nil
+        guard let item = notification.userInfo?["MenuItem"] as? NSMenuItem,
+              item.action == #selector(pasteInEditor(_:)) || item.action == #selector(NSText.paste(_:)),
+              chats.isKeyWindow, let editor = chats.firstResponder as? NSTextView,
+              editor.isEditable, !editor.hasMarkedText() else { return }
+        var parent = editor.superview
+        while let view = parent {
+            let id = view.accessibilityIdentifier()
+            if id.hasPrefix("text-composer:") || (id.hasPrefix("photo-composer:") && !id.hasPrefix("photo-composer:still:")) {
+                let selection = editor.selectedRange()
+                let length = editor.textStorage?.length ?? 0
+                guard selection.location != NSNotFound, NSMaxRange(selection) <= length else { return }
+                finishPaste = { [weak editor] in
+                    guard let editor, editor.window?.firstResponder === editor,
+                          let storage = editor.textStorage else { return }
+                    let count = storage.length - length + selection.length
+                    guard (1...4000).contains(count), editor.selectedRange() == NSRange(location: selection.location + count, length: 0)
+                    else { return }
+                    let range = NSRange(location: selection.location, length: count)
+                    MacWindow.textPaste(["composer": id, "insertedText": storage.attributedSubstring(from: range).string])
+                }
+                return
+            }
+            parent = view.superview
+        }
+    }
+
+    @objc private func didSendMenuAction(_ notification: Notification) {
+        let finish = finishPaste
+        finishPaste = nil
+        finish?()
     }
 
     @objc private func pasteInEditor(_ sender: NSMenuItem) {

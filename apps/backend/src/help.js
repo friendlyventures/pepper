@@ -42,7 +42,7 @@ export const privacy = `
 <p>Notifications may show names, pictures and message text on the lock screen. In <strong>Settings → Notifications</strong>, choose <strong>No previews</strong> to hide previews or <strong>Off</strong> to disable them. Closing the window can leave Pepper running. Choose <strong>Quit</strong> in the system tray to exit.</p>
 
 <h2>Links and other services</h2>
-<p>When you send a web link, Pepper may automatically request a preview from the linked site. That site can receive your IP address and the requested URL. Removing a preview later won’t undo the request. Avoid sending links that contain private access codes. Opening a link uses your browser.</p>
+<p>When you paste a public link into a message or send one, Pepper may request a preview from the site and its image host. They can see your IP address and the requested URLs, even before you send. Removing the preview keeps it out of that message but can’t undo a request. Avoid pasting or sending links that contain private access codes. Opening a link uses your browser.</p>
 <p>Typing a search after <code>@gif</code> sends the search text to the developer’s Cloudflare-hosted service. It uses your IP address for rate limits and can send search terms and media requests to Tenor. Results and media can be cached. Avoid personal information in searches.</p>
 <p>Pepper checks GitHub for updates and requests files by version. Cloudflare hosts the Pepper website. GitHub hosts release files. Hosting providers may process request details such as your IP address and request time for operation and security. If you email support, the developer and email providers process your address, message and any attachments to handle the request.</p>
 

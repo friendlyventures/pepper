@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { receiptPlacement } from './transcript.ts';
 import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
-import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
+import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, removedRowKeys, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
 import { accountNavigation, filterLayout, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
 
@@ -225,4 +225,16 @@ test('a rolling 200-message page keeps mounted identities through prepends and a
   const kept = rebaseTranscript(newer, deleted, visible, String);
   assert.equal(kept.end - kept.first, 21);
   assert.ok(deleted.slice(kept.first, kept.end).includes('62'));
+});
+
+test('one sync can page, change an album cover and remove nonadjacent messages', () => {
+  const before = ['page', 'a', 'album:old', 'b', 'held', 'c'];
+  const after = ['album:new', 'held', 'arrived'];
+  const consulted = [];
+  const removed = removedRowKeys(before, after, row => row.split(':')[0], row => {
+    consulted.push(row);
+    return row !== 'page';
+  });
+  assert.deepEqual(removed, ['a', 'b', 'c']);
+  assert.deepEqual(consulted, ['page', 'a', 'b', 'c']);
 });

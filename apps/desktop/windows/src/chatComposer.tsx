@@ -1,5 +1,7 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { ArrowUp, Check, FileText, Images, LoaderCircle, Mic, Pencil, Plus, X } from 'lucide-react';
+import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
+import { DraftLink } from './DraftLink';
 import { Glass } from './Glass';
 import { canSendBotPhoto } from '../../../mobile/bots';
 import { botAudience, botMediaError } from '../../shared/botContacts';
@@ -111,6 +113,10 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
   const attachments = supports || (!peer.bot && sendAttachment);
   const audience = !editing && botAudience(peer, draft);
   const command = !peer.bot && !editing && !attachment && !recording && gifQuery(value) !== null;
+  const previewEnabled = !peer.bot && !peer.deleted && !command && !editing && !preparing &&
+    !recording && !images?.length && !attachment;
+  const linkPreview = useComposerPreview(chat, peer.id, value, previewEnabled);
+  const pasteText = useRef('');
   const posters = useContext(GifPosterContext);
   const allowGif = !!(!peer.bot && supports && canSendVideos && !editing && !attachment && !images?.length);
   const gifs = useInlineGif(value, allowGif && focused && command && !preparing, peer.id);
@@ -345,8 +351,9 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
       if (mediaError) return report(mediaError);
       const outgoing = media.items.length ? await media.prepare(draft) : draft;
       if (!outgoing) return;
-      const result = sendDraft(chat, peer.id, { ...outgoing, text });
+      const result = sendDraft(chat, peer.id, { ...outgoing, text }, linkPreview.submission(text));
       if (result.error) return report(result.error);
+      linkPreview.clear();
       const { sent, stack } = result;
       const stripView = strip.current;
       const first = stripView?.firstElementChild;
@@ -421,6 +428,8 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
           <Quote message={draft.reply} peer={peer}/>}
         <button aria-label={editing ? 'Cancel edit' : 'Cancel reply'} onClick={cancel} disabled={saving || preparing || gifs.sending}><X size={14} strokeWidth={3}/></button>
       </div>}
+      {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} reply={!!draft.reply}
+        dismiss={() => { linkPreview.dismiss(); input.current?.focus({ preventScroll: true }); }} />}
       {!!images?.length && <DraftStrip images={images} strip={strip} media={media} disabled={preparing}
         open={id => setQuality({ id, images })}
         remove={i => update({ botPhotoRevision: undefined, images: images.filter((_, index) => i !== index) })}/>}
@@ -447,9 +456,29 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
         <textarea ref={input} rows={1} autoFocus aria-label={editing ? editLabel : 'Message'} data-media-paste=""
           readOnly={saving || media.preparing || gifs.sending} value={value} placeholder={caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
           {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
+          onInput={e => {
+            const event = e.nativeEvent as InputEvent;
+            const text = event.data || pasteText.current;
+            pasteText.current = '';
+            if (event.isTrusted && event.inputType === 'insertFromPaste' && !event.isComposing && text) {
+              linkPreview.paste(text);
+            }
+          }}
           onPaste={e => {
+            pasteText.current = '';
             const files = Array.from(e.clipboardData.files);
-            if (!files.length && e.clipboardData.types.includes('text/plain')) return;
+            if (!files.length && e.clipboardData.types.includes('text/plain')) {
+              // InputEvent.data can be null. Keep the text only until this
+              // insertion or the end of the task if the paste is cancelled.
+              if (previewEnabled && e.nativeEvent.isTrusted && !e.defaultPrevented) {
+                const text = e.clipboardData.getData('text/plain');
+                if (text.length <= 4000) {
+                  pasteText.current = text.replace(/\r\n?/g, '\n');
+                  setTimeout(() => { pasteText.current = ''; }, 0);
+                }
+              }
+              return;
+            }
             e.preventDefault();
             void attach(files, 'paste');
           }}

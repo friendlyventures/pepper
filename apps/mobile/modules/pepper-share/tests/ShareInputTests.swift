@@ -35,6 +35,43 @@ struct ShareInputTests {
     precondition(photo.mediaAsFile?.identifier == UTType.jpeg.identifier)
     let web = try await ShareInput.read([item(link, [page])])
     precondition(web.media.isEmpty && web.text == link && web.mediaAsFile == nil)
+
+    // A share host can return a string from a legacy URL handler, or offer
+    // a working plain-text representation alongside an unreadable URL.
+    let map = "https://maps.google.com/?q=Golden+Gate+Park&entry=tts"
+    func legacy(_ type: UTType, _ text: String) -> NSItemProvider {
+      NSItemProvider(item: text as NSString, typeIdentifier: type.identifier)
+    }
+    func unavailableURL() -> NSItemProvider {
+      let source = NSItemProvider()
+      source.registerDataRepresentation(for: .url, visibility: .all) { done in
+        done(nil, CocoaError(.fileReadUnknown))
+        return nil
+      }
+      return source
+    }
+    let fallback = unavailableURL()
+    fallback.registerObject(map as NSString, visibility: .all)
+    for share in [
+      item("", [legacy(.url, map)]), item("", [legacy(.plainText, map)]),
+      item("", [fallback]), item(map, [unavailableURL()]),
+    ] {
+      let draft = try await ShareInput.read([share])
+      precondition(draft.text == map && draft.media.isEmpty && draft.file == nil)
+    }
+    // Neither a title nor another item can stand in for the missing destination.
+    for items in [
+      [item("Golden Gate Park", [unavailableURL()])],
+      [item("", [legacy(.url, "file:///private/example")])],
+      [item(map, [unavailableURL(), provider(.url)])],
+      [item("", [unavailableURL()]), item(map, [provider(.url)])],
+    ] {
+      do {
+        _ = try await ShareInput.read(items)
+        preconditionFailure("Prepared a partial or unsafe link share")
+      } catch {}
+    }
+
     let clip = provider(.data, .jpeg, .mpeg4Movie, .fileURL)
     let video = try await ShareInput.read([item("Clip", [clip])])
     precondition(video.file == nil && video.mediaAsFile?.identifier == UTType.mpeg4Movie.identifier)

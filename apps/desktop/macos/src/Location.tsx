@@ -1,11 +1,11 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Animated, Easing, Linking, requireNativeComponent, StyleSheet, Text, TextInput, View, type ViewProps } from 'react-native';
+import { Animated, Easing, Linking, requireNativeComponent, StyleSheet, Text, TextInput, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import { mapPinInk } from '../../../../packages/brand/themes';
 import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
 import { locationMapsUrl, type SharedLocation } from '../../../mobile/location';
 import type { Message, Person } from '../../../mobile/model';
 import { bubbleInsets } from '../../shared/transcript';
-import { locationCardSize, locationMapSize, OpenLocation, useLocationDetails } from '../../shared/useLocationViewer';
+import { locationCardSize, locationMapSize, locationWindowSize, OpenLocation, useLocationDetails } from '../../shared/useLocationViewer';
 import { MediaInView } from './Clips';
 import { Avatar, Button, focusMacControl, Glyph, MacPressable, s, TitleBarHeight, useColors } from './ui';
 
@@ -16,7 +16,11 @@ const LocationPreview = requireNativeComponent<ViewProps & {
 }>('PepperLocationPreview');
 
 const LocationMap = requireNativeComponent<ViewProps & {
-  scene: { latitude: number; longitude: number; revision: number };
+  scene: {
+    latitude: number; longitude: number; revision: number;
+    window?: { focus: number; size: typeof locationWindowSize; heading: string; detail: string; coordinates: string; error: string };
+  };
+  onMapWindow: (event: NativeSyntheticEvent<{ action: 'opened' | 'close' | 'failed' | 'maps' }>) => void;
   pinColor: string;
   darkMap: boolean;
 }>('PepperLocationMap');
@@ -75,7 +79,8 @@ export function LocationCard({ message, point, color, disabled, hasHeader, mine,
   </MacPressable>;
 }
 
-export function LocationViewer({ point, close, sender, reduceMotion }: {
+export function LocationViewer({ point, close, sender, reduceMotion, detached, detach, focus }: {
+  detached: boolean; detach: () => void; focus: number;
   point: SharedLocation; close: () => void; sender?: string; reduceMotion: boolean;
 }) {
   const c = useColors();
@@ -86,14 +91,20 @@ export function LocationViewer({ point, close, sender, reduceMotion }: {
   const [size, setSize] = useState<ReturnType<typeof locationMapSize>>();
   const { title, coordinates, subtitle, countdown, person } = useLocationDetails(point, sender);
   const closeButton = useRef<View>(null);
-  const [failed, setFailed] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [error, setError] = useState('');
+  const openMaps = () => {
+    setError('');
+    void Linking.openURL(locationMapsUrl(point, 'apple')).catch(() => setError('Couldn’t open Maps.'));
+  };
   const [progress] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   useLayoutEffect(() => {
+    if (detached) return;
     const prior = TextInput.State.currentlyFocusedInput();
     prior?.blur();
     return () => prior?.focus();
-  }, []);
-  const ready = !!size;
+  }, [detached]);
+  const ready = !!size && !detached;
   useLayoutEffect(() => {
     if (!ready) return;
     focusMacControl(closeButton.current);
@@ -104,43 +115,65 @@ export function LocationViewer({ point, close, sender, reduceMotion }: {
   }, [ready, reduceMotion, progress]);
   const detail = { color: c.muted, fontSize: 12, lineHeight: 16 };
   const circle = { width: 34, height: 34, borderRadius: 17, backgroundColor: c.surface };
-  return <View accessibilityViewIsModal testID="location-sheet" onLayout={({ nativeEvent: { layout } }) => {
+  const control = [circle, { position: 'absolute' as const, top: 12, backgroundColor: c.panel,
+    shadowColor: 'black', shadowOpacity: 0.18, shadowRadius: 4, shadowOffset: { width: 0, height: 1 } }];
+  // Keep the native host mounted while its MKMapView lives in another window.
+  // Only that host survives. Controls for the modal leave the focus loop.
+  return <View accessibilityViewIsModal={!detached} accessibilityElementsHidden={detached}
+    pointerEvents={detached ? 'none' : 'auto'} testID={detached ? undefined : 'location-sheet'} onLayout={({ nativeEvent: { layout } }) => {
+    if (detached) return;
     setSize(locationMapSize(layout.width, layout.height - top));
-  }} style={[StyleSheet.absoluteFill, s.center, { paddingTop: top, backgroundColor: '#16162c47' }]}>
-    <MacPressable focusable={false} accessibilityLabel="Dismiss map" style={StyleSheet.absoluteFill} onPress={close} />
+  }} style={[StyleSheet.absoluteFill, s.center, { paddingTop: top, backgroundColor: '#16162c47', opacity: detached ? 0 : 1 }]}>
+    {!detached && <MacPressable focusable={false} accessibilityLabel="Dismiss map" style={StyleSheet.absoluteFill} onPress={close} />}
     {size && <Animated.View style={{ width: size.width, shadowColor: 'black', shadowOpacity: 0.2,
       shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }),
       transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>
       <View style={{ overflow: 'hidden', borderRadius: 20, backgroundColor: c.panel }}>
         <LocationMap style={size} darkMap={darkMap} pinColor={c.primary}
-          scene={{ latitude: point.latitude, longitude: point.longitude, revision }} />
-        <MacPressable accessibilityLabel="Close map" accessibilityRole="button" focusable ref={closeButton}
-          highlight={c.selection} onPress={close} style={[s.center, circle, { position: 'absolute', left: 12, top: 12,
-            backgroundColor: c.panel, shadowColor: 'black', shadowOpacity: 0.18, shadowRadius: 4, shadowOffset: { width: 0, height: 1 } }]}>
-          <Glyph name="xmark" color={c.text} size={14} />
-        </MacPressable>
-        <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, gap: 7 }}>
-          <View style={[s.row, { gap: 10 }]}>
-            {person ? <Avatar person={person} size={36}/> : <View style={[s.center, circle]}>
-              <Glyph name="mappin" color={c.primary} size={20}/>
-            </View>}
-            <View style={s.fill}>
-              <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 18, color: c.text, fontWeight: '600' }}>{person?.name || title}</Text>
-              {!!point.expiresAt && <Text numberOfLines={1} style={detail}>{[title, countdown].filter(Boolean).join(' · ')}</Text>}
-              {!!point.expiresAt && <Text numberOfLines={1} style={detail}>{subtitle}</Text>}
-              <Text selectable style={detail}>{coordinates}</Text>
-            </View>
-            <MacPressable accessibilityLabel="Center on pin" accessibilityRole="button" focusable
-              highlight={c.selection} onPress={() => recenter(n => n + 1)} style={[s.center, circle]}>
-              <Glyph name="scope" color={c.primary} size={18} />
+          scene={{ latitude: point.latitude, longitude: point.longitude, revision,
+            window: requested || detached ? { focus, size: locationWindowSize, heading: person?.name || title,
+              detail: point.expiresAt ? [title, countdown, subtitle].filter(Boolean).join(' · ') : '', coordinates, error } : undefined }}
+          onMapWindow={({ nativeEvent: { action } }) => {
+            if (action === 'opened') detach();
+            if (action === 'close') close();
+            if (action === 'maps') openMaps();
+            if (action === 'failed') { setRequested(false); setError('Couldn’t open a new window.'); }
+          }} />
+        {!detached && <>
+          <View style={[control, { left: 12 }]}>
+            <MacPressable accessibilityLabel="Close map" accessibilityRole="button" focusable ref={closeButton}
+              highlight={c.selection} onPress={close} style={[s.fill, s.center, { borderRadius: 17, cursor: 'pointer' }]}>
+              <Glyph name="xmark" color={c.text} size={14} />
             </MacPressable>
           </View>
-          {failed && <Text style={[detail, { color: c.error }]}>Couldn’t open Maps.</Text>}
-          <Button primary label="Open in Maps" style={{ borderRadius: 17, minHeight: 34 }} onPress={() => {
-            setFailed(false);
-            void Linking.openURL(locationMapsUrl(point, 'apple')).catch(() => setFailed(true));
-          }} />
-        </View>
+          <View style={[control, { right: 12 }]}>
+            <MacPressable accessibilityLabel="Open in new window" {...{ tooltip: 'Open in new window' }}
+              accessibilityRole="button" focusable disabled={requested} highlight={c.selection}
+              style={[s.fill, s.center, { borderRadius: 17, cursor: 'pointer' }]}
+              onPress={() => { setError(''); setRequested(true); }}>
+              <Glyph name="arrow.up.forward.square" color={c.text} size={18} />
+            </MacPressable>
+          </View>
+          <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, gap: 7 }}>
+            <View style={[s.row, { gap: 10 }]}>
+              {person ? <Avatar person={person} size={36}/> : <View style={[s.center, circle]}>
+                <Glyph name="mappin" color={c.primary} size={20}/>
+              </View>}
+              <View style={s.fill}>
+                <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 18, color: c.text, fontWeight: '600' }}>{person?.name || title}</Text>
+                {!!point.expiresAt && <Text numberOfLines={1} style={detail}>{[title, countdown].filter(Boolean).join(' · ')}</Text>}
+                {!!point.expiresAt && <Text numberOfLines={1} style={detail}>{subtitle}</Text>}
+                <Text selectable style={detail}>{coordinates}</Text>
+              </View>
+              <MacPressable accessibilityLabel="Center on pin" accessibilityRole="button" focusable
+                highlight={c.selection} onPress={() => recenter(n => n + 1)} style={[s.center, circle]}>
+                <Glyph name="scope" color={c.primary} size={18} />
+              </MacPressable>
+            </View>
+            {!!error && <Text style={[detail, { color: c.error }]}>{error}</Text>}
+            <Button primary label="Open in Maps" style={{ borderRadius: 17, minHeight: 34 }} onPress={openMaps} />
+          </View>
+        </>}
       </View>
     </Animated.View>}
   </View>;

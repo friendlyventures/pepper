@@ -64,7 +64,7 @@ import { PaneStack } from './PaneStack';
 import { PinGrid, type PinMove } from './PinGrid';
 import { pinKeyTarget } from '../../shared/pinOrder';
 import { QuickSwitcher } from './QuickSwitcher';
-import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
+import { OpenLocation, useLocationViewer, useLocationWindow } from '../../shared/useLocationViewer';
 import { LocationViewer } from './Location';
 import { visitChat } from '../../shared/quickSwitcher';
 import { useQuickFade } from '../../shared/useQuickFade';
@@ -411,7 +411,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     };
   }, []);
   const current = contacts.find(p => p.id === selected);
-  const location = useLocationViewer(chat, panel || invitation ? undefined : current?.id);
+  const maps = useLocationWindow(chat);
+  const location = useLocationViewer(chat, panel || invitation ? undefined : current?.id, maps);
   useLayoutEffect(() => {
     if (selected) {
       visits.current = visitChat(visits.current, selected);
@@ -1239,7 +1240,10 @@ export function Inbox({ focused, invitation, dismiss }: {
       </PortraitProfile.Provider>
     </MentionProfile.Provider>
     {!composing && invitationNotice}
-    {location.point && <LocationViewer reduceMotion={reduced} point={location.point} sender={location.sender} close={location.close} />}
+    {[maps.detached, location.session].map(session => session && <LocationViewer key={session.token}
+      point={session.point} sender={session.sender} reduceMotion={reduced} focus={maps.focus}
+      detached={session === maps.detached} detach={location.detach}
+      close={() => { maps.close(session.token); if (session === location.session) location.close(); }} />)}
     {layout === 'detail' && signIn.notice && !location.point && !menu && !forwarding && !switching && !preview &&
       <SignInEntry {...signInEntry} top={titleBar + 62} />}
     {signIn.message && <SignInMessage color={c} message={signIn.message} close={signIn.close} />}

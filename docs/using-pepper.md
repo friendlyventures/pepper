@@ -102,7 +102,11 @@ Draft text, mentions and the message you’re replying to sync through your home
 
 Type `@` and part of a name to mention someone. Mentions respect mute settings. Type `:` and an emoji name to see matching emoji. Use `**bold**`, `__italic__` or `~~strikethrough~~` in text and captions. Wrap code in backticks or triple backticks for multiple lines. Select formatted code to copy it. Links inside code stay literal.
 
-When you send a public link, including to **Saved Messages**, your device may ask the site for a title, description and thumbnail. The site and its image host can see your IP address. Your message keeps the original link. Opening a chat or syncing older messages won’t fetch previews.
+Paste a public link to see a preview as you write. You can send right away. Select **×** to keep the link and send without the preview. That choice stays with this draft on this device.
+
+Pasting or sending a link, including to **Saved Messages**, may request a title, description and thumbnail. The site and its image host can see your IP address even if you remove the preview or never send. Typing, opening a chat or restoring a draft won’t start a lookup.
+
+Share a place from Google Maps or paste the link in a message. Pepper can show the name and address beneath your note or in place of a long link. Select the card to open the original link. Some Apple Maps and OpenStreetMap links work too. If the place details are unavailable or a node needs an update, you’ll still see the link.
 
 Press and hold a message or right-click it on desktop to open its menu.
 
@@ -159,6 +163,8 @@ On your phone, choose **+ → Location**. Check the accuracy or move the pin to 
 In a direct chat, **Share live location** updates one message for 15 minutes, 1 hour or 8 hours. Each phone can share live with one person at a time, including in the background. Check the last update time. Poor reception or suspension can interrupt updates. Terminating the app ends updates until you start a new share.
 
 Use **Stop** on the sending phone to end a share early. If you’re offline, the live label may remain until the stop arrives or the timer expires. The last position stays in the chat until deleted for everyone. Forwarding sends a fixed pin.
+
+On Mac, Windows and Linux, open a pin and choose **Open in new window** at the top right to keep the map beside your chats. Select the same pin again to bring its window forward. Opening a second pin in its own window replaces the first. **Open in Maps** sends the pin to your maps app instead.
 
 When a pin scrolls into view, Apple Maps on iPhone, Mac, Windows and Linux or Google Maps on Android can see your IP address and the area shown. Opening directions passes the destination to the maps app. Your own position stays out of the conversation until you share it.
 
