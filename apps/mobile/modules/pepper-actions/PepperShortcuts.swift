@@ -1,5 +1,5 @@
 import AppIntents
-import PepperActions
+internal import PepperActions
 
 // Siri asks for a name. Match it only in the unlocked Pepper session, without
 // donating a directory of chat names or placing calls from an intent.
