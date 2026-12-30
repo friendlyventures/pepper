@@ -11,7 +11,7 @@ import type { Person } from '../model';
 import { useCover } from './CallMenu';
 import { useScreen } from './Screen';
 import { type SFSymbol, SymbolView } from './symbols';
-import { themedStyles } from './theme';
+import { mediaControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
 
 type Props = {
@@ -156,7 +156,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   sidebar: { zIndex: 1 },
   clip: { overflow: 'hidden' },
   drawer: { position: 'absolute', start: 0, top: 0, bottom: 0, backgroundColor: color.background },
-  dismiss: { position: 'absolute', top: 0, bottom: 0, end: 0, backgroundColor: '#00000026' },
+  dismiss: { position: 'absolute', top: 0, bottom: 0, end: 0, backgroundColor: mediaControl.fill, opacity: 0.23 },
   flex: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingVertical: 8, paddingHorizontal: 18 },
