@@ -15,14 +15,18 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   private var pending = false
   private(set) var closed = false
   private var keyframe = true
-  private var lastSubmission: UInt64 = 0
+  private var lastContent: UInt64 = 0
+  private var latestStamp: Int64 = 0
   private var failures = 0
+  private var refinements = 0
   private lazy var encoder = AppleVideoEncoder(output: { [weak self] frame in
     guard let self else { return }
     let delivered = self.output(frame)
+    let stamp = frame.pts.value
     self.queue.async {
-      if delivered { self.failures = 0 }
-      else { self.recover() }
+      guard delivered else { self.recover(); return }
+      self.failures = 0
+      self.refineWhenIdle(after: stamp)
     }
   }, failure: { [weak self] in self?.queue.async { [weak self] in self?.recover() } })
 
@@ -45,13 +49,27 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     guard !closed else { return }
     pixels = image
     self.orientation = orientation
+    refinements = failures == 0 ? 2 : 0
     submit()
   }
 
-  private func submit() {
+  // Static text can stay blurry if capture stops after a large change.
+  // Refine with ordinary deltas, spaced from successful output. A later
+  // submission supersedes the timer without retaining any frames in it.
+  private func refineWhenIdle(after stamp: Int64) {
+    guard refinements > 0, !closed, !pending, !keyframe, latestStamp == stamp else { return }
+    queue.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
+      guard let self, !closed, !pending, !keyframe, refinements > 0,
+            latestStamp == stamp else { return }
+      refinements -= 1
+      submit(refining: true)
+    }
+  }
+
+  private func submit(refining: Bool = false) {
     guard !pending, !closed, let pixels else { return }
     let now = DispatchTime.now().uptimeNanoseconds
-    let due = lastSubmission + (keyframe ? 100_000_000 : 33_333_333)
+    let due = lastContent + (keyframe ? 100_000_000 : 33_333_333)
     if now < due {
       retry(at: due)
       return
@@ -59,12 +77,18 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     let stamp = CMTime(value: Int64(now / 1000), timescale: 1_000_000)
     // Rotate only the coalesced frame. The wire format has no orientation
     // field and a 180-degree flip still needs a new keyframe.
-    guard let upright = rotation.apply(pixels, orientation) else { stopStream(); return }
+    guard let upright = rotation.apply(pixels, orientation) else {
+      if !refining { stopStream() }
+      return
+    }
     if encoder.submit(upright, pts: stamp, bitrate: 5_000_000, rotation: rotation.angle, forceIDR: keyframe) {
       keyframe = false
-      lastSubmission = now
+      latestStamp = stamp.value
+      // Optional work must never delay a new capture or a requested repair.
+      if !refining { lastContent = now }
     } else {
-      retry(at: now + 12_000_000)
+      refinements = 0
+      if !refining { retry(at: now + 12_000_000) }
     }
   }
 
@@ -78,6 +102,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
 
   private func recover() {
     guard !closed else { return }
+    refinements = 0
     failures += 1
     guard failures <= 10 else {
       stopStream()
@@ -89,6 +114,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
 
   func requestIDR() {
     queue.async { [weak self] in
+      self?.refinements = 0
       self?.keyframe = true
       self?.submit()
     }

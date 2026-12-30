@@ -71,17 +71,30 @@ private func picture(_ value: Int32) -> CVPixelBuffer {
     sink.queue.sync { sink.accept(first) }
     precondition(signal.wait(timeout: .now() + 2) == .success)
     precondition(frame!.idr && count == 2)
+    // A rejected frame already forced a fresh IDR. Do not pile more work
+    // onto the same backpressured presentation without new screen input.
+    precondition(signal.wait(timeout: .now() + 0.3) == .timedOut)
+    sink.queue.sync { sink.accept(last) }
+    for _ in 0..<3 {
+      precondition(signal.wait(timeout: .now() + 2) == .success)
+      precondition(!frame!.idr)
+    }
+    precondition(signal.wait(timeout: .now() + 0.3) == .timedOut)
     let prior = frame!.pts
     sink.queue.sync {
       for _ in 0..<80 { sink.accept(first) }
       sink.accept(last)
     }
-    Thread.sleep(forTimeInterval: 0.18)
-    while signal.wait(timeout: .now()) == .success {}
-    let after = count
-    precondition(after <= 5 && after > 2)
+    // Explicit repair wins over the idle refinements of the burst.
     sink.requestIDR()
     precondition(signal.wait(timeout: .now() + 2) == .success)
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    if signal.wait(timeout: .now() + 0.3) == .success {
+      // Under scheduler pressure the coalesced update can beat the repair.
+      precondition(signal.wait(timeout: .now() + 0.3) == .timedOut)
+    }
+    let after = count
+    precondition((7...8).contains(after))
     let packet = frame!
     precondition(packet.idr && packet.pts > prior && packet.width == 1920 && packet.height == 1080)
     let decoder = AppleVideoDecoder(output: { image, _, _ in
@@ -95,11 +108,14 @@ private func picture(_ value: Int32) -> CVPixelBuffer {
     precondition(decoder.submit(packet.bytes, pts: packet.pts))
     precondition(signal.wait(timeout: .now() + 2) == .success)
     decoder.close()
+    precondition(signal.wait(timeout: .now() + 0.3) == .timedOut)
+    sink.queue.sync { sink.accept(first) }
+    precondition(signal.wait(timeout: .now() + 2) == .success)
     sink.close()
     sink.requestIDR()
     sink.queue.sync { sink.accept(first) }
     precondition(signal.wait(timeout: .now() + 0.15) == .timedOut)
-    print("1920x1080. Recovered missed static frame. 81 updates coalesced to", after - 2,
+    print("1920x1080. Recovered missed static frame. 81 updates coalesced to", after - 5,
           "frames. Static IDR bytes", packet.bytes.count, "thin strokes decoded. Clean stop.")
   }
 }
