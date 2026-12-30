@@ -1,0 +1,35 @@
+// The test runner supplies a private Pulse server with a null speaker
+// and a synthetic microphone looped back from it. Never use real devices.
+#include "../../windows/transport/src/linux/pulse.c"
+#include <assert.h>
+
+int main(void) {
+    const char *server = getenv("PULSE_SERVER");
+    assert(server && !strncmp(server, "unix:/", 6));
+    Audio *a = pepper_pcm_open(1);
+    assert(a && !strcmp(a->source, "pepper_test") && !strcmp(a->sink, "pepper_out"));
+    assert(!a->mic);
+    assert(pepper_pcm_list(a) == 1 && pepper_pcm_label(a, 0));
+    assert(!pepper_pcm_select(a, 2));
+    assert(pepper_pcm_input(a, 1));
+    int hits = 0;
+    for (int tick = 0; tick < 1500 && hits < 800; tick++) {
+        assert(pepper_pcm_step(a));
+        int16_t buffer[FRAME * 3 / 2];
+        int space = pepper_pcm_space(a);
+        assert(space >= 0 && space <= (int)FRAME / 2);
+        for (int i = 0; i < space; ++i) buffer[i] = (i / 20) % 2 ? 3000 : -3000;
+        if (space) assert(pepper_pcm_write(a, buffer, space));
+        int n = pepper_pcm_read(a, buffer, FRAME * 3 / 2);
+        assert(n >= 0 || n == -2);
+        for (int i = 0; i < n; ++i) hits += abs(buffer[i]) > 200;
+        usleep(2000);
+    }
+    assert(hits >= 800);
+    assert(pepper_pcm_input(a, 0) && !a->mic);
+    assert(!pepper_pcm_read(a, NULL, 0));
+    pepper_pcm_clear(a);
+    assert(pepper_pcm_input(a, 1));
+    pepper_pcm_close(a);
+    puts("Pulse synthetic loopback, mute, and re-open passed");
+}

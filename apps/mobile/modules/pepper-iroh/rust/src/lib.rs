@@ -6,6 +6,7 @@ mod transfer;
     target_os = "macos",
     target_os = "ios",
     target_os = "android",
+    target_os = "linux",
     target_os = "windows"
 ))]
 pub mod voice;

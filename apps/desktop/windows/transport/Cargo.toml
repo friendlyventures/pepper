@@ -10,6 +10,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [features]
+linux-audio = []
 # Enable in Windows packaging after the native voice acceptance gate.
 voice = [
     "dep:windows", "windows/Win32_Devices_FunctionDiscovery", "windows/Win32_UI_Shell_PropertiesSystem",
