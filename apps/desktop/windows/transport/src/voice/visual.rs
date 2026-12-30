@@ -90,6 +90,7 @@ enum Command {
         generation: u64,
         source: Source,
         expected: Option<u64>,
+        device: Option<String>,
     },
     Scene {
         rect: Option<Bounds>,
@@ -304,7 +305,8 @@ impl Session {
         Some(!camera || self.presenter.local(meta, &picture.annex_b))
     }
 
-    fn capture(&self, owner: Owner, screen: bool) -> Option<()> {
+    fn capture(&self, owner: Owner, device: Option<&str>) -> Option<()> {
+        let screen = device.is_none();
         let runtime = Foundation::start().ok()?;
         let mut codec = None;
         let force = std::cell::Cell::new(true);
@@ -334,7 +336,7 @@ impl Session {
             Some(())
         };
         capture::run(
-            screen,
+            device,
             owner.hwnd,
             owner.pid,
             || self.current().is_some(),
@@ -480,9 +482,20 @@ pub(super) fn run(
                 generation,
                 source,
                 expected,
+                device,
             }) => {
+                let valid_device = match (source, device.as_deref()) {
+                    (Source::Camera, Some(id)) => {
+                        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+                    }
+                    (Source::Screen, None) => true,
+                    _ => false,
+                };
                 let Some((_, epoch, polled)) = poll.filter(|(g, e, t)| {
-                    *g == generation && t.elapsed() < POLL && expected.is_none_or(|v| v == *e)
+                    valid_device
+                        && *g == generation
+                        && t.elapsed() < POLL
+                        && expected.is_none_or(|v| v == *e)
                 }) else {
                     if !session.reply(sequence, json!({"ok":false})) {
                         break;
@@ -508,7 +521,7 @@ pub(super) fn run(
                     let active = session.clone();
                     worker = thread::Builder::new()
                         .spawn(move || {
-                            active.capture(owner, source == Source::Screen);
+                            active.capture(owner, device.as_deref());
                             active.stop();
                         })
                         .ok();

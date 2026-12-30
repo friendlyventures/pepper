@@ -35,6 +35,16 @@ fn clock() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+// Physical pixels relative to the scene, never desktop coordinates.
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inset {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bounds {
@@ -45,6 +55,8 @@ pub struct Bounds {
     pub zoom: f32,
     pub pan_x: f32,
     pub pan_y: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<Inset>,
 }
 impl Bounds {
     fn valid(self) -> bool {
@@ -57,6 +69,16 @@ impl Bounds {
             && (1.0..=16.0).contains(&self.zoom)
             && self.pan_x.is_finite()
             && self.pan_y.is_finite()
+            && self.preview.is_none_or(|p| {
+                p.width > 0
+                    && p.height > 0
+                    && p.x
+                        .checked_add(p.width)
+                        .is_some_and(|end| end <= self.width)
+                    && p.y
+                        .checked_add(p.height)
+                        .is_some_and(|end| end <= self.height)
+            })
     }
 }
 

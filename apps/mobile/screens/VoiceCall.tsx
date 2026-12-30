@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { avatarUri } from '../avatarUri';
 import { colorsById } from '../appearance';
-import { audioRouteLabel, type CallActions, type LiveCall } from '../calling';
+import { audioRouteLabel, videoSetup, type CallActions, type LiveCall } from '../calling';
 import { callDuration } from '../callTimeline';
 import { useChat } from '../chatContext';
 import { CallLayer } from './CallMenu';
 import { CallRoster } from './CallRoster';
+import type { Corner } from '../callPreview';
+import { CameraPreview, HeaderPreview } from './CameraPreview';
 import { CallVideo } from './CallVideo';
 import { useScreen } from './Screen';
 import { SharedCallScreen } from './SharedCallScreen';
@@ -56,6 +59,7 @@ function status(call: LiveCall) {
       if (video?.screenCountdown) return `Screen picker in ${video.screenCountdown}…`;
       if (video?.pendingSource === 'screen') return 'Starting screen share…';
       if (video?.pendingSource === 'camera') return 'Starting camera…';
+      if (video?.cameraFailed && video.local === 'off') return 'Camera unavailable';
       if (video?.local === 'screen') return 'Sharing your screen';
       if (CallVideo && video?.ready) {
         if (video.remote === 'screen') return 'Viewing shared screen';
@@ -66,7 +70,7 @@ function status(call: LiveCall) {
   }
 }
 
-function AudioOutput({ calls, call, compact }: Props & { compact: boolean }) {
+function AudioOutput({ calls, call, compact, overVideo }: Props & { compact: boolean; overVideo: boolean }) {
   const glass = useLiquidGlass();
   const route = call.audioRoute ?? 'other';
   const label = audioRouteLabel(route);
@@ -74,31 +78,40 @@ function AudioOutput({ calls, call, compact }: Props & { compact: boolean }) {
   return <Pressable accessibilityRole="button" accessibilityLabel="Change audio output" accessibilityValue={{ text: label }}
     onPress={() => calls.chooseAudioRoute?.(call.id)} style={({ pressed }) => [!compact && s.shrink, !glass && pressed && s.pressed]}>
     <ButtonFace style={[s.output, compact ? s.small : s.outputLabel]} radius={24} dark fallback={ink.surface}>
+      {overVideo && glass && <View pointerEvents="none" style={s.cameraButton} />}
       <SymbolView name={icon} tintColor={ink.text} size={21} />
       {!compact && <Text style={s.outputText} numberOfLines={1}>{label}</Text>}
     </ButtonFace>
   </Pressable>;
 }
 
-function Controls({ calls, call, compact = false, rail = false }: Props & { compact?: boolean; rail?: boolean }) {
+function Controls({ calls, call, compact = false, rail = false, dockWidth }: Props & {
+  compact?: boolean; rail?: boolean; dockWidth?: number;
+}) {
   const glass = useLiquidGlass();
   const { id, kind, phase, muted, minimized, room } = call;
   const visual = room ? undefined : call.visual;
   const small = minimized || compact;
+  // In a 240dp pane the dock has 216dp left: three 48dp targets, a 60dp
+  // Stop action and three 4dp gaps. Keep the full label for screen readers.
+  const tight = dockWidth !== undefined && dockWidth < 284;
   const incoming = phase === 'incoming';
   const cancelling = visual?.pendingSource === 'screen' && visual.local !== 'screen';
   const stopLabel = cancelling ? 'Cancel sharing' : 'Stop sharing';
   const source = visual?.pendingSource ?? visual?.local;
   const sharing = source === 'screen';
   const camera = source === 'camera';
+  const retry = visual?.cameraFailed && visual.local === 'off' && !visual.pendingSource;
+  const setup = !!CallVideo && videoSetup(call);
   const startingCamera = visual?.pendingSource === 'camera';
   // A reconnect or a revoked capability must never strand a running capture.
   const canStart = !minimized && phase === 'active' && !!CallVideo && visual?.ready &&
     !visual.pending && !visual.pendingSource;
-  function control(label: string, icon: SFSymbol, onPress: () => void, tone?: 'answer' | 'end' | 'muted', caption = label) {
+  function control(label: string, icon: SFSymbol, onPress: (() => void) | undefined, tone?: 'answer' | 'end' | 'muted', caption = label) {
     const tint = tone && tones[tone];
-    return <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress}
-      style={({ pressed }) => [s.control, !small && s.fullControl, !glass && pressed && s.pressed]}>
+    const slot = dockWidth !== undefined && tone === 'end' ? s.endSlot : s.fullControl;
+    return <Pressable accessibilityLabel={label} accessibilityRole="button" disabled={!onPress} onPress={onPress}
+      style={({ pressed }) => [s.control, !onPress && s.disabled, !small && slot, !glass && pressed && s.pressed]}>
       <ButtonFace style={[s.circle, small && s.small]} radius={small ? 24 : 30} dark tint={tint} fallback={tint ?? ink.surface}>
         <SymbolView name={icon} tintColor={tone === 'muted' ? ink.background : ink.text} size={small ? 21 : 25} />
       </ButtonFace>
@@ -106,19 +119,25 @@ function Controls({ calls, call, compact = false, rail = false }: Props & { comp
         adjustsFontSizeToFit>{caption}</Text>}
     </Pressable>;
   }
-  return <View style={[s.buttons, !small && s.fullButtons, rail && s.railButtons]}>
+  return <View style={[s.buttons, !small && s.fullButtons, rail && s.railButtons,
+    dockWidth !== undefined && s.dockButtons, dockWidth !== undefined && small && s.compactDock, tight && s.tightButtons]}>
     {!incoming && control(muted ? 'Unmute' : 'Mute', muted ? 'mic.slash' : 'mic',
       () => calls.mute(id, !muted), muted ? 'muted' : undefined)}
+    {setup && !(camera && calls.camera) && control('Camera', 'video.slash', undefined)}
     {!incoming && calls.camera && (camera || (canStart && calls.video && visual.camera)) &&
-      control(startingCamera ? 'Cancel camera' : camera ? 'Turn camera off' : sharing ? 'Switch to camera' : 'Turn camera on',
-        startingCamera ? 'xmark' : camera || sharing ? 'video' : 'video.slash',
+      control(startingCamera ? 'Cancel camera' : camera ? 'Turn camera off' : sharing ? 'Switch to camera' : retry ? 'Retry camera' : 'Turn camera on',
+        !startingCamera && (camera || sharing) ? 'video' : 'video.slash',
         () => calls.camera?.(id, !camera), camera ? 'muted' : undefined,
-        startingCamera ? 'Cancel' : 'Camera')}
+        startingCamera ? 'Cancel' : retry ? 'Retry' : 'Camera')}
+    {setup && !sharing && control('Share screen', 'rectangle.on.rectangle', undefined, undefined, 'Share')}
     {!incoming && calls.screen && (sharing
       ? <Pressable accessibilityRole="button" accessibilityLabel={stopLabel} onPress={() => calls.screen?.(id, false)}
           style={({ pressed }) => !glass && pressed && s.pressed}>
-          <ButtonFace style={[s.stop, small && s.stopSmall]} radius={small ? 16 : 20} dark tint={ink.primary} fallback={ink.primary}>
-            <Text style={s.stopText} maxFontSizeMultiplier={1.3}>{stopLabel}</Text>
+          <ButtonFace style={[s.stop, dockWidth !== undefined && dockWidth < 336 && s.narrowStop,
+            small && s.stopSmall, tight && s.tightStop]} radius={small ? 16 : 20} dark tint={ink.primary} fallback={ink.primary}>
+            <Text style={s.stopText} maxFontSizeMultiplier={1.3} numberOfLines={tight ? 1 : 2} adjustsFontSizeToFit>
+              {tight ? (cancelling ? 'Cancel' : 'Stop') : stopLabel}
+            </Text>
           </ButtonFace>
         </Pressable>
       : canStart && visual.screen && visual.remote !== 'screen' &&
@@ -147,34 +166,27 @@ export function CallStrip({ call, calls }: Props) {
   // 46pt in gaps and padding, and room for two lines of status.
   const stacked = !fold && width - paddingLeft - paddingRight < (sharing ? 226 + 80 * fontScale : 300);
   const label = capture && call.phase === 'active' && !capture.pendingSource && capture.local === 'camera' ? 'Camera on' : status(call);
-  if (call.phase === 'failed') return null;
-  return <View style={[s.bar, stacked && s.stacked, { paddingTop: top + 4, paddingLeft: paddingLeft + 12, paddingRight: paddingRight + 8 }]}>
+  const insets = { paddingTop: top + 4, paddingLeft: paddingLeft + 12, paddingRight: paddingRight + 8 };
+  const pane = fold && { maxWidth: fold.start - 20 };
+  if (call.phase === 'failed') return <View testID="failed-call-strip" style={[s.bar, insets]}>
+    <View accessible accessibilityLiveRegion="polite" style={[s.returnCall, pane]}>
+      <Text style={s.name} numberOfLines={1}>{name}</Text>
+      <Text style={s.note} numberOfLines={2}>{label}</Text>
+    </View>
+    <Pressable accessibilityRole="button" onPress={() => calls.end(call.id)}
+      style={({ pressed }) => [s.dismiss, pressed && s.pressed]}>
+      <Text style={s.caption} maxFontSizeMultiplier={1.5}>Close</Text>
+    </Pressable>
+  </View>;
+  return <View style={[s.bar, stacked && s.stacked, insets]}>
     <Pressable testID="return-to-call" accessibilityRole="button" accessibilityLabel={'Return to call with ' + name}
       accessibilityValue={{ text: label }} onPress={() => calls.minimize(call.id, false)}
-      style={({ pressed }) => [stacked ? s.returnStacked : s.returnCall, fold && { maxWidth: fold.start - 20 }, pressed && s.pressed]}>
+      style={({ pressed }) => [stacked ? s.returnStacked : s.returnCall, pane, pressed && s.pressed]}>
       <Text style={s.name} numberOfLines={1}>{name}</Text>
       {call.phase === 'active' && call.connectedAt !== undefined && (!capture || (!capture.pendingSource && capture.local === 'off'))
         ? <Elapsed since={call.connectedAt} /> : <Text style={s.note} numberOfLines={2}>{label}</Text>}
     </Pressable>
     <Controls calls={calls} call={call} />
-  </View>;
-}
-
-function Preview({ calls, call, compact = false, paired = false }: Props & { compact?: boolean; paired?: boolean }) {
-  const glass = useLiquidGlass();
-  if (!CallVideo) return null;
-  return <View style={[s.preview, paired && s.pairedPreview, compact && s.compactPreview]}>
-    <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={call.id} local contentFit="cover"
-      accessible accessibilityRole="image" accessibilityLabel="Your camera" />
-    {calls.video && call.visual?.camera && calls.flipCamera && !call.visual.pending && !call.visual.pendingSource &&
-      <Pressable accessibilityRole="button" accessibilityLabel="Flip camera" onPress={() => calls.flipCamera?.(call.id)}
-        style={({ pressed }) => [compact && s.flipTarget, (compact || !glass) && pressed && s.pressed]}>
-        {compact ? <View style={s.flipBadge}>
-          <SymbolView name="arrow.triangle.2.circlepath.camera" size={15} tintColor={ink.text} />
-        </View> : <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
-          <SymbolView name="arrow.triangle.2.circlepath.camera" size={22} tintColor={ink.text} />
-        </ButtonFace>}
-      </Pressable>}
   </View>;
 }
 
@@ -184,6 +196,7 @@ export function VoiceCall({ call, calls }: Props) {
   const { width, height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
   const { paddingLeft, paddingRight, fold } = useScreen();
+  const [corner, setCorner] = useState<Corner>('bottomRight');
   const [details, setDetails] = useState(false);
   const reported = useRef<string | undefined>(undefined);
   const fitScreen = useRef<(() => boolean) | null>(null);
@@ -196,6 +209,7 @@ export function VoiceCall({ call, calls }: Props) {
     setBusy(true, 'automatic');
     return () => setBusy(false, 'automatic');
   }, [setBusy]);
+  if (call.minimized) return null;
   const pane = [s.flex, fold && { width: fold.start }];
   const insets = { paddingTop: top, paddingLeft, paddingRight, paddingBottom: bottom };
   if (call.phase === 'failed') {
@@ -219,17 +233,20 @@ export function VoiceCall({ call, calls }: Props) {
       </View>
     </CallLayer>;
   }
-  if (call.minimized) return null;
   const live = !call.room && CallVideo && call.phase === 'active' && call.visual?.ready ? call.visual : null;
   const remote = live?.remote === 'camera';
   const presentation = live?.remote === 'screen';
   const preview = live?.local === 'camera';
   const available = height - top - bottom;
   const short = available < 460;
-  const shortPreview = short && preview && !fold && width - paddingLeft - paddingRight >= 390;
-  const paired = preview && !remote && !fold && !shortPreview;
-  const smallButtons = call.phase !== 'incoming' && short;
-  const compact = remote || presentation || preview || short;
+  const flip = calls.video && live?.camera && calls.flipCamera && !live.pending && !live.pendingSource
+    ? () => calls.flipCamera?.(call.id) : undefined;
+  const local = preview && <CameraPreview id={call.id} short={short} corner={corner} move={setCorner} flip={flip} />;
+  const paneWidth = fold?.start ?? width - paddingLeft - paddingRight;
+  const dock = call.phase !== 'incoming' && !call.room;
+  const smallButtons = dock && (short || paneWidth < 320);
+  const setup = !!CallVideo && videoSetup(call);
+  const compact = setup || remote || presentation || preview || short;
   const identity = <>
     <Text style={compact ? [s.name, s.center] : s.title} accessibilityRole="header"
       maxFontSizeMultiplier={compact ? 1.6 : undefined} numberOfLines={short ? 1 : 2}>{name}</Text>
@@ -242,6 +259,7 @@ export function VoiceCall({ call, calls }: Props) {
   const minimizeButton = <Pressable accessibilityRole="button" accessibilityLabel="Minimize call" onPress={minimize}
     style={({ pressed }) => !glass && pressed && s.pressed}>
     <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
+      {remote && glass && <View pointerEvents="none" style={s.cameraButton} />}
       <SymbolView name="chevron.down" tintColor={ink.text} size={20} />
     </ButtonFace>
   </Pressable>;
@@ -249,18 +267,22 @@ export function VoiceCall({ call, calls }: Props) {
     accessibilityState={{ expanded: details }} onPress={() => setDetails(!details)}
     style={({ pressed }) => !glass && pressed && s.pressed}>
     <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
+      {remote && glass && <View pointerEvents="none" style={s.cameraButton} />}
       <SymbolView name="info.circle" tintColor={ink.text} size={22} />
     </ButtonFace>
   </Pressable>;
   // In phone landscape the short edge limits the fitted screen. Keep its
   // full height and move controls into the spare space on either side.
-  const paneWidth = fold?.start ?? width - paddingLeft - paddingRight;
   const rail = available >= 280 && available < 500 && paneWidth > height * 1.25;
   // Keep the output picker out of the bottom tray so it never displaces
   // End or Stop sharing on a narrow pane. The device owns the route list.
   const output = call.phase === 'active' && calls.chooseAudioRoute &&
-    <AudioOutput calls={calls} call={call} compact={compact || rail || paneWidth < 320} />;
-  const stacked = compact && paneWidth < (presentation && preview && !fold ? 390 : 320) && !!output && !!infoButton;
+    <AudioOutput calls={calls} call={call} overVideo={remote} compact={compact || rail || paneWidth < 320} />;
+  // Keep the name centered as output and route controls become available.
+  // A pair of 48pt buttons plus the gap needs 104pt on each side.
+  const sideWidth = compact ? (paneWidth >= 384 ? 104 : 48) : undefined;
+  const stacked = compact && (presentation ? paneWidth < (preview && !fold ? 390 : 320) : sideWidth === 48)
+    && !!output && !!infoButton;
   const tools = stacked
     ? <View style={s.stacked}>{output}{infoButton}</View>
     : <>{output}{infoButton}</>;
@@ -276,6 +298,9 @@ export function VoiceCall({ call, calls }: Props) {
   } : undefined;
   return <CallLayer full close={back} onPresented={onPresented}>
     <View testID="live-call" style={[s.screen, insets]}>
+      {!remote && !presentation && (setup || preview) && !peer?.deleted && !!peer?.photo &&
+        <Image accessible={false} pointerEvents="none" source={{ uri: avatarUri(peer.photo) }}
+          blurRadius={36} style={[StyleSheet.absoluteFill, s.backdrop]} />}
       {remote && CallVideo && <CallVideo accessible accessibilityRole="image" accessibilityLabel={name + '’s camera'} style={fold
         ? { position: 'absolute', top: 0, bottom: 0, left: paddingLeft, width: fold.start } : StyleSheet.absoluteFill}
         pointerEvents="none" callId={call.id} local={false} contentFit="cover" />}
@@ -302,7 +327,7 @@ export function VoiceCall({ call, calls }: Props) {
               {details && path ? path : status(call)}
             </Text>}
           </View>
-          {preview && !fold && <Preview calls={calls} call={call} compact />}
+          {preview && !fold && <HeaderPreview id={call.id} flip={flip} />}
           {tools}
         </View>
         <SharedCallScreen key={call.id} id={call.id} name={name} visual={live} rail={rail} fitScreen={fitScreen}>
@@ -311,34 +336,32 @@ export function VoiceCall({ call, calls }: Props) {
       </View> : <View style={[pane, s.content]}>
         {/* Keep End and capture cancellation outside the scrolling stage. */}
         <View style={s.header}>
-          {minimizeButton}
+          <View style={{ width: sideWidth, alignItems: 'flex-start' }}>{minimizeButton}</View>
           {compact && <View style={s.badge}>
             <ControlSurface radius={20} dark fallback={Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB'} />
+            {remote && glass && <View pointerEvents="none" style={s.cameraBadge} />}
             {identity}
           </View>}
-          {shortPreview && <Preview calls={calls} call={call} compact />}
-          {tools}
+          <View style={[s.headerTools, { width: sideWidth }]}>{tools}</View>
         </View>
-        <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
-          contentContainerStyle={s.stageContent} contentInsetAdjustmentBehavior="never">
-          {path && details && <Text style={s.detail}>{path}</Text>}
-          <View style={[s.stage, paired && s.pairedStage]}>
-            {preview && !fold && !shortPreview && <Preview calls={calls} call={call} paired={paired && !short} />}
-            {!remote && <View style={[s.identity, paired && s.pairedIdentity]}>
-              {peer && <View>
-                {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
-                <Avatar person={peer} size={compact ? 88 : 144} />
-              </View>}
-              {!compact && identity}
+        {path && details && <Text numberOfLines={2} style={s.detail}>{path}</Text>}
+        <View style={s.flex}>
+          {!remote && <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
+            contentContainerStyle={s.identity} contentInsetAdjustmentBehavior="never">
+            {peer && <View>
+              {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
+              <Avatar person={peer} size={compact ? 88 : 144} />
             </View>}
-          </View>
-        </ScrollView>
-        <View style={[smallButtons && s.controls, remote && s.tray]}>
-          <Controls calls={calls} call={call} compact={smallButtons} />
+            {!compact && identity}
+          </ScrollView>}
+          {!fold && local}
+        </View>
+        <View style={[dock && s.dock, dock && paneWidth < 284 && s.tightDock, smallButtons && s.controls, (setup || preview || remote) && s.tray]}>
+          <Controls calls={calls} call={call} compact={smallButtons} dockWidth={dock ? paneWidth : undefined} />
         </View>
       </View>}
-      {preview && fold && <View style={[s.secondPane, { left: paddingLeft + fold.start + fold.gap, top, right: paddingRight }]}>
-        <Preview calls={calls} call={call} />
+      {preview && fold && <View style={[s.secondPane, { left: paddingLeft + fold.start + fold.gap, top, bottom, right: paddingRight }]}>
+        {local}
       </View>}
     </View>
   </CallLayer>;
@@ -350,12 +373,16 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: ink.background },
   statusBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: ink.background + '99' },
+  // Bright video can wash out even dark Liquid Glass. Shade inside the
+  // glass so the glyphs and elapsed time retain contrast on white frames.
+  cameraButton: { ...StyleSheet.absoluteFill, borderRadius: 24, backgroundColor: ink.background + 'B3' },
+  cameraBadge: { ...StyleSheet.absoluteFill, borderRadius: 20, backgroundColor: ink.background + 'D9' },
   center: { textAlign: 'center' },
   pulse: { ...StyleSheet.absoluteFill, borderRadius: 72, backgroundColor: ink.primary },
   content: { paddingHorizontal: 12, paddingTop: 12 },
   close: { alignSelf: 'center', marginVertical: 12 },
   closeFace: { minWidth: 140, minHeight: 48, padding: 12, justifyContent: 'center', alignItems: 'center' },
-  stageContent: { flexGrow: 1 },
+  dismiss: { minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' },
   controls: { alignItems: 'center', paddingBottom: 12 },
   room: { paddingHorizontal: 12, paddingTop: 8, gap: 8 },
   roomHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
@@ -366,24 +393,19 @@ const s = StyleSheet.create({
   outputLabel: { flexShrink: 1, gap: 8, paddingHorizontal: 14 },
   outputText: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: ink.text },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  headerTools: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
   badge: { flexShrink: 1, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 20 },
-  stage: { flexGrow: 1, paddingVertical: 12, gap: 12 },
-  pairedStage: { flexDirection: 'row-reverse', justifyContent: 'center', alignItems: 'center' },
-  pairedIdentity: { flexGrow: 0 },
   sharingHeader: { flexDirection: 'row', alignItems: 'center', padding: 6, gap: 8 },
   landscape: { flexDirection: 'row' },
   sharingRail: { flexDirection: 'column', width: 60 },
   railInfo: { justifyContent: 'center', alignSelf: 'stretch' },
   railNote: { fontSize: 13, textAlign: 'center' },
-  preview: { width: 102, height: 136, alignSelf: 'flex-end', justifyContent: 'flex-end', alignItems: 'center',
-    borderRadius: 20, overflow: 'hidden', padding: 4, backgroundColor: ink.surface },
-  compactPreview: { alignSelf: 'center', width: 48, height: 48, borderRadius: 12, padding: 0 },
-  pairedPreview: { alignSelf: 'center', width: 144, height: 192 },
-  flipTarget: { width: 48, height: 48, justifyContent: 'flex-end', alignItems: 'flex-end' },
-  flipBadge: { width: 23, height: 23, borderRadius: 12, backgroundColor: ink.background + 'CC', alignItems: 'center', justifyContent: 'center' },
-  secondPane: { position: 'absolute', padding: 12 },
-  tray: { alignSelf: 'center', width: '100%', maxWidth: 416, paddingTop: 12, paddingHorizontal: 8,
-    backgroundColor: Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB', borderRadius: 28 },
+  secondPane: { position: 'absolute', marginHorizontal: 12 },
+  dock: { alignSelf: 'center', width: '100%', maxWidth: 416, paddingHorizontal: 4 },
+  tightDock: { paddingHorizontal: 0 },
+  backdrop: { opacity: 0.32 },
+  disabled: { opacity: 0.45 },
+  tray: { paddingTop: 12, backgroundColor: Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB', borderRadius: 28 },
   identity: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 12 },
   title: { fontSize: 29, color: ink.text, fontWeight: '700', textAlign: 'center', marginTop: 10 },
   status: { fontSize: 18, color: ink.muted, textAlign: 'center' },
@@ -399,12 +421,18 @@ const s = StyleSheet.create({
   buttons: { flexDirection: 'row', gap: 8 },
   railButtons: { flexDirection: 'column', alignItems: 'center' },
   fullButtons: { width: '100%', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'center', paddingBottom: 12 },
+  dockButtons: { width: '100%', flexWrap: 'nowrap', justifyContent: 'space-between' },
+  compactDock: { alignItems: 'flex-end' },
+  tightButtons: { gap: 4 },
+  endSlot: { width: 60 },
   control: { alignItems: 'center', justifyContent: 'center', gap: 7 },
   fullControl: { flexBasis: 48, flexGrow: 1, maxWidth: 94 },
   circle: { width: 60, maxWidth: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
   small: { width: 48, height: 48 },
   stop: { width: 100, minHeight: 56, padding: 6, justifyContent: 'center' },
   stopSmall: { width: 84, minHeight: 48 },
+  narrowStop: { width: 84 },
+  tightStop: { width: 60 },
   stopText: { fontSize: 15, fontWeight: '600', color: ink.onPrimary, textAlign: 'center' },
   caption: { color: ink.text, textAlign: 'center', fontSize: 15, fontWeight: '500' },
   pressed: { opacity: 0.6 },

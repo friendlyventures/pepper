@@ -162,10 +162,21 @@ fn video_is_opt_in_and_retires_before_voice_fallback() {
         DELTA
     ));
     wait(|| visual::pending(b.0) == 2);
+    for i in 2..=3 {
+        assert!(video_send(
+            a.0,
+            Metadata {
+                timestamp_us: 66_667 + i * 33_333,
+                ..delta
+            },
+            DELTA
+        ));
+    }
+    wait(|| visual::pending(b.0) == 4);
     assert!(video_send(
         a.0,
         Metadata {
-            timestamp_us: 133_333,
+            timestamp_us: 200_000,
             ..delta
         },
         DELTA

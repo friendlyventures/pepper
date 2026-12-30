@@ -625,7 +625,7 @@ test('a visual call requires the authenticated offer and a fresh local decision 
     focused: () => state.focused, visible: () => true,
     owner: () => ({ hwnd: '42', pid: 123 }),
     cameraAllowed: () => true,
-    confirmCamera: async () => { approvals++; return true; },
+    confirmCamera: async () => { approvals++; return { device: 'b'.repeat(16) }; },
     size: () => ({ width: 400, height: 300, scale: 1.5, zoomFactor: 1 }),
   });
   t.after(() => state.reset());
@@ -683,11 +683,17 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   const rect = { x: 4, y: 60, width: 392, height: 160, zoom: 2, panX: -5, panY: 0, hwnd: 'other' };
   assert.ok(await state.call('scene', id, rect));
   assert.deepEqual(commands.at(-1).rect, { x: 6, y: 90, width: 588, height: 240, zoom: 2, panX: -7.5, panY: 0 });
+  const preview = { x: 303, y: 21, width: 89, height: 139, hwnd: 'untrusted' };
+  assert.ok(await state.call('scene', id, { ...rect, preview }));
+  assert.deepEqual(commands.at(-1).rect.preview, { x: 455, y: 32, width: 133, height: 208 });
+  assert.equal(await state.call('scene', id, { ...rect, preview: { ...preview, x: 304 } }), false);
+  assert.equal(commands.at(-1).rect, null);
   assert.equal(await state.call('scene', id, { ...rect, width: 500 }), false);
   assert.equal(commands.at(-1).rect, null);
   assert.equal(await state.call('camera', id, true, false), false);
   assert.ok(await state.call('camera', id, true, true));
   assert.equal(approvals, 1);
+  assert.equal(commands.at(-1).device, 'b'.repeat(16));
   // Overlapping hide requests from recent layouts must never consume
   // the slot needed to release the actual capture device.
   withdrawals = [];
@@ -897,4 +903,41 @@ test('a foreground group invitation has its own ringtone grant, independent from
   assert.equal(await f.call('tone', id, 'incoming'), false);
   f.reset();
   assert.equal(f.workers.length, 0);
+});
+
+test('camera selection stays local and requires explicit approval on a visible window', async () => {
+  const { confirmCamera } = require('../electron/voice.cjs');
+  const cameras = [{ name: 'Desk', id: 'a'.repeat(16) }, { name: 'A&B\n', id: 'b'.repeat(16) }];
+  let options = cameras, visible = true, focus = true, click = true, opened = 0;
+  const ask = () => confirmCamera('helper', { isFocused: () => focus }, () => visible, {
+    Menu: { buildFromTemplate(rows) {
+      opened++;
+      assert.equal(rows[2].label, '2. A&&B');
+      return { popup({ callback }) { if (click) rows[2].click(); callback(); } };
+    } },
+    dialog: { async showMessageBox() {
+      opened++;
+      focus = false;
+      setImmediate(() => { focus = true; });
+      return { response: click ? 1 : 0 };
+    } },
+  }, (_, args, opts, done) => {
+    assert.deepEqual(args, ['--camera-options']);
+    done(null, JSON.stringify(options));
+    return {};
+  });
+  assert.deepEqual(await ask(), { device: cameras[1].id });
+  click = false;
+  assert.equal(await ask(), false);
+  options = cameras.slice(0, 1);
+  click = true;
+  assert.deepEqual(await ask(), { device: cameras[0].id });
+  options = [];
+  assert.equal(await ask(), false);
+  options = [cameras[0], cameras[0]];
+  assert.equal(await ask(), false);
+  visible = false;
+  options = cameras;
+  assert.equal(await ask(), false);
+  assert.equal(opened, 3);
 });

@@ -2,7 +2,8 @@ import type { LargeFileAdapter } from '../../../mobile/largeFiles';
 import type { DesktopActivity } from '../../../mobile/desktopPresence';
 import { stillPhotoURI } from '../../shared/livePhoto';
 
-export type CallScene = { x: number; y: number; width: number; height: number; zoom: number; panX: number; panY: number };
+export type CallScene = { x: number; y: number; width: number; height: number; zoom: number; panX: number; panY: number;
+  preview?: { x: number; y: number; width: number; height: number } };
 
 interface Shell {
   setCallScene?(id: string, rect: CallScene | null): Promise<boolean>;

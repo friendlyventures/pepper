@@ -73,6 +73,32 @@ struct CallRoute {
 }
 
 extension AppleVoiceSession {
+  // Only route live media. Leave CallKit activation, ringing and the
+  // voice-processing audio category alone. Never reapply on camera flips.
+  func videoSpeaker(_ id: String, resolve: @escaping Resolve) {
+    withAudio(id) { claim, io in
+      guard let claim, io != nil, !claim.videoRouteConsidered else { resolve(false); return }
+      claim.videoRouteConsidered = true
+      let session = AVAudioSession.sharedInstance()
+      let route = session.currentRoute
+      guard AppleAudioClaim.configured, claim.dismissRoute == nil, claim.resetRoute == nil,
+            route.outputs.map(\.portType) == [.builtInReceiver],
+            route.inputs.map(\.portType) == [.builtInMic],
+            session.preferredInput == nil,
+            session.availableInputs?.allSatisfy({ $0.portType == .builtInMic }) == true else {
+        resolve(false)
+        return
+      }
+      do {
+        try session.overrideOutputAudioPort(.speaker)
+        claim.resetRoute = {
+          if CallRoute.current == "speaker" { try? session.overrideOutputAudioPort(.none) }
+        }
+        resolve(true)
+      } catch { resolve(false) }
+    }
+  }
+
   func chooseAudioRoute(_ id: String, resolve: @escaping Resolve) {
     withAudio(id) { [weak self] claim, _ in
       guard let claim, claim.dismissRoute == nil else { resolve(false); return }

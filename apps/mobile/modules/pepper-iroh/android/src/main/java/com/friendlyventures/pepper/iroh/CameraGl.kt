@@ -7,7 +7,6 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
 import android.opengl.GLES20.*
-import android.opengl.Matrix
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -92,16 +91,15 @@ internal class CameraGl(private val frames: SurfaceTexture) : AutoCloseable {
     check(glGetError() == GL_NO_ERROR)
   }
 
-  fun render(surface: Surface, local: VideoSink?, w: Int, h: Int, rotation: Int, mirror: Boolean, ns: Long): Boolean {
+  fun render(surface: Surface, local: VideoSink?, w: Int, h: Int, device: Int, front: Boolean, ns: Long,
+             previewRotation: Int = device): Boolean {
     if (context == EGL_NO_CONTEXT) initialize()
     if (target == EGL_NO_SURFACE) target = window(surface)
     check(eglMakeCurrent(display, target, target, context))
     if (program == 0) bind()
     frames.updateTexImage()
     frames.getTransformMatrix(transform)
-    Matrix.translateM(transform, 0, .5f, .5f, 0f)
-    Matrix.rotateM(transform, 0, rotation.toFloat(), 0f, 0f, 1f)
-    Matrix.translateM(transform, 0, -.5f, -.5f, 0f)
+    CameraOrientation.adjust(transform, front, device)
     draw(w, h)
     check(EGLExt.eglPresentationTimeANDROID(display, target, ns))
     if (!eglSwapBuffers(display, target)) return false
@@ -117,9 +115,14 @@ internal class CameraGl(private val frames: SurfaceTexture) : AutoCloseable {
       val dimensions = IntArray(2)
       check(eglQuerySurface(display, preview, EGL_WIDTH, dimensions, 0))
       check(eglQuerySurface(display, preview, EGL_HEIGHT, dimensions, 1))
+      if (previewRotation != device) {
+        frames.getTransformMatrix(transform)
+        CameraOrientation.adjust(transform, front, previewRotation)
+      }
       draw(dimensions[0], dimensions[1])
       check(eglSwapBuffers(display, preview))
-      local.frame(w, h, mirror)
+      if ((previewRotation - device) % 180 == 0) local.frame(w, h, front)
+      else local.frame(h, w, front)
     } catch (_: RuntimeException) { detachPreview() }
     return true
   }

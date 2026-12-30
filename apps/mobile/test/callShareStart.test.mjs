@@ -5,7 +5,7 @@ import { createCalls } from '../callSession.ts';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // Drive the real controller. The device and the home can complete independently.
-async function device(t, { camera = true, ready = true, windows, reserve, picker = true, stopScreen,
+async function device(t, { camera = true, openCamera, speaker, ready = true, windows, reserve, picker = true, stopScreen,
   route, receive = true, incoming = false } = {}) {
   let view, revision = 0, screenGeneration = 0;
   const events = [], failures = [], mutes = [];
@@ -22,6 +22,7 @@ async function device(t, { camera = true, ready = true, windows, reserve, picker
     homes: route && (() => ({ route: async () => route, stop() {} })),
     engine: {
       screenSendSupported: true, screenReceiveSupported: true, videoSupported: camera,
+      voiceVideoSpeaker: speaker,
       voiceHome: route && (async () => '{}'),
       voicePermission: async () => { events.push('mic'); return true; },
       voiceMediaPermission: async () => { events.push('mic and camera'); return true; },
@@ -31,6 +32,7 @@ async function device(t, { camera = true, ready = true, windows, reserve, picker
       voiceClose: async () => {}, voiceVisualStatus: async () => ({ ...status }),
       voiceCamera: async (_, enabled) => {
         events.push(enabled ? 'camera on' : 'camera off');
+        if (enabled && openCamera && !openCamera()) return false;
         if (enabled && status.local !== 'off') return false;
         if (enabled || status.local === 'camera') status.local = enabled ? 'camera' : 'off';
         return true;
@@ -94,6 +96,31 @@ async function device(t, { camera = true, ready = true, windows, reserve, picker
     },
   };
 }
+
+test('canceling camera during video setup survives late peer approval and visual readiness', async t => {
+  const d = await device(t, { ready: false });
+  d.view.start('other', 'video');
+  assert.equal(d.view.camera, undefined);
+  d.view.mute('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.pendingSource, 'camera');
+  d.view.camera('call', false);
+  await settle();
+  assert.equal(d.view.current.visual.pending, false);
+  Object.assign(d.page.active, { state: 'connected', signal: { generation: 1, data: 'remote' },
+    peerMedia: { video: true, screenSend: false, screenReceive: true } });
+  await d.wake();
+  d.status.ready = true;
+  await d.tick();
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.muted, true);
+  assert.equal(d.view.current.visual.ready, true);
+  assert.equal(d.view.current.visual.local, 'off');
+  assert.ok(!d.events.includes('camera on'));
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.events.filter(e => e === 'camera on').length, 1);
+});
 
 test('voice without a camera waits for a direct track, a share gesture and a presenter grant', async t => {
   const grant = Promise.withResolvers();
@@ -272,4 +299,61 @@ test('cancel or minimize during a delayed screen stop prevents a late camera sta
     assert.equal(d.view.current.visual.pending, false);
     assert.equal(d.page.active.screen, false);
   }
+});
+
+test('a refused or interrupted camera leaves audio intact and waits for an explicit retry', async t => {
+  let available = false;
+  const d = await device(t, { openCamera: () => available });
+  await d.connect('voice');
+  d.view.mute('call', true);
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.cameraFailed, true);
+  assert.equal(d.view.current.visual.local, 'off');
+  available = true;
+  await d.wake();
+  await d.tick();
+  assert.equal(d.events.filter(e => e === 'camera on').length, 1);
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.local, 'camera');
+  assert.ok(!d.view.current.visual.cameraFailed);
+  d.status.local = 'off';
+  await d.tick();
+  assert.equal(d.view.current.visual.cameraFailed, true);
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.muted, true);
+  assert.equal(d.events.filter(e => e === 'camera on').length, 2);
+  assert.deepEqual(d.failures, []);
+});
+
+test('speaker default follows the first local direct video choice once, including a later upgrade', async t => {
+  for (const incoming of [false, true]) {
+    for (const mode of ['voice', 'video']) {
+      const speaker = [];
+      const d = await device(t, { incoming, speaker: async id => { speaker.push(id); return true; } });
+      await d.connect(mode);
+      d.status.remote = 'camera';
+      await d.tick();
+      assert.deepEqual(speaker, mode === 'video' ? ['call'] : []);
+      d.view.camera('call', mode !== 'video');
+      await settle();
+      if (mode === 'video') d.view.camera('call', true);
+      await settle();
+      await d.tick();
+      assert.deepEqual(speaker, ['call']);
+    }
+  }
+});
+
+test('neither an audio fallback nor a failed voice-to-camera upgrade changes output', async t => {
+  const speaker = [];
+  const audio = await device(t, { openCamera: () => false, speaker: async id => speaker.push(id) });
+  await audio.connect();
+  audio.view.camera('call', true);
+  await settle();
+  const privateCall = await device(t, { route: 'peerHome', speaker: async id => speaker.push(id) });
+  await privateCall.connect('video');
+  await privateCall.tick();
+  assert.deepEqual(speaker, []);
 });

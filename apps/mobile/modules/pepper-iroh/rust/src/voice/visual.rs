@@ -57,6 +57,8 @@ struct Session {
     state: Mutex<State>,
 }
 
+// Allow short frame bursts within the original two-AU byte cap.
+const MAX_QUEUE_FRAMES: usize = 4;
 const MAX_QUEUE_AGE: Duration = Duration::from_millis(320);
 const REPAIR_DELAY: Duration = Duration::from_millis(600);
 
@@ -178,7 +180,15 @@ impl State {
                     self.repair = None;
                 } else if self.repair.is_some() {
                     return;
-                } else if self.pictures.len() >= 2 {
+                } else if self.pictures.len() >= MAX_QUEUE_FRAMES
+                    || self
+                        .pictures
+                        .iter()
+                        .map(|(_, f)| f.data.len())
+                        .sum::<usize>()
+                        + frame.data.len()
+                        > 2 * MAX_AU
+                {
                     // The decoder fell behind. Dropping a delta breaks
                     // subsequent references, so restart at the next IDR.
                     self.resync();

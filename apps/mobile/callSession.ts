@@ -75,6 +75,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
   voiceTone?(id: string, cue: Cue): Promise<boolean>;
   voiceRing?(id: string, expiresAt: number): Promise<boolean>;
+  voiceVideoSpeaker?(id: string): Promise<boolean>;
   voiceAudioRoute?(id: string): Promise<string>;
   voiceChooseAudioRoute?(id: string): Promise<boolean>;
   voicePermission(): Promise<boolean>;
@@ -125,6 +126,7 @@ type Attempt = {
   generation?: number;
   operation: number;
   muteRevision: number;
+  offeredSpeaker?: boolean;
   requested?: CallCommand;
   requestedAt?: number;
   awaitingPresenter?: boolean;
@@ -839,6 +841,17 @@ export function createCalls(binding: Binding) {
     catch { return false; }
   }
 
+  // Only the user's own video choice suggests a default route. Native keeps
+  // a connected accessory or a manual selection, even if a picker just closed.
+  function suggestSpeaker(a: Attempt) {
+    if (a.offeredSpeaker || !engine.voiceVideoSpeaker || inBackground ||
+        current?.phase !== 'active' || !visualView(a)?.ready) return;
+    a.offeredSpeaker = true;
+    void engine.voiceVideoSpeaker(a.id).then(changed => {
+      if (changed && valid(a) && current?.id === a.id) readOutput();
+    }).catch(() => {});
+  }
+
   async function publishVisual(a: Attempt, source: 'camera' | 'screen') {
     const view = visualView(a);
     if (inBackground || !view?.ready || current?.phase !== 'active' || !view[source]) return;
@@ -847,7 +860,7 @@ export function createCalls(binding: Binding) {
     const generation = a.generation;
     a.requested = undefined;
     a.wantCamera = false;
-    updateView(a, { pending: true, pendingSource: source });
+    updateView(a, { pending: true, pendingSource: source, cameraFailed: undefined });
     let ok = false;
     try {
       ok = await (source === 'camera' ? engine.voiceCamera!(a.id, true) : engine.voiceScreen!(a.id, true));
@@ -856,10 +869,14 @@ export function createCalls(binding: Binding) {
     if (!ok || !visualView(a)?.ready || generation !== a.generation || current?.phase !== 'active' ||
         (source === 'screen' && (!visualView(a)?.screen || !canPresent(a) ||
           !snapshot?.active?.screen || snapshot.active.peerScreen))) {
+      const refused = source === 'camera' && !ok && visualView(a)?.ready && current?.phase === 'active' &&
+        !inBackground && generation === a.generation;
       turnOff(a, source);
+      if (refused) updateView(a, { cameraFailed: true });
       return;
     }
     updateView(a, { local: source, pending: false, pendingSource: undefined });
+    if (source === 'camera') suggestSpeaker(a);
     if (source === 'camera' && !snapshot?.active?.camera)
       enqueue({ action: 'camera', id: a.id, enabled: true });
   }
@@ -876,13 +893,16 @@ export function createCalls(binding: Binding) {
     if (inBackground || current?.phase !== 'active' || current.minimized || !view?.ready || !view[source] || view.pending) return;
     if (source === 'camera') {
       if (view.local === 'off') void publishVisual(a, source);
-      else if (view.local === 'screen' && (!engine.voiceCameraIntent || engine.voiceCameraIntent(id)))
-        void switchToCamera(a);
+      else if (view.local === 'screen') {
+        if (!engine.voiceCameraIntent || engine.voiceCameraIntent(id)) void switchToCamera(a);
+        else updateView(a, { cameraFailed: true });
+      }
       return;
     }
     if (view.local === 'screen' || view.remote === 'screen' || snapshot?.active?.peerScreen || !canPresent(a)) return;
     // Windows needs the original button gesture before we await anything.
     if (engine.voiceScreenIntent && !engine.voiceScreenIntent(id)) return;
+    updateView(a, { cameraFailed: undefined });
     void requestScreen(a, view.local === 'camera');
   }
 
@@ -961,7 +981,10 @@ export function createCalls(binding: Binding) {
         return;
       }
       a.generation = state.generation;
-      if (view.local !== 'off' && state.local !== view.local && !view.pending) turnOff(a, view.local);
+      if (view.local !== 'off' && state.local !== view.local && !view.pending) {
+        turnOff(a, view.local);
+        if (view.local === 'camera' && !inBackground) updateView(a, { cameraFailed: true });
+      }
       const remote = state.remote === 'camera' && a.visual?.video ? 'camera'
         : state.remote === 'screen' && a.visual?.screenReceive ? 'screen' : 'off';
       const { remoteWidth: w = 0, remoteHeight: h = 0 } = state;
@@ -972,8 +995,10 @@ export function createCalls(binding: Binding) {
         remoteWidth: measured ? w : undefined, remoteHeight: measured ? h : undefined });
 
       if (a.wantCamera) {
-        if (Date.now() - (current.connectedAt ?? a.startedAt) < 5000) void publishVisual(a, 'camera');
-        else turnOff(a, 'camera');
+        if (Date.now() - (current.connectedAt ?? a.startedAt) < 5000) {
+          suggestSpeaker(a);
+          void publishVisual(a, 'camera');
+        } else turnOff(a, 'camera');
       }
       if (a.requested && Date.now() - (a.requestedAt ?? 0) >= 10000) turnOff(a, 'screen');
     }).catch(() => {

@@ -103,6 +103,40 @@ private func controls() {
   print("Keyframes, loss recovery, bitrate, orientation, resize, queue and close passed")
 }
 
+// Four consecutive camera pictures can arrive together. Stall the first
+// output until every compressed frame in that burst has been submitted.
+private func burst() {
+  let ready = DispatchSemaphore(value: 0)
+  let resume = DispatchSemaphore(value: 0)
+  var frames = [AppleVideoEncoder.Frame]()
+  let encoder = AppleVideoEncoder(output: { frames.append($0); ready.signal() },
+                                  failure: { fatalError("encode") })
+  for i in 0..<4 {
+    precondition(encoder.submit(pattern(720, 1280, i), pts: pts(i), bitrate: 1_800_000))
+    wait(ready)
+  }
+  encoder.close()
+  precondition(frames[0].idr && frames.contains { !$0.idr })
+  var delivered = 0
+  let decoder = AppleVideoDecoder(output: { pixels, timestamp, _ in
+    precondition(timestamp == pts(delivered))
+    check(pixels, 720, 1280)
+    delivered += 1
+    ready.signal()
+    if timestamp == .zero { wait(resume) }
+  }, needsIDR: { fatalError("lost prediction") })
+  for (i, frame) in frames.enumerated() {
+    precondition(decoder.submit(frame.bytes, pts: frame.pts,
+                                expectedSize: CGSize(width: 720, height: 1280), expectedIDR: frame.idr))
+    if i == 0 { wait(ready) }
+  }
+  resume.signal()
+  for _ in 1..<4 { wait(ready) }
+  precondition(delivered == 4)
+  decoder.close()
+  print("Ordered portrait camera burst passed")
+}
+
 private func stats(_ samples: [Double]) -> String {
   let sorted = samples.sorted()
   return String(format: "%.2f/%.2f/%.2f", sorted[sorted.count/2], sorted[(95*sorted.count-1)/100], sorted.last!)
@@ -152,6 +186,7 @@ private func benchmark(_ w: Int, _ h: Int, _ bitrate: Int) {
 @main struct AppleVideoTest {
   static func main() {
     controls()
+    burst()
     benchmark(1280, 720, 2_500_000)
     benchmark(1920, 1080, 5_000_000)
   }

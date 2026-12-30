@@ -276,6 +276,9 @@ public final class PepperIrohModule: Module {
     AsyncFunction("voiceTone") { (id: String, cue: String, promise: Promise) in
       DispatchQueue.main.async { promise.resolve(CallTones.shared.play(toneOwner, id: id, name: cue)) }
     }
+    AsyncFunction("voiceVideoSpeaker") { (id: String, promise: Promise) in
+      voice.videoSpeaker(id) { promise.resolve($0) }
+    }
     AsyncFunction("voiceChooseAudioRoute") { (id: String, promise: Promise) in
       voice.chooseAudioRoute(id) { promise.resolve($0) }
     }

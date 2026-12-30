@@ -48,7 +48,7 @@ You can answer or decline a voice call from the lock screen. Answer on one devic
 
 ## Video calls and screen sharing
 
-Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. On phones with two supported cameras, use **Flip camera** to switch views.
+Select your contact’s name or photo at the top of the chat, then choose **Video**. Both of you need Pepper open on a compatible device with a camera. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. When both cameras are on, drag your preview to any corner. On desktop you can also focus your preview and use the arrow keys. On phones with two supported cameras, use **Flip camera** to switch views.
 
 Start a **Voice** or **Video** call. Once you’re connected directly, choose **Share** or **Share screen**, then select what to show in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and keeps your microphone setting. Switching back to the camera stops sharing. Pepper leaves out sound from other apps. Minimize the call to keep chatting, or choose **Stop sharing** to continue with audio.
 

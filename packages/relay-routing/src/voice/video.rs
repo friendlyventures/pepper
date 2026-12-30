@@ -10,6 +10,7 @@
 
 use super::*;
 use iroh::endpoint::{QuicTransportConfigBuilder, RecvStream, SendStream, Side};
+use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -98,24 +99,40 @@ struct Packet {
     deadline: Instant,
 }
 
-// One producer, one consumer. Replace a stale frame instead of queueing
-// behind a slow decoder or congested network. Never hold across an await.
+// Predictive pictures depend on their predecessors. Encoders and QUIC
+// can deliver a short burst in one poll, even for steady 30 fps capture.
+// Preserve that chain within the existing byte budget and packet deadlines.
+// A fresh IDR supersedes the whole backlog. On overflow the sequence gap
+// makes Decoder reject dependent pictures and request an independent one.
+const MAX_BURST: usize = 4;
+
 #[derive(Default)]
-struct Latest {
-    item: Mutex<Option<Packet>>,
+struct Pictures {
+    queue: Mutex<VecDeque<Packet>>,
     changed: Notify,
 }
-impl Latest {
-    fn replace(&self, packet: Packet) {
-        *self.item.lock().unwrap() = Some(packet);
+impl Pictures {
+    fn push(&self, packet: Packet) {
+        let mut queue = self.queue.lock().unwrap();
+        if packet.frame.keyframe
+            || queue.len() >= MAX_BURST
+            || queue.iter().map(|p| p.frame.data.len()).sum::<usize>() + packet.frame.data.len()
+                > MAX_AU
+        {
+            queue.clear();
+        }
+        queue.push_back(packet);
+        drop(queue);
         self.changed.notify_one();
     }
+
     async fn next(&self) -> Packet {
         loop {
-            self.changed.notified().await;
-            if let Some(p) = self.item.lock().unwrap().take() {
+            // Notify coalesces wakes. Drain pending pictures before waiting.
+            if let Some(p) = self.queue.lock().unwrap().pop_front() {
                 return p;
             }
+            self.changed.notified().await;
         }
     }
 }
@@ -123,8 +140,8 @@ impl Latest {
 #[derive(Default)]
 struct Buffers {
     closed: AtomicBool,
-    outgoing: Latest,
-    incoming: Latest,
+    outgoing: Pictures,
+    incoming: Pictures,
     force_encoder: Notify,
     ask_peer: Notify,
 }
@@ -236,7 +253,7 @@ impl VideoSender {
             if s.source == source && !matches!(source, Source::Live(_)) {
                 return false;
             }
-            self.buffers.outgoing.item.lock().unwrap().take();
+            self.buffers.outgoing.queue.lock().unwrap().clear();
             *s = State {
                 epoch: s.epoch + 1,
                 source,
@@ -255,7 +272,7 @@ impl VideoSender {
         if state.source != Source::Live(frame.kind) || !valid(&frame) {
             return Err(ErrorKind::InvalidInput.into());
         }
-        self.buffers.outgoing.replace(Packet {
+        self.buffers.outgoing.push(Packet {
             sequence: self.next.fetch_add(1, Ordering::Relaxed),
             epoch: state.epoch,
             deadline: Instant::now() + if frame.keyframe { IDR } else { DELTA },
@@ -704,7 +721,7 @@ async fn receive(
                     return Err(BAD.into());
                 }
                 seq = p.sequence;
-                io.incoming.replace(p);
+                io.incoming.push(p);
             }
             Ok(Ok(None)) => (),
             Ok(Err(e)) if e.kind() == BAD => return Err(e),
@@ -845,7 +862,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reset_stall_latest_only_and_source_change_recover_at_idr() -> Result<()> {
+    async fn reset_stall_burst_and_source_change_recover_at_idr() -> Result<()> {
         let (a, b) = pair(SETUP).await?;
         let (mut left, mut right) = tracks(&a, &b).await?;
         let sender = left.sender();
@@ -867,14 +884,26 @@ mod tests {
             }
             assert_eq!(event(&mut left).await?, Event::KeyframeRequested);
         }
-        // The producer overruns a single-slot queue without yielding.
-        sender.send(au(Kind::Camera, 2, false, 30))?;
-        sender.send(au(Kind::Camera, 3, false, 30))?;
+        // Encoder callbacks can arrive together and the consumer can sleep
+        // through several deliveries. Each dependent frame needs its parent.
+        for i in 2..=5 {
+            sender.send(au(Kind::Camera, i, i == 2, 8192))?;
+        }
+        for i in 2..=5 {
+            assert_eq!(
+                event(&mut right).await?,
+                Event::Frame(au(Kind::Camera, i, i == 2, 8192))
+            );
+        }
+        // Overrun the burst limit without yielding. Never emit a broken chain.
+        for i in 6..=10 {
+            sender.send(au(Kind::Camera, i, false, 30))?;
+        }
         assert_eq!(event(&mut left).await?, Event::KeyframeRequested);
-        sender.send(au(Kind::Camera, 4, true, 63))?;
+        sender.send(au(Kind::Camera, 11, true, 63))?;
         assert_eq!(
             event(&mut right).await?,
-            Event::Frame(au(Kind::Camera, 4, true, 63))
+            Event::Frame(au(Kind::Camera, 11, true, 63))
         );
         for source in [
             Source::Paused(Kind::Camera),
