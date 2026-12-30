@@ -16,13 +16,38 @@ import org.json.JSONObject
 // usable after first unlock. No direct-boot or cloud backup enrollment.
 internal class RingStore(context: Context) {
   private val file = AtomicFile(File(context.noBackupFilesDir, "pepper-ring-v1"))
+  private val directory = AtomicFile(File(context.noBackupFilesDir, "pepper-ring-names-v1"))
   private val alias = "pepper-ring-v1"
   private fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
   fun erase() {
     file.delete()
+    directory.delete()
     keys().deleteEntry(alias)
   }
+
+  fun replaceDirectory(pairing: String, json: String): Boolean = try {
+    if (RingContact.directory(json).isEmpty()) directory.delete()
+    else {
+      val bytes = json.encodeToByteArray()
+      require(bytes.size <= 2_100_000)
+      store(directory, bytes, pairing)
+    }
+    true
+  } catch (_: Exception) {
+    directory.delete()
+    false
+  }
+
+  fun contact(pairing: String, peer: String): RingContact? = runCatching {
+    if (directory.baseFile.length() !in 29L..2_100_028L || !keys().containsAlias("pepper-preview-v1"))
+      return null
+    val bytes = directory.readFully()
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, keys().getKey(alias, null) as SecretKey, GCMParameterSpec(128, bytes, 0, 12))
+    cipher.updateAAD(pairing.encodeToByteArray())
+    RingContact.directory(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())[peer]
+  }.getOrNull()
 
   fun read(now: Long): RingInbox? {
     if (!file.baseFile.exists()) return null
@@ -51,6 +76,10 @@ internal class RingStore(context: Context) {
     inbox.pending?.let {
       json.put("pending", JSONObject().put("event", it.event).put("expires", it.expires).put("nonce", it.nonce))
     }
+    store(file, json.toString().encodeToByteArray())
+  }
+
+  private fun store(target: AtomicFile, bytes: ByteArray, pairing: String? = null) {
     val key = keys().getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
       init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
         .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -60,13 +89,14 @@ internal class RingStore(context: Context) {
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, key)
     check(cipher.iv.size == 12)
-    val payload = cipher.iv + cipher.doFinal(json.toString().encodeToByteArray())
-    val out = file.startWrite()
+    if (pairing != null) cipher.updateAAD(pairing.encodeToByteArray())
+    val payload = cipher.iv + cipher.doFinal(bytes)
+    val out = target.startWrite()
     try {
       out.write(payload)
-      file.finishWrite(out)
+      target.finishWrite(out)
     } catch (error: Exception) {
-      file.failWrite(out)
+      target.failWrite(out)
       throw error
     }
   }

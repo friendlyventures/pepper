@@ -18,6 +18,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
+import java.io.File
+import org.json.JSONObject
 import android.media.AudioAttributes
 import android.os.Build
 import android.os.PowerManager
@@ -82,7 +86,30 @@ internal class RingAlerts(private val context: Context) {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
   }
 
-  fun incoming(ticket: Invitation) {
+  // Same bounded, app-private thumbnail cache as MessagePreview. A stale
+  // account scope or a cache miss never triggers a contact or network read.
+  private fun caller(pairing: String, peer: String): Person? {
+    val contact = RingStore(context).contact(pairing, peer) ?: return null
+    val caller = Person.Builder().setName(contact.name)
+    val scope = contact.scope ?: return caller.build()
+    runCatching {
+      val snapshot = context.getSharedPreferences("notification-inbox", Context.MODE_PRIVATE)
+        .getString("snapshot", null) ?: return@runCatching
+      if (JSONObject(snapshot).optString("scope") != scope) return@runCatching
+      val image = File(context.cacheDir, "notification-avatars/$scope/$peer")
+      if (image.length() !in 1L..24576L) return@runCatching
+      val bytes = image.readBytes()
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth in 1..512 && bounds.outHeight in 1..512) {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { caller.setIcon(Icon.createWithBitmap(it)) }
+      }
+    }
+    return caller.build()
+  }
+
+  fun incoming(ticket: Invitation, pairing: String, peer: String?, update: Boolean = false) {
+    val who = peer?.let { caller(pairing, it) }
     val remaining = ticket.expires - System.currentTimeMillis()
     if (remaining !in 1..30000) return
     // Direct notification interaction is the user's explicit microphone
@@ -90,9 +117,11 @@ internal class RingAlerts(private val context: Context) {
     val answer = PendingIntent.getForegroundService(context, NOTICE,
       Intent(context, RingService::class.java).setAction("answer").putExtra("nonce", ticket.nonce),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
-    val notification = base(INCOMING).setOnlyAlertOnce(false).setTimeoutAfter(remaining)
-      .setStyle(Notification.CallStyle.forIncomingCall(person("Pepper voice call"),
-        button("decline", ticket.nonce), answer)).build()
+    val decline = button("decline", ticket.nonce)
+    fun alert(caller: Person) = base(INCOMING).setOnlyAlertOnce(update).setTimeoutAfter(remaining)
+      .setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer))
+    val generic = alert(person("Pepper voice call")).build()
+    val notification = if (who == null) generic else alert(who).setPublicVersion(generic).build()
     manager.notify(RING_TAG, NOTICE, notification)
   }
 

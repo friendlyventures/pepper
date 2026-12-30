@@ -1,9 +1,34 @@
 package com.friendlyventures.pepper.iroh
 
 import org.json.JSONObject
+import org.json.JSONArray
 import java.util.UUID
 
 private val hex = Regex("[0-9a-f]{64}")
+private val inboxScope = Regex("[0-9a-f]{32}")
+
+internal data class RingContact(val name: String, val scope: String?) {
+  companion object {
+    // The push packet never supplies a peer, display name or photo path.
+    fun directory(json: String): Map<String, RingContact> {
+      require(json.length <= 2_100_000)
+      val rows = JSONArray(json)
+      require(rows.length() <= 4096)
+      return buildMap {
+        repeat(rows.length()) { i ->
+          val row = rows.getJSONObject(i)
+          val peer = row.get("peer") as String
+          val name = (row.get("name") as String).trim()
+          val scope = if (row.isNull("scope")) null else row.get("scope") as String
+          require(hex.matches(peer) && peer !in this && (scope == null || inboxScope.matches(scope)))
+          require(name.isNotBlank() && name.encodeToByteArray().size <= 256)
+          require(name.none { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
+          put(peer, RingContact(name, scope))
+        }
+      }
+    }
+  }
+}
 private val uuid = Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 
 // Only the dedicated, device-bound ring capability survives process death.
@@ -77,6 +102,8 @@ internal class RingProgress(val invitation: Invitation) {
     private set
   var callId: String? = null
     private set
+  var peer: String? = null
+    private set
   private var deadline = invitation.expires
   var answered = false
     private set
@@ -100,6 +127,13 @@ internal class RingProgress(val invitation: Invitation) {
     val id = value.opt("callId") as? String
     if (callId != null && id != callId || id != null && !uuid.matches(id)) return 0
     if (next != "resolving" && next != "answering" && id == null) return 0
+    if (id != null) {
+      val authenticated = value.opt("peer") as? String
+      if (authenticated != null && hex.matches(authenticated)) {
+        if (peer != null && peer != authenticated) return 0
+        peer = authenticated
+      }
+    }
     val expires = value.get("expiresAt") as Long
     when (next) {
       "resolving", "ringing", "answering" -> {

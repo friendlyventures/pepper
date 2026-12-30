@@ -76,6 +76,23 @@ internal object IncomingCalls {
     }
   }
 
+  fun directory(app: Context, pairing: String, json: String): Boolean {
+    if (!supportsRinging) return false
+    val store = RingStore(app)
+    val s = session
+    val config = s?.inbox?.config ?: store.read(now())?.config ?: return false
+    if (pairing != config.pairing) return false
+    val ok = store.replaceDirectory(pairing, json)
+    if (s != null && s.posted && !s.progress.answered) {
+      // Remove an old name immediately if previews were disabled or the
+      // contact was removed. Never replay the ringtone during an update.
+      if (s.alerts.allowed() && s.alerts.visible(false)) {
+        s.alerts.incoming(s.ticket, pairing, s.progress.peer, update = true)
+      } else if (!s.alerts.allowed()) finish(s)
+    }
+    return ok
+  }
+
   fun status(app: Context): String {
     val available = supportsRinging && runCatching { RingAlerts(app).allowed() }.getOrDefault(false)
     // Turning off future rings does not revoke an answered call. Its own
@@ -273,7 +290,7 @@ internal object IncomingCalls {
         now() >= s.inbox.config.expires || elapsed >= s.visibleAfter && !s.alerts.visible(service != null)) return false
     if (service == null && s.progress.state == "ringing" && !s.posted) {
       RingStore(s.app).write(s.inbox)
-      s.alerts.incoming(s.ticket)
+      s.alerts.incoming(s.ticket, s.inbox.config.pairing, s.progress.peer)
       s.posted = true
       wake(s.app, "posted")
       s.visibleAfter = elapsed + 2000

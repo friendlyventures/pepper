@@ -17,6 +17,18 @@ fun main() {
   check(parse(registration.json().put("expiresAt", start)) == null)
 
   val inbox = RingInbox(registration)
+  val peer = "a".repeat(64)
+  val scope = "b".repeat(32)
+  val person = JSONObject().put("peer", peer).put("scope", scope).put("name", "Jordan Lee")
+  check(RingContact.directory("[$person]")[peer] == RingContact("Jordan Lee", scope))
+  check(RingContact.directory("[]").isEmpty())
+  check(runCatching { RingContact.directory("[$person,$person]") }.isFailure)
+  person.put("scope", "../")
+  check(runCatching { RingContact.directory("[$person]") }.isFailure)
+  person.remove("scope")
+  check(RingContact.directory("[$person]")[peer]?.name == "Jordan Lee")
+  person.put("name", "é".repeat(129))
+  check(runCatching { RingContact.directory("[$person]") }.isFailure)
   // A delayed invalidation for the prior installation cannot touch a
   // replacement grant. Legacy records still honor a known rotation.
   check(inbox.invalidatedBy("old"))
@@ -36,6 +48,12 @@ fun main() {
   fun status(state: String, id: String? = call, end: Long = expires) =
     JSONObject().put("state", state).put("callId", id ?: JSONObject.NULL).put("expiresAt", end).toString()
   val pending = RingProgress(first)
+  val identified = RingProgress(first)
+  check(identified.update(JSONObject(status("resolving", null)).put("peer", peer).toString(), start) > 0)
+  check(identified.peer == null)
+  check(identified.update(JSONObject(status("ringing")).put("peer", peer).toString(), start) > 0)
+  check(identified.peer == peer)
+  check(identified.update(JSONObject(status("ringing")).put("peer", "b".repeat(64)).toString(), start) == 0L)
   check(!pending.systemAnswerAllowed(first.nonce, pending.transaction, start))
   check(pending.update(status("ringing"), start + 2000) == 28_000L)
   check(pending.systemAnswerAllowed(first.nonce, pending.transaction, start + 2000))
