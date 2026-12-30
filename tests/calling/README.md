@@ -79,6 +79,8 @@ The worker uses the group C ABI and real direct loopback media. The test simulat
 
 ## Incoming calls on a sleeping device
 
+See the [incoming voice call reliability review](RINGING.md) for the design references, failure cases and limits of these checks.
+
 Run `python3 tests/calling/run.py --ring` for just the three incoming voice cases. They create a trusted pair and a third account with one-way contact membership on a disposable home. The recipient registers one device for ringing without sending a foreground call sync. The home substitutes an in-memory event channel for the notification gateway. The harness checks the exact event fields and verifies that an untrusted caller cannot ring the recipient or see their availability. A ring credential cannot read the mailbox or call history.
 
 The first case starts a fresh native process with only the paired account ID, scoped credential, opaque event and original deadline. The caller must remain unconfirmed after native resolution. Two simulated presentation callbacks on the same handle produce a single aggregate indication without revealing the scoped event or answering. A simulated system answer connects two real Iroh media workers. Audio stays unavailable until activation. The test checks both directions with generated Opus tones, caller mute and resume, denies a late answer from a second device, then verifies one completed entry on every device.

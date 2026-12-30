@@ -1,6 +1,26 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'incoming-voice-calls', builds: { ios: '1.1.8 · Internal TestFlight build 27', android: '1.1.8 · Google Play internal build 17', mac: '1.1.23', windows: '1.1.21' },
+    changes: [
+      'Fixed a problem that could leave your phone silent when someone hung up and called right back.',
+      'You’ll hear ringing once a device on the other end confirms the incoming call appeared. With older apps or nodes, you may see Calling until someone answers.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'node-1-1-5', builds: { node: '1.1.5' },
+    changes: [
+      'A delayed invitation can no longer take the place of a newer call. Pepper also retries alerts when the node’s clock runs a few seconds fast.',
+      'Update both homes to let callers know when an incoming call appears on a device.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'foreground-calls', builds: { ios: 'App update · 1.1.7', android: 'App update · 1.1.7' },
+    changes: [
+      'Fixed a problem that could keep an incoming voice call from appearing while Pepper was open or when you returned to the app.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'profile-calls', builds: { ios: 'App update · 1.1.7', android: 'App update · 1.1.7', mac: '1.1.22', windows: '1.1.20' },
     changes: [
       'Select a contact’s name at the top of a chat to open their profile and choose Voice, Video or Call & share.',
