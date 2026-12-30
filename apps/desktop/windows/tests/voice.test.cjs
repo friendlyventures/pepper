@@ -657,6 +657,7 @@ test('a visual call requires the authenticated offer and a fresh local decision 
   child.reply(true);
   await connect;
 
+  assert.equal(await state.call('detachVisual', id, ''), false);
   const commands = [];
   let picker;
   let stoppedEpoch;
@@ -795,12 +796,18 @@ test('an ordinary caller can upgrade only the same authenticated audio session w
   assert.equal(await f.call('camera', id, true, false), false);
   assert.equal(f.workers.length, 1);
   assert.equal(child.commands.length, 5);
+  assert.equal(await f.call('detachVisual', id, 'foreign-event'), false);
   const stop = child.commands.length;
-  active.peer = home;
+  delete active.peerMedia;
   page(sync);
+  const detach = f.call('detachVisual', id, '');
   const revoked = child.commands.slice(stop);
   assert.deepEqual(revoked.map(command => JSON.parse(command.json).op), ['source', 'scene', 'detach']);
   for (const command of revoked) child.reply({ sequence: command.sequence, result: '{"ok":true}' });
+  assert.ok(await detach);
+  active.peerMedia = { video: true, screenSend: true, screenReceive: true };
+  page(sync);
+  assert.equal(await upgrade(), false);
   assert.equal(await f.call('camera', id, true, true), false);
   const alive = f.call('alive', id);
   child.reply(true);

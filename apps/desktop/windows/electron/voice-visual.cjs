@@ -33,6 +33,7 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
   let receive = accepted.peerMedia?.screenSend === true;
   if (!dormant && !camera && !share && !receive) return;
   let upgrading = false;
+  let detaching;
 
   let generation = 0;
   let connected = 0;
@@ -68,16 +69,21 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
     void stop();
     return request({ op: 'scene', rect: null });
   }
+  // Serialize withdrawal behind a pending upgrade on the visual control
+  // pipe. An owner page and the controller can revoke the same grant.
+  function retire() {
+    if (retired) return detaching;
+    retired = true;
+    if (!dormant) void hide();
+    if (upgrading) detaching = request({ op: 'detach' }).then(result => result?.ok === true);
+    return detaching;
+  }
   function reply(command, body, sent, local) {
     if (retired || !Object.hasOwn(body, 'active') || !Number.isFinite(sent) || sent < sentAt) return;
     const next = body.active;
     if (next?.state !== 'connected' || next.id !== account.id || next.peer !== peer ||
       next.direction !== direction || next.mode !== accepted.mode || next.ringEvent) {
-      retired = true;
-      if (!dormant) {
-        void hide();
-        if (upgrading) void request({ op: 'detach' });
-      }
+      retire();
       return;
     }
     sentAt = sent;
@@ -94,6 +100,10 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
     camera &&= live.peerMedia?.video === true;
     share &&= live.peerMedia?.screenReceive === true;
     receive &&= live.peerMedia?.screenSend === true;
+    if (upgrading && !(camera || share || receive)) {
+      retire();
+      return;
+    }
     automatic &&= live.camera === true;
     if (permit?.kind === 'screen') {
       const request = command.action === 'screen' && command.id === account.id;
@@ -167,18 +177,21 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
   }
   return {
     reply, hide,
+    detach() { return upgrading && retire(); },
     async upgrade() {
       if (!dormant || upgrading || !fresh() || !(camera || share || receive)) return false;
       upgrading = true;
       const result = await request({ op: 'upgrade', media: host.owner() });
       // The peer may have published capabilities before audio arrived.
       // Allow the same authenticated session to retry a native refusal.
-      if (!result?.ok) {
+      if (retired) return false;
+      if (result?.ok === false) {
         upgrading = false;
         return false;
       }
-      if (retired || performance.now() - sentAt >= 45_000 || !(camera || share || receive)) {
-        void request({ op: 'detach' });
+      // A timed-out reply can still have started a native presenter.
+      if (result?.ok !== true || performance.now() - sentAt >= 45_000 || !(camera || share || receive)) {
+        retire();
         return false;
       }
       dormant = false;

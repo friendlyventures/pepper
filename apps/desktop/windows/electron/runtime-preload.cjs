@@ -47,6 +47,9 @@ module.exports = {
         voiceOpenMedia: (id, caller) => ipcRenderer.invoke('runtime:voice', 'openMedia', id, caller),
         voiceAdoptVisual: async (id, event) => visualReady && event === '' &&
           ipcRenderer.invoke('runtime:voice', 'adoptVisual', id, event),
+        // Revocation remains available after capability loss.
+        voiceDetachVisual: async (id, event) => event === '' &&
+          ipcRenderer.invoke('runtime:voice', 'detachVisual', id, event),
         voiceVisualStatus: id => ipcRenderer.invoke('runtime:voice', 'visualStatus', id),
         voiceCamera: (id, enabled) => ipcRenderer.invoke('runtime:voice', 'camera', id, enabled, navigator.userActivation.isActive),
         // Only a fresh in-call click can authorize the next source. The

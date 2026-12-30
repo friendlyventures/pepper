@@ -405,6 +405,8 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       return true;
     }
     if (session.phase === 'live') {
+      if (op === 'detachVisual')
+        return value === '' && ((session.media ?? session.dormant)?.detach() ?? false);
       if (op === 'adoptVisual') {
         if (value !== '' || !session.dormant || !await session.dormant.upgrade() || active !== session)
           return false;

@@ -378,7 +378,7 @@ fn await_upgrade(
         {
             return Some((owner, sequence));
         }
-        replies.send(json!({"sequence":sequence,"result":""}))?;
+        replies.send(json!({"sequence":sequence,"result":r#"{"ok":false}"#}))?;
     }
     None
 }
