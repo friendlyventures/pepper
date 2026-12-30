@@ -36,6 +36,27 @@ pub(super) fn pack(input: &[u8], stride: usize, size: Size, out: &mut Vec<u8>) -
     Some(())
 }
 
+// Webcam YUY2 is packed Y0 U Y1 V. Keep both luma rows and vertically
+// average each pair of chroma samples for the encoder's 4:2:0 NV12.
+pub(super) fn yuy2(input: &[u8], stride: usize, size: Size) -> Option<Vec<u8>> {
+    let (w, h) = (size.width as usize, size.height as usize);
+    if !size.valid() || !(2 * w..=32768).contains(&stride) || input.len() != stride * h {
+        return None;
+    }
+    let mut pixels = vec![0; size.nv12()];
+    let (y, uv) = pixels.split_at_mut(w * h);
+    for (row, pair) in input.chunks_exact(2 * stride).enumerate() {
+        let (top, bottom) = pair.split_at(stride);
+        for x in 0..w {
+            y[2 * row * w + x] = top[2 * x];
+            y[(2 * row + 1) * w + x] = bottom[2 * x];
+            uv[row * w + x] =
+                (u16::from(top[2 * x + 1]) + u16::from(bottom[2 * x + 1])).div_ceil(2) as u8;
+        }
+    }
+    Some(pixels)
+}
+
 // MF_MT_VIDEO_ROTATION describes how far the content is turned
 // counterclockwise. Undo it clockwise to deliver upright samples.
 pub(super) fn upright(input: &[u8], size: Size, degrees: u32, out: &mut Vec<u8>) -> Option<Size> {
@@ -76,6 +97,24 @@ pub(super) fn upright(input: &[u8], size: Size, degrees: u32, out: &mut Vec<u8>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn yuy2_keeps_luma_and_chroma_order_across_padded_scanlines() {
+        let size = Size {
+            width: 16,
+            height: 16,
+        };
+        let mut input = vec![255; 40 * 16];
+        for (row, bytes) in input.chunks_exact_mut(40).enumerate() {
+            bytes[..32]
+                .copy_from_slice(&[row as u8, 60 + row as u8, 200, 190 - row as u8].repeat(8));
+        }
+        let pixels = yuy2(&input, 40, size).unwrap();
+        assert_eq!(&pixels[240..256], [15, 200].repeat(8));
+        assert_eq!(&pixels[256..272], [61, 190].repeat(8));
+        assert_eq!(&pixels[368..], [75, 176].repeat(8));
+        assert!(yuy2(&input[1..], 40, size).is_none());
+        assert!(yuy2(&input, 31, size).is_none());
+    }
     #[test]
     fn rotation_preserves_nv12_chroma_and_skips_padding() {
         let size = Size {

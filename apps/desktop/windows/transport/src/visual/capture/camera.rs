@@ -140,6 +140,7 @@ struct Format {
     size: Size,
     rotation: u32,
     stride: usize,
+    yuy2: bool,
 }
 
 fn dimensions(t: &IMFMediaType) -> Result<Size> {
@@ -196,7 +197,9 @@ fn configure(reader: &IMFSourceReader, live: &dyn Fn() -> bool) -> Result<Format
             if reader.SetCurrentMediaType(STREAM, None, &t).is_err() {
                 continue;
             }
-            if t.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12 {
+            // Use the camera's native uncompressed format directly. A USB
+            // camera need not have a working YUY2 -> NV12 transform.
+            if t.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_MJPG {
                 let out = MFCreateMediaType()?;
                 out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
@@ -220,62 +223,76 @@ impl Format {
     fn from_type(actual: &IMFMediaType, fallback_rotation: u32) -> Result<Self> {
         unsafe {
             require(actual.GetGUID(&MF_MT_MAJOR_TYPE)? == MFMediaType_Video)?;
-            require(actual.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12)?;
+            let subtype = actual.GetGUID(&MF_MT_SUBTYPE)?;
+            let yuy2 = subtype == MFVideoFormat_YUY2;
+            require(yuy2 || subtype == MFVideoFormat_NV12)?;
             let size = dimensions(actual)?;
             let rotation = actual
                 .GetUINT32(&MF_MT_VIDEO_ROTATION)
                 .unwrap_or(fallback_rotation);
             require(matches!(rotation, 0 | 90 | 180 | 270))?;
-            let stride = actual
-                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-                .unwrap_or(size.width) as usize;
-            require((size.width as usize..=32768).contains(&stride))?;
+            let pitch = size.width * if yuy2 { 2 } else { 1 };
+            let stride = actual.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(pitch) as usize;
+            require((pitch as usize..=32768).contains(&stride))?;
             Ok(Self {
                 size,
                 rotation,
                 stride,
+                yuy2,
             })
         }
     }
 
     fn read(&self, sample: &IMFSample) -> Result<Vec<u8>> {
         unsafe {
+            let height = self.size.height as usize;
+            let rows = if self.yuy2 { height } else { height * 3 / 2 };
+            let pitch = self.size.width as usize * if self.yuy2 { 2 } else { 1 };
+            let len = rows * pitch;
             // Some camera transforms return separate Y and UV buffers.
             // Bound their combined size before asking MF to coalesce them.
             let buffer = match sample.GetBufferCount()? {
                 1 => sample.GetBufferByIndex(0)?,
-                2 => {
-                    require(
-                        sample.GetTotalLength()? as usize
-                            == self.stride * self.size.height as usize * 3 / 2,
-                    )?;
+                2 if !self.yuy2 => {
+                    let bytes = sample.GetTotalLength()? as usize;
+                    require(bytes == self.stride * rows || bytes == len)?;
                     sample.ConvertToContiguousBuffer()?
                 }
                 _ => return Err(E_INVALIDARG.into()),
             };
-            let len = self.size.nv12();
             if let Ok(plane) = buffer.cast::<IMF2DBuffer>() {
                 require(plane.GetContiguousLength()? as usize == len)?;
                 let mut packed = vec![0; len];
                 plane.ContiguousCopyTo(&mut packed)?;
-                return Ok(packed);
+                return if self.yuy2 {
+                    pixels::yuy2(&packed, pitch, self.size).ok_or_else(|| E_INVALIDARG.into())
+                } else {
+                    Ok(packed)
+                };
             }
             let mut data = ptr::null_mut();
             let mut length = 0;
             buffer.Lock(&mut data, None, Some(&mut length))?;
-            let mut packed = Vec::new();
-            let valid = !data.is_null()
-                && length as usize == self.stride * self.size.height as usize * 3 / 2
-                && pixels::pack(
-                    std::slice::from_raw_parts(data, length as usize),
-                    self.stride,
-                    self.size,
-                    &mut packed,
-                )
-                .is_some();
+            // Lock may provide tightly packed rows even when the media type
+            // advertises a padded default stride. Never infer any other pitch.
+            let stride = if length as usize == len {
+                pitch
+            } else {
+                self.stride
+            };
+            let result = if !data.is_null() && length as usize == stride * rows {
+                let bytes = std::slice::from_raw_parts(data, length as usize);
+                if self.yuy2 {
+                    pixels::yuy2(bytes, stride, self.size)
+                } else {
+                    let mut packed = Vec::new();
+                    pixels::pack(bytes, stride, self.size, &mut packed).map(|_| packed)
+                }
+            } else {
+                None
+            };
             buffer.Unlock()?;
-            require(valid)?;
-            Ok(packed)
+            result.ok_or_else(|| E_INVALIDARG.into())
         }
     }
 }
@@ -306,7 +323,8 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
             // reader thread before consuming another. EOF/error still stop.
             let notify = (MF_SOURCE_READERF_NEWSTREAM.0
                 | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED.0
-                | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0) as u32;
+                | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0
+                | MF_SOURCE_READERF_ALLEFFECTSREMOVED.0) as u32;
             require(flags & !(notify | MF_SOURCE_READERF_STREAMTICK.0 as u32) == 0)?;
             if flags & notify != 0 {
                 return Ok(Read::Recheck);
@@ -411,6 +429,27 @@ pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> 
 mod tests {
     use super::*;
     use crate::visual::{Decoder, Encoder, Foundation, input, media_type};
+    #[test]
+    fn webcam_accepts_tight_yuy2_from_a_padded_type_and_rejects_short_samples() -> Result<()> {
+        let _runtime = Foundation::start()?;
+        let size = Size {
+            width: 640,
+            height: 480,
+        };
+        let actual = media_type(&MFVideoFormat_YUY2, size)?;
+        unsafe {
+            actual.SetUINT32(&MF_MT_DEFAULT_STRIDE, 1344)?;
+        }
+        let format = Format::from_type(&actual, 0)?;
+        let mut bytes = [81, 90, 81, 240].repeat(640 * 480 / 2);
+        let frame = format.read(&input(&bytes, 0)?)?;
+        assert_eq!(frame.len(), size.nv12());
+        assert!(frame[..640 * 480].iter().all(|y| *y == 81));
+        assert!(frame[640 * 480..].chunks_exact(2).all(|uv| uv == [90, 240]));
+        bytes.pop();
+        assert!(format.read(&input(&bytes, 0)?).is_err());
+        Ok(())
+    }
 
     #[test]
     fn camera_callbacks_accept_first_stream_notice_and_split_nv12_through_live_codec() -> Result<()>
