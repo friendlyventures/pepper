@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.24 beta
+
+- Fix a crash when showing a camera preview, incoming video or a shared screen.
+- New message opens with search at the top. Type a name to find a person, group or bot.
+- Choose Add contact to paste a contact link. Close the sheet to return to your conversation.
+
 ## Pepper 1.1.23 beta
 
 - Fix missed voice calls when someone hangs up and calls back right away.

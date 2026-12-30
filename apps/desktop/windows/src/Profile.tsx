@@ -1,21 +1,20 @@
 import { useRequestReplies } from '../../shared/useRequestReplies';
-import { pendingRequests, requestNotice } from '../../shared/incoming';
-import { contactInput, contactShareHint } from '../../shared/invitations';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { profileAudience } from '../../../mobile/profileBio';
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { Camera, Check, Copy, Pencil, UserRoundPlus, X } from 'lucide-react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from 'react';
+import { Camera, Check, Copy, Pencil, Search, Send, UserRoundPlus, UsersRound, Inbox, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import type { Person } from '../../../mobile/model';
 import { ContactLinkActions, ContactReview } from '../../shared/InvitationActions';
-import { newChatContacts } from '../../shared/botContacts';
+import { useContactPicker } from '../../shared/useContactPicker';
 import { shareText } from './shareSelection';
 import { validDisplayName } from '../../../mobile/pairing';
 import { Avatar } from './Avatar';
 import { GroupPicker, Invitations } from './Groups';
 import { PhotoPicker } from './PhotoActions';
 import { useAction } from './useAction';
+import { PanelHeader, Sheet } from './Sheet';
 import './preferences.css';
 
 function Identity({ person }: { person: Person }) {
@@ -212,100 +211,124 @@ export function Profile({ ref }: { ref?: Ref<ProfileHandle> }) {
   </div></div>;
 }
 
-export function Contacts({ requestsOnly, invitation, close, select }: {
-  requestsOnly?: boolean; invitation: Invitation | null; close: () => void; select: (id: string) => void;
+function ShareContact({ label, onPress, disabled }: Parameters<typeof ContactButton>[0]) {
+  return <button className="win-recipient-action" disabled={disabled} onClick={onPress}>
+    <Send size={18} />{label}
+  </button>;
+}
+
+export function Contacts({ mode, invitation = null, close, select, ref, toast }: {
+  mode: 'message' | 'contacts' | 'requests'; invitation?: Invitation | null; close: () => void;
+  select: (id: string) => void; ref?: Ref<() => boolean>; toast?: ReactNode;
 }) {
   const chat = useChat();
   const { account, requests, contacts, groups } = chat;
-  const notice = requestsOnly && requestNotice(chat);
-  const pending = pendingRequests(chat) > 0;
-  const [filter, setFilter] = useState('');
-  const recipients = newChatContacts(contacts, filter);
-  const [input, setInput] = useState('');
-  const [review, setReview] = useState(invitation);
-  const [creating, setCreating] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const links = useAction();
   const replies = useRequestReplies(chat, useAction());
   const working = links.working || replies.working;
-  const { contact, error } = contactInput(input, account.id);
-  if (creating && groups) return <div className="win-center win-settings">
-    <GroupPicker actions={groups} cancel={() => setCreating(false)} done={select} />
-  </div>;
-  if (!requests) return null;
-  return <div className="win-center win-settings win-account-pane"><div className="win-form win-contacts" data-reviewing={requestsOnly || (pending && !review)}>
-    <h1>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</h1>
-    {notice && <p role="status">{notice}</p>}
-    {!review && replies.feedback()}
-    {!notice && !review && requests.incoming.length > 0 && <>
-      <h2>Contact requests</h2>
-      {requests.incoming.map(person => <div className="win-request" key={person.id}>
-        <div className="win-person">
-          <Avatar person={person} size={36} />
-          <div>
-            <strong><bdi>{person.name}</bdi></strong>
-            {person.viaGroupName && <p>From <bdi>{person.viaGroupName}</bdi></p>}
-          </div>
-        </div>
-        <details>
-          <summary aria-label={'Verify account ID before approving ' + person.name}>Verify account ID before approving</summary>
-          <code>{person.id}</code>
-        </details>
-        <div className="win-buttons">
-          {(['approve', 'decline'] as const).map(action => <button key={action}
-            className={'win-action' + (action === 'approve' ? ' primary' : '')} disabled={working}
-            onClick={() => replies.perform(person.id, async () => {
-              await requests.change({ peer: person.id, action });
-              return action === 'approve' ? 'Contact added.' : 'Request declined.';
-            })}>{action === 'approve' ? 'Approve' : 'Decline'}</button>)}
-        </div>
-        {replies.feedback(person.id)}
-      </div>)}
-    </>}
-    {!notice && !review && groups && <Invitations actions={groups} select={select} working={working} replies={replies} />}
-    {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
-      working={working} perform={links.perform} select={select} close={() => {
-        if (invitation) close();
-        else { setReview(null); setInput(''); }
-      }}
-      identity={person => <Identity person={person} />}
-      note={text => <p>{text}</p>}
-      codeField={(value, change, submit) => <input className="win-field" autoFocus type="password" inputMode="numeric"
-        autoComplete="one-time-code" aria-label="Six-digit invitation code" placeholder="Six-digit invitation code"
-        value={value} disabled={working} onChange={e => change(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) submit(); }} />}
-      button={(label, onPress, primary, disabled) => <ContactButton label={label} primary={primary}
-        disabled={working || !!disabled} onPress={onPress} />}
-    /> : <>
-      <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={ContactButton} />
-      <p>{contactShareHint}</p>
-      {!!contacts.length && <>
-        <input className="win-field" placeholder="Find a chat" aria-label="Find a chat" autoFocus={!pending} disabled={working}
-          value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && recipients.length === 1) select(recipients[0].id);
+  const { step, setStep, title, listing, recipients, filter, setFilter, input, setInput, contact, error,
+    review, setReview, requestLabel, notice, finish, requestsOnly, directory, back, dismiss } =
+      useContactPicker(chat, mode, invitation, working, close);
+  useImperativeHandle(ref, () => back);
+  if (step === 'group' && groups) return <GroupPicker nested actions={groups} cancel={dismiss} done={select} />;
+  const header = <PanelHeader title={title} back={step !== 'list'} dismiss={dismiss} busy={working} autoFocus={requestsOnly} />;
+  const picker = !requests ? <>{header}<p role="status">Contacts are unavailable.</p></> : <>
+    {header}
+    {listing && <div className="win-recipient-search">
+      <label>
+        <Search size={15} />
+        <input ref={search} placeholder="Search" aria-label="Search contacts" autoFocus={!directory}
+          data-initial-focus disabled={working} value={filter} onChange={e => setFilter(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat && recipients.length === 1) select(recipients[0].id);
           }} />
-        <div className="win-members" style={{ maxHeight: 180 }}>
-          {recipients.map(person => <button key={person.id} className="win-member" disabled={working}
-            aria-label={person.bot ? person.name + ', Bot' : person.name} onClick={() => select(person.id)}>
-            <Avatar person={person} size={32} /><bdi className="win-truncate">{person.name}</bdi>
-          </button>)}
-          {!recipients.length && <p>No matching chats</p>}
-        </div>
-      </>}
-      {groups && <button className="win-action win-group-create" disabled={working} onClick={() => setCreating(true)}>
-        <UserRoundPlus size={16}/> New group
-      </button>}
-      <form className="win-review" onSubmit={e => { e.preventDefault(); if (contact && !working) setReview(contact); }}>
-        <p>Got a contact link? Paste it here.</p>
-        <input className="win-field" placeholder="Contact link" aria-label="Contact link" value={input} disabled={working} autoFocus={!contacts.length && !pending}
-          autoComplete="off" spellCheck={false} onChange={e => setInput(e.target.value)} />
-        {!!input.trim() && !contact && <p role="alert">{error}</p>}
-        <button className={contact ? 'win-action primary' : 'win-action'} disabled={working || !contact}>Review contact</button>
-      </form>
-    </>)}
-    {links.feedback}
-    {!requestsOnly && !review && requests.outgoing.length > 0 && <>
-      <h2>Awaiting approval</h2>
-      {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
-    </>}
-  </div></div>;
+      </label>
+      {!!filter && <button className="win-icon" aria-label="Clear search" onClick={() => {
+        setFilter('');
+        search.current?.focus();
+      }}><X size={14} /></button>}
+    </div>}
+    <div key={review ? 'review' : filter.trim() ? 'results' : step} className="win-center win-settings win-account-pane">
+      <div className="win-form win-contacts">
+        {notice && <p role="status">{notice}</p>}
+        {requestsOnly && replies.feedback()}
+        {!notice && requestsOnly && requests.incoming.length > 0 && <>
+          <h2>Contact requests</h2>
+          {requests.incoming.map(person => <div className="win-request" key={person.id}>
+            <div className="win-person">
+              <Avatar person={person} size={36} />
+              <div>
+                <strong><bdi>{person.name}</bdi></strong>
+                {person.viaGroupName && <p>From <bdi>{person.viaGroupName}</bdi></p>}
+              </div>
+            </div>
+            <details>
+              <summary aria-label={'Verify account ID before approving ' + person.name}>Verify account ID before approving</summary>
+              <code>{person.id}</code>
+            </details>
+            <div className="win-buttons">
+              {(['approve', 'decline'] as const).map(action => <button key={action}
+                className={'win-action' + (action === 'approve' ? ' primary' : '')} disabled={working}
+                onClick={() => replies.perform(person.id, async () => {
+                  await requests.change({ peer: person.id, action });
+                  return action === 'approve' ? 'Contact added.' : 'Request declined.';
+                })}>{action === 'approve' ? 'Approve' : 'Decline'}</button>)}
+            </div>
+            {replies.feedback(person.id)}
+          </div>)}
+        </>}
+        {!notice && requestsOnly && groups && <Invitations actions={groups} select={select} working={working} replies={replies} />}
+        {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+          working={working} perform={links.perform} select={select} close={finish}
+          identity={person => <Identity person={person} />}
+          note={text => <p>{text}</p>}
+          codeField={(value, change, submit) => <input className="win-field" data-initial-focus autoFocus type="password" inputMode="numeric"
+            autoComplete="one-time-code" aria-label="Six-digit invitation code" placeholder="Six-digit invitation code"
+            value={value} disabled={working} onChange={e => change(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) submit(); }} />}
+          button={(label, onPress, primary, disabled) => <ContactButton label={label} primary={primary}
+            disabled={working || !!disabled} onPress={onPress} />}
+        /> : step === 'add' ?
+          <form className="win-review" onSubmit={e => { e.preventDefault(); if (contact && !working) setReview(contact); }}>
+            <label htmlFor="win-contact-link">Paste a contact link</label>
+            <input className="win-field" id="win-contact-link" placeholder="Contact link" value={input} disabled={working} autoFocus
+              autoComplete="off" spellCheck={false} onChange={e => setInput(e.target.value)} />
+            {!!input.trim() && !contact && <p role="alert">{error}</p>}
+            <button className={contact ? 'win-action primary' : 'win-action'} disabled={working || !contact}>Review contact</button>
+          </form> :
+          <>
+            {!filter.trim() && <div className="win-recipient-actions">
+              {!directory && groups && <button className="win-recipient-action" disabled={working} onClick={() => setStep('group')}>
+                <UsersRound size={18} />New group
+              </button>}
+              <button className="win-recipient-action" disabled={working} onClick={() => {
+                links.clearFeedback();
+                setStep('add');
+              }}>
+                <UserRoundPlus size={18} />Add contact
+              </button>
+              <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={ShareContact} />
+              {links.feedback}
+              {requestLabel && <button className="win-recipient-action" disabled={working}
+                onClick={() => setStep('requests')}><Inbox size={18} />{requestLabel}</button>}
+            </div>}
+            <div>
+              {recipients.map(person => <button key={person.id} className="win-member" disabled={working}
+                aria-label={person.bot ? person.name + ', Bot' : person.name} onClick={() => select(person.id)}>
+                <Avatar person={person} size={34} /><bdi className="win-truncate">{person.name}</bdi>
+              </button>)}
+              {!recipients.length && <p>{filter.trim() ? 'No matches' : 'No contacts yet.'}</p>}
+            </div>
+          </>)}
+        {(review || step === 'add') && links.feedback}
+        {requestsOnly && requests.outgoing.length > 0 && <>
+          <h2>Awaiting approval</h2>
+          {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
+        </>}
+      </div>
+    </div>
+    {toast}
+  </>;
+  return mode === 'message' ? <Sheet title={title} busy={working} dismiss={dismiss}>{picker}</Sheet> : picker;
 }

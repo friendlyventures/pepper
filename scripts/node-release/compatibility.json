@@ -1,5 +1,5 @@
 {
-  "version": "1.1.5",
+  "version": "1.1.6",
   "minimum": "0.66.0",
-  "notes": "Fix missed incoming voice calls when someone hangs up and calls again right away. Updated apps can tell when a device has shown the incoming call. For calls between different homes, update both nodes to get that confirmation."
+  "notes": "Fix a problem where calling back right away could give you a busy signal while the other node was still ending the first call. An incoming call alert also no longer keeps an inactive device marked as active."
 }

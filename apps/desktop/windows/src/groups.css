@@ -1,15 +1,8 @@
-.win-action.win-group-create {
-  width: 100%;
-  min-height: 34px;
-  background: var(--selection);
-  font-size: 14px;
-}
 .win-group-invitation { display: grid; gap: 6px; }
 .win-group-row { display: flex; align-items: center; gap: 8px; }
-.win-group-row > h1 { flex: 1; }
 .win-group-row > button { flex-shrink: 0; }
 .win-group-picker .win-new-group { gap: 8px; }
-.win-group-picker .win-members { display: grid; max-height: none; gap: 2px; }
+.win-group-picker .win-members { display: grid; overflow: visible; max-height: none; gap: 2px; }
 .win-group-picker .win-member { padding-inline: 6px; gap: 8px; }
 .win-group-picker .win-member > bdi { flex: 1; text-align: start; }
 .win-group-circle { color: var(--muted); flex: none; }
@@ -24,14 +17,6 @@
   border-radius: 50%;
   flex: none;
 }
-.win-icon.win-group-back {
-  position: absolute;
-  top: 5px;
-  left: 6px;
-  color: var(--muted);
-  background: var(--background);
-}
-.win-detail:has(> .win-center .win-group-picker) > .win-close { display: none; }
 .win-group-entry { display: grid; gap: 4px; }
 .win-group-confirm { justify-content: flex-end; }
 .win-profile-body > .win-form.win-profile-members { gap: 12px; }

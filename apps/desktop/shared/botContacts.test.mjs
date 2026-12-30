@@ -14,6 +14,15 @@ const bot = { id: 'bot', name: 'Scout', bot: { operator: 'Trails', status: 'conn
 const group = { id: 'team', name: 'Team', group: { members: [owner], creator: owner.id } };
 const chat = { account: owner, bots: {}, contacts: [group, human, bot] };
 
+test('compose searches all eligible chats, while the directory lists people only', () => {
+  const saved = { id: 'saved', name: 'Saved Messages', saved: true };
+  const past = { ...human, id: 'past', deleted: true };
+  const contacts = Object.freeze([group, human, past, bot, owner, saved]);
+  assert.deepEqual(newChatContacts(contacts, ''), [saved, owner, human, bot, group]);
+  assert.deepEqual(newChatContacts(contacts, ' SCOUT ', true), [human]);
+  assert.deepEqual(newChatContacts(contacts, '', true), [owner, human]);
+});
+
 test('a bot with the same name as a contact can never enter a normal invitation or new group', () => {
   assert.deepEqual(newChatContacts(chat.contacts, 'scout'), [human, bot]);
   const selected = [human.id, bot.id];

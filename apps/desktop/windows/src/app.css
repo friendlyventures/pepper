@@ -662,7 +662,7 @@ button.win-pending:hover { color: var(--primary); }
 .win-action.primary { color: var(--onPrimary); background: var(--primary); }
 .win-action.primary:not(:disabled):hover { background: var(--primaryHover); }
 .win-action.primary:focus-visible { outline-color: var(--onPrimary); outline-offset: -4px; }
-.win-settings { margin-top: 41px; padding-top: 0; }
+.win-settings { padding-top: 4px; }
 .win-settings > .win-preferences { margin-top: 0; }
 .win-settings .win-preferences { width: min(100%, 420px); }
 .win-identity { display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }

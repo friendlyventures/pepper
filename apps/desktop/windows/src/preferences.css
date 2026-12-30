@@ -1,4 +1,4 @@
-.win-settings.win-account-pane { padding-top: 16px; }
+.win-settings.win-account-pane { padding-top: 4px; }
 .win-invitations.win-form { margin-top: 0; width: min(100%, 420px); }
 .win-form.win-invitations code { color: var(--text); text-align: center; font-size: 24px; letter-spacing: 4px; }
 .win-invitation-toast {
@@ -18,7 +18,7 @@
   border-radius: 18px;
   font-size: 13px;
 }
-.win-contacts[data-reviewing=true] { margin-top: 0; }
+
 .win-contacts .win-person > div, .win-contacts .win-group-row > div { min-width: 0; overflow-wrap: anywhere; }
 .win-contacts summary { width: fit-content; color: var(--primary); font-size: 13px; line-height: 24px; cursor: pointer; }
 .win-contacts .win-request { display: flex; flex-direction: column; gap: 6px; }
@@ -268,3 +268,40 @@
 .win-palettes button:hover .win-theme-frame { border-color: var(--muted); }
 .win-palettes button[aria-pressed=true] { color: var(--text); font-weight: 600; }
 .win-palettes button[aria-pressed=true] .win-theme-frame { border-color: var(--primary); }
+
+.win-contacts.win-form, .win-group-picker.win-form {
+  margin: 0 auto;
+  width: min(100%, 428px);
+  gap: 8px;
+}
+.win-recipient-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  width: min(100% - 32px, 428px);
+  margin: 0 auto 4px;
+  min-height: 32px;
+  color: var(--muted);
+  background: var(--surface);
+  border-radius: 16px;
+}
+.win-recipient-search label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: text; }
+.win-recipient-search .win-icon { width: 24px; height: 24px; color: var(--muted); }
+.win-recipient-search input { flex: 1; color: var(--text); outline: none; }
+.win-recipient-search:focus-within { box-shadow: inset 0 0 0 1px var(--primary); }
+.win-recipient-actions::after { content: ""; display: block; margin: 6px 0 0 46px; border-bottom: 1px solid var(--line); }
+.win-recipient-action, .win-contacts .win-member {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  gap: 12px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.win-recipient-action { color: var(--primary); }
+.win-recipient-action svg { margin-inline: 8px; }
+.win-recipient-action:enabled:hover { background-color: var(--surface); }
+.win-contacts .win-member { min-height: 46px; }

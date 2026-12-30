@@ -120,6 +120,18 @@ async function capture() {
     await page.loadFile(entry, { query: { id } });
     await page.executeJavaScript('document.fonts.ready.then(() => true)');
     await delay(800);
+    if (id.startsWith('new-message-')) await page.executeJavaScript(`(() => {
+      const sheet = document.querySelector('dialog[open][aria-label="New message"]');
+      const list = sheet?.querySelector('.win-center');
+      const title = sheet?.querySelector('h1');
+      const search = sheet?.querySelector('input[aria-label="Search contacts"]');
+      if (!title || !search || document.activeElement !== search || !list || list.scrollTop !== 0 ||
+          title.getBoundingClientRect().top < sheet.getBoundingClientRect().top) throw Error('Clipped or unfocused New message');
+      const fixed = search.getBoundingClientRect().top;
+      list.scrollTop = list.scrollHeight;
+      if (!list.scrollTop || search.getBoundingClientRect().top !== fixed) throw Error('Search moved with recipients');
+      list.scrollTop = 0;
+    })()`);
     if (id.startsWith('settings-nav-')) await page.executeJavaScript('window.verifySettings()');
     if (id.startsWith('sidebar-')) await page.executeJavaScript('window.verifySidebar()');
     if (id.startsWith('calls-')) await page.executeJavaScript('window.verifyCalls()');

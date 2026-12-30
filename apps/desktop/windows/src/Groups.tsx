@@ -4,8 +4,9 @@ import { joinAudience } from '../../../mobile/profileBio';
 import { BotBadge, BotReview } from './Bots';
 import { groupBotAccess } from '../../../mobile/bots';
 import { Dialog } from './Dialog';
+import { PanelHeader, Sheet } from './Sheet';
 import { useEffect, useState } from 'react';
-import { Camera, Check, ChevronLeft, ChevronRight, Circle, X } from 'lucide-react';
+import { Camera, Check, ChevronRight, Circle, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import { maxMembers, useGroupDetails } from '../../shared/useGroupDetails';
 import './groups.css';
@@ -52,23 +53,10 @@ export function Invitations({ actions, select, working, replies }: {
   </>;
 }
 
-export function GroupPicker({ actions, cancel, done, existing }: {
-  actions: GroupActions; cancel: () => void; done: (id: string) => void; existing?: Group;
+export function GroupPicker({ actions, cancel, done, existing, nested }: {
+  actions: GroupActions; cancel: () => void; done: (id: string) => void; existing?: Group; nested?: boolean;
 }) {
   const { working, perform, feedback } = useAction();
-  useEffect(() => {
-    if (existing) return;
-    function back(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
-      if (event.key === 'Escape' || event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
-        event.preventDefault();
-        if (!working) cancel();
-      }
-    }
-    window.addEventListener('keydown', back, true);
-    return () => window.removeEventListener('keydown', back, true);
-  }, [working, cancel, existing]);
-
   const [botId, setBotId] = useState<string>();
   const [botBusy, setBotBusy] = useState(false);
   const chat = useChat();
@@ -99,68 +87,68 @@ export function GroupPicker({ actions, cancel, done, existing }: {
     if (members.includes(id)) setPicked(members.filter(member => member !== id));
     else if (count < maxMembers) setPicked([...members, id]);
   }
-  const form = <form className="win-form win-group-picker" onSubmit={e => {
-    e.preventDefault();
-    if (valid) void perform(async () => {
-      if (existing) {
-        await actions.add(existing.id, members);
-        done(existing.id);
-      } else {
-        const created = await actions.create(members, name || undefined, photo);
-        done(created.id);
-      }
-      return '';
-    });
-  }}>
-    <button type="button" className="win-icon win-group-back" aria-label="Back" disabled={working}
-      onClick={cancel}><ChevronLeft size={17}/></button>
-    <div className="win-group-row">
-      <h1>{existing ? 'Add members' : 'New group'}</h1>
-      <button className="win-action primary" disabled={!valid}>{existing ? 'Invite' : 'Create'}</button>
-    </div>
-    {!existing && <div className="win-new-group">
-      <div className="win-draft-avatar">
-        {actions.canCreateGroupPhoto ? <PhotoPicker disabled={working} label={photo ? 'Change group photo' : 'Add group photo'}
-          perform={perform} failure="Couldn’t open the photo. Try a JPEG, PNG or WebP under 40 MB."
-          pick={async image => { setPhoto(image); return ''; }}>
-          {avatar}<span><Camera size={12}/></span>
-        </PhotoPicker> : avatar}
-        {photo && <button type="button" disabled={working} title="Remove group photo" aria-label="Remove group photo"
-          className="win-remove-avatar" onClick={() => setPhoto(undefined)}><X size={13}/></button>}
-      </div>
-      <input className="win-field" value={title} autoFocus aria-invalid={invalid} disabled={working}
-        placeholder={members.length ? 'Group name (optional)' : 'Group name'} aria-label="Group name"
-        onChange={e => setTitle(e.target.value)}/>
-    </div>}
-    {invalid && <p role="alert">Choose a shorter name without special formatting.</p>}
-    {!existing && !members.length && <p>Choose contacts or name a group just for you.</p>}
-    {existing && chat.messages.some(m => m.recipient === existing.id) &&
-      <p>People can see chat history. {groupBotAccess}</p>}
-    {feedback}
-    <div className="win-members-heading"><h2>Members</h2><span>{count} of {maxMembers}</span></div>
-    {eligible.length > 0 && <input className="win-field" type="search" disabled={working} placeholder="Search contacts" autoFocus={!!existing} data-initial-focus={!!existing}
-      aria-label="Search contacts" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
-        if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+  const heading = existing ? 'Add members' : 'New group';
+  return <Sheet title={heading} busy={working} dismiss={cancel}>
+    <PanelHeader title={heading} back={nested} dismiss={cancel} busy={working} action={
+      <button form="win-group-editor" className="win-action primary" disabled={!valid}>{existing ? 'Invite' : 'Create'}</button>
+    } />
+    <div className="win-center win-settings">
+      <form id="win-group-editor" className="win-form win-group-picker" onSubmit={e => {
         e.preventDefault();
-        if (visible.length === 1) toggle(visible[0]);
-      }} />}
-    <div className="win-members">
-      {visible.map(p => {
-        const selected = members.includes(p.id);
-        return <button className="win-member" type="button" key={p.id} role={p.bot ? undefined : 'checkbox'} aria-checked={p.bot ? undefined : selected}
-          disabled={locked(p)} title={p.id} onClick={() => toggle(p)}>
-          <Avatar person={p} size={32}/><bdi className="win-truncate">{p.name}</bdi>
-          {eligible.some(other => other.id !== p.id && other.name.toLowerCase() === p.name.toLowerCase()) &&
-            <small>{p.id.slice(0, 6)}</small>}
-          {p.bot ? <BotBadge/> : selected ? <span className="win-group-check"><Check size={13} strokeWidth={3}/></span> :
-            <Circle size={18} className="win-group-circle"/>}
-        </button>;
-      })}
-      {!visible.length && <p>{eligible.length ? 'No matches' : 'No more contacts to invite.'}</p>}
+        if (valid) void perform(async () => {
+          if (existing) {
+            await actions.add(existing.id, members);
+            done(existing.id);
+          } else {
+            const created = await actions.create(members, name || undefined, photo);
+            done(created.id);
+          }
+          return '';
+        });
+      }}>
+        {!existing && <div className="win-new-group">
+          <div className="win-draft-avatar">
+            {actions.canCreateGroupPhoto ? <PhotoPicker disabled={working} label={photo ? 'Change group photo' : 'Add group photo'}
+              perform={perform} failure="Couldn’t open the photo. Try a JPEG, PNG or WebP under 40 MB."
+              pick={async image => { setPhoto(image); return ''; }}>
+              {avatar}<span><Camera size={12}/></span>
+            </PhotoPicker> : avatar}
+            {photo && <button type="button" disabled={working} title="Remove group photo" aria-label="Remove group photo"
+              className="win-remove-avatar" onClick={() => setPhoto(undefined)}><X size={13}/></button>}
+          </div>
+          <input className="win-field" value={title} data-initial-focus autoFocus aria-invalid={invalid} disabled={working}
+            placeholder={members.length ? 'Group name (optional)' : 'Group name'} aria-label="Group name"
+            onChange={e => setTitle(e.target.value)}/>
+        </div>}
+        {invalid && <p role="alert">Choose a shorter name without special formatting.</p>}
+        {!existing && !members.length && <p>Choose contacts or name a group just for you.</p>}
+        {existing && chat.messages.some(m => m.recipient === existing.id) &&
+          <p>People can see chat history. {groupBotAccess}</p>}
+        {feedback}
+        <div className="win-members-heading"><h2>Members</h2><span>{count} of {maxMembers}</span></div>
+        {eligible.length > 0 && <input className="win-field" type="search" disabled={working} placeholder="Search contacts" autoFocus={!!existing} data-initial-focus={!!existing}
+          aria-label="Search contacts" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
+            if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (visible.length === 1) toggle(visible[0]);
+          }} />}
+        <div className="win-members">
+          {visible.map(p => {
+            const selected = members.includes(p.id);
+            return <button className="win-member" type="button" key={p.id} role={p.bot ? undefined : 'checkbox'} aria-checked={p.bot ? undefined : selected}
+              disabled={locked(p)} title={p.id} onClick={() => toggle(p)}>
+              <Avatar person={p} size={32}/><bdi className="win-truncate">{p.name}</bdi>
+              {eligible.some(other => other.id !== p.id && other.name.toLowerCase() === p.name.toLowerCase()) &&
+                <small>{p.id.slice(0, 6)}</small>}
+              {p.bot ? <BotBadge/> : selected ? <span className="win-group-check"><Check size={13} strokeWidth={3}/></span> :
+                <Circle size={18} className="win-group-circle"/>}
+            </button>;
+          })}
+          {!visible.length && <p>{eligible.length ? 'No matches' : 'No more contacts to invite.'}</p>}
+        </div>
+      </form>
     </div>
-  </form>;
-  return existing ? <Dialog key="members" className="win-add-members" aria-label="Add members"
-    busy={working} dismiss={cancel}>{form}</Dialog> : form;
+  </Sheet>;
 }
 
 function MemberPresence({ person }: { person: Person }) {

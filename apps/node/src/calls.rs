@@ -880,8 +880,10 @@ impl Hub {
                 }
             }
         }
+        // A delayed presentation receipt is not a foreground heartbeat.
+        let renew = !native_winner && !matches!(request, Request::Ringing { .. });
         let after = self.apply(home, me, device, request, time)?;
-        if !native_winner
+        if renew
             && let Some(lease) = self.members.get_mut(&me).unwrap().leases.get_mut(&device)
             && lease.until > time
         {
@@ -1103,8 +1105,9 @@ mod tests {
             probe: None,
         };
         let now = now();
+        // Only one millisecond remains on the laptop's foreground lease.
+        hub.handle(&b, &laptop, sync(), now - LEASE_MS + 1)?;
         hub.handle(&a, &phone, sync(), now)?;
-        hub.handle(&b, &laptop, sync(), now)?;
         let id = Uuid::new_v4();
         hub.handle(
             &a,
@@ -1118,10 +1121,8 @@ mod tests {
         )?;
         wake.borrow_and_update();
         let t = now + RING_MS;
-        // Simulate backgrounding near the end of a lease.
-        for lease in hub.members.get_mut(&bob).unwrap().leases.values_mut() {
-            lease.until = now + 1;
-        }
+        // Receipt confirms the alert, not that the app is still foreground.
+        hub.handle(&b, &laptop, Request::Ringing { id }, now)?;
         hub.expire(now + 2)?;
         assert!(
             hub.handle(

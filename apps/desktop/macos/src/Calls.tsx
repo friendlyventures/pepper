@@ -174,7 +174,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
   // Keep the presentation unobscured. Only float over moving camera footage.
   const floating = remote === 'camera';
   const local = CallVideo && preview && <View style={floating ? styles.preview : styles.smallPreview}>
-    <CallVideo style={s.fill} local callId={id} contentFit="cover" pointerEvents="none"
+    <CallVideo style={s.fill} local callId={id} contentFit="cover"
       accessibilityLabel="Your camera preview"/>
   </View>;
   return <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { top, padding: 8, backgroundColor: '#19171d', overflow: 'hidden' }]}
@@ -207,7 +207,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     {screen ? <Presentation callId={id} name={name} width={width} height={height} screenKey={screenKey} saved={saved}/>
     : showing && CallVideo ? <View style={[s.fill, { backgroundColor: 'black', overflow: 'hidden' }]}>
       <CallVideo callId={id} local={false} contentFit="cover"
-        style={s.fill} pointerEvents="none" accessibilityLabel={name + ' camera'}/>
+        style={s.fill} accessibilityLabel={name + ' camera'}/>
       {floating && local}
     </View> : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
       {peer && !roster.length && <Avatar person={peer} size={compact ? 80 : 156}/>}
