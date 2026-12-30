@@ -65,7 +65,8 @@ public final class PepperIrohModule: Module {
       let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
       return modes?.contains("audio") == true
     }
-    Constant("videoSupported") { AppleVisualSession.supported }
+    Constant("videoSupported") { AppleVisualSession.cameraAvailable }
+    Constant("flipCameraSupported") { AppleVisualSession.supported && AppleCamera.Permission.system.canFlip }
     Constant("screenReceiveSupported") { AppleVisualSession.supported }
     Constant("screenSendSupported") { Self.canShare }
     View(PepperCallVideo.self) {

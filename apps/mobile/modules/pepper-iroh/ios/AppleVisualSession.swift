@@ -46,12 +46,16 @@ private struct VideoPort {
 }
 
 @MainActor final class AppleVisualSession {
-  // This describes the native build. Do not enumerate cameras or prompt
-  // before an explicit action. The active direct generation gates each track.
+  // A headless Mac can still share or receive a screen. Keep the build
+  // gate separate from the current camera inventory and user consent.
   nonisolated static let supported = ["NSMicrophoneUsageDescription", "NSCameraUsageDescription"].allSatisfy {
     guard let purpose = Bundle.main.object(forInfoDictionaryKey: $0) as? String else { return false }
     return !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
+  nonisolated static var cameraAvailable: Bool {
+    supported && AppleCamera.Permission.system.present(.front)
+  }
+
   nonisolated static let inactive: [String: Any] = [
     "ready": false, "generation": 0, "local": "off", "remote": "off"
   ]
@@ -163,7 +167,7 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard screen == nil else { resolve(false); return }
+    guard screen == nil, permission.present(.front) else { resolve(false); return }
     guard foreground, reconcile() != nil, camera == nil, completion == nil else { resolve(false); return }
     completion = resolve
     attempt += 1
@@ -182,7 +186,8 @@ private struct VideoPort {
   }
 
   private func startCamera(_ ticket: Int) {
-    guard foreground, reconcile() != nil, attempt == ticket, permission.status() == .authorized,
+    guard foreground, reconcile() != nil, attempt == ticket, permission.present(.front),
+          permission.status() == .authorized,
           let epoch = port.source("camera", generation: generation) else { stopCamera(); return }
     self.epoch = epoch
     position = .front
@@ -218,7 +223,7 @@ private struct VideoPort {
 
   #if os(iOS)
   func flip(_ resolve: @escaping AppleVoiceSession.Resolve) {
-    guard reconcile() != nil, let camera, camera.state == .sending,
+    guard reconcile() != nil, permission.canFlip, let camera, camera.state == .sending,
           completion == nil else { resolve(false); return }
     completion = resolve
     position = position == .front ? .back : .front

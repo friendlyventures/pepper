@@ -26,7 +26,7 @@ final class AppleCameraCapture: NSObject, AppleCameraSource, AVCaptureVideoDataO
              active: @escaping () -> Bool, interrupted: @escaping () -> Void,
              frame: @escaping (CVPixelBuffer, CMTime, Int, Bool) -> Void) -> Bool {
     guard active(), AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-          let device = choose(position), let input = try? AVCaptureDeviceInput(device: device),
+          let device = Self.choose(position), let input = try? AVCaptureDeviceInput(device: device),
           active() else { return false }
     let session = AVCaptureSession()
     self.session = session
@@ -89,14 +89,16 @@ final class AppleCameraCapture: NSObject, AppleCameraSource, AVCaptureVideoDataO
     return session.isRunning
   }
 
-  private func choose(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-    if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) {
+  // Discovery only. The separate start path is the only place that
+  // constructs an input, after permission and the current call grant.
+  static func choose(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+    if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position), device.isConnected {
       return device
     }
     #if os(macOS)
     // Desktop webcams can have unspecified position. Never substitute the
     // other side on a phone, or mirror an unknown camera.
-    if position == .front, let device = AVCaptureDevice.default(for: .video),
+    if position == .front, let device = AVCaptureDevice.default(for: .video), device.isConnected,
        device.position != .back, device.deviceType != .deskViewCamera { return device }
     #endif
     return nil

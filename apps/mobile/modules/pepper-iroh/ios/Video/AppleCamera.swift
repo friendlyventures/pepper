@@ -11,10 +11,14 @@ import AppKit
   enum State { case requesting, previewing, sending, stopped, denied, unavailable, interrupted }
 
   struct Permission {
+    let present: (AVCaptureDevice.Position) -> Bool
     let status: () -> AVAuthorizationStatus
     let request: (@escaping @Sendable (Bool) -> Void) -> Void
 
+    var canFlip: Bool { present(.front) && present(.back) }
+
     static let system = Permission(
+      present: { AppleCameraCapture.choose($0) != nil },
       status: {
         guard let reason = Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String,
               !reason.isEmpty else { return .denied }
@@ -73,6 +77,7 @@ import AppKit
   func start(position: AVCaptureDevice.Position, sending: Bool, bitrate: Int) {
     guard !closed, foreground, current == nil, position == .front || position == .back,
           bitrate > 0, bitrate <= Int(Int32.max) else { return }
+    guard permission.present(position) else { change(.unavailable); return }
     let run = CameraRun(position: position, bitrate: bitrate, source: makeSource())
     current = run
     change(.requesting)

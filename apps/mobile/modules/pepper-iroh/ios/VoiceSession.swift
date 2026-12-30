@@ -124,7 +124,8 @@ final class AppleVoiceSession {
   // negotiate a visual channel for receiving, but never starts the camera.
   func permission(_ resolve: @escaping Resolve, video: Bool = false) {
     queue.async { [self] in
-      guard !invalid, foreground, call == nil, !requesting, !video || videoSupported else {
+      guard !invalid, foreground, call == nil, !requesting,
+            !video || (videoSupported && cameraPermission.present(.front)) else {
         resolve(false)
         return
       }
@@ -135,7 +136,8 @@ final class AppleVoiceSession {
         self.queue.async {
           self.requesting = false
           let ok = granted && !self.invalid && self.foreground && ticket == self.generation &&
-            self.authorized() && (!video || self.cameraPermission.status() == .authorized)
+            self.authorized() && (!video || (self.cameraPermission.present(.front) &&
+                                            self.cameraPermission.status() == .authorized))
           if ok { self.consent = .now() + 60 }
           resolve(ok)
         }
@@ -143,6 +145,7 @@ final class AppleVoiceSession {
       let afterMic: (Bool) -> Void = { granted in
         self.queue.async {
           guard granted, video, !self.invalid, self.foreground, ticket == self.generation,
+                self.cameraPermission.present(.front),
                 self.cameraPermission.status() == .notDetermined else { finish(granted); return }
           self.cameraPermission.request { granted in finish(granted) }
         }

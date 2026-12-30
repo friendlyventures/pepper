@@ -84,7 +84,7 @@ private final class Source: AppleCameraSource {
   var grant: ((Bool) -> Void)?
   var results = [Bool]()
   let session = AppleVisualSession(id: id, handle: 10,
-    permission: .init(status: { permission }, request: { grant = $0 }), makeSource: { source })
+    permission: .init(present: { _ in true }, status: { permission }, request: { grant = $0 }), makeSource: { source })
   func start() { session.setCamera(true) { results.append($0 as! Bool) } }
   func until(_ ok: () -> Bool) {
     let end = Date().addingTimeInterval(3)

@@ -1,9 +1,18 @@
+import Dispatch
+
 extension PepperIroh {
   @objc func constantsToExport() -> [AnyHashable: Any] {
     ["groupVoiceSupported": AppleVoiceSession.groupVoiceSupported,
-     "videoSupported": AppleVisualSession.supported,
+     "videoSupported": AppleVisualSession.cameraAvailable,
      "screenReceiveSupported": AppleVisualSession.supported,
      "screenSendSupported": AppleVisualSession.supported && CallScreen.available]
+  }
+
+  // React Native snapshots constants once. Recheck external webcams
+  // off the UI and audio queues when refreshing idle call capabilities.
+  @objc(voiceCameraAvailable:reject:)
+  func voiceCameraAvailable(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .utility).async { resolve(AppleVisualSession.cameraAvailable) }
   }
 
   @objc(voiceMediaPermission:reject:)
