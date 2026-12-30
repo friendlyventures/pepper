@@ -383,7 +383,13 @@ async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Resul
         format!("http://{}", relay.http_addr().unwrap()).parse()?,
     ])
     .map_err(anyhow::Error::msg)?;
-    for protocol in [PROTOCOL, MEDIA_PROTOCOL, RINGBACK_PROTOCOL] {
+    for (protocol, video) in [
+        (PROTOCOL, false),
+        (MEDIA_PROTOCOL, false),
+        (RINGBACK_PROTOCOL, false),
+        (MEDIA_PROTOCOL, true),
+        (RINGBACK_PROTOCOL, true),
+    ] {
         let dir = tempfile::tempdir()?;
         let a = Store::open(&dir.path().join("a"), Some("Caller"))?;
         let b = Store::open(&dir.path().join("b"), Some("Callee"))?;
@@ -421,14 +427,26 @@ async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Resul
             ring(&b, &phone.token, phone.registration.clone()).await?["status"],
             200
         );
+        if video || protocol == PROTOCOL {
+            let mut sync = media_sync(true);
+            sync["ringVideo"] = json!(true);
+            assert_eq!(call(&b, &phone.token, sync).await?["status"], 200);
+            // Drop foreground video. The registered route alone must qualify.
+            call(&b, &phone.token, json!({"action":"sync"})).await?;
+        }
         let mut probe = media_sync(true);
         probe["probe"] = json!(bob);
+        let peers = call(&a, &caller, probe).await?;
+        assert_eq!(peers["body"]["peers"], json!([bob]));
         assert_eq!(
-            call(&a, &caller, probe).await?["body"]["peers"],
-            json!([bob])
+            peers["body"]["videoPeers"],
+            if video { json!([bob]) } else { json!([]) }
         );
         let id = Uuid::new_v4();
-        let invite = json!({"action":"invite","id":id,"peer":bob});
+        let mut invite = json!({"action":"invite","id":id,"peer":bob});
+        if video {
+            invite["mode"] = json!("video");
+        }
         assert_eq!(call(&a, &caller, invite).await?["status"], 200);
         let event = &timeout(limit, sink.recv()).await?.unwrap()["event"];
         phone.act(&b, event, json!({"action":"resolve"})).await?;
@@ -441,12 +459,28 @@ async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Resul
         let initial = call(&a, &caller, media_sync(true)).await?;
         assert_eq!(initial["body"]["active"]["state"], "connected");
         assert!(initial["body"]["active"].get("peerMedia").is_none());
+        if video {
+            assert_eq!(initial["body"]["active"]["camera"], false);
+        }
 
         let signal = |data| json!({"action":"signal","id":id,"generation":1,"data":data});
         assert_eq!(phone.act(&b, event, signal("phone")).await?["status"], 200);
         callee_wake.borrow_and_update();
         assert_eq!(call(&a, &caller, signal("caller")).await?["status"], 200);
-        timeout(limit, callee_wake.changed()).await??;
+        // A video caller also publishes a camera-off change on Answer,
+        // which can wake the callee before its audio signal arrives.
+        timeout(limit, async {
+            loop {
+                callee_wake.changed().await?;
+                let state = phone
+                    .act(&b, event, json!({"action":"sync","id":id}))
+                    .await?;
+                if state["body"]["active"]["signal"]["data"] == "caller" {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await??;
 
         let mut adopt = media_sync(true);
         adopt["adoptVisual"] = json!({"id":id,"event":event});
@@ -454,7 +488,13 @@ async fn federated_system_answer_adds_visuals_only_on_media_protocols() -> Resul
         if protocol == PROTOCOL {
             assert_eq!(upgraded["status"], 409);
         } else {
+            assert_eq!(
+                upgraded["status"], 200,
+                "video={video}, protocol={protocol:?}"
+            );
             assert_eq!(upgraded["body"]["active"]["adoptVisual"], true);
+            assert_eq!(upgraded["body"]["active"]["camera"], false);
+            assert_eq!(upgraded["body"]["active"]["peerCamera"], false);
             assert_eq!(
                 upgraded["body"]["active"]["peerMedia"],
                 media_sync(true)["media"]
@@ -567,5 +607,182 @@ async fn native_ring_tracks_foreground_and_stops_on_rotation_or_revocation() -> 
     assert!(closed["body"]["active"].is_null());
     assert_eq!(closed["body"]["history"][1]["outcome"], "interrupted");
     assert_eq!(next(&mut sink).await?["action"], "stop");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sleeping_video_requires_registration_and_answers_only_audio() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("b");
+    let a = Store::open(&root.path().join("a"), Some("A"))?;
+    let b = Store::open(&path, Some("B"))?;
+    let (alice, bob) = (a.account.id, b.account.id);
+    let caller = a.test_device()?;
+    a.peer(bob, "B")?;
+    b.peer(alice, "A")?;
+    let a = Shared::new(a);
+    let (phone, old) = {
+        let b = Shared::new(b);
+        let _sink = b.enable_test_rings().await?;
+        let phone = Phone::new(&b, 1).await?;
+        let old = Phone::new(&b, 2).await?;
+        for p in [&phone, &old] {
+            assert_eq!(
+                ring(&b, &p.token, p.registration.clone()).await?["status"],
+                200
+            );
+        }
+        for invalid in [
+            json!({"action":"sync","ringVideo":null}),
+            json!({"action":"sync","ringVideo":true}),
+            json!({"action":"sync","holding":Uuid::new_v4(),"ringVideo":false}),
+        ] {
+            assert_ne!(call(&b, &old.token, invalid).await?["status"], 200);
+        }
+        let mut sync = media_sync(true);
+        sync["ringVideo"] = json!(true);
+        assert_eq!(
+            call(&b, &phone.token, sync).await?["body"]["callsRingVideo"],
+            1
+        );
+        assert_eq!(
+            ring(&b, &phone.token, phone.registration.clone()).await?["status"],
+            200
+        );
+        (phone, old)
+    };
+    // Both devices asleep after restart. The old worker must not be woken.
+    let mut b = Store::open(&path, None)?;
+    b.set_inviter(alice, a.clone());
+    let b = Shared::new(b);
+    let mut sink = b.enable_test_rings().await?;
+    let mut probe = media_sync(true);
+    probe["probe"] = json!(bob);
+    assert_eq!(
+        call(&a, &caller, probe.clone()).await?["body"]["videoPeers"],
+        json!([bob])
+    );
+    let id = Uuid::new_v4();
+    let invite = json!({"action":"invite","id":id,"mode":"video","peer":bob});
+    assert_eq!(call(&a, &caller, invite).await?["status"], 200);
+    let push = next(&mut sink).await?;
+    assert_eq!(push["route"], phone.route);
+    assert_eq!(push.as_object().unwrap().len(), 5);
+    let event = &push["event"];
+    let resolve = json!({"action":"resolve"});
+    assert!(old.act(&b, event, resolve.clone()).await?["body"]["active"].is_null());
+    let page = phone.act(&b, event, resolve).await?;
+    assert_eq!(page["body"]["active"]["mode"], "video");
+    assert_eq!(page["body"]["callsRingVideo"], 1);
+    assert_ne!(
+        phone
+            .act(&b, event, json!({"action":"accept","id":id,"mode":"video"}))
+            .await?["status"],
+        200
+    );
+    let accepted = phone
+        .act(&b, event, json!({"action":"accept","id":id}))
+        .await?;
+    assert_eq!(accepted["body"]["active"]["state"], "connected");
+    assert!(accepted["body"]["active"].get("camera").is_none());
+    for stale in [
+        json!({"action":"accept","id":id,"mode":"video"}),
+        json!({"action":"signal","id":id,"generation":1,"data":"foreground"}),
+        json!({"action":"end","id":id}),
+    ] {
+        assert_eq!(call(&b, &phone.token, stale).await?["status"], 409);
+    }
+    assert!(call(&b, &old.token, media_sync(true)).await?["body"]["active"].is_null());
+    let active = call(&a, &caller, media_sync(true)).await?;
+    assert_eq!(active["body"]["active"]["camera"], false);
+    assert!(active["body"]["active"].get("peerMedia").is_none());
+    let enable = json!({"action":"camera","id":id,"enabled":true});
+    assert_eq!(call(&a, &caller, enable.clone()).await?["status"], 409);
+    assert_ne!(phone.act(&b, event, enable).await?["status"], 200);
+    assert!(sink.try_recv().is_err());
+    assert_eq!(
+        phone
+            .act(&b, event, json!({"action":"end","id":id}))
+            .await?["status"],
+        200
+    );
+    let off = json!({"action":"sync","ringVideo":false});
+    for p in [&old, &phone] {
+        assert_eq!(call(&b, &p.token, off.clone()).await?["status"], 200);
+    }
+    assert_eq!(
+        call(&a, &caller, probe).await?["body"]["videoPeers"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn video_presentation_suppresses_only_this_phones_wake() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = Store::open(&root.path().join("a"), Some("A"))?;
+    let mut b = Store::open(&root.path().join("b"), Some("B"))?;
+    let (alice, bob) = (a.account.id, b.account.id);
+    let caller = a.test_device()?;
+    a.peer(bob, "B")?;
+    b.peer(alice, "A")?;
+    let a = Shared::new(a);
+    b.set_inviter(alice, a.clone());
+    let b = Shared::new(b);
+    let mut sink = b.enable_test_rings().await?;
+    let front = Phone::new(&b, 1).await?;
+    let asleep = Phone::new(&b, 2).await?;
+    let mut sync = media_sync(true);
+    sync["ringVideo"] = json!(true);
+    for p in [&front, &asleep] {
+        ring(&b, &p.token, p.registration.clone()).await?;
+        assert_eq!(call(&b, &p.token, sync.clone()).await?["status"], 200);
+    }
+    call(&a, &caller, media_sync(true)).await?;
+    let id = Uuid::new_v4();
+    assert_eq!(
+        call(
+            &a,
+            &caller,
+            json!({"action":"invite","mode":"video","id":id,"peer":bob})
+        )
+        .await?["status"],
+        200
+    );
+    let foreground = call(&b, &front.token, sync).await?;
+    assert_eq!(foreground["body"]["active"]["id"], id.to_string());
+    assert!(foreground["body"]["active"].get("ringEvent").is_none());
+    let ack = |id| json!({"action":"ringing","id":id});
+    assert_eq!(
+        call(&b, &asleep.token, ack(Uuid::new_v4())).await?["status"],
+        409
+    );
+    assert_eq!(call(&b, &front.token, ack(id)).await?["status"], 200);
+    let push = timeout(Duration::from_secs(4), sink.recv()).await?.unwrap();
+    assert_eq!(push["route"], asleep.route);
+    let event = &push["event"];
+    assert_eq!(
+        asleep.act(&b, event, json!({"action":"resolve"})).await?["body"]["active"]["mode"],
+        "video"
+    );
+    let answer = call(
+        &b,
+        &front.token,
+        json!({"action":"accept","id":id,"mode":"video"}),
+    )
+    .await?;
+    assert_eq!(answer["body"]["active"]["camera"], true);
+    assert_eq!(answer["body"]["active"]["peerCamera"], true);
+    assert!(answer["body"]["active"].get("ringEvent").is_none());
+    let stop = next(&mut sink).await?;
+    assert_eq!(stop["action"], "stop");
+    assert_eq!(stop["event"], *event);
+    assert!(
+        asleep
+            .act(&b, event, json!({"action":"accept","id":id}))
+            .await?["body"]["active"]
+            .is_null()
+    );
+    assert!(sink.try_recv().is_err());
     Ok(())
 }

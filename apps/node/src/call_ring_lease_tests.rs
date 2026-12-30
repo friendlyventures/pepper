@@ -3,6 +3,7 @@ use super::*;
 fn sync(holding: Option<Uuid>) -> Request {
     Request::Sync {
         adopt_visual: None,
+        ring_video: None,
         after: None,
         probe: None,
         holding,
