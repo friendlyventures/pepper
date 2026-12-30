@@ -2,6 +2,7 @@
 //! a stalled or unplugged camera. No COM pointers cross the callback boundary.
 use super::*;
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     ptr,
     sync::{
         Arc, OnceLock,
@@ -29,10 +30,10 @@ pub(super) fn present() -> bool {
     let Ok(_mf) = super::super::Foundation::start() else {
         return false;
     };
-    enumerate(false).is_ok_and(|(count, _)| count > 0)
+    enumerate().is_ok_and(|devices| !devices.is_empty())
 }
 
-fn enumerate(select: bool) -> Result<(u32, Option<IMFActivate>)> {
+fn enumerate() -> Result<Vec<IMFActivate>> {
     let attrs = attributes()?;
     unsafe {
         attrs.SetGUID(
@@ -47,15 +48,73 @@ fn enumerate(select: bool) -> Result<(u32, Option<IMFActivate>)> {
         }
         // This entire array of owned COM references is allocated by MF.
         let devices = std::slice::from_raw_parts_mut(list, count as usize);
-        let first = if select {
-            devices.first_mut().and_then(Option::take)
-        } else {
-            None
-        };
+        let result = devices.iter_mut().filter_map(Option::take).collect();
         ptr::drop_in_place(devices);
         CoTaskMemFree(Some(list.cast()));
-        Ok((count, first))
+        Ok(result)
     }
+}
+
+fn attribute(attrs: &IMFAttributes, key: &windows::core::GUID) -> Option<Vec<u16>> {
+    let mut value = vec![0; 4096];
+    let mut length = 0;
+    unsafe { attrs.GetString(key, &mut value, Some(&mut length)).ok()? };
+    value.truncate(length as usize);
+    (!value.is_empty()).then_some(value)
+}
+
+// Match across two enumerations by symbolic link, never by position or
+// friendly name. The link itself stays in the helper process.
+fn key(attrs: &IMFAttributes) -> Option<String> {
+    let link = attribute(
+        attrs,
+        &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+    )?;
+    let mut hash = DefaultHasher::new();
+    link.hash(&mut hash);
+    Some(format!("{:016x}", hash.finish()))
+}
+
+pub(super) fn options() -> Option<String> {
+    let _mf = super::super::Foundation::start().ok()?;
+    let mut choices = Vec::new();
+    for device in enumerate().ok()?.iter().take(16) {
+        let Some(id) = key(device) else { continue };
+        let name = attribute(device, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)
+            .map(|v| {
+                String::from_utf16_lossy(&v)
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        choices.push(serde_json::json!({"id": id, "name": name}));
+    }
+    serde_json::to_string(&choices).ok()
+}
+
+fn select<T>(
+    devices: impl IntoIterator<Item = T>,
+    id: &str,
+    identify: impl Fn(&T) -> Option<String>,
+) -> Result<T> {
+    let mut matching = devices
+        .into_iter()
+        .filter(|d| identify(d).as_deref() == Some(id));
+    let selected = matching.next().ok_or(E_FAIL)?;
+    require(matching.next().is_none())?;
+    Ok(selected)
+}
+
+#[test]
+fn camera_selection_survives_reordering_and_refuses_missing_or_ambiguous_sources() {
+    let identify = |s: &&str| Some(s.to_string());
+    assert_eq!(
+        select(["second", "first"], "first", identify).unwrap(),
+        "first"
+    );
+    assert!(select(["second"], "first", identify).is_err());
+    assert!(select(["first", "first"], "first", identify).is_err());
 }
 
 struct Camera(IMFMediaSource);
@@ -268,11 +327,11 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
     }
 }
 
-pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()> {
+pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()> {
     if !live() {
         return Err(E_ABORT.into());
     }
-    let activation = enumerate(true)?.1.ok_or(E_FAIL)?;
+    let activation = select(enumerate()?, id, |device| key(device))?;
     let attrs = attributes()?;
     let (tx, rx) = mpsc::sync_channel(1);
     let layout = Arc::new(OnceLock::new());

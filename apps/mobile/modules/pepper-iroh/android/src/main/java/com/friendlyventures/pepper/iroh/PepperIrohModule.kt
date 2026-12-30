@@ -738,6 +738,11 @@ class PepperIrohModule : Module() {
       CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, cue) { foreground }
     }
     AsyncFunction("voiceAudioRoute") { id: String -> VoiceAudioIO.routes(id)?.route() ?: "other" }
+    AsyncFunction("voiceVideoSpeaker") { id: String, promise: Promise ->
+      val routes = VoiceAudioIO.routes(id)
+      if (routes == null || !foreground) promise.resolve(false)
+      else routes.videoSpeaker({ foreground }) { promise.resolve(it) }
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("voiceChooseAudioRoute") { id: String, promise: Promise ->
       val activity = appContext.currentActivity
       val routes = VoiceAudioIO.routes(id)

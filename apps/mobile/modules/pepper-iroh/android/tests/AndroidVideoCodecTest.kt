@@ -191,7 +191,39 @@ fun main() {
       sink.updateTexImage()
       display.checkDecoded(texture[0], i)
     }
-    println("Synthetic surface round trip, loss, IDR, rate and rotation passed")
+    // Simulate a four-picture network burst while the first input is
+    // waiting on its display. Keep the complete prediction chain in order.
+    val burst = (7..10).map { i ->
+      val pts = 1_000_000L + i * 33333L
+      worker.post { check(producer.draw(camera, pts * 1000L, i)) }
+      check(ready.tryAcquire(3, TimeUnit.SECONDS))
+      check(encoder.submit(240, 320, pts, 650000, 270, i == 7) { target, ns ->
+        gl.render(target, null, 240, 320, 270, false, ns)
+      })
+      val packet = encoded.poll(3, TimeUnit.SECONDS)
+      check(packet is AndroidVideoEncoder.Frame && packet.ptsUs == pts)
+      packet
+    }
+    check(burst.first().idr && burst.any { !it.idr })
+    val blocked = Semaphore(0)
+    val release = java.util.concurrent.CountDownLatch(1)
+    try {
+      burst.forEachIndexed { index, frame ->
+        check(decoder.submit(frame.bytes, frame.ptsUs, expectedIDR = frame.idr) {
+          if (index == 0) {
+            blocked.release()
+            check(release.await(2, TimeUnit.SECONDS))
+          }
+          true
+        })
+        if (index == 0) check(blocked.tryAcquire(2, TimeUnit.SECONDS))
+      }
+    } finally { release.countDown() }
+    for (packet in burst) {
+      check(decoded.poll(3, TimeUnit.SECONDS) == "${packet.ptsUs} 240 320")
+      if (frames.tryAcquire()) sink.updateTexImage()
+    }
+    println("Synthetic surface round trip, loss, IDR, rate, rotation and burst passed")
   } finally {
     val closed = Semaphore(0)
     worker.post { producer.close(); closed.release() }

@@ -22,6 +22,9 @@ internal class CallAudioRoutes(
 ) {
   private val main = Handler(Looper.getMainLooper())
   private var dialog: AlertDialog? = null
+  private var videoRouteConsidered = false
+  private var manualRoute = false
+  private var automatic: AudioDeviceCallback? = null
   private var selected = false
   private var sco = false
   private var oldSpeaker = false
@@ -89,6 +92,75 @@ internal class CallAudioRoutes(
     return true
   }
 
+  // setCommunicationDevice can pin a speaker even after a headset arrives.
+  // Release only our default in that case and let Android route the headset.
+  @Synchronized private fun defaultSpeaker(speaker: AudioDeviceInfo): Boolean {
+    fun accessory(device: AudioDeviceInfo) = when (kind(device.type)) {
+      "wired", "bluetooth" -> true
+      else -> false
+    }
+    if (!active() || manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::accessory)) return false
+    val observer = object : AudioDeviceCallback() {
+      override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
+        synchronized(this@CallAudioRoutes) {
+          if (automatic === this && added.any(::accessory)) {
+            stopWatching()
+            if (!manualRoute && active()) releaseSelection()
+          }
+        }
+      }
+    }
+    manager.registerAudioDeviceCallback(observer, main)
+    automatic = observer
+    var accepted = false
+    try {
+      accepted = select(speaker)
+      return accepted
+    } finally {
+      if (!accepted) stopWatching()
+    }
+  }
+
+  @Synchronized private fun stopWatching() {
+    val observer = automatic ?: return
+    automatic = null
+    runCatching { manager.unregisterAudioDeviceCallback(observer) }
+  }
+
+  // Once per live audio owner. Telecom may still be publishing its initial
+  // endpoints. Wait briefly for them without taking control from Telecom.
+  fun videoSpeaker(foreground: () -> Boolean, complete: (Boolean) -> Unit) {
+    if (videoRouteConsidered) return complete(false)
+    videoRouteConsidered = true
+    var retries = 10
+    fun attempt() {
+      if (!active() || !foreground() || dialog != null || manualRoute) return complete(false)
+      fun retry() {
+        if (retries-- <= 0) complete(false) else main.postDelayed({ attempt() }, 80)
+      }
+      try {
+        val call = system()
+        if (call != null) {
+          val options = call.outputs
+          if (options.any { it.kind != "receiver" && it.kind != "speaker" }) return complete(false)
+          val current = call.current ?: return retry()
+          if (current.kind != "receiver") return complete(false)
+          val speaker = options.firstOrNull { it.kind == "speaker" } ?: return retry()
+          call.select(speaker, automatic = true) { ok -> complete(ok && active()) }
+        } else {
+          val device = current() ?: return retry()
+          if (kind(device.type) != "receiver" || playing()?.let { kind(it.type) != "receiver" } == true)
+            return complete(false)
+          val options = devices()
+          if (options.any { kind(it.type) != "receiver" && kind(it.type) != "speaker" }) return complete(false)
+          val speaker = options.firstOrNull { kind(it.type) == "speaker" } ?: return retry()
+          complete(defaultSpeaker(speaker))
+        }
+      } catch (_: RuntimeException) { complete(false) }
+    }
+    attempt()
+  }
+
   // Called on main. Resolve only when dismissed so the caller can refresh
   // the route without racing the user's choice. Query the actual output
   // separately because Android may still be negotiating a Bluetooth link.
@@ -103,6 +175,8 @@ internal class CallAudioRoutes(
       .setSingleChoiceItems(adapter, -1) { view, index ->
         val option = options.getOrNull(index)
         if (option != null && active()) {
+          manualRoute = true
+          stopWatching()
           if (call != null) {
             pending = true
             call.select(option) { ok -> main.post { complete(ok && active()) } }
@@ -163,6 +237,11 @@ internal class CallAudioRoutes(
 
   @Synchronized fun close() {
     dismiss()
+    stopWatching()
+    releaseSelection()
+  }
+
+  private fun releaseSelection() {
     if (!selected) return
     selected = false
     if (Build.VERSION.SDK_INT >= 31) runCatching { manager.clearCommunicationDevice() }

@@ -95,3 +95,17 @@ test('stop remains available while choosing a source or reconnecting but never t
   const stale = callVisual(camera, { ...calls, current: { id: 'next' } }, true);
   assert.ok(!stale.cameraOn && !stale.preview && stale.remote === 'off');
 });
+
+test('video dialing keeps the stage without previewing or starting capture until connected', () => {
+  const dial = { ...call, phase: 'calling', kind: 'video', visual: undefined };
+  const initial = callVisual(dial, calls, true);
+  assert.ok(initial.setup && !initial.cameraOn && !initial.startCamera && !initial.startScreen);
+  for (const phase of ['calling', 'ringing', 'connecting']) {
+    const pending = callVisual({ ...dial, phase, visual: { ...visual, pendingSource: 'camera' } }, calls, true);
+    assert.ok(pending.setup && pending.cameraOn && !pending.preview && pending.remote === 'off');
+    assert.equal(pending.stopCameraLabel, 'Cancel camera');
+    assert.ok(!pending.startCamera && !pending.startScreen);
+  }
+  for (const change of [{ phase: 'incoming' }, { kind: 'voice' }, { minimized: true }, { phase: 'failed' }])
+    assert.equal(callVisual({ ...dial, ...change }, calls, true).setup, false);
+});

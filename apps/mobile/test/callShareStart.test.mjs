@@ -97,6 +97,31 @@ async function device(t, { camera = true, openCamera, speaker, ready = true, win
   };
 }
 
+test('canceling camera during video setup survives late peer approval and visual readiness', async t => {
+  const d = await device(t, { ready: false });
+  d.view.start('other', 'video');
+  assert.equal(d.view.camera, undefined);
+  d.view.mute('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.pendingSource, 'camera');
+  d.view.camera('call', false);
+  await settle();
+  assert.equal(d.view.current.visual.pending, false);
+  Object.assign(d.page.active, { state: 'connected', signal: { generation: 1, data: 'remote' },
+    peerMedia: { video: true, screenSend: false, screenReceive: true } });
+  await d.wake();
+  d.status.ready = true;
+  await d.tick();
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.muted, true);
+  assert.equal(d.view.current.visual.ready, true);
+  assert.equal(d.view.current.visual.local, 'off');
+  assert.ok(!d.events.includes('camera on'));
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.events.filter(e => e === 'camera on').length, 1);
+});
+
 test('voice without a camera waits for a direct track, a share gesture and a presenter grant', async t => {
   const grant = Promise.withResolvers();
   const d = await device(t, { camera: false, ready: false, windows: true, reserve: grant.promise });

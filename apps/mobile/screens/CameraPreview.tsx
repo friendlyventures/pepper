@@ -33,8 +33,8 @@ export function HeaderPreview(props: Props) {
 
 // The parent measures the open space between the actual header and dock.
 // A layout change cancels the old drag before restoring the last corner.
-export function CameraPreview({ corner, move, ...camera }: Props & {
-  corner: Corner; move: (corner: Corner) => void;
+export function CameraPreview({ corner, move, short, ...camera }: Props & {
+  short: boolean; corner: Corner; move: (corner: Corner) => void;
 }) {
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const tile = previewSize(stage, stage.width > stage.height);
@@ -78,7 +78,7 @@ export function CameraPreview({ corner, move, ...camera }: Props & {
     return { transform: [{ translateX: x }, { translateY: y }] };
   });
 
-  return <View pointerEvents="box-none" style={s.bounds} onLayout={({ nativeEvent: { layout: { width, height } } }) =>
+  return <View pointerEvents="box-none" style={[s.bounds, !short && s.clearEnd]} onLayout={({ nativeEvent: { layout: { width, height } } }) =>
     setStage(last => last.width === width && last.height === height ? last : { width, height })}>
     {tile.width > 0 && tile.height > 0 && <GestureDetector gesture={pan}>
       <Animated.View testID="call-preview" style={[s.tile, tile, transform]}>
@@ -98,6 +98,7 @@ export function CameraPreview({ corner, move, ...camera }: Props & {
 const ink = colorsById.ember;
 const s = StyleSheet.create({
   bounds: { ...StyleSheet.absoluteFill, top: 10, bottom: 10, overflow: 'hidden' },
+  clearEnd: { bottom: 20 },
   tile: { overflow: 'hidden', alignItems: 'flex-end', justifyContent: 'flex-end', backgroundColor: ink.surface,
     borderRadius: 18, borderColor: ink.text + '55', borderWidth: StyleSheet.hairlineWidth },
   header: { alignSelf: 'center', width: 48, height: 48, borderRadius: 12 },

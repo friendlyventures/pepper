@@ -320,7 +320,13 @@ fn main() {
             return;
         }
         #[cfg(all(windows, feature = "visual-call"))]
-        if mode == "--camera-present" {
+        if mode == "--camera-options" {
+            if let Some(choices) = visual::capture::camera_options() {
+                println!("{choices}");
+                return;
+            }
+            std::process::exit(2);
+        } else if mode == "--camera-present" {
             if visual::capture::camera_present() {
                 println!("pepper-camera/1");
                 return;

@@ -181,9 +181,14 @@ function mediaSession(account, caller, host, send, { cameraConsent = false, dorm
         expected = result.epoch;
       }
       if (ticket !== revision) return false;
-      if (kind === 'camera' && !initial && !await host.confirmCamera()) return false;
+      let device;
+      if (kind === 'camera') {
+        const choice = initial ? cameraConsent : await host.confirmCamera();
+        if (!choice) return false;
+        device = choice.device;
+      }
       if (ticket !== revision || !fresh() || !host.focused() || !permitted()) return false;
-      const result = await request({ op: 'source', generation, source: kind, expected });
+      const result = await request({ op: 'source', generation, source: kind, expected, device });
       if (ticket !== revision) return false;
       if (!fresh() || !permitted() || result?.ok !== true) {
         await stop();

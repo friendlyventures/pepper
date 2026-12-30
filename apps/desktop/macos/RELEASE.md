@@ -5,6 +5,7 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 ## Pepper 1.1.27 beta
 
 - Start a voice or video call from a profile. In a direct call, choose Share to show a window or screen. Switch to your camera or turn both off to keep talking.
+- Drag your camera preview to a corner to keep the other person in view.
 - Hear when a call is trying to connect and when it fails. After the call, return to the conversation.
 - Open a message’s reaction menu to see the selected bubble lift into focus.
 - Select a shared location to see the map and directions together.

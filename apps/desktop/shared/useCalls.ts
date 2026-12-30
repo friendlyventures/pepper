@@ -212,7 +212,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     stageStatus: share ? callStatus(call, now) : status,
     subtitle: call.phase === 'incoming' ? status : share ?? (video ? 'Video call' : 'Voice call'),
     incoming: !ended && call.phase === 'incoming',
-    canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
+    canMute: !ended && (visual.setup || call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
     roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room, call.phase) : [],
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',
     answer: call.room ? 'Join' : call.kind === 'video' ? 'Audio only' : 'Answer',

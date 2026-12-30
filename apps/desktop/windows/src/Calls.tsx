@@ -131,10 +131,12 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
       onClick={() => calls.mute(call.id, !call.muted)}>
       {call.muted ? <MicOff/> : <Mic/>}<span>{call.muted ? 'Unmute' : 'Mute'}</span>
     </button>}
+    {visual.setup && !cameraOn && <button disabled><VideoOff/><span>Camera</span></button>}
     {cameraOn && <button className="stop-camera" aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
       onClick={() => calls.camera?.(call.id, false)}>
       <VideoOff/><span>{stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video'}</span>
     </button>}
+    {visual.setup && <button disabled aria-label="Share screen"><MonitorUp/><span>Share</span></button>}
     {sharing && <button className="stop-sharing" onClick={() => calls.screen?.(call.id, false)}>
       {!strip && <Square/>}<span>{stopScreenLabel}</span>
     </button>}
@@ -191,7 +193,7 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     <header>
       <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}>{ended ? <X/> : <ChevronDown/>}</button>
       <span className="win-truncate">
-        {scene && <strong className="win-truncate">{stageTitle}</strong>}
+        {(scene || visual.setup) && <strong className="win-truncate">{stageTitle}</strong>}
         {!incoming && !failed && stageStatus}
       </span>
       {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
@@ -205,13 +207,13 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
       {peer && !roster.length && <div className="call-portrait" data-waiting={waiting && props.focused && shown}>
         <Avatar person={peer} size={156}/>
       </div>}
-      <h2 className="win-truncate">{name}</h2>
+      {!visual.setup && <h2 className="win-truncate">{name}</h2>}
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
           <Avatar person={member.person} size={30}/>
           <bdi className="win-truncate">{member.name}</bdi>
           <span>{member.status}</span>
-        </div>) : failed ? <p role="alert">{status}</p> : !ended && <p>{subtitle}</p>}
+        </div>) : failed ? <p role="alert">{status}</p> : !ended && !visual.setup && <p>{subtitle}</p>}
     </section>}
     <footer className={incoming ? 'incoming' : canMute ? 'connected' : undefined}
       style={canMute ? connectedCallBar : undefined}>{controls}</footer>

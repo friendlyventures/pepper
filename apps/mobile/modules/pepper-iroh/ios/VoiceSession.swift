@@ -37,6 +37,7 @@ final class AppleAudioClaim {
   }
 
   #if os(iOS)
+  var videoRouteConsidered = false
   var preferredUID: String?
   var resetRoute: (() -> Void)?
   var restore: (() -> Void)?

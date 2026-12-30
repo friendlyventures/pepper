@@ -136,11 +136,11 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       id, name, status, incoming, canMute, muted, sharing, cameraOn,
     });
   }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended]);
-  function control(label: string, symbol: string, press: () => void, color?: string, active = false, caption = label) {
+  function control(label: string, symbol: string, press: (() => void) | undefined, color?: string, active = false, caption = label) {
     const tint = active ? '#201e23' : 'white';
     const backgroundColor = active ? 'white' : color;
-    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable enableFocusRing mouseDownCanMoveWindow={false}
-      style={[s.center, strip ? styles.round : [styles.action, canMute && { width: 54 }, caption === 'Stop video' && { minWidth: 64 }]]}>
+    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} disabled={!press} focusable={!!press} enableFocusRing mouseDownCanMoveWindow={false}
+      style={[s.center, !press && { opacity: 0.45 }, strip ? styles.round : [styles.action, canMute && { width: 54 }, caption === 'Stop video' && { minWidth: 64 }]]}>
       {({ pressed }) => <>
         <View style={[s.center, strip ? styles.round : styles.disc, { backgroundColor },
           !!backgroundColor && pressed && { opacity: 0.7 }]}>
@@ -154,8 +154,10 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
   const controls = <>
     {canMute && control(call.muted ? 'Unmute' : 'Mute', call.muted ? 'mic.slash' : 'mic',
       () => calls.mute(call.id, !call.muted), undefined, call.muted)}
+    {visual.setup && !cameraOn && control('Camera', 'video.slash.fill', undefined)}
     {cameraOn && control(stopCameraLabel, 'video.slash.fill', () => calls.camera?.(id, false), undefined, true,
       stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video')}
+    {visual.setup && control('Share screen', 'rectangle.on.rectangle', undefined, undefined, false, 'Share')}
     {sharing && <MacPressable accessibilityRole="button" accessibilityLabel={stopScreenLabel} focusable
       onPress={() => calls.screen?.(id, false)} style={[s.center, strip ? styles.stripStop : styles.stop]}>
       {!strip && <View style={[s.center, styles.disc, { backgroundColor: '#ffd18d' }]}>
@@ -208,7 +210,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
         <Glyph name={ended ? 'xmark' : 'chevron.down'} color="white" size={16}/>
       </GlassButton>
       <View style={[s.fill, s.center, { paddingRight: output ? 0 : 44 }]}>
-        {showing && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
+        {(showing || visual.setup) && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
         {!incoming && !failed && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
       </View>
       {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
@@ -224,14 +226,14 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
         {waiting && props.visible && !props.reduced && <WaitingHalo/>}
         <Avatar person={peer} size={compact ? 80 : 156}/>
       </View>}
-      <Text numberOfLines={roster.length || compact ? 1 : 2} style={[styles.name, { fontSize: compact ? 20 : 28, textAlign: 'center' }]}>{name}</Text>
+      {!visual.setup && <Text numberOfLines={roster.length || compact ? 1 : 2} style={[styles.name, { fontSize: compact ? 20 : 28, textAlign: 'center' }]}>{name}</Text>}
       {roster.length ? roster.map(member =>
         <View key={member.person.id} style={[s.row, { width: '100%', maxWidth: 340 }]}>
           <Avatar person={member.person} size={30}/>
           <Text numberOfLines={1} style={[s.fill, styles.name]}>{member.name}</Text>
           <Text style={styles.status}>{member.status}</Text>
         </View>) : failed ? <Text accessibilityRole="alert" style={{ fontSize: 15, color: 'white' }}>{status}</Text>
-          : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
+          : !ended && !visual.setup && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
       style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' },

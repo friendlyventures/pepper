@@ -1,6 +1,6 @@
 import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
 export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
-import { participantStatus, type CallActions, type LiveCall } from '../../mobile/calling.ts';
+import { participantStatus, videoSetup, type CallActions, type LiveCall } from '../../mobile/calling.ts';
 import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
@@ -38,6 +38,7 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   const cameraPending = selected === 'camera' && !cameraOn;
   const screenPending = selected === 'screen' && !sharing;
   return {
+    setup: hasRenderer && calls.current?.id === call.id && videoSetup(call),
     remote: ready && view ? view.remote : 'off',
     preview: ready && cameraOn && !screenPending,
     cameraOn: selected === 'camera' && !!calls.camera,

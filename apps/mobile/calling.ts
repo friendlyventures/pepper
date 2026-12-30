@@ -47,6 +47,14 @@ export type LiveCall = {
 };
 
 // The starter can leave while the other two participants keep talking.
+// Match the connected stage while permissions and the direct path settle.
+// This is a layout hint only. A pending request is never a live preview.
+export function videoSetup(call: LiveCall) {
+  return !call.room && !call.minimized && call.kind === 'video' &&
+    (call.phase === 'calling' || call.phase === 'ringing' || call.phase === 'connecting' ||
+      (call.phase === 'active' && call.visual?.pendingSource === 'camera' && call.visual.local === 'off'));
+}
+
 export function participantStatus(room: NonNullable<LiveCall['room']>, id: string, phase: LiveCall['phase']) {
   if (room.members.includes(id)) return id === room.starter ? 'Started call' : 'In call';
   if (room.joining.includes(id)) return 'Joining…';

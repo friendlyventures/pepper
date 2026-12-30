@@ -14,7 +14,7 @@ export function CameraStage({ callId, name, remote, local, corner }: {
     onLayout={({ nativeEvent: { layout } }) => preview.resize(layout)}>
     <CallVideo key={remote ? 'remote' : 'local'} callId={callId} local={!remote} contentFit="cover"
       style={s.fill} accessibilityLabel={remote ? name + ' camera' : 'Your camera'}/>
-    {rect && <View accessible focusable enableFocusRing accessibilityRole="button"
+    {rect && <View accessible focusable enableFocusRing mouseDownCanMoveWindow={false} accessibilityRole="button"
       accessibilityLabel={preview.label} accessibilityHint="Drag or use arrow keys to move to a corner."
       onAccessibilityTap={preview.cycle}
       keyDownEvents={[...previewKeys, 'Enter', ' '].map(key => ({ key }))}

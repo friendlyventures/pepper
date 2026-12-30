@@ -30,6 +30,53 @@ function visualProbe(binary, run = execFile) {
 function cameraProbe(binary, run = execFile) {
   return probeFeature(binary, run, '--camera-present', 'pepper-camera/1', 2000);
 }
+// Windows main process only, after a camera gesture. Keep both device names
+// and selection keys off the renderer bridge. Enumeration never starts video.
+async function confirmCamera(binary, win, visible, { Menu, dialog }, run = execFile) {
+  const focused = () => visible() && win.isFocused();
+  if (!focused()) return false;
+  try {
+    const output = await new Promise(resolve => {
+      const child = run(binary, ['--camera-options'], { windowsHide: true, timeout: 3000, maxBuffer: 16384 },
+        (error, text) => resolve(error ? '' : text));
+      child.stdin?.end();
+    });
+    const options = JSON.parse(output);
+    if (!focused() || !Array.isArray(options) || !options.length || options.length > 16 ||
+      !options.every(item => typeof item?.name === 'string' && typeof item.id === 'string' &&
+        /^[0-9a-f]{16}$/.test(item.id)) || new Set(options.map(o => o.id)).size !== options.length) return false;
+    const names = options.map(({ name }, i) =>
+      name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim() || 'Camera ' + (i + 1));
+    let selected;
+    if (options.length === 1) {
+      const choice = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
+        message: 'Use your camera for this call?', detail: names[0],
+      });
+      if (choice.response !== 1) return false;
+      selected = options[0];
+    } else {
+      selected = await new Promise(resolve => {
+        const menu = Menu.buildFromTemplate([
+          { label: 'Use camera for this call', enabled: false },
+          ...options.map((option, i) => ({
+            label: (i + 1) + '. ' + names[i].replaceAll('&', '&&'),
+            click: () => resolve(option),
+          })),
+          { type: 'separator' }, { label: 'Cancel', click: () => resolve(null) },
+        ]);
+        menu.popup({ window: win, callback: () => resolve(null) });
+      });
+      if (!selected) return false;
+    }
+    // A native dialog can resolve just before Windows returns activation.
+    // Never steal focus or start in another window.
+    for (let i = 0; i < 10 && visible() && !focused(); i++)
+      await new Promise(resolve => setTimeout(resolve, 25));
+    return focused() && { device: selected.id };
+  } catch { return false; }
+}
+
 function probeFeature(binary, run, argument, version, timeout) {
   return new Promise(resolve => {
     const child = run(binary, [argument],
@@ -290,9 +337,10 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       grant = 0;
       cameraConsent = false;
       if (op === 'mediaPermission') {
-        if (active || !host || !focused() || !allowed() || !host.cameraAllowed() ||
-          !await host.confirmCamera() || ticket !== revision) return false;
-        cameraConsent = true;
+        if (active || !host || !focused() || !allowed() || !host.cameraAllowed()) return false;
+        const choice = await host.confirmCamera();
+        if (!choice || ticket !== revision || !host.cameraAllowed()) return false;
+        cameraConsent = choice;
       }
       // Activated in the isolated preload on an explicit dial or answer.
       accepted = undefined;
@@ -438,4 +486,4 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
   return { call, reset, accountReply, hide: () => active?.media?.hide() };
 }
 
-module.exports = { probe, visualProbe, cameraProbe, createVoice, audioControls };
+module.exports = { probe, visualProbe, cameraProbe, confirmCamera, createVoice, audioControls };

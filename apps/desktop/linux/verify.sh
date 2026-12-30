@@ -18,7 +18,11 @@ desktop-file-validate /usr/share/applications/com.friendlyventures.pepper.deskto
 test "$(readlink -f /usr/bin/pepper-messenger)" = /opt/Pepper/pepper
 test "$(stat -c '%u:%g:%a' /opt/Pepper/chrome-sandbox)" = 0:0:4755
 helper=/opt/Pepper/resources/pepper-transport
-cmp ../windows/transport/target/release/pepper-transport "$helper"
+case "${1:-}" in
+  "") cmp ../windows/transport/target/release/pepper-transport "$helper" ;;
+  --installed) dpkg-deb -f out/*.deb Package Version Architecture Depends ;;
+  *) exit 2 ;;
+esac
 test "$("$helper" --voice-version --observation --home --audio --visual)" = pepper-voice/1+observation+home+audio+visual
 test "$("$helper" --visual-version)" = pepper-visual/1
 
@@ -36,5 +40,7 @@ NODE
 # These run the production renderer and disposable chat fixtures. Never disable
 # the Chromium sandbox or change runner policy for the portable app.
 timeout 65 /usr/bin/pepper-messenger --smoke-test
-timeout 65 out/Pepper-*.AppImage --appimage-extract-and-run --smoke-test
+if [[ -z ${1:-} ]]; then
+  timeout 65 out/Pepper-*.AppImage --appimage-extract-and-run --smoke-test
+fi
 sha256sum out/*.deb out/*.AppImage

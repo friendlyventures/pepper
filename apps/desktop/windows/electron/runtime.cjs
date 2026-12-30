@@ -386,7 +386,7 @@ async function voiceAvailable() {
 }
 
 function visualHost(win, linux) {
-  const { screen, dialog } = require('electron');
+  const { screen, dialog, Menu } = require('electron');
   const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   return {
     visible,
@@ -400,12 +400,13 @@ function visualHost(win, linux) {
       return { ...area, scale: linux ? 1 : screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
     },
     async confirmCamera() {
-      if (!visible()) return false;
+      if (!linux) return require('./voice.cjs').confirmCamera(binary('transport'), win, visible, { Menu, dialog });
+      if (!visible() || !win.isFocused()) return false;
       const choice = await dialog.showMessageBox(win, {
         type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
         message: 'Use your camera for this call?',
       });
-      return choice.response === 1;
+      return choice.response === 1 && visible() && win.isFocused();
     },
   };
 }

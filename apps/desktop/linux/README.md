@@ -25,7 +25,7 @@ Use the [Linux download page](https://peppermessenger.com/get/linux) and check t
 
 ## Build and verify
 
-Use an isolated Ubuntu 24.04 desktop or CI worker. See [the workflow](../../../.github/workflows/linux.yml) for the exact toolchain and dependencies. From the repository root, run the following using Node 24 and Rust with edition 2024 support.
+Build on an isolated Ubuntu 22.04 worker. Verify the same .deb on Ubuntu 24.04 as well. See [the workflow](../../../.github/workflows/linux.yml) for the exact toolchain and dependencies. From the repository root, run the following using Node 24 and Rust with edition 2024 support.
 
 ```sh
 (
@@ -44,6 +44,6 @@ bash apps/desktop/linux/tests/loopback.sh
 bash apps/desktop/linux/package.sh
 ```
 
-Use the workflow to install and test the system package and the extracted AppImage as an ordinary desktop user. The smoke test uses a disposable keyring and synthetic conversations. The loopback test uses separate temporary helper builds so tests can use local endpoints without making that behavior configurable in the released binary.
+The portable build needs a host that permits Chromium to use unprivileged user namespaces. Use the workflow to install and test the system package and the extracted AppImage as an ordinary desktop user. The smoke test uses a disposable keyring and synthetic conversations. The loopback test uses separate temporary helper builds so tests can use local endpoints without making that behavior configurable in the released binary.
 
 Before publishing, follow [repository preparation and verification](repository/README.md). Use the exact tested artifacts from the reviewed source. Compare release downloads against the signed checksums and test both a clean install and an upgrade. Check the final Nix pin, APT key digest and minimum glibc version before updating the website. Linux updates are handled outside the application.
