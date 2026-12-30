@@ -5139,12 +5139,31 @@ test('Saved Messages previews follow this installation’s exact accepted text o
   assert.equal(mail.nextPreviewFetch(), null);
 });
 
-test('reconnect drops unsupported saved and social cards before uploading an ordinary preview', async t => {
+test('a quick Maps share sends the text first and queues one card after confirmation', () => {
+  const href = 'https://maps.app.goo.gl/Example123?g_st=ic';
+  const text = 'Lunch\n' + href;
+  mail.applyPage(device, { ...page, canLinkPreview: true, messages: [] });
+  for (let i = 0; i < 2; i++) mail.enqueueShare(device, '0123456789abcdef', peer.id, text, []);
+  assert.equal(mail.nextPreviewFetch(), null);
+  const draft = mail.nextDraft();
+  assert.equal(draft.body, text);
+  mail.accepted(device, { ...draft, status: 'sent' });
+  const job = mail.nextPreviewFetch();
+  assert.equal(job.body, text);
+  assert.equal(mail.nextDraft(), undefined);
+  mail.enqueue(device, peer.id, 'On my way');
+  assert.equal(mail.nextDraft().body, 'On my way');
+  assert.ok(mail.finishPreviewFetch(job, { href, title: 'Cafe' }));
+  assert.equal(mail.nextPreviewFetch(), null);
+  assert.equal(mail.nextPreviewUpdate().id, draft.id);
+});
+
+test('reconnect drops unsupported saved, map and social cards before uploading an ordinary preview', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const old = { ...page, canSaveMessages: true, canLinkPreview: true, canRichLinkPreview: true, messages: [] };
   mail.applyPage(device, { ...old, canSavedLinkPreview: true, canSocialLinkPreview: true });
   for (const [recipient, body] of [[account.id, href], [peer.id, 'https://www.tiktok.com/@author/video/1234'],
-    [peer.id, 'https://x.com/author/status/1234?s=12'], [peer.id, href]]) {
+    [peer.id, 'https://x.com/author/status/1234?s=12'], [peer.id, 'https://maps.app.goo.gl/Example123?g_st=ic'], [peer.id, href]]) {
     const draft = mail.enqueue(device, recipient, body);
     mail.accepted(device, { ...draft, status: 'delivered' });
     mail.finishPreviewFetch(mail.nextPreviewFetch(), { href: body, title: 'Example' });
@@ -5157,7 +5176,7 @@ test('reconnect drops unsupported saved and social cards before uploading an ord
   };
   useMailbox(device, assert.fail, () => {}, {});
   await setImmediate();
-  for (let i = 0; i < 4 && mail.nextPreviewUpdate(); i++) {
+  for (let i = 0; i < 5 && mail.nextPreviewUpdate(); i++) {
     t.mock.timers.tick(0);
     await setImmediate();
   }
