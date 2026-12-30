@@ -35,7 +35,7 @@
       "icon": "./assets/Conversation.icon"
     },
     "android": {
-      "runtimeVersion": "pepper-android-1.1.10",
+      "runtimeVersion": "pepper-android-1.1.11",
       "allowBackup": false,
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "adaptiveIcon": {
