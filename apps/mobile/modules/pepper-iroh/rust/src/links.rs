@@ -22,6 +22,7 @@ use std::{
 };
 use tokio::{net::lookup_host, sync::Semaphore, time::timeout};
 
+mod maps;
 mod social;
 
 const HEAD_LIMIT: usize = 128 * 1024;
@@ -141,6 +142,10 @@ async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwe
         .send()
         .await
         .ok()?;
+    accepted(response, accept)
+}
+
+fn accepted(response: reqwest::Response, accept: &str) -> Option<reqwest::Response> {
     let mime = response
         .headers()
         .get(CONTENT_TYPE)?
@@ -156,7 +161,10 @@ async fn fetch(client: &Client, url: &Url, accept: &'static str) -> Option<reqwe
 }
 
 async fn page_head(client: &Client, url: &Url) -> Option<Vec<u8>> {
-    let mut response = fetch(client, url, "text/html").await?;
+    read_head(fetch(client, url, "text/html").await?).await
+}
+
+async fn read_head(mut response: reqwest::Response) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
         let start = head.len().saturating_sub(6);
@@ -349,14 +357,18 @@ fn metadata(url: &Url, bytes: &[u8]) -> Option<(serde_json::Value, Option<Url>)>
     Some((page, og_image.or(twitter_image)))
 }
 
-// Social share parameters are only meaningful for pages. Image URLs must
+// Social and map parameters are only meaningful for pages. Image URLs must
 // still pass the original, stricter policy even when supplied by a provider.
 enum Page {
     Standard(Url),
     Social(Url),
+    Map(Url),
 }
 
 fn page_url(raw: &str) -> Option<Page> {
+    if let Some(map) = pepper_relays::maps_preview_url(raw) {
+        return Some(Page::Map(Url::parse(&map).ok()?));
+    }
     match pepper_relays::social_preview_url(raw) {
         Some(clean) => Some(Page::Social(Url::parse(&clean).ok()?)),
         None => eligible(raw).map(Page::Standard),
@@ -366,6 +378,7 @@ fn page_url(raw: &str) -> Option<Page> {
 async fn lookup(client: &Client, page: &Page) -> Option<(serde_json::Value, Option<Url>)> {
     match page {
         Page::Social(url) => social::lookup(client, url).await,
+        Page::Map(url) => Some((maps::lookup(client, url).await?, None)),
         Page::Standard(url) => metadata(url, &page_head(client, url).await?),
     }
 }
