@@ -23,7 +23,7 @@ const groups: GroupActions = {
   async add() {}, async remove() {}, async rename() {}, async leave() {}, async setPhoto() {}, async respond() {},
 };
 
-function screen(destination: 'review' | 'new' | 'requests' | 'members' | 'contact' | 'guest' | 'connect' | 'incoming' | 'add' | 'create' | 'bot' | 'grant' | 'block' | 'remove' | 'group-bot' | 'pending' | 'posting' | 'revoke') {
+function screen(destination: 'review' | 'message' | 'new' | 'requests' | 'members' | 'contact' | 'guest' | 'connect' | 'incoming' | 'add' | 'create' | 'bot' | 'grant' | 'block' | 'remove' | 'group-bot' | 'pending' | 'posting' | 'revoke') {
   const posting = destination === 'posting' || destination === 'revoke';
   const isGroup = posting || ['members', 'add', 'contact', 'guest', 'connect', 'incoming', 'remove', 'group-bot', 'pending'].includes(destination);
   const isBot = ['bot', 'grant', 'block'].includes(destination);
@@ -32,9 +32,10 @@ function screen(destination: 'review' | 'new' | 'requests' | 'members' | 'contac
   const current = posting ? { ...group, group: { ...group.group, members: [me, seat] } }
     : destination === 'pending' ? { ...group, group: { ...group.group, pending: [sasha] } } : group;
   const chat = makeChat({
-    account: me, groups, connection: 'demo',
+    account: me, groups, connection: destination === 'message' ? 'online' : 'demo',
     contacts: isGroup ? [current, river, jo, ...(destination === 'add' ? [sasha, dani] : destination === 'group-bot' ? [bot] : [])]
-      : isBot ? [bot, group] : destination === 'new' || destination === 'requests' ? [] : people,
+      : isBot ? [bot, group] : destination === 'new' || destination === 'requests' ? [] :
+        destination === 'message' ? [{ ...me, name: 'Saved Messages', saved: true }, ...people, group, bot, sky] : people,
     requests: { canRequestGroupContacts: true, incoming: destination === 'requests' ? [sky] :
       destination === 'incoming' ? [{ ...milo, viaGroupName: group.name }] : [], outgoing: [],
       async invite() { return ''; }, async change() {}, add() {}, setSharing() {} },
@@ -64,8 +65,10 @@ function screen(destination: 'review' | 'new' | 'requests' | 'members' | 'contac
         if (destination === 'remove') clicks.push('[aria-label="Remove River Park"]');
         if (destination === 'block') clicks.push('.win-bot-profile .danger');
         if (destination === 'grant') clicks.push('.win-bot-profile button', '.win-bot-groups button');
-      } else if (destination !== 'review') {
+      } else if (destination === 'message') clicks.push('.win-compose');
+      else if (destination !== 'review') {
         clicks.push('.win-menu-trigger', destination === 'create' ? 'New group' : 'Contacts');
+        if (destination === 'requests') clicks.push('.win-recipient-action:last-child');
       }
       let frame: number;
       function next() {
@@ -89,6 +92,7 @@ function screen(destination: 'review' | 'new' | 'requests' | 'members' | 'contac
 }
 
 export const cases: Record<string, ComponentType> = {
+  'new-message-375': screen('message'), 'new-message-930': screen('message'),
   24: screen('review'), 25: screen('review'), 26: screen('new'), 27: screen('new'),
   49: screen('members'), 'group-rail-540': screen('members'), 56: screen('members'), 58: screen('add'), 59: screen('add'),
   60: screen('contact'), 61: screen('contact'), 62: screen('guest'), 63: screen('guest'),

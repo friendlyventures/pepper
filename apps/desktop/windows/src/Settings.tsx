@@ -192,7 +192,6 @@ function InvitationSection({ children }: { children: React.ReactNode }) {
 export function InvitationSettings() {
   return <div className="win-center win-settings win-account-pane" role="region" aria-label="Invitations">
     <div className="win-form win-invitations">
-      <h1>Invitations</h1>
       <ContactInvitations active share={shareText} copy={pin => navigator.clipboard.writeText(pin)}
         Section={InvitationSection}
         title={text => <h2>{text}</h2>}
@@ -266,7 +265,6 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
 
   return <div className="win-center win-settings" style={visible ? undefined : { display: 'none' }}>
     <div className="win-form win-preferences">
-      <h1>{section ? settingsTitles[section] : 'Settings'}</h1>
       {!section && <>
         <div className="win-card">
           <button className="win-setting-row win-setting-profile" data-testid="settings-profile" onClick={onProfile}>

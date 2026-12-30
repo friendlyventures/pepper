@@ -1,8 +1,9 @@
 import { requireNativeComponent, UIManager, type ViewProps } from 'react-native';
 
-// Decoded frames stay on the native side. Older app builds have no surface.
+// PepperCallVideo is an NSView. Its native hitTest passes through clicks.
+// RN's pointerEvents setter would send it the UIKit-only setUserInteractionEnabled:.
 export const CallVideo = UIManager.hasViewManagerConfig('PepperCallVideo')
-  ? requireNativeComponent<ViewProps & {
+  ? requireNativeComponent<Pick<ViewProps, 'style' | 'accessibilityLabel' | 'accessibilityHint'> & {
     callId: string;
     local: boolean;
     contentFit: 'cover' | 'contain';

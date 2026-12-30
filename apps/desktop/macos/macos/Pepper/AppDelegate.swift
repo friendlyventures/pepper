@@ -91,9 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
             // including the covered composer. Cycle results here instead.
             if let self, event.window === self.chats, event.keyCode == 48,
                event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
-               self.inSwitcher, !self.isComposing {
-                MacWindow.command(event.modifierFlags.contains(.shift) ? "switchPrevious" : "switchNext")
-                return nil
+               !self.isComposing {
+                let backward = event.modifierFlags.contains(.shift)
+                if self.inSwitcher {
+                    MacWindow.command(backward ? "switchPrevious" : "switchNext")
+                    return nil
+                }
+                if self.composeTab(backward: backward) { return nil }
             }
             // Holding Return to accept a suggestion must never send the draft
             // on repeat. React Native's key event omits AppKit's repeat bit.
@@ -215,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         app.addItem(withTitle: "Hide Pepper", action: #selector(NSApp.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Pepper", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
         let file = menu("File")
-        file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n")
+        file.addItem(withTitle: "New Message", action: #selector(newChat), keyEquivalent: "n")
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -289,6 +293,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
         switchDeadline?.invalidate()
         switchDeadline = nil
         switchKeys = nil
+    }
+
+    // A page-sized sheet retains its inbox. Keep AppKit's native focus order
+    // and field editors, but wrap inside the sheet instead of entering the draft.
+    private func composeTab(backward: Bool) -> Bool {
+        guard chats.isKeyWindow, chats.attachedSheet == nil else { return false }
+        var field = chats.firstResponder as? NSView
+        if let editor = field as? NSTextView, editor.isFieldEditor {
+            field = editor.delegate as? NSView
+        }
+        guard let field else { return false }
+        var parent: NSView? = field
+        while let view = parent, view.accessibilityIdentifier() != "compose-sheet" {
+            parent = view.superview
+        }
+        guard let sheet = parent else { return false }
+        // The field can receive autofocus before AppKit has built the new loop.
+        if field.nextValidKeyView == nil { chats.recalculateKeyViewLoop() }
+        var cursor = field
+        var visited = Set<ObjectIdentifier>()
+        while let next = backward ? cursor.previousValidKeyView : cursor.nextValidKeyView,
+              next !== field, visited.insert(ObjectIdentifier(next)).inserted {
+            if next.isDescendant(of: sheet), !(next is NSScroller), chats.makeFirstResponder(next) {
+                next.scrollToVisible(next.bounds)
+                break
+            }
+            cursor = next
+        }
+        return true
     }
 
     private var inSwitcher: Bool {

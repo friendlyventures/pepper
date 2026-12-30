@@ -1,11 +1,12 @@
 import { useRequestReplies } from '../../shared/useRequestReplies';
-import { pendingRequests, requestNotice } from '../../shared/incoming';
 import { newChatContacts } from '../../shared/botContacts';
+import { useContactPicker } from '../../shared/useContactPicker';
 import { useProfileBio } from '../../shared/useProfileBio';
 import { joinAudience, profileAudience } from '../../../mobile/profileBio';
-import { contactInput, contactShareHint } from '../../shared/invitations';
+import { Glass } from './Glass';
+import { PanelHeader } from './PanelHeader';
 import React, { useState } from 'react';
-import { Clipboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Clipboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { settingsTitles, type SettingsSection } from '../../../mobile/settingsSections';
 import { notificationOptions, useDesktopSettings, type SettingsProps } from '../../shared/settings';
@@ -42,18 +43,21 @@ export function useAction() {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  function clearFeedback() {
+    setError('');
+    setStatus('');
+  }
   async function perform(fn: () => Promise<string>, failure = 'Couldn’t complete the request. Check your connection and try again.') {
     if (working) return;
     setWorking(true);
-    setError('');
-    setStatus('');
+    clearFeedback();
     try { setStatus(await fn()); }
     catch (cause) {
       setError(cause instanceof GroupAttachmentError ? cause.message : failure);
     }
     finally { setWorking(false); }
   }
-  return { working, perform, feedback: error ? <Note error>{error}</Note> : status ? <Note>{status}</Note> : null };
+  return { working, perform, clearFeedback, feedback: error ? <Note error>{error}</Note> : status ? <Note>{status}</Note> : null };
 }
 
 function Section({ children }: { children: React.ReactNode }) {
@@ -184,7 +188,7 @@ export function Profile({ ref }: { ref?: React.Ref<ProfileHandle> }) {
       return true;
     },
   }));
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 0 }]}>
     <OverlayScroller />
     <View style={[s.form, { gap: 18 }]}>
       <View style={{ gap: 10, alignItems: 'center' }}>
@@ -288,7 +292,6 @@ export function InvitationSettings({ visible }: { visible: boolean }) {
     contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 0 }]}>
     <OverlayScroller />
     <View style={[s.form, { maxWidth: 420, gap: 16 }]}>
-      <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>Invitations</Text>
       <ContactInvitations active={visible} Button={Button} Section={Section} share={shareText}
         copy={pin => Clipboard.setString(pin)}
         title={text => <Text accessibilityRole="header" style={[s.name, { color: c.text }]}>{text}</Text>}
@@ -325,7 +328,6 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
   return <ScrollView ref={scroll} contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 0 }]}>
     <OverlayScroller />
     <View style={[s.form, { maxWidth: 420, gap: 16 }]}>
-      <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>{section ? settingsTitles[section] : 'Settings'}</Text>
       {!section && <>
         <SettingGroup>
           <MacPressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
@@ -487,23 +489,102 @@ function RequestIdentity({ person }: { person: Person }) {
   </>;
 }
 
-export function Contacts({ requestsOnly, invitation, close, newGroup, select }: {
-  requestsOnly?: boolean; invitation: Invitation | null; close: () => void; newGroup: () => void; select: (id: string) => void;
+function ContactSeparator() {
+  const c = useColors();
+  return <View pointerEvents="none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0,
+    height: StyleSheet.hairlineWidth, backgroundColor: c.line, opacity: 0.45 }} />;
+}
+
+function ContactAction({ icon, label, disabled, onPress }: {
+  icon: string; label: string; disabled: boolean; onPress: () => void;
+}) {
+  const c = useColors();
+  return <MacPressable accessibilityRole="button" accessibilityLabel={label} focusable={!disabled}
+    disabled={disabled} onPress={onPress} highlight={c.selection}
+    style={[s.row, { minHeight: 44, gap: 12, borderRadius: 10, opacity: disabled ? 0.45 : 1,
+      paddingHorizontal: 6, cursor: disabled ? 'auto' : 'pointer' }]}>
+    <View style={[s.center, { width: 34, height: 34 }]}><Glyph name={icon} size={19} color={c.primary} /></View>
+    <View style={[s.fill, { minHeight: 44, justifyContent: 'center' }]}>
+      <Text style={[s.name, { color: c.primary }]}>{label}</Text>
+      <ContactSeparator />
+    </View>
+  </MacPressable>;
+}
+
+function ShareContact(props: Omit<React.ComponentProps<typeof ContactAction>, 'icon'>) {
+  return <ContactAction {...props} icon="square.and.arrow.up" />;
+}
+
+export function Contacts({ requestsOnly, directory, invitation, close, newGroup, select, ref }: {
+  requestsOnly?: boolean; directory?: boolean; invitation?: Invitation | null; close: () => void;
+  newGroup?: () => void; select: (id: string) => void; ref?: React.Ref<() => void>;
 }) {
   const c = useColors();
   const chat = useChat();
   const { account, requests, contacts, groups } = chat;
-  const notice = requestsOnly && requestNotice(chat);
-  const pending = pendingRequests(chat) > 0;
-  const [input, setInput] = useState('');
-  const [review, setReview] = useState(invitation);
-  const [filter, setFilter] = useState('');
-  const recipients = newChatContacts(contacts, filter);
+  const search = React.useRef<TextInput>(null);
   const links = useAction();
   const replies = useRequestReplies(chat, useAction());
   const working = links.working || replies.working;
-  const { contact, error } = contactInput(input, account.id);
-  if (!requests) return null;
+  const { step, setStep, title, listing, recipients, filter, setFilter, input, setInput, contact, error,
+    review, setReview, requestLabel, notice, finish, requestsOnly: checkingRequests, dismiss } =
+      useContactPicker(chat, requestsOnly ? 'requests' : directory ? 'contacts' : 'message', invitation ?? null, working, close);
+  function leave() {
+    if (working) return;
+    links.clearFeedback();
+    dismiss();
+  }
+  React.useImperativeHandle(ref, () => leave);
+  const header = <PanelHeader title={title} back={step !== 'list'} disabled={working} close={leave} />;
+  if (!requests) return <>{header}<Note>Contacts are unavailable.</Note></>;
+  if (listing) return <>
+    {header}
+    <View style={{ paddingHorizontal: 16, paddingBottom: 8, width: '100%', maxWidth: 460, alignSelf: 'center' }}>
+      <Glass radius={16} style={[s.row, { height: 32, paddingHorizontal: 10, gap: 6 }]}>
+        <MacPressable accessible={false} focusable={false} onPress={() => search.current?.focus()}
+          style={[StyleSheet.absoluteFill, { cursor: 'text' }]} />
+        <View pointerEvents="none"><Glyph name="magnifyingglass" size={13} color={c.muted} /></View>
+        <Field ref={search} autoFocus={!directory} placeholder="Search" accessibilityLabel="Search contacts"
+          style={{ flex: 1, height: 16, paddingTop: 0, paddingBottom: 0, paddingHorizontal: 0,
+            backgroundColor: 'transparent', borderWidth: 0 }} value={filter} editable={!working} onChangeText={setFilter}
+          submitBehavior="submit" onSubmitEditing={event => {
+            const matches = newChatContacts(contacts, event.nativeEvent.text, directory);
+            if (!working && matches.length === 1) select(matches[0].id);
+          }} />
+        {!!filter && <MacPressable accessibilityRole="button" accessibilityLabel="Clear search" focusable
+          onPress={() => { setFilter(''); search.current?.focus(); }} style={{ cursor: 'pointer' }}>
+          <Glyph name="xmark.circle.fill" size={15} color={c.muted} />
+        </MacPressable>}
+      </Glass>
+    </View>
+    <ScrollView key={filter.trim() ? 'filtered' : 'all'} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 10, paddingBottom: 16 }}>
+      <OverlayScroller />
+      <View style={{ width: '100%', maxWidth: 440 }}>
+        {!filter.trim() && <>
+          {groups && newGroup && <ContactAction icon="person.2.fill" label="New group" disabled={working} onPress={newGroup} />}
+          <ContactAction icon="person.badge.plus" label="Add contact" disabled={working}
+            onPress={() => { links.clearFeedback(); setStep('add'); }} />
+          <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={ShareContact} />
+          {requestLabel && <ContactAction icon="tray"
+            label={requestLabel} disabled={working} onPress={() => setStep('requests')} />}
+          {links.feedback}
+          <View style={{ height: 6 }} />
+        </>}
+        {recipients.map((person, index) => <MacPressable key={person.id} focusable={!working} disabled={working}
+          accessibilityRole="button" accessibilityLabel={person.bot ? person.name + ', Bot' : person.name}
+          onPress={() => select(person.id)} highlight={c.selection}
+          style={[s.row, { paddingHorizontal: 6, minHeight: 46, gap: 12, borderRadius: 10, cursor: 'pointer' }]}>
+          <Avatar person={person} size={34} />
+          <View style={[s.fill, { minHeight: 46, justifyContent: 'center' }]}>
+            <Text numberOfLines={1} style={[s.name, { color: c.text }]}>{person.name}</Text>
+            {index !== recipients.length - 1 && <ContactSeparator />}
+          </View>
+        </MacPressable>)}
+        {!recipients.length && <View style={{ padding: 12 }}><Note>{filter.trim() ? 'No matches' : 'No contacts yet.'}</Note></View>}
+      </View>
+    </ScrollView>
+  </>;
   const invitations = groups?.invitations.map(invite => <View key={invite.id} style={{ gap: 6 }}>
     <View style={s.row}>
       <Avatar person={invite.inviter} size={32} />
@@ -522,13 +603,12 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
     </View>
     {replies.feedback(invite.id)}
   </View>);
-  return <ScrollView keyboardShouldPersistTaps="handled"
-    contentContainerStyle={[s.page, (requestsOnly || (pending && !review)) && { justifyContent: 'flex-start' }]}>
+  return <>{header}<ScrollView key={review ? 'review' : 'entry'} keyboardShouldPersistTaps="handled"
+    contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 4 }]}>
     <View style={s.form}>
-      <Text style={[s.title, { color: c.text }]}>{requestsOnly ? 'Requests' : review ? 'Add contact' : 'New chat'}</Text>
       {!!notice && <Note>{notice}</Note>}
-      {!review && replies.feedback()}
-      {!notice && !review && requests.incoming.length > 0 && <>
+      {checkingRequests && replies.feedback()}
+      {!notice && checkingRequests && requests.incoming.length > 0 && <>
         <Text style={[s.name, { color: c.text }]}>Contact requests</Text>
         {requests.incoming.map(person => <View key={person.id} style={{ gap: 6 }}>
           <RequestIdentity person={person} />
@@ -543,15 +623,16 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
           {replies.feedback(person.id)}
         </View>)}
       </>}
-      {!notice && !review && !!invitations?.length && <>
+      {!notice && checkingRequests && !!invitations?.length && <>
         <Text style={[s.name, { color: c.text }]}>Group invitations</Text>
         {invitations}
       </>}
-      {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
-        working={working} perform={links.perform} select={select} close={() => {
-          if (invitation) close();
-          else { setReview(null); setInput(''); }
-        }}
+      {checkingRequests && requests.outgoing.length > 0 && <>
+        <Text style={[s.name, { color: c.text }]}>Awaiting approval</Text>
+        {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
+      </>}
+      {!checkingRequests && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+        working={working} perform={links.perform} select={select} close={finish}
         identity={person => <Identity person={person} />}
         note={text => <Note>{text}</Note>}
         codeField={(value, change, submit) => <Field autoFocus secureTextEntry placeholder="Six-digit invitation code"
@@ -559,38 +640,13 @@ export function Contacts({ requestsOnly, invitation, close, newGroup, select }: 
         button={(label, onPress, primary, disabled) =>
           <Button label={label} primary={primary} disabled={working || disabled} onPress={onPress} />}
       /> : <>
-        <ContactLinkActions working={working} perform={links.perform} share={shareText} Button={Button} />
-        <Note>{contactShareHint}</Note>
-        {!!contacts.length && <>
-          <Field placeholder="Find a chat" value={filter} editable={!working} onChangeText={setFilter}
-            onSubmitEditing={() => { if (recipients.length === 1) select(recipients[0].id); }} />
-          <ScrollView style={{ maxHeight: 180 }} keyboardShouldPersistTaps="handled">
-            {recipients.map(person => <MacPressable key={person.id} focusable={!working} disabled={working}
-              accessibilityRole="button" accessibilityLabel={person.bot ? person.name + ', Bot' : person.name}
-              onPress={() => select(person.id)} highlight={c.surface}
-              style={[s.row, { padding: 6, borderRadius: 10, cursor: 'pointer' }]}>
-              <Avatar person={person} size={32} />
-              <Text numberOfLines={1} style={[s.fill, s.name, { color: c.text }]}>{person.name}</Text>
-            </MacPressable>)}
-            {!recipients.length && <Note>No matching chats</Note>}
-          </ScrollView>
-        </>}
-        {groups && <Button label="New group" disabled={working} onPress={newGroup}
-          style={{ flexDirection: 'row', gap: 7, backgroundColor: c.selection, minHeight: 34 }}>
-          <Glyph name="person.2.badge.plus" color={c.primary} />
-          <Text style={[s.name, { color: c.primary }]}>New group</Text>
-        </Button>}
         <Note>Got a contact link? Paste it here.</Note>
-        <Field autoFocus={!pending} placeholder="Contact link" value={input} onChangeText={setInput}
+        <Field autoFocus placeholder="Contact link" value={input} onChangeText={setInput}
           onSubmitEditing={() => { if (contact) setReview(contact); }} />
         {!!input.trim() && !contact && <Note error>{error}</Note>}
         <Button label="Review contact" primary={!!contact} disabled={working || !contact} onPress={() => setReview(contact)} />
       </>)}
-      {links.feedback}
-      {!requestsOnly && !review && requests.outgoing.length > 0 && <>
-        <Text style={[s.name, { color: c.text }]}>Awaiting approval</Text>
-        {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
-      </>}
+      {!checkingRequests && links.feedback}
     </View>
-  </ScrollView>;
+  </ScrollView></>;
 }

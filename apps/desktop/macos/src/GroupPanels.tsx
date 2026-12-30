@@ -9,11 +9,12 @@ import { draftGroupAvatar } from '../../../mobile/groups';
 import { MemberPresence } from '../../../mobile/MemberPresence';
 import type { GroupActions, Person } from '../../../mobile/model';
 import { validDisplayName } from '../../../mobile/pairing';
+import { PanelHeader } from './PanelHeader';
 import { useAction } from './Panels';
 import { Avatar, Button, Field, Glyph, MacPressable, Note, s, useColors } from './ui';
 import { maxMembers, useGroupDetails } from '../../shared/useGroupDetails';
 
-type Picker = { actions: GroupActions } & (
+type Picker = { actions: GroupActions; back: boolean; close: () => void; ref?: React.Ref<() => void> } & (
   { target?: undefined; created: (id: string) => void } |
   { target: Person; added: () => void }
 );
@@ -49,18 +50,23 @@ export function GroupPicker(props: Picker) {
       return '';
     });
   }
-  if (botId && props.target) return <ScrollView contentContainerStyle={s.page}>
+  const close = () => { if (!working) props.close(); };
+  React.useImperativeHandle(props.ref, () => close);
+  if (botId && props.target) return <>
+    <PanelHeader title="Add bot" back close={close} />
+    <ScrollView contentContainerStyle={[s.page, { justifyContent: 'flex-start' }]}>
     <View style={s.form}>
       <BotReview chat={chat} id={botId} group={props.target.id} Button={Button} c={c}
         cancel={() => setBotId(undefined)} done={props.added} />
     </View>
-  </ScrollView>;
-  return <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.page}>
-    <View style={s.form}>
-      <View style={s.row}>
-        <Text style={[s.title, s.fill, { color: c.text }]}>{target ? 'Add members' : 'New group'}</Text>
-        <Button primary label={target ? 'Invite' : 'Create'} disabled={disabled} onPress={submit} />
-      </View>
+    </ScrollView>
+  </>;
+  return <>
+    <PanelHeader title={target ? 'Add members' : 'New group'} back={props.back} close={close} disabled={working}
+      action={<Button primary label={target ? 'Invite' : 'Create'} disabled={disabled} onPress={submit} />} />
+    <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+      contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 4 }]}>
+    <View style={[s.form, { maxWidth: 420 }]}>
       {!target && <View style={s.row}>
         <View>
           {choose ? <MacPressable accessibilityRole="button" accessibilityLabel={photo ? 'Change group photo' : 'Add group photo'}
@@ -112,7 +118,8 @@ export function GroupPicker(props: Picker) {
         {!shown.length && <Note>{choices.length ? 'No matches' : 'No more contacts to invite.'}</Note>}
       </View>
     </View>
-  </ScrollView>;
+    </ScrollView>
+  </>;
 }
 
 export function GroupDetails({ actions, peer, add, left, openMember }: {

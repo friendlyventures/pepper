@@ -2,11 +2,7 @@ import { botDelivery, canAddBot, canSendBotPhoto } from '../../mobile/bots';
 import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { Draft } from './composer';
 
-export function newChatContacts(contacts: Person[], filter: string) {
-  const query = filter.trim().toLocaleLowerCase();
-  return contacts.filter(p => !p.deleted && (!p.bot || (p.bot.assigned && p.bot.status !== 'removed')) &&
-    p.name.toLocaleLowerCase().includes(query));
-}
+export { newChatContacts } from '../../mobile/screens/recipients.ts';
 
 export function groupChoices(chat: ChatsProps, target: Person | undefined, selected: string[]) {
   const { members = [], pending = [] } = target?.group ?? {};

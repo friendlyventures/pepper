@@ -35,7 +35,7 @@ export function Presentation(props: PresentationProps) {
       onResponderGrant={({ nativeEvent: e }) => begin(e.pageX, e.pageY)}
       onResponderMove={({ nativeEvent: e }) => pan(e.pageX, e.pageY)}
       onResponderRelease={end} onResponderTerminate={end}>
-      <CallVideo callId={callId} local={false} contentFit="contain" pointerEvents="none"
+      <CallVideo callId={callId} local={false} contentFit="contain"
         accessibilityLabel={name + ' shared screen'} accessibilityHint="Use plus and minus to zoom, arrow keys to pan, and zero to fit."
         style={frame ? { position: 'absolute', ...frame } : s.fill}/>
     </View>

@@ -46,8 +46,9 @@ pub(super) struct Delivery {
 
 async fn after_previous(previous: Option<watch::Sender<()>>) {
     if let Some(previous) = previous {
-        // Give a cancellation one round trip, never its entire retry budget.
-        let _ = timeout(Duration::from_secs(1), previous.closed()).await;
+        // A busy reply ends the new call. Let the preceding cancellation
+        // finish its first exchange, without waiting for its retry budget.
+        let _ = timeout(DEADLINE, previous.closed()).await;
     }
 }
 

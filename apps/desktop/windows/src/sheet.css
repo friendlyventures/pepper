@@ -1,0 +1,30 @@
+dialog.win-sheet {
+  inset: var(--titlebar-height) 0 0;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+dialog.win-sheet[open] { display: flex; flex-direction: column; }
+.win-panel-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 4px 12px;
+  flex: none;
+}
+.win-panel-header > .win-icon.win-close {
+  position: static;
+  justify-self: start;
+  color: var(--text);
+  background: var(--surface);
+}
+.win-panel-header > h1 {
+  margin: 0;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.win-panel-header > .win-action { justify-self: end; }
+.win-panel-header > .win-icon.win-close:enabled:hover { background: var(--selection); }

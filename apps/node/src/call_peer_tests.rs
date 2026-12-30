@@ -134,10 +134,13 @@ async fn check_legacy_redial(relays: &Relays, protocol: &'static [u8]) -> Result
         matches!(stop, Frame::Finished { id, .. } if id == first),
         "redial overtook cancellation"
     );
+    // Simulate delivery taking longer than a second, still well within
+    // the terminal exchange deadline. The old call is busy until then.
     assert!(
-        timeout(Duration::from_millis(100), b.accept())
+        timeout(Duration::from_millis(1200), b.accept())
             .await
-            .is_err()
+            .is_err(),
+        "redial raced the prior cancellation before its first round trip"
     );
     ack(tx, conn).await?;
     let (ring, tx, conn) = read(&b).await?;

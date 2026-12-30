@@ -2,6 +2,10 @@ import { isSettingsSection, type SettingsSection } from '../../mobile/settingsSe
 
 export const rowHeight = 60;
 export const railWidth = 78;
+export const sheetLayout = {
+  maxWidth: 460, maxHeight: 600, margin: 16, radius: 20, barHeight: 52, button: 32,
+  compactWidth: 440, compactHeight: 430,
+} as const;
 const percent = 30;
 export const splitSidebar = { width: `${percent}%`, minWidth: 242, maxWidth: 314 } as const;
 

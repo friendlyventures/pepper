@@ -28,7 +28,7 @@ export function useInvitationToast(page: string | null, focused: boolean) {
   };
 }
 
-// Profile and New chat share the same direct contact route. Only Profile also
+// Profile and New message share the same direct contact route. Only Profile also
 // offers a bare link for pasting. Neither action can create a node account.
 export function ContactLinkActions({ share, working, perform, Button, copy }: Pick<InvitationProps,
   'working' | 'perform' | 'share'> & {

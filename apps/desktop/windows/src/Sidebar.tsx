@@ -4,11 +4,11 @@ import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
-import { Bell, Bookmark, CircleAlert, ChevronLeft, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus, X } from 'lucide-react';
+import { Bell, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
 import { CallAudio, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
 import { CallHistory, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
 import { SendingClock } from './SendingClock';
-import { isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
+import { settingsTitles, isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import { chatActivityAt, inboxActivityAt, isGroupId } from '../../../mobile/groups';
@@ -43,6 +43,7 @@ import { useConversationSearch } from '../../../mobile/useConversationSearch';
 import { ChatSearch, ClearSearch, SearchRow } from './ChatSearch';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { GifPosterContext, GifPosters } from './gifPosters';
+import { PanelHeader } from './Sheet';
 import { GroupPicker } from './Groups';
 import { useNotificationOpen } from './notifications';
 import { Contacts, Profile, type ProfileHandle } from './Profile';
@@ -53,7 +54,7 @@ import { changePin } from './pinMotion';
 import { usePinReorder } from './pinReorder';
 import { setUpdateBusy } from './updates';
 
-type Panel = 'requests' | 'news' | AccountPanel | 'contacts' | 'newGroup' | null;
+type Panel = 'requests' | 'news' | AccountPanel | 'contacts' | null;
 
 function Badge({ count }: { count: number }) {
   return count > 0 ? <span className="win-badge">{count > 99 ? '99+' : count}</span> : null;
@@ -226,10 +227,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   const mode = useSyncExternalStore(subscribeResize, () => windowMode(window.innerWidth));
   const [hidden, setHidden] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => demo && mode !== 'single' ? contacts[0]?.id : null);
-  const [panel, setPanel] = useState<Panel>(null);
+  const [page, setPanel] = useState<Panel>(null);
   useLayoutEffect(() => {
-    if (panel === 'news' && !news.subscribed) setPanel(null);
-  }, [panel, news.subscribed]);
+    if (page === 'news' && !news.subscribed) setPanel(null);
+  }, [page, news.subscribed]);
   // Reopening the same peer (e.g. via a notification) should return from
   // profile details without remounting the transcript or its draft.
   const [visit, setVisit] = useState(0);
@@ -293,8 +294,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   const { openHistory } = useCalls();
   const current = contacts.find(p => p.id === selected);
   const incoming = pendingRequests(chat);
-  const page = invitation ? 'invite' : panel;
-  const inviteToast = useInvitationToast(page, focused);
+  const [composeSheet, setComposeSheet] = useState<'message' | 'newGroup'>();
+  const sheet = invitation ? 'invite' : composeSheet;
+  const contactBack = useRef<() => boolean>(null);
+  const inviteToast = useInvitationToast(sheet ?? page, focused);
   useLayoutEffect(() => {
     if (page) setSwitcher(undefined);
   }, [page]);
@@ -379,6 +382,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         stopSearch();
         if (media) setTarget(media);
       }
+      setComposeSheet(undefined);
       dismiss();
       setPanel(next);
       setSelected(id);
@@ -396,6 +400,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     navigatePane('inbox', push, update);
   }
   function closePanel() {
+    if (contactBack.current?.()) return;
     if (page === 'requests' && current) setPanel(null);
     else if (!profile.current?.cancelEdit() && !settingsBack.current?.()) open(parent);
   }
@@ -406,7 +411,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   function showMenu() {
     menu.current?.showModal();
   }
-  async function hideMenu(next?: Panel | 'saved' | 'calls') {
+  async function hideMenu(next?: Panel | 'saved' | 'calls' | 'newGroup') {
     const dialog = menu.current;
     if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
     // Keep the native focus trap until both the drawer and backdrop finish.
@@ -420,8 +425,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     else if (next === 'calls') {
       dialog.close();
       openHistory();
-    }
-    else if (next) open(next);
+    } else if (next === 'newGroup') {
+      dialog.close();
+      setComposeSheet(next);
+    } else if (next) open(next);
     else dialog.close();
   }
   function select(id: string) {
@@ -478,10 +485,11 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function newChat() {
     if (demo) find();
-    else open('contacts');
+    else setComposeSheet('message');
   }
 
   useNotificationOpen(chat, id => {
+    setComposeSheet(undefined);
     if (id === undefined) {
       if (invitation) return;
       menu.current?.close();
@@ -642,7 +650,10 @@ export function Inbox({ focused, invitation, dismiss }: {
     return () => window.removeEventListener('keydown', keydown);
   });
 
-  const compose = <button className="win-icon win-compose" data-glass="control" aria-label="New chat" title="New chat (Ctrl+N)"
+  const toast = inviteToast.label && <button className="win-invitation-toast" onClick={() => open('contactInvitations')}>
+    <span role="status">{inviteToast.label}</span><strong>Manage</strong>
+  </button>;
+  const compose = <button className="win-icon win-compose" data-glass="control" aria-label="New message" title="New message (Ctrl+N)"
     onClick={newChat}><Glass /><SquarePen size={18} /></button>;
 
   const menuButton = <>
@@ -778,27 +789,23 @@ export function Inbox({ focused, invitation, dismiss }: {
       {rail ? compose : footer}
     </aside>}
     {layout !== 'list' && <div ref={detail} inert={!!scoped && layout !== 'split' && session.list} className="win-detail" key={page && !retainChat ? page : current?.id ?? 'empty'}>
-      {page === 'news' ? <News news={news} close={closePanel} active={focused && !covered && !signIn.message} /> : page &&
+      {page === 'news' ? <News news={news} close={closePanel} active={focused && !sheet && !covered && !signIn.message} /> : page &&
         <InvitationCreated.Provider value={inviteToast.show}>
-        {parent ? <button key="back" className="win-icon win-close" style={{ left: 7, right: 'auto' }} autoFocus
-          aria-label="Back" title="Back to Settings (Esc)" onClick={closePanel}><ChevronLeft size={17} /></button>
-          : <button className="win-icon win-close" autoFocus={page === 'requests'} aria-label="Close" title="Close (Esc)" onClick={closePanel}><X size={17} /></button>}
+        {page !== 'contacts' && page !== 'requests' &&
+          <PanelHeader title={section ? settingsTitles[section] : page === 'settings' ? 'Settings'
+            : page === 'contactInvitations' ? 'Invitations' : 'My Profile'}
+            back={!!parent} autoFocus={!!parent} dismiss={closePanel} />}
         {(page === 'settings' || parent) && <Settings ref={settingsBack} visible={!parent || !!section} section={section}
           onSection={openSettingsPage} onProfile={() => openSettingsPage('settingsProfile')}
           onInvitations={() => openSettingsPage('contactInvitations')} onSaved={select} />}
         {(page === 'profile' || page === 'settingsProfile') && <Profile ref={profile} />}
         {page === 'contactInvitations' && <InvitationSettings />}
-        {page === 'requests' && <Contacts requestsOnly invitation={null} close={closePanel} select={select} />}
-        {!retainChat && (page === 'newGroup' && groups ?
-          <div className="win-center win-settings">
-            <GroupPicker actions={groups} cancel={() => open(null)} done={select}/>
-          </div> : <Contacts invitation={invitation} close={() => open(null)} select={select} />)}
-        {inviteToast.label && <button className="win-invitation-toast" onClick={() => open('contactInvitations')}>
-          <span role="status">{inviteToast.label}</span><strong>Manage</strong>
-        </button>}
+        {(page === 'requests' || page === 'contacts') && <Contacts key={page} ref={contactBack}
+          mode={page} close={closePanel} select={select} toast={!sheet && toast} />}
+        {page !== 'contacts' && page !== 'requests' && !sheet && toast}
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
-        <Conversation peer={current} visit={visit} covered={retainChat} obscured={covered} focused={focused && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+        <Conversation peer={current} visit={visit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
@@ -811,13 +818,19 @@ export function Inbox({ focused, invitation, dismiss }: {
           <Mark size={56} />
           <h1>{sorted.length ? 'Select a chat' : 'Start a conversation'}</h1>
           {sorted.length ? <p>Press Ctrl+K to switch chats or / to search.</p> :
-            <button className="win-action primary" onClick={newChat}>New chat</button>}
+            <button className="win-action primary" onClick={newChat}>New message</button>}
         </div></div>}
     </div>}
     {(layout === 'detail' || scoped && layout === 'split') && signIn.notice && !switcher &&
       <SignInEntry show={signIn.show} dismiss={signIn.dismiss} floating />}
     {signIn.message && <SignInMessage message={signIn.message} close={signIn.close} />}
   </main>
+  {sheet && <InvitationCreated.Provider value={inviteToast.show}>
+    {sheet === 'newGroup' && groups ?
+      <GroupPicker actions={groups} cancel={() => setComposeSheet(undefined)} done={select} /> :
+      <Contacts key={invitation?.id ?? sheet} mode="message" invitation={invitation} select={select} toast={toast}
+        close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
+  </InvitationCreated.Provider>}
   {calls?.historyOpen && <CallHistory calls={calls} split={layout === 'split'} select={select}/>}
   </CallAudio.Provider>;
 }

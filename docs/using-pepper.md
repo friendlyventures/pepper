@@ -60,7 +60,9 @@ Check the names in the call to see who is connected and who is still joining. **
 
 ## Start a conversation
 
-**If you both use Pepper**, choose **Share my contact** in New chat or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
+Choose **New message** in Chats, then search for a person or group. On Mac, press **⌘N** to open the picker. On Windows, press **Ctrl+N**. If you have a contact link, choose **Add contact** and paste it there.
+
+**If you both use Pepper**, choose **Share my contact** in New message or My Profile. The other person opens the link and sends a request. Approve it in Chats to start messaging.
 
 Contact links work once within 24 hours. In **Settings → Invitations**, revoke an unused link or choose **Share with a code** and give the person the six-digit code separately.
 
@@ -70,7 +72,7 @@ Send private links intact to the intended person. Share the public download page
 
 ### Groups and profiles
 
-Choose **New group** from the compose menu and select up to nine contacts. Give the group a name if you start it alone. Invitees can join or decline. **Anyone who joins can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
+Choose **New group** in New message and select up to nine contacts. Give the group a name if you start it alone. Invitees can join or decline. **Anyone who joins can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
 
 Select the group title to rename it, change its photo or see members. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
 

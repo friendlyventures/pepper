@@ -56,7 +56,8 @@ import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
-import { isSettingsSection } from '../../../mobile/settingsSections';
+import { ComposeSheet, PanelHeader } from './PanelHeader';
+import { isSettingsSection, settingsTitles } from '../../../mobile/settingsSections';
 import { Contacts, InvitationSettings, Profile, Settings, type ProfileHandle } from './Panels';
 import { InvitationCreated, useInvitationToast } from '../../shared/InvitationActions';
 import { PaneStack } from './PaneStack';
@@ -72,7 +73,7 @@ import { MenuButton, SidebarMenu, type MenuDestination, type MenuPanel } from '.
 
 type MemberPanel = { member: string; parent: 'details' | null; kind?: SharedKind };
 const isMember = (panel: Panel): panel is MemberPanel => panel !== null && typeof panel === 'object';
-type Panel = 'requests' | 'news' | MemberPanel | MenuPanel | AccountPanel | 'groupFromContacts' | 'details' | 'addMembers' | SharedKind | null;
+type Panel = 'requests' | 'news' | MemberPanel | Exclude<MenuPanel, 'newGroup'> | AccountPanel | 'details' | 'addMembers' | SharedKind | null;
 function isCategory(panel: Panel): panel is SharedKind {
   return sharedKinds.some(kind => kind === panel);
 }
@@ -313,6 +314,11 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [callPrompt, present] = useState<CallPrompt>();
   const [selected, setSelected] = useState<string | null>(() => demo ? contacts[0]?.id : null);
   const [notificationVisit, setNotificationVisit] = useState<{ peer: string; at: number }>();
+  const [compose, setCompose] = useState<'message' | 'group' | 'nestedGroup'>();
+  const composing = !!compose || !!invitation;
+  const dismissCompose = useRef<(() => void) | null>(null);
+  const panelBack = useRef<(() => void) | null>(null);
+  const restoreCompose = useRef<(() => void) | undefined>(undefined);
   const [panel, setPanel] = useState<Panel>(null);
   useLayoutEffect(() => {
     if (panel === 'news' && !news.subscribed) setPanel(null);
@@ -421,23 +427,23 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (typeof preview === 'string' && !mentioned) setPreview(false);
   }, [preview, mentioned]);
   const incoming = pendingRequests(chat);
-  const layout = inboxLayout(mode, hidden, !!(current || panel || invitation), searching && !scope && !invitation);
+  const layout = inboxLayout(mode, hidden, !!(current || panel), searching && !scope);
   const { calls, display, expanded, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
   useLayoutEffect(() => {
     if (layout !== 'rail') setRestoreRail(false);
   }, [layout]);
-  const page = invitation ? 'invite' : isMember(panel) ? (panel.kind ?? 'member') : panel;
-  const inviteToast = useInvitationToast(page, focused);
+  const page = isMember(panel) ? (panel.kind ?? 'member') : panel;
+  const inviteToast = useInvitationToast(composing ? 'compose' : page, focused);
   const accountNav = accountNavigation(page);
-  const inProfile = !invitation && (panel === 'details' || panel === 'addMembers' || isMember(panel) || isCategory(panel));
+  const inProfile = (panel === 'details' || panel === 'addMembers' || isMember(panel) || isCategory(panel));
   // A portrait opens the member directly, without a group details pane underneath.
   const retainDetails = inProfile && (isMember(panel) ? panel.parent === 'details' : page !== 'details');
-  const pageDepth = retainDetails || accountNav.parent || page === 'groupFromContacts' ? 3 : 2;
+  const pageDepth = retainDetails || accountNav.parent ? 3 : 2;
   const depth = inProfile && isMember(panel) && panel.kind ? pageDepth + 1 : pageDepth;
   const route = {
     id: layout === 'list' ? 'list' : page ?? current?.id ?? 'empty',
     depth: layout === 'list' ? 0 : page ? depth : current ? 1 : 0,
-    current, panel, invitation, layout,
+    current, panel, layout,
   };
   const retained: (typeof route)[] = [];
   if ((inProfile || accountNav.retainChat) && current) {
@@ -548,6 +554,12 @@ export function Inbox({ focused, invitation, dismiss }: {
           current.restoreFocus();
           return openHistory();
         }
+        if (target === 'newGroup') {
+          setMenu(null);
+          restoreCompose.current = current.restoreFocus;
+          setCompose('group');
+          return;
+        }
         if (target) return open(target);
         setMenu(null);
         current.restoreFocus();
@@ -573,15 +585,16 @@ export function Inbox({ focused, invitation, dismiss }: {
     setPreview(false);
     stopSearch();
     dismiss();
+    restoreCompose.current = undefined;
+    setCompose(undefined);
     setPanel(next);
   }
   function closePanel() {
     if (botBack.current) return botBack.current();
     if (profile.current?.cancelEdit() || settingsBack.current?.()) return;
     if (accountNav.parent) return open(accountNav.parent);
-    if (!invitation && isMember(panel)) return open(panel.kind ? { ...panel, kind: undefined } : panel.parent);
-    open(invitation ? null : panel === 'groupFromContacts' ? 'contacts' :
-      panel === 'addMembers' || isCategory(panel) ? 'details' : null);
+    if (isMember(panel)) return open(panel.kind ? { ...panel, kind: undefined } : panel.parent);
+    open(panel === 'addMembers' || isCategory(panel) ? 'details' : null);
     if (panel === 'news' && !current) setHighlight(newsRowKey);
     if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
   }
@@ -660,8 +673,19 @@ export function Inbox({ focused, invitation, dismiss }: {
     } else setHidden(value => !value);
   }
   function newChat() {
-    if (demo) find();
-    else open('contacts');
+    if (demo) return find();
+    if (conversation.current?.switchBlocked) return;
+    const prior = TextInput.State.currentlyFocusedInput();
+    restoreCompose.current = () => prior?.focus();
+    prior?.blur();
+    setCompose('message');
+  }
+  function closeCompose() {
+    if (!invitation && compose === 'nestedGroup') return setCompose('message');
+    setCompose(undefined);
+    dismiss();
+    restoreCompose.current?.();
+    restoreCompose.current = undefined;
   }
 
   // Opening media beside global search selects the current chat just
@@ -676,9 +700,9 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   // Search can mount in place of a rail or an entire single-pane conversation.
   useEffect(() => {
-    if (searching && !invitation) search.current?.focus();
-  }, [searching, invitation, layout, scope]);
-  const browse = !calls?.historyOpen && !expanded && !current && !panel && !invitation && !searching && !hasSearch && !searchFocused &&
+    if (searching && !composing) search.current?.focus();
+  }, [searching, composing, layout, scope]);
+  const browse = !composing && !calls?.historyOpen && !expanded && !current && !panel && !invitation && !searching && !hasSearch && !searchFocused &&
     !menu && !switching && !quality && !location.point && !preview && !forwarding &&
     !chat.nodeUpdates?.visible && !signIn.message;
   const active = scope ? scoped.selectedKey : searching || hasSearch ? rows[highlighted]?.key :
@@ -775,7 +799,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   useLayoutEffect(() => {
     const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string) => {
-      if (!invitation && contacts.some(p => p.id === id && !p.deleted)) {
+      if (!composing && contacts.some(p => p.id === id && !p.deleted)) {
         select(id, 'notification');
       }
     });
@@ -802,6 +826,11 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
       if (quality) {
         if (command === 'escape' || command === 'back') dismissQuality.current?.();
+        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
+      if (composing) {
+        if (command === 'escape' || command === 'back') dismissCompose.current?.();
         if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
         return;
       }
@@ -871,11 +900,13 @@ export function Inbox({ focused, invitation, dismiss }: {
         const next = start < 0 ? (previous ? sorted.length - 1 : 0) : start + (previous ? -1 : 1);
         if (sorted[next]) select(sorted[next].id);
       } else if (command === 'back') {
-        if (panel || invitation) closePanel();
+        if (panelBack.current) panelBack.current();
+        else if (panel) closePanel();
         else if (searching) clearSearch();
         else if (current && layout !== 'list') back();
       } else if (command === 'escape') {
-        if (panel || invitation) closePanel();
+        if (panelBack.current) panelBack.current();
+        else if (panel) closePanel();
         else if (searching || (hasSearch && layout === 'split')) clearSearch();
         else if (current && !conversation.current?.dismissAction()) back();
         else cursor.clear();
@@ -900,7 +931,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     const emptyLabel = !showResults ? (connection === 'connecting' || chat.catchingUp ? null : 'No chats yet') :
       showProgress ? 'Searching…' : loading && !refreshing ? null : prompt ? 'Search messages' : 'No results';
     const size = rail ? 36 : 32;
-    const compose = <GlassButton radius={size / 2} label="New chat" onPress={newChat}
+    const compose = <GlassButton radius={size / 2} label="New message" onPress={newChat}
       style={[{ width: size, height: size }, rail && { alignSelf: 'center', marginVertical: 10 }]}>
       <Glyph name="square.and.pencil" size={18} color={c.primary} />
     </GlassButton>;
@@ -1087,10 +1118,10 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   const sidebarAction = mode === 'single' ? undefined : { hidden, toggle: toggleSidebar };
 
-  function panelContent({ current, panel, invitation }: typeof route, visible: boolean, reduceMotion: boolean) {
-    if (invitation || panel === 'contacts' || panel === 'requests') return <Contacts
-      key={invitation ? 'invite' : panel === 'requests' ? 'requests' : 'contacts'} requestsOnly={!invitation && panel === 'requests'}
-      invitation={invitation} select={select} close={() => open(null)} newGroup={() => open('groupFromContacts')} />;
+  function panelContent({ current, panel }: typeof route, visible: boolean, reduceMotion: boolean) {
+    if (panel === 'contacts' || panel === 'requests') return <Contacts
+      ref={visible ? panelBack : null} requestsOnly={panel === 'requests'} directory={panel === 'contacts'}
+      select={select} close={closePanel} />;
     if (panel === 'profile' || panel === 'settingsProfile') return <Profile ref={visible ? profile : null} />;
     if (panel === 'settings' || isSettingsSection(panel)) return <Settings ref={visible ? settingsBack : null}
       visible={visible} section={panel === 'settings' ? undefined : panel} onSection={open} onProfile={() => open('settingsProfile')}
@@ -1115,34 +1146,31 @@ export function Inbox({ focused, invitation, dismiss }: {
           openMember={member => open({ member, parent: 'details' })} left={() => { if (navigation.current === visit) back(); }} />}
       </ChatProfile>;
     }
-    if (!groups) return <Note>Groups are unavailable.</Note>;
-    if (panel === 'newGroup' || panel === 'groupFromContacts') return <GroupPicker actions={groups}
-      created={id => { if (navigation.current === visit) select(id); }} />;
-    if (!current?.group) return <Note>This group is no longer available.</Note>;
-    if (panel === 'addMembers') return <GroupPicker actions={groups} target={current}
+    if (!groups || !current?.group) return <Note>This group is no longer available.</Note>;
+    if (panel === 'addMembers') return <GroupPicker actions={groups} target={current} ref={visible ? panelBack : null} back close={closePanel}
       added={() => { if (navigation.current === visit) open('details'); }} />;
   }
 
   function content(pane: typeof route, visible: boolean, width: number, transitioning: boolean) {
-    const { layout, current, panel, invitation } = pane;
+    const { layout, current, panel } = pane;
     const nested = pane.depth >= 3;
     const member = isMember(panel) && groupMemberProfile(current, panel.member, chat);
-    const profileHeader = current && !invitation && (panel === 'details' || isCategory(panel) || (member && member.kind !== 'self'));
+    const title = panel === 'settings' ? 'Settings' : isSettingsSection(panel) ? settingsTitles[panel] :
+      panel === 'contactInvitations' ? 'Invitations' : panel === 'profile' || panel === 'settingsProfile' ||
+      (member && member.kind === 'self') ? 'My Profile' :
+      isMember(panel) && !member ? 'Member' : (panel === 'details' || isCategory(panel)) && !current ? 'Chat' :
+      panel === 'addMembers' && (!groups || !current?.group) ? 'Add members' : null;
     if (layout === 'list') return sidebar(layout, visible);
     return <>
       {layout === 'rail' && sidebar(layout, visible && !inline)}
       <View style={[s.fill, { paddingTop: titleBar }]}>
-        {!invitation && panel === 'news' ? <News news={news} close={closePanel} reduced={reduced} transitioning={transitioning}
-          active={visible && focused && !covered && !menu && !signIn.message && !chat.nodeUpdates?.visible} /> : invitation || panel ? <>
-          {!profileHeader && <View style={{ alignItems: nested ? 'flex-start' : 'flex-end', padding: 6 }}>
-            <Button label={nested ? 'Back' : 'Close'} onPress={closePanel}>
-              <Glyph name={nested ? 'chevron.left' : 'xmark'} color={c.muted} size={14} />
-            </Button>
-          </View>}
+        {panel === 'news' ? <News news={news} close={closePanel} reduced={reduced} transitioning={transitioning}
+          active={visible && !composing && focused && !covered && !menu && !signIn.message && !chat.nodeUpdates?.visible} /> : panel ? <>
+          {title && <PanelHeader title={title} back={nested} close={closePanel} />}
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
-          peer={current} active={visible} obscured={covered || !!callPrompt} focused={visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
+          peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
           forward={visible && chat.forward ? openForward : undefined} forwarding={!!forwarding || switching || !!quality}
@@ -1165,16 +1193,24 @@ export function Inbox({ focused, invitation, dismiss }: {
             <Mark />
             <Text style={[s.title, { color: c.text }]}>{sorted.length ? 'Select a chat' : 'Start a conversation'}</Text>
             {sorted.length ? <Note>Press ⌘K to switch chats or / to search.</Note>
-              : <Button primary label="New chat" onPress={newChat} />}
+              : <Button primary label="New message" onPress={newChat} />}
           </View>}
         {inline && visible && !panel && !invitation && sidebar('list', true, true)}
       </View>
     </>;
   }
 
+  const invitationNotice = inviteToast.label && <View pointerEvents="box-none" style={{ position: 'absolute', left: 8, right: 8, bottom: 20, alignItems: 'center' }}>
+      <MacPressable focusable accessibilityRole="button" accessibilityLabel={inviteToast.label + '. Manage invitations'}
+        highlight={c.muted} style={{ borderRadius: 18, paddingVertical: 10, paddingHorizontal: 16, backgroundColor: c.text, cursor: 'pointer' }}
+        onPress={() => open('contactInvitations')}>
+        <Text style={{ color: c.background, fontSize: 13 }}>{inviteToast.label}    <Text style={{ fontWeight: '700' }}>Manage</Text></Text>
+      </MacPressable>
+    </View>;
   return <CallAudio.Provider value={audio}><View style={s.fill}>
   <PresentCall.Provider value={present}>
-  <View accessibilityElementsHidden={!!callPrompt} style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
+  <View accessibilityElementsHidden={!!callPrompt || composing} pointerEvents={composing ? 'none' : 'auto'}
+    style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
     onLayout={({ nativeEvent }) => {
       const next = nativeEvent.layout.width;
@@ -1196,13 +1232,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         </InvitationCreated.Provider>
       </PortraitProfile.Provider>
     </MentionProfile.Provider>
-    {inviteToast.label && <View pointerEvents="box-none" style={{ position: 'absolute', left: 8, right: 8, bottom: 20, alignItems: 'center' }}>
-      <MacPressable focusable accessibilityRole="button" accessibilityLabel={inviteToast.label + '. Manage invitations'}
-        highlight={c.muted} style={{ borderRadius: 18, paddingVertical: 10, paddingHorizontal: 16, backgroundColor: c.text, cursor: 'pointer' }}
-        onPress={() => open('contactInvitations')}>
-        <Text style={{ color: c.background, fontSize: 13 }}>{inviteToast.label}    <Text style={{ fontWeight: '700' }}>Manage</Text></Text>
-      </MacPressable>
-    </View>}
+    {!composing && invitationNotice}
     {location.point && <LocationViewer point={location.point} close={location.close} />}
     {layout === 'detail' && signIn.notice && !location.point && !menu && !forwarding && !switching && !preview &&
       <SignInEntry {...signInEntry} top={titleBar + 62} />}
@@ -1245,6 +1275,16 @@ export function Inbox({ focused, invitation, dismiss }: {
       </Text>
     </View>}
   </View>
+  {composing && <ComposeSheet close={() => dismissCompose.current?.()}>
+    <InvitationCreated.Provider value={inviteToast.show}>
+      {invitation || compose === 'message' || !groups ?
+        <Contacts key={invitation?.id ?? 'message'} ref={dismissCompose} invitation={invitation}
+          select={select} close={closeCompose} newGroup={() => setCompose('nestedGroup')} /> :
+        <GroupPicker actions={groups} ref={dismissCompose} back={compose === 'nestedGroup'} close={closeCompose}
+          created={id => { if (navigation.current === visit) select(id); }} />}
+    </InvitationCreated.Provider>
+    {invitationNotice}
+  </ComposeSheet>}
   </PresentCall.Provider>
   {callPrompt && <CallChooser request={callPrompt} close={() => present(undefined)}/>}
   {display && calls && <VoiceCall key={display.id} visible={focused && animationVisible} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
