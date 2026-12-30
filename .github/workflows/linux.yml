@@ -66,6 +66,15 @@ jobs:
         id: pulse
         continue-on-error: true
         run: bash -x apps/desktop/linux/tests/audio.sh apps/desktop/windows/transport/target/release/pepper-transport
+      - name: Verify native media loopback and recovery
+        id: duplex
+        continue-on-error: true
+        run: bash apps/desktop/linux/tests/loopback.sh
+      - name: Exercise two sandboxed camera surfaces
+        id: camera
+        continue-on-error: true
+        working-directory: apps/desktop/windows
+        run: xvfb-run -a dbus-run-session -- timeout 35 env HOME="$(mktemp -d)" ./node_modules/.bin/electron scripts/linux-video-smoke.cjs
       - name: Assemble both Linux packages
         run: bash apps/desktop/linux/package.sh
       - name: Install and exercise the packaged apps with a disposable keyring
@@ -80,6 +89,8 @@ jobs:
           path: ${{ runner.temp }}/pepper-smoke-*/screenshots/*.png
           if-no-files-found: ignore
           retention-days: 3
+      - name: Check native media loopback
+        run: test "${{ steps.duplex.outcome }}" = success && test "${{ steps.camera.outcome }}" = success
       - name: Check PulseAudio result
         run: test "${{ steps.pulse.outcome }}" = success
       - name: Preserve exact verified artifacts for independent release review
