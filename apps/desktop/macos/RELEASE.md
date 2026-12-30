@@ -6,7 +6,8 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 - Choose Video call from a chat, or turn on the camera while you talk. You can answer a video call with audio only.
 - Share a window or display with your contact. Stop sharing to keep talking without showing your screen.
-- Call menus open directly to the available actions.
+- Open a three-person group chat and choose the phone to talk. All three people need the same Pepper Node and compatible apps open.
+- Select a call in a conversation to call back.
 
 ## Pepper 1.1.18 beta
 

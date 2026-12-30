@@ -20,7 +20,7 @@ On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Setti
 
 Open a contact’s chat, choose the phone button, then **Voice call**. You can also call from their profile. The phone button stays visible in contact chats. Tap it to check availability. If a call ends before audio connects, the caller can choose **Call again**. Keep Pepper open on your phone unless your build supports continuing an active call in the background.
 
-Allow microphone access when asked. Your contact can see your IP address. After answer, Pepper can ask Iroh’s address discovery service how to reach your device. The service sees your network address and may stay connected until the call ends. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio.
+Allow microphone access when asked. Pepper tries a direct connection first. If that fails, either participant’s node can forward encrypted audio when its operator has enabled forwarding. Public relays can carry call invitations and connection details. They never carry call audio. [How call privacy works](https://peppermessenger.com/privacy.html)
 
 During a call, open the audio menu to choose a speaker, wired headphones or a paired Bluetooth device. It shows the current output. Available choices depend on your device. On a computer, the menu changes playback and leaves the microphone selection alone. The choice applies only to this call on this device.
 
@@ -42,7 +42,7 @@ Open a contact’s chat, tap the phone and choose **Video call**. On an incoming
 
 Choose **Share screen** during a direct call and select the source in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
 
-Screen sharing is available on supported Macs, iPhones and iPads running iOS or iPadOS 27 or later, and Android devices running Android 14 or later. Older devices that support video can still view a shared screen. Android requires a visible ongoing call notification.
+Screen sharing is available on compatible Windows PCs, Macs, iPhones and iPads running iOS or iPadOS 27 or later, and Android devices running Android 14 or later. Older devices that support video can still view a shared screen. Android requires a visible ongoing call notification.
 
 On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
 
@@ -50,7 +50,7 @@ Video and screen sharing require a direct connection. If audio moves to a partic
 
 ## Three-person voice calls
 
-All three people need to use the same home node and have a compatible app open. On iPhone, iPad, Android or Mac, tap the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**. Joining uses direct connections, so the other participants can see your IP address.
+All three people need to use the same home node and have a compatible app open. Select the phone in the group chat. Review the participants and choose **Start voice call**. If someone else starts the call, choose **Join** or **Decline**.
 
 Check the names in the call to see who is connected and who is still joining. **Mute** silences you for everyone. If the third person cannot connect to both participants, the original pair can keep talking. Choose **Leave** to disconnect. Keep Pepper open during a group call. You can minimize the call to use other chats. Group calls support voice only.
 
