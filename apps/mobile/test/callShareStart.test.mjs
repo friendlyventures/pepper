@@ -5,7 +5,7 @@ import { createCalls } from '../callSession.ts';
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // Drive the real controller. The device and the home can complete independently.
-async function device(t, { camera = true, ready = true, windows, reserve, picker = true, stopScreen,
+async function device(t, { camera = true, openCamera, ready = true, windows, reserve, picker = true, stopScreen,
   route, receive = true, incoming = false } = {}) {
   let view, revision = 0, screenGeneration = 0;
   const events = [], failures = [], mutes = [];
@@ -31,6 +31,7 @@ async function device(t, { camera = true, ready = true, windows, reserve, picker
       voiceClose: async () => {}, voiceVisualStatus: async () => ({ ...status }),
       voiceCamera: async (_, enabled) => {
         events.push(enabled ? 'camera on' : 'camera off');
+        if (enabled && openCamera && !openCamera()) return false;
         if (enabled && status.local !== 'off') return false;
         if (enabled || status.local === 'camera') status.local = enabled ? 'camera' : 'off';
         return true;
@@ -272,4 +273,30 @@ test('cancel or minimize during a delayed screen stop prevents a late camera sta
     assert.equal(d.view.current.visual.pending, false);
     assert.equal(d.page.active.screen, false);
   }
+});
+
+test('a refused or interrupted camera leaves audio intact and waits for an explicit retry', async t => {
+  let available = false;
+  const d = await device(t, { openCamera: () => available });
+  await d.connect('voice');
+  d.view.mute('call', true);
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.cameraFailed, true);
+  assert.equal(d.view.current.visual.local, 'off');
+  available = true;
+  await d.wake();
+  await d.tick();
+  assert.equal(d.events.filter(e => e === 'camera on').length, 1);
+  d.view.camera('call', true);
+  await settle();
+  assert.equal(d.view.current.visual.local, 'camera');
+  assert.ok(!d.view.current.visual.cameraFailed);
+  d.status.local = 'off';
+  await d.tick();
+  assert.equal(d.view.current.visual.cameraFailed, true);
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.muted, true);
+  assert.equal(d.events.filter(e => e === 'camera on').length, 2);
+  assert.deepEqual(d.failures, []);
 });

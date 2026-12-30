@@ -44,7 +44,7 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
     sharing: selected === 'screen' && !!calls.screen,
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
     stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
-    sending: screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
+    sending: ready && view.cameraFailed && !view.pending ? 'Camera unavailable' : screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
       sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
     flip: canStart && cameraOn && !!calls.flipCamera,
     startCamera: canStart && !cameraOn && !!view.camera && !!calls.camera,
