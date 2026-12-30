@@ -65,7 +65,8 @@ EOF
 chmod -R a+rX,go-w "$deb"
 chmod 4755 "$app/chrome-sandbox"
 package="pepper_${version}_${arch}.deb"
-dpkg-deb --root-owner-group --threads-max=2 -Zxz -z5 --build "$deb" "$work/$package"
+# Ubuntu 22.04's dpkg predates --threads-max, newer versions read this limit.
+DPKG_DEB_THREADS_MAX=2 dpkg-deb --root-owner-group -Zxz -z5 --build "$deb" "$work/$package"
 
 # The portable image depends on kernel user namespaces. Never ship a setuid
 # executable in a user-writable bundle or fall back to an unsandboxed launch.
