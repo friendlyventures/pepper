@@ -35,7 +35,7 @@ export function CallButton({ peer, source = 'history', record, selecting, search
         {actions.map(({ kind, short, title }) =>
           <MacPressable key={kind} accessibilityRole="button" accessibilityLabel={title}
             focusable highlight={c.selection} onPress={() => kind === 'search' ? search?.() : setError(start(kind))}
-            style={({ pressed }) => [s.center, { flex: kind === 'screen' ? 1.42 : 1, height: 56, gap: 5,
+            style={({ pressed }) => [s.center, { flex: 1, height: 56, gap: 5,
               cursor: 'pointer', borderRadius: 13, backgroundColor: c.surface, opacity: pressed ? 0.65 : 1 }]}>
             <Glyph name={symbols[kind]} color={c.primary} size={18}/>
             <Text numberOfLines={1} style={{ color: c.primary, fontWeight: '600', fontSize: 12 }}>{short}</Text>

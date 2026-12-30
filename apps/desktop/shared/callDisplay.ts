@@ -22,7 +22,7 @@ export function groupCallRoster(peer: Person | undefined, local: string, room?: 
 // A connected microphone does not imply that a video path is ready.
 // Always leave a way to cancel a pending picker or stop an existing source.
 export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: boolean) {
-  const view = !call.room && calls.current?.id === call.id ? call.visual : undefined;
+  const view = call.phase !== 'failed' && !call.room && calls.current?.id === call.id ? call.visual : undefined;
   const ready = hasRenderer && call.phase === 'active' && !!view?.ready &&
     (!call.route || call.route === 'direct');
   const canStart = ready && !view.pending && !view.pendingSource && !call.minimized;
@@ -41,13 +41,14 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
     sending: screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
       sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
     flip: canStart && cameraOn && !!calls.flipCamera,
-    startCamera: canStart && view.local === 'off' && !!view?.camera && !!calls.camera,
+    startCamera: canStart && !cameraOn && !!view.camera && !!calls.camera,
     startScreen: canStart && !sharing && !!view?.screen && !!calls.screen && view.remote !== 'screen',
   };
 }
 
 export function callStatus(call: LiveCall, now: number, sending?: string) {
   switch (call.phase) {
+    case 'failed': return call.failure || 'Call failed';
     case 'calling': return 'Calling…';
     case 'ringing': return 'Ringing…';
     case 'connecting': return 'Connecting…';

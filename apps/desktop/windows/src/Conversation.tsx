@@ -872,14 +872,14 @@ type Props = {
   sidebar?: SidebarAction;
   onGalleryOpen?: () => void;
   match?: Message; needle?: string; closeSearch?: () => void; inlineSearch: boolean;
-  find: () => void; target?: Message; handled: () => void; visit?: number;
+  find: () => void; target?: Message; handled: () => void; visit?: number; callVisit?: number;
 };
 
 export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0 }: Props) {
+function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -903,6 +903,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
   // An explicit selection (including this same conversation from a search
   // result or notification) returns to the existing transcript.
   const [profile, setProfile] = useState<{ visit: number; author?: string }>();
+  useLayoutEffect(() => setProfile(undefined), [callVisit]);
   const author = profile?.visit === visit ? profile.author : undefined;
   const resolved = author ? groupMemberProfile(peer, author, chat) : undefined;
   const portrait = resolved?.kind === 'self' ? undefined : resolved;

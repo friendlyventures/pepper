@@ -1,11 +1,11 @@
 import React, { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View, type ViewProps } from 'react-native';
-import { shareCaption, useCallPrompt, type CallPrompt } from '../../shared/useCalls';
+import { useCallPrompt, type CallPrompt } from '../../shared/useCalls';
 import { CallVideo } from './CallVideo';
 import { Avatar, focusMacControl, Glyph, MacPressable, s, TitleBarHeight, useColors } from './ui';
 
 export const PresentCall = createContext<(prompt: CallPrompt) => void>(() => {});
-export const symbols = { voice: 'phone.fill', video: 'video.fill', screen: 'rectangle.on.rectangle', search: 'magnifyingglass' };
+export const symbols = { voice: 'phone.fill', video: 'video.fill', search: 'magnifyingglass' };
 
 // Present above the whole inbox, even when launched from a virtualized
 // transcript cell or the narrow history column of a split window.
@@ -59,14 +59,13 @@ export function CallChooser({ request, close }: { request: CallPrompt; close: ()
         <View style={{ backgroundColor: c.surface, borderRadius: 14, overflow: 'hidden' }}>
           {options.map(({ kind, title }, i) =>
             <MacPressable {...keyboard(i + 1)} key={kind} focusable accessibilityRole="button" accessibilityLabel={title}
-              accessibilityHint={kind === 'screen' ? shareCaption : undefined} highlight={c.selection}
+              highlight={c.selection}
               onPress={() => select(kind)} style={({ pressed }) => [s.row, { gap: 12, paddingHorizontal: 14,
                 cursor: 'pointer', opacity: pressed ? 0.65 : 1 }]}>
               <Glyph name={symbols[kind]} size={18} color={c.primary}/>
               <View style={[s.fill, { minHeight: 46, paddingVertical: 10, justifyContent: 'center', gap: 3,
                 borderTopColor: c.line, borderTopWidth: i ? StyleSheet.hairlineWidth : 0 }]}>
                 <Text style={[s.name, { color: c.text }]}>{title}</Text>
-                {kind === 'screen' && <Text style={[s.note, { color: c.muted }]}>{shareCaption}</Text>}
               </View>
             </MacPressable>)}
         </View>

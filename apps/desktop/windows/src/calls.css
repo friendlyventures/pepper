@@ -4,7 +4,6 @@
   gap: 5px; min-height: 56px; border-radius: 13px; background: var(--surface); color: var(--primary);
   font-size: 12px; font-weight: 600; padding: 3px;
 }
-.profile-call-actions button[data-action=screen] { flex: 1.42; }
 .profile-call-actions button:hover, .call-chooser button:hover { background: var(--selection); }
 .win-group-dialog.call-chooser { width: min(338px, 100vw - 24px); padding: 14px; background: var(--panel); border: 1px solid var(--line); }
 .call-chooser-title, .call-chooser-peer, .call-choices button { display: flex; align-items: center; gap: 12px; }
@@ -17,7 +16,6 @@
 .call-choices svg { color: var(--primary); flex-shrink: 0; }
 .call-choices span { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px; font-size: 14px; font-weight: 600; min-height: 46px; padding-block: 10px; }
 .call-choices button + button span { border-top: 1px solid var(--line); }
-.call-choices small { color: var(--muted); font-weight: 400; font-size: 12px; }
 .call-chooser [role=alert] { color: var(--error); font-size: 13px; margin: 10px 0 0; }
 @media (max-height: 385px) {
   .win-group-dialog.call-chooser { max-height: calc(100dvh - 32px); padding: 10px; }

@@ -80,7 +80,7 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
+  const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
     stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
@@ -146,7 +146,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       <Text numberOfLines={1} style={[styles.caption, strip && { color: '#201e23' }]}>{stopScreenLabel}</Text>
     </MacPressable>}
     {CallVideo && !strip && startCamera &&
-      control('Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, 'Camera')}
+      control(sharing ? 'Switch to camera' : 'Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, 'Camera')}
     {CallVideo && !strip && startScreen &&
       control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), undefined, false, 'Share')}
     {visual.flip &&
@@ -158,14 +158,17 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     </>}
   </>;
   if (strip) return <View style={[s.row, styles.strip, { top }]}>
-    <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Return to call with ' + name}
+    {failed ? <>
+      <Text style={[s.fill, styles.name]} numberOfLines={1} accessibilityRole="alert">{status} · {name}</Text>
+      {control('Close', 'xmark', dismiss)}
+    </> : <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Return to call with ' + name}
       style={[s.fill, s.row, { maxWidth: 460 }]} onPress={() => calls.minimize(call.id, false)}>
       <Glyph name="phone" size={18} color="white"/>
       <View style={s.fill}>
         <Text numberOfLines={1} style={styles.name}>{name}</Text>
         <Text numberOfLines={1} style={styles.status}>{status}</Text>
       </View>
-    </MacPressable>
+    </MacPressable>}
     {controls}
   </View>;
   const showing = !!CallVideo && remote !== 'off';
@@ -190,11 +193,11 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     <View style={[s.row, { paddingBottom: 6 }]}>
       <GlassButton dark ref={first} label={ended ? 'Close' : 'Minimize call'}
         onPress={dismiss} style={styles.round}>
-        <Glyph name="chevron.down" color="white" size={16}/>
+        <Glyph name={ended ? 'xmark' : 'chevron.down'} color="white" size={16}/>
       </GlassButton>
       <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
         {showing && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
-        {!incoming && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
+        {!incoming && !failed && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
       </View>
       {!floating && local}
       {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
@@ -216,7 +219,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
           <Avatar person={member.person} size={30}/>
           <Text numberOfLines={1} style={[s.fill, styles.name]}>{member.name}</Text>
           <Text style={styles.status}>{member.status}</Text>
-        </View>) : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
+        </View>) : failed ? <Text accessibilityRole="alert" style={{ fontSize: 15, color: 'white' }}>{status}</Text>
+          : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
       style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>

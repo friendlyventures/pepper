@@ -1,9 +1,9 @@
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, MonitorUp, PanelLeft, Phone, Search, Video, X } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video, X } from 'lucide-react';
 import { isCallContact, type CallRecord } from '../../../mobile/calling';
 import { callEventTime, recordLabel } from '../../shared/callDisplay';
-import { callOptions, shareCaption, useCallPrompt, useCalls, type CallPrompt } from '../../shared/useCalls';
+import { callOptions, useCallPrompt, useCalls, type CallPrompt } from '../../shared/useCalls';
 import { chatToolbar, type SidebarAction } from '../../shared/transcript';
 import { fileAuthor, posted, profileCategories, profilePage } from '../../shared/chatProfile';
 import { useGroupConnection } from '../../shared/useGroupConnection';
@@ -105,7 +105,7 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </>;
 }
 
-const callIcons = { voice: Phone, video: Video, screen: MonitorUp, search: Search };
+const callIcons = { voice: Phone, video: Video, search: Search };
 
 function CallChooser({ request, close }: { request: CallPrompt; close: () => void }) {
   const { peer, roster } = request;
@@ -125,7 +125,7 @@ function CallChooser({ request, close }: { request: CallPrompt; close: () => voi
       {options.map(({ kind, title }) => {
         const Icon = callIcons[kind];
         return <button key={kind} onClick={() => select(kind)}>
-          <Icon size={18}/><span>{title}{kind === 'screen' && <small>{shareCaption}</small>}</span>
+          <Icon size={18}/><span>{title}</span>
         </button>;
       })}
     </div>
@@ -156,7 +156,7 @@ export function CallButton({ peer, source = 'history', record, selecting, search
       <div className="profile-call-actions">
         {actions.map(({ kind, short, title }) => {
           const Icon = callIcons[kind];
-          return <button key={kind} data-action={kind} aria-label={title} title={title}
+          return <button key={kind} aria-label={title} title={title}
             onClick={() => kind === 'search' ? search?.() : setError(start(kind))}>
             <Icon size={18}/>{short}
           </button>;

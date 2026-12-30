@@ -1,7 +1,7 @@
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
 import { CallChooser, PresentCall } from './CallChooser';
-import { type CallPrompt, CallAudio, useCalls, useCallShell } from '../../shared/useCalls';
+import { type CallPrompt, CallAudio, CallTranscript, useCalls, useCallShell } from '../../shared/useCalls';
 import { callStripHeight } from '../../shared/callDisplay';
 import { CallHistory, VoiceCall } from './Calls';
 import { stopVoicePreview } from './AttachmentRow';
@@ -597,6 +597,11 @@ export function Inbox({ focused, invitation, dismiss }: {
     open(panel === 'addMembers' || isCategory(panel) ? 'details' : null);
     if (panel === 'news' && !current) setHighlight(newsRowKey);
     if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
+  }
+  function callTranscript(id: string) {
+    // Revealing a chat behind a call is not a request to jump to unread.
+    open(null);
+    setSelected(id);
   }
   function select(id: string, source?: 'notification' | 'row') {
     open(null);
@@ -1208,7 +1213,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </MacPressable>
     </View>;
   return <CallAudio.Provider value={audio}><View style={s.fill}>
-  <PresentCall.Provider value={present}>
+  <CallTranscript.Provider value={callTranscript}><PresentCall.Provider value={present}>
   <View accessibilityElementsHidden={!!callPrompt || composing} pointerEvents={composing ? 'none' : 'auto'}
     style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
@@ -1287,6 +1292,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   </ComposeSheet>}
   </PresentCall.Provider>
   {callPrompt && <CallChooser request={callPrompt} close={() => present(undefined)}/>}
+  </CallTranscript.Provider>
   {display && calls && <VoiceCall key={display.id} visible={focused && animationVisible} call={display} calls={calls} dismiss={minimize} screenKey={screenKey}/>}
   </View></CallAudio.Provider>;
 }

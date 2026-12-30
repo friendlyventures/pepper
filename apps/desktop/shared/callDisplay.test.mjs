@@ -44,6 +44,23 @@ test('sharing requires a ready path, a free presenter slot and local capture sup
   assert.ok(!fallback.startScreen && !fallback.startCamera && fallback.remote === 'off');
 });
 
+test('a screen can switch to camera only while active and ready, with one choice in flight', () => {
+  const shared = { ...call, visual: { ...visual, local: 'screen' } };
+  const live = callVisual(shared, calls, true);
+  assert.ok(live.startCamera && live.sharing && !live.startScreen);
+  for (const blocked of [{ minimized: true }, { route: 'localHome' }, { phase: 'reconnecting' },
+    { visual: { ...shared.visual, camera: false } }]) {
+    assert.ok(!callVisual({ ...shared, ...blocked }, calls, true).startCamera);
+  }
+  const switching = callVisual({ ...shared, visual: { ...shared.visual, pendingSource: 'camera' } }, calls, true);
+  assert.equal(switching.stopCameraLabel, 'Cancel camera');
+  assert.ok(!switching.startScreen && !switching.startCamera && !switching.preview);
+  const failed = { ...shared, phase: 'failed', failure: 'No answer' };
+  const hidden = callVisual(failed, calls, true);
+  assert.ok(!hidden.sharing && !hidden.cameraOn && !hidden.startCamera && hidden.remote === 'off');
+  assert.equal(callStatus(failed, 0), 'No answer');
+});
+
 test('an unavailable renderer or a minimized call never offers new capture', () => {
   const missing = callVisual(call, calls, false);
   assert.ok(!missing.startCamera && !missing.startScreen && missing.remote === 'off');
