@@ -1,9 +1,49 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from '../src/index.js';
+import { downloads } from '../src/publicConfig.js';
 
 const origin = 'https://peppermessenger.com';
 const page = path => worker.fetch(new Request(origin + path), {});
+
+test('Linux downloads use reviewed package and repository data only', async () => {
+  const saved = downloads.linux;
+  const release = {
+    version: '1.1.1', glibc: '2.39', appImageSha256: 'a'.repeat(64), debSha256: 'b'.repeat(64),
+    aptKeySha256: 'c'.repeat(64), nix: true,
+  };
+  try {
+    for (const invalid of [null, { ...release, version: '1.1.1?x' }, { ...release, debSha256: '' }, { ...release, glibc: '' }]) {
+      downloads.linux = invalid;
+      assert.equal((await page('/get/linux')).status, 404);
+      assert.doesNotMatch(await (await page('/download')).text(), /get\/linux/);
+    }
+    downloads.linux = { ...release, aptKeySha256: '$(echo unknown)', nix: false };
+    const limited = await (await page('/get/linux')).text();
+    assert.doesNotMatch(limited, /pepper\.sources|sudo|nix run|echo unknown/);
+    assert.match(limited, /Download AppImage/);
+
+    downloads.linux = release;
+    for (const path of ['/download', '/invited']) {
+      assert.match(await (await page(path)).text(), /id="linux" href="\/get\/linux"/);
+    }
+    const response = await page('/get/linux');
+    assert.match(response.headers.get('content-security-policy'), /default-src 'none'/);
+    const html = await response.text();
+    const base = 'https://github.com/friendlyventures/pepper-linux/releases/download/v1.1.1/';
+    assert.ok(html.includes(base + 'Pepper-1.1.1-amd64.AppImage'));
+    assert.ok(html.includes(base + 'pepper_1.1.1_amd64.deb'));
+    assert.ok(html.includes('glibc 2.39'));
+    assert.ok(html.includes(release.aptKeySha256 + '  $key" | sha256sum -c -'));
+    assert.ok(html.includes('Signed-By: /etc/apt/keyrings/pepper-archive-keyring.gpg'));
+    assert.match(html, /sudo apt-get install pepper-messenger\n/);
+    assert.doesNotMatch(html, /sudo apt-get install pepper\s/);
+    assert.ok(html.includes('nix run github:friendlyventures/pepper#pepper'));
+    assert.equal((await page('/get/linux?distro=ubuntu')).status, 404);
+  } finally {
+    downloads.linux = saved;
+  }
+});
 
 test('the homepage defers video loading and private links omit its assets and share image', async () => {
   const root = await page('/');

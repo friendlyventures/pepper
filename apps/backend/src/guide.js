@@ -27,7 +27,7 @@ const run = String.raw`docker run -d --name pepper-node \
   --security-opt no-new-privileges:true \
   ghcr.io/friendlyventures/pepper-node:latest`;
 
-function command(id, value, title) {
+export function command(id, value, title) {
   return `<div class="command">
     <code class="pw-code" id="${id}" aria-label="${title}" tabindex="0">${value}</code>
     <button type="button" data-copy aria-label="Copy ${title}"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 2"/></svg><span aria-live="polite">Copy</span></button>

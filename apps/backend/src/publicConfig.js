@@ -2,19 +2,28 @@
 // Never derive download URLs from a request or an update payload.
 const resume = 'After installing, reopen your original link. You can also sign in with your node ID and passkey.';
 export const downloads = {
+  // Populate only from a verified pepper-linux release. See the backend guide.
+  linux: {
+    version: '1.1.4',
+    glibc: '2.34',
+    debSha256: 'eabbb100b2b5a2acc843d82d64d6bc5974e3e5f8745c794d86a008f493d8bf1f',
+    appImageSha256: 'ed89902e07fc817d2c4dbbb2e7a8ba6615fd6c713f429a94164a18ddac65e95b',
+    aptKeySha256: 'b7446b2f7c22ab16d570794ac4c3622747702836706285707011328f034f33d6',
+    nix: true,
+  },
   android: {
-    version: '1.1.7',
+    version: '1.1.13',
     url: 'https://play.google.com/apps/internaltest/4700506029455054493',
     requirements: resume,
   },
   mac: {
-    version: '1.1.26',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.26-20261230144617-universal.zip',
+    version: '1.1.31',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.31-20261230203616-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.1.23',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.23/Pepper-Setup-1.1.23-x64.exe',
+    version: '1.1.28',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.28/Pepper-Setup-1.1.28-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
@@ -22,6 +31,19 @@ export const downloads = {
 export function availableDownloads(releases, testFlightGroup) {
   const { mac, windows, android } = downloads;
   const available = { mac, windows };
+  const linux = downloads.linux;
+  if (typeof linux?.version === 'string' && /^\d+\.\d+\.\d+$/.test(linux.version)
+      && typeof linux.glibc === 'string' && /^\d+\.\d+$/.test(linux.glibc)
+      && digest(linux.appImageSha256) && digest(linux.debSha256)) {
+    available.linux = {
+      version: linux.version,
+      glibc: linux.glibc,
+      appImageSha256: linux.appImageSha256,
+      debSha256: linux.debSha256,
+      aptKeySha256: digest(linux.aptKeySha256) ? linux.aptKeySha256 : undefined,
+      nix: linux.nix === true,
+    };
+  }
   if (releases?.android) available.android = android;
   // Only the external release field proves public testing eligibility.
   if (releases?.ios && /^[a-zA-Z0-9]{8}$/.test(testFlightGroup ?? '')) {
@@ -33,6 +55,11 @@ export function availableDownloads(releases, testFlightGroup) {
   }
   return available;
 }
+
+function digest(value) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
 export const composeRevision = 'c7130a65ce5839f7e713f2a9d8423411500f035e';
 // Google Play deployment key, then both hybrid app signing certificates.
 export const androidFingerprints = [
