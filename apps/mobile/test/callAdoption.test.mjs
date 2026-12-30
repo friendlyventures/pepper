@@ -12,14 +12,16 @@ const connected = id => ({
 
 // The home authorizes the winning device, native confirms the existing
 // transport, then the two devices report visual readiness independently.
-function device(t, { caller = false, legacy = false, native = true, grant = true, adoption } = {}) {
+function device(t, { caller = false, legacy = false, native = true, retain = false, grant = true, adoption } = {}) {
   let view, revision = 0;
-  const commands = [], audio = [], adopted = [], capture = [], system = [], failures = [];
+  const detached = [], commands = [], audio = [], adopted = [], capture = [], system = [], failures = [];
   const page = { version: 1, peers: ['peer'], active: caller ? null : connected('a'), history: [], missed: 0, seen: 0 };
   if (!legacy) page.callsAdoptVisual = 1;
   const status = { state: 'connected', active: true, callId: 'a', muted: false };
   const track = { ready: false, generation: 1, local: 'off', remote: 'off' };
   const engine = {
+    voiceLease: retain ? assert.fail : undefined,
+    voiceDetachVisual: async (id, event) => { detached.push([id, event]); return true; },
     videoSupported: true, screenSendSupported: true, screenReceiveSupported: true,
     voicePermission: async () => { audio.push('mic'); return true; },
     voiceMediaPermission: async () => { capture.push('permission'); return true; },
@@ -57,7 +59,7 @@ function device(t, { caller = false, legacy = false, native = true, grant = true
     }),
   };
   const calls = createCalls({
-    engine, approved: peer => peer === 'peer', uuid: () => 'a', mediaVersion: () => 1,
+    engine, continuation: () => retain, approved: peer => peer === 'peer', uuid: () => 'a', mediaVersion: () => 1,
     publish: actions => { view = actions; }, failed: message => failures.push(message),
     request: async command => {
       commands.push(structuredClone(command));
@@ -72,7 +74,7 @@ function device(t, { caller = false, legacy = false, native = true, grant = true
   const wake = () => { calls.wake(++revision); return settle(); };
   const tick = () => { calls.tick(); return settle(); };
   return {
-    page, status, track, audio, capture, system, adopted, failures, commands, calls, wake, tick,
+    page, status, track, detached, audio, capture, system, adopted, failures, commands, calls, wake, tick,
     get view() { return view; },
     get grants() { return commands.filter(command => command.adoptVisual); },
     async dial() {
@@ -230,4 +232,24 @@ test('a late visual adoption cannot attach to a replacement system call or a dis
     assert.deepEqual(d.capture, []);
     assert.deepEqual(d.audio, []);
   }
+});
+
+test('a foreground-approved broadcast can continue on native system audio until the peer withdraws', async t => {
+  const d = device(t, { retain: true });
+  await d.wake();
+  d.track.ready = true;
+  await d.tick();
+  d.view.screen('a', true);
+  await settle();
+  assert.equal(d.view.current.visual.local, 'screen');
+  assert.equal(d.calls.background(), true);
+  assert.deepEqual(d.capture, [['a', 'screen', true]]);
+  delete d.page.active.peerMedia;
+  d.calls.foreground();
+  await settle();
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.visual, undefined);
+  assert.deepEqual(d.capture, [['a', 'screen', true], ['a', 'screen', false]]);
+  assert.deepEqual(d.detached, [['a', 'event-a']]);
+  assert.deepEqual(d.audio, []);
 });

@@ -464,6 +464,10 @@ export function createCalls(binding: Binding) {
           void engine.voiceFlipCamera!(id).catch(() => {});
       } : undefined,
       mute(id, muted) {
+        if (!disposed && permission?.outgoing?.id === id) {
+          permission.outgoing = { ...permission.outgoing, muted };
+          return emit();
+        }
         if (systemCall) return systemAction(id, muted ? 'mute' : 'unmute');
         const a = attempt;
         if (!a || !valid(a) || current?.id !== id || a.id !== id || current.muted === muted) return;
@@ -481,6 +485,10 @@ export function createCalls(binding: Binding) {
         }, () => { if (revision === a.muteRevision) fail(a, 'mute'); });
       },
       minimize(id, minimized) {
+        if (!disposed && permission?.outgoing?.id === id) {
+          permission.outgoing = { ...permission.outgoing, minimized };
+          return emit();
+        }
         if (!disposed && current?.id === id) {
           const active = attempt ?? systemVisual;
           if (minimized && active && current.visual?.pendingSource) {
@@ -545,14 +553,16 @@ export function createCalls(binding: Binding) {
         return emit();
       }
     }
+    const muted = ticket.outgoing?.muted ?? false;
+    const minimized = ticket.outgoing?.minimized ?? false;
     permission = undefined;
     consentPending = true;
-    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video,
+    attempt = { id, peer, caller: !incoming, startedAt: Date.now(), wantCamera: video && !minimized,
       operation: 0, muteRevision: 0 };
-    current = { id, peer, phase: incoming ? 'connecting' : 'calling', kind, muted: false, minimized: false };
+    current = { id, peer, phase: incoming ? 'connecting' : 'calling', kind, muted, minimized };
     if (video) current.visual = {
       camera: true, screen: false, ready: false, local: 'off', remote: 'off',
-      pending: true, pendingSource: 'camera',
+      pending: !minimized, pendingSource: minimized ? undefined : 'camera',
     };
     emit();
     if (incoming) enqueue(video ? { action: 'accept', id, mode: 'video' } : { action: 'accept', id });
@@ -1389,7 +1399,7 @@ export function createCalls(binding: Binding) {
     background() {
       const a = attempt ?? systemVisual;
       if (disposed || !canRetain() || !a?.connected || current?.id !== a.id ||
-          (a === systemVisual ? !a.adopted || !engine.voiceBackgroundReady
+          (a === systemVisual ? !a.adopted || a.event !== systemCall?.ringEvent
             : !a.leaseUntil || performance.now() >= a.leaseUntil) ||
           (current.phase !== 'active' && current.phase !== 'reconnecting')) return false;
       if (inBackground) return true;

@@ -861,3 +861,21 @@ test('unanswered video gives one terminal cue before returning to its outcome', 
   assert.equal(d.view.history[0].kind, 'video');
   assert.deepEqual(heard, ['connecting', 'busy']);
 });
+
+test('mute and minimize during setup survive permission and connection', async t => {
+  const grant = Promise.withResolvers();
+  const d = device({ permission: grant.promise });
+  t.after(() => d.calls.dispose());
+  await d.wake();
+  d.view.start('other', 'voice');
+  d.view.mute('call', true);
+  d.view.minimize('call', true);
+  grant.resolve(true);
+  await settle();
+  Object.assign(d.page.active, { state: 'connected', signal: { generation: 1, data: 'remote' } });
+  await d.wake();
+  assert.equal(d.view.current.phase, 'active');
+  assert.equal(d.view.current.muted, true);
+  assert.equal(d.view.current.minimized, true);
+  assert.deepEqual(d.media, ['permission', 'open', 'remote']);
+});
