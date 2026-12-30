@@ -21,6 +21,13 @@ export type VisualState = {
   cameraFailed?: boolean;
 };
 
+// Keep the native surface mounted while waiting. Android and Windows need
+// a real target before they can present a picture and report its dimensions.
+export function waitingForPicture(view?: VisualState) {
+  if (!view?.ready || view.remote === 'off' || (view.remoteWidth && view.remoteHeight)) return;
+  return view.remote === 'screen' ? 'Waiting for screen…' : 'Waiting for video…';
+}
+
 export type CallRecord = {
   id: string;
   peer: string;

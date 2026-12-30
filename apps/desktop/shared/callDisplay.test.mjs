@@ -109,3 +109,19 @@ test('video dialing keeps the stage without previewing or starting capture until
   for (const change of [{ phase: 'incoming' }, { kind: 'voice' }, { minimized: true }, { phase: 'failed' }])
     assert.equal(callVisual({ ...dial, ...change }, calls, true).setup, false);
 });
+
+test('a remote source must keep its surface while waiting for the first presented frame', () => {
+  for (const remote of ['screen', 'camera']) {
+    const view = { ...visual, remote, local: 'camera' };
+    const state = callVisual({ ...call, visual: view }, calls, true);
+    assert.equal(state.remote, remote);
+    assert.equal(state.sending, remote === 'screen' ? 'Waiting for screen…' : 'Waiting for video…');
+    const ready = { ...view, remoteWidth: 720, remoteHeight: 1280 };
+    assert.equal(callVisual({ ...call, visual: ready }, calls, true).sending, 'Camera on');
+    const failed = { ...ready, local: 'off', cameraFailed: true };
+    const retry = callVisual({ ...call, visual: failed }, calls, true);
+    assert.equal(retry.remote, remote);
+    assert.equal(retry.sending, 'Camera unavailable');
+    assert.ok(retry.startCamera);
+  }
+});

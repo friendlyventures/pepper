@@ -5,7 +5,7 @@ import Animated, { cancelAnimation, clamp, useAnimatedReaction, useAnimatedStyle
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { colorsById } from '../appearance';
-import type { VisualState } from '../calling';
+import { waitingForPicture, type VisualState } from '../calling';
 import { CallVideo } from './CallVideo';
 
 type Pose = { scale: number; x: number; y: number };
@@ -159,6 +159,9 @@ export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, transform]}>
           <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={id} local={false} contentFit="contain" />
         </Animated.View>
+        {!ratio && <View pointerEvents="none" style={s.waiting}>
+          <Text style={s.label}>{waitingForPicture(visual)}</Text>
+        </View>}
       </View>
     </GestureDetector>
     <View style={[s.toolbar, rail && s.rail]}>
@@ -173,6 +176,7 @@ export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }
 
 const ink = colorsById.ember;
 const s = StyleSheet.create({
+  waiting: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   viewport: { flex: 1, overflow: 'hidden' },
   toolbar: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingVertical: 6 },
   rail: { flexDirection: 'column', paddingHorizontal: 6 },

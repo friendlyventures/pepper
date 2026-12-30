@@ -1,6 +1,6 @@
 import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
 export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
-import { participantStatus, videoSetup, type CallActions, type LiveCall } from '../../mobile/calling.ts';
+import { participantStatus, videoSetup, waitingForPicture, type CallActions, type LiveCall } from '../../mobile/calling.ts';
 import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
@@ -46,7 +46,7 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
     stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
     sending: ready && view.cameraFailed && !view.pending ? 'Camera unavailable' : screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
-      sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
+      sharing ? 'Sharing your screen' : (ready ? waitingForPicture(view) : undefined) ?? (cameraOn ? 'Camera on' : undefined),
     flip: canStart && cameraOn && !!calls.flipCamera,
     startCamera: canStart && !cameraOn && !!view.camera && !!calls.camera,
     startScreen: canStart && !sharing && !!view?.screen && !!calls.screen && view.remote !== 'screen',

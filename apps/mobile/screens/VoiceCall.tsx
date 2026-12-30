@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { avatarUri } from '../avatarUri';
 import { colorsById } from '../appearance';
-import { audioRouteLabel, videoSetup, type CallActions, type LiveCall } from '../calling';
+import { audioRouteLabel, videoSetup, waitingForPicture, type CallActions, type LiveCall } from '../calling';
 import { callDuration } from '../callTimeline';
 import { useChat } from '../chatContext';
 import { CallLayer } from './CallMenu';
@@ -61,7 +61,9 @@ function status(call: LiveCall) {
       if (video?.cameraFailed && video.local === 'off') return 'Camera unavailable';
       if (video?.local === 'screen') return 'Sharing your screen';
       if (CallVideo && video?.ready) {
-        if (video.remote === 'screen') return 'Viewing shared screen';
+        const waiting = waitingForPicture(video);
+        if (waiting && video.remote === 'camera') return waiting;
+        if (video.remote === 'screen') return waiting ? 'Screen share' : 'Viewing shared screen';
         if (video.local === 'camera' || video.remote === 'camera') return 'Video call';
       }
       return call.kind === 'video' && (!CallVideo || !video?.ready) ? 'Video unavailable · Voice call' : 'Voice call';
@@ -98,7 +100,7 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
   // Stop action and three 4dp gaps. Keep the full label for screen readers.
   const tight = dockWidth !== undefined && dockWidth < 284;
   const speakerSlot = dockWidth !== undefined && dockWidth >= 320;
-  const narrow = speakerSlot && dockWidth < 360;
+  const narrow = speakerSlot && dockWidth < 368;
   const accessory = call.audioRoute === 'wired' || call.audioRoute === 'bluetooth';
   const incoming = phase === 'incoming';
   const cancelling = visual?.pendingSource === 'screen' && visual.local !== 'screen';
@@ -357,7 +359,7 @@ export function VoiceCall({ call, calls }: Props) {
         </View>
         {path && details && <Text numberOfLines={2} style={s.detail}>{path}</Text>}
         <View style={s.flex}>
-          {!remote && <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
+          {(!remote || waitingForPicture(live ?? undefined)) && <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
             contentContainerStyle={s.identity} contentInsetAdjustmentBehavior="never">
             {peer && <View>
               {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
