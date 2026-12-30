@@ -1,6 +1,59 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-30', id: 'iphone-video-motion', builds: { ios: '1.1.10 · Internal TestFlight build 29' },
+    changes: [
+      'Video calls use speakerphone unless you’re using an accessory or chose another audio output.',
+      'You can drag your preview to another corner without interrupting video.',
+      'Video keeps moving when several frames arrive together.',
+      'Switch between your camera and screen sharing during a direct call, or turn both off to keep talking.',
+      'Add Pinned chats or Shortcuts to your Home Screen.',
+      'Ask Siri to write a message in Pepper, then review it before you send.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'public-testflight-27', builds: { ios: '1.1.8 · Public TestFlight build 27' },
+    changes: [
+      'A second voice call can ring when someone hangs up and calls right back.',
+      'You hear ringing once a device on the other end confirms the call appeared.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'android-video-motion', builds: { android: '1.1.10 · Google Play internal build 19' },
+    changes: [
+      'Video calls start on speakerphone unless you’re using headphones, Bluetooth or a route you chose.',
+      'The camera preview stays in its corner as the call connects, and you can drag it to another corner.',
+      'Fixes a sideways picture from Android cameras and a freeze that could leave both people looking at a single frame.',
+      'Press and hold a message to react or tap a shared location to see the map and directions.',
+      'Add Pinned chats or Shortcuts to your Home Screen.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'desktop-call-upgrades', builds: { mac: '1.1.28', windows: '1.1.25' },
+    changes: [
+      'After answering from the lock screen, you can open Pepper on the same phone and turn on video or share your screen.',
+      'Both people need compatible apps and Pepper Node 1.1.7 or later.',
+      'On Windows, you can drag the camera preview to another corner and switch between camera, screen sharing and voice during a direct call.',
+      'On Windows, you hear a tone while the call connects and a different one if it fails.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'mac-video-preview', builds: { mac: '1.1.27' },
+    changes: [
+      'Drag your camera preview to another corner or switch between your camera and a shared window during a direct call.',
+      'You hear a tone while a call connects and a different one if it fails.',
+      'Opening the reaction menu lifts the message into focus.',
+      'Select a shared location to see the map and directions together.',
+    ],
+  },
+  {
+    date: '2026-12-30', id: 'node-1-1-7', builds: { node: '1.1.7' },
+    changes: [
+      'Update both nodes to let the phone that answered a voice call from the lock screen add video or screen sharing after opening Pepper.',
+      'You can link a Linux computer from your phone.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'mac-pinned-photos', builds: { mac: '1.1.26' },
     changes: [
       'Pinned chats keep the correct contact photo as you return to Chats.',

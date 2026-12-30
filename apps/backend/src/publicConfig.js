@@ -5,18 +5,18 @@ export const downloads = {
   // Populate only from a verified pepper-linux release. See the backend guide.
   linux: null,
   android: {
-    version: '1.1.7',
+    version: '1.1.10',
     url: 'https://play.google.com/apps/internaltest/4700506029455054493',
     requirements: resume,
   },
   mac: {
-    version: '1.1.26',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.26-20261230144617-universal.zip',
+    version: '1.1.28',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.28-20261230175504-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.1.23',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.23/Pepper-Setup-1.1.23-x64.exe',
+    version: '1.1.25',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.25/Pepper-Setup-1.1.25-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
