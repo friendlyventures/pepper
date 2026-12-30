@@ -599,7 +599,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
   }
   function callTranscript(id: string) {
-    // Revealing a chat behind a call is not a request to jump to unread.
+    // Keep the current reading position, even for calls from another contact’s history.
+    if (selected !== id) rememberPosition();
     open(null);
     setSelected(id);
   }
