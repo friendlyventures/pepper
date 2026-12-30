@@ -33,7 +33,7 @@ import { useConversationHistory, useGallery } from '../../../mobile/useConversat
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { canAnimateToLatest } from '../../shared/layout';
 import { checkDiameter, checkGutter, selectionEnterMs, selectionExitMs } from '../../shared/selectionMotion';
-import { avatarSize, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
+import { avatarSize, bubbleInsets, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
 import { contactOnline, contactTyping, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { localTime } from '../../../mobile/localClock';
@@ -821,7 +821,8 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           tabIndex={separateCaption ? 0 : undefined} aria-keyshortcuts={separateCaption ? 'Shift+F10 ContextMenu' : undefined}>
           <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />
         </div>}
-        {card && <div className="chat-card" inert={!!selection} style={{ width: card.width }}>
+        {card && <div className="chat-card" inert={!!selection}
+          style={{ width: card.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card.width }}>
           <button onClick={() => openLink(card.link)} title={card.link.href} aria-label={card.place && card.label}
             data-place={card.place && true}>
             {card.place ? <>
