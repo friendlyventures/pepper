@@ -49,6 +49,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   'incomingCallsSupported' | 'ringStatus' | 'ringAction' | 'ringPresent'>> & {
   voiceSupported?: boolean;
   videoSupported?: boolean;
+  voiceCameraAvailable?(): Promise<boolean>;
   screenSendSupported?: boolean;
   screenReceiveSupported?: boolean;
   voiceMediaPermission?(): Promise<boolean>;
@@ -241,10 +242,31 @@ export function createCalls(binding: Binding) {
   const available = (peer: string) => !disposed && !inBackground && !closing && !current && !systemCall &&
     !attempt && Date.now() - renewedAt < 45000 && !!snapshot?.peers.includes(peer) && approved(peer);
 
+  // Desktop cameras can be unplugged between calls. Refresh the native
+  // launch-time value without delaying a heartbeat or changing a live offer.
+  let cameraPresent: boolean | undefined;
+  let nextCameraCheck = 0;
+  let checkingCamera = false;
+  async function refreshCamera() {
+    if (!engine.voiceCameraAvailable || checkingCamera || binding.mediaVersion?.() !== 1 ||
+        current || systemCall || permission || attempt || inBackground || Date.now() < nextCameraCheck) return;
+    nextCameraCheck = Date.now() + 15000;
+    checkingCamera = true;
+    let present = false;
+    try { present = await engine.voiceCameraAvailable() === true; }
+    catch { /* Unavailable until the next device check. */ }
+    finally { checkingCamera = false; }
+    if (disposed || inBackground || paused || current || systemCall || permission || attempt ||
+        present === (cameraPresent ?? engine.videoSupported)) return;
+    cameraPresent = present;
+    emit();
+    sync();
+  }
+
   function capabilities(): Capabilities | undefined {
     if (binding.mediaVersion?.() !== 1 || typeof engine.voiceOpenMedia !== 'function' ||
         typeof engine.voiceVisualStatus !== 'function') return;
-    const video = engine.videoSupported === true && typeof engine.voiceMediaPermission === 'function' &&
+    const video = (cameraPresent ?? engine.videoSupported) === true && typeof engine.voiceMediaPermission === 'function' &&
       typeof engine.voiceCamera === 'function';
     const screenSend = engine.screenSendSupported === true && typeof engine.voiceScreen === 'function' &&
       (!binding.screenRequiresContinuation || canRetain());
@@ -1025,6 +1047,7 @@ export function createCalls(binding: Binding) {
     dirty = syncing;
     if (syncing) return;
     syncing = true;
+    void refreshCamera();
     nextSync = Date.now() + 15000;
     const probe = foregroundPeer();
     enqueue(probe && !current && approved(probe) ? { action: 'sync', probe } : { action: 'sync' });
@@ -1151,6 +1174,7 @@ export function createCalls(binding: Binding) {
     foreground() {
       if (!inBackground) return;
       inBackground = false;
+      nextCameraCheck = 0;
       feedback();
       sync();
     },

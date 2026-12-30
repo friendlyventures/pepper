@@ -779,3 +779,21 @@ test('unsupported or invisible background service cannot keep a call alive', asy
     d.calls.dispose();
   }
 });
+
+test('an external camera can attach and detach between calls without changing screen sharing', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  let present = false;
+  const { d, actions } = visualDevice(false, true);
+  d.engine.videoSupported = false;
+  d.engine.voiceCameraAvailable = async () => present;
+  await d.wake();
+  assert.equal(d.view.canCall('other', 'video'), false);
+  for (present of [true, false]) {
+    t.mock.timers.tick(16000);
+    await d.wake();
+    assert.equal(d.view.canCall('other', 'video'), present);
+    assert.deepEqual(d.requests.at(-1).media, { video: present, screenSend: true, screenReceive: true });
+  }
+  assert.deepEqual(actions, []);
+  d.calls.dispose();
+});
