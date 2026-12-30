@@ -99,6 +99,7 @@ async function start() {
   });
   const page = win.webContents;
   content.protect(page);
+  require('./map-window.cjs').install(win);
   if (linux) page.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !input.control || input.alt || input.shift || input.meta ||
         input.isAutoRepeat || input.isComposing) return;

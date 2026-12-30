@@ -42,6 +42,18 @@ contextBridge.exposeInMainWorld('pepper', {
   updater: require('./updater-preload.cjs'),
   shell: {
     isLinux: process.platform === 'linux',
+    mapWindow: {
+      open: (id, size, camera) => navigator.userActivation.isActive
+        ? ipcRenderer.invoke('map:open', id, size, camera) : Promise.resolve(false),
+      update: (id, scene) => ipcRenderer.send('map:update', id, scene),
+      close: id => ipcRenderer.send('map:close', id),
+      focus: id => ipcRenderer.send('map:focus', id),
+      onClose(listener) {
+        const closed = (_event, id) => listener(id);
+        ipcRenderer.on('map:closed', closed);
+        return () => ipcRenderer.off('map:closed', closed);
+      },
+    },
     ...(runtime.voice?.voiceVisualReady && {
       setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
     }),

@@ -1,3 +1,4 @@
+import { Initials } from './Initials';
 import { avatarUri } from '../../../mobile/avatarUri';
 import { avatarSwatch } from '../../shared/avatar';
 import { groupAvatarInitials, groupAvatarTiles } from '../../../mobile/groups';
@@ -48,11 +49,6 @@ export function Avatar({ person, size = 36 }: { person: Person; size?: number })
       </svg>}
     </span>;
   }
-  const words = person.name.trim().split(/\s+/);
-  const initials = [words[0], words.length > 1 ? words.at(-1) : '']
-    .map(word => Array.from(word ?? '')[0]).join('').toUpperCase();
-  const color = person.deleted ? 'surface' : avatarSwatch(person.id);
-  return <span aria-hidden className="win-avatar" style={{
-    width: size, height: size, fontSize: Math.round(size * .38), backgroundColor: 'var(--' + color + ')',
-  }}>{person.deleted ? '–' : initials}</span>;
+  return <Initials name={person.deleted ? '–' : person.name} size={size}
+    color={person.deleted ? 'surface' : avatarSwatch(person.id)} />;
 }

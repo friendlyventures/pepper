@@ -6,6 +6,13 @@ export type CallScene = { x: number; y: number; width: number; height: number; z
   preview?: { x: number; y: number; width: number; height: number } };
 
 interface Shell {
+  mapWindow?: {
+    open(id: number, size: typeof import('../../shared/useLocationViewer').locationWindowSize, camera?: import('./LocationMap').MapCamera): Promise<boolean>;
+    update(id: number, scene: import('./MapSurface').MapScene): void;
+    close(id: number): void;
+    focus(id: number): void;
+    onClose(listener: (id: number) => void): () => void;
+  };
   setCallScene?(id: string, rect: CallScene | null): Promise<boolean>;
   isRegularFile(file: File): Promise<boolean>;
   readonly shareBridge: import('../../shared/shareWindows').ShareBridge;
@@ -28,6 +35,7 @@ interface Shell {
 }
 
 const shell = (window as unknown as { pepper: { shell: Shell } }).pepper.shell;
+export const mapWindow = shell.mapWindow;
 export const setCallScene = typeof shell.setCallScene === 'function' ? shell.setCallScene : undefined;
 export const isRegularFile = shell.isRegularFile;
 export const shareBridge = shell.shareBridge;
