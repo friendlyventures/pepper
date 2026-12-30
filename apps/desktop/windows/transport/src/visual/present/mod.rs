@@ -157,7 +157,24 @@ impl Presenter {
                         !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until)
                     })
                 };
-                let _ = display::run(hwnd, pid, rx, live, visible, || Ok(signal.try_send(())?));
+                // Pipe delivery does not imply display. The surface can expire
+                // during a decode, or lose its bitmap when the host hides.
+                let painted = |picture: Option<(Track, Size)>| {
+                    let mut s = pane.lock().map_err(|_| "Presentation state")?;
+                    s.dimensions = picture
+                        .filter(|_| !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until))
+                        .map(|(key, size)| (key, size.width, size.height));
+                    Ok(())
+                };
+                let _ = display::run(
+                    hwnd,
+                    pid,
+                    rx,
+                    live,
+                    visible,
+                    || Ok(signal.try_send(())?),
+                    painted,
+                );
                 if let Ok(mut s) = pane.lock() {
                     s.stopped = true;
                 }
@@ -367,21 +384,13 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
                             s.dimensions = None;
                         }
                         drop(s);
-                        if send_picture(&mut out, &surface, track, m, false, &bytes)? {
-                            let mut s = shared.lock().map_err(|_| "Presentation state")?;
-                            if s.hide == hide && !s.stopped {
-                                s.dimensions = dims;
-                            }
-                        }
+                        send_picture(&mut out, &surface, track, m, false, &bytes)?;
                     }
                 }
             }
             if now >= resync
-                && shared
-                    .lock()
-                    .map_err(|_| "Presentation state")?
-                    .dimensions
-                    .is_none()
+                && (admitted.is_none()
+                    || shared.lock().map_err(|_| "Presentation state")?.dimensions != admitted)
             {
                 let _ = voice::video(
                     handle,
@@ -410,7 +419,7 @@ fn send_picture(
     m: Metadata,
     local: bool,
     bytes: &[u8],
-) -> Check<bool> {
+) -> Check<()> {
     let header = Header::Picture {
         local,
         track,
@@ -422,9 +431,8 @@ fn send_picture(
     };
     if let Some(frame) = out.decode(header, bytes)? {
         surface.send((header, frame))?;
-        return Ok(true);
     }
-    Ok(false)
+    Ok(())
 }
 
 pub fn run_worker() -> ! {

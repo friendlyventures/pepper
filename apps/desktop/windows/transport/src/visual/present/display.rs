@@ -375,6 +375,7 @@ pub fn run(
     live: impl Fn() -> bool,
     visible: impl Fn() -> bool,
     ack: impl Fn() -> Check<()>,
+    painted: impl Fn(Option<(Track, Size)>) -> Check<()>,
 ) -> Check<()> {
     let mut panel = Panel::new(hwnd, pid)?;
     let mut remote = Channel::default();
@@ -422,6 +423,7 @@ pub fn run(
                 view = next;
                 if view.is_none() {
                     panel.hide()?;
+                    painted(None)?;
                 }
                 if hide {
                     ack()?;
@@ -460,8 +462,10 @@ pub fn run(
                 remote.select(None);
                 local.select(None);
                 view = None;
+                painted(None)?;
             } else if repaint {
                 panel.paint(v, &remote, &local)?;
+                painted(remote.track.zip(remote.size))?;
             }
         }
     }
