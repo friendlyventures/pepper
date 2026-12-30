@@ -225,7 +225,9 @@ function attach(win, { app, dialog, ipcMain }, source, launch) {
   // A public, fixed metadata endpoint for node versions only. Leave the
   // renderer network policy and the signed Windows release path independent.
   handle('updates:releases', async () => {
-    if (!source) return {};
+    // Linux packages update externally, but connected nodes still need
+    // their own release metadata.
+    if (!source && !(process.platform === 'linux' && app.isPackaged && !process.argv.includes('--smoke-test'))) return {};
     const response = await fetch('https://updates.peppermessenger.com/releases', {
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
@@ -250,6 +252,19 @@ function attach(win, { app, dialog, ipcMain }, source, launch) {
     nodeGate = value === 'waiting' || value === 'failed' ? value : null;
   });
 
+  // Close quits on Linux even on systems that do not provide a tray.
+  // Reuse the same pending-work signal as restart, including local media.
+  if (process.platform === 'linux' && !source && !process.argv.includes('--smoke-test')) {
+    win.on('close', event => {
+      if (!busy) return;
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'question', message: 'Quit Pepper?',
+        detail: 'Unsent attachments and changes in progress may be lost.',
+        buttons: ['Keep open', 'Quit'], defaultId: 0, cancelId: 0,
+      });
+      if (choice !== 1) event.preventDefault();
+    });
+  }
   if (source) {
     win.on('blur', stageInBackground);
     win.on('hide', stageInBackground);

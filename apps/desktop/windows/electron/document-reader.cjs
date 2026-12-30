@@ -33,7 +33,7 @@ function createReader(profile, zone, choose) {
     const remove = () => fs.unlink(file).catch(() => {});
     try {
       await fs.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
-      await fs.writeFile(file + ':Zone.Identifier', zone);
+      if (zone) await fs.writeFile(file + ':Zone.Identifier', zone);
       choose(file);
       setTimeout(remove, lifetime).unref();
     } catch {

@@ -10,6 +10,7 @@ import { fileKind, readPreviewFile, type FilePreview } from '../../../mobile/fil
 import { useFilePreview } from '../../../mobile/useFilePreview';
 import type { AttachmentInfo, Message } from '../../../mobile/model';
 import type { DownloadState } from '../../../mobile/useUpload';
+import { isLinux } from './platform';
 import { Dialog } from './Dialog';
 import { TransferProgress } from './TransferProgress';
 import { saveAttachment } from './attachmentIO';
@@ -156,7 +157,7 @@ export function DocumentCard({ message, info, download }: {
       {needsReader ? <div className="document-book">
         {thumbnail ? <img alt="" src={thumbnail}/> : <Icon size={58}/>}
         <span>{details}</span>
-        <button type="button" disabled={!!busy} onClick={() => perform('reader')}>Open with…</button>
+        <button type="button" disabled={!!busy} onClick={() => perform('reader')}>{isLinux ? 'Show in Files' : 'Open with…'}</button>
       </div> : content?.text !== undefined ?
         <pre dir="auto" tabIndex={0}>{content.text}</pre> :
         content && kind === 'pdf' ? <PdfPages data={content.data}/> : null}

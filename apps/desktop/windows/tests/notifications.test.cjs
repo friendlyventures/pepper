@@ -4,7 +4,7 @@ const { EventEmitter } = require('node:events');
 const { appURL } = require('../electron/shell.cjs');
 const { install } = require('../electron/notifications.cjs');
 
-function session() {
+function session(platform = 'win32') {
   const handlers = {};
   const toasts = [];
   let activate;
@@ -21,7 +21,7 @@ function session() {
     setOverlayIcon(icon, label) { win.badge = icon ? label : null; },
   });
   install(win, {}, {
-    app: new EventEmitter(),
+    app: Object.assign(new EventEmitter(), { setBadgeCount(count) { win.count = count; } }),
     ipcMain: { handle(name, action) { handlers[name] = action; } },
     nativeImage: { createFromBitmap: bytes => bytes },
     Menu: { buildFromTemplate() {} },
@@ -33,7 +33,7 @@ function session() {
       show() { toasts.push(this); }
       close() { this.closed = true; }
     },
-  });
+  }, platform);
   const event = { sender: page, senderFrame: page.mainFrame };
   return {
     win, toasts, activate,
@@ -51,6 +51,23 @@ function session() {
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
+
+test('Linux uses launcher badges, does not trap Close and opens the chat from the notification', () => {
+  const { win, sync, arrive, toasts } = session('linux');
+  let opened;
+  win.webContents.on('notifications:open', peer => { opened = peer; });
+  sync({ [a]: 1 }, 'preview');
+  assert.equal(win.count, 1);
+  assert.equal(win.badge, undefined);
+  arrive(a, pairing);
+  assert.equal(toasts[0].options.hasReply, undefined);
+  toasts[0].emit('click');
+  assert.equal(opened, a);
+  assert.equal(win.focused, true);
+  sync(null);
+  assert.equal(win.count, 0);
+  assert.equal(win.emit('close', { preventDefault: () => assert.fail('Close must not hide Pepper') }), false);
+});
 
 test('toast photos use only a received still, stop when superseded and never hold up a slow alert', async t => {
   const { notificationPhoto } = await import('../src/notifications.ts');

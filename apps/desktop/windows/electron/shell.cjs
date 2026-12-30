@@ -109,6 +109,14 @@ function palette(dark) {
   return dark ? colors.ember : colors.cayenne;
 }
 
+function appIcon(app) {
+  if (process.platform === 'linux') return app.isPackaged
+    ? path.join(process.resourcesPath, 'assets/pepper.png')
+    : path.resolve(__dirname, '../../../mobile/assets/icon.png');
+  return app.isPackaged ? path.join(process.resourcesPath, 'bin/pepper.ico')
+    : path.join(__dirname, '../assets/pepper.ico');
+}
+
 function caption(dark) {
   return { color: '#00000000', symbolColor: palette(dark).text, height: 32 };
 }
@@ -124,12 +132,8 @@ function validLeaf(name) {
 // Native Save As bypasses Chromium's download protection. Tag the temporary
 // file as Internet content before exposing it under the chosen name.
 async function saveDownload(win, dialog, filePath, bytes) {
-  if (process.platform !== 'win32') {
-    await fs.writeFile(filePath, bytes);
-    return true;
-  }
   const temp = path.join(path.dirname(filePath), '.pepper-' + randomUUID() + '.tmp');
-  const handle = await fs.open(temp, 'wx');
+  const handle = await fs.open(temp, 'wx', 0o600);
   try {
     await handle.writeFile(bytes).finally(() => handle.close());
     return await publishDownload(win, dialog, temp, filePath);
@@ -214,7 +218,9 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
     });
   }
   handle('shell:dark', value => {
-    if (typeof value === 'boolean' && process.platform === 'win32') win.setTitleBarOverlay(caption(value));
+    if (typeof value === 'boolean' && ['win32', 'linux'].includes(process.platform)) {
+      win.setTitleBarOverlay(caption(value));
+    }
   });
   handle('shell:paste-clip', () => pastedClip(clipboard));
   handle('shell:regular-file', async source => {
@@ -242,6 +248,16 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       addon().openDocumentWith(win.getNativeWindowHandle().readBigUInt64LE(), file);
     });
     handle('shell:open-document-with', reader);
+  } else if (process.platform === 'linux' && app) {
+    const profile = app.getPath('userData');
+    const share = require('./linux-share.cjs').createShare(profile, win, { dialog, clipboard, ClipboardItem, shell });
+    handle('shell:share-stage', share.stage);
+    handle('shell:share-present', share.present);
+    // Reveal the temporary file; never auto-launch a sender's document.
+    handle('shell:open-document-with', require('./document-reader.cjs').createReader(profile, null, file => {
+      if (!win.isFocused()) throw new Error('Return to Pepper to view the file.');
+      shell.showItemInFolder(file);
+    }));
   }
   const clips = app && path.join(app.getPath('userData'), 'Clipboard');
   let copySequence = 0;
@@ -380,4 +396,4 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   });
 }
 
-module.exports = { appURL, isTrusted, textMenu, invitation, externalURL, decodePhoto, palette, caption, install };
+module.exports = { appURL, isTrusted, textMenu, invitation, externalURL, decodePhoto, palette, caption, appIcon, install };

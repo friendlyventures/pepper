@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('pepper', {
   notifications: require('./notifications-preload.cjs'),
   updater: require('./updater-preload.cjs'),
   shell: {
+    isLinux: process.platform === 'linux',
     ...(runtime.voice?.voiceVisualReady && {
       setCallScene: (id, rect) => ipcRenderer.invoke('runtime:voice', 'scene', id, rect).catch(() => false),
     }),

@@ -8,14 +8,25 @@ const content = require('./content.cjs');
 
 const smoke = process.argv.includes('--smoke-test');
 const windows = process.platform === 'win32';
-const icon = app.isPackaged ? path.join(process.resourcesPath, 'bin/pepper.ico') :
-  path.join(__dirname, '../assets/pepper.ico');
+const linux = process.platform === 'linux';
+const icon = shell.appIcon(app);
 // Set both before taking the process lock. Keep the packaged session and
 // credentials stable even if the visible product name changes.
 app.setName('Pepper');
 if (!smoke) {
   const profile = path.join(app.getPath('appData'), app.isPackaged ? 'Pepper' : 'Pepper Development');
-  fs.mkdirSync(profile, { recursive: true });
+  fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+  if (linux) {
+    // Protect existing installations too, without following a symlink or
+    // changing permissions on the user's XDG directory.
+    const fd = fs.openSync(profile, fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    try {
+      if (fs.fstatSync(fd).uid !== process.getuid()) throw Error('Unexpected Pepper profile owner');
+      fs.fchmodSync(fd, 0o700);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
 }
@@ -33,7 +44,8 @@ if (smoke) {
   smokeDeadline = setTimeout(() => fail('Smoke test timed out'), 45_000).unref();
 }
 
-app.setAppUserModelId('com.friendlyventures.pepper');
+if (windows) app.setAppUserModelId('com.friendlyventures.pepper');
+if (linux) app.setDesktopName('com.friendlyventures.pepper.desktop');
 content.register();
 
 let win;
@@ -75,10 +87,10 @@ async function start() {
   win = new BrowserWindow({
     width: 930, height: 662, minWidth: 320, minHeight: 392,
     title: 'Pepper', show: false, backgroundColor: shell.palette(dark).background,
-    ...(windows && {
-      icon,
-      titleBarStyle: 'hidden', titleBarOverlay: shell.caption(dark), backgroundMaterial: 'mica',
+    ...((windows || linux) && {
+      icon, titleBarStyle: 'hidden', titleBarOverlay: shell.caption(dark),
     }),
+    ...(windows && { backgroundMaterial: 'mica' }),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
       webSecurity: true, devTools: !app.isPackaged, backgroundThrottling: false,
@@ -87,6 +99,15 @@ async function start() {
   });
   const page = win.webContents;
   content.protect(page);
+  if (linux) page.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.control || input.alt || input.shift || input.meta ||
+        input.isAutoRepeat || input.isComposing) return;
+    const key = input.key.toLowerCase();
+    if (key !== 'q' && key !== 'w') return;
+    event.preventDefault();
+    if (key === 'q') app.quit();
+    else win.close();
+  });
   page.on('context-menu', (_event, params) => {
     const items = shell.textMenu(win, params);
     if (items.length) Menu.buildFromTemplate(items).popup({
@@ -115,6 +136,15 @@ async function start() {
 }
 
 async function runSmoke(page) {
+  if (linux && app.isPackaged) {
+    const { safeStorage } = require('electron');
+    const value = require('node:crypto').randomUUID();
+    if (!require('./runtime.cjs').credentialsAvailable() ||
+        safeStorage.decryptString(safeStorage.encryptString(value)) !== value) {
+      throw new Error('Linux credential storage unavailable');
+    }
+    console.log('Verified Linux desktop keyring:', safeStorage.getSelectedStorageBackend());
+  }
   if (windows) {
     const { safeStorage, Notification, Tray } = require('electron');
     console.log('Checking Windows credential encryption and tray');
@@ -147,9 +177,9 @@ async function runSmoke(page) {
   const firstChat = '[data-testid="chat-list"] button';
   const composer = 'textarea[aria-label="Message"]';
   const back = 'button.chat-back';
-  console.log('Checking cold-start invitation');
+  console.log(linux ? 'Checking Linux phone pairing' : 'Checking cold-start invitation');
   await waitFor('window.pepper?.shell && !window.require && !window.process');
-  await waitFor(`${query('form code')}?.textContent === '${smokeNode}'`);
+  if (!linux) await waitFor(`${query('form code')}?.textContent === '${smokeNode}'`);
   if (process.argv.includes('--webgl-smoke')) {
     // Exercise the installed renderer even when reduced motion suppresses the glass lens.
     const failure = await page.executeJavaScript(`(() => {
@@ -227,8 +257,10 @@ async function runSmoke(page) {
       if (!(await fs.promises.readFile(file)).equals(clip)) throw new Error('Clipboard video changed');
     }
   }
-  await click('form button[type="button"]');
+  if (!linux) await click('form button[type="button"]');
   await capture('initial', '.win-link-frame svg');
+  if (linux) await waitFor(`${query('[data-testid="demo"]')} && !${query('[aria-label="Passkey provider"]')} &&
+    !Array.from(document.querySelectorAll('button')).some(b => /passkey/i.test(b.textContent))`);
   await click('[data-testid="demo"]');
   await capture('demo', firstChat);
   console.log('Checking the chat back badge with the sidebar hidden');
