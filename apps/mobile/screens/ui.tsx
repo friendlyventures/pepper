@@ -92,15 +92,16 @@ export function ButtonFace({ children, style, radius, fallback, tint, dark, disa
     : <View collapsable={false} pointerEvents="none" style={[shape, { backgroundColor: fallback }]}>{children}</View>;
 }
 
-export function IconButton({ label, name, onPress, filled = false, disabled = false, testID, iconStyle, hitSlop, compact }: {
+export function IconButton({ label, name, onPress, filled = false, disabled = false, testID, iconColor, iconStyle, hitSlop, compact }: {
   label: string; name: SFSymbol; onPress: () => void; filled?: boolean; disabled?: boolean; testID?: string;
+  iconColor?: string;
   iconStyle?: ComponentProps<typeof Animated.View>['style'];
   hitSlop?: ComponentProps<typeof Pressable>['hitSlop'];
   compact?: boolean;
 }) {
   const { base, color } = useStyles();
   const tint = disabled ? color.line : filled ? color.primary : undefined;
-  const icon = disabled ? color.muted : filled ? color.onPrimary : color.primary;
+  const icon = disabled ? color.muted : filled ? color.onPrimary : iconColor ?? color.primary;
   const android = Platform.OS === 'android';
   const glass = useLiquidGlass();
   const symbol = <SymbolView name={name} weight={filled ? 'bold' : 'semibold'} tintColor={icon} size={22} />;
@@ -120,9 +121,9 @@ export function IconButton({ label, name, onPress, filled = false, disabled = fa
   );
 }
 
-export function BackButton({ label = 'Back to chats' }: { label?: string }) {
+export function BackButton({ label = 'Back to chats', iconColor }: { label?: string; iconColor?: string }) {
   const router = useRouter();
-  return <IconButton name="chevron.left" label={label}
+  return <IconButton name="chevron.left" label={label} iconColor={iconColor}
     onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />;
 }
 

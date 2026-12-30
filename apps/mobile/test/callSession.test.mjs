@@ -737,26 +737,24 @@ test('losing the ongoing call notification prevents a stale presentation action'
   d.calls.dispose();
 });
 
-test('phone countdown is cancellable before reserving a share or opening the system picker', async t => {
+test('Share immediately reserves the presenter on phones and Cancel still prevents the picker', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const cancel of [true, false]) {
-    const { d, actions, connect } = visualDevice(false, true, undefined, () => true, true);
+    const grant = Promise.withResolvers();
+    const { d, actions, connect } = visualDevice(false, true, () => grant.promise, () => true, true);
     d.engine.voiceLease = async () => true;
     await d.wake();
     d.view.start('other', 'voice');
     await settle();
     await connect();
     d.view.screen('call', true);
-    for (const seconds of [3, 2, 1]) {
-      assert.equal(d.view.current.visual.screenCountdown, seconds);
-      assert.equal(actions.includes('picker'), false);
-      if (cancel && seconds === 1) d.view.screen('call', false);
-      t.mock.timers.tick(1000);
-      await settle();
-    }
-    assert.equal(d.view.current.visual.screenCountdown, undefined);
-    assert.equal(d.requests.some(r => r.action === 'screen' && r.enabled), !cancel);
-    assert.equal(actions.includes('picker'), !cancel);
+    await settle();
+    assert.equal(d.requests.filter(r => r.action === 'screen' && r.enabled).length, 1);
+    assert.equal(actions.includes('picker'), false);
+    if (cancel) d.view.screen('call', false);
+    grant.resolve();
+    await settle();
+    assert.equal(actions.filter(x => x === 'picker').length, cancel ? 0 : 1);
     d.calls.dispose();
   }
 });

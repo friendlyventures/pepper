@@ -832,7 +832,7 @@ export function createCalls(binding: Binding) {
     a.requested = undefined;
     const stop = !a.connected ? undefined : source === 'camera' ? engine.voiceCamera?.(a.id, false) : engine.voiceScreen?.(a.id, false);
     void stop?.catch(() => {});
-    updateView(a, { local: 'off', pending: false, pendingSource: undefined, screenCountdown: undefined });
+    updateView(a, { local: 'off', pending: false, pendingSource: undefined });
     enqueue({ action: source, id: a.id, enabled: false });
   }
 
@@ -940,21 +940,6 @@ export function createCalls(binding: Binding) {
         return;
       }
       updateView(a, { local: 'off' });
-    }
-    // Count down in the call itself. Cancel, suspension or a route change
-    // must invalidate the request before either home reserves a presenter.
-    if (binding.screenRequiresContinuation) {
-      for (let seconds = 3; seconds > 0; seconds--) {
-        updateView(a, { screenCountdown: seconds });
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (!valid(a) || operation !== a.operation) return;
-        if (generation !== a.generation || inBackground || current?.phase !== 'active' ||
-            !visualView(a)?.ready || !visualView(a)?.screen || snapshot?.active?.peerScreen || !canPresent(a)) {
-          turnOff(a, 'screen');
-          return;
-        }
-      }
-      updateView(a, { screenCountdown: undefined });
     }
     // Wait for both homes to agree on a presenter before opening the OS picker.
     enqueue(request);

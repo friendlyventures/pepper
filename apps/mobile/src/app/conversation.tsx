@@ -37,7 +37,7 @@ import type { CallRecord } from '../../calling';
 import { callTimeline } from '../../callTimeline';
 import { CallEvents } from '../../screens/CallEvents';
 import { CallCover } from '../../screens/CallMenu';
-import { ConversationHeader, conversationHeaderInset, conversationHeaderTop } from '../../screens/ConversationHeader';
+import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
@@ -584,9 +584,6 @@ const MessageHistory = memo(function MessageHistory({
 }) {
   const { base, color, s } = useStyles();
   const { vertical, chatBar, paddingTop } = useScreen();
-  const { progress } = headerMotion;
-  // The date and inline Back stay above the list when the title retracts.
-  const topEdge = useAnimatedStyle(() => ({ transform: [{ translateY: -18 * progress.value }] }));
   const accountId = account.id;
   const { pan, gutter, sent, clock } = useTranscriptMotion(showTimestamps || !!selection);
   const motion = useMemo(() => ({ gutter, sent, clock, showTimestamps }), [gutter, sent, clock, showTimestamps]);
@@ -982,17 +979,13 @@ const MessageHistory = memo(function MessageHistory({
         </ClipVisibility.Provider>
         </MessageDust.Provider>
         {deletion.overlay}
-        {chatBar && <View pointerEvents="none" style={{
-          position: 'absolute', top: 0, left: 0, right: 0, height: paddingTop + 8,
-          backgroundImage: `linear-gradient(to bottom, ${color.background}F2, ${color.background}99 60%, ${color.background}00)`,
-        }} />}
-        {/* Fade just the transcript under the floating controls. Keep the
-            native glass untinted and release the reading area with the title. */}
-        <Animated.View pointerEvents="none" style={[{
+        {/* Soften the join to the status area, never the floating controls.
+            On Duo the status rail sits beside the list, leaving no join. */}
+        {!vertical && <View pointerEvents="none" style={{
           position: 'absolute', top: 0, left: 0, right: 0,
-          height: conversationHeaderTop(vertical) + (chatBar?.marginTop ?? 0) + actionSize + 8,
-          backgroundImage: `linear-gradient(to bottom, ${color.background}, ${color.background}F5 70%, ${color.background}00)`,
-        }, !selection && !searching && topEdge]} />
+          height: chatBar ? paddingTop + 32 : 32,
+          backgroundImage: `linear-gradient(to bottom, ${color.background}, ${color.background}A3 25%, ${color.background}40 55%, ${color.background}0C 80%, ${color.background}00)`,
+        }} />}
         <View pointerEvents="none" style={{
           position: 'absolute', bottom: 0, left: 0, right: 0, height: bottom,
           backgroundImage: `linear-gradient(to top, ${color.background}, ${color.background}F5 70%, ${color.background}00)`,
