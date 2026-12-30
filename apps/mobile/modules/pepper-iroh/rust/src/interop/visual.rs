@@ -119,3 +119,60 @@ pub(super) fn sequence(handle: u64, caller: bool) {
         }
     });
 }
+
+// Both workers are already carrying audio on handles created for voice.
+// Start capture only after the operator verifies the winner's foreground grant.
+pub(super) fn upgrade(handle: u64, caller: bool) {
+    assert_eq!(control(handle, json!({"op":"upgrade"}))["ok"], true);
+    let started = Instant::now();
+    while control(handle, json!({"op":"status"}))["ready"] != true {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(STEP);
+    }
+    let state = control(handle, json!({"op":"status"}));
+    assert_eq!(state["local"], "off");
+    let select = |source| {
+        control(
+            handle,
+            json!({"op":"source","generation":1,"source":source}),
+        )
+    };
+    let epoch = select("camera")["epoch"].as_u64().unwrap();
+    let mut packet = vec![0u8; 512 * 1024];
+    thread::scope(|scope| {
+        let sound = scope.spawn(|| measure(handle, caller, false, None));
+        for n in 1..=10 {
+            let meta = Metadata {
+                generation: 1,
+                epoch,
+                timestamp_us: n * 100_000,
+                width: 16,
+                height: 16,
+                kind: 1,
+                keyframe: 1,
+            };
+            // Alternate red and blue in opposite order. Each picture is an IDR.
+            let color = if caller == (n % 2 == 0) { 1 } else { 2 };
+            let bytes = idr(color);
+            // SAFETY: buffers remain live throughout both synchronous ABI operations.
+            assert!(unsafe { pepper_voice_video_send(handle, &meta, bytes.as_ptr(), bytes.len()) });
+            let mut rx = Metadata::default();
+            loop {
+                let count = unsafe {
+                    pepper_voice_video_read(handle, &mut rx, packet.as_mut_ptr(), packet.len())
+                };
+                if count > 0 {
+                    assert_eq!(rx.timestamp_us, meta.timestamp_us);
+                    assert_eq!(rx.kind, 1);
+                    assert_eq!(&packet[..count], idr(3 - color));
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(8));
+                thread::sleep(Duration::from_millis(2));
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        let _ = select("off");
+        reply(&sound.join().unwrap());
+    });
+}

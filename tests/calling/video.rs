@@ -10,16 +10,30 @@ fn sync() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
 async fn federated_video() -> Result<()> {
-    timeout(Duration::from_secs(60), exercise(false)).await?
+    timeout(Duration::from_secs(60), exercise(Scenario::Video)).await?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
 async fn background_continuation() -> Result<()> {
-    timeout(Duration::from_secs(60), exercise(true)).await?
+    timeout(Duration::from_secs(60), exercise(Scenario::Continuation)).await?
 }
 
-async fn exercise(background: bool) -> Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the mobile and native fixtures in tests/calling/run.py"]
+async fn voice_upgrade() -> Result<()> {
+    timeout(Duration::from_secs(60), exercise(Scenario::Upgrade)).await?
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scenario {
+    Video,
+    Continuation,
+    Upgrade,
+}
+
+async fn exercise(scenario: Scenario) -> Result<()> {
+    let background = scenario == Scenario::Continuation;
     let dir = tempfile::tempdir()?;
     let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
     ensure!(addr.ip().is_loopback());
@@ -46,12 +60,14 @@ async fn exercise(background: bool) -> Result<()> {
     let barrier = Barrier::new(2);
     let start = std::time::Instant::now();
     tokio::try_join!(
-        device(&alice, to, None, &relay, id, &barrier, background),
-        device(&bob, from, Some(&sibling), &relay, id, &barrier, background),
+        device(&alice, to, None, &relay, id, &barrier, scenario),
+        device(&bob, from, Some(&sibling), &relay, id, &barrier, scenario),
     )?;
     println!(
         "controller_start_through_{}_ms={}",
-        if background {
+        if scenario == Scenario::Upgrade {
+            "voice_upgrade"
+        } else if background {
             "continuation"
         } else {
             "camera_and_both_presenters"
@@ -77,7 +93,8 @@ async fn exercise(background: bool) -> Result<()> {
         ensure!(
             page["active"].is_null() && page["history"].as_array().context("history")?.len() == 1
         );
-        ensure!(entry["mode"] == "video" && entry["outcome"] == "completed");
+        ensure!(entry["outcome"] == "completed");
+        ensure!((entry["mode"] == "video") == (scenario != Scenario::Upgrade));
         ensure!(!entry.to_string().contains("127.0.0.1") && entry.get("signal").is_none());
     }
     Ok(())
@@ -90,8 +107,10 @@ async fn device(
     relay: &RelayUrl,
     id: Uuid,
     barrier: &Barrier,
-    background: bool,
+    scenario: Scenario,
 ) -> Result<()> {
+    let upgrade = scenario == Scenario::Upgrade;
+    let background = scenario == Scenario::Continuation;
     let caller = sibling.is_none();
     let role = if caller { "caller" } else { "answerer" };
     let exe = std::env::var_os("PEPPER_TEST_VOICE_BIN").context("voice fixture")?;
@@ -100,13 +119,15 @@ async fn device(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/calling/controller.mjs"
     )))?;
-    let mut reply = json!({"ownerURL":format!("iroh://{}",phone.link.remote_id()),"peer":peer,"id":id,"caller":caller,"video":true,"background":background});
+    let mut reply = json!({"ownerURL":format!("iroh://{}",phone.link.remote_id()),"peer":peer,"id":id,"caller":caller,"video":true,"background":background,"upgrade":upgrade});
     let mut invited = false;
     let mut offer = None;
     let mut connected = false;
     let mut pending = false;
     let mut stage: u8 = 0;
-    let mut sources = if background {
+    let mut sources = if upgrade {
+        vec!["camera", "off", "camera", "off"]
+    } else if background {
         if caller {
             vec!["camera", "off"]
         } else {
@@ -153,7 +174,11 @@ async fn device(
                 }
             }
             "invite" => {
-                ensure!(caller && cmd["mode"] == "video" && cmd["peer"] == peer.to_string());
+                ensure!(
+                    caller
+                        && (cmd["mode"] == "video") != upgrade
+                        && cmd["peer"] == peer.to_string()
+                );
                 invited = true;
                 phone.call(CALLS, cmd, 200).await?
             }
@@ -162,6 +187,7 @@ async fn device(
                 let other = sibling.context("caller cannot answer")?;
                 ensure!(
                     other.call(CALLS, json!({"action":"sync"}), 200).await?["active"].is_null()
+                        != upgrade
                 );
                 let page = phone.call(CALLS, cmd, 200).await?;
                 ensure!(page["active"]["camera"] == false);
@@ -233,6 +259,32 @@ async fn device(
                     reply = json!(true);
                     continue;
                 }
+                if upgrade {
+                    let cameras = [
+                        (false, false),
+                        (true, false),
+                        (true, true),
+                        (false, true),
+                        (false, false),
+                        (true, true),
+                        (false, false),
+                    ];
+                    let (left, right) = cameras[stage as usize];
+                    let (local, remote) = if caller { (left, right) } else { (right, left) };
+                    if matches!((caller, stage), (false, 1) | (true, 2) | (_, 5)) {
+                        ensure!(media.ask("readCamera").await? == "true");
+                    }
+                    let page = wait_snapshot(phone, relay, sync(), |p| {
+                        p["active"]["camera"] == local && p["active"]["peerCamera"] == remote
+                    })
+                    .await?;
+                    ensure!(page["active"]["id"] == id.to_string());
+                    sleep(Duration::from_millis(200)).await;
+                    barrier.wait().await;
+                    stage += 1;
+                    reply = json!(true);
+                    continue;
+                }
                 let incoming = match (caller, stage) {
                     (false, 0) => Some("readCamera"),
                     (false, 1) | (true, 3) if !background => Some("readScreen"),
@@ -282,7 +334,16 @@ async fn device(
                 json!(true)
             }
             "active" => {
-                ensure!(stage == if background { 3 } else { 5 });
+                ensure!(
+                    stage
+                        == if upgrade {
+                            7
+                        } else if background {
+                            3
+                        } else {
+                            5
+                        }
+                );
                 ensure!(sources.next().is_none());
                 break;
             }

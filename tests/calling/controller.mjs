@@ -8,7 +8,7 @@ import { createCalls } from '../../apps/mobile/callSession.ts';
 const input = createInterface({ input: process.stdin });
 const lines = input[Symbol.asyncIterator]();
 const read = async () => JSON.parse((await lines.next()).value);
-const { id, ownerURL, peer, caller, fallback, video, background } = await read();
+const { id, ownerURL, peer, caller, fallback, video, background, upgrade } = await read();
 async function rpc(command) {
   console.log('VOICE ' + JSON.stringify(command));
   return read();
@@ -77,7 +77,7 @@ const session = createCalls({
       setImmediate(() => {
         if (!command.probe) actions.observe(peer);
         else {
-          const mode = video ? 'video' : 'voice';
+          const mode = video && !upgrade ? 'video' : 'voice';
           assert(actions.canCall(peer, mode));
           consented = true;
           actions.start(peer, mode);
@@ -86,7 +86,7 @@ const session = createCalls({
     } else if (command.action === 'sync' && page.active?.state === 'ringing') {
       assert(!caller);
       setImmediate(() => {
-        if (video) assert.equal(actions.current.kind, 'video');
+        if (video) assert.equal(actions.current.kind, upgrade ? 'voice' : 'video');
         consented = true;
         actions.answer(id, 'voice');
       });
@@ -100,7 +100,7 @@ const session = createCalls({
     return page;
   },
   engine: {
-    voicePermission: async () => { assert(consented && !(video && caller)); permissions++; return true; },
+    voicePermission: async () => { assert(consented && !(video && caller && !upgrade)); permissions++; return true; },
     ...(background ? {
       async voiceLease(key, remainingMs) {
         assert.equal(key, id);
@@ -171,9 +171,27 @@ if (video) {
     await rpc({ action: 'step', id, step: step++ });
   }
 
-  // Only the caller agreed to start a camera.
-  await check(caller ? 'camera' : 'off', caller ? 'off' : 'camera');
-  if (background) {
+  if (!upgrade) {
+    // Only the caller agreed to start a camera.
+    await check(caller ? 'camera' : 'off', caller ? 'off' : 'camera');
+  }
+  if (upgrade) {
+    // Neither consented to video at dial or answer. Start independently,
+    // stagger the stops, then press both Camera buttons together.
+    await check('off', 'off');
+    if (caller) actions.camera(id, true);
+    await check(caller ? 'camera' : 'off', caller ? 'off' : 'camera');
+    if (!caller) actions.camera(id, true);
+    await check('camera', 'camera');
+    if (caller) actions.camera(id, false);
+    await check(caller ? 'off' : 'camera', caller ? 'camera' : 'off');
+    if (!caller) actions.camera(id, false);
+    await check('off', 'off');
+    actions.camera(id, true);
+    await check('camera', 'camera');
+    actions.camera(id, false);
+    await check('off', 'off');
+  } else if (background) {
     // Only the native lease timer is simulated. Renewal has to come from
     // an authenticated owner response matched to this established attempt.
     async function renew(trigger) {
