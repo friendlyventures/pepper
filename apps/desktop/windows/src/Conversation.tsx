@@ -56,6 +56,7 @@ import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
 import { Composer, desktopChatStyle, Quote, type Draft, type Action, type Launch } from './chatComposer';
 import { DeleteMessageDialog, MessageMenu, type MenuTarget } from './chatMenu';
+import { DeletionMotion } from '../../shared/deletionMotion';
 import { useMessageDeletion } from './chatDeletion';
 import { BubblePhoto, Gallery, type PhotoSelection } from './chatPhotos';
 import { AttachmentRow, stopVoicePreview } from './AttachmentRow';
@@ -981,7 +982,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     // Consume the request so selecting the very same result jumps again.
     handled();
   }, [target, handled, timeline.locate, peer.id, account.id]);
-  const deleteMessage = useMessageDeletion(timeline.list, chat.deleteMessage);
+  const beforeRemoval = useMessageDeletion(timeline.list);
   const composing = !hasNewer && contactTyping(peer, chat);
   const end = useCallback(() => setPending(undefined), []);
   // Paging a message off screen does not mean it has been deleted.
@@ -1150,6 +1151,8 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
       }}
       onPointerCancel={e => { if (showTimes && e.pointerType === 'touch') setShowTimes(false); }}>
       <OverlayScrollbar />
+      <DeletionMotion chat={chat} peer={peer.id} rows={thread}
+        beforeRemoval={focused && !covered && !details && !gallery && !peer.deleted ? beforeRemoval : undefined}>
       <History rows={thread} anchor={timeline.anchor} content={timeline.history}>
         {!rows.length && !composing && <div className="chat-empty">
           <Avatar person={peer} size={60}/>
@@ -1165,6 +1168,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
           {composing && <TypingIndicator peer={peer} accountId={account.id} ids={chat.typingMembers?.[peer.id]} />}
         </div>
       </History>
+      </DeletionMotion>
     </div>
     </CodeCopy>
     <DatePin history={timeline.history} rows={thread} preceding={predecessor?.createdAt} inlineSearch={inlineSearch} />
@@ -1238,7 +1242,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         if (result) notify(result);
       }}/>}
     {notice && <div role="status" className="chat-copied">{notice}</div>}
-    {deleting && <DeleteMessageDialog message={deleting} peer={peer} deleteMessage={deleteMessage}
+    {deleting && <DeleteMessageDialog message={deleting} peer={peer} deleteMessage={chat.deleteMessage}
       dismiss={() => setDeleting(current => current === deleting ? undefined : current)}/>}
     {gallery && media && <Gallery items={media} start={gallery} dismiss={dismiss}
       showInChat={showInChat && (item => jumpFromMedia(gallery.profilePeer ?? peer.id, item))}
