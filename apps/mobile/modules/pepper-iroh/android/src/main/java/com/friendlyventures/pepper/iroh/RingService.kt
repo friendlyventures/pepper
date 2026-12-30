@@ -28,6 +28,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import android.os.Handler
 import android.os.Looper
 
@@ -222,13 +223,26 @@ class RingReceiver : BroadcastReceiver() {
     val main = Handler(Looper.getMainLooper())
     val timeout = Runnable { pending.finish() }
     main.postDelayed(timeout, if (intent.action == "ring") 8000L else 5000L)
+    fun finish() {
+      main.post { if (main.hasCallbacks(timeout)) { main.removeCallbacks(timeout); pending.finish() } }
+    }
+    fun waitForHandoff() {
+      if (!main.hasCallbacks(timeout)) return
+      if (!IncomingCalls.needsReceiver(intent.getStringExtra("event"))) return finish()
+      IncomingCalls.worker.schedule({ waitForHandoff() }, 100, TimeUnit.MILLISECONDS)
+    }
     IncomingCalls.worker.execute {
       try {
-        if (IncomingCalls.receive(app, intent)) return@execute
+        if (IncomingCalls.receive(app, intent)) {
+          // Let a stop, decline or redial through promptly. Terminal
+          // requests retain their existing bounded cleanup window.
+          if (intent.action == "ring") waitForHandoff()
+          return@execute
+        }
       } catch (_: Exception) {
         IncomingCalls.abort()
       }
-      main.post { if (main.hasCallbacks(timeout)) { main.removeCallbacks(timeout); pending.finish() } }
+      finish()
     }
   }
 }

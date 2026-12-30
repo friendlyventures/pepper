@@ -90,6 +90,12 @@ internal object IncomingCalls {
   private var fallback: Invitation? = null
   private var protectedEvent: String? = null
   private var releaseJob: (() -> Unit)? = null
+  // Android serializes later broadcasts while this one is pending. Keep
+  // fallback process protection only until the scheduled job takes over,
+  // this alert is confirmed, or the event has left the worker.
+  fun needsReceiver(event: String?) = event != null && event == protectedEvent && releaseJob == null &&
+    session?.let { it.ticket.event == event && it.acknowledged } != true
+
   private fun release() {
     protectedEvent = null
     releaseJob?.invoke()
