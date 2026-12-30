@@ -5,7 +5,10 @@ import { hash, random, valid, seal, open } from './route.js';
 import { deliverCall as apple } from './apns.js';
 import { deliverCall as google } from './fcm.js';
 
-const lease = 30 * 86400_000;
+// Home and device both enforce a hard 30-day ceiling on the absolute
+// deadline. Leave room for the same clock difference allowed between homes.
+const skew = 5000;
+const lease = 30 * 86400_000 - skew;
 const lifetime = 30_000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fields = {
@@ -33,7 +36,7 @@ export async function validateCall(action, body, bearer, env) {
   if (action === 'call-send' && (
     typeof body.event !== 'string' || !uuid.test(body.event) ||
     (body.action !== 'ring' && body.action !== 'stop') ||
-    !Number.isSafeInteger(body.expires) || body.expires <= 0 || body.expires > Date.now() + lifetime
+    !Number.isSafeInteger(body.expires) || body.expires <= 0 || body.expires > Date.now() + lifetime + skew
   )) return;
   return { ...body, op: body.action, action, credential: await hash(bearer) };
 }
@@ -176,6 +179,9 @@ async function dispatch(kv, env, req, active, notify) {
   if (entry.expires !== expires || entry.callRoute !== callRoute) return 400;
   if (!stop && entry.stopped) return 204;
   if (entry[op]?.done) return 204;
+  // A slightly fast home must retry with the original deadline. Never
+  // dispatch early or spend a provider attempt. Record stops immediately.
+  if (!stop && expires > now + lifetime) return 503;
   if (stop) {
     entry.stopped = true;
     // Apple requires cancellation over the call connection. Android needs a

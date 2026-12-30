@@ -67,6 +67,9 @@ pub(crate) enum Request {
         #[serde(default)]
         mode: Mode,
     },
+    Ringing {
+        id: Uuid,
+    },
     Accept {
         id: Uuid,
         #[serde(default)]
@@ -121,6 +124,7 @@ struct Member {
     attempts: Vec<i64>,
     inbound: Vec<i64>,
     probes: HashMap<EndpointId, peer::Capability>,
+    delivery: peer::Delivery,
 }
 
 impl Member {
@@ -203,6 +207,20 @@ struct Call {
 }
 
 impl Call {
+    // The caller learns only that at least one eligible recipient reported
+    // presenting this invitation. No wake for duplicate or sibling reports.
+    fn presented(&mut self, members: &HashMap<EndpointId, Member>) {
+        if self.rings.ringing {
+            return;
+        }
+        self.rings.ringing = true;
+        if let Some(remote) = &self.remote {
+            remote.update(self);
+        } else {
+            members[&self.parties[0]].wake();
+        }
+    }
+
     fn local(&self, side: usize) -> bool {
         self.remote
             .as_ref()
@@ -279,6 +297,15 @@ impl Call {
             "startedAt":self.started,"answeredAt":self.answered,"expiresAt":expires,"signal":signal});
         self.media
             .describe(&mut active, side, self.answered.is_some());
+        if side == 0
+            && self.answered.is_none()
+            && self
+                .remote
+                .as_ref()
+                .is_none_or(peer::Session::supports_ringing)
+        {
+            active["ringing"] = json!(self.rings.ringing);
+        }
         if side == 1
             && let Some(event) = self.rings.event(device)
         {
@@ -499,7 +526,6 @@ impl Hub {
             .transpose()?
             .unwrap_or_default();
         let local = local.is_some();
-        let extended = !local && caps.is_some() && self.members[&me].probes[&peer].extended;
         let caller = self.members.get_mut(&me).unwrap();
         caller.attempts.retain(|t| *t > time - 60_000);
         ensure!(caller.attempts.len() < 6, Denied::Capacity);
@@ -539,7 +565,11 @@ impl Hub {
             signals: [None, None],
             observations: Default::default(),
             routes: Default::default(),
-            remote: (!local).then(|| peer::Session::new(home, peer, id, 0, extended)),
+            remote: (!local).then(|| {
+                let member = self.members.get_mut(&me).unwrap();
+                let protocol = member.probes[&peer].protocol(caps.is_some());
+                peer::Session::new(home, peer, id, 0, protocol, &mut member.delivery)
+            }),
         };
         if let Some(remote) = &call.remote {
             remote.update(&call);
@@ -598,7 +628,8 @@ impl Hub {
                 self.invite(home, me, device, peer, id, mode, time)?;
                 return Ok(None);
             }
-            Accept { id, .. }
+            Ringing { id }
+            | Accept { id, .. }
             | Camera { id, .. }
             | Screen { id, .. }
             | Decline { id }
@@ -635,6 +666,9 @@ impl Hub {
             Denied::CallUnavailable
         );
         match request {
+            Ringing { .. } if side == 1 && call.answered.is_none() => {
+                call.presented(&self.members);
+            }
             Camera { enabled, .. }
                 if call.answered.is_some()
                     || (side == 0 && !enabled && call.media.mode == Mode::Video) =>
@@ -750,6 +784,7 @@ impl Hub {
             attempts: Vec::new(),
             inbound: Vec::new(),
             probes: HashMap::new(),
+            delivery: peer::Delivery::default(),
         }))
     }
 
@@ -919,6 +954,7 @@ impl Hub {
         response["peers"] = json!(peers);
         if holding.is_none() {
             response["callsGroupVoice"] = json!(1);
+            response["callsRingback"] = json!(1);
         }
         if home
             .observer

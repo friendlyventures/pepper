@@ -167,8 +167,17 @@ impl Shared {
     pub(crate) async fn enable_test_rings(
         &self,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+        self.test_ring_gateway(204, Duration::ZERO).await
+    }
+    #[cfg(test)]
+    pub(crate) async fn test_ring_gateway(
+        &self,
+        first_status: u16,
+        unavailable: Duration,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.install_rings(Sender::Synthetic(tx)).await?;
+        self.install_rings(Sender::Synthetic(tx, first_status, unavailable))
+            .await?;
         Ok(rx)
     }
     #[cfg(test)]
@@ -226,6 +235,9 @@ enum Command {
 enum Control {
     Resolve {},
     Sync {
+        id: Uuid,
+    },
+    Ringing {
         id: Uuid,
     },
     Accept {
@@ -381,6 +393,7 @@ impl Hub {
         } else {
             let id = match &op {
                 Sync { id }
+                | Ringing { id }
                 | Accept { id }
                 | Decline { id }
                 | End { id }
@@ -395,6 +408,12 @@ impl Hub {
         ensure!(target.resolved, Denied::CallUnavailable);
         let request = match op {
             Resolve {} | Sync { .. } => None,
+            Ringing { .. } if !connected => {
+                // A presentation receipt does not grant a foreground lease
+                // or claim the answer on behalf of a sleeping device.
+                call.presented(&self.members);
+                None
+            }
             Accept { .. } if connected => None,
             Accept { id } => Some(Request::Accept {
                 id,
@@ -494,7 +513,7 @@ impl Hub {
             call.rings.event(device) == Some(event),
             Denied::CallUnavailable
         );
-        Ok(json!({"version":1,"active":call.view(1,device,self)}))
+        Ok(json!({"version":1,"callsRingback":1,"active":call.view(1,device,self)}))
     }
 }
 

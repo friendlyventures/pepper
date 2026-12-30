@@ -255,6 +255,7 @@ fn inbound_alpns(writes: MediaWrites, iroh_devices: bool, primary: bool) -> Vec<
     let mut alpns = peer_alpns(&protocols);
     // Calling first shipped under Pepper. Do not invent a legacy alias or
     // negotiate a different ALPN when the remote home lacks signaling.
+    alpns.push(crate::store::calls::peer::RINGBACK_PROTOCOL.to_vec());
     alpns.push(crate::store::calls::peer::MEDIA_PROTOCOL.to_vec());
     alpns.push(crate::store::calls::peer::PROTOCOL.to_vec());
     if iroh_devices {
@@ -626,7 +627,9 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     )
                     .await;
                 }
-                crate::store::calls::peer::PROTOCOL | crate::store::calls::peer::MEDIA_PROTOCOL => {
+                crate::store::calls::peer::PROTOCOL
+                | crate::store::calls::peer::MEDIA_PROTOCOL
+                | crate::store::calls::peer::RINGBACK_PROTOCOL => {
                     drop(slot);
                     let Ok(_call) = calls.try_acquire_owned() else {
                         return;
@@ -1496,6 +1499,8 @@ fn call_alpn_is_peer_only_with_no_legacy_alias() {
         let names = inbound_alpns(MediaWrites::LargeVideo, devices, true);
         assert!(names.contains(&call.to_vec()));
         assert!(names.contains(&crate::store::calls::peer::MEDIA_PROTOCOL.to_vec()));
+        assert!(names.contains(&crate::store::calls::peer::RINGBACK_PROTOCOL.to_vec()));
+        assert!(!names.contains(&b"codename/calls/3".to_vec()));
         assert!(!names.contains(&b"codename/calls/2".to_vec()));
         assert!(!names.contains(&alias.to_vec()));
         assert_eq!(names.contains(&device::PROTOCOL.to_vec()), devices);

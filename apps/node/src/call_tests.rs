@@ -16,6 +16,7 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
     let (alice, bob) = (a.account.id, b.account.id);
     let (phone, sibling) = (a.test_device()?, a.test_device()?);
     let (tablet, desktop) = (b.test_device()?, b.test_device()?);
+    let mut caller_wake = a.subscribe(&phone)?;
     let mut wake = b.subscribe(&desktop)?;
     assert_eq!(serde_json::to_value(a.sync(0)?)?["callsVersion"], 1);
     a.peer(bob, "Bob")?;
@@ -44,6 +45,7 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
     wake.borrow_and_update();
     let outgoing = call(&a, &phone, invite.clone()).await?;
     assert_eq!(outgoing["body"]["active"]["state"], "ringing", "{outgoing}");
+    assert_eq!(outgoing["body"]["active"]["ringing"], false);
     assert_eq!(outgoing["body"]["peers"], json!([bob.to_string()]));
     assert_ne!(
         idle["body"]["callsRevision"],
@@ -52,10 +54,28 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
     assert!(wake.has_changed()?);
     assert_eq!(call(&a, &phone, invite.clone()).await?, outgoing);
     assert_eq!(call(&a, &phone, signal.clone()).await?["status"], 409);
+    let ringing = json!({"action":"ringing","id":id});
+    caller_wake.borrow_and_update();
+    assert_eq!(call(&a, &phone, ringing.clone()).await?["status"], 409);
+    assert_eq!(call(&b, &desktop, ringing.clone()).await?["status"], 409);
     assert_eq!(
         call(&b, &desktop, sync.clone()).await?["body"]["active"]["peer"],
         alice.to_string()
     );
+    assert!(!caller_wake.has_changed()?);
+    let receipt = call(&b, &desktop, ringing.clone()).await?;
+    assert_eq!(receipt["body"]["callsRingback"], 1);
+    assert!(receipt["body"]["active"].get("ringing").is_none());
+    assert!(caller_wake.has_changed()?);
+    let confirmed = call(&a, &phone, sync.clone()).await?;
+    assert_eq!(confirmed["body"]["active"]["ringing"], true);
+    assert_ne!(
+        confirmed["body"]["callsRevision"],
+        outgoing["body"]["callsRevision"]
+    );
+    caller_wake.borrow_and_update();
+    assert_eq!(call(&b, &tablet, ringing.clone()).await?["status"], 200);
+    assert!(!caller_wake.has_changed()?);
     wake.borrow_and_update();
     let (one, two) = tokio::try_join!(
         call(&b, &tablet, accept.clone()),
@@ -67,6 +87,7 @@ async fn first_answer_and_device_scoped_exchange() -> Result<()> {
         (&desktop, &tablet)
     };
     assert_ne!(one["status"], two["status"]);
+    assert_eq!(call(&b, winner, ringing).await?["status"], 409);
     assert!(wake.has_changed()?);
     assert_eq!(call(&b, loser, accept.clone()).await?["status"], 409);
     assert_eq!(
@@ -262,6 +283,9 @@ async fn video_rings_only_capable_devices_and_does_not_imply_consent() -> Result
     );
     let ring = call(&b, &tablet, media_sync(false)).await?;
     assert_eq!(ring["body"]["active"]["mode"], "video");
+    let ringing = json!({"action":"ringing","id":id});
+    assert_eq!(call(&b, &legacy, ringing.clone()).await?["status"], 409);
+    assert_eq!(call(&b, &tablet, ringing).await?["status"], 200);
     assert!(ring["body"]["active"].get("peerMedia").is_none());
     assert_eq!(
         call(
@@ -445,7 +469,21 @@ async fn federated_calls_negotiate_and_signal_between_two_homes() -> Result<()> 
     timeout(limit, wake_b.changed()).await??;
     let ring = call(&b, &tablet, sync.clone()).await?;
     assert_eq!(ring["body"]["active"]["state"], "ringing", "{ring}");
+    // Delivery to Bob's home alone is not evidence of device presentation.
+    let pending = call(&a, &phone, sync.clone()).await?;
+    assert_eq!(pending["body"]["active"]["ringing"], false);
     wake_a.borrow_and_update();
+    let receipt = json!({"action":"ringing","id":id});
+    let reported = call(&b, &tablet, receipt.clone()).await?;
+    assert_eq!(reported["status"], 200);
+    assert!(reported["body"]["active"].get("ringing").is_none());
+    timeout(limit, wake_a.changed()).await??;
+    let confirmed = call(&a, &phone, sync.clone()).await?;
+    assert_eq!(confirmed["body"]["active"]["ringing"], true);
+    assert!(confirmed["body"]["active"]["answeredAt"].is_null());
+    assert!(confirmed["body"]["active"]["signal"].is_null());
+    wake_a.borrow_and_update();
+    assert_eq!(call(&b, &tablet, receipt).await?["status"], 200);
     let r = call(&b, &laptop, json!({"action":"accept","id":id})).await?;
     assert_eq!(r["body"]["active"]["state"], "connected", "{r}");
     timeout(limit, wake_a.changed()).await??;
