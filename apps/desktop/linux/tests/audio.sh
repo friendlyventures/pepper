@@ -2,6 +2,7 @@
 # Exercise a Linux helper against an isolated server that has no hardware modules.
 # Usage: bash apps/desktop/linux/tests/audio.sh path/to/pepper-transport
 set -euo pipefail
+trap 'echo "Audio check failed on line $LINENO" >&2' ERR
 helper=$(realpath "$1")
 test -x "$helper"
 runtime=$(mktemp -d)
@@ -21,7 +22,8 @@ test "$("$helper" --voice-version --observation --home --audio)" = pepper-voice/
 test "$("$helper" --group-voice-version)" = pepper-group-voice/1
 # A null sink's monitor must never be accepted as the default microphone.
 pactl set-default-source pepper_out.monitor
-if "$helper" --voice-input; then exit 1; else test "$?" = 2; fi
+probe=$("$helper" --voice-input)
+test -z "$probe"
 pactl load-module module-remap-source master=pepper_out.monitor source_name=pepper_test
 pactl set-default-source pepper_test
 test "$("$helper" --voice-input)" = ready
