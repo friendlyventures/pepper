@@ -1,5 +1,7 @@
-import type { CallActions, CallRecord, LiveCall } from '../../mobile/calling';
-import { groupAuthor, isGroupId } from '../../mobile/groups.ts';
+import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
+export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
+import type { CallActions, LiveCall } from '../../mobile/calling';
+import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
 export const callStripHeight = 52;
@@ -44,14 +46,6 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   };
 }
 
-function elapsed(ms: number) {
-  const seconds = Math.floor(Math.max(0, ms) / 1000);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const hours = Math.floor(seconds / 3600);
-  return (hours ? hours + ':' + pad(Math.floor(seconds / 60) % 60) : Math.floor(seconds / 60)) +
-    ':' + pad(seconds % 60);
-}
-
 export function callStatus(call: LiveCall, now: number, sending?: string) {
   switch (call.phase) {
     case 'calling': return 'Calling…';
@@ -70,15 +64,15 @@ export function callStatus(call: LiveCall, now: number, sending?: string) {
   }
 }
 
-export function recordLabel(row: CallRecord) {
-  const direction = row.incoming ? 'Incoming' : 'Outgoing';
-  const outcome = { missed: 'Missed', declined: 'Declined', failed: 'Failed', cancelled: 'Cancelled', completed: direction }[row.outcome];
-  const duration = row.outcome === 'completed' && row.durationMs > 0 ? ' · ' + elapsed(row.durationMs) : '';
-  return outcome + (isGroupId(row.peer) ? ' group call' : row.kind === 'voice' ? ' voice call' : ' video call') + duration;
-}
-
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 export function callDate(ms: number) {
   return new Date(ms).toDateString() === new Date().toDateString() ? time.format(ms) : date.format(ms);
+}
+
+export const callEventHeight = 48;
+
+export function callEventTime(ms: number) {
+  const clock = time.format(ms);
+  return new Date(ms).toDateString() === new Date().toDateString() ? clock : date.format(ms) + ' · ' + clock;
 }

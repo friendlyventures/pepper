@@ -1,6 +1,8 @@
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video } from 'lucide-react';
+import type { CallRecord } from '../../../mobile/calling';
+import { callEventTime, recordLabel } from '../../shared/callDisplay';
 import { useCalls } from '../../shared/useCalls';
 import { chatToolbar, type SidebarAction } from '../../shared/transcript';
 import { fileAuthor, posted, profileCategories, profilePage } from '../../shared/chatProfile';
@@ -103,20 +105,29 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </>;
 }
 
-export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
+export function CallButton({ peer, source = 'history', record, selecting }: {
+  peer: Person; source?: 'chat' | 'profile' | 'history'; record?: CallRecord; selecting?: boolean;
+}) {
   const { start, callChoices, roster, unavailable, eligible } = useCalls(peer, source, !!setCallScene);
   const [dialog, show] = useState<{ reason?: string }>();
   // An unavailable explanation never becomes a live call action underneath
   // the pointer. A new tap checks availability again.
   if (dialog && (!start || (!dialog.reason && !eligible))) show(undefined);
-  if (!start) return null;
+  const title = record && recordLabel(record);
+  const clock = record && callEventTime(record.startedAt);
+  const content = record && <>
+    <span data-missed={record.outcome === 'missed'}>{title}</span>
+    <time>{clock}</time>
+  </>;
+  if (!start || selecting) return content;
   const label = `Call ${peer.name}`;
   const profile = source === 'profile';
   return <>
-    <button className={profile ? 'win-action' : 'chat-round chat-glass'} aria-label={label} title={label}
+    <button className={record ? 'call-back' : profile ? 'win-action' : 'chat-round chat-glass'}
+      aria-label={record ? title + ', ' + clock + '. ' + label : label} title={label}
       aria-haspopup="dialog" aria-expanded={!!dialog} onMouseDown={event => event.preventDefault()}
       onClick={() => show({ reason: unavailable() })}>
-      {!profile && <Glass/>}<Phone size={17}/>{profile && 'Call'}
+      {content ?? <>{!profile && <Glass/>}<Phone size={17}/>{profile && 'Call'}</>}
     </button>
     {dialog && <Dialog data-glass="panel" className="chat-confirm" aria-label={label} dismiss={() => show(undefined)}>
       <div className="win-form">

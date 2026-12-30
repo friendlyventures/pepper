@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colorsById } from '../appearance';
 import { audioRouteLabel, type CallActions, type LiveCall } from '../calling';
+import { callDuration } from '../callTimeline';
 import { useChat } from '../chatContext';
-import { callDuration } from './CallHistory';
 import { CallLayer } from './CallMenu';
 import { CallRoster } from './CallRoster';
 import { CallVideo } from './CallVideo';

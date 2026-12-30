@@ -32,6 +32,9 @@ import { SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch
 import { useConversationSearch } from '../../useConversationSearch';
 import { matchRange } from '../../useChatSearch';
 import { foldSearch } from '../../searchIndex';
+import type { CallRecord } from '../../calling';
+import { callTimeline } from '../../callTimeline';
+import { CallEvents } from '../../screens/CallEvents';
 import { CallCover } from '../../screens/CallMenu';
 import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
@@ -533,10 +536,13 @@ function LatestControl({ offset, bottom, railRight, enabled, hasNewer, onPress, 
 
 // Draft edits shouldn't rerender the message history.
 const MessageHistory = memo(function MessageHistory({
+  calls, split,
   searching, matchKey, needle, typingMembers, onLocation, pendingReadIds, initialUnread, firstUnread, arrivingUnread, focused, syncing,
   ref, offset, headerMotion, rows: messages, active, unread, account, contact, typing, insertions, receipt, retry, onRead, header, bottom, cancel, onAuthor, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, rail, outgoingInset, showTimestamps,
   before: preceding, after: following, hasOlder, hasNewer, loadOlder, loadNewer, latest, resolve, jumpTo, setReadingBack, setRailJump,
 }: BubbleActions & ReturnType<typeof useConversationHistory> & {
+  calls?: CallRecord[];
+  split: boolean;
   active: boolean;
   focused: boolean;
   syncing: boolean;
@@ -585,6 +591,10 @@ const MessageHistory = memo(function MessageHistory({
     return rows;
   }, [contact?.group, messages, preceding, following]);
   const { peer, ticket, notificationVisit } = useLocalSearchParams<{ peer: string; ticket?: string; notificationVisit?: string }>();
+  const events = useMemo(() => callTimeline(peer, calls, messages, { hasOlder, hasNewer }),
+    [peer, calls, messages, hasOlder, hasNewer]);
+  const callRows = (records?: CallRecord[]) => records?.length
+    ? <CallEvents records={records} split={split} person={selection || searching ? undefined : contact} /> : null;
   const { target: hit, consume } = useSearchJump();
   const explicit = hit?.peer === peer && (!hit.ticket || hit.ticket === ticket);
   // Freeze the divider for this visit. Advancing it with every receipt
@@ -893,6 +903,7 @@ const MessageHistory = memo(function MessageHistory({
             // Put the composer clearance inside the inverted header so that
             // its origin stays at zero as the composer changes height.
             <>
+              {callRows(events.tail)}
               <View pointerEvents="none" onLayout={check}>
                 <TypingSpace key={thread[0]?.submissionId ?? thread[0]?.id}
                   active={typing} immediate={readingBack || reduceMotion} />
@@ -931,10 +942,11 @@ const MessageHistory = memo(function MessageHistory({
               onHighlightEnd: index === destination && landed === highlighted ? finishHighlight : undefined,
               date: dates.starts[index] ? item.createdAt : undefined,
             };
-            return item.album ? <AlbumBubble {...props} photos={item.album} timestamps={pan}
+            const bubble = item.album ? <AlbumBubble {...props} photos={item.album} timestamps={pan}
               destination={props.searchNeedle !== undefined ? matchKey : index === destination ? highlighted?.key : undefined} /> : <Bubble {...props} />;
+            return <>{callRows(events.before.get(item))}{bubble}</>;
           }}
-          ListEmptyComponent={
+          ListEmptyComponent={events.tail.length ? undefined :
             <View style={[base.center, s.empty]}>
               {contact && <Avatar person={contact} size={72} />}
               <Text style={s.greeting} numberOfLines={2}>{contact?.saved || contact?.group || contact?.bot
@@ -1752,7 +1764,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
-          <MessageHistory {...history} headerMotion={headerMotion} active={focused && !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation}
+          <MessageHistory {...history} calls={connection === 'revoked' ? undefined : chat.calls?.history} split={split} headerMotion={headerMotion} active={focused && !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation}
             focused={focused} initialUnread={initialUnread} firstUnread={chat.history?.firstUnread} arrivingUnread={chat.arrivingUnread?.[peer]}
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
               !!chat.history?.previews?.some(m => inConversation(m, peer, account.id))}

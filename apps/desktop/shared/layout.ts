@@ -3,6 +3,7 @@
 export function transcriptMetrics<T>(key: (row: T) => string) {
   const heights = new Map<string, number>();
   let page: readonly T[] | undefined;
+  let prefixes: ReadonlyMap<T, number> | undefined;
   let offsets: number[] | undefined;
   return {
     measure(id: string, height: number) {
@@ -10,7 +11,12 @@ export function transcriptMetrics<T>(key: (row: T) => string) {
       heights.set(id, height);
       offsets = undefined;
     },
-    offsets(rows: readonly T[]) {
+    offsets(rows: readonly T[], extra?: ReadonlyMap<T, number>) {
+      // Keep call rows outside message measurements and read receipts.
+      if (prefixes !== extra) {
+        prefixes = extra;
+        offsets = undefined;
+      }
       if (page !== rows) {
         page = rows;
         offsets = undefined;
@@ -19,7 +25,7 @@ export function transcriptMetrics<T>(key: (row: T) => string) {
       }
       if (!offsets) {
         offsets = [0];
-        for (const row of rows) offsets.push(offsets[offsets.length - 1] + (heights.get(key(row)) ?? 64));
+        for (const row of rows) offsets.push(offsets[offsets.length - 1] + (heights.get(key(row)) ?? 64) + (extra?.get(row) ?? 0));
       }
       return offsets;
     },

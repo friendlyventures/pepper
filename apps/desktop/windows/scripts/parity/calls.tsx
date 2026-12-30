@@ -79,6 +79,16 @@ async function exercise(update: (value: CallActions) => void) {
   await settle();
   if (document.activeElement !== editor || editor.value !== 'Keep my draft' || list.scrollTop !== 95 ||
       log.join() !== 'history') throw Error('Cancel changed draft, focus, position or call state');
+  const records = list.querySelectorAll<HTMLElement>('.chat-call-event');
+  if (records.length !== 2 || !records[0].textContent?.includes('Missed voice call') ||
+      !records[1].textContent?.includes('Outgoing video call · 1:12')) throw Error('Transcript call history out of order');
+  records[0].querySelector('button')!.click();
+  await settle();
+  if (!get('dialog[open]').textContent?.includes('Voice call')) throw Error('Call back must open the chooser');
+  (get('dialog[open]') as HTMLDialogElement).requestClose();
+  await settle();
+  if (document.activeElement !== editor || list.scrollTop !== 95 || editor.value !== 'Keep my draft' ||
+      log.join() !== 'history') throw Error('Transcript call back disturbed the conversation');
   handset().focus();
   handset().click();
   await settle();

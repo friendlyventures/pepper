@@ -1,10 +1,20 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, callable, callUnavailable, isCallContact, type CallActions, type CallKind, type LiveCall } from '../../mobile/calling';
+import { callTimeline } from '../../mobile/callTimeline';
 import { useChat } from '../../mobile/chatContext';
 import { onPrepareCallAudio } from '../../mobile/prepareCallAudio';
-import type { Person } from '../../mobile/model';
+import type { Message, Person } from '../../mobile/model';
 import { callStatus, callVisual, groupCallRoster } from './callDisplay';
 import { fitScreen } from './presentation';
+
+export function useCallTimeline<T extends Pick<Message, 'createdAt'>>(
+  peer: string, { rows, hasOlder, hasNewer }: { rows: readonly T[]; hasOlder: boolean; hasNewer: boolean },
+) {
+  const { calls, connection } = useChat();
+  const history = connection === 'revoked' ? undefined : calls?.history;
+  return useMemo(() => callTimeline(peer, history, rows, { hasOlder, hasNewer }),
+    [peer, history, rows, hasOlder, hasNewer]);
+}
 
 const choices = [
   { kind: 'voice', label: 'Voice call' },

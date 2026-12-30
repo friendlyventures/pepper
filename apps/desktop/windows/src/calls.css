@@ -1,3 +1,10 @@
+.chat-call-event, .call-back { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.chat-call-event { min-width: 0; }
+.chat-call-event span { font-size: 12px; font-weight: 600; }
+.chat-call-event span[data-missed=true] { color: var(--error); }
+.chat-call-event time { font-size: 11px; color: var(--muted); }
+.call-back { background: var(--surface); border-radius: 12px; min-height: 40px; padding-inline: 10px; }
+.call-back:hover { color: var(--primary); }
 .call-history {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
