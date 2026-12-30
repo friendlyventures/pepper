@@ -167,15 +167,16 @@ impl Shared {
     pub(crate) async fn enable_test_rings(
         &self,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
-        self.test_ring_gateway(204).await
+        self.test_ring_gateway(204, Duration::ZERO).await
     }
     #[cfg(test)]
     pub(crate) async fn test_ring_gateway(
         &self,
         first_status: u16,
+        unavailable: Duration,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.install_rings(Sender::Synthetic(tx, first_status))
+        self.install_rings(Sender::Synthetic(tx, first_status, unavailable))
             .await?;
         Ok(rx)
     }

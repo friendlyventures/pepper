@@ -5,7 +5,7 @@ use super::*;
 pub(in crate::store::calls) enum Sender {
     Gateway(reqwest::Client),
     #[cfg(test)]
-    Synthetic(tokio::sync::mpsc::UnboundedSender<Value>, u16),
+    Synthetic(tokio::sync::mpsc::UnboundedSender<Value>, u16, Duration),
 }
 
 pub(super) struct Target {
@@ -147,9 +147,13 @@ impl Target {
                 }
                 let status = match &sender {
                     #[cfg(test)]
-                    Sender::Synthetic(tx, initial) => {
+                    Sender::Synthetic(tx, initial, unavailable) => {
                         let _ = tx.send(body.clone());
-                        if delay == 0 && !stop { *initial } else { 204 }
+                        if !stop && (delay == 0 || started.elapsed() < *unavailable) {
+                            *initial
+                        } else {
+                            204
+                        }
                     }
                     Sender::Gateway(client) => client
                         .post(format!("{}/call-send", push::GATEWAY))

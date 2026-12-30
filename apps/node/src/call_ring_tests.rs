@@ -52,7 +52,7 @@ async fn ring_retry_with_foreground_sibling_preserves_event_and_stops_on_answer(
     b.set_inviter(alice, a.clone());
     let b = Shared::new(b);
     // Legacy gateways return 400 if the originating clock is slightly ahead.
-    let mut sink = b.test_ring_gateway(400).await?;
+    let mut sink = b.test_ring_gateway(400, Duration::ZERO).await?;
     let phone = Phone::new(&b, 4).await?;
     let sync = json!({"action":"sync"});
     call(&a, &caller, sync.clone()).await?;
@@ -81,6 +81,29 @@ async fn ring_retry_with_foreground_sibling_preserves_event_and_stops_on_answer(
     let stopped = next(&mut sink).await?;
     assert_eq!(stopped["action"], "stop");
     assert_eq!(stopped["event"], first["event"]);
+
+    // A current gateway answers 503 for the entire allowed clock difference.
+    // Keep the same event and expiry until the first dispatch it can accept.
+    let skew = Duration::from_secs(5);
+    let mut busy = b.test_ring_gateway(503, skew).await?;
+    let delayed = Uuid::new_v4();
+    let started = std::time::Instant::now();
+    assert_eq!(call(&a, &caller, invite(delayed)).await?["status"], 200);
+    let original = next(&mut busy).await?;
+    assert_eq!(original["action"], "ring");
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let attempt = busy.recv().await.unwrap();
+            assert_eq!(attempt, original);
+            if started.elapsed() >= skew {
+                break;
+            }
+        }
+    })
+    .await?;
+    call(&a, &caller, json!({"action":"cancel","id":delayed})).await?;
+    assert_eq!(next(&mut busy).await?["event"], original["event"]);
+    let mut sink = b.test_ring_gateway(400, Duration::ZERO).await?;
 
     // Redial. The Mac wins before the phone's pending retry.
     let id = Uuid::new_v4();
