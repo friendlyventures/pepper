@@ -12,7 +12,8 @@
       "infoPlist": {
         "LSApplicationQueriesSchemes": ["comgooglemaps"],
         "NSLocationWhenInUseUsageDescription": "Share your current location in a chat. If you choose live sharing, updates continue in the background until you stop or time runs out.",
-        "UIBackgroundModes": ["location"],
+        "NSScreenCaptureUsageDescription": "Show your screen to the other person when you choose to share it in a call.",
+        "UIBackgroundModes": ["location", "audio", "screen-capture"],
         "PHPhotoLibraryPreventAutomaticLimitedAccessAlert": true,
         "NSLocalNetworkUsageDescription": "Connect directly to your Pepper node when it’s on this network. If you decline, Pepper can still use a relay."
       },
@@ -105,8 +106,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
-          "microphonePermission": "Use the microphone for voice calls, voice messages and videos you record in chats.",
+          "cameraPermission": "Use the camera for video calls, photos and videos in chats, and QR codes for account setup or computer sign-in.",
+          "microphonePermission": "Use the microphone for voice and video calls, voice messages and videos you record in chats.",
           "recordAudioAndroid": true
         }
       ],
@@ -114,8 +115,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Pepper shows recent photos and videos in the attachment picker and lets you choose a profile picture.",
-          "cameraPermission": "Take photos and videos for chats, or scan a QR code to set up your account or sign in on your computer.",
-          "microphonePermission": "Use the microphone for voice calls, voice messages and videos you record in chats."
+          "cameraPermission": "Use the camera for video calls, photos and videos in chats, and QR codes for account setup or computer sign-in.",
+          "microphonePermission": "Use the microphone for voice and video calls, voice messages and videos you record in chats."
         }
       ],
       "expo-secure-store",

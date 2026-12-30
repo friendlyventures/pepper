@@ -157,3 +157,59 @@ fn video_is_opt_in_and_retires_before_voice_fallback() {
     assert_eq!(info(b.0)["remote"], "off");
     assert!(!video_send(a.0, active, IDR));
 }
+
+#[test]
+fn retired_screen_requests_fresh_direct_without_dropping_audio_or_republishing() {
+    let _guard = DEVICES.lock().unwrap();
+    let a = Device::open(true, true);
+    let b = Device::open(false, true);
+    let handles = [a.0, b.0];
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    wait(|| handles.iter().all(|&h| info(h)["ready"] == true));
+    let screen = Metadata {
+        generation: 1,
+        epoch: select(a.0, 1, "screen").unwrap(),
+        timestamp_us: 1,
+        width: 16,
+        height: 16,
+        kind: 2,
+        keyframe: 1,
+    };
+    wait(|| info(b.0)["remote"] == "screen");
+    assert!(video_send(a.0, screen, IDR));
+    wait(|| video_read(b.0).is_some_and(|(_, data)| data == IDR));
+
+    // Only the receiver retires its track. The caller must still learn to
+    // renegotiate even when both devices continue to exchange direct audio.
+    visual::retire(b.0);
+    wait(|| handles.iter().all(|&h| info(h)["ready"] == false));
+    audio(&a, &b);
+    for h in handles {
+        assert!(alive(h));
+        assert_eq!(status(h), 0);
+        assert_eq!(direct(h), "lost");
+    }
+
+    replace(handles, 2);
+    wait(|| handles.iter().all(|&h| info(h)["ready"] == true));
+    for h in handles {
+        let state = info(h);
+        assert_eq!(state["generation"], 2);
+        assert_eq!(state["local"], "off");
+        assert_eq!(state["remote"], "off");
+    }
+    assert!(!video_send(a.0, screen, IDR));
+    let fresh = Metadata {
+        generation: 2,
+        epoch: select(a.0, 2, "screen").unwrap(),
+        ..screen
+    };
+    wait(|| info(b.0)["remote"] == "screen");
+    assert!(video_send(a.0, fresh, IDR));
+    wait(|| video_read(b.0).is_some_and(|(m, data)| m.generation == 2 && data == IDR));
+    audio(&a, &b);
+}

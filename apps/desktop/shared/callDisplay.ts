@@ -19,18 +19,28 @@ export function groupCallRoster(peer: Person | undefined, local: string, room?: 
 
 // A connected microphone does not imply that a video path is ready.
 // Always leave a way to cancel a pending picker or stop an existing source.
-export function callVisual(call: LiveCall, calls: CallActions) {
+export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: boolean) {
   const view = !call.room && calls.current?.id === call.id ? call.visual : undefined;
-  const ready = call.phase === 'active' && !!view?.ready && (!call.route || call.route === 'direct');
-  const local = view?.pendingSource ?? view?.local;
-  const idle = ready && !view?.pending && local === 'off';
+  const ready = hasRenderer && call.phase === 'active' && !!view?.ready &&
+    (!call.route || call.route === 'direct');
+  const canStart = ready && !view.pending && !view.pendingSource && !call.minimized;
+  const selected = view?.pendingSource ?? view?.local;
+  const cameraOn = view?.local === 'camera';
+  const sharing = view?.local === 'screen';
+  const cameraPending = selected === 'camera' && !cameraOn;
+  const screenPending = selected === 'screen' && !sharing;
   return {
     remote: ready && view ? view.remote : 'off',
-    preview: ready && view?.local === 'camera',
-    cameraOn: local === 'camera' && !!calls.camera,
-    sharing: local === 'screen' && !!calls.screen,
-    startCamera: idle && !!view?.camera && !!calls.camera,
-    startScreen: idle && !!view?.screen && !!calls.screen && view.remote !== 'screen',
+    preview: ready && cameraOn,
+    cameraOn: selected === 'camera' && !!calls.camera,
+    sharing: selected === 'screen' && !!calls.screen,
+    stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
+    stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
+    sending: screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
+      sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
+    flip: canStart && cameraOn && !!calls.flipCamera,
+    startCamera: canStart && view.local === 'off' && !!view?.camera && !!calls.camera,
+    startScreen: canStart && !sharing && !!view?.screen && !!calls.screen && view.remote !== 'screen',
   };
 }
 

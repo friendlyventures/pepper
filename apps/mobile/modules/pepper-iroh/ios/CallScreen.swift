@@ -17,7 +17,6 @@ import UIKit
   private let valid: () -> Bool
   private var selected: (() -> SendFrame?)?
   private let stopped: () -> Void
-  private var warning: UIAlertController?
   private var watching = false
   private var stream: SCStream?
   private var sink: ScreenFrames?
@@ -43,29 +42,6 @@ import UIKit
     lockObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
     ) { [weak self] _ in MainActor.assumeIsolated { self?.finish() } }
-    let alert = UIAlertController(title: "Share your screen?",
-      message: "The other person can see your whole screen, including notifications. You’ll confirm with iOS next.",
-      preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.finish() })
-    warning = alert
-    presenter.present(alert, animated: true) { [weak self] in self?.countdown(3) }
-  }
-
-  private func countdown(_ seconds: Int) {
-    guard !closed, let warning, warning.presentingViewController != nil, !warning.isBeingDismissed,
-          valid(), UIApplication.shared.applicationState == .active else { finish(); return }
-    if seconds == 0 {
-      warning.dismiss(animated: true) { [weak self] in self?.presentPicker() }
-      return
-    }
-    warning.title = "Screen picker in \(seconds)…"
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-      self?.countdown(seconds - 1)
-    }
-  }
-
-  private func presentPicker() {
-    warning = nil
     let picker = SCContentSharingPicker.shared
     guard !closed, valid(), UIApplication.shared.applicationState == .active,
           picker.isAvailable, !picker.isActive else { finish(); return }
@@ -146,8 +122,6 @@ import UIKit
     selected = nil
     if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
     lockObserver = nil
-    warning?.dismiss(animated: false)
-    warning = nil
     if watching {
       let picker = SCContentSharingPicker.shared
       picker.remove(self)

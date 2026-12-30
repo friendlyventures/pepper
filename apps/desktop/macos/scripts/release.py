@@ -27,6 +27,7 @@ TEAM = "W2M45J7495"
 BUNDLE = "com.friendlyventures.pepper"
 COMMUNICATION = "com.apple.developer.usernotifications.communication"
 AUDIO_INPUT = "com.apple.security.device.audio-input"
+CAMERA = "com.apple.security.device.camera"
 APP_GROUPS = "com.apple.security.application-groups"
 SHARE_GROUP = f"{TEAM}.{BUNDLE}.share"
 PREVIEW_GROUP = f"{TEAM}.{BUNDLE}.preview-key"
@@ -116,6 +117,7 @@ def provision(bundle, tmp, identity, preview=False):
         required["com.apple.security.app-sandbox"] = True
     else:
         required[AUDIO_INPUT] = True
+        required[CAMERA] = True
         # macOS authorizes a team-prefixed group via the signing identity.
         required[APP_GROUPS] = [SHARE_GROUP]
     entitlements = tmp / (bundle.name + ".entitlements")
@@ -268,6 +270,8 @@ def verify_app_archive(archive):
                     f"Missing communication notifications entitlement in {arch} signature")
             require(entitlements.get(AUDIO_INPUT) is True,
                     f"Missing microphone entitlement in {arch} signature")
+            require(entitlements.get(CAMERA) is True,
+                    f"Missing camera entitlement in {arch} signature")
             require(entitlements.get(APP_GROUPS) == [SHARE_GROUP],
                     f"Missing saved share inbox in {arch} app signature")
             require(entitlements.get("keychain-access-groups") == [f"{TEAM}.{BUNDLE}", PREVIEW_GROUP],
@@ -290,6 +294,8 @@ def verify_app_archive(archive):
                     f"Unexpected permissions in {arch} Share.appex")
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         require(info.get("NSMicrophoneUsageDescription"), "Missing microphone usage description")
+        require(info.get("NSCameraUsageDescription"), "Missing camera usage description")
+        require(info.get("NSScreenCaptureUsageDescription"), "Missing screen capture usage description")
         require("INSendMessageIntent" in info.get("NSUserActivityTypes", []),
                 "Missing INSendMessageIntent in packaged app")
         print("Verified both architectures of the app, Catalyst Preview.appex and sandboxed Share.appex")

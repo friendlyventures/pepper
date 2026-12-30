@@ -5,8 +5,6 @@ import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.PowerManager
@@ -27,12 +25,6 @@ internal class CallScreen(
   private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
   private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
   private val density = context.resources.configuration.densityDpi
-  private val encoders by lazy {
-    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.mapNotNull {
-      if (!it.isEncoder || !it.isHardwareAccelerated || MediaFormat.MIMETYPE_VIDEO_AVC !in it.supportedTypes) null
-      else it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-    }
-  }
   private var size: ScreenSize? = null
   private var display: VirtualDisplay? = null
   private var input: Surface? = null
@@ -55,9 +47,7 @@ internal class CallScreen(
   }
 
   private fun resize(w: Int, h: Int) {
-    val next = checkNotNull(ScreenSize.choose(w, h) { x, y ->
-      encoders.any { it.areSizeAndRateSupported(x, y, 30.0) }
-    })
+    val next = checkNotNull(CallVideoCodecs.screenSize(w, h))
     if (size == next) return
     size = next
     pacing.resized()

@@ -19,7 +19,7 @@ test('three-person preview uses the joined roster and distinguishes identical na
 
 test('a group voice call never inherits camera controls, screen sharing or a home route', () => {
   const live = { ...call, room: { starter: 'a', members: ['a', 'b'], joining: ['c'] } };
-  const state = callVisual(live, calls);
+  const state = callVisual(live, calls, true);
   assert.equal(state.remote, 'off');
   assert.ok(!state.preview && !state.startCamera && !state.startScreen);
   assert.equal(callStatus({ ...live, route: 'direct' }, 0), 'Direct call');
@@ -28,26 +28,49 @@ test('a group voice call never inherits camera controls, screen sharing or a hom
 });
 
 test('sharing requires a ready path, a free presenter slot and local capture support', () => {
-  const controls = callVisual(call, calls);
+  const controls = callVisual(call, calls, true);
   assert.ok(controls.startCamera && controls.startScreen);
-  const presentation = callVisual({ ...call, visual: { ...visual, remote: 'screen' } }, calls);
+  const presentation = callVisual({ ...call, visual: { ...visual, remote: 'screen' } }, calls, true);
   assert.equal(presentation.remote, 'screen');
   assert.ok(!presentation.startScreen && presentation.startCamera);
-  assert.ok(!callVisual(call, { ...calls, screen: undefined }).startScreen);
-  const waiting = callVisual({ ...call, visual: { ...visual, ready: false } }, calls);
+  assert.ok(!callVisual(call, { ...calls, screen: undefined }, true).startScreen);
+  const waiting = callVisual({ ...call, visual: { ...visual, ready: false } }, calls, true);
   assert.ok(!waiting.startScreen && !waiting.startCamera && waiting.remote === 'off');
-  const fallback = callVisual({ ...call, route: 'peerHome' }, calls);
+  const fallback = callVisual({ ...call, route: 'peerHome' }, calls, true);
   assert.ok(!fallback.startScreen && !fallback.startCamera && fallback.remote === 'off');
+});
+
+test('an unavailable renderer or a minimized call never offers new capture', () => {
+  const missing = callVisual(call, calls, false);
+  assert.ok(!missing.startCamera && !missing.startScreen && missing.remote === 'off');
+  const hidden = callVisual({ ...call, minimized: true }, calls, true);
+  assert.ok(!hidden.startCamera && !hidden.startScreen);
+  const pending = { ...visual, pendingSource: 'camera', pending: true };
+  const camera = callVisual({ ...call, visual: pending }, calls, false);
+  assert.ok(camera.cameraOn && !camera.preview && !camera.flip);
+  assert.equal(camera.stopCameraLabel, 'Cancel camera');
+  const live = callVisual({ ...call, visual: { ...visual, local: 'screen' } }, calls, false);
+  assert.equal(live.stopScreenLabel, 'Stop sharing');
+  assert.ok(live.sharing && !live.startCamera);
 });
 
 test('stop remains available while choosing a source or reconnecting but never targets a new call', () => {
   const choosing = { ...call, visual: { ...visual, pending: true, pendingSource: 'screen' } };
-  const pending = callVisual(choosing, calls);
+  const pending = callVisual(choosing, calls, true);
+  assert.equal(pending.stopScreenLabel, 'Cancel sharing');
   assert.ok(pending.sharing && !pending.startCamera && !pending.startScreen);
   const camera = { ...call, visual: { ...visual, local: 'camera' } };
-  assert.ok(callVisual(camera, calls).preview);
-  const reconnecting = callVisual({ ...camera, phase: 'reconnecting' }, calls);
+  assert.ok(callVisual(camera, calls, true).preview);
+  assert.ok(callVisual(camera, calls, true).startScreen);
+  const swap = callVisual({ ...camera, visual: { ...camera.visual, pending: true, pendingSource: 'screen' } }, calls, true);
+  assert.equal(swap.stopScreenLabel, 'Cancel sharing');
+  assert.ok(swap.sharing && !swap.cameraOn && !swap.flip && !swap.startScreen);
+  const sender = { ...call, minimized: true, visual: { ...visual, local: 'screen' } };
+  const minimized = callVisual(sender, calls, true);
+  assert.equal(minimized.stopScreenLabel, 'Stop sharing');
+  assert.ok(minimized.sharing && !minimized.startCamera && !minimized.startScreen);
+  const reconnecting = callVisual({ ...camera, phase: 'reconnecting' }, calls, true);
   assert.ok(reconnecting.cameraOn && !reconnecting.preview && reconnecting.remote === 'off');
-  const stale = callVisual(camera, { ...calls, current: { id: 'next' } });
+  const stale = callVisual(camera, { ...calls, current: { id: 'next' } }, true);
   assert.ok(!stale.cameraOn && !stale.preview && stale.remote === 'off');
 });

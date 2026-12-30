@@ -46,8 +46,12 @@ private struct VideoPort {
 }
 
 @MainActor final class AppleVisualSession {
-  // Enable only after platform packaging, permissions and UI are integrated.
-  nonisolated static let supported = false
+  // This describes the native build. Do not enumerate cameras or prompt
+  // before an explicit action. The active direct generation gates each track.
+  nonisolated static let supported = ["NSMicrophoneUsageDescription", "NSCameraUsageDescription"].allSatisfy {
+    guard let purpose = Bundle.main.object(forInfoDictionaryKey: $0) as? String else { return false }
+    return !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
   nonisolated static let inactive: [String: Any] = [
     "ready": false, "generation": 0, "local": "off", "remote": "off"
   ]
@@ -329,12 +333,44 @@ private struct VideoPort {
   }
 }
 
-// One reader per remote publication. The Rust queue is bounded and the
-// decoder admits only two packets. Drop decoded frames if UI is congested.
+// One pending image per publication. Never make the decoder wait for the
+// main thread or discard the last update of a screen that has stopped moving.
+private final class LatestVideoFrame {
+  private let lock = NSLock()
+  private var pending: CVPixelBuffer?
+  private var closed = false
+
+  func submit(_ pixels: CVPixelBuffer, display: @escaping @MainActor (CVPixelBuffer) -> Void) {
+    let schedule = lock.withLock {
+      guard !closed else { return false }
+      let empty = pending == nil
+      pending = pixels
+      return empty
+    }
+    guard schedule else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let latest = self.lock.withLock {
+        defer { self.pending = nil }
+        return self.pending
+      }
+      if let latest { display(latest) }
+    }
+  }
+
+  func close() {
+    lock.withLock {
+      closed = true
+      pending = nil
+    }
+  }
+}
+
 private final class VideoReceiver {
   private let port: VideoPort
   private let state: VideoPort.Status
   private let decoder: AppleVideoDecoder
+  private let frames = LatestVideoFrame()
   private let timer: DispatchSourceTimer
   private var buffer = [UInt8](repeating: 0, count: VideoAnnexB.limit)
 
@@ -342,13 +378,8 @@ private final class VideoReceiver {
        display: @escaping @MainActor (CVPixelBuffer) -> Void) {
     self.port = port
     self.state = state
-    let slot = DispatchSemaphore(value: 1)
-    decoder = AppleVideoDecoder(output: { pixels, _, _ in
-      guard slot.wait(timeout: .now()) == .success else { return }
-      DispatchQueue.main.async {
-        defer { slot.signal() }
-        display(pixels)
-      }
+    decoder = AppleVideoDecoder(output: { [frames] pixels, _, _ in
+      frames.submit(pixels, display: display)
     }, needsIDR: { port.requestIDR(state.generation) })
     timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self] in self?.read() }
@@ -380,6 +411,7 @@ private final class VideoReceiver {
 
   func close() {
     timer.cancel()
+    frames.close()
     decoder.close()
   }
 }

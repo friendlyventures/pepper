@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, Phone, PhoneOff, Video, Volume2 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2 } from 'lucide-react';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
@@ -7,6 +7,8 @@ import { type CallDisplay, useCallHistory, useCallStatus } from '../../shared/us
 import { Avatar } from './Avatar';
 import { CallButton } from './PeerProfile';
 import { Dialog } from './Dialog';
+import { CallScene } from './CallScene';
+import { setCallScene } from './shell';
 import { stopVoicePreview } from './AttachmentRow';
 import { stopPlayback } from './attachmentIO';
 import './calls.css';
@@ -89,12 +91,41 @@ export function CallHistory({ calls, split, select }: {
 
 export function VoiceCall(props: CallDisplay) {
   const { calls, call, dismiss } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output } = useCallStatus(props);
+  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
+    visual, width, height, saved } = useCallStatus(props, !!setCallScene);
+  const screenKey = useRef<(key: string) => boolean>(null);
+  const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
+  const screen = remote === 'screen';
+  const scene = remote !== 'off' ? remote : visual.preview ? 'local' : undefined;
   const strip = call.minimized;
+  const minimize = useRef<HTMLButtonElement>(null);
+  // Replacing a capture control (or the whole presentation) drops Chromium's
+  // focused button. Keep subsequent keys in the call and off destructive actions.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body && minimize.current?.closest(':modal')) {
+      minimize.current.focus({ preventScroll: true });
+    }
+  });
   const controls = <>
     {canMute && <button aria-pressed={call.muted} aria-label={call.muted ? 'Unmute' : 'Mute'}
       onClick={() => calls.mute(call.id, !call.muted)}>
       {call.muted ? <MicOff/> : <Mic/>}<span>{call.muted ? 'Unmute' : 'Mute'}</span>
+    </button>}
+    {cameraOn && <button aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
+      onClick={() => calls.camera?.(call.id, false)}>
+      <VideoOff/><span>{stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video'}</span>
+    </button>}
+    {sharing && <button className="stop-sharing" onClick={() => calls.screen?.(call.id, false)}>
+      {!strip && <Square/>}<span>{stopScreenLabel}</span>
+    </button>}
+    {startCamera && <button aria-label="Turn on camera" onClick={() => calls.camera?.(call.id, true)}>
+      <Video/><span>Camera</span>
+    </button>}
+    {startScreen && <button aria-label="Share screen" onClick={() => calls.screen?.(call.id, true)}>
+      <MonitorUp/><span>Share</span>
+    </button>}
+    {visual.flip && <button aria-label="Switch camera" onClick={() => calls.flipCamera?.(call.id)}>
+      <RefreshCw/><span>Flip</span>
     </button>}
     {!ended && <button className="end" aria-label={leave} onClick={() => calls.end(call.id)}>
       <PhoneOff/><span>{leave === 'End call' ? 'End' : leave}</span>
@@ -117,19 +148,31 @@ export function VoiceCall(props: CallDisplay) {
     onKeyDown={event => {
       // Chromium can send non-cancelable close requests to both dialogs
       // when an incoming call opens over a viewer without a user gesture.
-      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === 'Escape' && event.repeat) {
+        event.preventDefault();
+        return;
+      }
+      if (screen && !event.altKey && !event.ctrlKey && !event.metaKey &&
+          (!event.shiftKey || event.key === '+') && screenKey.current?.(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.key !== 'Escape' && event.key !== 'BrowserBack' && !(event.altKey && event.key === 'ArrowLeft')) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss();
     }}>
     <header>
-      <button aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
-      <span>{status}</span>
-      {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
-        title="Choose audio output" onClick={output.open}>
-        {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
-      </button>}
+      <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
+      <span className="win-truncate">
+        {scene && <strong className="win-truncate">{screen ? name + ' is sharing' : name}</strong>}
+        {status}
+      </span>
     </header>
+    {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene}
+      width={width} height={height} saved={saved} screenKey={screenKey}/> :
     <section className={roster.length ? 'call-roster' : undefined}>
       {peer && !roster.length && <Avatar person={peer} size={88}/>}
       <h2>{name}</h2>
@@ -139,7 +182,7 @@ export function VoiceCall(props: CallDisplay) {
           <bdi className="win-truncate">{member.name}</bdi>
           <span>{member.status}</span>
         </div>) : !ended && <p>{call.kind === 'video' && (incoming || video) ? 'Video call' : 'Voice call'}</p>}
-    </section>
+    </section>}
     <footer>{controls}</footer>
   </Dialog>;
 }

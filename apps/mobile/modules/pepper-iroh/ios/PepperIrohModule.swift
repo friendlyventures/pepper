@@ -1,6 +1,7 @@
 import Dispatch
 import ExpoModulesCore
 import Network
+import ScreenCaptureKit
 import UIKit
 
 public final class PepperIrohModule: Module {
@@ -10,10 +11,9 @@ public final class PepperIrohModule: Module {
   private let voice = AppleVoiceSession()
   private var ringObserver: NSObjectProtocol?
 
-  // Roll out display capture separately from the camera.
-  private static let enableScreenSharing = false
   private static var canShare: Bool {
-    guard #available(iOS 27, *), enableScreenSharing, AppleVisualSession.supported else { return false }
+    guard #available(iOS 27, *), AppleVisualSession.supported,
+          SCContentSharingPicker.shared.isAvailable else { return false }
     let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
     return modes?.contains("audio") == true && modes?.contains("screen-capture") == true
   }

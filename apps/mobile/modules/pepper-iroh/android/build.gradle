@@ -13,7 +13,7 @@ dependencies {
 // Default releases must not request the optional call service permissions.
 def continuation = providers.gradleProperty('pepperCallContinuation').getOrElse('false') == 'true'
 def ringing = continuation && providers.gradleProperty('pepperCallRinging').getOrElse('false') == 'true'
-def projection = continuation && providers.gradleProperty('pepperCallProjection').getOrElse('false') == 'true'
+def projection = continuation && providers.gradleProperty('pepperCallProjection').getOrElse('true') == 'true'
 android {
   namespace "com.friendlyventures.pepper.iroh"
   buildFeatures { buildConfig = true }

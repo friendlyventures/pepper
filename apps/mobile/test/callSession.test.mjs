@@ -25,7 +25,7 @@ function device(options = {}) {
       route: async report => { report?.(options.direct()); return 'peerHome'; },
       stop() {},
     })),
-    mediaVersion: options.mediaVersion, continuation: options.continuation,
+    screenRequiresContinuation: options.phone, mediaVersion: options.mediaVersion, continuation: options.continuation,
     ownerURL: options.ownerURL, observation: options.observation,
     publish: actions => { view = actions; }, failed: error => failures.push(error), engine,
     request: async command => {
@@ -434,13 +434,13 @@ test('calling or answering goes straight to OS permission and honors denial', as
   }
 });
 
-function visualDevice(incoming = false, screen = false, reserve, continuation) {
+function visualDevice(incoming = false, screen = false, reserve, continuation, phone = false) {
   const actions = [];
   const capabilities = { video: true, screenSend: screen, screenReceive: true };
   const state = { ready: true, local: 'off', remote: 'off', generation: 1 };
   const d = device({
     mediaVersion: () => 1,
-    reserve, continuation,
+    reserve, continuation, phone,
     active: incoming ? { ...invite, mode: 'video', peerMedia: capabilities } : null,
     visual: {
       videoSupported: true, screenReceiveSupported: true, screenSendSupported: screen,
@@ -483,6 +483,48 @@ test('a video invite can be answered without ever opening the local camera', asy
   assert.deepEqual(actions, ['openMedia']);
   assert.equal(d.requests.find(x => x.action === 'accept').mode, undefined);
   d.calls.dispose();
+});
+
+test('sharing replaces the camera once, preserves mute and cannot outlive a canceled switch', async () => {
+  for (const cancel of [true, false]) {
+    const { d, actions, connect } = visualDevice(false, true);
+    const stop = Promise.withResolvers();
+    const camera = d.engine.voiceCamera;
+    d.engine.voiceCamera = async (id, on) => {
+      if (!on) await stop.promise;
+      return camera(id, on);
+    };
+    d.engine.flipCameraSupported = false;
+    d.engine.voiceFlipCamera = assert.fail;
+    d.engine.voiceScreenIntent = () => { actions.push('intent'); return true; };
+    await d.wake();
+    d.view.start('other', 'video');
+    await settle();
+    await connect();
+    assert.equal(d.view.current.visual.local, 'camera');
+    assert.equal(d.view.flipCamera, undefined);
+    d.view.mute('call', true);
+    await settle();
+    d.view.screen('call', true);
+    d.view.screen('call', true);
+    assert.equal(d.view.current.visual.pendingSource, 'screen');
+    assert.equal(actions.at(-1), 'intent');
+    if (cancel) d.view.screen('call', false);
+    stop.resolve();
+    await settle();
+    assert.equal(d.view.current.muted, true);
+    assert.deepEqual(actions.slice(3), cancel ? ['intent', 'stopShare', 'stopCamera'] : ['intent', 'stopCamera', 'picker']);
+    assert.equal(d.view.current.visual.local, cancel ? 'off' : 'screen');
+    if (!cancel) {
+      d.view.minimize('call', true);
+      d.view.screen('call', false);
+      await settle();
+      assert.equal(d.view.current.minimized, true);
+      assert.equal(d.view.current.visual.local, 'off');
+      assert.equal(d.view.current.muted, true);
+    }
+    d.calls.dispose();
+  }
 });
 
 test('video availability follows the leased device and screen approval never starts a picker by itself', async () => {
@@ -666,6 +708,30 @@ test('losing the ongoing call notification prevents a stale presentation action'
   assert.equal(actions.includes('picker'), false);
   assert.equal(d.view.current.phase, 'active');
   d.calls.dispose();
+});
+
+test('phone countdown is cancellable before reserving a share or opening the system picker', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const cancel of [true, false]) {
+    const { d, actions, connect } = visualDevice(false, true, undefined, () => true, true);
+    d.engine.voiceLease = async () => true;
+    await d.wake();
+    d.view.start('other', 'voice');
+    await settle();
+    await connect();
+    d.view.screen('call', true);
+    for (const seconds of [3, 2, 1]) {
+      assert.equal(d.view.current.visual.screenCountdown, seconds);
+      assert.equal(actions.includes('picker'), false);
+      if (cancel && seconds === 1) d.view.screen('call', false);
+      t.mock.timers.tick(1000);
+      await settle();
+    }
+    assert.equal(d.view.current.visual.screenCountdown, undefined);
+    assert.equal(d.requests.some(r => r.action === 'screen' && r.enabled), !cancel);
+    assert.equal(actions.includes('picker'), !cancel);
+    d.calls.dispose();
+  }
 });
 
 test('only an already open system projection picker may survive moving to the background', async () => {

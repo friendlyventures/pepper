@@ -54,6 +54,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceMediaPermission?(): Promise<boolean>;
   voiceOpenMedia?(id: string, caller: boolean): Promise<string>;
   voiceCamera?(id: string, enabled: boolean): Promise<boolean>;
+  flipCameraSupported?: boolean;
   voiceFlipCamera?(id: string): Promise<boolean>;
   voiceContinuationSupported?: boolean;
   voiceBackgroundReady?(id: string): boolean;
@@ -61,6 +62,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   addListener?(event: 'onVoiceAction', listener: (event: VoiceAction) => void): { remove(): void };
   voiceLease?(id: string, remainingMs: number): Promise<boolean>;
   voiceCameraPermissionPending?(id: string): boolean;
+  voiceScreenIntent?(id: string): boolean;
   voiceScreenPermissionPending?(id: string): boolean;
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
@@ -353,7 +355,7 @@ export function createCalls(binding: Binding) {
       end,
       camera: (attempt?.visual?.video || attempt?.wantCamera) ? (id, enabled) => chooseVisual(id, 'camera', enabled) : undefined,
       screen: attempt?.visual?.screenSend ? (id, enabled) => chooseVisual(id, 'screen', enabled) : undefined,
-      flipCamera: attempt?.visual?.video && engine.voiceFlipCamera ? id => {
+      flipCamera: attempt?.visual?.video && engine.flipCameraSupported !== false && engine.voiceFlipCamera ? id => {
         if (attempt?.id === id && visualView(attempt)?.local === 'camera' && current?.phase === 'active')
           void engine.voiceFlipCamera!(id).catch(() => {});
       } : undefined,
@@ -622,7 +624,7 @@ export function createCalls(binding: Binding) {
     a.requested = undefined;
     const stop = !a.connected ? undefined : source === 'camera' ? engine.voiceCamera?.(a.id, false) : engine.voiceScreen?.(a.id, false);
     void stop?.catch(() => {});
-    updateView(a, { local: 'off', pending: false, pendingSource: undefined });
+    updateView(a, { local: 'off', pending: false, pendingSource: undefined, screenCountdown: undefined });
     enqueue({ action: source, id: a.id, enabled: false });
   }
 
@@ -663,17 +665,54 @@ export function createCalls(binding: Binding) {
         turnOff(a, source);
       return;
     }
-    if (inBackground || current?.phase !== 'active' || !view?.ready || !view[source] || view.pending || view.local !== 'off') return;
-    if (source === 'camera') return void publishVisual(a, source);
-    if (snapshot?.active?.peerScreen || !canPresent(a)) return;
-    // Wait for the two homes to agree on one presenter before invoking
-    // the OS picker. A remote event cannot initiate local capture.
-    ++a.operation;
-    a.requested = { action: 'screen', id, enabled: true };
+    if (inBackground || current?.phase !== 'active' || !view?.ready || !view[source] || view.pending) return;
+    if (source === 'camera') {
+      if (view.local === 'off') void publishVisual(a, source);
+      return;
+    }
+    if (view.local === 'screen' || view.remote === 'screen' || snapshot?.active?.peerScreen || !canPresent(a)) return;
+    // Windows needs the original button gesture before we await anything.
+    if (engine.voiceScreenIntent && !engine.voiceScreenIntent(id)) return;
+    void requestScreen(a, view.local === 'camera');
+  }
+
+  async function requestScreen(a: Attempt, replaceCamera: boolean) {
+    const operation = ++a.operation;
+    const generation = a.generation;
+    a.wantCamera = false;
+    const request = a.requested = { action: 'screen', id: a.id, enabled: true } as const;
     a.awaitingPresenter = false;
     a.requestedAt = Date.now();
     updateView(a, { pending: true, pendingSource: 'screen' });
-    enqueue(a.requested);
+    if (replaceCamera) {
+      // Never overlap capture or restore the camera after picker cancellation.
+      enqueue({ action: 'camera', id: a.id, enabled: false });
+      const stopped = await engine.voiceCamera?.(a.id, false).catch(() => false);
+      if (!valid(a) || operation !== a.operation) return;
+      if (!stopped || generation !== a.generation || inBackground || current?.phase !== 'active' ||
+          !visualView(a)?.ready || !visualView(a)?.screen || snapshot?.active?.peerScreen || !canPresent(a)) {
+        turnOff(a, 'camera');
+        return;
+      }
+      updateView(a, { local: 'off' });
+    }
+    // Count down in the call itself. Cancel, suspension or a route change
+    // must invalidate the request before either home reserves a presenter.
+    if (binding.screenRequiresContinuation) {
+      for (let seconds = 3; seconds > 0; seconds--) {
+        updateView(a, { screenCountdown: seconds });
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (!valid(a) || operation !== a.operation) return;
+        if (generation !== a.generation || inBackground || current?.phase !== 'active' ||
+            !visualView(a)?.ready || !visualView(a)?.screen || snapshot?.active?.peerScreen || !canPresent(a)) {
+          turnOff(a, 'screen');
+          return;
+        }
+      }
+      updateView(a, { screenCountdown: undefined });
+    }
+    // Wait for both homes to agree on a presenter before opening the OS picker.
+    enqueue(request);
   }
 
   function inspectVisual(a: Attempt) {

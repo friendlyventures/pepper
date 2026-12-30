@@ -3,7 +3,7 @@ extension PepperIroh {
     ["groupVoiceSupported": AppleVoiceSession.groupVoiceSupported,
      "videoSupported": AppleVisualSession.supported,
      "screenReceiveSupported": AppleVisualSession.supported,
-     "screenSendSupported": AppleVisualSession.supported]
+     "screenSendSupported": AppleVisualSession.supported && CallScreen.available]
   }
 
   @objc(voiceMediaPermission:reject:)

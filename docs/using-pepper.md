@@ -36,13 +36,15 @@ Each phone has its own switch. Turning off incoming calls keeps message notifica
 
 You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
-## Testing camera and screen sharing
+## Video calls and screen sharing
 
-These controls are in development. The phone button stays in an eligible chat, next to Search. A video call can be answered with **Audio only**. That keeps your camera off while letting you see the caller. The microphone and camera have separate permission prompts.
+Open a contact’s chat, tap the phone and choose **Video call**. On an incoming video call, choose **Audio only** to see the other person with your camera off. During a direct call you can turn your camera on or off independently of the microphone. On phones with two supported cameras, use **Flip camera** to switch views.
 
-For a presentation, turn off your camera, choose **Share screen** and select the source in the system picker. On Mac, prefer a single window when you only need to show one app. A whole display may include other apps and notifications. Pepper uses your call microphone for speech and leaves system audio out of the presentation. **Stop sharing** ends the presentation and keeps the conversation going.
+Choose **Share screen** during a direct call and select the source in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
 
-On a phone, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
+Screen sharing is available on supported Macs, iPhones and iPads running iOS or iPadOS 27 or later, and Android devices running Android 14 or later. Older devices that support video can still view a shared screen. Android requires a visible ongoing call notification.
+
+On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
 
 Video and screen sharing require a direct connection. If audio moves to a participant’s node, the picture stops. When a direct connection returns, choose the camera or share action again to resume. Going to the background switches the camera off. An established audio call can continue on a supported mobile build while its node keeps confirming the same call. Android also needs an ongoing call notification. Keep Pepper open on other builds.
 

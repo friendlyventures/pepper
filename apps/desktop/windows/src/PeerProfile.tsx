@@ -23,7 +23,7 @@ import { GroupMembers } from './Groups';
 import { OverlayScrollbar } from './OverlayScrollbar';
 import { Profile, type ProfileHandle } from './Profile';
 import { PhotoPicker } from './PhotoActions';
-import { openExternal, sharedMediaMenu } from './shell';
+import { openExternal, setCallScene, sharedMediaMenu } from './shell';
 import { useAction } from './useAction';
 import './peerProfile.css';
 
@@ -104,7 +104,7 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
 }
 
 export function CallButton({ peer, source = 'history' }: { peer: Person; source?: 'chat' | 'profile' | 'history' }) {
-  const { start, callChoices, roster, unavailable, eligible } = useCalls(peer, source);
+  const { start, callChoices, roster, unavailable, eligible } = useCalls(peer, source, !!setCallScene);
   const [dialog, show] = useState<{ reason?: string }>();
   // An unavailable explanation never becomes a live call action underneath
   // the pointer. A new tap checks availability again.

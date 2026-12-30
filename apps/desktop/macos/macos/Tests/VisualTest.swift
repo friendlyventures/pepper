@@ -155,6 +155,21 @@ private final class Source: AppleCameraSource {
   // An empty view left on screen must not flood a stalled sender.
   RunLoop.main.run(until: Date().addingTimeInterval(0.25))
   precondition(lock.withLock { repairs } == previous + 1)
+  // If a layout transition hides the view during the final update, a
+  // previously rendered image must not suppress a new keyframe request.
+  var still: CVPixelBuffer?
+  precondition(CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &still) == kCVReturnSuccess)
+  precondition(PepperCallVideo.show(still, id: id, local: false))
+  precondition(!PepperCallVideo.needsPresentation(id))
+  far.setFrameSize(.zero)
+  precondition(!PepperCallVideo.show(still, id: id, local: false))
+  precondition(!PepperCallVideo.needsPresentation(id))
+  far.setFrameSize(NSSize(width: 120, height: 220))
+  precondition(PepperCallVideo.needsPresentation(id))
+  until { lock.withLock { repairs > previous + 1 } }
+  until { PepperCallVideo.show(still, id: id, local: false) }
+  precondition(!PepperCallVideo.needsPresentation(id))
   lock.withLock { presentation = false }
   start()
   until { results.last == true }

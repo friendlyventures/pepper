@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useState } from 'react';
+import { type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, clamp, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -24,10 +24,11 @@ type Props = {
   name: string;
   visual: VisualState;
   rail: boolean;
+  fitScreen: Ref<() => boolean>;
   children: ReactNode;
 };
 
-export function SharedCallScreen({ id, name, visual, children, rail }: Props) {
+export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }: Props) {
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const { remoteWidth = 0, remoteHeight = 0 } = visual;
   const ratio = remoteWidth && remoteHeight ? remoteWidth / remoteHeight : 0;
@@ -64,6 +65,17 @@ export function SharedCallScreen({ id, name, visual, children, rail }: Props) {
     const factor = scale / current.scale;
     pose.set(withTiming(move(scale, x + (current.x - x) * factor, y + (current.y - y) * factor), { duration: 160 }));
     settled.set(scale);
+  }
+  useImperativeHandle(fitScreen, () => () => {
+    if (!enabled || zoom <= 1) return false;
+    change(1, 0, 0);
+    return true;
+  });
+  const horizontal = w * zoom > width;
+  const vertical = h * zoom > height;
+  function panBy(dx: number, dy: number) {
+    const { scale, x, y } = pose.get();
+    pose.set(withTiming(move(scale, x + dx, y + dy), { duration: 160 }));
   }
   const pinch = usePinchGesture({
     enabled,
@@ -129,12 +141,20 @@ export function SharedCallScreen({ id, name, visual, children, rail }: Props) {
         onLayout={({ nativeEvent: { layout } }) => setSize({ width: layout.width, height: layout.height })}
         accessibilityRole={enabled ? 'adjustable' : 'image'}
         accessibilityValue={enabled ? { text: Math.round(zoom * 100) + '%' } : undefined}
-        accessibilityActions={enabled ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'fit', label: 'Fit shared screen' }] : []}
+        accessibilityActions={enabled ? [
+          { name: 'increment' }, { name: 'decrement' }, { name: 'fit', label: 'Fit shared screen' },
+          ...(horizontal ? [{ name: 'left', label: 'Pan left' }, { name: 'right', label: 'Pan right' }] : []),
+          ...(vertical ? [{ name: 'up', label: 'Pan up' }, { name: 'down', label: 'Pan down' }] : []),
+        ] : []}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
           if (!enabled) return;
           if (actionName === 'increment') change(zoom + 1, 0, 0);
           if (actionName === 'decrement') change(zoom - 1, 0, 0);
           if (actionName === 'fit') change(1, 0, 0);
+          if (actionName === 'left') panBy(width / 2, 0);
+          if (actionName === 'right') panBy(-width / 2, 0);
+          if (actionName === 'up') panBy(0, height / 2);
+          if (actionName === 'down') panBy(0, -height / 2);
         }}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, transform]}>
           <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={id} local={false} contentFit="contain" />

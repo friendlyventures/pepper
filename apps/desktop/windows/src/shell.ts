@@ -2,7 +2,10 @@ import type { LargeFileAdapter } from '../../../mobile/largeFiles';
 import type { DesktopActivity } from '../../../mobile/desktopPresence';
 import { stillPhotoURI } from '../../shared/livePhoto';
 
+export type CallScene = { x: number; y: number; width: number; height: number; zoom: number; panX: number; panY: number };
+
 interface Shell {
+  setCallScene?(id: string, rect: CallScene | null): Promise<boolean>;
   isRegularFile(file: File): Promise<boolean>;
   readonly shareBridge: import('../../shared/shareWindows').ShareBridge;
   readonly largeFiles: LargeFileAdapter & { stage(size: number): Promise<string> };
@@ -24,6 +27,7 @@ interface Shell {
 }
 
 const shell = (window as unknown as { pepper: { shell: Shell } }).pepper.shell;
+export const setCallScene = typeof shell.setCallScene === 'function' ? shell.setCallScene : undefined;
 export const isRegularFile = shell.isRegularFile;
 export const shareBridge = shell.shareBridge;
 export const largeFiles = shell.largeFiles;

@@ -21,6 +21,14 @@ export function presentationFrame(port: Size, image: Size, zoom: ScreenZoom) {
   return { width, height, left: (port.width - width) / 2 + x * width, top: (port.height - height) / 2 + y * height };
 }
 
+// Native Windows video shares Mac's aspect fit. Only hand it the additional
+// scale and translation in client coordinates, never image data.
+export function sceneTransform(port: Size, image: Size, zoom: ScreenZoom) {
+  const frame = projected(port, image, zoom);
+  return frame ? { zoom: zoom.scale, panX: frame.x * frame.width, panY: frame.y * frame.height }
+    : { zoom: 1, panX: 0, panY: 0 };
+}
+
 // Letterboxing is centered. An overflowing edge may reach, but never
 // cross, its corresponding edge of the viewport.
 function bound(offset: number, length: number, available: number) {
