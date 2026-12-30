@@ -312,6 +312,19 @@ test('audio menu owns output selection and a late choice cannot cross hangup', a
   assert.equal(child.commands.filter(c => c.op === 'select').length, 1);
 });
 
+test('blur keeps an open audio worker but closing to tray revokes it and any unused permission', async () => {
+  const f = fixture();
+  const worker = await open(f);
+  f.background();
+  assert.equal(worker.killed, false);
+  f.tray();
+  assert.equal(worker.killed, true);
+  assert.equal(await f.call('permission'), true);
+  f.tray();
+  await assert.rejects(f.call('open', other, false));
+  assert.equal(f.workers.length, 1);
+});
+
 test('permission is foreground only, single use and revoked on reset', async () => {
   const f = fixture();
   assert.equal(await f.call('permission'), false);
