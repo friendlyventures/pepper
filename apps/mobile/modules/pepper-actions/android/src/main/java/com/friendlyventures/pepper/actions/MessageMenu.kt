@@ -356,8 +356,19 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
           pivotY = this.height.toFloat()
         }
         motion.duration = 480
+        var transferred = false
         motion.addUpdateListener {
           val ms = it.animatedFraction * 480
+          // The dialog can submit its first frame before WindowManager
+          // makes it visible. Keep the pressed row until the lift moves.
+          if (!transferred && ms > 0f) {
+            transferred = true
+            fun hideSource() {
+              bubble.alpha = 0f
+              bubble.scale(1f)
+            }
+            if (!syncReactionFrames(host, backdrop, ::hideSource)) hideSource()
+          }
           val progress = spring.getInterpolation((ms / 340).coerceAtMost(1f))
           scroll.y = startY + (endY - startY) * progress
           scroll.x = startX + (endX - startX) * progress
@@ -386,11 +397,7 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
         menu.alpha = 0f
         tray?.alpha = 0f
         afterDraw(backdrop) {
-          if (!closing) {
-            bubble.alpha = 0f
-            bubble.scale(1f)
-            motion.start()
-          }
+          if (!closing) motion.start()
         }
       }
     }
