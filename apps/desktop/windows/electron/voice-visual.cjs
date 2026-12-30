@@ -48,12 +48,19 @@ function mediaSession(account, caller, host, send, cameraConsent) {
   const request = async command => {
     try { return JSON.parse(await send(command)); } catch { return null; }
   };
-  function stop() {
+  function stop(transition = false) {
+    // The shared controller records the gesture before turning off the
+    // camera. Retain it exactly once across that acknowledged transition.
+    const handoff = transition && latest.local === 'camera' && !pending &&
+      permit?.generation === generation && !permit.stopped ? permit : undefined;
     revision++;
-    permit = pending = undefined;
+    pending = undefined;
+    permit = handoff;
     latest = { ...latest, local: 'off' };
     automatic = false;
-    return request({ op: 'source', source: 'off', generation }).then(result => result?.ok === true);
+    const stopped = request({ op: 'source', source: 'off', generation });
+    if (handoff) handoff.stopped = stopped;
+    return stopped.then(result => result?.ok === true);
   }
   function hide() {
     void stop();
@@ -79,7 +86,9 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     automatic &&= live.camera === true;
     if (permit && command.action === 'screen' && command.id === account.id &&
       command.enabled === true && sent >= permit.start) permit.requested = true;
-    if (permit?.requested && (live.peerScreen || (!live.screenPending && !live.screen))) permit = undefined;
+    if (!share || live.peerScreen || (command.action === 'screen' && command.id === account.id &&
+      command.enabled === false) || (permit?.requested && !live.screenPending && !live.screen))
+      permit = undefined;
     const localSource = pending ?? latest.local;
     if ((localSource === 'screen' && (!share || !live.screen || live.peerScreen)) ||
       (localSource === 'camera' && !camera)) void stop();
@@ -87,8 +96,10 @@ function mediaSession(account, caller, host, send, cameraConsent) {
 
   async function status() {
     if (!fresh()) return unavailable;
+    const ticket = revision;
     const s = await request({ op: 'status' });
     if (!fresh()) return unavailable;
+    if (ticket !== revision) return latest;
     const n = s?.ready === true && Number.isSafeInteger(s.generation) && s.generation > 0 ? s.generation : 0;
     if (generation && n !== generation) void stop();
     generation = n;
@@ -120,9 +131,16 @@ function mediaSession(account, caller, host, send, cameraConsent) {
     } else if (!initial && gesture !== true) return false;
     pending = kind;
     try {
+      let expected;
+      if (kind === 'screen' && reserved?.stopped) {
+        const result = await reserved.stopped;
+        if (!result?.ok || !Number.isSafeInteger(result.epoch) || result.epoch <= 0 ||
+          reserved.generation !== generation || performance.now() - reserved.start >= 10_000) return false;
+        expected = result.epoch;
+      }
       if (kind === 'camera' && !initial && !await host.confirmCamera()) return false;
       if (ticket !== revision || !fresh() || !host.focused() || !permitted()) return false;
-      const result = await request({ op: 'source', generation, source: kind });
+      const result = await request({ op: 'source', generation, source: kind, expected });
       if (ticket !== revision) return false;
       if (!fresh() || !permitted() || result?.ok !== true) {
         await stop();
@@ -152,7 +170,7 @@ function mediaSession(account, caller, host, send, cameraConsent) {
         return true;
       }
       if (op !== 'camera' && op !== 'screen') return false;
-      return value === false ? stop() : value === true && start(op, gesture);
+      return value === false ? stop(op === 'camera') : value === true && start(op, gesture);
     },
   };
 }

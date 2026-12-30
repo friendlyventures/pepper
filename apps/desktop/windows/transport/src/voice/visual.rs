@@ -78,8 +78,14 @@ impl Media {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Status {},
-    Source { generation: u64, source: Source },
-    Scene { rect: Option<Bounds> },
+    Source {
+        generation: u64,
+        source: Source,
+        expected: Option<u64>,
+    },
+    Scene {
+        rect: Option<Bounds>,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -168,16 +174,20 @@ impl Session {
 
     // Serialized only with publication, never a picker, codec, or audio wait.
     // Off takes the track even when the caller has lost its generation.
-    fn stop(&self) {
+    fn stop(&self) -> Option<(u64, u64)> {
         let mut guard = self.track.lock().unwrap();
-        if let Some(track) = guard.take() {
-            if track.announced {
-                self.source(track.generation, Source::Off);
-            }
-            if let Some(sequence) = track.pending {
-                self.reply(sequence, json!({"ok":false}));
-            }
+        let track = guard.take()?;
+        if let Some(sequence) = track.pending {
+            self.reply(sequence, json!({"ok":false}));
         }
+        if !track.announced {
+            return None;
+        }
+        let epoch = self.source(track.generation, Source::Off)?;
+        (track.source == Source::Camera
+            && track.pending.is_none()
+            && track.epoch.checked_add(1) == Some(epoch))
+        .then_some((track.generation, epoch))
     }
 
     fn current(&self) -> Option<Status> {
@@ -352,13 +362,29 @@ pub(super) fn run(
                 source: Source::Off,
                 ..
             }) => {
-                session.stop();
-                json!({"ok":true})
+                // Stop publication immediately. A camera -> picker handoff may
+                // continue only once its capture thread has released the device.
+                let handoff = session.stop();
+                if let Some((g, epoch)) = handoff {
+                    while worker.as_ref().is_some_and(|w| !w.is_finished())
+                        && at.elapsed() < Duration::from_millis(400)
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    poll = Some((g, epoch, at));
+                    json!({"ok":true,"epoch":epoch})
+                } else {
+                    json!({"ok":true})
+                }
             }
-            Ok(Command::Source { generation, source }) => {
-                let Some((_, epoch, polled)) =
-                    poll.filter(|(g, _, t)| *g == generation && t.elapsed() < POLL)
-                else {
+            Ok(Command::Source {
+                generation,
+                source,
+                expected,
+            }) => {
+                let Some((_, epoch, polled)) = poll.filter(|(g, e, t)| {
+                    *g == generation && t.elapsed() < POLL && expected.is_none_or(|v| v == *e)
+                }) else {
                     if !session.reply(sequence, json!({"ok":false})) {
                         break;
                     }
