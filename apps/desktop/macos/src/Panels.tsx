@@ -305,7 +305,7 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
   SettingsProps & { ref?: React.Ref<() => boolean> }) {
   const c = useColors();
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, appearanceSummary, notificationSummary, channel,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
@@ -390,6 +390,12 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
         <View style={{ paddingVertical: 8 }}>
           <MediaQualityPicker desktop settings={media} pressable={MacPressable}
             icon={kind => <SettingIcon name={kind === 'photo' ? 'photo' : 'video'} />} />
+        </View>
+      </SettingGroup>}
+      {section === 'media' && camera && <SettingGroup title="On this device">
+        <View style={{ paddingVertical: 8 }}>
+          <MediaQualityPicker desktop settings={camera} pressable={MacPressable}
+            icon={() => <SettingIcon name="video" />} />
         </View>
       </SettingGroup>}
       {!demo && section === 'account' && forwarding && <SettingGroup title="Forwarding">{forwarding}</SettingGroup>}

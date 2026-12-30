@@ -109,6 +109,19 @@ private func picture(_ value: Int32) -> CVPixelBuffer {
     precondition(signal.wait(timeout: .now() + 2) == .success)
     decoder.close()
     precondition(signal.wait(timeout: .now() + 0.3) == .timedOut)
+    // An idle change of target must not produce an unsolicited picture.
+    // A repair then uses the new bound, including the original full image
+    // on recovery without requiring another capture callback.
+    sink.adapt(ScreenQuality.profiles[0])
+    precondition(signal.wait(timeout: .now() + 0.15) == .timedOut)
+    sink.requestIDR()
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    let reduced = frame!
+    precondition(reduced.idr && reduced.width == 1280 && reduced.height == 720)
+    sink.adapt(ScreenQuality.profiles[2])
+    sink.requestIDR()
+    precondition(signal.wait(timeout: .now() + 2) == .success)
+    precondition(frame!.pts > reduced.pts && frame!.idr && frame!.width == 1920 && frame!.height == 1080)
     sink.queue.sync { sink.accept(first) }
     precondition(signal.wait(timeout: .now() + 2) == .success)
     sink.close()

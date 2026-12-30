@@ -3,7 +3,7 @@ import type { SettingsSection } from '../../mobile/settingsSections';
 import { themeShortNames, useAppearance } from '../../mobile/appearance';
 import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
-import { mediaQualitySettings } from '../../mobile/mediaQualitySettings';
+import { cameraQualitySettings, mediaQualitySettings } from '../../mobile/mediaQualitySettings';
 import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useDebugMode } from '../../mobile/debugMode';
 import { setNodeIndicator, useNodeIndicator } from '../../mobile/nodeIndicator';
@@ -51,6 +51,7 @@ export function useDesktopSettings(visible: boolean) {
       value: !!chat.pinsAsRows, onValueChange: chat.setPinsAsRows,
     },
     media: mediaQualitySettings(chat),
+    camera: cameraQualitySettings(chat),
     saved: chat.contacts.find(person => person.saved),
     nodeStatus: demo ? undefined : nodeConnectionLabel(chat.connection, chat.nodePath),
     relayNote: chat.relayed ? relayDetail : undefined,

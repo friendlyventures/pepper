@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Headphones, House, Link2, Mic, MicOff, MonitorUp, Phone, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
@@ -8,6 +8,7 @@ import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } 
 import { Avatar } from './Avatar';
 import { CallButton } from './PeerProfile';
 import { Dialog } from './Dialog';
+import { CallWindowButtons, useCallWindow } from './CallWindowButtons';
 import { CallScene } from './CallScene';
 import { setCallScene } from './shell';
 import { stopVoicePreview } from './AttachmentRow';
@@ -104,12 +105,13 @@ function windowShown() {
 export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
   const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
-    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!setCallScene);
+    waiting, stageStatus, routeLabel, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!setCallScene);
   const screenKey = useRef<(key: string) => boolean>(null);
   const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
   const screen = remote === 'screen';
   const scene = remote !== 'off' ? remote : visual.preview ? 'local' : undefined;
   const strip = call.minimized;
+  useCallWindow(props);
   const minimize = useRef<HTMLButtonElement>(null);
   const answerButton = useRef<HTMLButtonElement>(null);
   const shown = useSyncExternalStore(watchWindow, windowShown);
@@ -126,31 +128,39 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
       minimize.current.focus({ preventScroll: true });
     }
   });
+  const minimizeLabel = ended ? 'Close' : 'Minimize call';
+  const muteLabel = call.muted ? 'Unmute' : 'Mute';
+  const { cameraLabel, shareLabel } = visual;
   const controls = <>
-    {canMute && <button aria-pressed={call.muted} aria-label={call.muted ? 'Unmute' : 'Mute'}
+    {canMute && <button aria-pressed={call.muted} aria-label={muteLabel} title={muteLabel}
       onClick={() => calls.mute(call.id, !call.muted)}>
-      {call.muted ? <MicOff/> : <Mic/>}<span>{call.muted ? 'Unmute' : 'Mute'}</span>
+      {call.muted ? <MicOff/> : <Mic/>}
     </button>}
-    {visual.setup && !cameraOn && <button disabled><VideoOff/><span>Camera</span></button>}
-    {cameraOn && <button className="stop-camera" aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
+    {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
+      title={'Choose audio output · ' + output.label} onClick={output.open}>
+      {output.headphones ? <Headphones/> : <Volume2/>}
+    </button>}
+    {visual.setup && !cameraOn && <button disabled title="Camera" aria-label="Camera"><VideoOff/></button>}
+    {cameraOn && <button aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
       onClick={() => calls.camera?.(call.id, false)}>
-      <VideoOff/><span>{stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video'}</span>
+      {stopCameraLabel === 'Cancel camera' ? <X/> : <Video fill="currentColor"/>}
     </button>}
-    {visual.setup && <button disabled aria-label="Share screen"><MonitorUp/><span>Share</span></button>}
-    {sharing && <button className="stop-sharing" onClick={() => calls.screen?.(call.id, false)}>
-      {!strip && <Square/>}<span>{stopScreenLabel}</span>
+    {startCamera && <button aria-label={cameraLabel} title={cameraLabel} onClick={() => calls.camera?.(call.id, true)}>
+      {call.visual?.cameraFailed ? <RefreshCw/> : <VideoOff/>}
     </button>}
-    {startCamera && <button aria-label={call.visual?.cameraFailed ? 'Retry camera' : sharing ? 'Switch to camera' : 'Turn on camera'} onClick={() => calls.camera?.(call.id, true)}>
-      <Video/><span>{call.visual?.cameraFailed ? 'Retry' : 'Camera'}</span>
+    {visual.setup && <button disabled title="Share screen" aria-label="Share screen"><MonitorUp/></button>}
+    {sharing && <button className="stop-sharing" aria-label={stopScreenLabel} title={stopScreenLabel}
+      onClick={() => calls.screen?.(call.id, false)}>
+      {strip ? <span>{stopScreenLabel}</span> : <Square fill="currentColor" size={16}/>}
     </button>}
-    {startScreen && <button aria-label="Share screen" onClick={() => calls.screen?.(call.id, true)}>
-      <MonitorUp/><span>Share</span>
+    {startScreen && <button aria-label={shareLabel} title={shareLabel} onClick={() => calls.screen?.(call.id, true)}>
+      <MonitorUp/>
     </button>}
-    {visual.flip && <button aria-label="Switch camera" onClick={() => calls.flipCamera?.(call.id)}>
-      <RefreshCw/><span>Flip</span>
+    {visual.flip && <button aria-label="Switch camera" title="Switch camera" onClick={() => calls.flipCamera?.(call.id)}>
+      <RefreshCw/>
     </button>}
-    {!ended && <button className="end" aria-label={leave} onClick={() => calls.end(call.id)}>
-      <PhoneOff/><span>{leave === 'End call' ? 'End' : leave}</span>
+    {!ended && <button className="end" aria-label={leave} title={leave} onClick={() => calls.end(call.id)}>
+      <Phone fill="currentColor"/>{incoming && <span>{leave}</span>}
     </button>}
     {incoming && !strip && <>
       <button ref={answerButton} className="answer" onClick={() => calls.answer(call.id, 'voice')}>
@@ -191,15 +201,19 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     }}>
     {!scene && !roster.length && peer?.photo && <img alt="" className="call-backdrop" src={avatarUri(peer.photo)}/>}
     <header>
-      <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}>{ended ? <X/> : <ChevronDown/>}</button>
-      <span className="win-truncate">
-        {(scene || visual.setup) && <strong className="win-truncate">{stageTitle}</strong>}
-        {!incoming && !failed && stageStatus}
+      <button ref={minimize} aria-label={minimizeLabel} title={minimizeLabel} data-initial-focus onClick={dismiss}>
+        {ended ? <X/> : <ChevronDown/>}
+      </button>
+      <span className="call-heading">
+        {(scene || visual.setup) && <strong className="win-truncate" title={name}>{name}</strong>}
+        {!incoming && !failed && <span className="call-status">
+          {routeLabel && <span role="img" title={routeLabel} aria-label={routeLabel}>
+            {call.route === 'direct' ? <Link2/> : <House/>}
+          </span>}
+          <span className="win-truncate" title={stageStatus}>{stageStatus}</span>
+        </span>}
       </span>
-      {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
-        title="Choose audio output" onClick={output.open}>
-        {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
-      </button>}
+      <CallWindowButtons {...props}/>
     </header>
     {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene} corner={corner} preview={visual.preview}
       width={width} height={height} saved={saved} screenKey={screenKey}/> :
@@ -216,6 +230,6 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
         </div>) : failed ? <p role="alert">{status}</p> : !ended && !visual.setup && <p>{subtitle}</p>}
     </section>}
     <footer className={incoming ? 'incoming' : canMute ? 'connected' : undefined}
-      style={canMute ? connectedCallBar : undefined}>{controls}</footer>
+      style={canMute ? { ...connectedCallBar, width: 'calc(100% - 16px)' } : undefined}>{controls}</footer>
   </Dialog>;
 }

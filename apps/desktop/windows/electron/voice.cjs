@@ -101,7 +101,7 @@ function worker(binary, launch, onExit, broker) {
   function stop() {
     if (closed) return;
     closed = true;
-    video?.close();
+    try { video?.close(); } catch { /* Always reap the worker and its power requests. */ }
     proc.stdin.destroy();
     proc.kill();
     for (const item of pending.splice(0)) {
@@ -181,23 +181,25 @@ function worker(binary, launch, onExit, broker) {
   function home(json, retry = false) {
     return retry ? control('retry', json, 2, 6000) : control('home', json, 4, 2000);
   }
-  let stopping;
+  const stopping = new Map();
   function visual(command) {
-    // A withdrawn scene only hides the surface. Even a flood of resize
-    // callbacks must leave room to stop capture. Until that stop is
-    // acknowledged there is no new source to release.
+    // Coalesce only identical releases. An outstanding camera stop must
+    // never swallow a screen stop or a complete session withdrawal.
     if (command.source === 'off') {
-      stopping ??= control('visual', JSON.stringify(command), 1, 1500, 'stop')
-        .finally(() => { stopping = undefined; });
-      return stopping;
+      const key = command.track ?? 'all';
+      if (!stopping.has(key)) {
+        stopping.set(key, control('visual', JSON.stringify(command), 1, 1500, 'stop-' + key)
+          .finally(() => stopping.delete(key)));
+      }
+      return stopping.get(key);
     }
     if (command.op === 'upgrade')
       return control('visual', JSON.stringify(command), 1, 8000, 'upgrade');
     const start = command.op === 'source';
-    if (start && stopping) return Promise.resolve('');
+    if (start && (stopping.has('all') || stopping.has(command.source))) return Promise.resolve('');
     const lane = command.rect === null ? 'dismiss' : command.op;
     const timeout = start ? 32_000 : lane === 'status' ? 4000 : 1500;
-    // Four two-slot lanes plus the stop above fit the native 12-entry queue.
+    // Windows reserves two more slots for immediate remote revocations.
     return control('visual', JSON.stringify(command), 2, timeout, lane);
   }
   function group(command) {
@@ -241,13 +243,54 @@ function audioControls(binary, win, incoming) {
   };
 }
 
-function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host, groups = false) {
+// Electron gives the display request priority, then falls back to the
+// underlying audio request. Neither should affect whether a call works.
+function callPower(blocker) {
+  function hold(type) {
+    let id;
+    return enabled => {
+      if (enabled === (id !== undefined)) return;
+      try {
+        if (enabled) id = blocker.start(type);
+        else {
+          blocker.stop(id);
+          id = undefined;
+        }
+      } catch { /* Best effort. Retry on the next matching state. */ }
+    };
+  }
+  const audio = hold('prevent-app-suspension');
+  const display = hold('prevent-display-sleep');
+  let expiry;
+  function picture(active) {
+    clearTimeout(expiry);
+    display(active);
+    // The voice worker has a 10s heartbeat. Visual polling can stop
+    // independently while the call stays up, so expire stale pictures too.
+    if (active) expiry = setTimeout(() => display(false), 10_000).unref();
+  }
+  audio(true);
+  return { picture, close() { picture(false); audio(false); } };
+}
+
+function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, host, groups = false, blocker) {
   const tones = audio?.audible && require('./voice-tones.cjs').callTones(binary, launch, audio.audible, audio.incoming);
   let grant = 0;
   let cameraConsent = false;
   let revision = 0;
   let active;
   let accepted;
+  function connected(session) {
+    if (session.phase !== 'live') {
+      session.phase = 'live';
+      onLive(true);
+    }
+    if (blocker && active === session) session.power ??= callPower(blocker);
+  }
+  function idle(session) {
+    session.power?.close();
+    session.power = undefined;
+  }
   // Pin the connection used for the authenticated account response independently
   // of any candidate, peer signaling or observation report supplied later.
   function accountReply(endpoint, command, raw, sent) {
@@ -389,6 +432,8 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       const dormant = op === 'open' && value && host && Number.isFinite(account?.sent) &&
         account.direction === 'outgoing' && !account.accepted.ringEvent && !account.accepted.peerMedia;
       session.worker = worker(binary, launch, () => {
+        idle(session);
+        try { session.media?.closeViewer(); } catch { /* Finish cleanup even if the viewer failed. */ }
         session.group?.dispose();
         active = undefined;
         if (!session.group) tones?.close(id, true);
@@ -398,17 +443,16 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       active = session;
       if (op === 'groupOpen') {
         session.group = require('./voice-group.cjs').groupSession(id, session.worker, () => {
-          if (active !== session || session.phase === 'live') return;
-          session.phase = 'live';
-          onLive(true);
-        });
+          if (active === session && session.group.hasOutput()) connected(session);
+        }, () => idle(session));
         await session.worker.send({ op });
         return active === session;
       }
       const open = { op: 'open', id, caller: value };
+      const display = visible => session.power?.picture(visible);
       if (op === 'openMedia') {
         session.media = account && Number.isFinite(account.sent) && performance.now() - account.sent < 30_000 &&
-          mediaSession(account, value, host, session.worker.visual, { cameraConsent });
+          mediaSession(account, value, host, session.worker.visual, { cameraConsent, display });
         if (!session.media) {
           reset();
           throw unavailable();
@@ -417,7 +461,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       } else if (dormant) {
         // The answering device may still be in its native audio call.
         // Pin the offer exchange now, before the peer acquires visuals.
-        session.dormant = mediaSession(account, value, host, session.worker.visual, { dormant: true });
+        session.dormant = mediaSession(account, value, host, session.worker.visual, { dormant: true, display });
       }
       const offer = await session.worker.send(open, 6500);
       if (active !== session) throw unavailable();
@@ -461,9 +505,8 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       session.phase = 'connecting';
       await session.worker.send({ op, offer: value, muted }, 15_000);
       if (active !== session) throw unavailable();
-      session.phase = 'live';
       session.media?.connected();
-      onLive(true);
+      connected(session);
       return true;
     }
     if (session.phase === 'live') {
@@ -477,7 +520,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
         return true;
       }
       if (audio && (op === 'route' || op === 'choose')) return output(session, op);
-      if (session.media && ['visualStatus', 'cameraIntent', 'screenIntent', 'scene', 'camera', 'screen'].includes(op))
+      if (session.media && ['visualStatus', 'cameraIntent', 'screenIntent', 'scene', 'viewer', 'camera', 'screen'].includes(op))
         return session.media.call(op, value, detail);
       if (op === 'alive') return session.worker.send({ op });
       if (op === 'mute' && typeof value === 'boolean') return session.worker.send({ op, muted: value });

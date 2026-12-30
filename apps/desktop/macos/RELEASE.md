@@ -4,6 +4,9 @@ The [Mac download](https://peppermessenger.com/download) is a universal ZIP for 
 
 ## Pepper 1.1.31 beta
 
+- Keep your camera on while sharing with someone on the latest Pepper. Stop either feed independently.
+- Float a video or shared screen over other apps. Press Escape to leave full screen and stay in the call.
+- The display stays awake for visible video and screen sharing. Choose Auto, Save data or HD for your camera in Data and media.
 - Incoming calls can alert you while you’re using another app. Opening the alert brings you back to Pepper without answering.
 - Camera video and shared screens recover better when the connection slows.
 

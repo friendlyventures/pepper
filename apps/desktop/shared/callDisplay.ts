@@ -1,6 +1,6 @@
 import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
 export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
-import { participantStatus, videoSetup, waitingForPicture, type CallActions, type LiveCall } from '../../mobile/calling.ts';
+import { localCapture, participantStatus, videoSetup, waitingForPicture, type CallActions, type LiveCall } from '../../mobile/calling.ts';
 import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
@@ -32,17 +32,17 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   const ready = hasRenderer && call.phase === 'active' && !!view?.ready &&
     (!call.route || call.route === 'direct');
   const canStart = ready && !view.pending && !view.pendingSource && !call.minimized;
-  const selected = view?.pendingSource ?? view?.local;
-  const cameraOn = view?.local === 'camera';
-  const sharing = view?.local === 'screen';
-  const cameraPending = selected === 'camera' && !cameraOn;
-  const screenPending = selected === 'screen' && !sharing;
+  const { preview, cameraOn, sharing, cameraLabel, shareLabel } = localCapture(view);
+  const cameraPending = view?.pendingSource === 'camera';
+  const screenPending = view?.pendingSource === 'screen';
   return {
     setup: hasRenderer && calls.current?.id === call.id && videoSetup(call),
     remote: ready && view ? view.remote : 'off',
-    preview: ready && cameraOn && !screenPending,
-    cameraOn: selected === 'camera' && !!calls.camera,
-    sharing: selected === 'screen' && !!calls.screen,
+    preview: ready && preview,
+    remoteCamera: ready && view?.remote === 'screen' && !!view.dual && !!view.remoteCamera,
+    cameraOn: cameraOn && !!calls.camera,
+    sharing: sharing && !!calls.screen,
+    cameraLabel, shareLabel,
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
     stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
     sending: ready && view.cameraFailed && !view.pending ? 'Camera unavailable' : screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
@@ -53,7 +53,12 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   };
 }
 
-export function callStatus(call: LiveCall, now: number, sending?: string) {
+export function callRouteLabel(call: LiveCall) {
+  if (call.phase !== 'active' || !call.route || (call.room && call.route !== 'direct')) return;
+  return { direct: 'Direct call', localHome: 'Via your node', peerHome: 'Via their node' }[call.route];
+}
+
+export function callStatus(call: LiveCall, now: number, sending?: string, surface: 'strip' | 'stage' = 'strip') {
   switch (call.phase) {
     case 'failed': return call.failure || 'Call failed';
     case 'calling': return 'Calling…';
@@ -63,9 +68,11 @@ export function callStatus(call: LiveCall, now: number, sending?: string) {
     case 'incoming': return call.room ? 'Incoming group call' : call.kind === 'video' ? 'Incoming video call' : 'Incoming voice call';
     case 'active': {
       if (call.room && call.route && call.route !== 'direct') return 'Reconnecting…';
-      const route = call.route && { direct: 'Direct call', localHome: 'Via your node', peerHome: 'Via their node' }[call.route];
-      // Stop/Cancel is always visible in the strip. Leave room for the clock.
-      const detail = call.minimized && sending ? undefined : sending ?? route;
+      // The stage has a separate route glyph and a visible local camera.
+      // Keep capture warnings, pending actions and screen sharing explicit.
+      const detail = surface === 'stage'
+        ? sending === 'Camera on' ? undefined : sending
+        : call.minimized && sending ? undefined : sending ?? callRouteLabel(call);
       return [detail ?? (call.connectedAt === undefined ? 'Connected' : ''), call.connectedAt === undefined ? '' : elapsed(now - call.connectedAt)]
         .filter(Boolean).join(' · ');
     }

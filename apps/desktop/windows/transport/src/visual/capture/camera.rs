@@ -149,9 +149,7 @@ fn dimensions(t: &IMFMediaType) -> Result<Size> {
         width: (packed >> 32) as u32,
         height: packed as u32,
     };
-    require(
-        size.valid() && size.width.max(size.height) <= 1280 && size.width.min(size.height) <= 720,
-    )?;
+    require(size.valid())?;
     Ok(size)
 }
 
@@ -183,8 +181,9 @@ fn configure(reader: &IMFSourceReader, live: &dyn Fn() -> bool) -> Result<Format
                 continue;
             }
             let score = (
-                fps.abs_diff(30000) < 1000,
+                fps >= 29_000,
                 size.width * size.height,
+                fps >= 59_000,
                 subtype == MFVideoFormat_NV12,
             );
             choices.push((score, t));
@@ -345,7 +344,12 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
     }
 }
 
-pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()> {
+pub(super) fn run(
+    id: &str,
+    rates: &Rates,
+    live: &dyn Fn() -> bool,
+    deliver: &mut Sink<'_>,
+) -> Result<()> {
     if !live() {
         return Err(E_ABORT.into());
     }
@@ -377,6 +381,21 @@ pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> 
         .set(configure(&reader.0, live)?)
         .map_err(|_| E_FAIL)?;
     let format = layout.get().ok_or(E_FAIL)?;
+    let actual = unsafe { reader.0.GetCurrentMediaType(STREAM)? };
+    let rate = unsafe { actual.GetUINT64(&MF_MT_FRAME_RATE)? };
+    let fps = ((rate >> 32) * 1000)
+        .checked_div(rate & 0xffffffff)
+        .ok_or(E_FAIL)?;
+    rates.native.store(
+        if fps >= 59_000 {
+            60
+        } else if fps >= 29_000 {
+            30
+        } else {
+            15
+        },
+        Ordering::Relaxed,
+    );
     let mut rotated = Vec::new();
     let mut last = Instant::now();
     let mut next = last;
@@ -407,10 +426,11 @@ pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> 
             }
         };
         last = Instant::now();
-        if last < next {
+        let period = rates.period();
+        if last + period / 6 < next {
             continue;
         }
-        next = last + Duration::from_millis(30);
+        next = (next + period).max(last + period * 5 / 6);
         let (size, data) = if format.rotation == 0 {
             (format.size, &raw)
         } else {
@@ -445,7 +465,13 @@ mod tests {
         let frame = format.read(&input(&bytes, 0)?)?;
         assert_eq!(frame.len(), size.nv12());
         assert!(frame[..640 * 480].iter().all(|y| *y == 81));
-        assert!(frame[640 * 480..].chunks_exact(2).all(|uv| uv == [90, 240]));
+        assert!(
+            frame[640 * 480..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|uv| *uv == [90, 240])
+        );
         bytes.pop();
         assert!(format.read(&input(&bytes, 0)?).is_err());
         Ok(())

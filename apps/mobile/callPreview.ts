@@ -4,6 +4,14 @@ export type Corner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
 export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 
+// Fill small differences between a camera and its viewport. A desktop
+// landscape camera on a portrait phone needs the entire frame by default.
+// Screen shares have separate zoom controls and always start fitted.
+export function cameraFit(stage: Size, width?: number, height?: number) {
+  return width && height && stage.width > 0 && stage.height > 0 &&
+    Math.abs(stage.width / stage.height - width / height) < 0.15 ? 'cover' : 'contain';
+}
+
 export function previewSize(stage: Size, landscape = false): Size {
   if (stage.width <= 0 || stage.height <= 0) return { width: 0, height: 0 };
   const ratio = landscape ? 4 / 3 : 3 / 4;

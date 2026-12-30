@@ -6,6 +6,8 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { colorsById } from '../appearance';
 import { waitingForPicture, type VisualState } from '../calling';
+import type { Corner } from '../callPreview';
+import { CameraPreview } from './CameraPreview';
 import { CallVideo } from './CallVideo';
 
 type Pose = { scale: number; x: number; y: number };
@@ -29,6 +31,7 @@ type Props = {
 };
 
 export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }: Props) {
+  const [corner, setCorner] = useState<Corner>('bottomRight');
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const { remoteWidth = 0, remoteHeight = 0 } = visual;
   const ratio = remoteWidth && remoteHeight ? remoteWidth / remoteHeight : 0;
@@ -136,6 +139,7 @@ export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }
   });
   if (!CallVideo) return null;
   return <>
+    <View style={s.viewport}>
     <GestureDetector gesture={gestures}>
       <View style={s.viewport} testID="shared-call-screen" accessible accessibilityLabel={name + '’s shared screen'}
         onLayout={({ nativeEvent: { layout } }) => setSize({ width: layout.width, height: layout.height })}
@@ -164,6 +168,10 @@ export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }
         </View>}
       </View>
     </GestureDetector>
+    {visual.dual && visual.remoteCamera && zoom === 1 && <View pointerEvents="box-none" style={s.faces}>
+      <CameraPreview id={id} remoteName={name} short corner={corner} move={setCorner} />
+    </View>}
+    </View>
     <View style={[s.toolbar, rail && s.rail]}>
       {enabled && <Pressable accessibilityRole="button" accessibilityLabel={zoom > 1 ? 'Fit shared screen' : 'Zoom in on shared screen'}
         onPress={() => change(zoom > 1 ? 1 : 2, 0, 0)} style={({ pressed }) => [s.fit, pressed && s.pressed]}>
@@ -177,6 +185,7 @@ export function SharedCallScreen({ id, name, visual, children, rail, fitScreen }
 const ink = colorsById.ember;
 const s = StyleSheet.create({
   waiting: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  faces: { ...StyleSheet.absoluteFill, left: 10, right: 10 },
   viewport: { flex: 1, overflow: 'hidden' },
   toolbar: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingVertical: 6 },
   rail: { flexDirection: 'column', paddingHorizontal: 6 },

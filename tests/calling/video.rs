@@ -125,18 +125,34 @@ async fn device(
     let mut connected = false;
     let mut pending = false;
     let mut stage: u8 = 0;
-    let mut sources = if upgrade {
-        vec!["camera", "off", "camera", "off"]
+    let mut sources = if upgrade && caller {
+        vec![
+            "camera",
+            "camera.off",
+            "camera",
+            "screen",
+            "screen.off",
+            "camera.off",
+        ]
+    } else if upgrade {
+        vec![
+            "camera",
+            "camera.off",
+            "camera",
+            "screen",
+            "camera.off",
+            "screen.off",
+        ]
     } else if background {
         if caller {
-            vec!["camera", "off"]
+            vec!["camera", "camera.off"]
         } else {
             vec![]
         }
     } else if caller {
-        vec!["camera", "off", "screen", "off"]
+        vec!["camera", "camera.off", "screen", "screen.off"]
     } else {
-        vec!["screen", "off"]
+        vec!["screen", "screen.off"]
     }
     .into_iter();
     loop {
@@ -233,15 +249,29 @@ async fn device(
             }
             "status" => serde_json::from_str(&media.ask("status").await?)?,
             "source" => {
-                let name = cmd["source"].as_str().context("source")?;
-                ensure!(connected && sources.next() == Some(name));
-                if name == "screen" {
+                let track = cmd["track"].as_str().context("track")?;
+                let on = cmd["on"].as_bool().context("toggle")?;
+                let name = if on {
+                    track.to_string()
+                } else {
+                    format!("{track}.off")
+                };
+                ensure!(
+                    connected && sources.next() == Some(name.as_str()),
+                    "unexpected {role} {name}"
+                );
+                if track == "screen" && on {
                     let page = phone.call(CALLS, sync(), 200).await?;
                     ensure!(
                         page["active"]["screen"] == true && page["active"]["peerScreen"] == false
                     );
                 }
-                ensure!(media.ask(name).await? == "true");
+                let mut op =
+                    json!({"op":"source","generation":1,"source":if on {track} else {"off"}});
+                if upgrade {
+                    op["track"] = json!(track);
+                }
+                ensure!(media.ask(&format!("source\n{op}")).await? == "true");
                 json!(true)
             }
             "camera" | "screen" => {
@@ -260,26 +290,57 @@ async fn device(
                     continue;
                 }
                 if upgrade {
-                    let cameras = [
-                        (false, false),
-                        (true, false),
-                        (true, true),
-                        (false, true),
-                        (false, false),
-                        (true, true),
-                        (false, false),
+                    // [camera, screen] on the caller and answerer, respectively.
+                    let off = [false, false];
+                    let camera = [true, false];
+                    let screen = [false, true];
+                    let both = [true, true];
+                    let states = [
+                        (off, off),
+                        (camera, off),
+                        (camera, camera),
+                        (off, camera),
+                        (off, off),
+                        (camera, camera),
+                        (both, camera),
+                        (camera, camera),
+                        (camera, both),
+                        (camera, screen),
+                        (camera, off),
+                        (off, off),
                     ];
-                    let (left, right) = cameras[stage as usize];
-                    let (local, remote) = if caller { (left, right) } else { (right, left) };
-                    if matches!((caller, stage), (false, 1) | (true, 2) | (_, 5)) {
-                        ensure!(media.ask("readCamera").await? == "true");
-                    }
+                    let (left, right) = states[stage as usize];
+                    let ([local, sharing], [remote, viewing]) =
+                        if caller { (left, right) } else { (right, left) };
                     let page = wait_snapshot(phone, relay, sync(), |p| {
-                        p["active"]["camera"] == local && p["active"]["peerCamera"] == remote
+                        p["active"]["camera"] == local
+                            && p["active"]["peerCamera"] == remote
+                            && p["active"]["screen"] == sharing
+                            && p["active"]["peerScreen"] == viewing
                     })
                     .await?;
                     ensure!(page["active"]["id"] == id.to_string());
-                    sleep(Duration::from_millis(200)).await;
+                    if viewing {
+                        observed::denied(phone, json!({"action":"screen","id":id,"enabled":true}))
+                            .await?;
+                    }
+                    // Match each sample across both processes before sending the next
+                    // IDR. A newer IDR may legitimately supersede one left unread.
+                    let frames = if left == both || right == both { 10 } else { 4 };
+                    for n in 1..=frames {
+                        barrier.wait().await;
+                        let sample = json!({
+                            "local":[local,sharing],"remote":[remote,viewing],
+                            "sample":stage * 10 + n,
+                        });
+                        ensure!(media.ask(&format!("sample\n{sample}")).await? == "true");
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    if viewing || sharing {
+                        println!(
+                            "{role} stage={stage} verified_frames_per_track={frames} local_camera={local} remote_camera={remote} screen_send={sharing} screen_receive={viewing}"
+                        );
+                    }
                     barrier.wait().await;
                     stage += 1;
                     reply = json!(true);
@@ -337,7 +398,7 @@ async fn device(
                 ensure!(
                     stage
                         == if upgrade {
-                            7
+                            12
                         } else if background {
                             3
                         } else {

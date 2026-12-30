@@ -8,6 +8,12 @@ private final class FakeSource: AppleCameraSource {
   private(set) var frame: ((CVPixelBuffer, CMTime, Int, Bool) -> Void)?
   private(set) var interrupted: (() -> Void)?
   var available = true
+  let tiers: UInt8 = 31
+  private(set) var queue: DispatchQueue!
+  func configure(_ quality: CameraQuality) -> Bool {
+    dispatchPrecondition(condition: .onQueue(queue))
+    return true
+  }
   let stopped = DispatchSemaphore(value: 0)
 
   func start(position: AVCaptureDevice.Position, queue: DispatchQueue,
@@ -15,6 +21,7 @@ private final class FakeSource: AppleCameraSource {
              frame: @escaping (CVPixelBuffer, CMTime, Int, Bool) -> Void) -> Bool {
     dispatchPrecondition(condition: .onQueue(queue))
     precondition(active())
+    self.queue = queue
     self.position = position
     self.interrupted = interrupted
     self.frame = frame
@@ -180,11 +187,33 @@ private func verify(_ frame: AppleVideoEncoder.Frame, width: Int, height: Int) {
     precondition(camera.state == .interrupted)
     start()
     try await expect { camera.state == .sending }
-    sources.last!.emit(landscape, 97)
+    // Reconfigure the live source without a new grant or a publication.
+    // A delayed 1080p callback must not undo a downshift. At 15 fps the
+    // extra sample one tick later must not become a second packet.
+    let source = sources.last!
+    let small = target(640, 480)
+    camera.adapt(.init(tier: 0, fps: 15, bitrate: 500_000))
+    source.queue.sync {
+      source.emit(landscape, 97)
+      source.emit(small, 98)
+      source.emit(small, 99)
+    }
+    try await expect { packets.count == 4 }
+    verify(packets[3], width: 640, height: 480)
+    camera.adapt(.init(tier: 4, fps: 60, bitrate: 6_000_000))
+    source.queue.sync {
+      source.emit(landscape, 98)
+      source.emit(landscape, 100)
+    }
+    try await expect { packets.count == 5 }
+    verify(packets[4], width: 1920, height: 1080)
+    precondition(packets[4].pts > packets[3].pts && sources.last === source)
+    let count = previews.count
+    source.emit(landscape, 101)
     camera.close()
     start()
     try await Task.sleep(for: .milliseconds(100))
-    precondition(camera.state == .stopped && previews.count == 4 && packets.count == 3)
+    precondition(camera.state == .stopped && previews.count == count && packets.count == 5)
     print("Permission, preview bounds, front-only mirroring, 1080p metadata both ways, IDR, flip, loss, background and close passed")
   }
 }

@@ -82,6 +82,45 @@ test('only the broker assigns outgoing identity and only a matching current IDR 
   assert.equal(f.actions.at(-1), 'stop');
 });
 
+test('Linux dual video isolates grants, frame epochs and repairs across both source pipes', async t => {
+  let accept = false;
+  const f = fixture(t, async source => source === 'camera' || accept);
+  const tracks = { camera: { epoch: 2, remoteEpoch: 2 }, screen: { epoch: 2, remoteEpoch: 7 } };
+  const status = (local, remote, localCamera, remoteCamera) =>
+    f.request.status({ ready: true, tracks }, { generation: 6, dual: true, local, remote, localCamera, remoteCamera });
+  status('off', 'off', false, false);
+  assert.ok(JSON.parse(await f.request(camera)).ok);
+  assert.equal(JSON.parse(await f.request(screen)).ok, false);
+  assert.ok(f.send(frame, payload), 'cancelled picker leaves camera running');
+  accept = true;
+  assert.ok(JSON.parse(await f.request(screen)).ok);
+  status('screen', 'screen', true, true);
+  assert.deepEqual(f.commands.filter(c => c.op === 'keyframe').map(c => c.track), ['camera', 'screen']);
+  const desktop = { ...frame, kind: 2 };
+  assert.equal(f.send({ ...desktop, keyframe: false }, payload), false);
+  assert.ok(f.send(desktop, payload));
+  assert.ok(f.send({ ...frame, keyframe: false }, payload));
+  const [face, stale, delta] = f.packets;
+  const share = Buffer.from(stale);
+  share.writeBigUInt64LE(7n, 12);
+  f.output.write(Buffer.concat([stale, share, delta, face, delta]));
+  assert.deepEqual(f.frames.map(([meta]) => meta.kind), [2, 1, 1]);
+  f.fault('camera');
+  assert.equal(f.commands.at(-1).track, 'camera');
+  assert.equal(f.send(frame, payload), false);
+  assert.ok(f.send(desktop, payload));
+  status('screen', 'camera', false, true);
+  f.output.write(Buffer.concat([share, delta]));
+  assert.deepEqual(f.frames.map(([meta]) => meta.kind), [2, 1, 1, 1]);
+  assert.ok(JSON.parse(await f.request(camera)).ok);
+  assert.ok(JSON.parse(await f.request({ ...screen, source: 'off', track: 'screen' })).ok);
+  assert.equal(f.send(desktop, payload), false);
+  assert.ok(f.send(frame, payload));
+  f.request.status(null);
+  assert.equal(f.send(frame, payload), false);
+  assert.equal(f.commands.at(-1).track, undefined);
+});
+
 test('hidden windows, invalid frames and oversized remote prefixes fail closed', async t => {
   const f = fixture(t);
   await f.request(camera);

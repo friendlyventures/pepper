@@ -19,6 +19,10 @@ class PepperCallVideo(context: Context, appContext: AppContext) : ExpoView(conte
   override val shouldUseAndroidLayout = true
   internal var callId = ""
   internal var local = false
+  internal var floating = false
+  internal var cameraOnly = false
+  internal fun showing(id: String) = !local && !floating && !cameraOnly && callId == id &&
+    picture?.view?.let { it.isShown && it.alpha > 0f && it.getGlobalVisibleRect(android.graphics.Rect()) } == true
   internal var contentFit = "cover"
   private var displays: CallVideoDisplays? = null
   private var picture: Picture? = null
@@ -32,7 +36,7 @@ class PepperCallVideo(context: Context, appContext: AppContext) : ExpoView(conte
 
   internal fun bind(hub: CallVideoDisplays) {
     displays = hub
-    if (isAttachedToWindow) hub.bind(callId, local, render)
+    if (isAttachedToWindow) hub.bind(callId, local, render, floating, cameraOnly)
     picture?.fit()
   }
 
@@ -43,7 +47,7 @@ class PepperCallVideo(context: Context, appContext: AppContext) : ExpoView(conte
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    displays?.bind(callId, local, render)
+    displays?.bind(callId, local, render, floating, cameraOnly)
   }
 
   override fun onDetachedFromWindow() {
@@ -110,7 +114,11 @@ class PepperCallVideo(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = fit()
-    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+      val output = sink ?: return
+      if (picture === this && view.isShown && view.alpha > 0f && view.windowVisibility == VISIBLE)
+        track.displayed(output, view.display?.refreshRate ?: 0f)
+    }
 
     fun fit() {
       val w = view.width.toFloat()

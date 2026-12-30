@@ -1,1 +1,1 @@
-Start a voice call and switch between Speaker and the earpiece. Turn on both cameras, try flipping the camera and check that both people continue to see movement. Switch to screen sharing and back, then confirm that Speaker still works and that audio stays clear.
+With both phones updated, start a video call and share a screen. Check that the camera keeps moving. Stop sharing and confirm you can still see each other. Try Picture in Picture, return to Pepper, and check that the display stays awake during video and dims normally after you hang up.

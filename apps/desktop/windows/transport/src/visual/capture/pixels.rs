@@ -104,7 +104,7 @@ mod tests {
             height: 16,
         };
         let mut input = vec![255; 40 * 16];
-        for (row, bytes) in input.chunks_exact_mut(40).enumerate() {
+        for (row, bytes) in input.as_chunks_mut::<40>().0.iter_mut().enumerate() {
             bytes[..32]
                 .copy_from_slice(&[row as u8, 60 + row as u8, 200, 190 - row as u8].repeat(8));
         }

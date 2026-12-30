@@ -41,6 +41,7 @@ class PepperIrohModule : Module() {
     appContext.reactContext?.getSystemService(MediaProjectionManager::class.java) != null
   private val groupEnabled = true
   private val displays = CallVideoDisplays()
+  @Volatile private var cameraMode = "auto"
   private val main = Handler(Looper.getMainLooper())
   private val foreground get() = (appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED
   private val voice = VoiceSession(
@@ -203,14 +204,44 @@ class PepperIrohModule : Module() {
   private fun visuals(id: String) = voice.visual(id) as? CallVideoSession
     ?: IncomingCalls.visual(this)?.takeIf { it.id == id }?.session
 
+  private val callViews = java.util.WeakHashMap<PepperCallVideo, Unit>()
+
+  private fun showPicture(activity: Activity, requested: String): Boolean {
+    if (!foreground || activity !== appContext.currentActivity || upgrade != null || permission != null ||
+        sharing?.started == false || !BuildConfig.CALL_CONTINUATION) return false
+    val id = voice.lease()?.id ?: IncomingCalls.visual(this)?.id ?: return false
+    if (requested != id || callViews.keys.none { it.showing(id) }) return false
+    val session = visuals(id) ?: return false
+    return CallPictureActivity.open(activity, session, {
+      visuals(id) === session && (voice.lease(id)?.retained() == true ||
+        IncomingCalls.visual(this)?.let { it.id == id && it.retained() } == true)
+    }) { host ->
+      PepperCallVideo(host, appContext).apply {
+        callId = id
+        contentFit = "contain"
+        floating = true
+        bind(displays)
+      }
+    }
+  }
+
   private fun videoSession(id: String, handle: Long): CallVideoSession {
     val context = checkNotNull(appContext.reactContext).applicationContext
-    return CallVideoSession(id, handle, displays, ::hasCameraPermission, { handler ->
+    val power = context.getSystemService(android.os.PowerManager::class.java)
+    fun thermal() = Build.VERSION.SDK_INT >= 29 &&
+      (power?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+    val quality = CameraQuality({ cameraMode }, ::thermal, { CallVideoCodecs.cameraReceive })
+    val screenQuality = ScreenQuality(::thermal, { CallVideoCodecs.screenReceive })
+    lateinit var session: CallVideoSession
+    fun cameraAllowed() = hasCameraPermission() ||
+      (picker?.retains(session) == true && context.checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED)
+    session = CallVideoSession(id, handle, displays, ::cameraAllowed, { handler ->
       CameraInput(context, handler) {
         @Suppress("DEPRECATION")
         (appContext.currentActivity?.windowManager?.defaultDisplay?.rotation ?: 0) * 90
       }
-    })
+    }, quality = quality, screenQuality = screenQuality)
+    return session
   }
 
   private fun adoptVisual(id: String, event: String): Boolean {
@@ -280,9 +311,13 @@ class PepperIrohModule : Module() {
       return
     }
     val activity = appContext.currentActivity
-    val generation = session?.status()?.generation ?: 0L
-    if (sharing != null || !cameraEnabled || (flip && !flipEnabled) || session == null || generation <= 0 || !foreground ||
-        upgrade != null || permission != null || activity == null || activity.isDestroyed || activity.isFinishing) {
+    val state = session?.status() ?: VideoState.OFF
+    val generation = state.generation
+    val share = sharing
+    if ((share != null && (!state.dual || !share.started || share.session !== session)) ||
+        !cameraEnabled || (flip && !flipEnabled) || session == null || generation <= 0 ||
+        !foreground || upgrade != null || permission != null ||
+        activity == null || activity.isDestroyed || activity.isFinishing) {
       promise.resolve(false)
       return
     }
@@ -291,7 +326,7 @@ class PepperIrohModule : Module() {
       return
     }
     val permissions = appContext.permissions
-    if (flip || permissions == null || session.status().local != 0) {
+    if (flip || permissions == null || (state.local != 0 && !(state.dual && state.local == 2))) {
       promise.resolve(false)
       return
     }
@@ -314,6 +349,15 @@ class PepperIrohModule : Module() {
   private companion object {
     val pickerCodes = AtomicInteger(0x5800)
   }
+  // The Android projection dialog pauses the host while it is still
+  // visible. Keep an *existing* camera alive only through that dialog.
+  // A real background, screen lock or expiry still revokes capture. No
+  // picker result, including cancellation, ever starts a camera.
+  @Volatile private var picker: Share? = null
+  private fun pauseUnlessPicking(session: CallVideoSession?) {
+    if (session != null && picker?.retains(session) != true) session.pauseVisual()
+  }
+
   @Volatile private var sharing: Share? = null
   private inner class Share(
     val call: ProjectionOwner,
@@ -322,7 +366,7 @@ class PepperIrohModule : Module() {
     val activity: Activity,
     val code: Int,
     var pending: Promise?,
-  ) : Runnable {
+  ) : Runnable, Application.ActivityLifecycleCallbacks {
     val lease get() = call.lease
     private val expires = SystemClock.elapsedRealtime() + 30_000L
     private var projection: MediaProjection? = null
@@ -330,9 +374,44 @@ class PepperIrohModule : Module() {
     private var promoted = false
     @Volatile var started = false
 
+    private val power = activity.getSystemService(android.os.PowerManager::class.java)
+    private val keyguard = activity.getSystemService(android.app.KeyguardManager::class.java)
+
+    fun retains(current: CallVideoSession) = picker === this && current === session &&
+      SystemClock.elapsedRealtime() < expires && call.retained() &&
+      power?.isInteractive == true && keyguard?.isKeyguardLocked == false
+
+    private val timeout = Runnable { releasePicker(stopped = true) }
+
+    fun retainCamera() {
+      picker = this
+      activity.registerActivityLifecycleCallbacks(this)
+      main.postDelayed(timeout, 30_000L)
+    }
+
+    fun releasePicker(stopped: Boolean) {
+      if (picker !== this) return
+      picker = null
+      activity.unregisterActivityLifecycleCallbacks(this)
+      main.removeCallbacks(timeout)
+      if (stopped) session.pauseVisual()
+    }
+
+    override fun onActivityPreStopped(value: Activity) = releasePicker(stopped = true)
+    override fun onActivityStopped(value: Activity) = releasePicker(stopped = true)
+    override fun onActivityDestroyed(value: Activity) = releasePicker(stopped = true)
+    // super.onResume() fires onActivityResumed before React marks the
+    // host RESUMED. Keep the token through that interval as well.
+    override fun onActivityResumed(value: Activity) {}
+    override fun onActivityPostResumed(value: Activity) = releasePicker(stopped = false)
+    override fun onActivityCreated(value: Activity, data: Bundle?) {}
+    override fun onActivityStarted(value: Activity) {}
+    override fun onActivityPaused(value: Activity) {}
+    override fun onActivitySaveInstanceState(value: Activity, data: Bundle) {}
+
     fun allowed() = sharing === this && call.retained() && (started || SystemClock.elapsedRealtime() < expires)
     fun live() = allowed() && visuals(call.id) === session && session.status().let {
-      it.generation == generation && it.remote != 2 && (started || it.local != 1)
+      it.generation == generation && it.remote != 2 && (started || it.dual || it.local != 1)
     }
 
     override fun run() {
@@ -376,6 +455,9 @@ class PepperIrohModule : Module() {
     fun finish(notify: Boolean = false) {
       if (sharing !== this) return
       sharing = null
+      // Result delivery may precede onResume. Leave only the short-lived
+      // visibility observer until the Activity resumes or stops.
+      if (!consumed || foreground) releasePicker(stopped = !foreground)
       main.removeCallbacks(this)
       session.unshare()
       runCatching { projection?.stop() }
@@ -401,7 +483,8 @@ class PepperIrohModule : Module() {
     if (!projectionEnabled || host == null || host.isFinishing || host.isDestroyed || !foreground ||
         call == null || call.id != id || !call.retained() ||
         sharing != null || upgrade != null || permission != null || session == null ||
-        state == null || state.generation <= 0 || state.local != 0 || state.remote == 2) {
+        state == null || state.generation <= 0 || state.remote == 2 ||
+        (state.local != 0 && !(state.dual && state.local == 1))) {
       promise.resolve(false)
       return
     }
@@ -418,6 +501,7 @@ class PepperIrohModule : Module() {
       val bounds = host.windowManager.maximumWindowMetrics.bounds
       checkNotNull(CallVideoCodecs.screenSize(bounds.width(), bounds.height()))
       val manager = checkNotNull(host.getSystemService(MediaProjectionManager::class.java))
+      if (state.local == 1) request.retainCamera()
       host.startActivityForResult(manager.createScreenCaptureIntent(), code)
     } catch (_: RuntimeException) { request.finish() }
   }
@@ -527,9 +611,16 @@ class PepperIrohModule : Module() {
     View(PepperCallVideo::class) {
       Prop("callId") { view: PepperCallVideo, id: String -> view.callId = id }
       Prop("local") { view: PepperCallVideo, local: Boolean -> view.local = local }
+      Prop("cameraOnly") { view: PepperCallVideo, enabled: Boolean -> view.cameraOnly = enabled }
       Prop("contentFit") { view: PepperCallVideo, fit: String -> view.contentFit = fit }
-      OnViewDidUpdateProps { view: PepperCallVideo -> view.bind(displays) }
-      OnViewDestroys { view: PepperCallVideo -> view.dispose() }
+      OnViewDidUpdateProps { view: PepperCallVideo ->
+        callViews[view] = Unit
+        view.bind(displays)
+      }
+      OnViewDestroys { view: PepperCallVideo ->
+        callViews.remove(view)
+        view.dispose()
+      }
     }
     OnCreate {
       System.loadLibrary("pepper_iroh")
@@ -587,13 +678,13 @@ class PepperIrohModule : Module() {
       }
     }
     OnActivityEntersBackground {
-      IncomingCalls.visual(this@PepperIrohModule)?.session?.pauseVisual()
+      pauseUnlessPicking(IncomingCalls.visual(this@PepperIrohModule)?.session)
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
       group.close()
       val request = upgrade
       val lease = voice.lease()
-      if (lease?.retained() == true) visuals(lease.id)?.pauseVisual()
+      if (lease?.retained() == true) pauseUnlessPicking(visuals(lease.id))
       else if (request != null && visuals(request.id) === request.session) request.session.pauseVisual()
       else voice.suspendAudio()
     }
@@ -606,6 +697,7 @@ class PepperIrohModule : Module() {
       main.post { upgrade?.finish(false) }
     }
     OnDestroy {
+      picker?.let { main.post { it.releasePicker(stopped = true) } }
       sharing?.let { main.post { it.finish() } }
       CallTones.dismiss(this@PepperIrohModule)
       VoiceAudioIO.dismissPicker()
@@ -678,6 +770,15 @@ class PepperIrohModule : Module() {
       appContext.reactContext?.packageManager?.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) == true
     }
     AsyncFunction("voicePermission") { promise: Promise -> requestVoice(promise) }.runOnQueue(Queues.MAIN)
+    Constant("voicePictureInPictureSupported") {
+      BuildConfig.CALL_CONTINUATION && appContext.reactContext?.let { CallPictureActivity.supported(it) } == true
+    }
+    AsyncFunction("voicePictureInPicture") { id: String ->
+      appContext.currentActivity?.let { showPicture(it, id) } == true
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("voiceStopPictureInPicture") { id: String ->
+      visuals(id)?.let { CallPictureActivity.stop(it) } == true
+    }.runOnQueue(Queues.MAIN)
     Constant("videoSupported") { cameraEnabled }
     Constant("flipCameraSupported") { flipEnabled }
     Constant("screenReceiveSupported") { CallVideoCodecs.receiveScreen }
@@ -714,13 +815,23 @@ class PepperIrohModule : Module() {
         voice.open(id, caller) { videoSession(id, it) }
       }
     }
+    AsyncFunction("voiceCameraQuality") { mode: String ->
+      val valid = mode == "auto" || mode == "save" || mode == "hd"
+      if (valid) cameraMode = mode
+      valid
+    }
     AsyncFunction("voiceCamera") { id: String, enabled: Boolean, promise: Promise ->
       camera(id, enabled, false, promise)
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("voiceFlipCamera") { id: String, promise: Promise ->
       camera(id, true, true, promise)
     }.runOnQueue(Queues.MAIN)
-    AsyncFunction("voiceVisualStatus") { id: String -> (visuals(id)?.status() ?: VideoState.OFF).map() }
+    AsyncFunction("voiceVisualStatus") { id: String ->
+      val session = visuals(id)
+      (session?.status() ?: VideoState.OFF).map() + mapOf(
+        "pictureActive" to (session?.pipVisible == true),
+        "restorePicture" to (session?.restorePicture?.getAndSet(false) == true))
+    }
     AsyncFunction("voiceOpen") Coroutine { id: String, caller: Boolean ->
       withContext(Dispatchers.IO) { voice.open(id, caller) }
     }

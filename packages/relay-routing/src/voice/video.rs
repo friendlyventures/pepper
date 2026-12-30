@@ -1,4 +1,6 @@
-//! One optional visual track in each direction on an authenticated direct call.
+//! Optional visual tracks in each direction on an authenticated direct call.
+//! Voice /1 has one switchable track. On /2 bit 7 of the control code
+//! and picture flags selects the screen track. Camera uses track zero.
 //! The controller negotiates capability before binding and must drop the track
 //! on route replacement. No listener, candidate exchange or home path here.
 //!
@@ -17,12 +19,13 @@ use std::sync::{
 };
 use tokio::{
     sync::{Notify, watch},
-    task::{JoinHandle, JoinSet},
+    task::{AbortHandle, JoinSet},
     time::timeout,
 };
 
 pub const MAX_AU: usize = 512 * 1024;
 const HELLO: &[u8] = b"pepper/avc/1";
+const SCREEN_BIT: u8 = 0x80;
 const BAD: ErrorKind = ErrorKind::InvalidData;
 const LOST: ErrorKind = ErrorKind::NotConnected;
 const DELTA: Duration = Duration::from_millis(120);
@@ -145,15 +148,57 @@ impl Pictures {
 
 #[derive(Default)]
 struct Buffers {
-    closed: AtomicBool,
     outgoing: Pictures,
     incoming: Pictures,
     force_encoder: Notify,
     ask_peer: Notify,
 }
 
+// Each lane owns separate source, refresh and dependency state. Sharing
+// the connection and byte budget bounds the aggregate load on audio.
+struct Lane {
+    kind: Option<Kind>,
+    local: watch::Receiver<State>,
+    peer: watch::Sender<Option<State>>,
+    io: Arc<Buffers>,
+}
+
+impl Lane {
+    fn pair(kind: Option<Kind>, expires: Instant, closed: Arc<AtomicBool>) -> (Self, VideoSender) {
+        let (local, source) = watch::channel(OFF);
+        let (peer, remote) = watch::channel(None);
+        let io = Arc::new(Buffers::default());
+        let sender = VideoSender {
+            kind,
+            closed,
+            buffers: io.clone(),
+            local,
+            remote,
+            next: Arc::new(AtomicU64::new(1)),
+            expires,
+        };
+        (
+            Self {
+                kind,
+                local: source,
+                peer,
+                io,
+            },
+            sender,
+        )
+    }
+}
+
+fn permits(track: Option<Kind>, source: Source) -> bool {
+    match source {
+        Source::Off => true,
+        Source::Live(kind) | Source::Paused(kind) => track.is_none_or(|k| k == kind),
+    }
+}
+
 pub struct VideoTrack {
-    worker: JoinHandle<()>,
+    worker: AbortHandle,
+    screen: Option<Box<VideoTrack>>,
     sender: VideoSender,
     remote: watch::Receiver<Option<State>>,
     announced: Option<State>,
@@ -163,6 +208,8 @@ pub struct VideoTrack {
 
 #[derive(Clone)]
 pub struct VideoSender {
+    kind: Option<Kind>,
+    closed: Arc<AtomicBool>,
     buffers: Arc<Buffers>,
     local: watch::Sender<State>,
     remote: watch::Receiver<Option<State>>,
@@ -192,11 +239,16 @@ impl VoiceSession {
         if self.video_started.swap(true, Ordering::Relaxed) {
             return Err(ErrorKind::AlreadyExists.into());
         }
-        let (local, source) = watch::channel(OFF);
-        let (peer, remote) = watch::channel(None);
-        let buffers = Arc::new(Buffers::default());
-        let io = buffers.clone();
         let expires = self.endpoint.expires;
+        let closed = Arc::new(AtomicBool::new(false));
+        let dual = conn.alpn() == DUAL_ALPN;
+        let (primary, sender) = Lane::pair(dual.then_some(Kind::Camera), expires, closed.clone());
+        let mut lanes = vec![primary];
+        let screen = dual.then(|| {
+            let (lane, sender) = Lane::pair(Some(Kind::Screen), expires, closed);
+            lanes.push(lane);
+            sender
+        });
         let worker = tokio::spawn(async move {
             let mut paths = conn.paths_stream();
             tokio::select! {
@@ -204,29 +256,27 @@ impl VoiceSession {
                 _ = sleep_until(expires) => (),
                 _ = conn.closed() => (),
                 _ = paths.wait_none(direct) => (),
-                _ = run(&conn, source, peer, &io) => (),
+                _ = run(&conn, &lanes) => (),
             }
         });
-        Ok(VideoTrack {
-            worker,
-            sender: VideoSender {
-                buffers,
-                local,
-                remote: remote.clone(),
-                next: Arc::new(AtomicU64::new(1)),
-                expires,
-            },
-            remote,
+        let track = |sender: VideoSender| VideoTrack {
+            worker: worker.abort_handle(),
+            screen: None,
+            remote: sender.remote.clone(),
+            sender,
             announced: None,
             decoded: Decoder::default(),
             next_request: Instant::now(),
-        })
+        };
+        let mut primary = track(sender);
+        primary.screen = screen.map(|s| Box::new(track(s)));
+        Ok(primary)
     }
 }
 
 impl Drop for VideoTrack {
     fn drop(&mut self) {
-        self.buffers.closed.store(true, Ordering::Release);
+        self.closed.store(true, Ordering::Release);
         self.worker.abort();
     }
 }
@@ -240,7 +290,7 @@ impl std::ops::Deref for VideoTrack {
 impl VideoSender {
     fn ended(&self) -> bool {
         Instant::now() >= self.expires
-            || self.buffers.closed.load(Ordering::Acquire)
+            || self.closed.load(Ordering::Acquire)
             || self.local.is_closed()
     }
 
@@ -260,6 +310,9 @@ impl VideoSender {
     /// callbacks from an old encoder before handing them to this track.
     pub fn set_source(&self, source: Source) -> Result<()> {
         self.check()?;
+        if !permits(self.kind, source) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
         self.local.send_if_modified(|s| {
             if s.source == source && !matches!(source, Source::Live(_)) {
                 return false;
@@ -300,6 +353,14 @@ impl VideoSender {
 }
 
 impl VideoTrack {
+    /// Take once before polling. Some means the primary track is for
+    /// camera only. On a legacy connection the primary can switch sources.
+    /// Both tracks share a lifetime. Drop either to close video, or use
+    /// set_source(Off) to stop publishing only that source.
+    pub fn take_screen(&mut self) -> Option<VideoTrack> {
+        self.screen.take().map(|s| *s)
+    }
+
     pub fn sender(&self) -> VideoSender {
         self.sender.clone()
     }
@@ -454,31 +515,48 @@ async fn negotiate(conn: &Connection) -> Result<(SendStream, RecvStream)> {
     Ok((tx, rx))
 }
 
-async fn run(
-    conn: &Connection,
-    local: watch::Receiver<State>,
-    peer: watch::Sender<Option<State>>,
-    io: &Buffers,
-) -> Result<()> {
+async fn run(conn: &Connection, lanes: &[Lane]) -> Result<()> {
     let (tx, rx) = timeout(Duration::from_secs(3), negotiate(conn))
         .await
         .map_err(|_| LOST)??;
     conn.set_max_concurrent_uni_streams(IN_FLIGHT.into());
-    peer.send_replace(Some(OFF));
+    let tx = tokio::sync::Mutex::new(tx);
+    let rate = Mutex::new(Budget::new(lanes.len()));
+    for lane in lanes {
+        lane.peer.send_replace(Some(OFF));
+    }
     tokio::select! {
-        r = controls(tx, local.clone(), io) => r,
-        r = updates(rx, &peer, io) => r,
-        r = transmit(conn, local, io) => r,
-        r = receive(conn, peer.subscribe(), io) => r,
+        r = publish(conn, &tx, &lanes[0], &rate) => r,
+        r = async { publish(conn, &tx, &lanes[1], &rate).await }, if lanes.len() > 1 => r,
+        r = updates(rx, lanes) => r,
+        r = receive(conn, lanes) => r,
+    }
+}
+
+async fn publish(
+    conn: &Connection,
+    tx: &tokio::sync::Mutex<SendStream>,
+    lane: &Lane,
+    rate: &Mutex<Budget>,
+) -> Result<()> {
+    let tag = if lane.kind == Some(Kind::Screen) {
+        SCREEN_BIT
+    } else {
+        0
+    };
+    tokio::select! {
+        r = controls(tx, lane.local.clone(), &lane.io, tag) => r,
+        r = transmit(conn, lane.local.clone(), &lane.io, tag, rate) => r,
     }
 }
 
 // The state stream supersedes intermediate source transitions. Requests for
 // decoder refresh are coalesced, independent of frame delivery or backpressure.
 async fn controls(
-    mut tx: SendStream,
+    tx: &tokio::sync::Mutex<SendStream>,
     mut local: watch::Receiver<State>,
     io: &Buffers,
+    tag: u8,
 ) -> Result<()> {
     let mut next = Instant::now();
     loop {
@@ -496,7 +574,8 @@ async fn controls(
                 next = Instant::now() + DELTA;
             }
         }
-        timeout(IDR, tx.write_all(&msg))
+        msg[0] |= tag;
+        timeout(IDR, async { tx.lock().await.write_all(&msg).await })
             .await
             .map_err(|_| LOST)?
             .map_err(|_| LOST)?;
@@ -504,13 +583,17 @@ async fn controls(
 }
 
 struct Budget {
+    limit: usize,
     start: Instant,
     frames: usize,
     bytes: usize,
 }
 impl Budget {
-    fn new() -> Self {
+    fn new(lanes: usize) -> Self {
         Self {
+            // Allow two 60fps encoders plus short bursts. The byte ceiling,
+            // stream credit and QUIC send window remain per connection.
+            limit: if lanes > 1 { 150 } else { 90 },
             start: Instant::now(),
             frames: 0,
             bytes: 0,
@@ -518,46 +601,43 @@ impl Budget {
     }
     fn charge(&mut self, bytes: usize) -> Result<()> {
         if self.start.elapsed() >= Duration::from_secs(1) {
-            *self = Self::new();
+            self.start = Instant::now();
+            self.frames = 0;
+            self.bytes = 0;
         }
         self.bytes += bytes;
         self.frames += 1;
-        if self.frames > 90 || self.bytes > 4 * 1024 * 1024 {
+        if self.frames > self.limit || self.bytes > 4 * 1024 * 1024 {
             return Err(BAD.into());
         }
         Ok(())
     }
 }
 
-async fn updates(
-    mut rx: RecvStream,
-    peer: &watch::Sender<Option<State>>,
-    io: &Buffers,
-) -> Result<()> {
-    let mut rate = Budget::new();
-    let mut last = 0;
+async fn updates(mut rx: RecvStream, lanes: &[Lane]) -> Result<()> {
+    let mut rate = Budget::new(1);
     loop {
         let mut msg = [0; 9];
         rx.read_exact(&mut msg).await.map_err(|_| LOST)?;
         rate.charge(0)?;
         let epoch = u64::from_be_bytes(msg[1..].try_into().unwrap());
-        let source = match msg[0] {
+        let lane = lanes.get((msg[0] >> 7) as usize).ok_or(BAD)?;
+        let source = match msg[0] & !SCREEN_BIT {
             0 => Source::Off,
             1 => Source::Live(Kind::Camera),
             2 => Source::Live(Kind::Screen),
             3 => Source::Paused(Kind::Camera),
             4 => Source::Paused(Kind::Screen),
             5 if epoch == 0 => {
-                io.force_encoder.notify_one();
+                lane.io.force_encoder.notify_one();
                 continue;
             }
             _ => return Err(BAD.into()),
         };
-        if epoch <= last {
+        if !permits(lane.kind, source) || lane.peer.borrow().is_some_and(|s| epoch <= s.epoch) {
             return Err(BAD.into());
         }
-        last = epoch;
-        peer.send_replace(Some(State { epoch, source }));
+        lane.peer.send_replace(Some(State { epoch, source }));
     }
 }
 
@@ -585,12 +665,14 @@ impl Drop for Writing {
     }
 }
 
-async fn write(conn: &Connection, p: &Packet) -> Result<Writing> {
+async fn write(conn: &Connection, p: &Packet, tag: u8) -> Result<Writing> {
     let mut stream = Writing(conn.open_uni().await.map_err(|_| LOST)?);
     let tx = &mut stream.0;
     tx.set_priority(if p.frame.keyframe { -1 } else { -2 })
         .map_err(|_| LOST)?;
-    tx.write_all(&header(p)).await.map_err(|_| LOST)?;
+    let mut h = header(p);
+    h[28] |= tag;
+    tx.write_all(&h).await.map_err(|_| LOST)?;
     // Let the audio producer and cancellation run during IDR bursts even
     // when a local socket never exhausts its send window.
     for chunk in p.frame.data.chunks(16 * 1024) {
@@ -605,10 +687,11 @@ async fn transmit(
     conn: &Connection,
     mut local: watch::Receiver<State>,
     io: &Buffers,
+    tag: u8,
+    rate: &Mutex<Budget>,
 ) -> Result<()> {
     let mut pending = JoinSet::new();
     let mut encoder = Decoder::default();
-    let mut rate = Budget::new();
     loop {
         tokio::select! {
             biased;
@@ -622,7 +705,7 @@ async fn transmit(
             }
             p = io.outgoing.next(), if pending.len() < IN_FLIGHT as usize => {
                 if p.epoch != local.borrow().epoch { continue; }
-                if !encoder.accept(&p) || rate.charge(p.frame.data.len()).is_err() {
+                if !encoder.accept(&p) || rate.lock().unwrap().charge(p.frame.data.len()).is_err() {
                     encoder.last = None;
                     io.force_encoder.notify_one();
                     continue;
@@ -635,7 +718,7 @@ async fn transmit(
                         encoder = Decoder::default();
                         continue;
                     }
-                    r = timeout_at(p.deadline, write(conn, &p)) => r,
+                    r = timeout_at(p.deadline, write(conn, &p, tag)) => r,
                 };
                 if let Ok(Ok(stream)) = result {
                     let deadline = p.deadline + ACK_GRACE;
@@ -655,15 +738,14 @@ async fn transmit(
 
 async fn read(
     rx: &mut RecvStream,
+    h: &[u8; HEADER],
     peer: &mut watch::Receiver<Option<State>>,
     rate: &mut Budget,
     start: Instant,
 ) -> Result<Option<Packet>> {
-    let mut h = [0u8; HEADER];
-    rx.read_exact(&mut h).await.map_err(|_| LOST)?;
     let epoch = u64::from_be_bytes(h[..8].try_into().unwrap());
     let sequence = u64::from_be_bytes(h[8..16].try_into().unwrap());
-    let keyframe = match h[28] {
+    let keyframe = match h[28] & !SCREEN_BIT {
         0 => false,
         1 => true,
         _ => return Err(BAD.into()),
@@ -714,31 +796,39 @@ async fn read(
     .map_err(|_| LOST)?
 }
 
-async fn receive(
-    conn: &Connection,
-    mut peer: watch::Receiver<Option<State>>,
-    io: &Buffers,
-) -> Result<()> {
-    let mut rate = Budget::new();
-    let mut streams = Budget::new();
-    let mut seq = 0;
+async fn receive(conn: &Connection, lanes: &[Lane]) -> Result<()> {
+    let mut rate = Budget::new(lanes.len());
+    let mut streams = Budget::new(lanes.len());
+    let mut seq = [0; 2];
     loop {
         let mut rx = conn.accept_uni().await.map_err(|_| LOST)?;
         streams.charge(0)?;
         let start = Instant::now();
-        match timeout(IDR, read(&mut rx, &mut peer, &mut rate, start)).await {
-            Ok(Ok(Some(p))) => {
-                if p.sequence <= seq {
+        let mut h = [0; HEADER];
+        if !matches!(timeout(IDR, rx.read_exact(&mut h)).await, Ok(Ok(_))) {
+            // A reset before the tag reaches us could belong to either lane.
+            let _ = rx.stop(1u32.into());
+            for lane in lanes {
+                lane.io.ask_peer.notify_one();
+            }
+            continue;
+        }
+        let idx = (h[28] >> 7) as usize;
+        let lane = lanes.get(idx).ok_or(BAD)?;
+        let mut peer = lane.peer.subscribe();
+        match read(&mut rx, &h, &mut peer, &mut rate, start).await {
+            Ok(Some(p)) => {
+                if p.sequence <= seq[idx] {
                     return Err(BAD.into());
                 }
-                seq = p.sequence;
-                io.incoming.push(p);
+                seq[idx] = p.sequence;
+                lane.io.incoming.push(p);
             }
-            Ok(Ok(None)) => (),
-            Ok(Err(e)) if e.kind() == BAD => return Err(e),
+            Ok(None) => (),
+            Err(e) if e.kind() == BAD => return Err(e),
             _ => {
                 let _ = rx.stop(1u32.into());
-                io.ask_peer.notify_one();
+                lane.io.ask_peer.notify_one();
             }
         }
     }
@@ -752,13 +842,29 @@ mod tests {
     const ID: &str = "123456781234423481230123456789ab";
 
     async fn pair(life: Duration) -> Result<(VoiceSession, VoiceSession)> {
-        let a = VoiceEndpoint::bind_video_loopback(ID, 1, life).await?;
+        pair_with(life, None).await
+    }
+
+    async fn pair_with(
+        life: Duration,
+        legacy: Option<Role>,
+    ) -> Result<(VoiceSession, VoiceSession)> {
+        let mut a = VoiceEndpoint::bind_video_loopback(ID, 1, life).await?;
         let b = VoiceEndpoint::bind_video_loopback(ID, 1, life).await?;
+        // Force only the legacy peer's handshake to advertise /1. Both
+        // endpoints retain the original video transport configuration.
+        match legacy {
+            Some(Role::Answerer) => b.endpoint.set_alpns(vec![ALPN.to_vec()]),
+            Some(Role::Caller) => a.visual = false,
+            None => (),
+        }
         let (left, right) = (a.addr(), b.addr());
-        tokio::try_join!(
+        let (mut a, b) = tokio::try_join!(
             a.connect(Role::Caller, right.id, right),
             b.connect(Role::Answerer, left.id, left)
-        )
+        )?;
+        a.endpoint.visual = true;
+        Ok((a, b))
     }
 
     async fn tracks(a: &VoiceSession, b: &VoiceSession) -> Result<(VideoTrack, VideoTrack)> {
@@ -924,8 +1030,9 @@ mod tests {
 
     #[tokio::test]
     async fn full_bursts_in_both_directions_alongside_voice() -> Result<()> {
-        let (a, b) = pair(SETUP).await?;
+        let (a, b) = pair_with(SETUP, Some(Role::Caller)).await?;
         let (mut left, mut right) = tracks(&a, &b).await?;
+        assert!(left.take_screen().is_none() && right.take_screen().is_none());
         let visuals = async {
             let start = Instant::now();
             for (track, kind) in [(&left, Kind::Camera), (&right, Kind::Screen)] {
@@ -976,8 +1083,9 @@ mod tests {
 
     #[tokio::test]
     async fn reset_stall_burst_and_source_change_recover_at_idr() -> Result<()> {
-        let (a, b) = pair(SETUP).await?;
+        let (a, b) = pair_with(SETUP, Some(Role::Answerer)).await?;
         let (mut left, mut right) = tracks(&a, &b).await?;
+        assert!(left.take_screen().is_none() && right.take_screen().is_none());
         let sender = left.sender();
         let live = Source::Live(Kind::Camera);
         sender.set_source(live)?;
@@ -1033,6 +1141,119 @@ mod tests {
         assert!(event(&mut right).await.is_err());
         a.send(b"still talking")?;
         assert_eq!(b.recv().await?, b"still talking");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simultaneous_duplex_tracks_keep_independent_epochs_and_voice() -> Result<()> {
+        use Kind::{Camera, Screen};
+        let (a, b) = pair(SETUP).await?;
+        let (mut ac, mut bc) = tracks(&a, &b).await?;
+        let mut ascreen = ac.take_screen().unwrap();
+        let mut bscreen = bc.take_screen().unwrap();
+        assert!(ac.take_screen().is_none());
+        for screen in [&mut ascreen, &mut bscreen] {
+            assert_eq!(event(screen).await?, Event::Ready);
+            assert!(screen.set_source(Source::Live(Camera)).is_err());
+        }
+        assert!(ac.set_source(Source::Live(Screen)).is_err());
+        for (track, kind) in [
+            (&ac, Camera),
+            (&bc, Camera),
+            (&ascreen, Screen),
+            (&bscreen, Screen),
+        ] {
+            track.set_source(Source::Live(kind))?;
+        }
+        for (track, kind) in [
+            (&mut ac, Camera),
+            (&mut bc, Camera),
+            (&mut ascreen, Screen),
+            (&mut bscreen, Screen),
+        ] {
+            assert_eq!(event(track).await?, Event::Source(Source::Live(kind)));
+        }
+        let pictures = async {
+            // The sequence, timestamp and epoch overlap on both tracks.
+            // Distinct byte counts prove each picture reaches its own sink.
+            let begin = Instant::now();
+            for i in 1..=60 {
+                sleep_until(begin + Duration::from_micros((i - 1) * 16667)).await;
+                // Together the two initial IDRs exceed the shared flow window.
+                let extra = if i == 1 { MAX_AU - 5120 } else { 0 };
+                ac.send(au(Camera, i, i == 1, extra + 2048))?;
+                bc.send(au(Camera, i, i == 1, extra + 3072))?;
+                ascreen.send(au(Screen, i, i == 1, extra + 4096))?;
+                bscreen.send(au(Screen, i, i == 1, extra + 5120))?;
+                for (track, kind, len) in [
+                    (&mut ac, Camera, 3072),
+                    (&mut bc, Camera, 2048),
+                    (&mut ascreen, Screen, 5120),
+                    (&mut bscreen, Screen, 4096),
+                ] {
+                    assert!(
+                        event(track).await? == Event::Frame(au(kind, i, i == 1, extra + len)),
+                        "missing {kind:?} frame {i}"
+                    );
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        };
+        tokio::try_join!(audio(&a, &b), pictures)?;
+
+        // Stop sharing while a dependent camera picture is in flight.
+        ascreen.set_source(Source::Off)?;
+        assert!(ascreen.send(au(Screen, 61, true, 64)).is_err());
+        ac.send(au(Camera, 61, false, 64))?;
+        assert_eq!(event(&mut bscreen).await?, Event::Source(Source::Off));
+        assert_eq!(
+            event(&mut bc).await?,
+            Event::Frame(au(Camera, 61, false, 64))
+        );
+
+        // The other direction can stop camera and request a screen refresh.
+        bc.set_source(Source::Off)?;
+        assert_eq!(event(&mut ac).await?, Event::Source(Source::Off));
+        ascreen.request_keyframe()?;
+        assert_eq!(event(&mut bscreen).await?, Event::KeyframeRequested);
+        bscreen.send(au(Screen, 61, true, 64))?;
+        assert_eq!(
+            event(&mut ascreen).await?,
+            Event::Frame(au(Screen, 61, true, 64))
+        );
+
+        let held = ac.sender();
+        drop(ascreen);
+        assert!(held.send(au(Camera, 62, true, 64)).is_err());
+        assert!(event(&mut bscreen).await.is_err());
+        assert!(event(&mut bc).await.is_err());
+        a.send(b"voice only")?;
+        assert_eq!(b.recv().await?, b"voice only");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_track_control_closes_only_video() -> Result<()> {
+        for (legacy, code) in [
+            // /1 never accepts the second lane, even for a valid Live(Screen).
+            (Some(Role::Answerer), SCREEN_BIT | 2),
+            // /2 never accepts camera on the screen lane or vice versa.
+            (None, SCREEN_BIT | 1),
+            (None, 2),
+        ] {
+            let (a, b) = pair_with(SETUP, legacy).await?;
+            let mut primary = b.start_video()?;
+            let mut screen = primary.take_screen();
+            let (mut tx, _rx) = negotiate(&a.connection).await?;
+            assert_eq!(event(&mut primary).await?, Event::Ready);
+            tx.write_all(&[code, 0, 0, 0, 0, 0, 0, 0, 1]).await.unwrap();
+            assert!(event(&mut primary).await.is_err());
+            if let Some(track) = &mut screen {
+                assert!(event(track).await.is_err());
+            }
+            b.send(b"voice")?;
+            assert_eq!(a.recv().await?, b"voice");
+        }
         Ok(())
     }
 

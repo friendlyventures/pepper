@@ -94,11 +94,33 @@ internal object CallVideoCodecs {
   private fun decode(w: Int, h: Int) = codecs.any { (encode, sizes) ->
     !encode && sizes.isSizeSupported(w, h) && sizes.isSizeSupported(h, w)
   }
+  private fun supports(caps: MediaCodecInfo.VideoCapabilities, w: Int, h: Int, fps: Int) =
+    runCatching {
+      caps.areSizeAndRateSupported(w, h, fps.toDouble()) &&
+        caps.areSizeAndRateSupported(h, w, fps.toDouble())
+    }.getOrDefault(false)
+
+  fun canEncode(w: Int, h: Int, fps: Int, rate: Int) =
+    encoders.any { supports(it, w, h, fps) && it.bitrateRange.contains(rate) }
+
+  val cameraReceive by lazy {
+    CameraTier.mask { tier ->
+      codecs.any { (encode, sizes) -> !encode && supports(sizes, tier.width, tier.height, tier.fps) }
+    }
+  }
   val cameraHD by lazy { encoders.any { it.isSizeSupported(1280, 720) && it.isSizeSupported(720, 1280) } }
   val camera by lazy {
     decode(1280, 720) && (cameraHD || encoders.any { it.isSizeSupported(640, 480) && it.isSizeSupported(480, 640) })
   }
   val receiveScreen by lazy { decode(1920, 1080) }
+  val screenReceive by lazy {
+    ScreenTier.mask(60f) { tier ->
+      val small = tier == ScreenTier.COMPACT
+      codecs.any { (encode, sizes) ->
+        !encode && supports(sizes, if (small) 1280 else 1920, if (small) 720 else 1080, tier.fps)
+      }
+    }
+  }
   fun screenSize(width: Int, height: Int) = ScreenSize.choose(width, height) { w, h ->
     encoders.any { it.areSizeAndRateSupported(w, h, 30.0) }
   }
@@ -199,6 +221,7 @@ internal class AndroidVideoEncoder(
   private var height = 0
   private var rotation = 0
   private var bitrate = 0
+  private var frameRate = 30
   private var previous = -1L
 
   // Draw once on the encoder worker into the borrowed input Surface, set the
@@ -207,14 +230,15 @@ internal class AndroidVideoEncoder(
   // preview separate. Accepted submissions always invoke release, even on close.
   // If false, the caller still owns the frame. Keep requesting IDR until emitted.
   fun submit(width: Int, height: Int, ptsUs: Long, bitrate: Int, rotation: Int = 0,
-             forceIDR: Boolean = false, release: () -> Unit = {},
+             forceIDR: Boolean = false, release: () -> Unit = {}, fps: Int = 30,
              draw: (Surface, Long) -> Boolean): Boolean {
     if (!VideoAnnexB.validSize(width, height) || ptsUs !in 0L..Long.MAX_VALUE / 1000 ||
-        bitrate <= 0 || rotation !in 0..270 || rotation % 90 != 0) return false
+        bitrate <= 0 || fps !in 15..60 || rotation !in 0..270 || rotation % 90 != 0) return false
     return worker.submit(release = release) {
       val result = try {
         if (width != this.width || height != this.height || rotation != this.rotation ||
-            ptsUs <= previous) reset()
+            fps != frameRate || ptsUs <= previous) reset()
+        frameRate = fps
         this.width = width
         this.height = height
         this.rotation = rotation
@@ -244,12 +268,15 @@ internal class AndroidVideoEncoder(
   }
 
   private fun create(rate: Int) = openCodec(width, height, null) { format, caps ->
+    if (frameRate > 30) {
+      check(caps.videoCapabilities?.areSizeAndRateSupported(width, height, frameRate.toDouble()) == true)
+    }
     val profile = MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline
     format.setInteger(MediaFormat.KEY_PROFILE, if (caps.profileLevels.any { it.profile == profile })
       profile else MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
     format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
     format.setInteger(MediaFormat.KEY_BIT_RATE, rate)
-    format.setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+    format.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
     format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4)
     if (Build.VERSION.SDK_INT >= 26) format.setInteger(MediaFormat.KEY_LATENCY, 0)
     if (Build.VERSION.SDK_INT >= 29) format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)

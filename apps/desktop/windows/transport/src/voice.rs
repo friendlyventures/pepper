@@ -138,7 +138,7 @@ fn homes(handle: u64, requests: Receiver<(u32, String)>, replies: Replies) {
 
 pub(super) fn run() {
     // Backpressure on stdout cannot stall the real-time audio loop.
-    let (out, lines) = sync_channel::<Vec<u8>>(12);
+    let (out, lines) = sync_channel::<Vec<u8>>(24);
     thread::spawn(move || {
         let mut output = io::stdout().lock();
         for line in lines {
@@ -157,7 +157,9 @@ pub(super) fn run() {
         all(windows, feature = "visual-call"),
         all(target_os = "linux", feature = "linux-visual")
     ))]
-    let (video, visuals) = sync_channel(12);
+    // Four two-slot command lanes plus upgrade, three stops and
+    // independent receive revocations. Keep these bounded under pressure.
+    let (video, visuals) = sync_channel(14);
     let (tx, rx) = sync_channel(4);
     thread::spawn(move || {
         let mut input = io::stdin().lock();

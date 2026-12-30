@@ -1,4 +1,5 @@
 import AVFoundation
+import VideoToolbox
 #if os(iOS)
 import UIKit
 #endif
@@ -77,6 +78,17 @@ private struct VideoPort {
     let ready, keyframe: Bool
     let generation, epoch, remoteEpoch: UInt64
     let local, remote: String
+    let dual: Bool
+  }
+
+  struct Snapshot {
+    let camera, screen: Status
+    var generation: UInt64 { camera.generation }
+    var dual: Bool { camera.dual && screen.dual }
+    var remote: String {
+      if screen.remote == "screen" { return "screen" }
+      return camera.remote == "camera" ? "camera" : "off"
+    }
   }
 
   private func command<T: Decodable>(_ json: String) -> T? {
@@ -99,16 +111,36 @@ private struct VideoPort {
     let _: [String: Bool]? = command(#"{"op":"detach"}"#)
   }
 
-  func status() -> Status? { command(#"{"op":"status"}"#) }
+  func status(_ track: String) -> Status? {
+    command(#"{"op":"status","track":"\#(track)"}"#)
+  }
 
-  func source(_ name: String, generation: UInt64) -> UInt64? {
+  func snapshot() -> Snapshot? {
+    guard let camera = status("camera"), camera.ready,
+          let screen = status("screen"), screen.ready,
+          camera.generation == screen.generation else { return nil }
+    return Snapshot(camera: camera, screen: screen)
+  }
+
+  func quality(_ generation: UInt64, mode: String, send: UInt8, receive: UInt8,
+               pressure: Bool, presented: UInt32) -> CameraQuality? {
+    command(#"{"op":"quality","generation":\#(generation),"mode":"\#(mode)","send":\#(send),"receive":\#(receive),"pressure":\#(pressure),"presented":\#(presented)}"#)
+  }
+
+  func screenQuality(_ generation: UInt64, send: UInt8, receive: UInt8,
+                     pressure: Bool, presented: UInt32) -> ScreenQuality? {
+    command(#"{"op":"screenQuality","generation":\#(generation),"send":\#(send),"receive":\#(receive),"pressure":\#(pressure),"presented":\#(presented)}"#)
+  }
+
+  func source(_ track: String, enabled: Bool = true, generation: UInt64) -> UInt64? {
+    let name = enabled ? track : "off"
     let result: [String: UInt64]? = command(
-      #"{"op":"source","generation":\#(generation),"source":"\#(name)"}"#)
+      #"{"op":"source","track":"\#(track)","generation":\#(generation),"source":"\#(name)"}"#)
     return result?["epoch"]
   }
 
-  func requestIDR(_ generation: UInt64) {
-    let _: [String: Bool]? = command(#"{"op":"keyframe","generation":\#(generation)}"#)
+  func requestIDR(_ generation: UInt64, track: String) {
+    let _: [String: Bool]? = command(#"{"op":"keyframe","track":"\#(track)","generation":\#(generation)}"#)
   }
 
   func send(_ frame: AppleVideoEncoder.Frame, generation: UInt64, epoch: UInt64, kind: UInt8 = 1) -> Bool {
@@ -134,6 +166,7 @@ private struct VideoPort {
   }
 
   nonisolated static let inactive: [String: Any] = [
+    "dual": false, "localCamera": false, "remoteCamera": false,
     "ready": false, "generation": 0, "local": "off", "remote": "off"
   ]
 
@@ -142,6 +175,13 @@ private struct VideoPort {
   // Called only after the authenticated owner response confirms the pair.
   // No source or device is requested here. Wait for mutual transport readiness.
   nonisolated static func upgrade(_ handle: UInt64) -> Bool { VideoPort(handle: handle).upgrade() }
+
+  private static var mode = "auto"
+  static func chooseCameraQuality(_ value: String) -> Bool {
+    guard ["auto", "save", "hd"].contains(value) else { return false }
+    mode = value
+    return true
+  }
 
   private let id: String
   private let port: VideoPort
@@ -153,18 +193,55 @@ private struct VideoPort {
   private var generation: UInt64 = 0
   private var epoch: UInt64?
   private var camera: AppleCamera?
+  typealias ScreenFactory = (@escaping () -> Bool, @escaping () -> ((AppleVideoEncoder.Frame) -> Bool)?,
+                             @escaping () -> Void) -> any AppleScreenSelection
+  private let makeScreen: ScreenFactory
+  private var screen: (any AppleScreenSelection)?
+  private var screenAttempt = 0
   #if os(iOS)
-  private var screen: (any IOSScreenSelection)?
+  private var picture: CallPicture?
+  private var lockObserver: NSObjectProtocol?
+  private var locked = false
+
+  private var mayReceive: Bool {
+    !locked && UIApplication.shared.isProtectedDataAvailable && (foreground || picture?.presenting == true)
+  }
+
+  func startPicture(_ resolve: @escaping AppleVoiceSession.Resolve) {
+    guard canStart, !locked, UIApplication.shared.applicationState == .active, let picture,
+          let state = reconcile(), state.remote == "camera" || state.remote == "screen",
+          remoteSize != nil else { resolve(false); return }
+    picture.update(size: remoteSize, foreground: true, receiving: true)
+    picture.start(resolve)
+  }
+
+  func stopPicture() -> Bool { picture?.stop() ?? false }
+
+  private func pictureChanged() {
+    guard !closed else { return }
+    if mayReceive {
+      timer?.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(8))
+      if picture?.presenting == true, let state = reconcile(), state.remote == "screen" {
+        nextRefresh = .now() + .seconds(1)
+        port.requestIDR(generation, track: "screen")
+      }
+    } else {
+      clearRemote()
+      if screen == nil { timer?.schedule(deadline: .distantFuture) }
+    }
+  }
   #else
-  private var screen: CallScreen?
+  private var mayReceive: Bool { foreground }
   private var privacy: CapturePrivacy?
+  private var displayActivity: CallActivity?
+  private var lastStatus = ContinuousClock.now
   #endif
 
   private var canStart: Bool {
     #if os(macOS)
     foreground && privacy?.permitsStart == true
     #else
-    foreground && UIApplication.shared.isProtectedDataAvailable
+    foreground && !locked && UIApplication.shared.isProtectedDataAvailable
     #endif
   }
   private var screenEpoch: UInt64?
@@ -172,22 +249,54 @@ private struct VideoPort {
   private var position: AVCaptureDevice.Position = .front
   private var attempt = 0
   private var completion: AppleVoiceSession.Resolve?
-  private var remoteEpoch: UInt64?
-  private var remoteSource: String?
+  private var cameraReceiver: VideoReceiver?
+  private var screenReceiver: VideoReceiver?
   private var remoteSize: CGSize?
   private var nextRefresh = DispatchTime.now()
-  private var receiver: VideoReceiver?
+  private var nextQuality = DispatchTime.now()
+  private var cameraPresented: UInt32 = 0
+  private var cameraDrops = 0
+  private var screenPresented: UInt32 = 0
+  private var screenDrops = 0
+  private var reader: VideoReader?
   private let pullQueue = DispatchQueue(label: "com.pepper.video.receive", qos: .userInitiated)
 
   init(id: String, handle: UInt64, permission: AppleCamera.Permission = .system,
-       notifications: NotificationCenter? = nil,
+       notifications: NotificationCenter? = nil, makeScreen: ScreenFactory? = nil,
        makeSource: @escaping () -> AppleCameraSource = { AppleCameraCapture() }) {
     self.id = id
     port = VideoPort(handle: handle)
     self.permission = permission
     self.makeSource = makeSource
-    #if os(macOS)
+    self.makeScreen = makeScreen ?? { valid, selected, stopped in
+      #if os(iOS)
+      if #available(iOS 27, *) {
+        return CallScreen(valid: valid, selected: selected, stopped: stopped)
+      }
+      return LegacyScreen(valid: valid, selected: selected, stopped: stopped)
+      #else
+      return CallScreen(valid: valid, selected: selected, stopped: stopped)
+      #endif
+    }
+    #if os(iOS)
+    if CallPicture.supported {
+      picture = CallPicture(id: id) { [weak self] in self?.pictureChanged() }
+    }
+    lockObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.locked = true
+        self.stopScreen(signal: true)
+        self.picture?.invalidate()
+        self.stopCamera(signal: true)
+        self.clearRemote()
+      }
+    }
+    #else
     privacy = CapturePrivacy(notifications: notifications) { [weak self] in
+      self?.displayActivity = nil
       self?.stopScreen(signal: true)
       self?.stopCamera(signal: true)
     }
@@ -202,8 +311,13 @@ private struct VideoPort {
   func close() {
     guard !closed else { return }
     closed = true
-    #if os(macOS)
+    #if os(iOS)
+    if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
+    picture?.invalidate()
+    picture = nil
+    #else
     privacy = nil
+    displayActivity = nil
     #endif
     timer?.cancel()
     timer = nil
@@ -221,24 +335,40 @@ private struct VideoPort {
     guard !closed, foreground != value else { return }
     foreground = value
     if !value {
+      #if os(macOS)
+      displayActivity = nil
+      #endif
       stopCamera(signal: true)
-      clearRemote()
+      if !mayReceive { clearRemote() }
+      else { PepperCallVideo.show(nil, id: id, local: false, cameraOnly: true) }
       if selection != nil { stopScreen(signal: true) }
-      if screen == nil { timer?.schedule(deadline: .distantFuture) }
+      if !mayReceive && screen == nil { timer?.schedule(deadline: .distantFuture) }
     } else {
+      #if os(iOS)
+      locked = false
+      #endif
       timer?.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(8))
-      if let state = reconcile(), state.remote == "camera" || state.remote == "screen" {
-        port.requestIDR(generation)
+      if let state = reconcile() {
+        if state.camera.remote == "camera" { port.requestIDR(generation, track: "camera") }
+        if state.screen.remote == "screen" { port.requestIDR(generation, track: "screen") }
       }
     }
   }
 
   func status() -> [String: Any] {
     guard let snapshot = reconcile() else { return Self.inactive }
-    var local = camera?.state == .sending ? "camera" : "off"
-    if screenEpoch != nil { local = "screen" }
+    #if os(macOS)
+    lastStatus = .now
+    #endif
+    let localCamera = camera?.state == .sending
+    let local = screenEpoch != nil ? "screen" : localCamera ? "camera" : "off"
     var result: [String: Any] = ["ready": true, "generation": generation, "local": local,
-      "remote": ["camera", "screen"].contains(snapshot.remote) ? snapshot.remote : "off"]
+      "remote": snapshot.remote, "dual": snapshot.dual, "localCamera": localCamera,
+      "remoteCamera": snapshot.camera.remote == "camera"]
+    #if os(iOS)
+    if picture?.active == true { result["pictureActive"] = true }
+    if foreground && mayReceive && picture?.takeRestoreRequest() == true { result["restorePicture"] = true }
+    #endif
     if let remoteSize {
       result["remoteWidth"] = Int(remoteSize.width)
       result["remoteHeight"] = Int(remoteSize.height)
@@ -247,22 +377,23 @@ private struct VideoPort {
   }
 
   // A new generation never inherits a permission callback, camera or frame.
-  private func reconcile() -> VideoPort.Status? {
+  private func reconcile() -> VideoPort.Snapshot? {
     guard !closed else { return nil }
-    let state = port.status()
-    let next = state?.ready == true ? state?.generation ?? 0 : 0
+    let state = port.snapshot()
+    let next = state?.generation ?? 0
     if next != generation {
+      #if os(iOS)
+      picture?.invalidate()
+      #endif
       generation = next
       stopScreen()
       stopCamera()
       clearRemote()
     }
     guard let state, next != 0 else { return nil }
-    if let screenEpoch, state.epoch != screenEpoch || state.local != "screen" { stopScreen() }
-    if let epoch, state.epoch != epoch || state.local != "camera" { stopCamera() }
-    if let remoteEpoch, state.remoteEpoch != remoteEpoch || state.remote != remoteSource {
-      clearRemote()
-    }
+    if let screenEpoch, state.screen.epoch != screenEpoch || state.screen.local != "screen" { stopScreen() }
+    if let epoch, state.camera.epoch != epoch || state.camera.local != "camera" { stopCamera() }
+    if mayReceive { updateReceivers(state) }
     return state
   }
 
@@ -272,8 +403,9 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard screen == nil, permission.present(.front) else { resolve(false); return }
-    guard canStart, reconcile() != nil, camera == nil, completion == nil else { resolve(false); return }
+    guard canStart, let state = reconcile(), state.camera.local == "off",
+          state.dual || screen == nil, camera == nil, completion == nil, permission.present(.front)
+    else { resolve(false); return }
     completion = resolve
     attempt += 1
     let ticket = attempt
@@ -291,7 +423,8 @@ private struct VideoPort {
   }
 
   private func startCamera(_ ticket: Int) {
-    guard canStart, reconcile() != nil, attempt == ticket, permission.present(.front),
+    guard canStart, let state = reconcile(), state.dual || screen == nil, state.camera.local == "off",
+          attempt == ticket, permission.present(.front),
           permission.status() == .authorized,
           let epoch = port.source("camera", generation: generation) else { stopCamera(); return }
     self.epoch = epoch
@@ -345,9 +478,9 @@ private struct VideoPort {
 
   private func stopCamera(signal: Bool = false) {
     attempt += 1
-    if signal, let epoch, let current = port.status(), current.generation == generation,
+    if signal, let epoch, let current = port.status("camera"), current.generation == generation,
        current.epoch == epoch, current.local == "camera" {
-      _ = port.source("off", generation: generation)
+      _ = port.source("camera", enabled: false, generation: generation)
     }
     epoch = nil
     camera?.close()
@@ -362,18 +495,22 @@ private struct VideoPort {
       resolve(true)
       return
     }
-    guard canStart, reconcile()?.local == "off", screen == nil, camera == nil, completion == nil else {
+    guard canStart, let state = reconcile(), state.screen.local == "off", screen == nil,
+          state.dual || (camera == nil && completion == nil) else {
       resolve(false)
       return
     }
+    screenAttempt += 1
+    let ticket = screenAttempt
     let authorized = generation
     let valid = { [weak self] in
-      guard let self, let state = self.port.status() else { return false }
+      guard let self, self.screenAttempt == ticket, let state = self.port.status("screen") else { return false }
       return !self.closed && state.ready && state.generation == authorized
     }
     let selected: () -> ((AppleVideoEncoder.Frame) -> Bool)? = { [weak self] in
-      guard let self, let callback = self.selection,
-            self.reconcile()?.local == "off", self.generation == authorized,
+      guard let self, self.screenAttempt == ticket, self.canStart, let callback = self.selection,
+            let state = self.reconcile(), self.generation == authorized, state.screen.local == "off",
+            state.dual || (self.camera == nil && self.completion == nil),
             let token = self.port.source("screen", generation: authorized) else { return nil }
       self.screenEpoch = token
       self.selection = nil
@@ -382,17 +519,10 @@ private struct VideoPort {
         port.send(frame, generation: authorized, epoch: token, kind: 2)
       }
     }
-    let stopped: () -> Void = { [weak self] in self?.stopScreen(signal: true) }
-    #if os(iOS)
-    let chooser: any IOSScreenSelection
-    if #available(iOS 27, *) {
-      chooser = CallScreen(valid: valid, selected: selected, stopped: stopped)
-    } else {
-      chooser = LegacyScreen(valid: valid, selected: selected, stopped: stopped)
-    }
-    #else
-    let chooser = CallScreen(valid: valid, selected: selected, stopped: stopped)
-    #endif
+    let chooser = makeScreen(valid, selected, { [weak self] in
+      guard let self, self.screenAttempt == ticket else { return }
+      self.stopScreen(signal: true)
+    })
     selection = resolve
     screen = chooser
     chooser.present()
@@ -403,53 +533,154 @@ private struct VideoPort {
   }
 
   private func stopScreen(signal: Bool = false) {
-    if signal, let screenEpoch, let current = port.status(), current.generation == generation,
+    screenAttempt += 1
+    if signal, let screenEpoch, let current = port.status("screen"), current.generation == generation,
        current.epoch == screenEpoch, current.local == "screen" {
-      _ = port.source("off", generation: generation)
+      _ = port.source("screen", enabled: false, generation: generation)
     }
     screenEpoch = nil
     screen?.close()
     screen = nil
-    if !foreground { timer?.schedule(deadline: .distantFuture) }
+    if !foreground && !mayReceive { timer?.schedule(deadline: .distantFuture) }
     let resolve = selection
     selection = nil
     resolve?(false)
   }
 
   private func clearRemote() {
-    receiver?.close()
-    receiver = nil
-    remoteEpoch = nil
-    remoteSource = nil
+    reader?.close()
+    reader = nil
+    cameraReceiver?.close()
+    screenReceiver?.close()
+    cameraReceiver = nil
+    screenReceiver = nil
+    cameraPresented = 0
+    cameraDrops = 0
+    screenPresented = 0
+    screenDrops = 0
     remoteSize = nil
     PepperCallVideo.show(nil, id: id, local: false)
+    PepperCallVideo.show(nil, id: id, local: false, cameraOnly: true)
+  }
+
+  // A source may arrive or retire without changing the other track's
+  // publication. Retain that decoder and its H.264 reference frames.
+  private func updateReceivers(_ state: VideoPort.Snapshot) {
+    let cameraEpoch = state.camera.remote == "camera" ? state.camera.remoteEpoch : nil
+    let screenEpoch = state.screen.remote == "screen" ? state.screen.remoteEpoch : nil
+    let cameraChanged = cameraReceiver?.epoch != cameraEpoch
+    let screenChanged = screenReceiver?.epoch != screenEpoch
+    guard cameraChanged || screenChanged else { return }
+    reader?.close()
+    reader = nil
+    if screenChanged || screenEpoch == nil {
+      remoteSize = nil
+      PepperCallVideo.show(nil, id: id, local: false)
+    }
+    if cameraChanged || screenEpoch == nil {
+      PepperCallVideo.show(nil, id: id, local: false, cameraOnly: true)
+    }
+    if cameraChanged {
+      cameraReceiver?.close()
+      cameraPresented = 0
+      cameraDrops = 0
+      cameraReceiver = cameraEpoch.map { receive(state.camera, epoch: $0) }
+    }
+    if screenChanged {
+      screenReceiver?.close()
+      screenPresented = 0
+      screenDrops = 0
+      nextRefresh = .now()
+      screenReceiver = screenEpoch.map { receive(state.screen, epoch: $0) }
+    }
+    if cameraReceiver != nil || screenReceiver != nil {
+      reader = VideoReader(queue: pullQueue, port: port, camera: cameraReceiver, screen: screenReceiver)
+    }
+  }
+
+  private func receive(_ track: VideoPort.Status, epoch: UInt64) -> VideoReceiver {
+    VideoReceiver(port: port, state: track) { [weak self] pixels in
+      guard let self, self.mayReceive, let state = self.reconcile(),
+            state.generation == track.generation else { return }
+      let camera = track.remote == "camera"
+      let current = camera ? state.camera : state.screen
+      guard current.remote == track.remote, current.remoteEpoch == epoch else { return }
+      // The primary surface always follows the screen. A camera inset is
+      // independent of both the shared content's zoom and the local preview.
+      let inset = camera && state.remote == "screen"
+      guard !inset || self.foreground else { return }
+      if PepperCallVideo.show(pixels, id: self.id, local: false, cameraOnly: inset) {
+        if !inset { self.remoteSize = CVImageBufferGetCleanRect(pixels).size }
+        if camera { self.cameraPresented &+= 1 }
+        else { self.screenPresented &+= 1 }
+      } else if PepperCallVideo.needsPresentation(self.id, cameraOnly: inset) {
+        if camera { self.cameraDrops += 1 }
+        else { self.screenDrops += 1 }
+      }
+    }
+  }
+
+  private func updateQuality(_ state: VideoPort.Snapshot) {
+    guard .now() >= nextQuality else { return }
+    nextQuality = .now() + .milliseconds(500)
+    let visibleCamera = state.remote == "screen" ? foreground && mayReceive : mayReceive
+    let fps = state.camera.remote == "camera" && visibleCamera
+      ? PepperCallVideo.receiverFPS(id, cameraOnly: state.remote == "screen") : 0
+    let send = camera?.tiers ?? 0
+    let thermal = ProcessInfo.processInfo.thermalState
+    let stressed = thermal == .serious || thermal == .critical
+    if screenEpoch != nil || state.remote == "screen" {
+      let visible = state.remote == "screen" && mayReceive ? PepperCallVideo.receiverFPS(id) : 0
+      let fast = visible >= 60 && VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
+      let tiers: UInt8 = visible == 0 ? 0 : fast ? 7 : 3
+      let pressure = stressed || screenDrops >= 2 || screen?.overloaded == true
+      if let next = port.screenQuality(generation, send: screen?.tiers ?? 0, receive: tiers,
+                                       pressure: pressure, presented: screenPresented) {
+        screen?.adapt(next)
+      }
+      screenDrops = 0
+    }
+    guard send != 0 || state.camera.remote == "camera" else { return }
+    let receive: UInt8 = fps == 0 ? 0 : !VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) ? 3 : fps >= 60 ? 31 : 11
+    let backlog = camera?.consumePressure() ?? false
+    let quality = port.quality(generation, mode: Self.mode, send: send, receive: receive,
+                               pressure: stressed || backlog || cameraDrops >= 2, presented: cameraPresented)
+    cameraDrops = 0
+    if let quality { camera?.adapt(quality) }
   }
 
   private func poll() {
     let state = reconcile()
-    if state?.keyframe == true {
-      camera?.requestIDR()
-      screen?.requestIDR()
+    if let state { updateQuality(state) }
+    if state?.camera.keyframe == true { camera?.requestIDR() }
+    if state?.screen.keyframe == true { screen?.requestIDR() }
+    #if os(macOS)
+    // A negotiated track, pending permission or open picker has no media.
+    // A presenter can work in another app while sharing a static screen.
+    let publishing = screenEpoch != nil || camera?.state == .sending
+    let viewing = (cameraReceiver != nil || screenReceiver != nil) && PepperCallVideo.remoteVisible(id)
+    if canStart && state != nil && (publishing || viewing) && ContinuousClock.now - lastStatus <= .seconds(45) {
+      if displayActivity == nil {
+        displayActivity = CallActivity(.idleDisplaySleepDisabled, reason: "Pepper video or screen sharing")
+      }
+    } else {
+      displayActivity = nil
     }
-    guard foreground else { return }
+    #endif
+    #if os(iOS)
+    picture?.update(size: remoteSize, foreground: foreground && mayReceive,
+                    receiving: state?.remote == "camera" || state?.remote == "screen")
+    #endif
+    guard mayReceive else {
+      if reader != nil { clearRemote() }
+      if !foreground && screen == nil { timer?.schedule(deadline: .distantFuture) }
+      return
+    }
     // A static display may never change after we mount or restore the
     // video view. Request one fresh IDR instead of retaining private pixels.
-    if let state, state.remote == "screen", receiver != nil, .now() >= nextRefresh,
-       PepperCallVideo.needsPresentation(id) {
+    if screenReceiver != nil, .now() >= nextRefresh, PepperCallVideo.needsPresentation(id) {
       nextRefresh = .now() + .seconds(1)
-      port.requestIDR(generation)
-    }
-    guard let state, receiver == nil, state.remote == "camera" || state.remote == "screen" else { return }
-    remoteEpoch = state.remoteEpoch
-    remoteSource = state.remote
-    receiver = VideoReceiver(queue: pullQueue, port: port, state: state) { [weak self] pixels in
-      guard let self, self.foreground, self.reconcile() != nil, self.generation == state.generation,
-            self.remoteEpoch == state.remoteEpoch, self.remoteSource == state.remote else { return }
-      // Publish only the checked clean aperture accepted by a native surface.
-      // An offer, decoded but dropped packet, or view bounds cannot set zoom.
-      if PepperCallVideo.show(pixels, id: self.id, local: false) {
-        self.remoteSize = CVImageBufferGetCleanRect(pixels).size
-      }
+      port.requestIDR(generation, track: "screen")
     }
   }
 }
@@ -487,21 +718,19 @@ private final class LatestVideoFrame {
   }
 }
 
-private final class VideoReceiver {
+// One consumer owns the interleaved FFI read. Two competing timers could
+// take each other's frames, particularly the first IDR of a static share.
+private final class VideoReader {
   private let port: VideoPort
-  private let state: VideoPort.Status
-  private let decoder: AppleVideoDecoder
-  private let frames = LatestVideoFrame()
+  private let camera, screen: VideoReceiver?
   private let timer: DispatchSourceTimer
   private var buffer = [UInt8](repeating: 0, count: VideoAnnexB.limit)
+  private var invalid = Set<UInt8>()
 
-  init(queue: DispatchQueue, port: VideoPort, state: VideoPort.Status,
-       display: @escaping @MainActor (CVPixelBuffer) -> Void) {
+  init(queue: DispatchQueue, port: VideoPort, camera: VideoReceiver?, screen: VideoReceiver?) {
     self.port = port
-    self.state = state
-    decoder = AppleVideoDecoder(output: { [frames] pixels, _, _ in
-      frames.submit(pixels, display: display)
-    }, needsIDR: { port.requestIDR(state.generation) })
+    self.camera = camera
+    self.screen = screen
     timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self] in self?.read() }
     timer.schedule(deadline: .now(), repeating: .milliseconds(12), leeway: .milliseconds(2))
@@ -509,29 +738,53 @@ private final class VideoReceiver {
   }
 
   private func read() {
-    var meta = PepperVideoMetadata()
-    let count = pepper_voice_video_read(port.handle, &meta, &buffer, buffer.count)
-    guard count > 0 else { return }
-    guard meta.generation == state.generation, meta.epoch == state.remoteEpoch else {
-      // A newer publication arrived between status ticks. Do not drain its
-      // remaining frames or lose its first IDR without requesting another.
-      timer.cancel()
-      port.requestIDR(meta.generation)
-      return
+    // Bounded drain allows two 60Hz sources to make forward progress.
+    for _ in 0..<3 {
+      guard !timer.isCancelled else { return }
+      var meta = PepperVideoMetadata()
+      let count = pepper_voice_video_read(port.handle, &meta, &buffer, buffer.count)
+      guard count > 0 else { return }
+      guard meta.kind == 1 || meta.kind == 2 else { continue }
+      let receiver = meta.kind == 1 ? camera : screen
+      guard let receiver, receiver.generation == meta.generation, receiver.epoch == meta.epoch else {
+        // A publication arrived between status ticks. Repair only its
+        // first missed keyframe, leaving the other stream uninterrupted.
+        if invalid.insert(meta.kind).inserted {
+          port.requestIDR(meta.generation, track: meta.kind == 1 ? "camera" : "screen")
+        }
+        continue
+      }
+      guard count <= buffer.count, meta.timestamp_us <= Int64.max, meta.keyframe <= 1 else {
+        port.requestIDR(meta.generation, track: meta.kind == 1 ? "camera" : "screen")
+        continue
+      }
+      receiver.submit(Data(buffer.prefix(count)), meta)
     }
-    guard count <= buffer.count, meta.kind == (state.remote == "camera" ? 1 : 2),
-          meta.timestamp_us <= Int64.max, meta.keyframe <= 1 else {
-      port.requestIDR(state.generation)
-      return
-    }
+  }
+
+  func close() { timer.cancel() }
+}
+
+private final class VideoReceiver {
+  let generation, epoch: UInt64
+  private let decoder: AppleVideoDecoder
+  private let frames = LatestVideoFrame()
+
+  init(port: VideoPort, state: VideoPort.Status, display: @escaping @MainActor (CVPixelBuffer) -> Void) {
+    generation = state.generation
+    epoch = state.remoteEpoch
+    decoder = AppleVideoDecoder(output: { [frames] pixels, _, _ in
+      frames.submit(pixels, display: display)
+    }, needsIDR: { port.requestIDR(state.generation, track: state.remote) })
+  }
+
+  func submit(_ bytes: Data, _ meta: PepperVideoMetadata) {
     let pts = CMTime(value: Int64(meta.timestamp_us), timescale: 1_000_000)
-    _ = decoder.submit(Data(buffer.prefix(count)), pts: pts,
-                       expectedSize: CGSize(width: Int(meta.width), height: Int(meta.height)),
+    _ = decoder.submit(bytes, pts: pts, expectedSize: CGSize(width: Int(meta.width), height: Int(meta.height)),
                        expectedIDR: meta.keyframe == 1)
   }
 
   func close() {
-    timer.cancel()
     frames.close()
     decoder.close()
   }

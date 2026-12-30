@@ -16,10 +16,17 @@ final class PepperCallVideo: CallVideoBase {
   private var display: AVSampleBufferDisplayLayer?
   @objc var callId = "" { didSet { if callId != oldValue { clear() } } }
   @objc var local = false { didSet { if local != oldValue { clear() } } }
+  @objc var cameraOnly = false { didSet { if cameraOnly != oldValue { clear() } } }
   @objc var contentFit = "cover" { didSet { display?.videoGravity = gravity } }
   private var gravity: AVLayerVideoGravity { contentFit == "contain" ? .resizeAspect : .resizeAspectFill }
 
   #if os(iOS)
+  static func inlineRemote(_ id: String, excluding pip: PepperCallVideo?) -> PepperCallVideo? {
+    attached.allObjects.first {
+      $0 !== pip && !$0.local && !$0.cameraOnly && $0.callId == id && !$0.bounds.isEmpty && $0.window != nil
+    }
+  }
+
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     isUserInteractionEnabled = false
@@ -40,6 +47,14 @@ final class PepperCallVideo: CallVideoBase {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = true
+  }
+
+  // Include detached call windows even when the main window is obscured.
+  static func remoteVisible(_ id: String) -> Bool {
+    attached.allObjects.contains {
+      $0.callId == id && !$0.local && !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty &&
+        $0.window?.occlusionState.contains(.visible) == true
+    }
   }
 
   required init?(coder: NSCoder) { nil }
@@ -74,9 +89,10 @@ final class PepperCallVideo: CallVideoBase {
   }
 
   @discardableResult
-  static func show(_ pixels: CVPixelBuffer?, id: String, local: Bool, mirror: Bool = false) -> Bool {
+  static func show(_ pixels: CVPixelBuffer?, id: String, local: Bool, mirror: Bool = false,
+                   cameraOnly: Bool = false) -> Bool {
     var presented = false
-    for view in attached.allObjects where view.callId == id && view.local == local {
+    for view in attached.allObjects where view.callId == id && view.local == local && view.cameraOnly == cameraOnly {
       if let pixels, !view.bounds.isEmpty {
         // A busy renderer can leave an older frame visible indefinitely.
         // Retry static shares until this view accepts a current picture.
@@ -87,8 +103,21 @@ final class PepperCallVideo: CallVideoBase {
     return presented
   }
 
-  static func needsPresentation(_ id: String) -> Bool {
-    attached.allObjects.contains { $0.callId == id && !$0.local && !$0.hasCurrentFrame && !$0.bounds.isEmpty }
+  static func receiverFPS(_ id: String, cameraOnly: Bool = false) -> Int {
+    var fps = 0
+    for view in attached.allObjects where view.callId == id && !view.local && view.cameraOnly == cameraOnly && !view.bounds.isEmpty {
+      #if os(iOS)
+      let screen = view.window?.windowScene?.screen
+      #else
+      let screen = view.window?.screen
+      #endif
+      if let screen { fps = max(fps, screen.maximumFramesPerSecond) }
+    }
+    return fps
+  }
+
+  static func needsPresentation(_ id: String, cameraOnly: Bool = false) -> Bool {
+    attached.allObjects.contains { $0.callId == id && !$0.local && $0.cameraOnly == cameraOnly && !$0.hasCurrentFrame && !$0.bounds.isEmpty }
   }
 
   private var hasCurrentFrame = false

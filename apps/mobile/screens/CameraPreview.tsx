@@ -33,8 +33,8 @@ export function HeaderPreview(props: Props) {
 
 // The parent measures the open space between the actual header and dock.
 // A layout change cancels the old drag before restoring the last corner.
-export function CameraPreview({ corner, move, short, ...camera }: Props & {
-  short: boolean; corner: Corner; move: (corner: Corner) => void;
+export function CameraPreview({ corner, move, short, remoteName, ...camera }: Props & {
+  remoteName?: string; short: boolean; corner: Corner; move: (corner: Corner) => void;
 }) {
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const tile = previewSize(stage, stage.width > stage.height);
@@ -81,10 +81,11 @@ export function CameraPreview({ corner, move, short, ...camera }: Props & {
   return <View pointerEvents="box-none" style={[s.bounds, !short && s.clearEnd]} onLayout={({ nativeEvent: { layout: { width, height } } }) =>
     setStage(last => last.width === width && last.height === height ? last : { width, height })}>
     {tile.width > 0 && tile.height > 0 && <GestureDetector gesture={pan}>
-      <Animated.View testID="call-preview" style={[s.tile, tile, transform]}>
-        <Camera {...camera} />
+      <Animated.View testID={remoteName ? 'presenter-preview' : 'call-preview'} style={[s.tile, tile, transform]}>
+        {remoteName ? CallVideo && <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={camera.id}
+          local={false} cameraOnly contentFit="cover" /> : <Camera {...camera} />}
         <View style={StyleSheet.absoluteFill} pointerEvents="none" accessible accessibilityRole="adjustable"
-          accessibilityLabel="Your camera" accessibilityValue={{ text: labels[corner] }}
+          accessibilityLabel={remoteName ? remoteName + '’s camera' : 'Your camera'} accessibilityValue={{ text: labels[corner] }}
           accessibilityActions={[{ name: 'increment', label: 'Move clockwise' }, { name: 'decrement', label: 'Move counterclockwise' }]}
           onAccessibilityAction={({ nativeEvent: { actionName } }) => {
             const index = corners.indexOf(corner);

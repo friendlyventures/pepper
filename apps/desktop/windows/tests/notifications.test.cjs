@@ -466,6 +466,38 @@ if (process.platform === 'win32') test('offline playback of Windows alert assets
   });
 });
 
+test('Linux hands background calls to the desktop at normal priority and suppresses duplicate sound', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, sync, arrive, toasts, incoming } = session('linux');
+  const { callTones } = require('../electron/voice-tones.cjs');
+  const tones = callTones('helper', () => assert.fail('Desktop owns the alert'), () => true, incoming);
+  sync({ [a]: 1 }, 'generic');
+  win.show();
+  win.focus();
+  arrive(a);
+  t.mock.timers.tick(800);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].options.urgency, 'normal');
+  assert.equal(toasts[0].options.silent, false);
+  win.minimized = true;
+  for (const mode of ['video', 'voice']) {
+    const id = crypto.randomUUID();
+    tones.snapshot({active: { id, direction: 'incoming', mode, state: 'ringing', expiresAt: Date.now() + 9000 }});
+    const before = toasts.length;
+    assert.ok(await tones.play(id, 'incoming'));
+    assert.ok(await tones.play(id, 'incoming'));
+    assert.equal(toasts.length, before + 1);
+    const toast = toasts.at(-1);
+    assert.equal(toast.options.body, 'Incoming ' + mode + ' call');
+    assert.equal(toast.options.urgency, 'normal');
+    assert.equal(toast.options.silent, false);
+    assert.equal(toast.options.toastXml, undefined);
+    toast.emit('show');
+    tones.snapshot({active: null});
+    assert.ok(toast.closed);
+  }
+});
+
 test('Windows plays one OS alert for unread foreground messages after read grace and immediately while idle', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { win, sync, arrive, toasts } = session();

@@ -2,17 +2,10 @@
 import ScreenCaptureKit
 import UIKit
 
-// Keep iOS 16–26 call sessions free of strong references to iOS 27 types.
-@MainActor protocol IOSScreenSelection: AnyObject {
-  func present()
-  func close()
-  func requestIDR()
-}
-
 /// One explicit action, one system selection, one immutable display.
 /// Never read microphone or app audio from the screen stream.
 @available(iOS 27.0, *)
-@MainActor final class CallScreen: NSObject, IOSScreenSelection, SCContentSharingPickerObserver, SCStreamDelegate {
+@MainActor final class CallScreen: NSObject, AppleScreenSelection, SCContentSharingPickerObserver, SCStreamDelegate {
   typealias SendFrame = (AppleVideoEncoder.Frame) -> Bool
   private static weak var owner: CallScreen?
   private let valid: () -> Bool
@@ -110,6 +103,9 @@ import UIKit
     }
   }
 
+  var tiers: UInt8 { sink?.tiers ?? 0 }
+  var overloaded: Bool { sink?.overloaded ?? false }
+  func adapt(_ quality: ScreenQuality) { sink?.adapt(quality) }
   func requestIDR() { sink?.requestIDR() }
 
   private func finish() {

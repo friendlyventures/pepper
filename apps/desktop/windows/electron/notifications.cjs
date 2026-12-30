@@ -200,7 +200,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     const alerts = isReaction ? reactionToasts : messages;
     const active = isReaction ? reactions.get(peer) === reaction : unread.get(peer) === count;
     if (mode === 'off' || !active || alerts.has(peer) ||
-        ((linux || isReaction) && foreground()) || !Notification.isSupported()) return;
+        (isReaction && foreground()) || !Notification.isSupported()) return;
     const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New message' };
     if (mode === 'preview' && preview) {
       if (typeof preview.title !== 'string' || preview.title.length > 128 ||
@@ -221,9 +221,10 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     // Keep the handle after the banner times out. Electron's Windows
     // close() removes its tagged entry from Action Center even then.
     if (alerts.size >= 16) clear(alerts, alerts.keys().next().value);
-    // Use the user's Windows notification sound. A second playback channel
-    // would duplicate it and bypass app-specific Windows sound preferences.
-    if (!linux) options.silent = win.webContents.isAudioMuted();
+    // Let the desktop notification service own sound. Explicit normal
+    // priority on Linux avoids treating messages as low-priority hints.
+    options.silent = win.webContents.isAudioMuted();
+    if (linux) options.urgency = 'normal';
     const toast = new Notification(options);
     alerts.set(peer, toast);
     // WinRT creates the toast asynchronously. A remote read can arrive
@@ -256,21 +257,21 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     });
     // Like macOS, allow a visible chat to retire this exact alert before
     // showing it. Focus alone does not tell us whether a message was read.
-    if (!linux && alerts === messages && attending()) {
+    if (alerts === messages && attending()) {
       setTimeout(() => {
         if (alerts.get(peer) === toast) toast.show();
       }, 800).unref();
     } else toast.show();
   }
 
-  if (platform !== 'win32') return;
+  if (platform !== 'win32' && !linux) return;
   return function incoming({ group, video }, sound, cancel) {
     if (quitting || smoke || win.isDestroyed()) return;
     // Message preferences govern system alerts. A focused in-app call
     // remains available independently of message opt-in.
     if (attending()) return { system: false };
     // One owner per offer. In the foreground the live card has its own
-    // Pepper cue. Elsewhere use a normal, policy-controlled Windows toast
+    // Pepper cue. Elsewhere use a normal, policy-controlled system alert
     // with no priority or alarm override, no caller data and no answer action.
     if (mode === 'off' || !Notification.isSupported()) return;
     const dismiss = () => {
@@ -279,13 +280,16 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
       if (displayed.has(toast)) toast.close();
     };
     const body = group ? 'Incoming group call' : video ? 'Incoming video call' : 'Incoming voice call';
-    const audio = sound ? '<audio src="ms-winsoundevent:Notification.Looping.Call" loop="true"/>' : '<audio silent="true"/>';
-    const toast = new Notification({
-      id: randomBytes(8).toString('hex'),
-      title: 'Pepper', body,
-      toastXml: '<toast duration="long"><visual><binding template="ToastGeneric"><text>Pepper</text><text>' +
-        body + '</text></binding></visual>' + audio + '</toast>',
-    });
+    const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body };
+    if (linux) {
+      options.urgency = 'normal';
+      options.silent = !sound;
+    } else {
+      const audio = sound ? '<audio src="ms-winsoundevent:Notification.Looping.Call" loop="true"/>' : '<audio silent="true"/>';
+      options.toastXml = '<toast duration="long"><visual><binding template="ToastGeneric"><text>Pepper</text><text>' +
+        body + '</text></binding></visual>' + audio + '</toast>';
+    }
+    const toast = new Notification(options);
     toast.once('show', () => {
       if (cancelRing === cancel) displayed.add(toast);
       else toast.close();

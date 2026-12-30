@@ -2,7 +2,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { settingsTitles } from '../../settingsSections';
 import { SettingSwitchRow } from '../../screens/AppearancePicker';
 import { useChat } from '../../chatContext';
-import { mediaQualitySettings } from '../../mediaQualitySettings';
+import { cameraQualitySettings, mediaQualitySettings } from '../../mediaQualitySettings';
 import { MobileSettingsGroup } from '../../screens/MobileSettingsGroup';
 import { MediaQualityPicker } from '../../screens/MediaQualityPicker';
 import { Screen, useScreen } from '../../screens/Screen';
@@ -13,6 +13,7 @@ import { BackButton, noScrollIndicators } from '../../screens/ui';
 export default function MediaQualityScreen() {
   const chat = useChat();
   const settings = mediaQualitySettings(chat);
+  const camera = cameraQualitySettings(chat);
   const { base, color } = useTheme();
   const { bottom, vertical } = useScreen();
   return <Screen title={settingsTitles.media} extendBottom navigation={!vertical && <BackButton label="Back to settings" />}>
@@ -23,15 +24,17 @@ export default function MediaQualityScreen() {
         <MediaQualityPicker settings={settings} icon={kind =>
           <SymbolView name={kind === 'photo' ? 'photo.on.rectangle' : 'video'} size={19} tintColor={color.primary} />} />
       </MobileSettingsGroup>}
-      {chat.setConserveMobileData && <MobileSettingsGroup title="On this device">
-        <View style={[s.panel, { backgroundColor: color.surface }]}>
+      {(camera || chat.setConserveMobileData) && <MobileSettingsGroup title="On this device">
+        {camera && <MediaQualityPicker settings={camera} icon={() =>
+          <SymbolView name="video" size={19} tintColor={color.primary} />} />}
+        {chat.setConserveMobileData && <View style={[s.panel, { backgroundColor: color.surface }]}>
           <SettingSwitchRow testID="conserve-mobile-data" title="Conserve mobile data"
             detail="Skip preloading nearby photos and videos on cellular and metered networks."
             icon={<SymbolView name="antenna.radiowaves.left.and.right" size={20} tintColor={color.primary} />}
             value={!!chat.conserveMobileData} onValueChange={chat.setConserveMobileData} />
-        </View>
+        </View>}
       </MobileSettingsGroup>}
-      {!settings && !chat.setConserveMobileData && <Text style={base.copy}>Sign in to change media quality.</Text>}
+      {!settings && !camera && !chat.setConserveMobileData && <Text style={base.copy}>Sign in to change media quality.</Text>}
     </ScrollView>
   </Screen>;
 }

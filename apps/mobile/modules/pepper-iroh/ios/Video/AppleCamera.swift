@@ -120,6 +120,7 @@ import AppKit
             self.preview(pixels, front)
           }
         })
+      if started { run.updateTiers() }
       DispatchQueue.main.async {
         guard let self, self.current === run, run.active else { return }
         guard started else { self.finish(.unavailable); return }
@@ -133,7 +134,7 @@ import AppKit
           position != run.position, position == .front || position == .back else { return }
     let sending = state == .sending
     retire()
-    start(position: position, sending: sending, bitrate: run.bitrate)
+    start(position: position, sending: sending, bitrate: min(run.bitrate, 1_800_000))
   }
 
   func setSending(_ sending: Bool) {
@@ -152,6 +153,14 @@ import AppKit
 
   func setBitrate(_ bitrate: Int) {
     if bitrate > 0 && bitrate <= Int(Int32.max) { current?.bitrate = bitrate }
+  }
+
+  var tiers: UInt8 { current?.tiers ?? 0 }
+  func consumePressure() -> Bool { current?.consumePressure() ?? false }
+
+  func adapt(_ quality: CameraQuality) {
+    guard state == .sending, let run = current, quality.valid else { return }
+    queue.async { run.configure(quality) }
   }
 
   func requestIDR() { current?.requestIDR() }
@@ -208,6 +217,45 @@ private final class CameraRun: @unchecked Sendable {
   private var target: Int
   private var forceIDR = false
   private var encoder: AppleVideoEncoder?
+  private var makeEncoder: ((Int) -> AppleVideoEncoder)?
+  private var quality: CameraQuality?
+  private var capabilities: UInt8 = 0
+  private var hardware = false
+  private var backlogged = 0
+  private var lastPTS = CMTime.invalid
+
+  var tiers: UInt8 { lock.withLock { hardware ? capabilities : capabilities & 3 } }
+
+  func updateTiers() {
+    let mask = source.tiers
+    lock.withLock { capabilities = mask }
+  }
+
+  func consumePressure() -> Bool {
+    lock.withLock {
+      defer { backlogged = 0 }
+      return backlogged >= 2
+    }
+  }
+
+  // The same queue receives capture callbacks. Let teardown invalidate
+  // this run even if changing the format is taking time on an external lens.
+  func configure(_ next: CameraQuality) {
+    guard lock.withLock({ !cancelled && encoder != nil && quality != next &&
+                         capabilities & (1 << next.tier) != 0 }) else { return }
+    let ready = source.configure(next)
+    updateTiers()
+    lock.withLock {
+      guard !cancelled, let makeEncoder else { return }
+      guard ready else { backlogged += 2; return }
+      quality = next
+      target = next.bitrate
+      generation += 1
+      encoder?.close()
+      encoder = makeEncoder(generation)
+      forceIDR = true
+    }
+  }
 
   init(position: AVCaptureDevice.Position, bitrate: Int, source: AppleCameraSource) {
     self.position = position
@@ -226,17 +274,26 @@ private final class CameraRun: @unchecked Sendable {
     lock.withLock {
       guard !cancelled else { return }
       generation += 1
-      let ticket = generation
+      makeEncoder = nil
       encoder?.close()
       encoder = nil
       if sending {
-        encoder = AppleVideoEncoder(output: { [weak self] frame in
-          if self?.live(ticket) == true { output(frame) }
-        }, failure: { [weak self] in
-          DispatchQueue.main.async {
-            if self?.live(ticket) == true { failure() }
-          }
-        })
+        makeEncoder = { [weak self] ticket in
+          AppleVideoEncoder(output: { [weak self] frame in
+            guard let self else { return }
+            let live = self.lock.withLock {
+              guard !self.cancelled, self.generation == ticket else { return false }
+              self.hardware = frame.hardwareAccelerated == true
+              return true
+            }
+            if live { output(frame) }
+          }, failure: { [weak self] in
+            DispatchQueue.main.async {
+              if self?.live(ticket) == true { failure() }
+            }
+          })
+        }
+        encoder = makeEncoder?(generation)
       }
     }
   }
@@ -247,16 +304,25 @@ private final class CameraRun: @unchecked Sendable {
 
   func encode(_ pixels: CVPixelBuffer, pts: CMTime, rotation: Int) {
     lock.withLock {
-      guard let encoder else { return }
-      if encoder.submit(pixels, pts: pts, bitrate: target, rotation: rotation, forceIDR: forceIDR) {
-        forceIDR = false
+      guard let encoder, pts.isNumeric, !lastPTS.isValid || pts > lastPTS else { return }
+      if let quality {
+        let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
+        // Already queued samples may still belong to the old preset.
+        guard max(w, h) <= quality.width, min(w, h) <= quality.height else { return }
+        if lastPTS.isValid && (pts - lastPTS).seconds < 0.85 / Double(quality.fps) { return }
       }
+      if encoder.submit(pixels, pts: pts, bitrate: target, rotation: rotation,
+                        forceIDR: forceIDR, fps: quality?.fps ?? 30) {
+        lastPTS = pts
+        forceIDR = false
+      } else { backlogged += 1 }
     }
   }
 
   func cancel() {
     lock.withLock {
       cancelled = true
+      makeEncoder = nil
       encoder?.close()
       encoder = nil
     }

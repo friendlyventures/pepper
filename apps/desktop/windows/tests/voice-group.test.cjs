@@ -44,8 +44,12 @@ function fixture(t, enabled = true, audio = {}) {
     });
     return child;
   };
+  state.power = [];
   const main = createVoice('helper', () => state.allowed, () => state.focused,
-    live => state.live.push(live), launch, { ready: async () => true, ...audio }, undefined, enabled);
+    live => state.live.push(live), launch, { ready: async () => true, ...audio }, undefined, enabled, {
+      start(type) { state.power.push(type); return 0; },
+      stop(token) { state.power.push(token); },
+    });
   t.after(main.reset);
   const ipcRenderer = {
     on() {},
@@ -123,6 +127,7 @@ test('only authenticated offers and the full confirmed roster reach one mixer', 
   assert.ok(await v.groupConnect(id, 1, edge, 'remote'));
   assert.equal(await v.groupAdmit(id, edge, '', false), false);
   assert.deepEqual(f.live, []);
+  assert.deepEqual(f.power, []);
   f.page('ready', pair);
   assert.ok(await v.groupAdmit(id, edge, '', false));
   const pending = {...pair, joining:[cam], edges:[...pair.edges, {...first, id:third, peer:cam}]};
@@ -136,13 +141,19 @@ test('only authenticated offers and the full confirmed roster reach one mixer', 
   assert.equal(await v.groupAdmit(id, third, edge, false), false);
   assert.ok(await v.groupAdmit(id, edge, third, false));
   assert.deepEqual(f.live, [true]);
+  assert.deepEqual(f.power, ['prevent-app-suspension']);
   f.page('sync', pair);
   assert.ok(await v.groupRevoke(id, 2, third));
   assert.equal(f.commands.filter(c => c.op === 'revoke').length, 1);
   assert.ok(await v.groupAlive(id, 1, edge));
+  assert.deepEqual(f.power, ['prevent-app-suspension']);
+  f.page('sync', {...pair, members:[self], edges:[], state:'waiting'});
+  assert.ok(await v.groupLease(id, 45000));
+  assert.deepEqual(f.power, ['prevent-app-suspension', 0]);
   f.page('sync', null);
   assert.ok(f.killed);
   assert.deepEqual(f.live, [true,false]);
+  assert.deepEqual(f.power, ['prevent-app-suspension', 0]);
 });
 
 test('revocation interrupts a pending edge without muting or blocking its sibling', async t => {

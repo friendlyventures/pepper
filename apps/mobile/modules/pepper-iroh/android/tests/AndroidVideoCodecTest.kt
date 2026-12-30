@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 // together with the Android call sources, dex with kotlin-stdlib,
 // and run com.friendlyventures.pepper.iroh.AndroidVideoCodecTestKt via app_process.
 // Use host graphics on API 35. SwiftShader can return black encoder frames.
-private class Gl {
+internal class Gl {
   private val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
   private val config = arrayOfNulls<android.opengl.EGLConfig>(1)
   private val context: android.opengl.EGLContext

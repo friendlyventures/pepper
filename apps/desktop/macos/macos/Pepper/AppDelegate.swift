@@ -121,7 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MacPhotoPicking, NSMen
                   event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
                   !self.isComposing
             else { return event }
-            if !event.isARepeat && !MessageMenu.dismiss() { MacWindow.command("escape") }
+            if !event.isARepeat && !MessageMenu.dismiss() &&
+               !CallWindowHost.shared.exitFullScreenForCall(in: self.chats) {
+                MacWindow.command("escape")
+            }
             return nil
         }
     }

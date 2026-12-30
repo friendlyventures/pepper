@@ -100,6 +100,7 @@ fn dimensions(size: SizeInt32) -> Result<Size> {
 pub(super) fn run(
     owner: u64,
     pid: u32,
+    rates: &Rates,
     live: &dyn Fn() -> bool,
     repair: &dyn Fn() -> bool,
     deliver: &mut Sink<'_>,
@@ -179,7 +180,7 @@ pub(super) fn run(
             break;
         }
         // Wait BEFORE draining so the final frame of a short scroll is
-        // retained even if the sender settles inside our 30 fps interval.
+        // retained even if the sender settles inside the current interval.
         thread::sleep(next.saturating_duration_since(Instant::now()));
         if !active() {
             break;
@@ -222,7 +223,13 @@ pub(super) fn run(
             continue;
         }
         let now = Instant::now();
-        next = now + Duration::from_micros(33_333);
+        // Account for scheduler oversleep but don't build up burst credit.
+        let period = rates.period();
+        next = if now.saturating_duration_since(next) > period {
+            now + period
+        } else {
+            (next + period).max(now + period * 5 / 6)
+        };
         let out = converter.size;
         let data = converter.read(&frame.Surface()?)?;
         drop(release);

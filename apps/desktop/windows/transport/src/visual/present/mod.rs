@@ -57,8 +57,24 @@ pub struct Bounds {
     pub pan_y: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<Inset>,
+    // Trusted Electron broker to trusted display thread only. Never part
+    // of renderer geometry or the restricted decoder wire format.
+    #[serde(skip)]
+    viewer: Option<u64>,
 }
 impl Bounds {
+    pub fn for_viewer(&mut self, raw: &str, main: u64, pid: u32) -> bool {
+        let Ok(hwnd) = raw.parse::<u64>() else {
+            return false;
+        };
+        if hwnd == main || hwnd.to_string() != raw || !display::valid_viewer(hwnd, pid) {
+            return false;
+        }
+        self.viewer = Some(hwnd);
+        self.preview = None;
+        true
+    }
+
     fn valid(self) -> bool {
         self.x >= 0
             && self.y >= 0
@@ -116,15 +132,34 @@ impl Preview {
 
 #[derive(Default)]
 struct State {
+    receive: Option<[bool; 2]>,
     scene: Option<(Bounds, u64)>,
     hide: u64,
     local: Preview,
-    dimensions: Option<(Track, u32, u32)>,
+    dimensions: [Option<(Track, u32, u32)>; 2],
+    camera_frames: u32,
+    camera_slow: bool,
+    screen_frames: u32,
+    screen_slow: bool,
+    timely: [u8; 2],
     stopped: bool,
     progress: u64,
 }
 
+impl State {
+    // Account grants are monotonic for one authenticated session. A late
+    // poll cannot restore a lane withdrawn by the Electron broker.
+    fn restrict(&mut self, allowed: [bool; 2]) -> bool {
+        let old = self.receive.unwrap_or([true; 2]);
+        let next = [old[0] && allowed[0], old[1] && allowed[1]];
+        let revoke = self.receive.is_some() && next != old;
+        self.receive = Some(next);
+        revoke
+    }
+}
+
 pub struct Presenter {
+    host: u64,
     child: Arc<Mutex<Option<worker::Worker>>>,
     state: Arc<Mutex<State>>,
     ack: Mutex<std::sync::mpsc::Receiver<()>>,
@@ -181,11 +216,24 @@ impl Presenter {
                 };
                 // Pipe delivery does not imply display. The surface can expire
                 // during a decode, or lose its bitmap when the host hides.
-                let painted = |picture: Option<(Track, Size)>| {
+                let painted = |pictures: [Option<(Track, Size)>; 2], frame: Option<Track>| {
                     let mut s = pane.lock().map_err(|_| "Presentation state")?;
-                    s.dimensions = picture
-                        .filter(|_| !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until))
-                        .map(|(key, size)| (key, size.width, size.height));
+                    let visible = !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until);
+                    s.dimensions = pictures.map(|p| {
+                        p.filter(|_| visible)
+                            .map(|(key, size)| (key, size.width, size.height))
+                    });
+                    if let Some(track) = frame
+                        && s.dimensions[usize::from(track.screen)]
+                            .is_some_and(|(key, _, _)| key == track)
+                    {
+                        let count = if track.screen {
+                            &mut s.screen_frames
+                        } else {
+                            &mut s.camera_frames
+                        };
+                        *count = count.saturating_add(1);
+                    }
                     Ok(())
                 };
                 let _ = display::run(
@@ -209,10 +257,22 @@ impl Presenter {
             })?;
         ack.recv_timeout(Duration::from_secs(3))?;
         Ok(Self {
+            host: hwnd,
             child,
             state,
             ack: Mutex::new(ack),
         })
+    }
+
+    pub fn restrict(&self, allowed: [bool; 2]) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let revoked = state.restrict(allowed) && state.scene.is_some();
+        drop(state);
+        // Fence pending paints before acknowledging withdrawal. The next
+        // fresh scene reattaches only the tracks still authorized.
+        !revoked || self.layout(None)
     }
 
     pub fn healthy(&self) -> bool {
@@ -225,10 +285,57 @@ impl Presenter {
                 .is_ok_and(|s| !s.stopped && clock().saturating_sub(s.progress) < 1500)
     }
 
-    pub fn dimensions(&self, generation: u64, remote_epoch: u64) -> Option<(u32, u32)> {
+    // Query Windows outside the feed mutex. Only advertise high cadence
+    // after consecutive timely decodes on this actual visible publication.
+    pub fn fast_display(&self, screen: bool) -> bool {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| {
+                let (rect, until) = s.scene?;
+                let (key, _, _) = s.dimensions[usize::from(screen)]?;
+                (key.screen == screen
+                    && !s.stopped
+                    && clock() < until
+                    && s.timely[usize::from(screen)] >= 8)
+                    .then_some(rect.viewer.unwrap_or(self.host))
+            })
+            .is_some_and(display::fast_display)
+    }
+
+    pub fn camera_stats(&self) -> (u32, bool, bool) {
+        self.playback(false)
+    }
+    pub fn screen_stats(&self) -> (u32, bool, bool) {
+        self.playback(true)
+    }
+    fn playback(&self, screen: bool) -> (u32, bool, bool) {
+        self.state.lock().map_or((0, false, false), |mut s| {
+            (
+                if screen {
+                    s.screen_frames
+                } else {
+                    s.camera_frames
+                },
+                !s.stopped && s.scene.is_some_and(|(_, until)| clock() < until),
+                std::mem::take(if screen {
+                    &mut s.screen_slow
+                } else {
+                    &mut s.camera_slow
+                }),
+            )
+        })
+    }
+
+    pub fn dimensions(
+        &self,
+        generation: u64,
+        remote_epoch: u64,
+        screen: bool,
+    ) -> Option<(u32, u32)> {
         let state = self.state.lock().ok()?;
         let (_, until) = state.scene?;
-        let (key, w, h) = state.dimensions?;
+        let (key, w, h) = state.dimensions[usize::from(screen)]?;
         (!state.stopped
             && clock() < until
             && key.generation == generation
@@ -254,7 +361,7 @@ impl Presenter {
             if rect.is_none() {
                 state.hide += 1;
                 state.local.select(None);
-                state.dimensions = None;
+                state.dimensions = [None; 2];
             }
         }
         // Do not let an overlay open over a still-visible native child.
@@ -284,7 +391,7 @@ impl Presenter {
         if let Ok(mut s) = self.state.lock() {
             s.stopped = true;
             s.scene = None;
-            s.dimensions = None;
+            s.dimensions = [None; 2];
             s.local.select(None);
         }
         if let Ok(mut child) = self.child.lock() {
@@ -301,6 +408,9 @@ impl Drop for Presenter {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
+    dual: bool,
+    local_camera: bool,
+    remote_camera: bool,
     ready: bool,
     generation: u64,
     remote: String,
@@ -309,7 +419,7 @@ struct Status {
     epoch: u64,
 }
 impl Status {
-    fn view(self, rect: Bounds) -> Option<View> {
+    fn view(self, rect: Bounds, camera: Option<Status>, allowed: [bool; 2]) -> Option<View> {
         if !self.ready || self.generation == 0 {
             return None;
         }
@@ -318,14 +428,40 @@ impl Status {
             epoch,
             screen,
         };
-        let remote = matches!(self.remote.as_str(), "camera" | "screen")
-            .then(|| track(self.remote_epoch, self.remote == "screen"));
-        let local =
-            (self.local == "camera" && self.remote != "screen").then(|| track(self.epoch, false));
+        // Never mix generations if a link disappears during a status read.
+        let camera = camera
+            .as_ref()
+            .filter(|c| self.dual && c.ready && c.dual && self.generation == c.generation);
+        let peer = if !allowed[0] {
+            None
+        } else if self.remote == "camera" {
+            Some(track(self.remote_epoch, false))
+        } else {
+            camera
+                .filter(|c| self.remote_camera && c.remote == "camera")
+                .map(|c| track(c.remote_epoch, false))
+        };
+        let screen =
+            (allowed[1] && self.remote == "screen").then(|| track(self.remote_epoch, true));
+        let remote = screen.or(peer);
+        let inset = screen
+            .and(peer)
+            .filter(|_| display::peer_inset(rect).is_some());
+        let local = if rect.viewer.is_some() || (self.remote == "screen" && rect.preview.is_none())
+        {
+            None
+        } else if self.local == "camera" {
+            Some(track(self.epoch, false))
+        } else {
+            camera
+                .filter(|c| self.local_camera && c.local == "camera")
+                .map(|c| track(c.epoch, false))
+        };
         (remote.is_some() || local.is_some()).then_some(View {
             rect,
             local,
             remote,
+            inset,
         })
     }
 }
@@ -360,34 +496,54 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
     // A valid IDR permits dependent pictures, but the display can still be
     // blank until the decoder returns pixels. Keep asking for a fresh IDR
     // on stationary sources until it does.
-    let mut admitted = None;
-    let mut recovery = PaintRecovery::default();
+    let mut admitted = [None; 2];
+    let mut recovery: [PaintRecovery; 2] = Default::default();
     loop {
         let now = clock();
-        let (scene, hide) = {
+        let (scene, hide, allowed) = {
             let mut s = shared.lock().map_err(|_| "Presentation state")?;
             if s.stopped {
                 return Ok(());
             }
             s.progress = now;
-            (s.scene.filter(|(_, until)| now < *until), s.hide)
+            (
+                s.scene.filter(|(_, until)| now < *until),
+                s.hide,
+                s.receive.unwrap_or_default(),
+            )
         };
         let view = if let Some((rect, _)) = scene {
             let raw = voice::video(handle, r#"{"op":"status"}"#).ok_or("Closed")?;
-            serde_json::from_str::<Status>(&raw)?.view(rect)
+            let status = serde_json::from_str::<Status>(&raw)?;
+            let camera = if status.dual
+                && rect.viewer.is_none()
+                && ((status.local_camera && status.local == "screen")
+                    || (status.remote_camera && status.remote == "screen"))
+            {
+                voice::video(handle, r#"{"op":"status","track":"camera"}"#)
+                    .map(|raw| serde_json::from_str::<Status>(&raw))
+                    .transpose()?
+            } else {
+                None
+            };
+            status.view(rect, camera, allowed)
         } else {
             None
         };
-        let remote = view.and_then(|v| v.remote);
+        let remote = view.map(View::remotes).unwrap_or_default();
         let local = {
             let mut s = shared.lock().map_err(|_| "Presentation state")?;
             if s.hide != hide || s.stopped {
                 continue;
             }
-            if hide != hidden || remote != last.and_then(|v: View| v.remote) {
-                admitted = None;
-                s.dimensions = None;
-                recovery.new_scene(now);
+            let previous = last.map(View::remotes).unwrap_or_default();
+            for i in 0..2 {
+                if hide != hidden || remote[i] != previous[i] {
+                    admitted[i] = None;
+                    s.dimensions[i] = None;
+                    s.timely[i] = 0;
+                    recovery[i].new_scene(now);
+                }
             }
             s.local.select(view.and_then(|v| v.local));
             s.local.queued.take()
@@ -410,38 +566,58 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
             renew = now + 120;
         }
         let mut busy = local.is_some();
-        if let Some(track) = remote {
+        if remote.iter().any(Option::is_some) {
             if let Some((m, bytes)) = voice::video_read(handle) {
                 busy = true;
                 let size = Size {
                     width: m.width.into(),
                     height: m.height.into(),
                 };
-                if matches_track(track, m) {
+                let i = usize::from(m.kind == 2);
+                if let Some(track) = remote[i].filter(|&t| matches_track(t, m)) {
                     let valid = annex_b::validate(&bytes, size, m.keyframe == 1);
                     let mut s = shared.lock().map_err(|_| "Presentation state")?;
                     let dims = Some((track, size.width, size.height));
-                    if !valid || (m.keyframe != 1 && admitted != dims) {
-                        admitted = None;
-                        s.dimensions = None;
+                    if !valid || (m.keyframe != 1 && admitted[i] != dims) {
+                        admitted[i] = None;
+                        s.dimensions[i] = None;
                     } else if s.hide == hide && !s.stopped {
-                        if admitted != dims {
-                            admitted = dims;
-                            s.dimensions = None;
-                            recovery.first_idr(now);
+                        if admitted[i] != dims {
+                            admitted[i] = dims;
+                            s.dimensions[i] = None;
+                            s.timely[i] = 0;
+                            recovery[i].first_idr(now);
                         }
                         drop(s);
+                        let started = std::time::Instant::now();
                         send_picture(&mut out, &surface, track, m, false, &bytes)?;
+                        let elapsed = started.elapsed();
+                        let mut s = shared.lock().map_err(|_| "Presentation state")?;
+                        if elapsed < Duration::from_millis(14) {
+                            s.timely[i] = s.timely[i].saturating_add(1);
+                        } else {
+                            s.timely[i] = 0;
+                        }
+                        if elapsed > Duration::from_millis(45) {
+                            if track.screen {
+                                s.screen_slow = true
+                            } else {
+                                s.camera_slow = true
+                            }
+                        }
                     }
                 }
             }
-            let painted = admitted.is_some()
-                && shared.lock().map_err(|_| "Presentation state")?.dimensions == admitted;
-            if recovery.request(now, painted) {
-                let _ = voice::video(
-                    handle,
-                    &format!(r#"{{"op":"keyframe","generation":{}}}"#, track.generation),
-                );
+            for (i, track) in remote.into_iter().enumerate() {
+                let Some(track) = track else { continue };
+                let painted = admitted[i].is_some()
+                    && shared.lock().map_err(|_| "Presentation state")?.dimensions[i]
+                        == admitted[i];
+                if recovery[i].request(now, painted) {
+                    let cmd = serde_json::json!({"op":"keyframe","generation":track.generation,
+                        "track":if track.screen {"screen"} else {"camera"}});
+                    let _ = voice::video(handle, &cmd.to_string());
+                }
             }
         }
         if let (Some(track), Some((m, bytes))) = (view.and_then(|v| v.local), local)

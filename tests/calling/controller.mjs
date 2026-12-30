@@ -113,9 +113,18 @@ const session = createCalls({
       videoSupported: true, screenSendSupported: true, screenReceiveSupported: true,
       voiceMediaPermission: async () => { assert(caller && consented); permissions++; return true; },
       voiceOpenMedia: (key, outgoing) => rpc({ action: 'openMedia', id: key, outgoing }),
-      voiceVisualStatus: key => rpc({ action: 'status', id: key }),
-      voiceCamera: (key, on) => rpc({ action: 'source', id: key, source: on ? 'camera' : 'off' }),
-      voiceScreen: (key, on) => rpc({ action: 'source', id: key, source: on ? 'screen' : 'off' }),
+      async voiceVisualStatus(key) {
+        const status = await rpc({ action: 'status', id: key });
+        if (!upgrade) {
+          // Simulate an installed bridge that predates independent tracks.
+          delete status.dual;
+          delete status.localCamera;
+          delete status.remoteCamera;
+        }
+        return status;
+      },
+      voiceCamera: (key, on) => rpc({ action: 'source', id: key, track: 'camera', on }),
+      voiceScreen: (key, on) => rpc({ action: 'source', id: key, track: 'screen', on }),
     } : {}),
     voiceOpen: (key, outgoing) => rpc({ action: 'open', id: key, outgoing }),
     voiceProbe: (key, paired, home) => rpc({ action: 'probe', id: key, paired, home }),
@@ -155,7 +164,7 @@ assert.equal(actions.current.route, route);
 if (video) {
   const started = actions.current.connectedAt;
   let step = 0;
-  async function check(local, remote) {
+  async function check(local, remote, localCamera = local === 'camera', remoteCamera = remote === 'camera') {
     const deadline = Date.now() + 5000;
     for (;;) {
       session.tick();
@@ -165,7 +174,8 @@ if (video) {
       assert.equal(actions.current.connectedAt, started);
       assert.equal(actions.current.route, 'direct');
       const view = actions.current.visual;
-      if (view.ready && !view.pending && view.local === local && view.remote === remote) break;
+      if (view.ready && !view.pending && view.local === local && view.remote === remote &&
+          (!upgrade || (view.dual && !!view.localCamera === localCamera && !!view.remoteCamera === remoteCamera))) break;
       assert(Date.now() < deadline, 'visual step ' + step + ' timed out ' + JSON.stringify(view));
     }
     await rpc({ action: 'step', id, step: step++ });
@@ -189,7 +199,20 @@ if (video) {
     await check('off', 'off');
     actions.camera(id, true);
     await check('camera', 'camera');
-    actions.camera(id, false);
+    // One person shares at a time. Both cameras survive the first share.
+    if (caller) actions.screen(id, true);
+    await check(caller ? 'screen' : 'camera', caller ? 'camera' : 'screen', true, true);
+    if (caller) actions.screen(id, false);
+    await check('camera', 'camera');
+    if (!caller) actions.screen(id, true);
+    await check(caller ? 'camera' : 'screen', caller ? 'screen' : 'camera', true, true);
+    // Turning off the presenter's camera leaves the screen live. Ending the
+    // presentation must not start that camera up again.
+    if (!caller) actions.camera(id, false);
+    await check(caller ? 'camera' : 'screen', caller ? 'screen' : 'camera');
+    if (!caller) actions.screen(id, false);
+    await check(caller ? 'camera' : 'off', caller ? 'off' : 'camera');
+    if (caller) actions.camera(id, false);
     await check('off', 'off');
   } else if (background) {
     // Only the native lease timer is simulated. Renewal has to come from
@@ -214,7 +237,7 @@ if (video) {
     await new Promise(resolve => setTimeout(resolve, 400));
     await check('off', 'off');
   } else {
-    // One Share action replaces the caller's live camera. Stopping the
+    // On a legacy bridge, Share replaces the caller's live camera. Stopping the
     // presentation must leave it off before the other side can share.
     for (const presenting of [caller, !caller]) {
       if (presenting) actions.screen(id, true);

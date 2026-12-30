@@ -124,18 +124,78 @@ enum Command {
         generation: u64,
         source: String,
         expected: Option<u64>,
+        track: Option<Track>,
     },
     Keyframe {
         generation: u64,
+        track: Option<Track>,
     },
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Track {
+    Camera,
+    Screen,
+}
+
+impl Track {
+    const ALL: [Self; 2] = [Self::Camera, Self::Screen];
+
+    fn from_kind(kind: u8) -> Option<Self> {
+        match kind {
+            1 => Some(Self::Camera),
+            2 => Some(Self::Screen),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Screen => "screen",
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    local: Option<(u64, u64)>,
+    remote: Option<Metadata>,
+    repair: bool,
+}
+
+impl Slot {
+    fn reconcile(&mut self, track: Track, generation: u64, state: &mut Value) {
+        if state["local"] != track.label()
+            || self
+                .local
+                .is_some_and(|(g, e)| g != generation || state["epoch"] != e)
+        {
+            self.local = None;
+            self.repair = false;
+        }
+        if self.repair {
+            state["keyframe"] = json!(true);
+        }
+        if let Some(m) = self.remote.filter(|m| {
+            m.generation == generation
+                && state["remoteEpoch"] == m.epoch
+                && state["remote"] == track.label()
+        }) {
+            state["remoteWidth"] = json!(m.width);
+            state["remoteHeight"] = json!(m.height);
+        } else {
+            self.remote = None;
+        }
+    }
 }
 
 #[derive(Default)]
 struct Lease {
     poll: Option<(u64, Instant)>,
-    local: Option<(u64, u64, u8)>,
-    remote: Option<Metadata>,
-    repair: bool,
+    dual: bool,
+    slots: [Slot; 2],
 }
 
 impl Lease {
@@ -145,83 +205,134 @@ impl Lease {
     }
 
     fn permits(&self, m: &Metadata) -> bool {
-        self.local == Some((m.generation, m.epoch, m.kind)) && self.fresh(m.generation)
+        Track::from_kind(m.kind)
+            .is_some_and(|track| self.slots[track as usize].local == Some((m.generation, m.epoch)))
+            && self.fresh(m.generation)
     }
 
-    fn stop(&mut self, handle: u64) -> Option<u64> {
-        let (generation, _, _) = self.local.take()?;
-        self.repair = false;
-        source(handle, generation, "off")
+    fn stop(&mut self, handle: u64, track: Option<Track>) -> Option<u64> {
+        let mut generation = None;
+        for id in Track::ALL {
+            if track.is_some_and(|selected| selected != id) {
+                continue;
+            }
+            let slot = &mut self.slots[id as usize];
+            if let Some((g, _)) = slot.local.take() {
+                generation = Some(g);
+            }
+            slot.repair = false;
+        }
+        source(handle, generation?, "off", track)
+    }
+
+    fn status(&mut self, handle: u64, at: Instant) -> Option<Value> {
+        let mut state = video(handle, json!({"op":"status"}), None)?;
+        let generation = state["generation"].as_u64()?;
+        if state["ready"] != true || generation == 0 || at.elapsed() >= LEASE {
+            self.stop(handle, None);
+            *self = Self::default();
+            return Some(json!({"generation":0,"ready":false,"local":"off","remote":"off"}));
+        }
+        let dual = state["dual"] == true;
+        for track in Track::ALL {
+            let slot = &mut self.slots[track as usize];
+            if dual {
+                let mut detail = video(handle, json!({"op":"status"}), Some(track))?;
+                if detail["ready"] != true
+                    || detail["generation"] != generation
+                    || detail["dual"] != true
+                {
+                    return None;
+                }
+                slot.reconcile(track, generation, &mut detail);
+                state["tracks"][track.label()] = detail;
+            } else {
+                slot.reconcile(track, generation, &mut state);
+            }
+        }
+        if dual {
+            // The aggregate poll and each track poll are separate calls.
+            // Publish one consistent view using the two scoped snapshots.
+            for side in ["local", "remote"] {
+                let camera = state["tracks"]["camera"][side] == "camera";
+                let screen = state["tracks"]["screen"][side] == "screen";
+                let preferred = if screen {
+                    "screen"
+                } else if camera {
+                    "camera"
+                } else {
+                    "off"
+                };
+                state[side] = json!(preferred);
+                state[format!("{side}Camera")] = json!(camera);
+                if preferred == "off" {
+                    continue;
+                }
+                let keys = if side == "remote" {
+                    &["remoteEpoch", "remoteWidth", "remoteHeight"][..]
+                } else {
+                    &["epoch", "keyframe"][..]
+                };
+                for key in keys {
+                    if let Some(value) = state["tracks"][preferred].get(*key) {
+                        state[*key] = value.clone();
+                    }
+                }
+            }
+        }
+        self.poll = Some((generation, at));
+        self.dual = dual;
+        Some(state)
     }
 
     fn command(&mut self, handle: u64, command: Command, at: Instant) -> Option<Value> {
         match command {
-            Command::Status {} => {
-                let mut state: Value =
-                    serde_json::from_str(&engine::video(handle, r#"{"op":"status"}"#)?).ok()?;
-                let generation = state["generation"].as_u64()?;
-                if state["ready"] != true || generation == 0 || at.elapsed() >= LEASE {
-                    self.poll = None;
-                    self.stop(handle);
-                    self.remote = None;
-                    return Some(
-                        json!({"generation":0,"ready":false,"local":"off","remote":"off"}),
-                    );
-                }
-                self.poll = Some((generation, at));
-                if self
-                    .local
-                    .is_some_and(|(g, e, _)| g != generation || state["epoch"] != e)
-                {
-                    self.local = None;
-                }
-                if self.local.is_some() && self.repair {
-                    state["keyframe"] = json!(true);
-                }
-                if let Some(m) = self.remote.filter(|m| {
-                    m.generation == generation
-                        && state["remoteEpoch"] == m.epoch
-                        && state["remote"] != "off"
-                }) {
-                    state["remoteWidth"] = json!(m.width);
-                    state["remoteHeight"] = json!(m.height);
-                }
-                Some(state)
-            }
+            Command::Status {} => self.status(handle, at),
             Command::Source {
                 generation,
                 source: label,
                 expected,
+                track,
             } => {
-                // A revoke is unconditional, including after a route change.
-                if label == "off" {
-                    let epoch = self.stop(handle);
-                    return Some(json!({"ok":true,"epoch":epoch}));
-                }
-                let kind = match label.as_str() {
-                    "camera" => 1,
-                    "screen" => 2,
-                    _ => return None,
-                };
-                if !self.fresh(generation) || self.local.is_some() || at.elapsed() >= LEASE {
+                if track.is_some() && !self.dual {
                     return None;
                 }
+                // A revoke is unconditional, including after a route change.
+                if label == "off" {
+                    let epoch = self.stop(handle, track);
+                    return Some(json!({"ok":true,"epoch":epoch}));
+                }
+                let id = Track::ALL.into_iter().find(|id| label == id.label())?;
+                if !self.fresh(generation)
+                    || at.elapsed() >= LEASE
+                    || track.is_some_and(|t| t != id)
+                    || self.slots[id as usize].local.is_some()
+                    || (!self.dual && self.slots.iter().any(|slot| slot.local.is_some()))
+                {
+                    return None;
+                }
+                let scope = self.dual.then_some(id);
                 if let Some(expected) = expected {
-                    let state: Value =
-                        serde_json::from_str(&engine::video(handle, r#"{"op":"status"}"#)?).ok()?;
+                    // An unscoped legacy handoff compares the preceding stop
+                    // epoch, which can belong to the other source.
+                    let state = video(handle, json!({"op":"status"}), track)?;
                     if state["epoch"] != expected {
                         return None;
                     }
                 }
-                let epoch = source(handle, generation, &label)?;
-                self.local = Some((generation, epoch, kind));
-                self.repair = true;
+                let epoch = source(handle, generation, &label, scope)?;
+                let slot = &mut self.slots[id as usize];
+                slot.local = Some((generation, epoch));
+                slot.repair = true;
                 Some(json!({"ok":true,"epoch":epoch}))
             }
-            Command::Keyframe { generation } if self.fresh(generation) => {
-                engine::video(
+            Command::Keyframe { generation, track }
+                if self.fresh(generation) && (self.dual || track.is_none()) =>
+            {
+                video(
                     handle,
-                    &json!({"op":"keyframe","generation":generation}).to_string(),
+                    json!({"op":"keyframe","generation":generation}),
+                    track,
                 )?;
                 Some(json!({"ok":true}))
             }
@@ -230,10 +341,16 @@ impl Lease {
     }
 }
 
-fn source(handle: u64, generation: u64, label: &str) -> Option<u64> {
+fn video(handle: u64, mut command: Value, track: Option<Track>) -> Option<Value> {
+    if let Some(track) = track {
+        command["track"] = json!(track.label());
+    }
+    serde_json::from_str(&engine::video(handle, &command.to_string())?).ok()
+}
+
+fn source(handle: u64, generation: u64, label: &str, track: Option<Track>) -> Option<u64> {
     let cmd = json!({"op":"source","generation":generation,"source":label});
-    let response = engine::video(handle, &cmd.to_string())?;
-    serde_json::from_str::<Value>(&response).ok()?["epoch"].as_u64()
+    video(handle, cmd, track)?["epoch"].as_u64()
 }
 
 type Commands = Receiver<(u32, String, Instant)>;
@@ -301,8 +418,9 @@ fn serve(
     });
     let mut lease = Lease::default();
     loop {
-        if lease.local.is_some_and(|(g, _, _)| !lease.fresh(g)) {
-            lease.stop(handle);
+        if lease.poll.is_some_and(|(_, at)| at.elapsed() >= LEASE) {
+            lease.poll = None;
+            lease.stop(handle, None);
         }
         match commands.recv_timeout(TICK) {
             Ok((sequence, json, at)) => {
@@ -324,10 +442,11 @@ fn serve(
         }
         match rx.try_recv() {
             Ok((meta, bytes, at)) if lease.permits(&meta) => {
+                let slot = &mut lease.slots[Track::from_kind(meta.kind)? as usize];
                 // Dropping a stale delta invalidates the encoder reference
                 // chain. Ask for an independent picture before resuming.
-                lease.repair = at.elapsed() >= Duration::from_millis(100)
-                    || (lease.repair && meta.keyframe == 0)
+                slot.repair = at.elapsed() >= Duration::from_millis(100)
+                    || (slot.repair && meta.keyframe == 0)
                     || !engine::video_send(handle, meta, &bytes);
             }
             Err(TryRecvError::Disconnected) => break,
@@ -341,7 +460,12 @@ fn serve(
                 || !size(&meta)
                     .is_some_and(|size| annex_b::validate(&bytes, size, meta.keyframe == 1))
             {
-                let _ = lease.command(handle, Command::Keyframe { generation }, Instant::now());
+                let track = Track::from_kind(meta.kind).filter(|_| lease.dual);
+                let _ = lease.command(
+                    handle,
+                    Command::Keyframe { generation, track },
+                    Instant::now(),
+                );
                 continue;
             }
             if owner
@@ -352,16 +476,47 @@ fn serve(
             {
                 break;
             }
-            lease.remote = Some(meta);
+            lease.slots[Track::from_kind(meta.kind)? as usize].remote = Some(meta);
         }
     }
-    lease.stop(handle);
+    lease.stop(handle, None);
     detach
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_or_withdrawing_one_epoch_keeps_the_other_live() {
+        let mut lease = Lease {
+            poll: Some((7, Instant::now())),
+            dual: true,
+            ..Lease::default()
+        };
+        let camera = Metadata {
+            generation: 7,
+            epoch: 4,
+            kind: 1,
+            ..Metadata::default()
+        };
+        let screen = Metadata { kind: 2, ..camera };
+        for slot in &mut lease.slots {
+            slot.local = Some((7, 4));
+        }
+        assert!(lease.permits(&camera));
+        assert!(lease.permits(&screen));
+        let mut state = json!({"local":"screen","epoch":5,"remote":"off"});
+        lease.slots[Track::Screen as usize].reconcile(Track::Screen, 7, &mut state);
+        assert!(lease.permits(&camera));
+        assert!(!lease.permits(&screen));
+        assert!(!lease.permits(&Metadata { epoch: 5, ..screen }));
+        lease.stop(0, Some(Track::Screen));
+        assert!(lease.permits(&camera));
+        lease.stop(0, None);
+        assert!(!lease.permits(&camera));
+    }
+
     #[test]
     fn framed_capture_rejects_truncation_overflow_geometry_and_stale_permissions() {
         let meta = Metadata {
@@ -379,9 +534,9 @@ mod tests {
         assert_eq!(m.timestamp_us, 101);
         let mut lease = Lease {
             poll: Some((7, Instant::now())),
-            local: Some((7, 11, 2)),
             ..Lease::default()
         };
+        lease.slots[Track::Screen as usize].local = Some((7, 11));
         assert!(lease.permits(&m));
         assert!(!lease.permits(&Metadata { epoch: 10, ..m }));
         assert!(!lease.permits(&Metadata { generation: 6, ..m }));
