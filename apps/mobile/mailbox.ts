@@ -183,6 +183,11 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
   `));
 }
 
+// A dismissal belongs to this device's draft, outside the synced payload.
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('composer_drafts') WHERE name = 'skipPreview'")) {
+  db.execSync('ALTER TABLE composer_drafts ADD COLUMN skipPreview INTEGER NOT NULL DEFAULT 0');
+}
+
 // A pending native lookup cannot survive a process restart. Never refetch it
 // on replay. A fully prepared card and an explicit dismissal both survive.
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('queue') WHERE name = 'pastePreview'")) {
@@ -791,7 +796,17 @@ function retiredBot(person: Person) {
   return person.bot && (!person.bot.assigned || person.bot.blocked || person.bot.status === 'removed');
 }
 
-export function saveComposerDraft(peer: string, value: ComposerDraft) {
+export function dismissDraftPreview(peer: string, body: string) {
+  db.runSync("UPDATE composer_drafts SET skipPreview=1 WHERE peer=? AND json_extract(draft,'$.body')=?", peer, body);
+}
+
+export function draftPreviewDismissed(peer: string, body: string) {
+  const row = db.getFirstSync<{ body: string }>(
+    "SELECT json_extract(draft,'$.body') AS body FROM composer_drafts WHERE peer=? AND skipPreview=1", peer);
+  return row?.body.trim() === body.trim();
+}
+
+export function saveComposerDraft(peer: string, value: ComposerDraft, skipPreview = false) {
   // A composer's final flush may arrive after its contact or group was
   // removed. Never recreate a draft that was just retired.
   if (isGroupId(peer)) {
@@ -812,8 +827,8 @@ export function saveComposerDraft(peer: string, value: ComposerDraft) {
     encoder.encode(JSON.stringify(draft.body)).length <= 26_000;
   db.withTransactionSync(() => {
     db.runSync('UPDATE device SET draftSeq=draftSeq+1');
-    db.runSync(`INSERT OR REPLACE INTO composer_drafts(peer,draft,seq)
-      SELECT ?,?,CASE WHEN ? THEN draftSeq ELSE 0 END FROM device`, peer, json, Number(syncable));
+    db.runSync(`INSERT OR REPLACE INTO composer_drafts(peer,draft,seq,skipPreview)
+      SELECT ?,?,CASE WHEN ? THEN draftSeq ELSE 0 END,? FROM device`, peer, json, Number(syncable), Number(skipPreview));
   });
   return true;
 }
@@ -858,7 +873,8 @@ export function applyComposerSync(request: DraftRequest, page: DraftPage) {
         db.runSync('DELETE FROM composer_drafts WHERE peer=? AND seq IS NULL', entry.peer);
       } else {
         db.runSync(`INSERT INTO composer_drafts(peer,draft) VALUES (?,?)
-          ON CONFLICT(peer) DO UPDATE SET draft=excluded.draft WHERE composer_drafts.seq IS NULL`,
+          ON CONFLICT(peer) DO UPDATE SET draft=excluded.draft,
+          skipPreview=CASE WHEN draft=excluded.draft THEN skipPreview ELSE 0 END WHERE composer_drafts.seq IS NULL`,
           entry.peer, JSON.stringify(draft));
       }
     }
@@ -1257,7 +1273,7 @@ export function checkMediaRecipient(device: Device, captured: Person) {
 
 export function enqueue(device: Device, peer: string, text: string, replyTo?: MessageRef, media?: ChatImage | ChatAttachment,
   mentions?: readonly Mention[], id: string = randomUUID(), locationStartUntil?: number,
-  prepared?: import('./links/composerPreview').PreparedPreview) {
+  prepared?: Pick<import('./links/composerPreview').PreparedPreview, 'pending' | 'page'>) {
   if (peer === device.account.id && !current()?.canSaveMessages) throw new Error('Update your node to use Saved Messages.');
   let accessRevision: string | undefined;
   const room = isGroupId(peer) ? joined(peer) : undefined;

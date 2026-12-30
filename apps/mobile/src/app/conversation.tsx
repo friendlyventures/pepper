@@ -1432,7 +1432,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   };
   const botTarget = editing ? undefined : contact?.group?.members.find(p => p.bot &&
     (p.id === reply?.sender || mentions?.some(m => m.id === p.id)));
-  const previewEnabled = interactive && allowMedia && !covered && !editing && !hasMedia && !botTarget && !gifMode;
+  const previewEnabled = interactive && allowMedia && !covered && !editing && !hasMedia && !gifMode;
   const linkPreview = useComposerPreview(chat, peer, text, previewEnabled);
   useTextPaste(input, previewEnabled, linkPreview.paste);
   const error = editing?.error ?? sendError;

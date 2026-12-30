@@ -289,7 +289,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
-  const composerPreviews = useMemo(() => createComposerPreviews(null), [device]);
+  const composerPreviews = useMemo(() => createComposerPreviews(null, mail.dismissDraftPreview), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
   const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
   const [unmetered, setUnmetered] = useState(false);
@@ -1558,11 +1558,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
 
   const saveComposerDraft = useCallback((peer: string, draft: ComposerDraft) => {
     if (session.current !== 'open' || retired.current.has(peer)) return;
-    if (mail.saveComposerDraft(peer, draft)) {
+    if (mail.saveComposerDraft(peer, draft, composerPreviews.current(peer, draft.body)?.page === null)) {
       publishDrafts();
       wake.current();
     }
-  }, [publishDrafts]);
+  }, [publishDrafts, composerPreviews]);
 
   const setNewsSubscribed = useCallback((subscribed: boolean) => {
     if (session.current !== 'open' || !mail.setNewsSubscribed(subscribed)) return;
@@ -1616,9 +1616,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const contact = checkContact(peer);
     if (media) mail.checkMediaRecipient(device, contact);
     if (replyTo && !data.canReply) throw new Error('Replies are unavailable on this node.');
-    const paste = !media && prepared && composerPreviews.current(peer, body) === prepared ? prepared : undefined;
+    const paste = !media && prepared && composerPreviews.current(peer, body) === prepared ? prepared
+      : !media && mail.draftPreviewDismissed(peer, body) ? { page: null } : undefined;
     const sent = queueSend(() => mail.enqueue(device, peer, body, replyTo, media, mentions, undefined, undefined, paste));
-    if (paste?.pending) void paste.pending.then(page => {
+    if (paste && 'pending' in paste && paste.pending) void paste.pending.then(page => {
       if (session.current === 'open' && mail.finishPaste(sent, page)) {
         setData(mail.snapshot());
         wake.current();

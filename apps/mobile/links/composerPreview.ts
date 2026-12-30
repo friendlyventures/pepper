@@ -13,7 +13,10 @@ type Entry = PreparedPreview & { card?: ComposerCard };
 
 // One cache per signed-in mailbox, never shared between accounts or processes.
 // Restoring a draft can reuse its local result but cannot initiate a request.
-export function createComposerPreviews(initial: Support | null = { rich: true, social: true, maps: true, saved: true, local: '' }) {
+export function createComposerPreviews(
+  initial: Support | null = { rich: true, social: true, maps: true, saved: true, local: '' },
+  onDismiss?: (peer: string, body: string) => void,
+) {
   let support = initial;
   const entries = new Map<string, Entry>();
   const listeners = new Set<() => void>();
@@ -36,9 +39,11 @@ export function createComposerPreviews(initial: Support | null = { rich: true, s
     },
     get: (peer: string) => entries.get(peer),
     clear: (peer: string) => set(peer),
-    dismiss(peer: string) {
+    dismiss(peer: string, text?: string) {
       const current = entries.get(peer);
-      if (current) set(peer, { href: current.href, page: null });
+      if (!current) return;
+      set(peer, { href: current.href, page: null });
+      if (text !== undefined) onDismiss?.(peer, text);
     },
     // A paste event alone does not authorize fetching a different URL in
     // the draft, even one that shares a prefix with the pasted text.
