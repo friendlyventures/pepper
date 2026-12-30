@@ -98,7 +98,9 @@ function capture(camera) {
     clearTimeout(repair);
     if (dead || !encoder || !started) return;
     if (encoder.encodeQueueSize >= 2 || pending >= 2) {
-      if (nextKey) repair = setTimeout(flush, 120);
+      // The final, stationary frame must survive transient queue pressure.
+      nextKey = true;
+      repair = setTimeout(flush, 120);
       return;
     }
     at = Math.max(at + 1, Math.floor(performance.now() * 1000));

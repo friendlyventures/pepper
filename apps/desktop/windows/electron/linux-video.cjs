@@ -61,7 +61,9 @@ function worker(role, window, message, failed) {
     preload: path.join(__dirname, 'linux-video-preload.cjs'),
     sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
     devTools: false, webSecurity: true, backgroundThrottling: false,
-    partition: 'picture-' + randomUUID(),
+    // Hot-plug checks repeat while signed in. Keep those in one serialized
+    // permissionless session, separate from every actual media worker.
+    partition: role === 'probe' ? 'picture-probe' : 'picture-' + randomUUID(),
   } });
   const wc = view.webContents;
   const ses = wc.session;
@@ -121,6 +123,8 @@ function worker(role, window, message, failed) {
       if (window && !window.isDestroyed()) window.contentView.removeChildView(view);
       if (!wc.isDestroyed()) wc.close();
       ses.protocol.unhandle('pepper-app');
+      ses.off('will-download', deny);
+      ses.webRequest.onBeforeRequest((_request, done) => done({ cancel: true }));
       ses.setDisplayMediaRequestHandler(null);
       ses.setPermissionCheckHandler(() => false);
       ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
@@ -128,7 +132,14 @@ function worker(role, window, message, failed) {
   };
 }
 
-async function check(codec) {
+let probeQueue = Promise.resolve();
+function check(codec) {
+  const result = probeQueue.then(() => inspect(codec));
+  probeQueue = result.catch(() => {});
+  return result;
+}
+
+async function inspect(codec) {
   const task = worker('probe');
   try {
     const result = await deadline(task.execute(codec ? 'probe(true)' : 'probe(false)'), 7000);

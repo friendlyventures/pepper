@@ -135,3 +135,47 @@ test('Wayland cannot fall back to X11 source selection', async t => {
   assert.equal(await picture.acquire('screen'), false);
   assert.equal(choices.length, 0);
 });
+
+test('A static screen blocked on the last frame retries as a fresh IDR without another capture', async () => {
+  const file = path.resolve(__dirname, '../electron/linux-video-preload.cjs');
+  const packets = [], ipc = new EventEmitter();
+  ipc.send = (_channel, event, meta) => { if (event === 'packet') packets.push(meta); };
+  const track = { readyState: 'live', stop() {} };
+  const reader = { index: 0, read() {
+    if (++this.index > 3) return new Promise(() => {});
+    return Promise.resolve({ done: false, value: { displayWidth: 1920, displayHeight: 1080, close() {} } });
+  } };
+  const canvas = { getContext: () => ({ drawImage() {} }) };
+  let acquire, repair;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    require: () => ({ ipcRenderer: ipc, contextBridge: { exposeInMainWorld(_, claim) { acquire = claim; } } }),
+    process: { sandboxed: true }, window: { isSecureContext: true },
+    location: { protocol: 'pepper-app:', hostname: 'screen' },
+    navigator: { mediaDevices: { async getDisplayMedia({ audio }) {
+      assert.equal(audio, false);
+      return { getVideoTracks: () => [track] };
+    } } },
+    document: { querySelector: () => canvas }, performance,
+    setTimeout(fn) { repair = fn; }, clearTimeout() {},
+    MediaStreamTrackProcessor: class { readable = { getReader: () => reader }; },
+    VideoFrame: class { constructor(_, options) { this.timestamp = options.timestamp; } close() {} },
+    VideoEncoder: class {
+      constructor({ output }) { this.output = output; }
+      configure() {}
+      encode(frame, { keyFrame }) {
+        this.output({ type: keyFrame ? 'key' : 'delta', timestamp: frame.timestamp, byteLength: 4, copyTo() {} });
+      }
+    },
+  });
+  assert.equal(await acquire(), true);
+  assert.equal(packets.length, 0);
+  ipc.emit('picture', {}, 'start');
+  await next();
+  assert.equal(packets.length, 2);
+  ipc.emit('picture', {}, 'ack');
+  repair();
+  assert.equal(packets.length, 3);
+  assert.equal(packets[2].keyframe, true);
+  assert.ok(packets[2].timestamp > packets[1].timestamp);
+  assert.equal(packets[2].width, 1280);
+});
