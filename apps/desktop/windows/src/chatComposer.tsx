@@ -426,7 +426,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
           <Quote message={draft.reply} peer={peer}/>}
         <button aria-label={editing ? 'Cancel edit' : 'Cancel reply'} onClick={cancel} disabled={saving || preparing || gifs.sending}><X size={14} strokeWidth={3}/></button>
       </div>}
-      {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card}
+      {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} reply={!!draft.reply}
         dismiss={() => { linkPreview.dismiss(); input.current?.focus({ preventScroll: true }); }} />}
       {!!images?.length && <DraftStrip images={images} strip={strip} media={media} disabled={preparing}
         open={id => setQuality({ id, images })}

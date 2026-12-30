@@ -94,15 +94,17 @@ button.chat-person:hover { background: var(--surface); }
 .draft-link-art img { object-fit: contain; }
 .draft-link-title {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  height: 60px;
-  padding-left: 10px;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 6px 0 6px 10px;
   color: var(--muted);
   font-size: 11px;
   line-height: 15px;
 }
-.draft-link-title strong {
+.draft-link-title img { flex: none; object-fit: contain; }
+.draft-link-title > div { min-width: 0; }
+.draft-link-title :is(strong, [dir]) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
@@ -113,11 +115,13 @@ button.chat-person:hover { background: var(--surface); }
   font-weight: 600;
   line-height: 16px;
 }
-.draft-link-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-link-title[data-wide] strong { -webkit-line-clamp: 3; }
+.draft-link-title div[dir] { font-size: 12px; font-weight: 400; line-height: 15px; }
+.draft-link-title span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .draft-link button {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 2px;
+  right: 2px;
   width: 26px;
   height: 26px;
   display: grid;

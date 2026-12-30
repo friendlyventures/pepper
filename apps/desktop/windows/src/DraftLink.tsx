@@ -3,14 +3,18 @@ import { LoaderCircle, X } from 'lucide-react';
 import type { ComposerCard } from '../../../mobile/links/composerPreview';
 import { draftLink } from '../../shared/draftLink';
 
-export function DraftLink({ card, dismiss }: {
-  card: ComposerCard; dismiss: () => void;
+export function DraftLink({ card, reply, dismiss }: {
+  card: ComposerCard; reply: boolean; dismiss: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [[height, widthAvailable], setSize] = useState([window.innerHeight, 324]);
   useLayoutEffect(() => {
     const field = root.current!.parentElement!;
-    const resize = () => setSize([window.innerHeight, field.clientWidth]);
+    const resize = () => {
+      const height = window.innerHeight;
+      const width = field.clientWidth;
+      setSize(old => old[0] === height && old[1] === width ? old : [height, width]);
+    };
     const observer = new ResizeObserver(resize);
     observer.observe(field);
     window.addEventListener('resize', resize);
@@ -20,15 +24,19 @@ export function DraftLink({ card, dismiss }: {
       window.removeEventListener('resize', resize);
     };
   }, []);
-  const { title, host, label, image, loading, width, artwork } = draftLink(card, height, widthAvailable);
+  const { title, host, address, compact, label, image, loading, width, artwork } = draftLink(card, height, widthAvailable, reply);
   return <div ref={root} className="draft-link" style={{ width }}>
     <div role="status" aria-label={label}>
       <div className="draft-link-art" style={{ height: artwork }}>
-        {image && <img style={{ width, height: artwork }} src={image} alt="" draggable={false} />}
+        {artwork > 0 && <img style={{ width, height: artwork }} src={image} alt="" draggable={false} />}
       </div>
-      <div className="draft-link-title" style={{ paddingRight: image ? 10 : 38 }}>
-        {loading ? <LoaderCircle size={16} className="chat-spinner" aria-hidden /> : <strong dir="auto">{title}</strong>}
-        <span>{host}</span>
+      <div className="draft-link-title" data-wide={!!artwork || undefined} style={{ paddingRight: artwork ? 10 : 38 }}>
+        {compact && <img src={image} width={44} height={44} alt="" draggable={false} />}
+        <div>
+          {loading ? <LoaderCircle size={16} className="chat-spinner" aria-hidden /> : <strong dir="auto">{title}</strong>}
+          {address && <div dir="auto">{address}</div>}
+          <span>{host}</span>
+        </div>
       </div>
     </div>
     <button type="button" aria-label="Remove link preview" onMouseDown={e => e.preventDefault()} onClick={dismiss}>
