@@ -4,6 +4,7 @@ import { toByteArray } from 'base64-js';
 import { contactLink } from './contactLink';
 import type { ContactInvitation, NodePath } from './model';
 import type { PendingContact } from './groupContact';
+import type { DesktopPlatform } from './desktopLink';
 import type { NodeLink } from './nodeLink';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { maxPairedVideoBytes, mediaExportLimits } from './mediaQuality';
@@ -494,7 +495,7 @@ async function confirmAccount(device: Device, path: string, body: object, signal
   return { session, credential };
 }
 
-export async function issueDesktopGrant(device: Device, verifier: string, platform: 'macos' | 'windows', signal?: AbortSignal) {
+export async function issueDesktopGrant(device: Device, verifier: string, platform: DesktopPlatform, signal?: AbortSignal) {
   const path = '/v1/link';
   const proof = await confirmAccount(device, path, { verifier, platform }, signal);
   const result = await request<{ grant: string }>(device.url, path + '/finish', device.token, proof);

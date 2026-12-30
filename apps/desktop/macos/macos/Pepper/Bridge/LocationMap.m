@@ -86,7 +86,7 @@
     // A Mercator map would clamp polar coordinates to a different location.
     if (!CLLocationCoordinate2DIsValid(point) || fabs(point.latitude) >= 85) return;
     MKMapSnapshotOptions *options = [MKMapSnapshotOptions new];
-    options.region = MKCoordinateRegionMake(point, MKCoordinateSpanMake(0.008, 0.008));
+    options.region = MKCoordinateRegionMake(point, MKCoordinateSpanMake(0.003, 0.003));
     options.size = _size;
     options.appearance = [NSAppearance appearanceNamed:[_scene[@"dark"] boolValue] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     MKStandardMapConfiguration *style = [[MKStandardMapConfiguration alloc] init];

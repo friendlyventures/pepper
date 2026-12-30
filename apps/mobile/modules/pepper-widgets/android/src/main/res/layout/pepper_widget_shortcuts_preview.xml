@@ -1,0 +1,22 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/PepperWidgetCard">
+  <TextView style="@style/PepperWidgetTitle" android:text="@string/pepper_widget_shortcuts"
+      android:drawableStart="@drawable/pepper_widget_bolt" />
+  <LinearLayout style="@style/PepperWidgetRow">
+    <LinearLayout style="@style/PepperWidgetItem">
+      <ImageView style="@style/PepperWidgetIcon" android:scaleType="centerInside" android:src="@drawable/pepper_widget_compose" />
+      <TextView style="@style/PepperWidgetLabel" android:text="@string/pepper_widget_new" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <ImageView style="@style/PepperWidgetIcon" android:scaleType="centerInside" android:src="@drawable/pepper_widget_saved" />
+      <TextView style="@style/PepperWidgetLabel" android:text="@string/pepper_widget_saved" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <ImageView style="@style/PepperWidgetIcon" android:scaleType="centerInside" android:src="@drawable/pepper_widget_chats" />
+      <TextView style="@style/PepperWidgetLabel" android:text="@string/pepper_widget_chats" />
+    </LinearLayout>
+    <LinearLayout style="@style/PepperWidgetItem">
+      <ImageView style="@style/PepperWidgetIcon" android:scaleType="centerInside" android:src="@drawable/pepper_widget_contacts" />
+      <TextView style="@style/PepperWidgetLabel" android:text="@string/pepper_widget_contacts" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

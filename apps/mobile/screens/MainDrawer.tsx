@@ -16,6 +16,7 @@ import { cameraControl, themedStyles } from './theme';
 import { Avatar, IconButton, noScrollIndicators } from './ui';
 
 type Props = {
+  contactsVisit?: number;
   close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
 };
 
@@ -102,7 +103,7 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   const raised = shown && [s.raised, { paddingTop: inset }, corners];
   return <View style={[base.screen, style, shown && [s.clip, { marginTop: -inset }]]}>
     {shown && dark && <View pointerEvents="none" style={[s.depth, { width: distance + corner }]} />}
-    {shown && <DrawerPanel {...actions} width={distance} inset={inset} />}
+    {shown && <DrawerPanel key={actions.contactsVisit} {...actions} width={distance} inset={inset} />}
     {shown && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.shadow, motion, shadow, corners]} />}
     <Animated.View style={[s.rowFrame, rowMotion, compact ? raised : shown && { paddingTop: inset }]} pointerEvents={shown ? 'none' : 'box-none'}
       accessibilityElementsHidden={shown} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}>
@@ -122,8 +123,8 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   </View>;
 }
 
-function DrawerPanel({ close, open, share, newGroup, width, inset }: Props & { width: number; inset: number }) {
-  const [directory, setDirectory] = useState(false);
+function DrawerPanel({ close, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
+  const [directory, setDirectory] = useState(!!contactsVisit);
   const router = useRouter();
   const { account, calls, requests, groups, contacts } = useChat();
   const { topBar, bottom } = useScreen();

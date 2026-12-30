@@ -1,6 +1,6 @@
 //! Optional camera OR screen on a mutually negotiated direct generation.
-//! The signaling adapter enables this before the offer, then starts a source
-//! only for a local user action with OS permission. Frames never enter JSON.
+//! The authenticated owner enables this before offer or explicitly adopts
+//! connected audio. Only a local action with OS permission starts capture.
 use super::*;
 use pepper_relays::voice::{
     VoiceSession,
@@ -27,7 +27,11 @@ pub struct Metadata {
 }
 
 #[derive(Default)]
-pub(super) struct Visual(Mutex<Weak<Session>>);
+pub(super) struct Visual {
+    current: Mutex<Weak<Session>>,
+    pub(super) late: bool,
+    detached: AtomicBool,
+}
 
 pub(super) struct TrackGuard(CancellationToken);
 
@@ -53,6 +57,8 @@ struct Session {
     state: Mutex<State>,
 }
 
+// Allow short frame bursts within the original two-AU byte cap.
+const MAX_QUEUE_FRAMES: usize = 4;
 const MAX_QUEUE_AGE: Duration = Duration::from_millis(320);
 const REPAIR_DELAY: Duration = Duration::from_millis(600);
 
@@ -70,6 +76,19 @@ struct State {
 }
 
 impl Visual {
+    pub(super) fn allowed(&self, call: &Call) -> bool {
+        !self.detached.load(SeqCst)
+            && !call.cancel.is_cancelled()
+            && call.ring.as_ref().is_none_or(|gate| gate.audio_allowed())
+    }
+
+    pub(super) fn detach(&self) {
+        self.detached.store(true, SeqCst);
+        if let Some(session) = self.current() {
+            session.stop.cancel();
+        }
+    }
+
     pub(super) fn start(
         &self,
         direct: &VoiceSession,
@@ -100,10 +119,14 @@ impl Visual {
         });
         // Only a weak pointer crosses the audio worker. Frame copies,
         // validation and codec controls never take place under this lock.
-        let Ok(mut current) = self.0.lock() else {
+        let Ok(mut current) = self.current.lock() else {
             guard.stop();
             return guard;
         };
+        if self.detached.load(SeqCst) {
+            guard.stop();
+            return guard;
+        }
         *current = Arc::downgrade(&session);
         let call = call.clone();
         tokio::spawn(async move {
@@ -128,7 +151,7 @@ impl Visual {
     }
 
     fn current(&self) -> Option<Arc<Session>> {
-        self.0
+        self.current
             .lock()
             .ok()?
             .upgrade()
@@ -157,7 +180,15 @@ impl State {
                     self.repair = None;
                 } else if self.repair.is_some() {
                     return;
-                } else if self.pictures.len() >= 2 {
+                } else if self.pictures.len() >= MAX_QUEUE_FRAMES
+                    || self
+                        .pictures
+                        .iter()
+                        .map(|(_, f)| f.data.len())
+                        .sum::<usize>()
+                        + frame.data.len()
+                        > 2 * MAX_AU
+                {
                     // The decoder fell behind. Dropping a delta breaks
                     // subsequent references, so restart at the next IDR.
                     self.resync();
@@ -207,6 +238,8 @@ impl State {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Enable {},
+    Upgrade {},
+    Detach {},
     Status {},
     Source { generation: u64, source: Choice },
     Keyframe { generation: u64 },
@@ -233,8 +266,32 @@ fn label(source: Source) -> &'static str {
 const OK: &str = r#"{"ok":true}"#;
 const INACTIVE: &str = r#"{"generation":0,"ready":false,"local":"off","remote":"off","epoch":0,"remoteEpoch":0,"keyframe":false}"#;
 
-/// Only invoke enable for mutually accepted video capability. A fresh
-/// generation always starts off, including after a temporary route loss.
+pub(super) fn upgrade(call: &Call) -> Option<()> {
+    if !call.alive.load(SeqCst)
+        || !call.offered.load(SeqCst)
+        || !call.upgradable && call.ring.is_none()
+        || call.ring.as_ref().is_some_and(|gate| !gate.audio_allowed())
+    {
+        return None;
+    }
+    let visual = call.visual.get_or_init(|| Visual {
+        late: true,
+        ..Default::default()
+    });
+    if !visual.late {
+        return None;
+    }
+    visual.detached.store(false, SeqCst);
+    if !visual.allowed(call) {
+        visual.detach();
+        return None;
+    }
+    Some(())
+}
+
+/// Enable at offer or upgrade after an authenticated foreground sync. The
+/// native ring resolver cannot issue either operation on behalf of a push.
+/// A fresh generation always starts off, including after route loss.
 pub fn video(handle: u64, json: &str) -> Option<String> {
     if json.len() > 256 {
         return None;
@@ -246,18 +303,26 @@ pub fn video(handle: u64, json: &str) -> Option<String> {
     }
     if matches!(command, Command::Enable {}) {
         let _guard = call.endpoint.lock().ok()?;
-        if call.offered.load(SeqCst) {
+        if call.ring.is_some() || call.offered.load(SeqCst) {
             return None;
         }
         call.visual.set(Visual::default()).ok()?;
         return Some(OK.to_owned());
     }
+    if matches!(command, Command::Upgrade {}) {
+        upgrade(&call)?;
+        return Some(OK.to_owned());
+    }
     let visual = call.visual.get()?;
-    let Some(session) = visual.current() else {
+    if matches!(command, Command::Detach {}) && visual.late {
+        visual.detach();
+        return Some(OK.to_owned());
+    }
+    let Some(session) = visual.current().filter(|_| visual.allowed(&call)) else {
         return matches!(command, Command::Status {}).then(|| INACTIVE.to_owned());
     };
     let mut state = session.state.lock().ok()?;
-    if session.stop.is_cancelled() || call.cancel.is_cancelled() {
+    if session.stop.is_cancelled() || !visual.allowed(&call) {
         return None;
     }
     let result = match command {
@@ -295,7 +360,7 @@ pub fn video(handle: u64, json: &str) -> Option<String> {
         }
         _ => None,
     };
-    if session.stop.is_cancelled() || call.cancel.is_cancelled() {
+    if session.stop.is_cancelled() || !visual.allowed(&call) {
         return None;
     }
     result
@@ -307,7 +372,10 @@ pub fn video_send(handle: u64, meta: Metadata, data: &[u8]) -> bool {
     let Some(call) = lookup(handle) else {
         return false;
     };
-    let Some(session) = call.visual.get().and_then(Visual::current) else {
+    let Some(visual) = call.visual.get() else {
+        return false;
+    };
+    let Some(session) = visual.current() else {
         return false;
     };
     let Ok(mut state) = session.state.lock() else {
@@ -317,7 +385,7 @@ pub fn video_send(handle: u64, meta: Metadata, data: &[u8]) -> bool {
         return false;
     };
     if session.stop.is_cancelled()
-        || call.cancel.is_cancelled()
+        || !visual.allowed(&call)
         || meta.generation != session.generation
         || meta.epoch != state.epoch
         || meta.kind != code(kind)
@@ -367,9 +435,10 @@ fn code(kind: Kind) -> u8 {
 /// or remoteEpoch no longer matches the current live remote source.
 pub fn video_read(handle: u64) -> Option<(Metadata, Vec<u8>)> {
     let call = lookup(handle)?;
-    let session = call.visual.get()?.current()?;
+    let visual = call.visual.get()?;
+    let session = visual.current()?;
     let mut state = session.state.lock().ok()?;
-    if session.stop.is_cancelled() || call.cancel.is_cancelled() {
+    if session.stop.is_cancelled() || !visual.allowed(&call) {
         return None;
     }
     let Some((at, frame)) = state.pictures.pop_front() else {

@@ -161,12 +161,19 @@ import Foundation
     var late = pending
     late.activate(elapsed: 10_000)
     precondition(late.advance(status, now: now + 10_000, elapsed: 10_000, allowed: true) == .stop)
+    let winner = id.uuidString.lowercased()
+    precondition(!pending.canAdopt(id: winner, event: event))
     pending.activate(elapsed: 0)
     precondition(pending.advance(won, now: now, elapsed: 0, allowed: true) == .wait)
     precondition(pending.advance(status, now: now, elapsed: 0, allowed: true) == .audio)
+    precondition(pending.canAdopt(id: winner, event: event))
+    precondition(!pending.canAdopt(id: winner, event: ""))
+    precondition(!pending.canAdopt(id: event, event: winner))
+    precondition(!pending.canAdopt(id: winner, event: redial.event.uuidString.lowercased()))
     for (wall, elapsed, policy) in [(0, 0, false), (2, 4900, true), (45000, 45000, true)] {
       var stale = pending
       precondition(stale.advance(status, now: now + UInt64(wall), elapsed: UInt64(elapsed), allowed: policy) == .stop)
+      precondition(!stale.canAdopt(id: winner, event: event))
     }
     let other = RingState.Status(state: .connected, callId: UUID(), expiresAt: now + 45_000)
     precondition(pending.advance(other, now: now, elapsed: 0, allowed: true) == .stop)

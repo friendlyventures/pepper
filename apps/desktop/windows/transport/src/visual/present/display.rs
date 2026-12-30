@@ -2,7 +2,7 @@
 //! disabled child in the space reserved between the call controls.
 use super::super::Size;
 use super::{
-    Bounds, Check, clock,
+    Bounds, Check, Inset, clock,
     wire::{Header, Track, View},
 };
 use std::{
@@ -11,7 +11,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HWND, POINT, RECT},
         Graphics::{
             Direct2D::{Common::*, *},
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -65,6 +65,8 @@ impl Panel {
             if dpi.0.is_null() || SetThreadDpiAwarenessContext(dpi).0.is_null() {
                 return Err("DPI mismatch".into());
             }
+            // Disabled child HWNDs are skipped during mouse targeting. Keep
+            // drag, capture and snapping in the host, with no input forwarding.
             let child = Child(CreateWindowExW(
                 WS_EX_NOACTIVATE,
                 w!("STATIC"),
@@ -141,7 +143,14 @@ impl Panel {
 
     fn paint(&mut self, v: View, remote: &Channel, local: &Channel) -> Check<()> {
         let r = v.rect;
-        if (remote.bitmap.is_none() && local.bitmap.is_none()) || !self.visible(r)? {
+        // Never fall back to a full-size self-view over an incoming camera,
+        // even while awaiting its first frame or measuring the drag target.
+        let show_local = v
+            .remote
+            .is_none_or(|track| !track.screen && r.preview.is_some());
+        if (remote.bitmap.is_none() && (!show_local || local.bitmap.is_none()))
+            || !self.visible(r)?
+        {
             return self.hide();
         }
         unsafe {
@@ -171,18 +180,46 @@ impl Panel {
                 a: 1.,
             }));
             if let Some(bitmap) = &remote.bitmap {
-                draw(
-                    &self.target,
+                let size = bitmap.GetPixelSize();
+                let (clip, dest) = placement(r, size, v.remote.is_some_and(|k| k.screen), None);
+                self.target
+                    .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                self.target.DrawBitmap(
                     bitmap,
-                    r,
-                    remote.track.is_some_and(|k| k.screen),
-                    false,
+                    Some(&dest),
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
                 );
+                self.target.PopAxisAlignedClip();
             }
-            if let Some(bitmap) = &local.bitmap
-                && !remote.track.is_some_and(|t| t.screen)
+            if let (Some(bitmap), Some(brush)) = (&local.bitmap, &local.brush)
+                && show_local
             {
-                draw(&self.target, bitmap, r, false, v.remote.is_some());
+                // Mirror only the self-view. The texture and brush stay
+                // allocated as the preview moves; no pixel buffers change.
+                let size = bitmap.GetPixelSize();
+                let inset = v.remote.and(r.preview);
+                let (clip, dest) = placement(r, size, false, inset);
+                let mut transform = D2D1_BRUSH_PROPERTIES::default().transform;
+                transform.M11 = (dest.left - dest.right) / size.width as f32;
+                transform.M22 = (dest.bottom - dest.top) / size.height as f32;
+                transform.M31 = dest.right;
+                transform.M32 = dest.top;
+                brush.SetTransform(&transform);
+                let radius = if inset.is_some() {
+                    0.12 * (clip.right - clip.left).min(clip.bottom - clip.top)
+                } else {
+                    0.
+                };
+                self.target.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: clip,
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    brush,
+                );
             }
             self.target.EndDraw(None, None)?;
             if self.bounds.is_none() {
@@ -197,8 +234,12 @@ impl Panel {
     }
 }
 
-fn draw(target: &ID2D1HwndRenderTarget, bitmap: &ID2D1Bitmap, r: Bounds, screen: bool, pip: bool) {
-    let size = unsafe { bitmap.GetPixelSize() };
+fn placement(
+    r: Bounds,
+    size: D2D_SIZE_U,
+    screen: bool,
+    inset: Option<Inset>,
+) -> (D2D_RECT_F, D2D_RECT_F) {
     let (w, h) = (r.width as f32, r.height as f32);
     let mut clip = D2D_RECT_F {
         left: 0.,
@@ -206,15 +247,11 @@ fn draw(target: &ID2D1HwndRenderTarget, bitmap: &ID2D1Bitmap, r: Bounds, screen:
         right: w,
         bottom: h,
     };
-    if pip {
-        if w < 128. || h < 96. {
-            return;
-        }
-        let width = (w * 0.26).clamp(80., 160.).min(h * 0.6);
-        clip.right = w - 12.;
-        clip.left = clip.right - width;
-        clip.bottom = h - 12.;
-        clip.top = clip.bottom - width * 0.75;
+    if let Some(p) = inset {
+        clip.left = p.x as f32;
+        clip.top = p.y as f32;
+        clip.right = clip.left + p.width as f32;
+        clip.bottom = clip.top + p.height as f32;
     }
     let (cw, ch) = (clip.right - clip.left, clip.bottom - clip.top);
     let sx = cw / size.width as f32;
@@ -237,16 +274,48 @@ fn draw(target: &ID2D1HwndRenderTarget, bitmap: &ID2D1Bitmap, r: Bounds, screen:
         right: left + width,
         bottom: top + height,
     };
-    unsafe {
-        target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
-        target.DrawBitmap(
-            bitmap,
-            Some(&dest),
-            1.,
-            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-            None,
+    (clip, dest)
+}
+
+#[cfg(test)]
+#[test]
+fn moving_self_view_keeps_remote_geometry_and_rejects_out_of_bounds_previews() {
+    let mut scene = serde_json::json!({
+        "x": 211, "y": 53, "width": 600, "height": 400,
+        "zoom": 1.0, "panX": 0.0, "panY": 0.0,
+    });
+    let base: Bounds = serde_json::from_value(scene.clone()).unwrap();
+    let camera = D2D_SIZE_U {
+        width: 1280,
+        height: 720,
+    };
+    let full = placement(base, camera, false, None);
+    assert_eq!(
+        (full.0.left, full.0.top, full.0.right, full.0.bottom),
+        (0., 0., 600., 400.)
+    );
+    assert!(full.1.left < 0. && full.1.right > 600.);
+    let (_, shared) = placement(base, camera, true, None);
+    assert!(shared.top > 0. && shared.bottom < 400.);
+    for (x, y) in [(0, 0), (182, 143), (480, 0), (0, 240), (480, 240)] {
+        scene["preview"] = serde_json::json!({"x":x, "y":y, "width":120, "height":160});
+        let r: Bounds = serde_json::from_value(scene.clone()).unwrap();
+        assert!(r.valid());
+        assert_eq!(placement(r, camera, false, None), full);
+        let (clip, dest) = placement(r, camera, false, r.preview);
+        assert_eq!(
+            (clip.left, clip.top, clip.right, clip.bottom),
+            (x as f32, y as f32, (x + 120) as f32, (y + 160) as f32)
         );
-        target.PopAxisAlignedClip();
+        assert!(dest.left < clip.left && dest.right > clip.right);
+    }
+    for (x, y, w) in [(481, 0, 120), (0, 241, 120), (0, 0, 0), (u32::MAX, 0, 120)] {
+        scene["preview"] = serde_json::json!({"x":x, "y":y, "width":w, "height":160});
+        assert!(
+            !serde_json::from_value::<Bounds>(scene.clone())
+                .unwrap()
+                .valid()
+        );
     }
 }
 
@@ -254,6 +323,7 @@ fn draw(target: &ID2D1HwndRenderTarget, bitmap: &ID2D1Bitmap, r: Bounds, screen:
 struct Channel {
     track: Option<Track>,
     bitmap: Option<ID2D1Bitmap>,
+    brush: Option<ID2D1BitmapBrush>,
     size: Option<Size>,
     buffer: Vec<u8>,
 }
@@ -268,8 +338,15 @@ impl Channel {
         }
     }
 
-    fn upload(&mut self, target: &ID2D1HwndRenderTarget, size: Size, nv12: &[u8]) -> Check<()> {
+    fn upload(
+        &mut self,
+        target: &ID2D1HwndRenderTarget,
+        size: Size,
+        nv12: &[u8],
+        local: bool,
+    ) -> Check<()> {
         if self.size != Some(size) {
+            self.brush = None;
             self.bitmap = None;
             self.size = Some(size);
         }
@@ -288,7 +365,7 @@ impl Channel {
                     dpiX: 96.,
                     dpiY: 96.,
                 };
-                self.bitmap = Some(target.CreateBitmap(
+                let bitmap = target.CreateBitmap(
                     D2D_SIZE_U {
                         width: size.width,
                         height: size.height,
@@ -296,7 +373,11 @@ impl Channel {
                     Some(data),
                     pitch,
                     &props,
-                )?);
+                )?;
+                if local {
+                    self.brush = Some(target.CreateBitmapBrush(&bitmap, None, None)?);
+                }
+                self.bitmap = Some(bitmap);
             }
         }
         Ok(())
@@ -448,6 +529,7 @@ pub fn run(
                             height: height.into(),
                         },
                         &pixels,
+                        is_local,
                     )?;
                     repaint = true;
                 }
@@ -493,7 +575,7 @@ pub(super) fn check(
         ..Default::default()
     };
     *stage = 14;
-    remote.upload(&panel.target, size, first)?;
+    remote.upload(&panel.target, size, first, false)?;
     if !remote
         .buffer
         .as_chunks::<4>()
@@ -512,6 +594,7 @@ pub(super) fn check(
             zoom: 1.,
             pan_x: 0.,
             pan_y: 0.,
+            preview: None,
         };
         *stage = 15;
         panel.paint(
@@ -527,6 +610,12 @@ pub(super) fn check(
         let mut actual = RECT::default();
         unsafe {
             GetClientRect(panel.child.0, &mut actual)?;
+            let point = POINT { x: x + 1, y: y + 1 };
+            if ChildWindowFromPointEx(panel.owner, point, CWP_ALL) != panel.child.0
+                || ChildWindowFromPointEx(panel.owner, point, CWP_SKIPDISABLED) != panel.owner
+            {
+                return Err("Video panel intercepted host input".into());
+            }
         }
         if panel.bounds != Some(rect)
             || actual.right != width as i32
@@ -540,7 +629,7 @@ pub(super) fn check(
     *stage = 18;
     remote.select(None);
     remote.select(track);
-    remote.upload(&panel.target, size, restored)?;
+    remote.upload(&panel.target, size, restored, false)?;
     let rect = Bounds {
         x: 0,
         y: 0,
@@ -549,6 +638,7 @@ pub(super) fn check(
         zoom: 1.,
         pan_x: 0.,
         pan_y: 0.,
+        preview: None,
     };
     panel.paint(
         View {
@@ -561,6 +651,32 @@ pub(super) fn check(
     )?;
     if panel.bounds != Some(rect) || first != restored {
         return Err("Static restore failed".into());
+    }
+    // Exercise camera composition on the same offscreen HWND, moving
+    // the cached self-view without changing the remote track or texture.
+    let camera = track.map(|t| Track { screen: false, ..t });
+    let mut local = Channel {
+        track: camera,
+        ..Default::default()
+    };
+    local.upload(&panel.target, size, first, true)?;
+    remote.track = camera;
+    for (x, y) in [(8, 8), (104, 46)] {
+        let preview = Some(Inset {
+            x,
+            y,
+            width: 48,
+            height: 36,
+        });
+        panel.paint(
+            View {
+                rect: Bounds { preview, ..rect },
+                local: camera,
+                remote: camera,
+            },
+            &remote,
+            &local,
+        )?;
     }
     panel.hide()
 }

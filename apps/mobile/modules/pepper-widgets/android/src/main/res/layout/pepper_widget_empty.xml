@@ -1,0 +1,3 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/PepperWidgetLabel" android:text="@string/pepper_widget_empty"
+    android:layout_height="match_parent" android:maxLines="4" android:paddingHorizontal="6dp" />

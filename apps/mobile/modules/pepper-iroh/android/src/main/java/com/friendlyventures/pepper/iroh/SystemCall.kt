@@ -31,7 +31,7 @@ internal interface SystemCall : AutoCloseable {
   val current: CallOutput?
   val outputs: List<CallOutput>
   var changed: (() -> Unit)?
-  fun select(output: CallOutput, done: (Boolean) -> Unit)
+  fun select(output: CallOutput, automatic: Boolean = false, done: (Boolean) -> Unit)
   fun answered()
   fun activate(): Boolean?
 
@@ -211,11 +211,13 @@ private class Transaction(
     return CallOutput(identifier.toString(), kind, endpointName.toString())
   }
 
-  override fun select(output: CallOutput, done: (Boolean) -> Unit) {
+  override fun select(output: CallOutput, automatic: Boolean, done: (Boolean) -> Unit) {
     events.execute {
       val call = control
       val endpoint = endpoints.firstOrNull { it.output() == output }
       if (ended || !active || call == null || endpoint == null) done(false)
+      else if (automatic && (current?.kind != "receiver" ||
+        outputs.any { it.kind != "receiver" && it.kind != "speaker" })) done(false)
       else try { call.requestCallEndpointChange(endpoint, events, completion(done)) }
       catch (_: RuntimeException) { done(false) }
     }

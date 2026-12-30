@@ -116,6 +116,23 @@ internal class CallVideoSession(
   private var front = true
 
   override fun enable() = control("""{"op":"enable"}""")?.optBoolean("ok") == true
+
+  private var adopted = false
+
+  // Capability is negotiated on the existing direct path. No camera or
+  // screen source is selected until a later, explicit foreground action.
+  fun adopt(): Boolean {
+    if (control("""{"op":"upgrade"}""")?.optBoolean("ok") != true) return false
+    adopted = true
+    try {
+      start()
+      return true
+    } catch (_: Exception) {
+      close()
+      return false
+    }
+  }
+
   override fun start() {
     thread.start()
     worker = Handler(thread.looper)
@@ -312,7 +329,9 @@ internal class CallVideoSession(
   }
 
   override fun close() {
-    if (!closed.compareAndSet(false, true) || !::worker.isInitialized) return
+    if (!closed.compareAndSet(false, true)) return
+    if (adopted) runCatching { transport.control(handle, """{"op":"detach"}""") }
+    if (!::worker.isInitialized) return
     worker.postAtFrontOfQueue {
       stopCamera()
       stopScreen()

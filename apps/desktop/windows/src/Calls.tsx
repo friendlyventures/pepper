@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
@@ -103,8 +103,8 @@ function windowShown() {
 
 export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
-    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!setCallScene);
+  const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!setCallScene);
   const screenKey = useRef<(key: string) => boolean>(null);
   const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
   const screen = remote === 'screen';
@@ -131,15 +131,17 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
       onClick={() => calls.mute(call.id, !call.muted)}>
       {call.muted ? <MicOff/> : <Mic/>}<span>{call.muted ? 'Unmute' : 'Mute'}</span>
     </button>}
+    {visual.setup && !cameraOn && <button disabled><VideoOff/><span>Camera</span></button>}
     {cameraOn && <button className="stop-camera" aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
       onClick={() => calls.camera?.(call.id, false)}>
       <VideoOff/><span>{stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video'}</span>
     </button>}
+    {visual.setup && <button disabled aria-label="Share screen"><MonitorUp/><span>Share</span></button>}
     {sharing && <button className="stop-sharing" onClick={() => calls.screen?.(call.id, false)}>
       {!strip && <Square/>}<span>{stopScreenLabel}</span>
     </button>}
-    {startCamera && <button aria-label="Turn on camera" onClick={() => calls.camera?.(call.id, true)}>
-      <Video/><span>Camera</span>
+    {startCamera && <button aria-label={call.visual?.cameraFailed ? 'Retry camera' : sharing ? 'Switch to camera' : 'Turn on camera'} onClick={() => calls.camera?.(call.id, true)}>
+      <Video/><span>{call.visual?.cameraFailed ? 'Retry' : 'Camera'}</span>
     </button>}
     {startScreen && <button aria-label="Share screen" onClick={() => calls.screen?.(call.id, true)}>
       <MonitorUp/><span>Share</span>
@@ -159,9 +161,12 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   </>;
   if (strip) return <section className="call-strip" aria-label="Current call" style={{ height: callStripHeight }}
     onMouseDown={event => event.preventDefault()}>
-    <button className="resume" aria-label={'Return to call with ' + name} onClick={() => calls.minimize(call.id, false)}>
+    {failed ? <>
+      <span className="win-truncate" role="alert">{status} · {name}</span>
+      <button aria-label="Close" onClick={dismiss}><X/></button>
+    </> : <button className="resume" aria-label={'Return to call with ' + name} onClick={() => calls.minimize(call.id, false)}>
       <Phone/><span className="win-truncate"><strong>{name}</strong><br/>{status}</span>
-    </button>
+    </button>}
     {controls}
   </section>;
   return <Dialog className="voice-call" aria-label={'Call with ' + name} dismiss={dismiss}
@@ -186,28 +191,31 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     }}>
     {!scene && !roster.length && peer?.photo && <img alt="" className="call-backdrop" src={avatarUri(peer.photo)}/>}
     <header>
-      <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
+      <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}>{ended ? <X/> : <ChevronDown/>}</button>
       <span className="win-truncate">
-        {scene && <strong className="win-truncate">{stageTitle}</strong>}
-        {!incoming && stageStatus}
+        {(scene || visual.setup) && <strong className="win-truncate">{stageTitle}</strong>}
+        {!incoming && !failed && stageStatus}
       </span>
       {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
         title="Choose audio output" onClick={output.open}>
         {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
       </button>}
     </header>
-    {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene}
+    {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene} corner={corner} preview={visual.preview}
       width={width} height={height} saved={saved} screenKey={screenKey}/> :
     <section className={roster.length ? 'call-roster' : undefined}>
-      {peer && !roster.length && <Avatar person={peer} size={156}/>}
-      <h2 className="win-truncate">{name}</h2>
+      {peer && !roster.length && <div className="call-portrait" data-waiting={waiting && props.focused && shown}>
+        <Avatar person={peer} size={156}/>
+      </div>}
+      {!visual.setup && <h2 className="win-truncate">{name}</h2>}
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
           <Avatar person={member.person} size={30}/>
           <bdi className="win-truncate">{member.name}</bdi>
           <span>{member.status}</span>
-        </div>) : !ended && <p>{subtitle}</p>}
+        </div>) : failed ? <p role="alert">{status}</p> : !ended && !visual.setup && <p>{subtitle}</p>}
     </section>}
-    <footer className={incoming ? 'incoming' : undefined}>{controls}</footer>
+    <footer className={incoming ? 'incoming' : canMute ? 'connected' : undefined}
+      style={canMute ? connectedCallBar : undefined}>{controls}</footer>
   </Dialog>;
 }

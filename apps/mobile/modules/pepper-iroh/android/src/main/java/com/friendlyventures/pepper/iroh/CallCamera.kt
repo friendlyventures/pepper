@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Handler
+import android.view.OrientationEventListener
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -31,6 +32,8 @@ internal class CameraInput(
   private var session: CameraCaptureSession? = null
   private var input: Surface? = null
   private var texture: SurfaceTexture? = null
+  private var orientation: OrientationEventListener? = null
+  @Volatile private var physicalRotation: Int? = null
   private var encoder: AndroidVideoEncoder? = null
   private var pending: ((Boolean) -> Unit)? = null
   private val force = AtomicBoolean(true)
@@ -89,6 +92,16 @@ internal class CameraInput(
       }, detach = { gl.detachEncoder() })
       encoder = codec
       onRelease = { gl.close(); frames.release() }
+      // The activity can stay portrait while the phone turns. Only the
+      // transmitted frame follows gravity. Preview follows the actual UI.
+      runCatching {
+        orientation = object : OrientationEventListener(context) {
+          override fun onOrientationChanged(angle: Int) {
+            physicalRotation = CameraOrientation.device(angle, physicalRotation)
+          }
+        }
+        orientation?.enable()
+      }
       frames.setOnFrameAvailableListener({
         if (!live()) {
           fail()
@@ -96,13 +109,15 @@ internal class CameraInput(
         }
         val now = System.nanoTime() / 1000L
         if (now - last < 30_000L) return@setOnFrameAvailableListener
-        val rotation = (sensor + (if (front) 1 else -1) * displayRotation() + 360) % 360
+        val display = displayRotation()
+        val device = physicalRotation ?: display
+        val rotation = CameraOrientation.encoded(sensor, front, device)
         val swap = rotation % 180 != 0
         val w = if (swap) size.height else size.width
         val h = if (swap) size.width else size.height
         val idr = force.getAndSet(false)
         if (codec.submit(w, h, now, if (hardware) 1_800_000 else 600_000, rotation, idr) { out, ns ->
-            live() && gl.render(out, track.sink, w, h, rotation, front, ns)
+            live() && gl.render(out, track.sink, w, h, device, front, ns, display)
           }) last = now
         else if (idr) force.set(true)
       }, worker)
@@ -131,6 +146,11 @@ internal class CameraInput(
                   val request = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                   request.addTarget(cameraSurface)
                   request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                  if (Build.VERSION.SDK_INT >= 31 &&
+                      caps.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES)
+                        ?.contains(CaptureRequest.SCALER_ROTATE_AND_CROP_NONE) == true) {
+                    request.set(CaptureRequest.SCALER_ROTATE_AND_CROP, CaptureRequest.SCALER_ROTATE_AND_CROP_NONE)
+                  }
                   if (live()) value.setRepeatingRequest(request.build(), null, worker) else fail()
                 } catch (_: Exception) { fail() }
               }
@@ -155,6 +175,8 @@ internal class CameraInput(
   override fun close() {
     if (closed) return
     closed = true
+    runCatching { orientation?.disable() }
+    orientation = null
     texture?.setOnFrameAvailableListener(null)
     runCatching { session?.close() }
     runCatching { device?.close() }

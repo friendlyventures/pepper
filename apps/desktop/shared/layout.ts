@@ -110,23 +110,53 @@ export function jumpOffset(row: { y: number; height: number }, viewport: number,
 
 export const emojiPickerHeight = 310;
 
+// Desktop uses the OS context gesture. Lift immediately from the bubble
+// instead of delaying a mouse or keyboard command for a touch hold.
+export const messageLift = {
+  gap: 8, spring: 0.42, backdrop: 0.2, wave: 0.14, scale: 0.82,
+};
+
 // Pointer positions include the sidebar. Reserve the taller of the two
-// surfaces so expanding the picker never moves the reaction strip.
+// surfaces where possible to keep the quick strip anchored on expansion.
 export function messageMenuLayout(
   pane: { x: number; y: number; width: number; height: number },
   point: { x: number; y: number } | undefined,
   menuHeight: number,
   reactions: boolean,
+  bubble?: { left: number; top: number; right: number; bottom: number },
 ) {
   const inset = 8;
   const width = Math.min(reactions ? 270 : 294, pane.width - 2 * inset);
-  const maxHeight = pane.height - 2 * inset;
+  let maxHeight = pane.height - 2 * inset;
   const height = Math.min(maxHeight, Math.max(menuHeight, reactions ? emojiPickerHeight : 0));
   const x = point ? point.x - pane.x : pane.width / 2;
   const y = point ? point.y - pane.y : (pane.height - height) / 2;
+  let left = x - width / 2;
+  let top = y;
+  if (bubble) {
+    const after = bubble.bottom - pane.y + messageLift.gap;
+    const before = bubble.top - pane.y - messageLift.gap;
+    const right = bubble.right - pane.x + messageLift.gap;
+    const leftEdge = bubble.left - pane.x - messageLift.gap;
+    // Prefer directly below the selection. In a wide pane a tall message
+    // can stay in view beside the menu. Keep the picker on screen even
+    // when the bubble itself fills a compact window.
+    if (after + height <= pane.height - inset) top = after;
+    else if (before - height >= inset) top = before - height;
+    else if (right + width <= pane.width - inset) left = right;
+    else if (leftEdge - width >= inset) left = leftEdge - width;
+    else {
+      // In very short windows scroll actions before covering the text.
+      // Keep the reaction strip and at least two rows usable for a photo
+      // which by itself takes up almost the entire pane.
+      const below = pane.height - after >= before;
+      maxHeight = Math.min(maxHeight, Math.max(136, (below ? pane.height - after : before) - inset));
+      top = below ? after : before - maxHeight;
+    }
+  }
   return {
     width, maxHeight,
-    left: Math.max(inset, Math.min(x - width / 2, pane.width - width - inset)),
-    top: Math.max(inset, Math.min(y, pane.height - height - inset)),
+    left: Math.max(inset, Math.min(left, pane.width - width - inset)),
+    top: Math.max(inset, Math.min(top, pane.height - Math.min(height, maxHeight) - inset)),
   };
 }

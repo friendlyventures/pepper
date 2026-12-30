@@ -1,8 +1,9 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
-import { DeviceEventEmitter, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
-import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
+import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
+import { CameraStage } from './CameraStage';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
 import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
@@ -78,10 +79,27 @@ export function CallHistory({ calls, split, select }: {
   </View>;
 }
 
-export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean }) {
+// Animate the halo independently so the portrait, status and controls stay still.
+function WaitingHalo() {
+  const [pulse] = React.useState(() => new Animated.Value(0));
+  React.useEffect(() => {
+    const motion = Animated.loop(Animated.timing(pulse, {
+      toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: false, isInteraction: false,
+    }));
+    motion.start();
+    return () => motion.stop();
+  }, [pulse]);
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+    backgroundColor: '#ffd6b7', borderRadius: 100,
+    opacity: pulse.interpolate({ inputRange: [0, 0.22, 1], outputRange: [0, 0.32, 0] }),
+    transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }],
+  }]}/>;
+}
+
+export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean; reduced: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
-  const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
-    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
+  const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved, corner } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -118,11 +136,11 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       id, name, status, incoming, canMute, muted, sharing, cameraOn,
     });
   }, [id, name, status, incoming, canMute, muted, sharing, cameraOn, ended]);
-  function control(label: string, symbol: string, press: () => void, color?: string, active = false, caption = label) {
+  function control(label: string, symbol: string, press: (() => void) | undefined, color?: string, active = false, caption = label) {
     const tint = active ? '#201e23' : 'white';
     const backgroundColor = active ? 'white' : color;
-    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} focusable enableFocusRing mouseDownCanMoveWindow={false}
-      style={[s.center, strip ? styles.round : [styles.action, caption === 'Stop video' && { minWidth: 64 }]]}>
+    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={press} disabled={!press} focusable={!!press} enableFocusRing mouseDownCanMoveWindow={false}
+      style={[s.center, !press && { opacity: 0.45 }, strip ? styles.round : [styles.action, canMute && { width: 54 }, caption === 'Stop video' && { minWidth: 64 }]]}>
       {({ pressed }) => <>
         <View style={[s.center, strip ? styles.round : styles.disc, { backgroundColor },
           !!backgroundColor && pressed && { opacity: 0.7 }]}>
@@ -136,8 +154,10 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
   const controls = <>
     {canMute && control(call.muted ? 'Unmute' : 'Mute', call.muted ? 'mic.slash' : 'mic',
       () => calls.mute(call.id, !call.muted), undefined, call.muted)}
+    {visual.setup && !cameraOn && control('Camera', 'video.slash.fill', undefined)}
     {cameraOn && control(stopCameraLabel, 'video.slash.fill', () => calls.camera?.(id, false), undefined, true,
       stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video')}
+    {visual.setup && control('Share screen', 'rectangle.on.rectangle', undefined, undefined, false, 'Share')}
     {sharing && <MacPressable accessibilityRole="button" accessibilityLabel={stopScreenLabel} focusable
       onPress={() => calls.screen?.(id, false)} style={[s.center, strip ? styles.stripStop : styles.stop]}>
       {!strip && <View style={[s.center, styles.disc, { backgroundColor: '#ffd18d' }]}>
@@ -146,7 +166,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       <Text numberOfLines={1} style={[styles.caption, strip && { color: '#201e23' }]}>{stopScreenLabel}</Text>
     </MacPressable>}
     {CallVideo && !strip && startCamera &&
-      control('Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, 'Camera')}
+      control(call.visual?.cameraFailed ? 'Retry camera' : sharing ? 'Switch to camera' : 'Turn on camera', 'video.fill', () => calls.camera?.(id, true), undefined, false, call.visual?.cameraFailed ? 'Retry' : 'Camera')}
     {CallVideo && !strip && startScreen &&
       control('Share screen', 'rectangle.on.rectangle', () => calls.screen?.(id, true), undefined, false, 'Share')}
     {visual.flip &&
@@ -158,24 +178,21 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     </>}
   </>;
   if (strip) return <View style={[s.row, styles.strip, { top }]}>
-    <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Return to call with ' + name}
+    {failed ? <>
+      <Text style={[s.fill, styles.name]} numberOfLines={1} accessibilityRole="alert">{status} · {name}</Text>
+      {control('Close', 'xmark', dismiss)}
+    </> : <MacPressable focusable accessibilityRole="button" accessibilityLabel={'Return to call with ' + name}
       style={[s.fill, s.row, { maxWidth: 460 }]} onPress={() => calls.minimize(call.id, false)}>
       <Glyph name="phone" size={18} color="white"/>
       <View style={s.fill}>
         <Text numberOfLines={1} style={styles.name}>{name}</Text>
         <Text numberOfLines={1} style={styles.status}>{status}</Text>
       </View>
-    </MacPressable>
+    </MacPressable>}
     {controls}
   </View>;
-  const showing = !!CallVideo && remote !== 'off';
+  const showing = !!CallVideo && (remote !== 'off' || preview);
   const backdrop = !showing && !roster.length && peer?.photo;
-  // Keep the presentation unobscured. Only float over moving camera footage.
-  const floating = remote === 'camera';
-  const local = CallVideo && preview && <View style={floating ? styles.preview : styles.smallPreview}>
-    <CallVideo style={s.fill} local callId={id} contentFit="cover"
-      accessibilityLabel="Your camera preview"/>
-  </View>;
   return <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { top, padding: 8, backgroundColor: '#19171d', overflow: 'hidden' }]}
     onLayout={event => setCompact(event.nativeEvent.layout.height < 450)}
     keyDownEvents={screen ? screenKeys : []} onKeyDown={event => {
@@ -190,13 +207,12 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
     <View style={[s.row, { paddingBottom: 6 }]}>
       <GlassButton dark ref={first} label={ended ? 'Close' : 'Minimize call'}
         onPress={dismiss} style={styles.round}>
-        <Glyph name="chevron.down" color="white" size={16}/>
+        <Glyph name={ended ? 'xmark' : 'chevron.down'} color="white" size={16}/>
       </GlassButton>
-      <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
-        {showing && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
-        {!incoming && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
+      <View style={[s.fill, s.center, { paddingRight: output ? 0 : 44 }]}>
+        {(showing || visual.setup) && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
+        {!incoming && !failed && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
       </View>
-      {!floating && local}
       {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
         onPress={output.open} style={styles.output}>
         <Glyph name={output.headphones ? 'headphones' : 'speaker.wave.2.fill'} color="white" size={14}/>
@@ -204,22 +220,24 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
       </GlassButton>}
     </View>
     {screen ? <Presentation callId={id} name={name} width={width} height={height} screenKey={screenKey} saved={saved}/>
-    : showing && CallVideo ? <View style={[s.fill, { backgroundColor: 'black', overflow: 'hidden' }]}>
-      <CallVideo callId={id} local={false} contentFit="cover"
-        style={s.fill} accessibilityLabel={name + ' camera'}/>
-      {floating && local}
-    </View> : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
-      {peer && !roster.length && <Avatar person={peer} size={compact ? 80 : 156}/>}
-      <Text numberOfLines={roster.length || compact ? 1 : 2} style={[styles.name, { fontSize: compact ? 20 : 28, textAlign: 'center' }]}>{name}</Text>
+    : showing ? <CameraStage callId={id} name={name} remote={remote === 'camera'} local={preview} corner={corner}/>
+    : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
+      {peer && !roster.length && <View>
+        {waiting && props.visible && !props.reduced && <WaitingHalo/>}
+        <Avatar person={peer} size={compact ? 80 : 156}/>
+      </View>}
+      {!visual.setup && <Text numberOfLines={roster.length || compact ? 1 : 2} style={[styles.name, { fontSize: compact ? 20 : 28, textAlign: 'center' }]}>{name}</Text>}
       {roster.length ? roster.map(member =>
         <View key={member.person.id} style={[s.row, { width: '100%', maxWidth: 340 }]}>
           <Avatar person={member.person} size={30}/>
           <Text numberOfLines={1} style={[s.fill, styles.name]}>{member.name}</Text>
           <Text style={styles.status}>{member.status}</Text>
-        </View>) : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
+        </View>) : failed ? <Text accessibilityRole="alert" style={{ fontSize: 15, color: 'white' }}>{status}</Text>
+          : !ended && !visual.setup && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
-      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>
+      style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' },
+        canMute && connectedCallBar]}>{controls}</View>
   </View>;
 }
 
@@ -236,7 +254,4 @@ const styles = StyleSheet.create({
   caption: { fontSize: 12, fontWeight: '500', color: 'white' },
   stop: { width: 94, gap: 6, cursor: 'pointer' },
   stripStop: { width: 94, height: 36, borderRadius: 18, backgroundColor: '#ffd18d', cursor: 'pointer' },
-  preview: { position: 'absolute', right: 12, bottom: 12, width: '25%', maxWidth: 160, aspectRatio: 4 / 3,
-    borderRadius: 12, overflow: 'hidden', backgroundColor: '#1b191f' },
-  smallPreview: { width: 48, height: 36, borderRadius: 8, overflow: 'hidden', backgroundColor: 'black' },
 });

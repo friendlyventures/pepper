@@ -13,9 +13,17 @@ struct ForegroundRingTest {
     var checks = 0
     var sounds = 0
     var cleared = 0
+    var played = [String]()
+    var playing: String?
     let owner = UUID()
     let tones = CallTones(output: .init(
       now: { now }, foreground: { active },
+      start: { name, loop, device in
+        precondition(playing == nil)
+        playing = name
+        played.append(name + (loop ? "*" : "") + (device.map { "@"+$0 } ?? ""))
+        return { playing = nil }
+      },
       allowed: { checks += 1; return allowed },
       send: { request in
         precondition(request.trigger == nil && request.identifier == CallTones.alert)
@@ -72,5 +80,50 @@ struct ForegroundRingTest {
     focus(true)
     await Task.yield()
     precondition(checks == 4 && sounds == 3, "Logout must cancel the pending invitation")
+
+    // Switching desktop apps is not an audio interruption. The selected
+    // device follows the active call only, even after a rapid redial.
+    func play(_ name: String, id: String = "a") {
+      precondition(tones.play(owner, id: id, name: name))
+    }
+    play("connecting")
+    focus(false)
+    precondition(playing == "connecting")
+    play("ringback")
+    tones.speechChanged(owner, id: "a", active: true)
+    precondition(playing == nil)
+    play("connected")
+    tones.selectOutput(owner, id: "a", uid: "wired")
+    play("reconnecting")
+    tones.selectOutput(owner, id: "a", uid: "headset")
+    precondition(played == ["connecting*", "ringback*", "connected", "reconnecting*@wired", "reconnecting*@headset"])
+
+    // If the terminal request arrives first, wait for the speech route
+    // to be released. If close arrives first, do not stop the later cue.
+    play("busy")
+    precondition(playing == nil)
+    tones.speechChanged(owner, id: "a", active: false)
+    precondition(playing == "busy" && played.last == "busy@headset")
+    play("connecting", id: "b")
+    precondition(played.last == "connecting*")
+    tones.speechChanged(owner, id: "a", active: false)
+    precondition(playing == "connecting")
+    tones.speechChanged(owner, id: "b", active: true)
+    play("reconnecting", id: "b")
+    tones.speechChanged(owner, id: "b", active: false)
+    precondition(playing == nil)
+    play("disconnected", id: "b")
+    tones.speechChanged(owner, id: "b", active: false)
+    precondition(playing == "disconnected")
+    tones.systemCall(true)
+    precondition(playing == nil && !tones.play(owner, id: "b", name: "connecting"))
+    tones.systemCall(false)
+    play("connecting")
+    tones.speechChanged(owner, id: "a", active: true)
+    play("busy")
+    tones.invalidate(owner)
+    tones.speechChanged(owner, id: "a", active: false)
+    precondition(playing == nil, "Logout must not revive a waiting cue")
+    print("Incoming, focus, output, teardown order, redial and system call suppression passed")
   }
 }

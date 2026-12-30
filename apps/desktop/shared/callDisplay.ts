@@ -1,10 +1,16 @@
 import { callDuration as elapsed } from '../../mobile/callTimeline.ts';
 export { callEventLabel as recordLabel } from '../../mobile/callTimeline.ts';
-import { participantStatus, type CallActions, type LiveCall } from '../../mobile/calling.ts';
+import { participantStatus, videoSetup, type CallActions, type LiveCall } from '../../mobile/calling.ts';
 import { groupAuthor } from '../../mobile/groups.ts';
 import type { Person } from '../../mobile/model';
 
 export const callStripHeight = 52;
+
+// Mute and End stay under the pointer as media controls appear and disappear.
+// A 320pt window has 304pt available after the panel's 8pt side insets.
+export const connectedCallBar = {
+  width: '100%', maxWidth: 320, alignSelf: 'center', justifyContent: 'space-between',
+} as const;
 
 export function groupCallRoster(peer: Person | undefined, local: string, room?: LiveCall['room'],
   phase: LiveCall['phase'] = 'active') {
@@ -22,7 +28,7 @@ export function groupCallRoster(peer: Person | undefined, local: string, room?: 
 // A connected microphone does not imply that a video path is ready.
 // Always leave a way to cancel a pending picker or stop an existing source.
 export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: boolean) {
-  const view = !call.room && calls.current?.id === call.id ? call.visual : undefined;
+  const view = call.phase !== 'failed' && !call.room && calls.current?.id === call.id ? call.visual : undefined;
   const ready = hasRenderer && call.phase === 'active' && !!view?.ready &&
     (!call.route || call.route === 'direct');
   const canStart = ready && !view.pending && !view.pendingSource && !call.minimized;
@@ -32,22 +38,24 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   const cameraPending = selected === 'camera' && !cameraOn;
   const screenPending = selected === 'screen' && !sharing;
   return {
+    setup: hasRenderer && calls.current?.id === call.id && videoSetup(call),
     remote: ready && view ? view.remote : 'off',
     preview: ready && cameraOn && !screenPending,
     cameraOn: selected === 'camera' && !!calls.camera,
     sharing: selected === 'screen' && !!calls.screen,
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
     stopScreenLabel: screenPending ? 'Cancel sharing' : 'Stop sharing',
-    sending: screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
+    sending: ready && view.cameraFailed && !view.pending ? 'Camera unavailable' : screenPending ? 'Preparing to share…' : cameraPending ? 'Starting camera…' :
       sharing ? 'Sharing your screen' : cameraOn ? 'Camera on' : undefined,
     flip: canStart && cameraOn && !!calls.flipCamera,
-    startCamera: canStart && view.local === 'off' && !!view?.camera && !!calls.camera,
+    startCamera: canStart && !cameraOn && !!view.camera && !!calls.camera,
     startScreen: canStart && !sharing && !!view?.screen && !!calls.screen && view.remote !== 'screen',
   };
 }
 
 export function callStatus(call: LiveCall, now: number, sending?: string) {
   switch (call.phase) {
+    case 'failed': return call.failure || 'Call failed';
     case 'calling': return 'Calling…';
     case 'ringing': return 'Ringing…';
     case 'connecting': return 'Connecting…';

@@ -6,11 +6,13 @@ final class PepperIroh: NSObject {
 
   // This callback runs on the voice control queue, never a render thread.
   // Pause audible clips before the first microphone packet can be sent.
-  let voice = AppleVoiceSession(audioFocus: { handle, active in
+  let voice = AppleVoiceSession(toneFocus: { token, id, active in
+    CallTones.shared.speechChanged(token, id: id, active: active)
+  }, audioFocus: { handle, active in
     DispatchQueue.main.sync { ClipSurface.callAudio(handle, active: active) }
   })
 
-  private let toneOwner = UUID()
+  private var toneOwner: UUID { voice.toneOwner }
 
   @objc(voiceRing:expiresAt:resolve:reject:)
   func voiceRing(_ id: String, expiresAt: NSNumber, resolve: @escaping RCTPromiseResolveBlock,

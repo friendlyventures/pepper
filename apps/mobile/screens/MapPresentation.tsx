@@ -30,15 +30,17 @@ function MapButton({ name, label, onPress, disabled, pending, single }: {
 
 // Leave the native map mounted as the bottom card changes. Only pad the camera
 // by the measured controls, so at large text sizes the pin stays in view.
-export function MapPresentation({ children, map, title, close, pending, finding, locate, fit, retry }: {
-  children: ReactNode;
+export function MapPresentation({ children, trailing, map, title, close, pending, finding, locate, fit, retry }: {
+  children: ReactNode; trailing?: ReactNode;
   map?: Omit<MapProps, 'topInset' | 'bottomInset' | 'layer'>;
   retry?: () => void;
   title: string; close: () => void; pending: boolean; finding: boolean;
   locate: () => void; fit: () => void;
 }) {
   const { rail, paddingTop, paddingLeft, paddingRight, bottom } = useScreen();
-  const { height, width } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const [frame, setFrame] = useState<{ width: number; height: number }>();
+  const { height, width } = frame ?? window;
   const { base, color, s } = useStyles();
   const glass = useLiquidGlass();
   const [layer, setLayer] = useState<MapProps['layer']>('standard');
@@ -72,7 +74,7 @@ export function MapPresentation({ children, map, title, close, pending, finding,
     }
   }
 
-  return <View style={base.screen}>
+  return <View style={base.screen} onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout)}>
     {retry ? <View style={[s.unavailable, { top: topInset, bottom: bottomInset, paddingLeft, paddingRight }]}>
       <ScrollView {...noScrollIndicators} contentContainerStyle={[s.retryContent, short && s.horizontal]}>
         {!short && <SymbolView name="mappin.and.ellipse" size={42} tintColor={color.muted} />}
@@ -89,8 +91,8 @@ export function MapPresentation({ children, map, title, close, pending, finding,
           <SymbolView name="mappin.and.ellipse" size={52} tintColor={color.muted} />}
       </View>}
     <View style={[s.header, { top: header, left: paddingLeft + 10, right: paddingRight + 10 }]} pointerEvents="box-none">
-      {!rail && Platform.OS === 'android' && closeButton}
-      <View style={[s.slot, Platform.OS === 'ios' && { alignItems: 'center', paddingLeft: rail || fitBoth ? 0 : actionSize + 8 }]} pointerEvents="box-none">
+      {!rail && closeButton}
+      <View style={s.slot} pointerEvents="box-none">
         <View style={[s.surface, s.title]}>
           <ControlSurface radius={22} fallback={color.surface} />
           <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.35}
@@ -103,7 +105,7 @@ export function MapPresentation({ children, map, title, close, pending, finding,
           <Text style={s.showAll} maxFontSizeMultiplier={1.35}>Show All</Text>
         </ButtonFace>
       </Pressable>}
-      {!rail && Platform.OS !== 'android' && closeButton}
+      {!fitBoth && (trailing || (!rail && <View style={base.action} pointerEvents="none" />))}
     </View>
     {rail && <View style={[rail, s.rail]} pointerEvents="box-none">{closeButton}</View>}
     {!!map && !retry && <View style={[s.surface, s.tools, short && s.horizontal, { bottom: bottomInset }, toolsSide]}>
@@ -137,7 +139,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   rail: { position: 'absolute', paddingTop: 4, alignItems: 'center' },
   surface: { borderRadius: actionSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   header: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 8 },
-  slot: { flex: 1, alignItems: 'flex-start' },
+  slot: { flex: 1, alignItems: 'center' },
   title: { paddingHorizontal: 14, minHeight: actionSize, justifyContent: 'center', alignItems: 'center' },
   showAll: { fontSize: 15, color: color.primary, fontWeight: '600' },
   tools: { position: 'absolute' },

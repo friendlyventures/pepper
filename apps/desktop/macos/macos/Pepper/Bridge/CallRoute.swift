@@ -107,7 +107,11 @@ extension PepperIroh {
             claim.dismissRoute = nil
             guard let choice, OutputDevice.outputs().contains(where: { $0.id == choice.id && $0.uid == choice.uid })
               else { resolve(false); return }
-            resolve(PepperVoiceChooseOutput(io, choice.id))
+            let ok = PepperVoiceChooseOutput(io, choice.id)
+            if ok {
+              DispatchQueue.main.async { CallTones.shared.selectOutput(voice.toneOwner, id: id, uid: choice.uid) }
+            }
+            resolve(ok)
           }
         }
       }

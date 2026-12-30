@@ -88,7 +88,7 @@ async function exercise(update: (value: CallActions) => void) {
   callback().click();
   await settle();
   if (!document.activeElement?.matches('button[aria-label="Cancel"]') ||
-      !get('dialog[open]').textContent?.includes('Call and share screen')) throw Error('Missing safe focus or screen option');
+      get('.call-choices').textContent !== 'Voice callVideo call') throw Error('Expected only voice and video with safe focus');
   update({ ...calls, busy: true });
   await settle();
   click('dialog[open]', 'Voice call');
@@ -151,15 +151,19 @@ async function exercise(update: (value: CallActions) => void) {
   output.click();
   if (log.pop() !== 'output/abc') throw Error('Wrong call for output picker');
   click('.voice-call', 'Mute');
+  const endPosition = () => get('.voice-call .end').getBoundingClientRect().left;
+  const endBeforeSharing = endPosition();
   const visual = { ready: true, local: 'off', remote: 'off', camera: true, screen: true } as const;
   live({ phase: 'active', route: 'direct', visual: { ...visual, pending: true, pendingSource: 'screen' } });
   if (!get('.voice-call section').textContent?.includes('Preparing to share')) throw Error('Missing share preparation');
   live({ phase: 'active', route: 'direct', visual: { ...visual, local: 'screen' } });
   if (!get('.voice-call section').textContent?.includes('Sharing your screen') ||
       !get('.voice-call header').textContent?.includes('Direct call')) throw Error('Missing sharing state or route');
+  if (endPosition() !== endBeforeSharing) throw Error('Sharing moved End');
   click('.voice-call', 'Stop sharing');
   if (log.pop() !== 'screen/abc/false') throw Error('Wrong share stopped');
   live({ phase: 'reconnecting', muted: true, route: 'direct' });
+  if (endPosition() !== endBeforeSharing) throw Error('Reconnecting moved End');
   if (get('.call-output')) throw Error('Stale picker during reconnect');
   if (get('.voice-call').textContent?.includes('Direct')) throw Error('Stale call route');
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -182,6 +186,21 @@ async function exercise(update: (value: CallActions) => void) {
   (get('.voice-call') as HTMLDialogElement).requestClose();
   await settle();
   await settle();
+  live({ phase: 'failed', failure: 'No answer', visual: { ...visual, local: 'screen' } });
+  await settle();
+  if (get('.voice-call [role=alert]').textContent !== 'No answer' || document.querySelectorAll('.voice-call button').length !== 1)
+    throw Error('Failed call must only offer Close');
+  get('.voice-call button[aria-label="Close"]').click();
+  if (log.pop() !== 'end/abc') throw Error('Failed call was minimized');
+  update(calls);
+  await settle();
+  if (get('.voice-call')) throw Error('Failure followed by a second end confirmation');
+  editor.focus();
+  live({ phase: 'failed', minimized: true, failure: 'Call declined' });
+  if (document.activeElement !== editor || !get('.call-strip [role=alert]').textContent?.includes('Call declined') ||
+      document.querySelectorAll('.call-strip button').length !== 1) throw Error('Minimized failure stole focus or retained controls');
+  update(calls);
+  await settle();
   callback().click();
   await settle();
   click('dialog[open]', 'Video call');
@@ -192,12 +211,24 @@ async function exercise(update: (value: CallActions) => void) {
   get('.chat-person').click();
   await settle();
   const actions = [...document.querySelectorAll('.profile-call-actions button')].map(node => node.textContent);
-  if (actions.join() !== 'Voice,Video,Call & share,Search') throw Error('Missing profile actions: ' + actions);
-  click('.profile-call-actions', 'Call & share');
+  if (actions.join() !== 'Voice,Video,Search') throw Error('Missing profile actions: ' + actions);
+  click('.profile-call-actions', 'Video');
   await settle();
-  if (!get('.win-profile-body [role=alert]') || get('dialog[open]')) throw Error('Unavailable share must explain without placing a call');
+  if (!get('.win-profile-body [role=alert]') || get('dialog[open]')) throw Error('Unavailable video must explain without placing a call');
   click('.profile-call-actions', 'Voice');
+  await settle();
+  if (get('.profile-call-actions') || list.scrollTop !== 95 || editor.value !== 'Keep my draft' ||
+      document.activeElement !== editor) throw Error('Profile call did not return to the existing transcript');
   if (log.join() !== 'history,river/voice,river/voice') throw Error('Unexpected call dispatch ' + log);
+  update({ ...calls, historyOpen: true });
+  await settle();
+  get('.call-record [aria-label="Call River Park"]').click();
+  await settle();
+  click('.call-choices', 'Voice call');
+  if (log.slice(-2).join() !== 'river/voice,close') throw Error('Redial left history open');
+  update(calls);
+  await settle();
+  if (get('dialog[open]') || list.scrollTop !== 95 || editor.value !== 'Keep my draft') throw Error('Redial disturbed the transcript');
 }
 
 function Calls() {

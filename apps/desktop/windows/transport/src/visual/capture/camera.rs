@@ -2,6 +2,7 @@
 //! a stalled or unplugged camera. No COM pointers cross the callback boundary.
 use super::*;
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     ptr,
     sync::{
         Arc, OnceLock,
@@ -29,10 +30,10 @@ pub(super) fn present() -> bool {
     let Ok(_mf) = super::super::Foundation::start() else {
         return false;
     };
-    enumerate(false).is_ok_and(|(count, _)| count > 0)
+    enumerate().is_ok_and(|devices| !devices.is_empty())
 }
 
-fn enumerate(select: bool) -> Result<(u32, Option<IMFActivate>)> {
+fn enumerate() -> Result<Vec<IMFActivate>> {
     let attrs = attributes()?;
     unsafe {
         attrs.SetGUID(
@@ -47,15 +48,73 @@ fn enumerate(select: bool) -> Result<(u32, Option<IMFActivate>)> {
         }
         // This entire array of owned COM references is allocated by MF.
         let devices = std::slice::from_raw_parts_mut(list, count as usize);
-        let first = if select {
-            devices.first_mut().and_then(Option::take)
-        } else {
-            None
-        };
+        let result = devices.iter_mut().filter_map(Option::take).collect();
         ptr::drop_in_place(devices);
         CoTaskMemFree(Some(list.cast()));
-        Ok((count, first))
+        Ok(result)
     }
+}
+
+fn attribute(attrs: &IMFAttributes, key: &windows::core::GUID) -> Option<Vec<u16>> {
+    let mut value = vec![0; 4096];
+    let mut length = 0;
+    unsafe { attrs.GetString(key, &mut value, Some(&mut length)).ok()? };
+    value.truncate(length as usize);
+    (!value.is_empty()).then_some(value)
+}
+
+// Match across two enumerations by symbolic link, never by position or
+// friendly name. The link itself stays in the helper process.
+fn key(attrs: &IMFAttributes) -> Option<String> {
+    let link = attribute(
+        attrs,
+        &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+    )?;
+    let mut hash = DefaultHasher::new();
+    link.hash(&mut hash);
+    Some(format!("{:016x}", hash.finish()))
+}
+
+pub(super) fn options() -> Option<String> {
+    let _mf = super::super::Foundation::start().ok()?;
+    let mut choices = Vec::new();
+    for device in enumerate().ok()?.iter().take(16) {
+        let Some(id) = key(device) else { continue };
+        let name = attribute(device, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)
+            .map(|v| {
+                String::from_utf16_lossy(&v)
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        choices.push(serde_json::json!({"id": id, "name": name}));
+    }
+    serde_json::to_string(&choices).ok()
+}
+
+fn select<T>(
+    devices: impl IntoIterator<Item = T>,
+    id: &str,
+    identify: impl Fn(&T) -> Option<String>,
+) -> Result<T> {
+    let mut matching = devices
+        .into_iter()
+        .filter(|d| identify(d).as_deref() == Some(id));
+    let selected = matching.next().ok_or(E_FAIL)?;
+    require(matching.next().is_none())?;
+    Ok(selected)
+}
+
+#[test]
+fn camera_selection_survives_reordering_and_refuses_missing_or_ambiguous_sources() {
+    let identify = |s: &&str| Some(s.to_string());
+    assert_eq!(
+        select(["second", "first"], "first", identify).unwrap(),
+        "first"
+    );
+    assert!(select(["second"], "first", identify).is_err());
+    assert!(select(["first", "first"], "first", identify).is_err());
 }
 
 struct Camera(IMFMediaSource);
@@ -76,6 +135,7 @@ impl Drop for Reader {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct Format {
     size: Size,
     rotation: u32,
@@ -147,32 +207,52 @@ fn configure(reader: &IMFSourceReader, live: &dyn Fn() -> bool) -> Result<Format
                 }
             }
             let actual = reader.GetCurrentMediaType(STREAM)?;
-            require(actual.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12)?;
-            let size = dimensions(&actual)?;
-            let rotation = actual
-                .GetUINT32(&MF_MT_VIDEO_ROTATION)
-                .or_else(|_| t.GetUINT32(&MF_MT_VIDEO_ROTATION))
-                .unwrap_or(0);
-            require(matches!(rotation, 0 | 90 | 180 | 270))?;
-            let stride = actual
-                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-                .unwrap_or(size.width) as usize;
-            require((size.width as usize..=32768).contains(&stride))?;
-            return Ok(Format {
-                size,
-                rotation,
-                stride,
-            });
+            let rotation = t.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
+            if let Ok(layout) = Format::from_type(&actual, rotation) {
+                return Ok(layout);
+            }
         }
     }
     Err(E_FAIL.into())
 }
 
 impl Format {
+    fn from_type(actual: &IMFMediaType, fallback_rotation: u32) -> Result<Self> {
+        unsafe {
+            require(actual.GetGUID(&MF_MT_MAJOR_TYPE)? == MFMediaType_Video)?;
+            require(actual.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12)?;
+            let size = dimensions(actual)?;
+            let rotation = actual
+                .GetUINT32(&MF_MT_VIDEO_ROTATION)
+                .unwrap_or(fallback_rotation);
+            require(matches!(rotation, 0 | 90 | 180 | 270))?;
+            let stride = actual
+                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+                .unwrap_or(size.width) as usize;
+            require((size.width as usize..=32768).contains(&stride))?;
+            Ok(Self {
+                size,
+                rotation,
+                stride,
+            })
+        }
+    }
+
     fn read(&self, sample: &IMFSample) -> Result<Vec<u8>> {
         unsafe {
-            require(sample.GetBufferCount()? == 1)?;
-            let buffer = sample.GetBufferByIndex(0)?;
+            // Some camera transforms return separate Y and UV buffers.
+            // Bound their combined size before asking MF to coalesce them.
+            let buffer = match sample.GetBufferCount()? {
+                1 => sample.GetBufferByIndex(0)?,
+                2 => {
+                    require(
+                        sample.GetTotalLength()? as usize
+                            == self.stride * self.size.height as usize * 3 / 2,
+                    )?;
+                    sample.ConvertToContiguousBuffer()?
+                }
+                _ => return Err(E_INVALIDARG.into()),
+            };
             let len = self.size.nv12();
             if let Ok(plane) = buffer.cast::<IMF2DBuffer>() {
                 require(plane.GetContiguousLength()? as usize == len)?;
@@ -200,10 +280,15 @@ impl Format {
     }
 }
 
+enum Read {
+    Frame(Option<Vec<u8>>),
+    Recheck,
+}
+
 #[implement(IMFSourceReaderCallback)]
 struct Callback {
     format: Arc<OnceLock<Format>>,
-    tx: SyncSender<Result<Option<Vec<u8>>>>,
+    tx: SyncSender<Result<Read>>,
 }
 impl IMFSourceReaderCallback_Impl for Callback_Impl {
     fn OnReadSample(
@@ -216,10 +301,20 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
     ) -> Result<()> {
         let result = (|| {
             status.ok()?;
-            // Changed layouts, detached devices and EOF retire this source.
-            require(flags & !(MF_SOURCE_READERF_STREAMTICK.0 as u32) == 0)?;
+            // Discovery and type notifications can accompany the first
+            // sample. Discard it and verify the negotiated format on the
+            // reader thread before consuming another. EOF/error still stop.
+            let notify = (MF_SOURCE_READERF_NEWSTREAM.0
+                | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED.0
+                | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0) as u32;
+            require(flags & !(notify | MF_SOURCE_READERF_STREAMTICK.0 as u32) == 0)?;
+            if flags & notify != 0 {
+                return Ok(Read::Recheck);
+            }
             let format = self.format.get().ok_or(E_FAIL)?;
-            sample.as_ref().map(|s| format.read(s)).transpose()
+            Ok(Read::Frame(
+                sample.as_ref().map(|s| format.read(s)).transpose()?,
+            ))
         })();
         let _ = self.tx.try_send(result);
         Ok(())
@@ -232,11 +327,11 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
     }
 }
 
-pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()> {
+pub(super) fn run(id: &str, live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()> {
     if !live() {
         return Err(E_ABORT.into());
     }
-    let activation = enumerate(true)?.1.ok_or(E_FAIL)?;
+    let activation = select(enumerate()?, id, |device| key(device))?;
     let attrs = attributes()?;
     let (tx, rx) = mpsc::sync_channel(1);
     let layout = Arc::new(OnceLock::new());
@@ -284,8 +379,14 @@ pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()>
                 Err(_) => return Err(E_FAIL.into()),
             }
         };
-        let Some(raw) = data else {
-            continue;
+        let raw = match data {
+            Read::Frame(Some(raw)) => raw,
+            Read::Frame(None) => continue,
+            Read::Recheck => {
+                let current = unsafe { reader.0.GetCurrentMediaType(STREAM)? };
+                require(Format::from_type(&current, format.rotation)? == *format)?;
+                continue;
+            }
         };
         last = Instant::now();
         if last < next {
@@ -304,4 +405,73 @@ pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::visual::{Decoder, Encoder, Foundation, input, media_type};
+
+    #[test]
+    fn camera_callbacks_accept_first_stream_notice_and_split_nv12_through_live_codec() -> Result<()>
+    {
+        let runtime = Foundation::start()?;
+        let size = Size {
+            width: 640,
+            height: 480,
+        };
+        let actual = media_type(&MFVideoFormat_NV12, size)?;
+        let format = Arc::new(OnceLock::from(Format::from_type(&actual, 0)?));
+        let (tx, rx) = mpsc::sync_channel(1);
+        let cb: IMFSourceReaderCallback = Callback { format, tx }.into();
+        let frame = input(&vec![86; 640 * 480], 0)?;
+        let chroma = input(&vec![128; 640 * 240], 0)?;
+        unsafe {
+            frame.AddBuffer(&chroma.GetBufferByIndex(0)?)?;
+            cb.OnReadSample(
+                HRESULT(0),
+                0,
+                MF_SOURCE_READERF_NEWSTREAM.0 as u32,
+                0,
+                &frame,
+            )?;
+        }
+        assert!(matches!(rx.try_recv().unwrap()?, Read::Recheck));
+        unsafe {
+            cb.OnReadSample(HRESULT(0), 0, 0, 0, &frame)?;
+        }
+        let Read::Frame(Some(pixels)) = rx.try_recv().unwrap()? else {
+            panic!()
+        };
+        assert_eq!(pixels.len(), size.nv12());
+        assert!(pixels[640 * 480..].iter().all(|&v| v == 128));
+        let mut enc = Encoder::new(&runtime, size, 1_800_000)?;
+        let mut dec = Decoder::new(&runtime, size)?;
+        let mut decoded = None;
+        for i in 0..16 {
+            for picture in enc.push(&pixels, i * 33_333, i == 0)? {
+                if let Some(frame) = dec.push(&picture)?.pop() {
+                    decoded = Some(frame);
+                    break;
+                }
+            }
+            if decoded.is_some() {
+                break;
+            }
+        }
+        let shown = decoded.expect("camera produced no visible frame without draining");
+        assert_eq!(shown.nv12.len(), size.nv12());
+        assert!(shown.nv12[..640 * 480].iter().all(|v| v.abs_diff(86) < 6));
+        unsafe {
+            cb.OnReadSample(
+                HRESULT(0),
+                0,
+                MF_SOURCE_READERF_ENDOFSTREAM.0 as u32,
+                0,
+                &frame,
+            )?;
+        }
+        assert!(rx.try_recv().unwrap().is_err());
+        Ok(())
+    }
 }

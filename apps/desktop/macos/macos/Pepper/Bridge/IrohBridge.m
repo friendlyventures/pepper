@@ -37,6 +37,10 @@ RCT_EXTERN_METHOD(voiceCameraAvailable:(RCTPromiseResolveBlock)resolve reject:(R
 RCT_EXTERN_METHOD(voiceMediaPermission:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceOpenMedia:(NSString *)callID caller:(BOOL)caller
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceAdoptVisual:(NSString *)callID event:(NSString *)event
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(voiceDetachVisual:(NSString *)callID event:(NSString *)event
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceCamera:(NSString *)callID enabled:(BOOL)enabled
                   resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(voiceScreen:(NSString *)callID enabled:(BOOL)enabled

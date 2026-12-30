@@ -370,7 +370,7 @@ async function voiceAvailable() {
 }
 
 function visualHost(win) {
-  const { screen, dialog } = require('electron');
+  const { screen, dialog, Menu } = require('electron');
   const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   return {
     visible,
@@ -381,14 +381,7 @@ function visualHost(win) {
       const area = win.getContentBounds();
       return { ...area, scale: screen.getDisplayMatching(area).scaleFactor, zoomFactor: win.webContents.getZoomFactor() };
     },
-    async confirmCamera() {
-      if (!visible()) return false;
-      const choice = await dialog.showMessageBox(win, {
-        type: 'question', buttons: ['Cancel', 'Use camera'], defaultId: 0, cancelId: 0,
-        message: 'Use your camera for this call?',
-      });
-      return choice.response === 1;
-    },
+    confirmCamera: () => require('./voice.cjs').confirmCamera(binary('transport'), win, visible, { Menu, dialog }),
   };
 }
 
@@ -419,9 +412,9 @@ function install(win, clock = null, capabilities = false) {
   if (voice) {
     ipcMain.handle('runtime:voice', (event, ...args) => {
       check(isTrusted(event, win));
-      if (['mediaPermission', 'openMedia', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
+      if (['mediaPermission', 'openMedia', 'adoptVisual', 'cameraIntent', 'screenIntent', 'screen', 'camera', 'scene', 'visualStatus'].includes(args[0]))
         check(visuals && visuals.ready());
-      if (args[0] === 'mediaPermission' || (args[0] === 'camera' && args[2] === true))
+      if (args[0] === 'mediaPermission' || args[0] === 'cameraIntent' || (args[0] === 'camera' && args[2] === true))
         check(visuals && visuals.camera());
       return voice.call(...args);
     });

@@ -45,7 +45,7 @@ import { continuationGap, PortraitButton, PortraitStage } from '../../shared/nat
 import { canSaveRevision, gifShortcut, hasContent, photoStack, sendDraft, type Draft } from '../../shared/composer';
 import { reportUpdateWork } from './updateGuard';
 import { useDesktopDraft } from '../../shared/useDesktopDraft';
-import { canAnimateToLatest, jumpOffset, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from '../../shared/layout';
+import { canAnimateToLatest, jumpOffset, messageLift, observedPage, readableRow, restoreOffset, rebaseTranscript, transcriptMetrics, transcriptRange } from '../../shared/layout';
 import { readWindow } from '../../../mobile/readWindow';
 import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
@@ -554,6 +554,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const deleteScope = canDiscardFailed(chat, item) ? 'unsent' : stored && deleteMessage ? deletionMode(peer, item.sender, account.id) : undefined;
   const menuId = 'message-menu:' + React.useId() + (album ? ':' + galleryKey(item) : '');
   const menuOptions = {
+    messageLift,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
     reply: !botSendError(peer) && stored && !!canReply && !!reply, forward: forwardable, edit: editable, react: reactOnMessage, remove: !!remove,
     // The wire format for both regular videos and looping GIFs is MP4.
@@ -670,7 +671,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       accessibilityLabel={run && plainText ? run.author.name + ', ' + content.text : undefined}
       {...(!picked && plainText && messageActions)}>
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
-      point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} /> :
+      point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} end={end} mine={mine} hasFooter={times.inline || !!pills.length} /> :
       <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
         flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}

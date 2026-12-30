@@ -2,6 +2,14 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.27 beta
+
+- Start a voice or video call from a profile. In a direct call, choose Share to show a window or screen. Switch to your camera or turn both off to keep talking.
+- Drag your camera preview to a corner to keep the other person in view.
+- Hear when a call is trying to connect and when it fails. After the call, return to the conversation.
+- Open a message’s reaction menu to see the selected bubble lift into focus.
+- Select a shared location to see the map and directions together.
+
 ## Pepper 1.1.26 beta
 
 - Fix a brief flash of the wrong contact photo in pinned chats when returning to Chats.

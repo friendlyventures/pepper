@@ -893,6 +893,21 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-menu { margin: 0; width: min(270px, 100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; color: color-mix(in srgb, var(--text) 30%, light-dark(black, white)); }
 .chat-menu::backdrop { background: transparent; }
 .chat-menu[open] { display: grid; gap: 6px; padding: 5px; animation: chat-pop .14s ease-out; }
+.chat-message-menu[open] { animation: none; }
+.chat-message-menu[open]:not(:has(.chat-picker)) { display: flex; flex-direction: column; }
+.chat-message-menu .chat-reaction-panel { flex-shrink: 0; }
+.chat-message-menu .chat-actions { position: relative; align-self: center; min-height: 0; overflow-y: auto; }
+@media (height <= 550px) {
+  .chat-message-menu .chat-actions button { padding-block: 4px; }
+}
+.chat-message-focus {
+  position: absolute; inset: 0; z-index: 100; pointer-events: none;
+  background: color-mix(in srgb, var(--background) 18%, transparent);
+  backdrop-filter: blur(8px);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .chat-message-focus { backdrop-filter: none; background: transparent; }
+}
 .chat-menu .chat-glass { background: color-mix(in srgb, var(--panel) 76%, transparent); box-shadow: 0 2px 8px #080a1826, inset 0 0 0 1px var(--line); }
 .chat-quick, .chat-grid, .chat-grid > div { display: grid; grid-template-columns: repeat(8, 1fr); padding: 5px; }
 .chat-quick button, .chat-grid button { display: grid; place-items: center; min-width: 0; aspect-ratio: 1; font-size: 19px; border-radius: 50%; }

@@ -120,7 +120,13 @@ export default function ChatInfo() {
   const margins = useChatHeaderMargins();
   const [sheet, setSheet] = useState<'avatar' | 'edit'>();
   const group = contact?.group;
-  const chooser = useCallChooser(group && !limited ? contact : undefined);
+  function openConversation() {
+    // Pop only when the underlying conversation already belongs to this
+    // person. This keeps its native scroll position and draft intact.
+    if (!groupId && (!fromPins || selected === peer) && router.canGoBack()) router.back();
+    else router.replace({ pathname: '/conversation', params: { peer } });
+  }
+  const chooser = useCallChooser(group && !limited ? contact : undefined, false, openConversation);
   const { height, width } = useWindowDimensions();
   const portraitSize = height >= 640 && width >= 320 ? 112 : 72;
   const groupPhoto = useGroupPhoto(contact, portraitSize);
@@ -148,10 +154,8 @@ export default function ChatInfo() {
         <ToolbarSlot fade={fade}>
           {contact && !groupId && !contact.deleted && <IconButton name="magnifyingglass" label="Search this chat" testID="profile-search"
             onPress={() => {
-              // Reuse the mounted conversation, including its unsent draft.
               search.setProfilePeer(peer);
-              if ((!fromPins || selected === peer) && router.canGoBack()) router.back();
-              else router.replace({ pathname: '/conversation', params: { peer } });
+              openConversation();
             }} />}
         </ToolbarSlot>
       </View>
@@ -161,7 +165,7 @@ export default function ChatInfo() {
           {presence.label && <Text style={[base.copy, s.centered, presence.online && s.online]}>{presence.label}</Text>}
           {group && <Text style={[base.copy, s.centered]}>{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</Text>}
         </View>
-        {!limited && !group && <ProfileCalls person={contact} />}
+        {!limited && !group && <ProfileCalls person={contact} openChat={openConversation} />}
         {chooser && <Pressable accessibilityRole="button" accessibilityLabel={'Call ' + contact.name}
           testID="profile-call" onPress={chooser.show} style={({ pressed }) => [s.call, pressed && base.pressed]}>
           <SymbolView name="phone" size={21} tintColor={color.primary} />

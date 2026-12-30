@@ -16,6 +16,6 @@
     <service android:name=".RingResolution" android:enabled="${pepperCallRinging}" android:exported="true"
       android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".RingService" android:enabled="${pepperCallRinging}" android:exported="false"
-      android:foregroundServiceType="microphone" android:stopWithTask="true" />
+      android:foregroundServiceType="microphone|mediaProjection" android:stopWithTask="true" />
   </application>
 </manifest>

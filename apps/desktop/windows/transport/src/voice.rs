@@ -259,7 +259,9 @@ fn session(
     let _com = wasapi::Apartment::enter().ok()?;
     let mut audio = wasapi::Audio::start(muted).ok()?;
     #[cfg(feature = "visual-call")]
-    if let Some(owner) = owner {
+    if owner.is_some() || caller {
+        // A voice-only caller may receive a late visual grant from the
+        // answering device. Wait on the control pipe, away from WASAPI.
         let output = Replies(replies.0.clone());
         thread::spawn(move || visual::run(handle, owner, visuals, output));
     }

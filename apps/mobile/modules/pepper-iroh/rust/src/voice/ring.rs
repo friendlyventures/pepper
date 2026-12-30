@@ -245,7 +245,8 @@ pub fn decline(handle: u64) -> bool {
     session(handle).is_some_and(|s| s.decide(Decision::Decline))
 }
 
-/// Borrow a pump-only handle after OS activation, or deactivate and mute.
+/// Borrow an audio pump handle after OS activation, or deactivate and mute.
+/// An authenticated foreground owner can separately opt in to visuals.
 /// Use ring::close, not voice::close, to release the session.
 pub fn audio(handle: u64, active: bool, muted: bool) -> Option<u64> {
     let s = session(handle)?;
@@ -257,6 +258,9 @@ pub fn audio(handle: u64, active: bool, muted: bool) -> Option<u64> {
         || !matches!(state.phase, Phase::Connected | Phase::Reconnecting)
     {
         s.gate.activated.store(false, SeqCst);
+        if let Some(visual) = call.visual.get() {
+            visual.detach();
+        }
         call.audio.mute(true);
         return None;
     }

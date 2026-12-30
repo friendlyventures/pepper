@@ -37,6 +37,7 @@ final class AppleAudioClaim {
   }
 
   #if os(iOS)
+  var videoRouteConsidered = false
   var preferredUID: String?
   var resetRoute: (() -> Void)?
   var restore: (() -> Void)?
@@ -66,6 +67,7 @@ final class AppleVoiceSession {
     var checkAudio = ContinuousClock.now
     var visualEnabled = false
     @MainActor var visual: AppleVisualSession?
+    @MainActor var adopted = false
     var connecting = false
     var audio: OpaquePointer?
     var timer: DispatchSourceTimer?
@@ -85,6 +87,8 @@ final class AppleVoiceSession {
   private let cameraPermission: AppleCamera.Permission
   private let authorized: () -> Bool
   private let requestAccess: (@escaping (Bool) -> Void) -> Void
+  let toneOwner = UUID()
+  private let toneFocus: (@MainActor (UUID, String, Bool) -> Void)?
   private let audioFocus: (UInt64, Bool) -> Void
   private let notifications: () -> NotificationCenter
   private let supportsGroups: Bool
@@ -103,6 +107,7 @@ final class AppleVoiceSession {
        supportsGroups: Bool = AppleVoiceSession.groupVoiceSupported,
        videoSupported: Bool = AppleVisualSession.supported,
        cameraPermission: AppleCamera.Permission = .system,
+       toneFocus: (@MainActor (UUID, String, Bool) -> Void)? = nil,
        audioFocus: @escaping (UInt64, Bool) -> Void = { _, _ in },
        notifications: @escaping () -> NotificationCenter = {
          #if os(macOS)
@@ -117,6 +122,7 @@ final class AppleVoiceSession {
     self.authorized = authorized
     self.requestAccess = requestAccess
     self.audioFocus = audioFocus
+    self.toneFocus = toneFocus
     self.notifications = notifications
   }
 
@@ -323,6 +329,7 @@ final class AppleVoiceSession {
   }
 
   private func startAudio(_ pending: Call, muted: Bool) -> Bool {
+    if let toneFocus { DispatchQueue.main.sync { toneFocus(toneOwner, pending.id, true) } }
     pending.claim = AppleAudioClaim.acquire()
     guard pending.claim != nil, authorized(),
           pending.lease.map({ $0 > .now }) ?? (pending.group == nil),
@@ -357,10 +364,67 @@ final class AppleVoiceSession {
     return true
   }
 
-  private func visual(_ id: String, perform: @escaping @MainActor (AppleVisualSession?) -> Void) {
+  func adoptVisual(_ id: String, event: String, resolve: @escaping Resolve) {
     queue.async { [self] in
+      guard !invalid, foreground, authorized(), videoSupported else { resolve(false); return }
+      #if os(iOS)
+      if !event.isEmpty, call == nil, let ring = AppleRing.shared {
+        ring.withVisual(id, owner: toneOwner, adopting: event) { resolve($0 != nil) }
+        return
+      }
+      #endif
+      guard event.isEmpty, let current = direct, current.id == id, current.audio != nil,
+            current.lease.map({ $0 > .now }) ?? true else { resolve(false); return }
+      // Serialize attachment with detachment, lifecycle and teardown. The
+      // original early-negotiated track is never converted to a late one.
+      current.visualEnabled = true
+      DispatchQueue.main.async { [permission = cameraPermission] in
+        #if os(iOS)
+        guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else {
+          resolve(false)
+          return
+        }
+        #endif
+        if current.visual != nil { resolve(true); return }
+        guard AppleVisualSession.upgrade(current.handle) else { resolve(false); return }
+        current.visual = AppleVisualSession(id: id, handle: current.handle, permission: permission)
+        current.adopted = true
+        resolve(true)
+      }
+    }
+  }
+
+  func detachVisual(_ id: String, event: String, resolve: @escaping Resolve) {
+    queue.async { [self] in
+      guard !invalid else { resolve(false); return }
+      #if os(iOS)
+      if !event.isEmpty, call == nil, let ring = AppleRing.shared {
+        ring.detachVisual(id, event: event, owner: toneOwner, resolve: resolve)
+        return
+      }
+      #endif
+      guard event.isEmpty, let current = direct, current.id == id else { resolve(false); return }
+      DispatchQueue.main.async {
+        guard current.adopted, let visual = current.visual else { resolve(false); return }
+        current.adopted = false
+        current.visual = nil
+        visual.detach()
+        resolve(true)
+      }
+    }
+  }
+
+  private func visual(_ id: String, requireLease: Bool = false, perform: @escaping @MainActor (AppleVisualSession?) -> Void) {
+    queue.async { [self] in
+      #if os(iOS)
+      if !invalid, call == nil, (!requireLease || foreground), let ring = AppleRing.shared {
+        ring.withVisual(id, owner: toneOwner, perform: perform)
+        return
+      }
+      #endif
       let current = direct
-      let active = current?.id == id && current?.audio != nil
+      let active = !invalid && current?.id == id && current?.audio != nil &&
+        (!requireLease || (foreground && current?.lease.map { $0 > .now } == true))
       DispatchQueue.main.async { perform(active ? current?.visual : nil) }
     }
   }
@@ -383,19 +447,11 @@ final class AppleVoiceSession {
 
   func screen(_ id: String, enabled: Bool, resolve: @escaping Resolve) {
     #if os(iOS)
-    if enabled {
-      queue.async { [self] in
-        guard foreground, let current = direct, current.id == id, current.audio != nil,
-              let deadline = current.lease, deadline > .now else { resolve(false); return }
-        DispatchQueue.main.async {
-          guard let visual = current.visual else { resolve(false); return }
-          visual.setScreen(true, resolve: resolve)
-        }
-      }
-      return
-    }
+    let requiresLease = enabled
+    #else
+    let requiresLease = false
     #endif
-    visual(id) { session in
+    visual(id, requireLease: requiresLease) { session in
       guard let session else { resolve(!enabled); return }
       session.setScreen(enabled, resolve: resolve)
     }
@@ -485,6 +541,9 @@ final class AppleVoiceSession {
   func setForeground(_ value: Bool) {
     queue.async { [self] in
       foreground = value
+      #if os(iOS)
+      AppleRing.shared?.visualLifecycle(owner: toneOwner, foreground: value)
+      #endif
       if !value {
         generation += 1
         consent = nil
@@ -503,6 +562,9 @@ final class AppleVoiceSession {
   func invalidate() {
     queue.async { [self] in
       invalid = true
+      #if os(iOS)
+      AppleRing.shared?.visualLifecycle(owner: toneOwner, foreground: nil)
+      #endif
       consent = nil
       if let current = call { stop(current) }
     }
@@ -537,6 +599,7 @@ final class AppleVoiceSession {
     current.claim?.restore?()
     #endif
     current.claim = nil
+    if let toneFocus { DispatchQueue.main.async { [toneOwner] in toneFocus(toneOwner, current.id, false) } }
   }
 }
 

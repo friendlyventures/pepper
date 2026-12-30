@@ -110,5 +110,23 @@ fun main() {
   }
   expect("hidden", "closed")
   check(!camera(2) && session.status() == VideoState.OFF)
+  // Returning to a call answered on the lock screen negotiates visual
+  // capability without selecting a camera, a screen, or a second mic.
+  val upgrades = LinkedBlockingQueue<String>()
+  val adopted = CallVideoSession("id", 7, display, { true }, { error("unexpected camera") },
+    object : VideoTransport by control {
+      override fun control(handle: Long, json: String): JSONObject? {
+        check(handle == 7L)
+        val op = JSONObject(json).getString("op")
+        if (op == "status") return JSONObject().put("ready", false)
+        upgrades.offer(op)
+        return JSONObject().put("ok", true)
+      }
+    })
+  check(adopted.adopt())
+  check(adopted.status() == VideoState.OFF)
+  adopted.close()
+  adopted.close()
+  check(upgrades.toList() == listOf("upgrade", "detach"))
   println("Visual authorization, flip, path loss, fresh intent, pause and teardown passed")
 }

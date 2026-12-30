@@ -1,17 +1,19 @@
 import Foundation
 import VideoToolbox
 
-// Only the worker may use the VT session. Complete one frame at a time on it,
-// with room for one more frame while the hardware is busy. Never wait on the
-// capture or transport thread. Closing invalidates queued and pending results.
+// Serialize VT operations. Keep capture shallow, but admit a short burst of
+// ordered, compressed pictures for decode. Never wait on capture or transport.
+// Closing invalidates queued and pending results.
 private final class VideoWorker {
   private let queue: DispatchQueue
+  private let capacity: Int
   private let lock = NSLock()
   private var closed = false
   private var count = 0
   private var reportingLoss = false
 
-  init(_ label: String) {
+  init(_ label: String, capacity: Int = 2) {
+    self.capacity = capacity
     queue = DispatchQueue(label: "com.pepper.video." + label, qos: .userInitiated)
   }
 
@@ -20,13 +22,17 @@ private final class VideoWorker {
   func submit(onLoss: (() -> Void)? = nil, _ work: @escaping () -> Void) -> Bool {
     lock.withLock {
       guard !closed else { return false }
-      guard count < 2 else {
+      guard count < capacity else {
         if let onLoss { scheduleLoss(onLoss) }
         return false
       }
       count += 1
+      let submitted = DispatchTime.now()
       queue.async { [self] in
-        if active { work() }
+        if active {
+          if let onLoss, DispatchTime.now() > submitted + .milliseconds(150) { onLoss() }
+          else { work() }
+        }
         lock.withLock { count -= 1 }
       }
       return true
@@ -201,7 +207,7 @@ final class AppleVideoEncoder {
 }
 
 final class AppleVideoDecoder {
-  private let worker = VideoWorker("decode")
+  private let worker = VideoWorker("decode", capacity: 4)
   private let output: (CVPixelBuffer, CMTime, Bool?) -> Void
   private let needsIDR: () -> Void
   private var session: VTDecompressionSession?

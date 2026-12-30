@@ -20,6 +20,10 @@ private final class MessageAnchor: NSView {
         }
     }
     @objc var onMessageAction: (([String: Any]) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil, let id = menuOptions?["menuId"] as? String { MessageMenu.detach(id) }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     // A layout correction or a new message also moves the scroll view.
@@ -310,7 +314,7 @@ final class MessageMenu: NSObject {
                                                object: NSApp, queue: .main) { _ in
             MainActor.assumeIsolated { _ = dismiss() }
         }
-        for name in [NSWindow.didResignMainNotification, NSWindow.willStartLiveResizeNotification,
+        for name in [NSWindow.didResignMainNotification, NSWindow.willStartLiveResizeNotification, NSWindow.didResizeNotification,
                      NSWindow.willMoveNotification, NSWindow.willMiniaturizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated { _ = dismiss() }
@@ -318,10 +322,15 @@ final class MessageMenu: NSObject {
         }
     }
 
+    @MainActor static func detach(_ id: String) {
+        if panel?.messageID == id { dismiss() }
+    }
+
     @discardableResult
     @MainActor static func dismiss(_ action: String? = nil) -> Bool {
         guard let current = panel else { return false }
         panel = nil
+        current.focusBackdrop?.retire()
         let parent = current.parent
         parent?.removeChildWindow(current)
         current.orderOut(nil)
@@ -338,10 +347,14 @@ final class MessageMenu: NSObject {
             guard let window = NSApp.keyWindow else { resolve(nil); return }
             var point = NSEvent.mouseLocation
             if let focus = window.firstResponder as? NSView {
-                let rect = window.convertToScreen(focus.convert(focus.visibleRect, to: nil))
+                let clipped = focus.bounds.intersection(focus.visibleRect)
+                let rect = window.convertToScreen(focus.convert(clipped.isEmpty ? focus.bounds : clipped, to: nil))
                 point = NSPoint(x: rect.midX, y: rect.midY)
             }
             Self.present(options, in: window, at: point, source: window.firstResponder as? NSView, resolve: resolve)
+            // Route keyboard navigation to the SwiftUI controls without
+            // moving focus into the editor behind the popover.
+            if Self.panel?.messageID == options["menuId"] as? String { Self.panel?.makeKey() }
         }
     }
 
@@ -405,7 +418,8 @@ final class MessageMenu: NSObject {
             Self.account = options["accountId"] as? String
             Self.recent.removeAll()
         }
-        let menu = Actions(options: options, recent: Self.recent) { action in
+        let lift = options["messageLift"] as? [String: CGFloat] ?? [:]
+        let menu = Actions(options: options, recent: Self.recent, wave: lift["wave"] ?? 0) { action in
             if action.count == 1 && action != options["reaction"] as? String {
                 Self.recent = [action] + Self.recent.filter { $0 != action }.prefix(23)
             }
@@ -427,11 +441,36 @@ final class MessageMenu: NSObject {
         let bounds = intersection.width >= size.width && intersection.height >= height ? intersection : visible
         let x = min(max(bounds.minX, anchor.x - size.width / 2), bounds.maxX - size.width)
         let y = anchor.y - size.height >= bounds.minY ? anchor.y - size.height : anchor.y
-        let origin = NSPoint(x: x, y: min(max(bounds.minY + height - size.height, y), bounds.maxY - size.height))
+        var origin = NSPoint(x: x, y: min(max(bounds.minY + height - size.height, y), bounds.maxY - size.height))
+        // Keep the clicked message visible. A native child panel can extend
+        // beyond a compact window if neither edge has room for the picker.
+        var message = source
+        while let view = message, view.accessibilityIdentifier() != id { message = view.superview }
+        if let message, let gap = lift["gap"], message.window === window, message.bounds.intersects(message.visibleRect) {
+            // Unclipped AppKit views can report the *parent's* visible rect.
+            let box = window.convertToScreen(message.convert(message.bounds.intersection(message.visibleRect), to: nil))
+            if box.minY - gap - height >= bounds.minY {
+                origin.y = box.minY - gap - size.height
+            } else if box.maxY + gap + height <= bounds.maxY {
+                origin.y = box.maxY + gap + height - size.height
+            } else if box.maxX + gap + size.width <= bounds.maxX {
+                origin.x = box.maxX + gap
+            } else if box.minX - gap - size.width >= bounds.minX {
+                origin.x = box.minX - gap - size.width
+            } else {
+                let below = box.minY - gap - height >= visible.minY
+                let above = box.maxY + gap + size.height <= visible.maxY
+                if above && (!below || bounds.maxY - box.maxY > box.minY - bounds.minY) {
+                    origin.y = box.maxY + gap
+                } else if below {
+                    origin.y = box.minY - gap - size.height
+                }
+            }
+        }
         let panel = ActionPanel(contentRect: NSRect(origin: origin, size: size),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.anchor = (origin.y + size.height, bounds.minY)
-        panel.message = source
+        panel.anchor = (origin.y + size.height, visible.minY)
+        panel.message = message
         panel.messageID = options["menuId"] as? String
         panel.backgroundColor = .clear
         panel.becomesKeyOnlyIfNeeded = true
@@ -446,6 +485,9 @@ final class MessageMenu: NSObject {
             Self.confirmDelete(in: window, scope: scope, name: options["peerName"] as? String ?? "", resolve: resolve)
         }
         Self.panel = panel
+        if let message, let host = window.contentView, message.window === window {
+            panel.lift(in: host, from: message, anchor: anchor, settings: lift)
+        }
         window.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
     }
@@ -497,7 +539,96 @@ final class MessageMenu: NSObject {
     }
 }
 
+// The selected message stays live in its scroll view. Mask the native
+// material around it so no second player or selectable paragraph is needed.
+private final class MessageFocus: NSVisualEffectView {
+    weak var source: NSView?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func reveal(_ view: NSView, duration: CGFloat) {
+        source = view
+        blendingMode = .withinWindow
+        material = .popover
+        state = .active
+        wantsLayer = true
+        alphaValue = 0
+        if let clip = view.enclosingScrollView?.contentView {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateMask),
+                name: NSView.boundsDidChangeNotification, object: clip)
+        }
+        updateMask()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            animator().alphaValue = 0.76
+        }
+    }
+
+    @objc private func updateMask() {
+        guard let source, source.window === window, source.bounds.intersects(source.visibleRect) else {
+            layer?.mask = nil
+            return
+        }
+        let box = convert(source.bounds.intersection(source.visibleRect), from: source).insetBy(dx: -1, dy: -1)
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        path.addRoundedRect(in: box, cornerWidth: 15, cornerHeight: 15)
+        let mask = CAShapeLayer()
+        mask.fillRule = .evenOdd
+        mask.path = path
+        mask.frame = bounds
+        layer?.mask = mask
+    }
+
+    func retire() {
+        guard source?.window != nil, NSApp.isActive else {
+            removeFromSuperview()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
+            animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            self?.removeFromSuperview()
+        }
+    }
+}
+
 private final class ActionPanel: NSPanel {
+    var focusBackdrop: MessageFocus?
+    func lift(in host: NSView, from source: NSView, anchor: CGPoint, settings: [String: CGFloat]) {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let focus = MessageFocus(frame: host.bounds)
+            host.addSubview(focus)
+            focus.reveal(source, duration: reduced ? 0 : settings["backdrop"] ?? 0.2)
+            focusBackdrop = focus
+        }
+        guard !reduced, let contentView, let layer = contentView.layer else { return }
+        let scale = settings["scale"] ?? 0.82
+        let duration = settings["spring"] ?? 0.42
+        func spring(_ layer: CALayer?, _ key: String, from: CGFloat, to: CGFloat) {
+            let motion = CASpringAnimation(keyPath: key)
+            motion.stiffness = 400
+            motion.damping = 30
+            motion.duration = duration
+            motion.fromValue = from
+            motion.toValue = to
+            layer?.add(motion, forKey: "messageLift." + key)
+        }
+        let point = contentView.convert(convertPoint(fromScreen: anchor), from: nil)
+        let x = min(max(0, point.x), layer.bounds.width)
+        let y = min(max(0, point.y), layer.bounds.height)
+        spring(layer, "transform.translation.x", from: (x - layer.bounds.midX) * (1 - scale), to: 0)
+        spring(layer, "transform.translation.y", from: (y - layer.bounds.midY) * (1 - scale), to: 0)
+        spring(layer, "transform.scale", from: scale, to: 1)
+        spring(source.layer, "transform.scale", from: 0.965, to: 1)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.duration = 0.06
+        fade.fromValue = 0
+        fade.toValue = 1
+        layer.add(fade, forKey: "messageLift.fade")
+    }
+
     weak var message: NSView?
     var messageID: String?
     override var canBecomeKey: Bool { true }
@@ -517,7 +648,10 @@ private final class ActionPanel: NSPanel {
 private struct Actions: View {
     let options: [String: Any]
     let recent: [String]
+    let wave: Double
     let choose: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var showing = false
     @State private var hover: String?
     @State private var expanded = false
 
@@ -614,7 +748,14 @@ private struct Actions: View {
             if options["react"] as? Bool == true {
                 VStack(spacing: 4) {
                     HStack(spacing: 2) {
-                        ForEach(reactions, id: \.self) { emoji($0) }
+                        ForEach(reactions, id: \.self) { value in
+                            let index = reactions.firstIndex(of: value) ?? 0
+                            let delay = wave * Double(index) / Double(max(1, reactions.count))
+                            emoji(value)
+                                .scaleEffect(showing || reduced ? 1 : 0.28)
+                                .opacity(showing || reduced ? 1 : 0)
+                                .animation(.spring(duration: 0.38, bounce: 0.24).delay(delay), value: showing)
+                        }
                         Button {
                             expanded.toggle()
                             if !expanded { MessageMenu.focusSearch(false) }
@@ -665,6 +806,7 @@ private struct Actions: View {
             }
         }
         .fixedSize()
+        .onAppear { showing = true }
     }
 }
 

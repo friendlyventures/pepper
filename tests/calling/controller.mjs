@@ -243,8 +243,10 @@ if (fallback) {
     assert.equal(actions.current.phase, 'reconnecting');
     assert(!failed && !closed);
     await advance(1);
+    assert.equal(actions.current.failure, 'Connection lost');
+    assert(!failed && closed);
+    actions.end(id);
     assert.equal(actions.current, undefined);
-    assert(failed && closed);
   }
 }
 // Native workers remain owned by the fixture for its audio and teardown checks.

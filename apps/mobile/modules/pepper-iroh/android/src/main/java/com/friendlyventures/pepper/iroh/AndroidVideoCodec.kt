@@ -9,11 +9,13 @@ import android.os.Bundle
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
-// One hardware operation and at most one waiting frame per direction. A lost
+// Serialize codec operations. Keep capture shallow and allow a short burst
+// of ordered, compressed pictures to reach the decoder. A lost
 // compressed frame invalidates prediction before the next accepted packet.
-private class VideoWorker(name: String) {
-  private val executor = Executors.newSingleThreadExecutor { Thread(it, name) }
+private class VideoWorker(name: String, private val capacity: Int = 2) {
+  private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, name) }
   private var count = 0
   private var lastWasLoss = false
   @Volatile var active = true
@@ -22,7 +24,7 @@ private class VideoWorker(name: String) {
   @Synchronized
   fun submit(loss: (() -> Unit)? = null, release: () -> Unit = {}, work: () -> Unit): Boolean {
     if (!active) return false
-    if (count >= 2) {
+    if (count >= capacity) {
       if (loss != null) lost(loss)
       return false
     }
@@ -51,6 +53,11 @@ private class VideoWorker(name: String) {
     executor.execute {
       if (active) report()
     }
+  }
+
+  @Synchronized
+  fun poll(work: () -> Unit) {
+    if (active) executor.schedule({ if (active) work() }, 5, TimeUnit.MILLISECONDS)
   }
 
   @Synchronized
@@ -138,21 +145,23 @@ private fun ByteBuffer.bytes(): ByteArray {
   return ByteArray(remaining()).also { get(it) }
 }
 
-// Keep vendor pipeline delays bounded. A codec requiring deep lookahead
-// cannot run this one-in-flight protocol, even if it advertised the profile.
+// Encoder input is synchronous. A decoder may need more input before the
+// next output becomes available, so it must also support nonblocking pulls.
 private fun MediaCodec.drain(
   format: (MediaFormat) -> Unit,
   config: (ByteArray) -> Unit,
+  nonblocking: Boolean = false,
   frame: (Int, MediaCodec.BufferInfo) -> Boolean,
-) {
+): Boolean {
   val info = MediaCodec.BufferInfo()
   val until = System.nanoTime() + 300_000_000L
   while (true) {
     val waitUs = (until - System.nanoTime()) / 1000L
     check(waitUs > 0)
-    val index = dequeueOutputBuffer(info, waitUs)
+    val index = dequeueOutputBuffer(info, if (nonblocking) 0L else waitUs)
     when {
       index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> format(outputFormat)
+      index == MediaCodec.INFO_TRY_AGAIN_LATER && nonblocking -> return false
       index == MediaCodec.INFO_TRY_AGAIN_LATER -> error("AVC timed out")
       index >= 0 -> {
         var render = false
@@ -163,7 +172,7 @@ private fun MediaCodec.drain(
           } else {
             check(info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME == 0)
             render = frame(index, info)
-            return
+            return true
           }
         } finally {
           releaseOutputBuffer(index, render)
@@ -286,7 +295,13 @@ internal class AndroidVideoDecoder(
   private val output: (ptsUs: Long, width: Int, height: Int, hardware: Boolean?) -> Unit,
   private val needsIDR: () -> Unit,
 ) : AutoCloseable {
-  private val worker = VideoWorker("Pepper video decode")
+  private class Pending(val ptsUs: Long, val canRender: () -> Boolean) {
+    val submitted = System.nanoTime()
+  }
+
+  private val worker = VideoWorker("Pepper video decode", capacity = 4)
+  private val pending = ArrayDeque<Pending>()
+  private var polling = false
   private var session: Codec? = null
   private var format: VideoAnnexB.Format? = null
   private var waiting = false
@@ -302,7 +317,7 @@ internal class AndroidVideoDecoder(
       return false
     }
     return worker.submit(loss = ::lost) {
-      val codec = try {
+      try {
         if (discontinuity) reset()
         val picture = VideoAnnexB.picture(bytes)
         val next = picture.format
@@ -319,22 +334,52 @@ internal class AndroidVideoDecoder(
         val active = checkNotNull(session)
         check(surface.isValid)
         val decoder = active.media
-        val index = decoder.dequeueInputBuffer(100_000)
+        drain()
+        check(pending.size < 4)
+        val index = decoder.dequeueInputBuffer(15_000)
         check(index >= 0)
         checkNotNull(decoder.getInputBuffer(index)).put(picture.slices)
         decoder.queueInputBuffer(index, 0, picture.slices.size, ptsUs, 0)
-        decoder.drain(format = {}, config = {}) { _, info ->
-          check(info.presentationTimeUs == ptsUs)
-          worker.active && surface.isValid && canRender()
-        }
-        active
+        pending.addLast(Pending(ptsUs, canRender))
+        drain()
       } catch (_: Exception) {
         lost()
-        return@submit
       }
+    }
+  }
+
+  // Some hardware buffers predictive pictures until the next input. Waiting
+  // for the current PTS before submitting that input deadlocks prediction.
+  // Match each output to its own authorization, including across sink churn.
+  private fun drain() {
+    while (pending.isNotEmpty() && worker.active) {
+      val codec = checkNotNull(session)
       val size = checkNotNull(format)
+      val next = pending.first()
+      check(System.nanoTime() - next.submitted <= 300_000_000L)
+      var render = false
+      val delivered = codec.media.drain(format = {}, config = {}, nonblocking = true) { _, info ->
+        check(info.presentationTimeUs == next.ptsUs)
+        render = worker.active && surface.isValid && next.canRender()
+        render
+      }
+      if (!delivered) {
+        // Also pull when the last picture is a static screen or the camera
+        // stops moving. At most one delayed poll exists across codec resets.
+        if (!polling) {
+          polling = true
+          worker.poll {
+            polling = false
+            try { drain() } catch (_: Exception) { lost() }
+          }
+        }
+        return
+      }
+      pending.removeFirst()
       waiting = false
-      if (worker.active && canRender()) output(ptsUs, size.width, size.height, codec.hardware)
+      if (render && worker.active && next.canRender()) {
+        output(next.ptsUs, size.width, size.height, codec.hardware)
+      }
     }
   }
 
@@ -360,6 +405,7 @@ internal class AndroidVideoDecoder(
   }
 
   private fun reset() {
+    pending.clear()
     runCatching { session?.media?.release() }
     session = null
     format = null

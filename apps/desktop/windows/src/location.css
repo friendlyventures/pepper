@@ -1,46 +1,75 @@
 .chat-location-card {
   position: relative;
-  /* The shared width sizes the label. Follow the bubble if a longer
-     header or a narrow transcript sets its final width. */
-  box-sizing: content-box;
-  min-width: calc(100% - 2 * var(--bubble-x));
-  max-width: calc(100% - 2 * var(--bubble-x));
-  padding: 0 var(--bubble-x) var(--bubble-y);
-  text-align: left;
+  min-width: 100%;
+  max-width: 100%;
   border-radius: inherit;
+  padding: 2px;
 }
 .chat-location-card:not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
 .chat-author + .chat-location-card { margin-top: var(--bubble-y); }
 .chat-location { position: absolute; inset: 0; border-radius: inherit; }
 .chat-location-art {
   position: relative;
-  margin-inline: calc(-1 * var(--bubble-x));
   overflow: hidden;
   pointer-events: none;
+  border-radius: inherit;
+}
+.chat-location-card:has(.chat-location-title) .chat-location-art {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 .chat-location-art > .win-location-map { width: 100%; height: 100%; }
 .chat-location-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-top: 6px;
-  font-size: 14px;
+  gap: 7px;
+  padding: 6px 9px 4px;
+  font-size: 13px;
 }
 .chat-location-title strong { font-weight: 600; }
-.chat-location-title svg { margin-left: auto; flex: none; }
-.chat-location-card small { font-size: 12px; }
-.chat-location-card > small { display: block; opacity: .8; margin-top: 2px; }
+.chat-location-title small { margin-left: auto; opacity: .85; font-size: 12px; white-space: nowrap; }
 .chat-location-card:hover .chat-location-art { opacity: .87; }
-.win-group-dialog.win-location-viewer { background: var(--panel); padding: 0; max-width: 100%; }
-.win-location-viewer > header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
-.win-location-viewer > header > div { flex: 1; min-width: 0; }
-.win-location-viewer > header strong { font-size: 16px; font-weight: 600; }
-.win-location-viewer small { display: block; color: var(--muted); font-size: 13px; line-height: 18px; }
-.win-location-viewer > header button {
-  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  background: var(--surface);
+.win-group-dialog.win-location-viewer {
+  top: 32px;
+  max-height: calc(100dvh - 56px);
+  background: var(--panel);
+  padding: 0;
+  max-width: 100%;
 }
-.win-location-viewer > header button:hover { background: var(--selection); }
+.win-location-viewer small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
+.win-map-detail { display: flex; align-items: center; gap: 10px; }
+.win-map-detail > div { flex: 1; min-width: 0; }
+.win-map-detail strong { display: block; font-size: 15px; font-weight: 600; line-height: 18px; }
+.win-map-detail :is(strong, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.win-map-detail button, .win-map-pin, .win-map-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--primary);
+}
+.win-map-close {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 1;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 18%);
+}
+.win-map-close:hover, .win-map-detail button:hover { background: var(--selection); }
+.win-location-viewer > footer { display: grid; padding: 10px 14px 12px; gap: 6px; }
+.win-location-viewer > footer small { user-select: text; }
+.win-map-detail .win-map-coordinates { font-variant-numeric: tabular-nums; white-space: normal; }
+.win-location-viewer > footer > button {
+  background: var(--primary); color: var(--onPrimary); font-size: 13px; font-weight: 600;
+  border-radius: 18px; height: 34px;
+}
+.win-location-viewer > footer > button:hover { background: var(--primaryHover); }
+.win-location-viewer > footer > button:focus-visible { outline-color: var(--onPrimary); outline-offset: -4px; }
 .win-location-map { position: relative; overflow: hidden; background: var(--surface); }
 .win-location-map iframe, .win-location-placeholder {
   position: absolute; inset: 0; width: 100%; height: 100%; border: none;
@@ -56,11 +85,3 @@
   border-radius: 16px; padding: 8px 12px; font-size: 13px;
 }
 .win-location-status button:hover { background: var(--selection); }
-.win-location-viewer > footer { display: grid; padding: 12px; gap: 6px; text-align: center; }
-.win-location-viewer > footer small { user-select: text; font-size: 12px; }
-.win-location-viewer > footer button {
-  background: var(--primary); color: var(--onPrimary); font-size: 13px; font-weight: 600;
-  border-radius: 8px; height: 30px;
-}
-.win-location-viewer > footer button:hover { background: var(--primaryHover); }
-.win-location-viewer > footer button:focus-visible { outline-color: var(--onPrimary); outline-offset: -4px; }

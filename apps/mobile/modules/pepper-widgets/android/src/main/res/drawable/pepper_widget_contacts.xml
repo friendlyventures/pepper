@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+  <path android:strokeColor="@color/pepper_widget_primary" android:strokeWidth="1.8"
+      android:strokeLineJoin="round" android:strokeLineCap="round"
+      android:pathData="M12,8A3.5,3.5 0,1 1,5 8A3.5,3.5 0,1 1,12 8M2,20C2,12 15,12 15,20M15,5C19,5 19,11 15,11M17,14Q22,14 22,19" />
+</vector>

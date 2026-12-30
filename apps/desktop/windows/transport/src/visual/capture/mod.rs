@@ -39,6 +39,10 @@ pub fn camera_present() -> bool {
     camera::present()
 }
 
+pub fn camera_options() -> Option<String> {
+    camera::options()
+}
+
 /// Sensor-free platform check. Never open a picker or enumerate cameras here.
 pub fn supported() -> bool {
     let Ok(_apt) = Apartment::start(RO_INIT_MULTITHREADED) else {
@@ -130,7 +134,7 @@ type Sink<'a> = dyn FnMut(Size, &[u8], bool) -> bool + 'a;
 /// encoder. Bind current to this one call, generation, source and epoch and
 /// recheck it before publishing encoded output. A false result is permanent.
 pub fn run(
-    screen: bool,
+    device: Option<&str>,
     owner: u64,
     parent_pid: u32,
     current: impl Fn() -> bool,
@@ -160,9 +164,9 @@ pub fn run(
         last = (start.elapsed().as_micros() as u64).max(last + 1);
         frame(size, nv12, last, repeat)
     };
-    if screen {
-        screen::run(owner, parent_pid, &live, &repair, &mut deliver)
+    if let Some(id) = device {
+        camera::run(id, &live, &mut deliver)
     } else {
-        camera::run(&live, &mut deliver)
+        screen::run(owner, parent_pid, &live, &repair, &mut deliver)
     }
 }

@@ -1,0 +1,10 @@
+<resources>
+  <color name="pepper_widget_background">@color/pepper_widget_background_dark</color>
+  <color name="pepper_widget_text">@color/pepper_widget_text_dark</color>
+  <color name="pepper_widget_primary">@color/pepper_widget_primary_dark</color>
+  <color name="pepper_widget_selection">@color/pepper_widget_selection_dark</color>
+  <color name="pepper_widget_avatarBlue">@color/pepper_widget_avatarBlue_dark</color>
+  <color name="pepper_widget_avatarPeach">@color/pepper_widget_avatarPeach_dark</color>
+  <color name="pepper_widget_avatarViolet">@color/pepper_widget_avatarViolet_dark</color>
+  <color name="pepper_widget_avatarSky">@color/pepper_widget_avatarSky_dark</color>
+</resources>

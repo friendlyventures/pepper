@@ -19,6 +19,22 @@ import kotlin.math.sin
 
 internal const val reactionDimAlpha = 138
 
+// The source row and its preview occupy separate windows. Join their next
+// frames so the compositor can't remove one before presenting the other.
+internal inline fun syncReactionFrames(host: View, menu: View, change: () -> Unit): Boolean {
+  if (Build.VERSION.SDK_INT < 34) return false
+  val source = host.rootSurfaceControl ?: return false
+  val destination = menu.rootSurfaceControl ?: return false
+  val sync = SurfaceSyncGroup("PepperReaction")
+  try {
+    if (!sync.add(source, null) || !sync.add(destination, null)) return false
+    change()
+    return true
+  } finally {
+    sync.markSyncReady()
+  }
+}
+
 // Compose the whole return on the transcript's surface. The dialog has its
 // own render queue and can otherwise present a stale preview over the row.
 internal class ReactionFlight(
@@ -31,6 +47,7 @@ internal class ReactionFlight(
   preview: View,
   private val crop: Int,
   private val menu: View,
+  private val dimAlpha: Int,
 ) : View(bubble.context), View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
   private val origin = IntArray(2)
   private val point = IntArray(2)
@@ -81,18 +98,11 @@ internal class ReactionFlight(
     }
     // Swap the two surfaces in a single compositor transaction. Without
     // this the dialog can clear a frame before the host draws its overlay.
-    if (Build.VERSION.SDK_INT >= 34) {
-      val sync = SurfaceSyncGroup("PepperReaction")
-      try {
-        if (sync.add(host.rootSurfaceControl, null) && sync.add(menu.rootSurfaceControl, null)) {
-          host.overlay.add(this)
-          takeOver.run()
-          return
-        }
-      } finally {
-        sync.markSyncReady()
-      }
+    val synced = syncReactionFrames(host, menu) {
+      host.overlay.add(this)
+      takeOver.run()
     }
+    if (synced) return
     // Earlier Android versions retain the menu until an identical first
     // frame has been submitted by the host.
     host.overlay.add(this)
@@ -169,7 +179,7 @@ internal class ReactionFlight(
       menu.draw(canvas)
       return
     }
-    if (elapsed < 208f) canvas.drawARGB((reactionDimAlpha * (1f - elapsed / 208f)).toInt(), 0, 0, 0)
+    if (elapsed < 208f) canvas.drawARGB((dimAlpha * (1f - elapsed / 208f)).toInt(), 0, 0, 0)
     if (elapsed < 105f) {
       val save = canvas.saveLayerAlpha(null, (255 * (1f - elapsed / 105f)).toInt())
       canvas.translate((menuStart[0] - origin[0]).toFloat(), (menuStart[1] - origin[1]).toFloat())

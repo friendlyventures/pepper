@@ -17,6 +17,7 @@ import { showAlert } from '../../showAlert';
 import type { ChatsProps, Device, SessionAction } from '../../model';
 import { nodeIndicatorState, useNodeIndicator } from '../../nodeIndicator';
 import { PairScreen } from '../../screens';
+import { AssistantSheet, useAssistantInbox } from '../../screens/AssistantSheet';
 import { SheetHost } from '../../screens/AttachedSheet';
 import { CallCoverProvider } from '../../screens/CallMenu';
 import { CallAudio } from '../../screens/CallAudio';
@@ -33,6 +34,9 @@ import { NodeUpdateSheet } from '../../screens/NodeUpdateSheet';
 import { UpdateProvider } from '../../screens/UpdateButton';
 import { useDemo } from '../../useDemo';
 import { useMailbox } from '../../useMailbox';
+import { useWidgets, type WidgetTap } from '../../useWidgets';
+import { widgetTarget } from '../../widgetDirectory';
+import { widgets } from '../../widgets';
 import { CallVideo } from '../../screens/CallVideo';
 
 function showDesktop(current: Invitation | null, endpoint: string): Invitation {
@@ -61,8 +65,12 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
           <CallCoverProvider key={value.account.id}>
           <SheetHost status={setSheetOpen}>
           <ChatSearchProvider>
-            <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => (
-              <ThemeProvider value={navigation}>
+            <PhotoLightboxProvider>{(viewingPhoto, hideStatus) => {
+              const overlay = sheetOpen || !!value.calls?.current || viewingPhoto;
+              return <ThemeProvider value={navigation}>
+              {/* Native stack styles the activity. React Native also updates
+                  open Android dialog windows and restores the theme on pop. */}
+              {Platform.OS === 'android' && overlay && <StatusBar style="light" />}
               {value.calls?.current?.minimized && <CallStrip call={value.calls.current} calls={value.calls} />}
               <NavigationInsets belowStatusBar={!!value.calls?.current?.minimized}>
               <Stack screenOptions={{
@@ -77,7 +85,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 headerBackButtonMenuEnabled: vertical ? false : undefined,
                 headerBackButtonDisplayMode: vertical ? 'default' : 'minimal',
                 headerTintColor: color.primary,
-                statusBarStyle: sheetOpen || value.calls?.current || viewingPhoto || navigation.dark ? 'light' : 'dark',
+                statusBarStyle: overlay || navigation.dark ? 'light' : 'dark',
                 statusBarHidden: hideStatus,
                 contentStyle: { backgroundColor: color.background },
               }}>
@@ -88,8 +96,8 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 <Stack.Screen name="news" options={{ animation: sidebar ? 'none' : 'default' }} />
               </Stack>
               </NavigationInsets>
-              </ThemeProvider>
-            )}</PhotoLightboxProvider>
+              </ThemeProvider>;
+            }}</PhotoLightboxProvider>
           </ChatSearchProvider>
           {value.calls?.current && <VoiceCall key={value.calls.current.id} call={value.calls.current} calls={value.calls} />}
           </SheetHost>
@@ -107,7 +115,9 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
   );
 }
 
-function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWork, newGuest }: {
+function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWork, newGuest, assistant, widget }: {
+  assistant: ReturnType<typeof useAssistantInbox>;
+  widget?: WidgetTap;
   newGuest: boolean;
   device: Device; disconnect: (action: SessionAction) => void; setBusy: ChatsProps['setBusy'];
   invitations: Invitations; deferAutomatic: boolean; hasWork: boolean;
@@ -117,6 +127,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
   const value = useMailbox(device, disconnect, setBusy, {
     add: () => invitations.setInvitation({ type: 'contact', value: '' }), setSharing: invitations.setSharing,
   }, !!CallVideo);
+  useWidgets(device, value, widget, hasWork, assistant.allowsWidget);
   // The authenticated first sync supplies the host contact. Never infer a
   // profile from invitation text or interrupt another route while offline.
   const waiting = useRef(newGuest);
@@ -146,7 +157,10 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
       <LocationProvider book={value}>
         <ChatStack value={{ ...value, linkDesktop, nodeId: device.nodeId }} invitations={invitations} />
       </LocationProvider>
-      <ShareSheet book={value} device={device} />
+      <ShareSheet book={value} device={device}>
+        {sharing => assistant.request && <AssistantSheet request={assistant.request} book={value} close={assistant.close}
+          hidden={sharing || !!value.calls?.current || !!invitations.invitation || !!value.nodeUpdates?.visible} />}
+      </ShareSheet>
     </UpdateProvider>
     {invitations.invitation?.type === 'desktop' &&
       <DesktopSignIn notice={invitations.notice} device={device} account={value.account} endpoint={invitations.invitation.value}
@@ -183,7 +197,13 @@ export default function Layout() {
     void actions.setNavigationBarDark?.(navigation.dark);
   }, [navigation.dark]);
   const [device, setDevice] = useState<Device | null>();
+  const assistant = useAssistantInbox(device);
+  const clearAssistant = assistant.close;
   useUnpairedSharing(device === null);
+  const [widget, setWidget] = useState<WidgetTap>();
+  useEffect(() => {
+    if (device === null) void widgets?.clear().catch(() => {});
+  }, [device]);
   const [demo, setDemo] = useState(false);
   const [newGuest, setNewGuest] = useState(false);
   // A draft may be underneath a profile sheet on a wide display. Closing the
@@ -213,9 +233,16 @@ export default function Layout() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const receive = useEffectEvent((url: string, restored: Device | null) => {
+  const receive = useEffectEvent((url: string, restored: Device | null, initial: boolean) => {
     const current = device === undefined ? restored : device;
     const busy = reviewing.current || pairing.current;
+    const target = widgetTarget(url);
+    if (target) {
+      if (current && (!initial || current === restored) && !busy && !demo && widgets) {
+        setWidget({ device: current, target, expires: Date.now() + 5000 });
+      }
+      return;
+    }
     setLinks(previous => receiveInvitation(previous, url, { paired: !!current, reviewing: busy, demo, nodeId: current?.nodeId }));
   });
 
@@ -230,10 +257,10 @@ export default function Layout() {
       return saved;
     }).catch(() => { if (active) setError(true); });
     // Check the Keychain before accepting an invitation on cold launch.
-    function open(url: string | null | undefined) {
-      if (url) ready.then(saved => { if (active && saved !== undefined) receive(url, saved); });
+    function open(url: string | null | undefined, initial = false) {
+      if (url) ready.then(saved => { if (active && saved !== undefined) receive(url, saved, initial); });
     }
-    Linking.getInitialURL().then(open).catch(() => {});
+    Linking.getInitialURL().then(url => open(url, true)).catch(() => {});
     const sub = Linking.addEventListener('url', event => open(event.url));
     return () => { active = false; sub.remove(); };
   }, [attempt]);
@@ -249,6 +276,7 @@ export default function Layout() {
   }, []);
 
   const disconnect = useCallback((action: SessionAction) => {
+    clearAssistant();
     setReviewing(false);
     setLinks({ ...noInvitation, notice: action === 'delete' ? 'Account deleted. You can remove its passkey from your password manager.'
       : action === 'forget' ? 'Chat history on this device was cleared.' : '' });
@@ -256,10 +284,11 @@ export default function Layout() {
     setBlockers(0);
     setPassive(0);
     void savePendingInvitation(noInvitation, null);
+    setWidget(undefined);
     setNewGuest(false);
     setDevice(null);
     setDemo(false);
-  }, [setReviewing]);
+  }, [clearAssistant, setReviewing]);
 
   async function connect(authenticate: () => Promise<Device>, initialPhoto?: string, created = false) {
     if (pairing.current || device) return;
@@ -288,8 +317,8 @@ export default function Layout() {
           </> : <ActivityIndicator color={color.primary} />}
         </View>
       ) : device ? (
-        <Chats device={device} newGuest={newGuest} disconnect={disconnect} setBusy={setBusy}
-          hasWork={!!blockers || sharing || invitation !== null}
+        <Chats device={device} widget={widget} newGuest={newGuest} disconnect={disconnect} setBusy={setBusy} assistant={assistant}
+          hasWork={!!blockers || sharing || invitation !== null || !!assistant.request}
           deferAutomatic={!!passive || !!notice}
           invitations={{ invitation, notice, setInvitation, setSharing }} />
       ) : demo ? (

@@ -49,10 +49,10 @@ export function LocationPreview({ point }: { point: SharedLocation }) {
   </div>;
 }
 
-function Fallback({ point }: { point: SharedLocation }) {
+function Fallback({ point, viewer = false }: { point: SharedLocation; viewer?: boolean }) {
   return <div className="win-location-placeholder">
     <MapPin size={28}/>
-    {!!point.expiresAt && <small>{locationCoordinates(point)}</small>}
+    {!viewer && <small>{locationCoordinates(point)}</small>}
   </div>;
 }
 
@@ -123,7 +123,7 @@ export function LocationMap({ point, viewer }: { point: SharedLocation; viewer?:
     {phase !== 'error' && <iframe ref={frame} title="Apple Maps" src={mapOrigin + '/'}
       sandbox={viewer ? 'allow-scripts allow-same-origin allow-popups' : 'allow-scripts allow-same-origin'}
       referrerPolicy="no-referrer" inert={!viewer || phase !== 'rendered'} />}
-    {phase !== 'rendered' && <Fallback point={point}/>}
+    {phase !== 'rendered' && <Fallback point={point} viewer={!!viewer}/>}
     {viewer && phase !== 'rendered' && <div className="win-location-status">
       {phase === 'error'
         ? <button type="button" onClick={() => { viewer.leaveMap(true); setPhase('loading'); }}>Map unavailable · Retry</button>

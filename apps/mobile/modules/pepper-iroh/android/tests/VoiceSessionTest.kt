@@ -73,8 +73,27 @@ private fun checkVisual(id: String) {
   check(started == 0 && voice.visual(id) == null)
   check(voice.connect(id, "remote", false))
   check(started == 1 && voice.visual(id) === visual && voice.visual("stale") == null)
+  check(voice.detachVisual(id) == null && voice.visual(id) === visual)
   voice.close(id)
   check(closed == 2 && voice.visual(id) == null)
+  for (caller in listOf(false, true)) {
+    check(voice.consent() && voice.open(id, caller) == "offer")
+    check(!voice.adoptVisual(id) { error("not connected") })
+    check(voice.connect(id, "remote", true))
+    check(!voice.adoptVisual("wrong") { error("another call") })
+    if (caller) {
+      check(!voice.adoptVisual(id) { null } && voice.alive(id))
+      check(voice.adoptVisual(id) { check(it == transport.opened); visual })
+      check(voice.adoptVisual(id) { error("duplicate attachment") })
+      check(voice.visual(id) === visual && transport.muted)
+      check(voice.detachVisual("old") == null && voice.visual(id) === visual)
+      check(voice.detachVisual(id) === visual && voice.detachVisual(id) == null)
+      check(voice.alive(id) && transport.muted && voice.visual(id) == null)
+    } else check(!voice.adoptVisual(id) { error("missing winner event") })
+    voice.close(id)
+    check(!voice.adoptVisual(id) { error("ended") })
+  }
+  check(closed == 3)
 }
 
 private fun checkDiscovery(id: String) {

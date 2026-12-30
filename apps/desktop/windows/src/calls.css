@@ -4,7 +4,6 @@
   gap: 5px; min-height: 56px; border-radius: 13px; background: var(--surface); color: var(--primary);
   font-size: 12px; font-weight: 600; padding: 3px;
 }
-.profile-call-actions button[data-action=screen] { flex: 1.42; }
 .profile-call-actions button:hover, .call-chooser button:hover { background: var(--selection); }
 .win-group-dialog.call-chooser { width: min(338px, 100vw - 24px); padding: 14px; background: var(--panel); border: 1px solid var(--line); }
 .call-chooser-title, .call-chooser-peer, .call-choices button { display: flex; align-items: center; gap: 12px; }
@@ -17,7 +16,6 @@
 .call-choices svg { color: var(--primary); flex-shrink: 0; }
 .call-choices span { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px; font-size: 14px; font-weight: 600; min-height: 46px; padding-block: 10px; }
 .call-choices button + button span { border-top: 1px solid var(--line); }
-.call-choices small { color: var(--muted); font-weight: 400; font-size: 12px; }
 .call-chooser [role=alert] { color: var(--error); font-size: 13px; margin: 10px 0 0; }
 @media (max-height: 385px) {
   .win-group-dialog.call-chooser { max-height: calc(100dvh - 32px); padding: 10px; }
@@ -75,9 +73,15 @@
 .voice-call header { display: grid; width: 100%; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; text-align: center; font-size: 12px; }
 .voice-call header strong { display: block; font-size: 13px; }
 .call-scene {
-  flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
+  position: relative; flex: 1; width: 100%; min-height: 0; background: black; display: grid; place-items: center;
   color: #ddd; touch-action: none;
 }
+.voice-call .camera-preview {
+  position: absolute; margin: 0; padding: 0; background: transparent; cursor: grab;
+}
+.voice-call .camera-preview:active { cursor: grabbing; }
+/* The native surface paints over the DOM, so outline outside its bounds. */
+.call-scene:has(.camera-preview:focus-visible) { outline: 2px solid white; }
 .call-scene[data-zoomed] { cursor: grab; }
 .call-scene[data-zoomed]:active { cursor: grabbing; }
 .call-zoom { display: flex; align-items: center; gap: 3px; margin-top: 6px; }
@@ -98,6 +102,18 @@
   justify-content: center;
   flex-direction: column;
   padding: 4px;
+}
+.call-portrait { display: grid; position: relative; isolation: isolate; }
+@media (prefers-reduced-motion: no-preference) {
+  .call-portrait[data-waiting=true]::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 50%;
+    background: #ffd6b7; animation: call-halo 1.8s linear infinite;
+  }
+  @keyframes call-halo {
+    from { transform: scale(1); opacity: 0; }
+    22% { opacity: .32; }
+    to { transform: scale(1.18); opacity: 0; }
+  }
 }
 .voice-call h2.win-truncate { flex: none; max-width: 100%; margin: 10px 0 0; text-align: center; font-size: 28px; }
 .voice-call p { margin: 10px 0 0; font-size: 15px; }
@@ -129,6 +145,8 @@
   background: none; white-space: nowrap; font-weight: 500; border-radius: 12px;
 }
 .voice-call button svg, .call-strip button svg { width: 18px; height: 18px; flex: none; }
+.voice-call footer.connected button:not(.stop-sharing) { width: 54px; }
+.voice-call footer button:disabled { opacity: .45; cursor: default; }
 .voice-call footer .stop-camera { min-width: 64px; }
 .voice-call footer button svg {
   box-sizing: content-box; padding: 15px; width: 22px; height: 22px;
@@ -141,7 +159,7 @@
 .voice-call .stop-sharing, .call-strip .stop-sharing { width: 94px; flex: none; }
 .voice-call .stop-sharing svg, .call-strip .stop-sharing { color: #201e23; background: #ffd18d; }
 @media (max-height: 480px) {
-  .voice-call section > .win-avatar { width: 80px !important; height: 80px !important; }
+  .call-portrait > .win-avatar { width: 80px !important; height: 80px !important; }
   .voice-call h2.win-truncate { margin-top: 5px; font-size: 20px; }
   .voice-call p { margin-top: 5px; }
   .voice-call footer { padding: 3px 0; }

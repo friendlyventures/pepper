@@ -44,6 +44,23 @@ test('sharing requires a ready path, a free presenter slot and local capture sup
   assert.ok(!fallback.startScreen && !fallback.startCamera && fallback.remote === 'off');
 });
 
+test('a screen can switch to camera only while active and ready, with one choice in flight', () => {
+  const shared = { ...call, visual: { ...visual, local: 'screen' } };
+  const live = callVisual(shared, calls, true);
+  assert.ok(live.startCamera && live.sharing && !live.startScreen);
+  for (const blocked of [{ minimized: true }, { route: 'localHome' }, { phase: 'reconnecting' },
+    { visual: { ...shared.visual, camera: false } }]) {
+    assert.ok(!callVisual({ ...shared, ...blocked }, calls, true).startCamera);
+  }
+  const switching = callVisual({ ...shared, visual: { ...shared.visual, pendingSource: 'camera' } }, calls, true);
+  assert.equal(switching.stopCameraLabel, 'Cancel camera');
+  assert.ok(!switching.startScreen && !switching.startCamera && !switching.preview);
+  const failed = { ...shared, phase: 'failed', failure: 'No answer' };
+  const hidden = callVisual(failed, calls, true);
+  assert.ok(!hidden.sharing && !hidden.cameraOn && !hidden.startCamera && hidden.remote === 'off');
+  assert.equal(callStatus(failed, 0), 'No answer');
+});
+
 test('an unavailable renderer or a minimized call never offers new capture', () => {
   const missing = callVisual(call, calls, false);
   assert.ok(!missing.startCamera && !missing.startScreen && missing.remote === 'off');
@@ -77,4 +94,18 @@ test('stop remains available while choosing a source or reconnecting but never t
   assert.ok(reconnecting.cameraOn && !reconnecting.preview && reconnecting.remote === 'off');
   const stale = callVisual(camera, { ...calls, current: { id: 'next' } }, true);
   assert.ok(!stale.cameraOn && !stale.preview && stale.remote === 'off');
+});
+
+test('video dialing keeps the stage without previewing or starting capture until connected', () => {
+  const dial = { ...call, phase: 'calling', kind: 'video', visual: undefined };
+  const initial = callVisual(dial, calls, true);
+  assert.ok(initial.setup && !initial.cameraOn && !initial.startCamera && !initial.startScreen);
+  for (const phase of ['calling', 'ringing', 'connecting']) {
+    const pending = callVisual({ ...dial, phase, visual: { ...visual, pendingSource: 'camera' } }, calls, true);
+    assert.ok(pending.setup && pending.cameraOn && !pending.preview && pending.remote === 'off');
+    assert.equal(pending.stopCameraLabel, 'Cancel camera');
+    assert.ok(!pending.startCamera && !pending.startScreen);
+  }
+  for (const change of [{ phase: 'incoming' }, { kind: 'voice' }, { minimized: true }, { phase: 'failed' }])
+    assert.equal(callVisual({ ...dial, ...change }, calls, true).setup, false);
 });
