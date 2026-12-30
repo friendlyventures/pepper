@@ -152,7 +152,7 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',
     answer: call.room ? 'Join' : call.kind === 'video' ? 'Audio only' : 'Answer',
     video: !call.room && hasRenderer && calls.video === true && call.kind === 'video',
-    status: ended ? 'Call ended' : [visual.sending, callStatus(call, now)].filter(Boolean).join(' · '),
+    status: ended ? 'Call ended' : callStatus(call, now, visual.sending),
   };
 }
 

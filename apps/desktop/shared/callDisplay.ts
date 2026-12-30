@@ -31,7 +31,7 @@ export function callVisual(call: LiveCall, calls: CallActions, hasRenderer: bool
   const screenPending = selected === 'screen' && !sharing;
   return {
     remote: ready && view ? view.remote : 'off',
-    preview: ready && cameraOn,
+    preview: ready && cameraOn && !screenPending,
     cameraOn: selected === 'camera' && !!calls.camera,
     sharing: selected === 'screen' && !!calls.screen,
     stopCameraLabel: cameraPending ? 'Cancel camera' : 'Turn off camera',
@@ -52,7 +52,7 @@ function elapsed(ms: number) {
     ':' + pad(seconds % 60);
 }
 
-export function callStatus(call: LiveCall, now: number) {
+export function callStatus(call: LiveCall, now: number, sending?: string) {
   switch (call.phase) {
     case 'calling': return 'Calling…';
     case 'ringing': return 'Ringing…';
@@ -62,7 +62,9 @@ export function callStatus(call: LiveCall, now: number) {
     case 'active': {
       if (call.room && call.route && call.route !== 'direct') return 'Reconnecting…';
       const route = call.route && { direct: 'Direct call', localHome: 'Via your node', peerHome: 'Via their node' }[call.route];
-      return [route ?? 'Connected', call.connectedAt === undefined ? '' : elapsed(now - call.connectedAt)]
+      // Stop/Cancel is always visible in the strip. Leave room for the clock.
+      const detail = call.minimized && sending ? undefined : sending ?? route;
+      return [detail ?? (call.connectedAt === undefined ? 'Connected' : ''), call.connectedAt === undefined ? '' : elapsed(now - call.connectedAt)]
         .filter(Boolean).join(' · ');
     }
   }

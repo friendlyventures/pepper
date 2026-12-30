@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, Mic, MicOff, MonitorUp, Phone, PhoneOff, RefreshCw, Square, Video, VideoOff, Volume2 } from 'lucide-react';
+import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
@@ -111,7 +112,7 @@ export function VoiceCall(props: CallDisplay) {
       onClick={() => calls.mute(call.id, !call.muted)}>
       {call.muted ? <MicOff/> : <Mic/>}<span>{call.muted ? 'Unmute' : 'Mute'}</span>
     </button>}
-    {cameraOn && <button aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
+    {cameraOn && <button className="stop-camera" aria-pressed="true" aria-label={stopCameraLabel} title={stopCameraLabel}
       onClick={() => calls.camera?.(call.id, false)}>
       <VideoOff/><span>{stopCameraLabel === 'Cancel camera' ? 'Cancel' : 'Stop video'}</span>
     </button>}
@@ -164,25 +165,30 @@ export function VoiceCall(props: CallDisplay) {
       event.stopPropagation();
       dismiss();
     }}>
+    {!scene && !roster.length && peer?.photo && <img alt="" className="call-backdrop" src={avatarUri(peer.photo)}/>}
     <header>
       <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
       <span className="win-truncate">
         {scene && <strong className="win-truncate">{screen ? name + ' is sharing' : name}</strong>}
-        {status}
+        {!incoming && status}
       </span>
+      {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
+        title="Choose audio output" onClick={output.open}>
+        {output.headphones ? <Headphones/> : <Volume2/>}{output.label}
+      </button>}
     </header>
     {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene}
       width={width} height={height} saved={saved} screenKey={screenKey}/> :
     <section className={roster.length ? 'call-roster' : undefined}>
-      {peer && !roster.length && <Avatar person={peer} size={88}/>}
-      <h2>{name}</h2>
+      {peer && !roster.length && <Avatar person={peer} size={156}/>}
+      <h2 className="win-truncate">{name}</h2>
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
           <Avatar person={member.person} size={30}/>
           <bdi className="win-truncate">{member.name}</bdi>
           <span>{member.status}</span>
-        </div>) : !ended && <p>{call.kind === 'video' && (incoming || video) ? 'Video call' : 'Voice call'}</p>}
+        </div>) : !ended && <p>{incoming ? status : call.kind === 'video' && video ? 'Video call' : 'Voice call'}</p>}
     </section>}
-    <footer>{controls}</footer>
+    <footer className={incoming ? 'incoming' : undefined}>{controls}</footer>
   </Dialog>;
 }
