@@ -42,7 +42,7 @@ Open a contact’s chat, tap the phone and choose **Video call**. On an incoming
 
 Choose **Share screen** during a direct call and select the source in the system picker. On Mac you can select a window or a display. Sharing turns off your camera and preserves mute. Pepper leaves out sound from other apps. Minimize the call to keep chatting. **Stop sharing** ends the presentation and leaves the call open.
 
-Screen sharing is available on compatible Windows PCs, Macs, iPhones and iPads running iOS or iPadOS 27 or later, and Android devices running Android 14 or later. Older devices that support video can still view a shared screen. Android requires a visible ongoing call notification.
+You can share from a compatible Windows PC or Mac, an iPhone or iPad running iOS or iPadOS 16.4 or later, or an Android device running Android 14 or later. On iOS and iPadOS versions before 27, tap the broadcast button in Pepper and choose **Start Broadcast** to share your whole screen. Android requires a visible ongoing call notification. Earlier Android versions with video support can still view a shared screen.
 
 On a phone or tablet, pinch to enlarge the shared screen and drag to move around. Use **Fit** to see the entire picture again. On Mac use + or − to zoom, the arrow keys to pan and 0 to fit. Pressing Escape fits a zoomed screen first. At normal size it minimizes the call.
 

@@ -17,7 +17,7 @@ Passing the isolated call tests does not enable any capability. Check the advert
 | Platform | Review build behavior | Activation requirements |
 | --- | --- | --- |
 | Mac | Camera, screen selection and viewing on compatible hardware | Check the purpose strings and the camera and audio-input entitlements on both signed architectures. Verify explicit picker selection and cancellation. |
-| iOS | Camera and viewing from iOS 16.4, screen sending with an available picker on iOS 27+ | Check the camera and microphone purpose strings, ScreenCaptureKit weak linkage, audio and screen-capture background modes and live call lease. |
+| iOS | Camera and viewing from iOS 16.4. Send with PepperBroadcast on 16.4–26 or the system ScreenCaptureKit picker on 27+. | Check camera, microphone and screen capture purposes, ScreenCaptureKit weak linkage, audio and screen-capture background modes and the live call lease. Verify the embedded extension and isolated App Group after an upgrade. |
 | Android | Camera and viewing where codecs and hardware support them. Screen sending on Android 14+ in continuation builds. | Verify microphone and mediaProjection service types and permissions in the merged app. Exercise fresh system selection with a visible notification, denial, screen resize, cancellation and stop. |
 | Windows | Video and sharing with the `visual-call` feature and supported hardware | Run `--visual-self-test` at both executable paths. Confirm the presenter can decode, resize, hide and exit under a new isolated profile. Probe `--visual-version` separately on the installed machine and check `--camera-present` before offering video. |
 
