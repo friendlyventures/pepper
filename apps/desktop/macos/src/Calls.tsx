@@ -1,5 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
-import { DeviceEventEmitter, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, recordLabel } from '../../shared/callDisplay';
@@ -78,10 +78,27 @@ export function CallHistory({ calls, split, select }: {
   </View>;
 }
 
-export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean }) {
+// Animate the halo independently so the portrait, status and controls stay still.
+function WaitingHalo() {
+  const [pulse] = React.useState(() => new Animated.Value(0));
+  React.useEffect(() => {
+    const motion = Animated.loop(Animated.timing(pulse, {
+      toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: false, isInteraction: false,
+    }));
+    motion.start();
+    return () => motion.stop();
+  }, [pulse]);
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+    backgroundColor: '#ffd6b7', borderRadius: 100,
+    opacity: pulse.interpolate({ inputRange: [0, 0.22, 1], outputRange: [0, 0.32, 0] }),
+    transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.18] }) }],
+  }]}/>;
+}
+
+export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean; reduced: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
   const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
-    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -212,7 +229,10 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
         style={s.fill} accessibilityLabel={name + ' camera'}/>
       {floating && local}
     </View> : <View style={[s.center, s.fill, { gap: compact ? 5 : 10, padding: compact ? 4 : 12 }]}>
-      {peer && !roster.length && <Avatar person={peer} size={compact ? 80 : 156}/>}
+      {peer && !roster.length && <View>
+        {waiting && props.visible && !props.reduced && <WaitingHalo/>}
+        <Avatar person={peer} size={compact ? 80 : 156}/>
+      </View>}
       <Text numberOfLines={roster.length || compact ? 1 : 2} style={[styles.name, { fontSize: compact ? 20 : 28, textAlign: 'center' }]}>{name}</Text>
       {roster.length ? roster.map(member =>
         <View key={member.person.id} style={[s.row, { width: '100%', maxWidth: 340 }]}>

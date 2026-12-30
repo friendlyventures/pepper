@@ -204,6 +204,8 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
   return {
     visual, width, height, saved,
     peer, name, ended, failed, output, status,
+    waiting: !ended && (call.phase === 'calling' || call.phase === 'ringing' ||
+      call.phase === 'connecting' || call.phase === 'reconnecting'),
     stageTitle: visual.remote === 'screen' ? 'Screen from ' + name : name,
     stageStatus: share ? callStatus(call, now) : status,
     subtitle: call.phase === 'incoming' ? status : share ?? (video ? 'Video call' : 'Voice call'),

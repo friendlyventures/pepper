@@ -104,7 +104,7 @@ function windowShown() {
 export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
   const { peer, name, status, incoming, video, canMute, ended, failed, roster, answer, leave, output,
-    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!setCallScene);
+    waiting, stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!setCallScene);
   const screenKey = useRef<(key: string) => boolean>(null);
   const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
   const screen = remote === 'screen';
@@ -202,7 +202,9 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     {scene ? <CallScene key={scene} callId={call.id} name={name} source={scene}
       width={width} height={height} saved={saved} screenKey={screenKey}/> :
     <section className={roster.length ? 'call-roster' : undefined}>
-      {peer && !roster.length && <Avatar person={peer} size={156}/>}
+      {peer && !roster.length && <div className="call-portrait" data-waiting={waiting && props.focused && shown}>
+        <Avatar person={peer} size={156}/>
+      </div>}
       <h2 className="win-truncate">{name}</h2>
       {roster.length ? roster.map(member =>
         <div key={member.person.id} className="call-member">
