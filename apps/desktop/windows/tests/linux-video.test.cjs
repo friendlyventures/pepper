@@ -1,0 +1,137 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { setImmediate: next } = require('node:timers/promises');
+const { createRequire } = require('node:module');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function setup(t, env = { DISPLAY: ':1' }) {
+  const tasks = [], sent = [], faults = [], choices = [];
+  const window = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true,
+    getContentSize: () => [375, 510], webContents: { send: assert.fail, focus() {} },
+    contentView: {
+      children: [],
+      removeChildView(view) { this.children = this.children.filter(c => c !== view); },
+      addChildView(view) { this.children.push(view); },
+    },
+  });
+  class WebContentsView {
+    constructor({ webPreferences }) {
+      const session = Object.assign(new EventEmitter(), {
+        webRequest: { onBeforeRequest() {} }, protocol: { handle() {}, unhandle() {} },
+        setPermissionCheckHandler(check) { this.check = check; },
+        setPermissionRequestHandler(request) { this.permission = request; },
+        setDisplayMediaRequestHandler(request) { this.display = request; },
+      });
+      const wc = this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: {}, session, webPreferences, pending: [], ipc: new EventEmitter(),
+        loadURL: async url => { wc.url = url; }, getURL: () => wc.url, isDestroyed: () => wc.closed,
+        close() { wc.closed = true; }, focus() {}, setWindowOpenHandler() {},
+        executeJavaScript: async () => {
+          if (wc.url.includes('screen')) return new Promise(resolve => session.display({
+            userGesture: true, frame: wc.mainFrame, videoRequested: true, audioRequested: false,
+          }, result => resolve(!!result?.video)));
+          return true;
+        },
+        send(...args) { this.pending.push(args); },
+        emitPicture(...args) { wc.ipc.emit('picture', { senderFrame: wc.mainFrame }, ...args); },
+      });
+      tasks.push(wc);
+    }
+    setBounds(b) { this.bounds = b; }
+  }
+  const electron = { WebContentsView, app: { commandLine: { getSwitchValue: () => env.ozone } },
+    desktopCapturer: {
+      getSources: async options => {
+        assert.equal(options.thumbnailSize.width, 0);
+        return [{ id: 'window:17:0', name: 'Shared window' }];
+      },
+    },
+    Menu: { buildFromTemplate(items) {
+      return { popup({ callback }) { choices.push({ items, callback }); }, closePopup() {} };
+    } },
+  };
+  const filename = path.resolve(__dirname, '../electron/linux-video.cjs');
+  const load = createRequire(filename);
+  const mod = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    require: name => name === 'electron' ? electron : load(name), module: mod, __dirname,
+    process: { env }, Buffer, Uint8Array, AbortController, setImmediate, setTimeout, clearTimeout,
+  });
+  const picture = mod.exports.create({ window, send(meta, bytes) { sent.push([meta, bytes]); return true; },
+    fault: kind => faults.push(kind), keyframe() {} });
+  t.after(() => picture.close());
+  return { tasks, sent, faults, choices, picture, window };
+}
+
+const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
+const bytes = Buffer.alloc(8, 7);
+
+test('Linux isolates decode from capture and never publishes a prior camera after reentry', async t => {
+  const { tasks, sent, faults, picture, window } = setup(t);
+  assert.equal(await picture.acquire('camera'), true);
+  const [old] = tasks;
+  old.emitPicture('packet', metadata, bytes);
+  assert.equal(sent.length, 0);
+  assert.equal(picture.start('camera'), true);
+  picture.remote(1);
+  const receiver = tasks[1];
+  assert.equal(receiver.webPreferences.sandbox, true);
+  assert.notEqual(receiver.webPreferences.partition, old.webPreferences.partition);
+  for (const type of ['video', 'audio']) {
+    assert.equal(receiver.session.check(receiver, 'media', '', { isMainFrame: true, mediaType: type }), false);
+  }
+  assert.equal(old.session.check(old, 'media', '', { isMainFrame: true, mediaType: 'audio' }), false);
+  assert.equal(old.session.check(receiver, 'media', '', { isMainFrame: true, mediaType: 'video' }), false);
+  picture.stop();
+  assert.equal(old.closed, true);
+  assert.equal(await picture.acquire('camera'), true);
+  assert.equal(picture.start('camera'), true);
+  old.emitPicture('packet', metadata, bytes);
+  old.emitPicture('end');
+  receiver.emitPicture('packet', metadata, bytes);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(faults, []);
+  tasks[2].emitPicture('packet', metadata, bytes);
+  assert.equal(sent.length, 1);
+  picture.frame({ ...metadata, keyframe: false }, bytes);
+  picture.frame(metadata, bytes);
+  await next();
+  assert.equal(receiver.pending.filter(([, type]) => type === 'frame').length, 1);
+  assert.equal(picture.scene({ x: 0, y: 0, width: 375, height: 200, zoom: 2, panX: 50, panY: 0 }), true);
+  assert.equal(window.contentView.children[0].webContents, receiver);
+  picture.scene(null);
+  assert.equal(window.contentView.children.length, 0);
+  picture.remote(0);
+  assert.equal(receiver.closed, true);
+});
+
+test('A single desktop source still requires explicit choice and cannot be released after stop', async t => {
+  const { choices, picture } = setup(t);
+  const pending = picture.acquire('screen');
+  await next();
+  assert.equal(choices.length, 1);
+  picture.stop();
+  choices[0].items[2].click();
+  assert.equal(await pending, false);
+  const second = picture.acquire('screen');
+  await next();
+  choices[1].callback();
+  assert.equal(await second, false);
+  const third = picture.acquire('screen');
+  await next();
+  choices[2].items[2].click();
+  assert.equal(await third, true);
+  assert.equal(picture.start('screen'), true);
+});
+
+test('Wayland cannot fall back to X11 source selection', async t => {
+  const { choices, picture } = setup(t, { DISPLAY: ':1', WAYLAND_DISPLAY: 'wayland-0', ozone: 'x11' });
+  assert.equal(await picture.acquire('screen'), false);
+  assert.equal(choices.length, 0);
+});
