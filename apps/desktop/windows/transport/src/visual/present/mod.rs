@@ -409,8 +409,10 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
             last = view;
             renew = now + 120;
         }
+        let mut busy = local.is_some();
         if let Some(track) = remote {
             if let Some((m, bytes)) = voice::video_read(handle) {
+                busy = true;
                 let size = Size {
                     width: m.width.into(),
                     height: m.height.into(),
@@ -447,7 +449,11 @@ fn pump(handle: u64, mut out: pixels::Link, surface: Surface, shared: &Mutex<Sta
         {
             send_picture(&mut out, &surface, track, m, true, &bytes)?;
         }
-        thread::sleep(Duration::from_millis(if view.is_some() { 6 } else { 25 }));
+        // Drain any remaining prediction sequence before idling. A Windows
+        // sleep can last a scheduler tick on top of the two decode costs.
+        if !busy {
+            thread::sleep(Duration::from_millis(if view.is_some() { 6 } else { 25 }));
+        }
     }
 }
 fn matches_track(track: Track, m: Metadata) -> bool {

@@ -93,6 +93,10 @@ impl Panel {
                 },
                 &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd: child.0,
+                    // A remote picture and the local inset arrive separately.
+                    // Waiting a refresh for each upload caps a duplex call at
+                    // half the display rate and backs up the decoder pipe.
+                    presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
                     pixelSize: D2D_SIZE_U {
                         width: 1,
                         height: 1,
