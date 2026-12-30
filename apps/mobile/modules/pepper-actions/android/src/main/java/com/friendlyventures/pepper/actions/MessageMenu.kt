@@ -256,7 +256,6 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       }
     }
     val stack = LinearLayout(context).apply {
-      clipChildren = !trimmed
       orientation = LinearLayout.VERTICAL
       gravity = if (right) Gravity.RIGHT else Gravity.LEFT
       if (tray != null) addView(tray, width, dp(56))
@@ -266,7 +265,6 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
       addView(menu, LinearLayout.LayoutParams(menu.measuredWidth, WRAP_CONTENT).apply { topMargin = gap })
     }
     val scroll = ScrollView(context).apply {
-      clipChildren = !trimmed
       isVerticalScrollBarEnabled = false
       clipToPadding = false
       setPadding(gap, gap, gap, gap)
@@ -320,6 +318,9 @@ internal class MessageMenu(private val bubble: MessageActionsView) {
     // still shows the entire pressed image, then both cards follow its edges.
     fun expandPreview(fraction: Float) {
       if (!trimmed || fraction == expansion) return
+      // Restore the scroll viewport once settled, especially above the IME.
+      stack.clipChildren = fraction == 0f
+      scroll.clipChildren = fraction == 0f
       expansion = fraction
       lifted.invalidateOutline()
       tray?.translationY = -crop * fraction
