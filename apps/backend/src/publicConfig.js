@@ -2,6 +2,8 @@
 // Never derive download URLs from a request or an update payload.
 const resume = 'After installing, reopen your original link. You can also sign in with your node ID and passkey.';
 export const downloads = {
+  // Populate only from a verified pepper-linux release. See the backend guide.
+  linux: null,
   android: {
     version: '1.1.7',
     url: 'https://play.google.com/apps/internaltest/4700506029455054493',
@@ -22,6 +24,19 @@ export const downloads = {
 export function availableDownloads(releases, testFlightGroup) {
   const { mac, windows, android } = downloads;
   const available = { mac, windows };
+  const linux = downloads.linux;
+  if (typeof linux?.version === 'string' && /^\d+\.\d+\.\d+$/.test(linux.version)
+      && typeof linux.glibc === 'string' && /^\d+\.\d+$/.test(linux.glibc)
+      && digest(linux.appImageSha256) && digest(linux.debSha256)) {
+    available.linux = {
+      version: linux.version,
+      glibc: linux.glibc,
+      appImageSha256: linux.appImageSha256,
+      debSha256: linux.debSha256,
+      aptKeySha256: digest(linux.aptKeySha256) ? linux.aptKeySha256 : undefined,
+      nix: linux.nix === true,
+    };
+  }
   if (releases?.android) available.android = android;
   // Only the external release field proves public testing eligibility.
   if (releases?.ios && /^[a-zA-Z0-9]{8}$/.test(testFlightGroup ?? '')) {
@@ -33,6 +48,11 @@ export function availableDownloads(releases, testFlightGroup) {
   }
   return available;
 }
+
+function digest(value) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
 export const composeRevision = 'c7130a65ce5839f7e713f2a9d8423411500f035e';
 // Google Play deployment key, then both hybrid app signing certificates.
 export const androidFingerprints = [

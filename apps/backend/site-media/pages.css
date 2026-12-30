@@ -115,6 +115,109 @@
   text-decoration: underline;
   text-underline-offset: 0.22em;
 }
+#pw-site .pw-linux {
+  align-items: start;
+}
+#pw-site .pw-linux > div:first-child {
+  max-width: 44ch;
+}
+#pw-site .pw-linux > div:first-child p + p {
+  margin-top: 8px;
+}
+#pw-site .pw-linux #linux-arm {
+  color: var(--ink);
+  background: var(--p-selection);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+}
+#pw-site .pw-linux > div:first-child a {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 18px;
+  min-height: 44px;
+}
+#pw-site .methods {
+  padding-top: 0;
+  border-top: 1px solid var(--p-line);
+}
+#pw-site .methods > details {
+  margin: 0;
+  border-bottom: 1px solid var(--p-line);
+}
+#pw-site .methods > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 19px 4px;
+  color: var(--ink);
+}
+#pw-site .methods > details > summary::-webkit-details-marker {
+  display: none;
+}
+#pw-site .methods summary strong {
+  font-size: 19px;
+}
+#pw-site .methods summary small {
+  display: block;
+  color: var(--p-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+#pw-site .methods summary .ic:first-child {
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.55;
+}
+#pw-site .methods summary .ic:last-child {
+  margin-left: auto;
+  color: var(--p-primary);
+}
+#pw-site .methods details[open] > summary .ic:last-child {
+  transform: rotate(180deg);
+}
+#pw-site .methods summary:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+#pw-site .methods .install {
+  margin: 0 4px 18px 46px;
+}
+#pw-site .methods p {
+  margin: 0 0 14px;
+  color: var(--ink);
+}
+#pw-site .methods .pw-row {
+  gap: 8px 20px;
+  margin: 20px 0 8px;
+}
+#pw-site .methods .pw-link,
+#pw-site .methods .install summary {
+  font-size: 14px;
+  line-height: 44px;
+}
+#pw-site .methods .install details {
+  margin: 0;
+}
+#pw-site .methods .command {
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  padding: 14px;
+}
+#pw-site .methods .command .pw-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#pw-site .methods .command button {
+  margin-left: auto;
+  min-height: 44px;
+}
+@container (max-width:960px) {
+  #pw-site .methods .install {
+    margin-left: 4px;
+  }
+}
 @container (max-width:720px) {
   #pw-site.public-page .pw-nav {
     width: 90%;

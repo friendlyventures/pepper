@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { releases } from '../src/changelogData.js';
-import { downloads } from '../src/publicConfig.js';
+import { availableDownloads, downloads } from '../src/publicConfig.js';
 import { publicSite } from '../src/site.js';
 
 const origin = 'https://peppermessenger.com';
@@ -20,12 +20,14 @@ test('published entries have stable links, dates, platform scope and current des
     assert(Object.keys(builds).length > 0);
     if (builds.node) assert.deepEqual(Object.keys(builds), ['node']);
     for (const [key, version] of Object.entries(builds)) {
-      assert(['mac', 'windows', 'ios', 'android', 'node'].includes(key), key);
+      assert(['mac', 'windows', 'linux', 'ios', 'android', 'node'].includes(key), key);
       assert(version.trim().length > 0);
     }
     assert(changes.length && changes.every(line => line.trim()), id);
   }
-  for (const key of ['mac', 'windows']) {
+  if (downloads.linux) assert(availableDownloads().linux, 'Missing Linux downloads for the published release');
+  for (const key of ['mac', 'windows', 'linux']) {
+    if (key === 'linux' && !downloads.linux) continue;
     assert(releases.some(item => item.builds[key] === downloads[key].version),
       'Add the release notes for ' + key + ' ' + downloads[key].version);
   }

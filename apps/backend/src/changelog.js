@@ -1,6 +1,6 @@
 import { releases } from './changelogData.js';
 
-const platforms = { ios: 'iOS', android: 'Android', mac: 'macOS', windows: 'Windows', node: 'Pepper Node' };
+const platforms = { ios: 'iOS', android: 'Android', mac: 'macOS', windows: 'Windows', linux: 'Linux', node: 'Pepper Node' };
 const filters = [
   ['/changelog', 'All', () => true],
   ['/changelog/apps', 'Apps', item => !item.builds.node],

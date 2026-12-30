@@ -3,6 +3,7 @@ const icons = {
   android: '<svg class="ic" viewBox="0 0 24 24"><path d="M2 18a10 10 0 1 1 20 0ZM7 9 4 4m13 5 3-5"/><circle cx="8" cy="14" r="1" fill="currentColor"/><circle cx="16" cy="14" r="1" fill="currentColor"/></svg>',
   mac: '<svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="1.5"/><path d="M4 17l-3 3h22l-3-3"/></svg>',
   windows: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>',
+  linux: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>',
 };
 
 const devices = {
@@ -54,12 +55,17 @@ function download(key, downloads) {
 }
 
 export function downloadPage(downloads) {
+  const linux = downloads.linux;
   return `<section id="apps" class="pw-inner pw-split">
     <div><h1>Get <span>Pepper.</span></h1>
       <p class="pw-lead">Got a node invite? Install Pepper and reopen the invite. You don’t need a server.</p>
       <p>Already have an account? Use your passkey or link your desktop from your phone.</p>
       <a class="pw-link" href="/changelog/apps">What’s new in the apps →</a></div>
-    <div class="pw-list">${Object.keys(devices).map(key => download(key, downloads)).join('')}</div>
+    <div class="pw-list">${Object.keys(devices).map(key => download(key, downloads)).join('')}
+      ${linux ? `<a id="linux" href="/get/linux">${icons.linux}
+        <div><strong>Linux</strong><small>AppImage, Debian, Ubuntu${linux.nix ? ' and Nix' : ''} · ${linux.version}</small></div>
+        <svg class="ic" aria-hidden="true"><use href="#pw-next"/></svg></a>` : ''}
+    </div>
   </section>`;
 }
 

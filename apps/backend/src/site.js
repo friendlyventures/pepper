@@ -2,6 +2,7 @@ import { artwork } from '../../../packages/brand/mark.mjs';
 import { association, appPaths } from './association.js';
 import { linkPage, linkScript } from './contact.js';
 import { devicePage, downloadPage } from './downloads.js';
+import { linuxPage } from './linux.js';
 import { changelog } from './changelog.js';
 import { changelogFeed } from './changelogFeed.js';
 import { availableDownloads } from './publicConfig.js';
@@ -57,6 +58,18 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   };
 }
 if (location.pathname === '/' && location.hash === '#apps') location.replace('/download');
+if (location.pathname === '/get/linux') {
+  // Many browsers only say Linux. Keep every choice available in all cases.
+  const ua = navigator.userAgent;
+  if (/\\b(arm64|aarch64|armv\\d+l?)\\b/i.test(ua)) {
+    document.getElementById('linux-arm').hidden = false;
+    document.getElementById('appimage').open = false;
+  } else if (!location.hash) {
+    const match = /\\bNixOS\\b/i.test(ua) ? 'nix' : /\\b(Ubuntu|Debian)\\b/i.test(ua) ? 'deb' : null;
+    const option = match && document.getElementById(match);
+    if (option) option.open = true;
+  }
+}
 `;
 
 const nav = [
@@ -66,11 +79,12 @@ const help = (title, content) => `<article><h1>${title}</h1>${content}</article>
 
 function page(path, remote, downloads) {
   if (path === '/why') return ['Why Pepper?', why];
-  if (path === '/') return ['A messaging app you can host yourself', home];
+  if (path === '/') return ['A messaging app you can host yourself', home(downloads.linux)];
   if (path === '/how') return ['Self-hosted messaging', guide('/setup', false) + details];
   if (path === '/invited') return ['Node invitations', downloadPage(downloads)];
   if (path === '/release-notes') return changelog('/changelog');
   if (path === '/download') return ['Downloads', downloadPage(downloads)];
+  if (path === '/get/linux' && downloads.linux) return ['Linux downloads', linuxPage(downloads.linux)];
   if (path.startsWith('/get/')) return ['Installation', devicePage(path.slice(5), downloads)];
   if (path === '/setup' || path.startsWith('/setup/')) return ['Set up your node', guide(path, remote)];
   if (path === '/support.html') return ['Support', help('Help and reporting', support)];
@@ -85,8 +99,9 @@ function html(path, remote, downloads) {
   const landing = path === '/';
   const description = privateLink ? 'Open this private Pepper link on your own device.'
     : landing ? 'Pepper is an open source messaging app you can host yourself. Keep your chats and photos on a computer you own and talk to friends on other servers.'
+    : path === '/get/linux' ? 'Download Pepper for 64-bit Linux and choose how to install it on your desktop.'
     : path === '/why' ? 'Why we built a personal messenger you can host yourself, how independent servers connect and what you can do with your own chat history.'
-    : path.startsWith('/changelog') || path === '/release-notes' ? 'Release notes for Pepper on iOS, Android, macOS and Windows, and for Pepper Node.'
+    : path.startsWith('/changelog') || path === '/release-notes' ? 'Release notes for the Pepper apps and Pepper Node.'
     : 'Host your own chats with Docker. Pepper connects independent servers for direct messages, group chats and file sharing.';
   return `<!doctype html>
 <html lang="en">

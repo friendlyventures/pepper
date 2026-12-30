@@ -2,7 +2,7 @@ const brand = `<a class="brand" href="#top" aria-label="Pepper home"><svg aria-h
 const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
 const down = `<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 2v14m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>`;
 
-export const home = /* HTML */ `
+export const home = linux => /* HTML */ `
   <header>
     <div class="in">
       ${brand}
@@ -63,7 +63,7 @@ export const home = /* HTML */ `
       <div class="tourtext">
         <h2>Pepper on all<br /><em>your devices</em></h2>
 
-        <small>iOS, Android, macOS and Windows</small>
+        <small>iOS, Android, macOS${linux ? ', Windows and Linux' : ' and Windows'}</small>
         <a class="line" href="/download">Download Pepper ${down}</a>
       </div>
       <div class="spread">
