@@ -20,6 +20,7 @@ if (!smoke) {
   app.setPath('sessionData', profile);
 }
 let screenshots;
+let smokeDeadline;
 if (smoke) {
   const smokeRoot = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || app.getPath('temp'), 'pepper-smoke-'));
   for (const key of ['userData', 'sessionData']) {
@@ -29,7 +30,7 @@ if (smoke) {
   }
   screenshots = path.join(smokeRoot, 'screenshots');
   fs.mkdirSync(screenshots);
-  setTimeout(() => fail('Smoke test timed out'), 45_000).unref();
+  smokeDeadline = setTimeout(() => fail('Smoke test timed out'), 45_000).unref();
 }
 
 app.setAppUserModelId('com.friendlyventures.pepper');
@@ -105,7 +106,7 @@ async function start() {
   ready = true;
   if (smoke && !app.isPackaged && process.argv.includes('--switcher-smoke')) {
     // Exercise the bundled demo in the isolated profile without taking focus.
-    await require('../scripts/switcher-smoke.cjs').verify(page, screenshots);
+    await require('../scripts/switcher-smoke.cjs').verify(page, screenshots, () => smokeDeadline.refresh());
     return app.exit(0);
   }
   deliverInvitation();
