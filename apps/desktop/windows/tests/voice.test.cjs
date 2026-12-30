@@ -76,7 +76,7 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   const calls = [];
   const userActivation = { isActive: false };
   function load(enabled) {
-    const ipcRenderer = { sendSync: () => enabled, invoke: (...args) => { calls.push(args); return true; } };
+    const ipcRenderer = { sendSync: () => enabled, invoke: async (...args) => { calls.push(args); return true; } };
     const module = {};
     runInNewContext(source, {
       module, require: () => ({ ipcRenderer }), process: { platform: 'win32' }, navigator: { userActivation },
@@ -90,6 +90,13 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   assert.equal(load('home').voiceChooseAudioRoute, undefined);
   assert.equal(typeof load('audio').voiceHome, 'function');
   assert.equal(await load('audio').voiceChooseAudioRoute(id), false);
+  assert.equal(load('audio').voiceScreenIntent, undefined);
+  assert.equal(load('audio').voiceOpenMedia, undefined);
+  const visual = load('visual');
+  assert.equal(typeof visual.voiceHome, 'function');
+  assert.equal(typeof visual.voiceChooseAudioRoute, 'function');
+  assert.equal(visual.voiceScreenIntent(id), false);
+  assert.equal(await visual.voiceMediaPermission(), false);
   const voice = load(true);
   assert.equal(voice.voiceProbe, undefined);
   assert.equal(await voice.voicePermission(), false);
@@ -97,6 +104,24 @@ test('unsupported helpers and non-user actions cannot initiate calls', async () 
   userActivation.isActive = true;
   assert.equal(await voice.voicePermission(), true);
   assert.deepEqual(calls, [['runtime:voice', 'permission']]);
+  assert.equal(visual.voiceScreenIntent(id), true);
+  assert.deepEqual(calls.at(-1), ['runtime:voice', 'screenIntent', id]);
+});
+
+test('a failed, missing or incompatible helper proof never advertises a visual call', async () => {
+  const { visualProbe } = require('../electron/voice.cjs');
+  function result(output, error) {
+    return visualProbe('helper', (_, args, options, done) => {
+      assert.deepEqual(args, ['--visual-version']);
+      done(error, output);
+      return {};
+    });
+  }
+  assert.equal(await result('pepper-visual/1\r\n'), true);
+  assert.equal(await result('pepper-visual/1', new Error()), false);
+  assert.equal(await result(''), false);
+  assert.equal(await result('pepper-visual/2'), false);
+  assert.equal(await result('pepper-presenter/1'), false);
 });
 
 test('missing endpoints or a late device check cannot authorize capture', async () => {
