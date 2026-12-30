@@ -7,7 +7,11 @@ import VideoToolbox
 
 @main struct BroadcastTest {
   @MainActor static func main() async throws {
-    let directory = URL(fileURLWithPath: "/tmp/pb-" + UUID().uuidString)
+    // Exercise a real socket at device path length, including /private.
+    let root = "/private/var/mobile/Containers/Shared/AppGroup/"
+    let temporary = "/private/tmp/"
+    let padding = String(repeating: "p", count: root.utf8.count - temporary.utf8.count)
+    let directory = URL(fileURLWithPath: temporary + padding + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     let lock = NSLock()
@@ -67,7 +71,7 @@ import VideoToolbox
     disconnected = false
     let stale = BroadcastReceiver(in: directory, selected: { nil }, stopped: { disconnected = true })!
     try await until { (try? FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty) == false }
-    let rejected = BroadcastSender(in: directory, stopped: {})!
+    let rejected = BroadcastSender(in: directory, stopped: { fatalError("Not granted") })!
     let granted = await Task.detached { rejected.waitForGrant() }.value
     precondition(!granted && disconnected)
     stale.close()

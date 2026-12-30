@@ -91,9 +91,13 @@ final class BroadcastSender {
     closed = true
     watchdog.cancel()
     stream.forceCancel()
-    if frames == nil { grant.signal() }
-    frames?.close()
-    frames = nil
+    guard let frames else {
+      // The waiting startup callback reports a missing call itself.
+      grant.signal()
+      return
+    }
+    frames.close()
+    self.frames = nil
     if failed { DispatchQueue.main.async(execute: stopped) }
   }
 }

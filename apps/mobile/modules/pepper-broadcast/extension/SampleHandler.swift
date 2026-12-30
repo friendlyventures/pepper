@@ -8,9 +8,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
   private var finished = false
 
   override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-    guard #unavailable(iOS 27), let directory = BroadcastPipe.directory else { stop(); return }
-    guard let channel = BroadcastSender(in: directory, stopped: { [weak self] in self?.stop() }),
-          channel.waitForGrant() else { stop(); return }
+    // Control Center may list this extension independently of the app.
+    // Never attach an unsolicited broadcast to a call.
+    guard #unavailable(iOS 27), let directory = BroadcastPipe.directory,
+          let channel = BroadcastSender(in: directory, stopped: { [weak self] in self?.stop() }),
+          channel.waitForGrant() else {
+      stop("Start screen sharing from a Pepper call.")
+      return
+    }
     sender = channel
   }
 
@@ -36,13 +41,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     stop()
   }
 
-  private func stop() {
+  private func stop(_ message: String = "Screen sharing ended.") {
     let first = lock.withLock {
       defer { finished = true }
       return !finished
     }
     guard first else { return }
     finishBroadcastWithError(NSError(domain: BroadcastPipe.bundleID, code: 1,
-                                     userInfo: [NSLocalizedDescriptionKey: "Screen sharing ended."]))
+                                     userInfo: [NSLocalizedDescriptionKey: message]))
   }
 }
