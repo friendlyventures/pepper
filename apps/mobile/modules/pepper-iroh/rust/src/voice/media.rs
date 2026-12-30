@@ -88,6 +88,7 @@ struct Jitter {
     latest: Option<(u32, Instant)>,
     primed: bool,
     losses: u8,
+    late: bool,
 }
 
 impl Jitter {
@@ -95,6 +96,7 @@ impl Jitter {
         // A late packet cannot resurrect a frame from the retired route.
         self.last_played = self.latest.map(|(stamp, _)| stamp);
         self.next = None;
+        self.late = false;
         self.queue.clear();
         self.primed = false;
         self.losses = 0;
@@ -113,9 +115,16 @@ impl Jitter {
         if !stamp.is_multiple_of(STEP)
             || stamp > STEP * 50 * 12 * 3600
             || self.last_played.is_some_and(|last| stamp <= last)
-            || self.next.is_some_and(|next| stamp < next)
             || self.queue.contains_key(&stamp)
         {
+            return false;
+        }
+        if self.next.is_some_and(|next| stamp < next) {
+            // A newly arriving, already concealed packet may mean the
+            // sender is now behind playout. Do not play it a second time.
+            if self.losses == 1 && self.latest.is_some_and(|(latest, _)| stamp > latest) {
+                self.late = true;
+            }
             return false;
         }
         let now = Instant::now();
@@ -153,7 +162,11 @@ impl Jitter {
             let _ = decoder.reset_state();
             return SILENCE;
         }
-        self.next = Some(stamp + STEP);
+        // Extend playout only while the queue is still empty after a
+        // missed deadline. Reordering and true loss keep normal cadence.
+        if !std::mem::take(&mut self.late) || !self.queue.is_empty() {
+            self.next = Some(stamp + STEP);
+        }
         let packet = self.queue.remove(&stamp);
         let mut frame = SILENCE;
         if let Some(bytes) = packet
@@ -164,12 +177,18 @@ impl Jitter {
             return frame;
         }
         self.losses = self.losses.saturating_add(1);
-        if self.losses <= 2 && matches!(decoder.decode(&[], &mut frame, false), Ok(SAMPLES)) {
-            return frame;
+        // A following packet can also carry the missing frame. Borrow it
+        // without advancing its own playout. Opus uses PLC if FEC is absent.
+        let repair = self.queue.get(&(stamp + STEP)).map(|v| &v[4..]);
+        if self.losses <= 3 || (self.losses == 4 && repair.is_some()) {
+            let bytes = repair.unwrap_or_default();
+            if matches!(
+                decoder.decode(bytes, &mut frame, repair.is_some()),
+                Ok(SAMPLES)
+            ) {
+                return frame;
+            }
         }
-        // The network delay can increase by more than the original jitter
-        // budget. Re-prime from the next fresh timestamp instead of advancing
-        // the deadline forever and classifying all subsequent frames as late.
         if self.queue.is_empty() {
             self.next = None;
         }
@@ -187,6 +206,10 @@ impl Codec {
         let mut encoder = Encoder::new(48_000, Channels::Mono, Application::Voip)?;
         encoder.set_bitrate(Bitrate::Bits(32_000))?;
         encoder.set_complexity(5)?;
+        // Keep the 32 kbps budget. A 5% hint can leave the encoder in a
+        // mode with no recoverable speech at the start of a syllable.
+        encoder.set_inband_fec(true)?;
+        encoder.set_packet_loss_perc(10)?;
         Ok(Self {
             encoder,
             decoder: Decoder::new(48_000, Channels::Mono)?,
@@ -402,5 +425,77 @@ mod tests {
         assert_eq!(audio.next_input(current), SILENCE);
         audio.capture(&[104; SAMPLES]);
         assert_eq!(audio.next_input(current), [104; SAMPLES]);
+    }
+
+    // A changing pitch makes an accidentally repeated frame much less
+    // useful than recovering the missing audio from the next datagram.
+    fn speech(count: u32, pauses: bool) -> Vec<Vec<u8>> {
+        let mut encoder = Codec::new().unwrap().encoder;
+        let mut phase = 0.0;
+        (0..count)
+            .map(|i| {
+                let mut input = SILENCE;
+                for (j, sample) in input.iter_mut().enumerate() {
+                    let t = (i as usize * SAMPLES + j) as f32 / 48_000.;
+                    let pitch = 147. + 35. * (t * 8.1).sin();
+                    phase =
+                        (phase + pitch * std::f32::consts::TAU / 48_000.) % std::f32::consts::TAU;
+                    *sample = (3000. * (phase.sin() + 0.5 * (4. * phase).sin())) as i16;
+                }
+                if pauses && (35..50).contains(&(i % 100)) {
+                    input = SILENCE;
+                }
+                let mut packet = (i * STEP).to_be_bytes().to_vec();
+                packet.extend(encoder.encode_vec(&input, MAX_FRAME - 4).unwrap());
+                packet
+            })
+            .collect()
+    }
+
+    #[test]
+    fn isolated_loss_recovers_speech_onsets_without_delaying_the_following_packet() {
+        let mut decoder = Codec::new().unwrap().decoder;
+        let mut jitter = Jitter::default();
+        let mut recovered = 0;
+        // Lose exactly 1% of packets, always the first syllable after
+        // 300 ms of silence. Ordinary concealment has no speech to extend.
+        for (i, packet) in speech(500, true).into_iter().enumerate() {
+            if i % 100 != 50 {
+                assert!(jitter.insert(packet));
+            }
+            let frame = jitter.tick(&mut decoder);
+            if i % 100 == 51 {
+                if frame.iter().any(|s| s.unsigned_abs() > 1000) {
+                    recovered += 1;
+                }
+            } else if i > 0 {
+                assert_eq!(jitter.last_played, Some((i as u32 - 1) * STEP));
+            }
+        }
+        assert!(recovered >= 4, "recovered {recovered}/5 onsets");
+    }
+
+    #[test]
+    fn short_bursts_and_a_slower_sender_do_not_force_silent_restarts() {
+        let mut decoder = Codec::new().unwrap().decoder;
+        let mut jitter = Jitter::default();
+        let packets = speech(120, false);
+        for tick in 0..120 {
+            // A burst of 3, then 4. At tick 90 the path becomes 40 ms slower.
+            if !matches!(tick, 30..33 | 60..64 | 90..92) {
+                let index = if tick >= 92 { tick - 2 } else { tick };
+                assert_eq!(jitter.insert(packets[index].clone()), index != 90);
+            }
+            let frame = jitter.tick(&mut decoder);
+            if tick > 0 {
+                assert_ne!(frame, SILENCE, "unexpected gap at tick {tick}");
+            }
+            if matches!(tick, 34 | 65 | 89) {
+                assert_eq!(jitter.last_played, Some((tick as u32 - 1) * STEP));
+            }
+            if tick >= 93 {
+                assert_eq!(jitter.last_played, Some((tick as u32 - 2) * STEP));
+            }
+        }
     }
 }
