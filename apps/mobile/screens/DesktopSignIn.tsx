@@ -9,7 +9,7 @@ import { PairScanner } from './PairScanner';
 import { Sheet } from './Screen';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
-import { Avatar, ControlSurface, noScrollIndicators } from './ui';
+import { Avatar, ButtonFace, useLiquidGlass, noScrollIndicators } from './ui';
 
 type Props = { notice: string; device: Device; account: Person; endpoint: string; scanned: (endpoint: string) => void; close: () => void };
 type Stage =
@@ -19,6 +19,7 @@ type Stage =
   | { type: 'approved' };
 
 export function DesktopSignIn({ notice, device, account, endpoint, scanned, close }: Props) {
+  const glass = useLiquidGlass();
   const { base, color, s } = useStyles();
   const [stage, setStage] = useState<Stage>({ type: 'checking' });
   const [pending, setPending] = useState(false);
@@ -87,10 +88,11 @@ export function DesktopSignIn({ notice, device, account, endpoint, scanned, clos
           <Pressable accessibilityRole="button" testID="approve-desktop" disabled={pending}
             accessibilityLabel="Approve sign-in with passkey" accessibilityState={{ busy: pending, disabled: pending }}
             onPress={() => void approve(stage.hello)}
-            style={({ pressed }) => [s.confirm, (pressed || pending) && base.pressed]}>
-            <ControlSurface radius={26} tint={color.primary} fallback={color.primary} />
-            {pending ? <ActivityIndicator color={color.onPrimary} /> :
-              <Text style={[base.title, { color: color.onPrimary }]}>Approve sign-in</Text>}
+            style={({ pressed }) => [{ marginTop: 14 }, (pending || (!glass && pressed)) && base.pressed]}>
+            <ButtonFace style={s.confirm} radius={26} tint={color.primary} fallback={color.primary} disabled={pending}>
+              {pending ? <ActivityIndicator color={color.onPrimary} /> :
+                <Text style={[base.title, { color: color.onPrimary }]}>Approve sign-in</Text>}
+            </ButtonFace>
           </Pressable>
           <Pressable accessibilityRole="button" testID="deny-desktop" disabled={pending} onPress={close}
             style={({ pressed }) => [s.cancel, (pressed || pending) && base.pressed]}>
@@ -121,6 +123,6 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   copy: { ...base.copy, textAlign: 'center' },
   code: { ...base.heading, fontVariant: ['tabular-nums'], fontSize: 44, letterSpacing: 3, color: color.primary,
     textAlign: 'center', borderRadius: 22, overflow: 'hidden', backgroundColor: color.surface, padding: 16 },
-  confirm: { ...base.center, padding: 12, minHeight: 52, marginTop: 14 },
+  confirm: { ...base.center, padding: 12, minHeight: 52 },
   cancel: { ...base.center, minHeight: 48 },
 }));

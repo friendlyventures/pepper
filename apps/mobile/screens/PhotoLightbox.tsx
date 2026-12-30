@@ -31,7 +31,7 @@ import { useScreen } from './Screen';
 import { PhotoMenu, type PhotoMenuProps, useShowInChat } from './ShowInChat';
 import { SymbolView } from './symbols';
 import { mediaControl, themedStyles } from './theme';
-import { ControlSurface, IconButton } from './ui';
+import { ButtonFace, ControlSurface, IconButton, useLiquidGlass } from './ui';
 import { VideoControls } from './VideoControls';
 
 export function frameOf(anchor?: MediaAnchor) {
@@ -310,6 +310,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     quality?: ReactNode; motion?: ReactNode; choosing?: boolean };
 }) {
   const { width, height } = useWindowDimensions();
+  const glass = useLiquidGlass();
   const { base, color, s: styles } = useStyles();
   const { rail, paddingTop, paddingRight, paddingLeft, bottom } = useScreen();
   const fit = Math.min(width / image.width, height / image.height);
@@ -788,10 +789,11 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
               onPress={() => {
                 if (settling.get() || closing.get() || menu || pending || returning) return;
                 onReply();
-              }} style={({ pressed }) => [styles.reply, { right: paddingRight + 14 }, pressed && base.pressed]}>
-              <ControlSurface radius={22} fallback={color.surface} />
-              <SymbolView name="arrowshape.turn.up.left.fill" size={16} tintColor={color.text} weight="semibold" />
-              <Text style={styles.replyText} maxFontSizeMultiplier={1.2}>Reply</Text>
+              }} style={({ pressed }) => [{ position: 'absolute', right: paddingRight + 14 }, !glass && pressed && base.pressed]}>
+              <ButtonFace style={styles.reply} radius={22} fallback={color.surface} disabled={!!pending || !!returning}>
+                <SymbolView name="arrowshape.turn.up.left.fill" size={16} tintColor={color.text} weight="semibold" />
+                <Text style={styles.replyText} maxFontSizeMultiplier={1.2}>Reply</Text>
+              </ButtonFace>
             </Pressable>}
             {(count > 1 || (!image.kind && !draft?.quality)) && <View pointerEvents="none" style={styles.counter}>
               <Text accessible={false} testID="photo-counter" style={styles.count}>
@@ -813,7 +815,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   clip: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   controls: { position: 'absolute', alignItems: 'center', gap: 8 },
   footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
-  reply: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 16 },
+  reply: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 16 },
   replyText: { color: color.text, fontWeight: '600', fontSize: 16 },
   counter: { backgroundColor: color.panel + 'ee', borderRadius: 20,
     paddingHorizontal: 12, paddingVertical: 6 },

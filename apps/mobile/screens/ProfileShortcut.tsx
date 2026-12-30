@@ -10,7 +10,7 @@ import { lightHaptic } from './haptics';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { mediaControl, themedStyles } from './theme';
-import { Avatar } from './ui';
+import { Avatar, useLiquidGlass } from './ui';
 
 type Props = {
   contact?: Person;
@@ -21,11 +21,15 @@ type Props = {
 };
 
 // Link.Trigger merges styles. Keep the pressed-state callback on the Pressable.
-function Pill({ button, onPress }: {
+function Pill({ button, onPress, preview }: {
+  preview?: boolean;
   button: ComponentProps<typeof Pressable>; onPress?: ComponentProps<typeof Pressable>['onPress'];
 }) {
   const { base } = useStyles();
-  return <Pressable {...button} onPress={onPress} style={({ pressed }) => pressed && base.pressed} />;
+  const glass = useLiquidGlass();
+  // Let the native preview lift the intact capsule. Fading the glass
+  // first briefly reveals transcript text behind the name.
+  return <Pressable {...button} onPress={onPress} style={({ pressed }) => pressed && !(preview && glass) && base.pressed} />;
 }
 
 function Portrait({ person, size }: { person: Person; size: number }) {
@@ -70,7 +74,7 @@ export function ProfileShortcut({ contact, online, beforeProfile, search, childr
     (dialogHeight ?? height) - paddingTop - bottom - 160)));
   if (Platform.OS === 'ios') return (
     <Link asChild href={href} onPress={beforeProfile}>
-      <Link.Trigger><Pill button={button} /></Link.Trigger>
+      <Link.Trigger><Pill button={button} preview /></Link.Trigger>
       <Link.Preview style={{ width: size, height: size }}>
         <Portrait person={contact} size={size} />
       </Link.Preview>

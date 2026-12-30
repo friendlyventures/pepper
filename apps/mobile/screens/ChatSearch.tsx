@@ -15,7 +15,7 @@ import type { ConversationSearchSession } from '../useConversationSearch';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { actionSize, themedStyles } from './theme';
-import { Avatar, ControlSurface, IconButton, noScrollIndicators } from './ui';
+import { Avatar, ButtonFace, ControlSurface, IconButton, noScrollIndicators, useLiquidGlass } from './ui';
 
 const actions = requireNativeModule<{ resumeComposer: (tag: number) => Promise<boolean> }>('PepperActions');
 
@@ -95,6 +95,7 @@ type PanelProps = {
 
 export function SearchDock({ session }: { session: ConversationSearchSession }) {
   const { base, s, color } = useStyles();
+  const glass = useLiquidGlass();
   const { canOlder, canNewer, countLabel, list } = session;
   return <View style={s.dock}>
     {!list && !!session.current && <>
@@ -106,9 +107,10 @@ export function SearchDock({ session }: { session: ConversationSearchSession }) 
         adjustsFontSizeToFit style={s.counter}>{countLabel}</Text>}
     </View>
     <Pressable testID="toggle-search-list" accessibilityRole="button" onPress={() => session.setList(!list)}
-      style={({ pressed }) => [s.toggle, pressed && base.pressed]}>
-      <ControlSurface radius={actionSize / 2} fallback={color.surface} />
-      <Text maxFontSizeMultiplier={1.25} style={s.toggleText}>{list ? 'Show in Chat' : 'Show as List'}</Text>
+      style={({ pressed }) => !glass && pressed && base.pressed}>
+      <ButtonFace style={s.toggle} radius={actionSize / 2} fallback={color.surface}>
+        <Text maxFontSizeMultiplier={1.25} style={s.toggleText}>{list ? 'Show in Chat' : 'Show as List'}</Text>
+      </ButtonFace>
     </Pressable>
   </View>;
 }

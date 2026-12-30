@@ -55,7 +55,7 @@ export function PinActions({ frame, reduced, group, onDismiss, onProfile, onUnpi
       style={{ position: 'absolute', left: menu.left, top: menu.top, width: menu.width }}>
       <Animated.View entering={reduced ? undefined : unfold}
         style={[s.menu, { transformOrigin: menu.origin }]} testID="pin-actions">
-        <ControlSurface radius={22} tint={color.panel + 'B3'} fallback={color.panel} />
+        <ControlSurface radius={22} fallback={color.panel} />
         <Pressable accessibilityRole="button" onPress={onProfile} testID="pin-view-profile"
           style={({ pressed }) => [s.row, { height: menu.rowHeight }, pressed && s.pressed]}>
           <Text style={s.label} maxFontSizeMultiplier={1.5}>{group ? 'View group' : 'View profile'}</Text>

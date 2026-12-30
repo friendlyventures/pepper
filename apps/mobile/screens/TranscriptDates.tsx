@@ -121,7 +121,7 @@ export const DateCell: Renderer = function DateCell(props) {
 export function Chip({ stamp }: { stamp: number }) {
   const { color } = useTheme();
   return <View style={styles.chip}>
-    <ControlSurface radius={dateChip.height / 2} tint={color.panel + 'A6'}
+    <ControlSurface radius={dateChip.height / 2}
       fallback={Platform.OS === 'ios' ? color.panel : color.panel + 'F2'} />
     <Text maxFontSizeMultiplier={1.2} numberOfLines={1} adjustsFontSizeToFit
       style={[styles.text, { color: color.text }]}>{dayTitle(stamp)}</Text>

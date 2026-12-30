@@ -5,7 +5,7 @@ import Storage from 'expo-sqlite/kv-store';
 import { useNavigation } from 'expo-router';
 import * as Updates from 'expo-updates';
 import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Keyboard, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, Linking, Platform, Pressable, StyleSheet, Text } from 'react-native';
 import { showAlert } from '../showAlert';
 
 import { hasPendingDraft } from '../mailbox';
@@ -18,7 +18,7 @@ import { appleReleaseLine, storeLine, type ReleaseLine } from '../releases';
 import { testFlightTester } from '../testFlight';
 import { SymbolView } from './symbols';
 import { actionSize, themedStyles, useTheme } from './theme';
-import { ControlSurface } from './ui';
+import { ButtonFace, useLiquidGlass } from './ui';
 
 const enabled = !__DEV__ && (Platform.OS === 'ios' || Platform.OS === 'android') && Updates.isEnabled;
 
@@ -196,6 +196,7 @@ export function UpdateProvider({ nodeUpdates, deferAutomatic, hasWork, children 
 }
 
 export function UpdateButton({ compact }: { compact?: boolean }) {
+  const glass = useLiquidGlass();
   const update = use(UpdateContext);
   const navigation = useNavigation();
   const active = useRef(false);
@@ -211,15 +212,14 @@ export function UpdateButton({ compact }: { compact?: boolean }) {
       accessibilityHint={busy && !disabled ? 'Shows node update progress' : undefined}
       accessibilityState={{ busy, disabled }} testID="update-available" disabled={disabled}
       onPress={() => update.press(() => active.current && navigation.isFocused())}
-      style={({ pressed }) => [s.button, compact && { width: actionSize }, pressed && base.pressed]}>
-      <View style={[s.pill, compact && s.icon]}>
-        <ControlSurface radius={17} fallback={color.selection} tint={color.primary + '1F'} />
+      style={({ pressed }) => [s.button, compact && { width: actionSize }, !glass && pressed && base.pressed]}>
+      <ButtonFace style={[s.pill, compact && s.icon]} radius={17} fallback={color.selection} disabled={disabled}>
         {busy ? <ActivityIndicator size="small" color={color.primary} /> :
           <SymbolView name="arrow.down.circle.fill" size={compact ? 20 : 16} tintColor={color.primary} />}
         {!compact && <Text style={s.text} numberOfLines={1} maxFontSizeMultiplier={1.2}>
           {label}
         </Text>}
-      </View>
+      </ButtonFace>
     </Pressable>
   );
 }

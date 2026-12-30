@@ -10,7 +10,7 @@ import { CallAudio } from './CallAudio';
 import { onPrepareCallAudio } from '../prepareCallAudio';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
-import { ControlSurface, IconButton } from './ui';
+import { ButtonFace, IconButton, useLiquidGlass } from './ui';
 
 export type OtherAttachment = 'file' | 'voice';
 export type TrayAction = OtherAttachment | 'location' | 'gif';
@@ -48,6 +48,7 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
   keyboard?: { editor: number; height: number; camera?: boolean };
   rise?: SharedValue<number>;
 }) {
+  const glass = useLiquidGlass();
   const { base, color, s, navigation } = useStyles();
   const full = count >= limit;
   const hasMedia = count > 0;
@@ -161,10 +162,11 @@ export function PhotoTray({ onPick, onDone, onClose, onAttach, gifEnabled = fals
       {!standalone && <View style={[s.actions, !!onAttach && s.compact, expanded && gifEnabled && s.tight]}>
         {expanded && <IconButton name="camera.fill" label="Show camera" onPress={() => resize(false)} />}
         <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={full}
-          style={({ pressed }) => [s.action, !!onAttach && s.library, (pressed || full) && base.pressed]} onPress={openLibrary}>
-          <ControlSurface radius={24} fallback={color.panel} />
-          <SymbolView name="photo.on.rectangle" size={20} tintColor={color.text} />
-          {library && <Text style={s.label} numberOfLines={1}>{library}</Text>}
+          style={({ pressed }) => [{ flexShrink: 1 }, (full || (!glass && pressed)) && base.pressed]} onPress={openLibrary}>
+          <ButtonFace style={[s.action, !!onAttach && s.library]} radius={24} fallback={color.panel} disabled={full}>
+            <SymbolView name="photo.on.rectangle" size={20} tintColor={color.text} />
+            {library && <Text style={s.label} numberOfLines={1}>{library}</Text>}
+          </ButtonFace>
         </Pressable>
         {onAttach && <>
           {gif}
@@ -198,7 +200,6 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   gifFrame: { borderRadius: 5, borderWidth: 1.8, borderColor: color.primary, paddingHorizontal: 2, paddingVertical: 1 },
   gifText: { fontSize: 11, fontWeight: '700', color: color.primary, includeFontPadding: false },
   library: { paddingHorizontal: 14, minWidth: 48 },
-  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 18, gap: 8, flexShrink: 1,
-    borderRadius: 24, backgroundColor: color.background + '80' },
+  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 18, gap: 8 },
   label: { fontSize: 15, fontWeight: '600', color: color.text, flexShrink: 1 },
 }));

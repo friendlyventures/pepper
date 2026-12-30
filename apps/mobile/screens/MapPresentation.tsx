@@ -6,20 +6,25 @@ import { InteractiveMap } from './InteractiveMap';
 import { useScreen } from './Screen';
 import { SymbolView, type SFSymbol } from './symbols';
 import { actionSize, themedStyles } from './theme';
-import { ControlSurface, noScrollIndicators } from './ui';
+import { ButtonFace, ControlSurface, noScrollIndicators, useLiquidGlass } from './ui';
 
 type MapProps = ComponentProps<typeof InteractiveMap>;
 const layers = ['standard', 'satellite', 'hybrid'] as const;
 const names = ['Map', 'Satellite', 'Hybrid'];
 
-function MapButton({ name, label, onPress, disabled, pending }: {
-  name: SFSymbol; label: string; onPress: () => void; disabled?: boolean; pending?: boolean;
+function MapButton({ name, label, onPress, disabled, pending, single }: {
+  name: SFSymbol; label: string; onPress: () => void; disabled?: boolean; pending?: boolean; single?: boolean;
 }) {
-  const { base, color } = useStyles();
+  const { base, color, s } = useStyles();
+  const glass = useLiquidGlass();
+  const content = pending ? <ActivityIndicator color={color.primary} /> : <SymbolView name={name} size={21} tintColor={color.text} />;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled || pending}
     accessibilityState={{ disabled: disabled || pending, busy: pending }} android_ripple={{ foreground: true }}
-    onPress={onPress} style={({ pressed }) => [base.action, (disabled || pressed) && base.pressed]}>
-    {pending ? <ActivityIndicator color={color.primary} /> : <SymbolView name={name} size={21} tintColor={color.text} />}
+    onPress={onPress} style={({ pressed }) => [base.action, single && !glass && s.surface,
+      (disabled || (pressed && (!single || !glass))) && base.pressed]}>
+    {single ? <ButtonFace style={base.action} radius={actionSize / 2} disabled={disabled || pending} fallback={color.surface}>
+      {content}
+    </ButtonFace> : content}
   </Pressable>;
 }
 
@@ -35,6 +40,7 @@ export function MapPresentation({ children, map, title, close, pending, finding,
   const { rail, paddingTop, paddingLeft, paddingRight, bottom } = useScreen();
   const { height, width } = useWindowDimensions();
   const { base, color, s } = useStyles();
+  const glass = useLiquidGlass();
   const [layer, setLayer] = useState<MapProps['layer']>('standard');
   const [card, setCard] = useState(160);
   const header = paddingTop + 8;
@@ -52,11 +58,8 @@ export function MapPresentation({ children, map, title, close, pending, finding,
   const toolsSide = railRoom ? ('left' in rail ? { left: rail.left } : { right: rail.right })
     : { right: paddingRight + 10 };
   const fitBoth = !retry && !!map?.user && !map.onPick;
-  const closeButton = <View style={s.surface}>
-    <ControlSurface radius={actionSize / 2} fallback={color.surface} />
-    <MapButton name={Platform.OS === 'android' ? 'chevron.left' : 'xmark'} label="Close map"
-      onPress={close} disabled={pending} />
-  </View>;
+  const closeButton = <MapButton single name={Platform.OS === 'android' ? 'chevron.left' : 'xmark'}
+    label="Close map" onPress={close} disabled={pending} />;
 
   function chooseLayer() {
     if (Platform.OS === 'ios') {
@@ -95,9 +98,10 @@ export function MapPresentation({ children, map, title, close, pending, finding,
         </View>
       </View>
       {fitBoth && <Pressable accessibilityRole="button" accessibilityLabel="Show all locations" onPress={fit}
-        style={({ pressed }) => [s.surface, s.title, pressed && base.pressed]}>
-        <ControlSurface radius={22} fallback={color.surface} />
-        <Text style={s.showAll} maxFontSizeMultiplier={1.35}>Show All</Text>
+        style={({ pressed }) => !glass && pressed && base.pressed}>
+        <ButtonFace style={s.title} radius={22} fallback={color.surface}>
+          <Text style={s.showAll} maxFontSizeMultiplier={1.35}>Show All</Text>
+        </ButtonFace>
       </Pressable>}
       {!rail && Platform.OS !== 'android' && closeButton}
     </View>

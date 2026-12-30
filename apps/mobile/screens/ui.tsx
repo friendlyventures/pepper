@@ -4,7 +4,7 @@ import { SymbolView, type SFSymbol } from './symbols';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { AccessibilityInfo, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { type ComponentProps, useEffect, useState } from 'react';
+import { type ComponentProps, type ReactNode, useSyncExternalStore } from 'react';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import type { Colors } from '../../../packages/brand/themes';
 import { avatarSwatch } from '../avatarTint';
@@ -36,24 +36,60 @@ export function SendingClock({ receipt = false, compact = false }: { receipt?: b
 
 const glassAvailable = Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
-export function useLiquidGlass() {
-  const [opaque, setOpaque] = useState(!glassAvailable);
-  useEffect(() => {
-    if (!glassAvailable) return;
-    const sub = AccessibilityInfo.addEventListener('reduceTransparencyChanged', setOpaque);
-    void AccessibilityInfo.isReduceTransparencyEnabled().then(setOpaque);
-    return () => sub.remove();
-  }, []);
-  return !opaque;
+// A single native accessibility observer for all the mounted controls.
+// An event during the initial async read wins over its older snapshot.
+let enabled = glassAvailable;
+const listeners = new Set<() => void>();
+let stopObserving: (() => void) | undefined;
+
+function subscribe(listener: () => void) {
+  if (!glassAvailable) return () => {};
+  listeners.add(listener);
+  if (!stopObserving) {
+    let reading = true;
+    const update = (opaque: boolean) => {
+      reading = false;
+      enabled = !opaque;
+      for (const notify of listeners) notify();
+    };
+    const sub = AccessibilityInfo.addEventListener('reduceTransparencyChanged', update);
+    stopObserving = () => { reading = false; sub.remove(); };
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(opaque => { if (reading) update(opaque); });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) {
+      stopObserving?.();
+      stopObserving = undefined;
+    }
+  };
 }
 
-export function ControlSurface({ radius, tint, fallback }: {
-  radius: number; tint?: string; fallback: string;
+export function useLiquidGlass() {
+  return useSyncExternalStore(subscribe, () => enabled);
+}
+
+// Passive chrome must leave the controls (and gestures) above it alone.
+export function ControlSurface({ radius, fallback, dark }: {
+  radius: number; fallback: string; dark?: boolean;
 }) {
   const style = [StyleSheet.absoluteFill, { borderRadius: radius }];
   return useLiquidGlass()
-    ? <GlassView pointerEvents="none" style={style} tintColor={tint} glassEffectStyle="regular" />
+    ? <GlassView pointerEvents="none" style={style} colorScheme={dark ? 'dark' : 'auto'} />
     : <View pointerEvents="none" style={[style, { backgroundColor: fallback }]} />;
+}
+
+// Keep the Pressable as the single action and accessibility target. UIKit
+// needs the touch inside the glass, with the glyph in its content view.
+export function ButtonFace({ children, style, radius, fallback, tint, dark, disabled }: {
+  children: ReactNode; style: ComponentProps<typeof View>['style']; radius: number;
+  fallback: string; tint?: string; dark?: boolean; disabled?: boolean;
+}) {
+  const shape = [style, { borderRadius: radius }];
+  return useLiquidGlass()
+    ? <GlassView style={shape} isInteractive={!disabled} tintColor={tint}
+        colorScheme={dark ? 'dark' : 'auto'}>{children}</GlassView>
+    : <View collapsable={false} pointerEvents="none" style={[shape, { backgroundColor: fallback }]}>{children}</View>;
 }
 
 export function IconButton({ label, name, onPress, filled = false, disabled = false, testID, iconStyle, hitSlop, compact }: {
@@ -66,18 +102,20 @@ export function IconButton({ label, name, onPress, filled = false, disabled = fa
   const tint = disabled ? color.line : filled ? color.primary : undefined;
   const icon = disabled ? color.muted : filled ? color.onPrimary : color.primary;
   const android = Platform.OS === 'android';
+  const glass = useLiquidGlass();
   const symbol = <SymbolView name={name} weight={filled ? 'bold' : 'semibold'} tintColor={icon} size={22} />;
+  const content = iconStyle ? <Animated.View pointerEvents="none" style={iconStyle}>{symbol}</Animated.View> : symbol;
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={hitSlop}
       disabled={disabled} accessibilityState={{ disabled }}
       android_ripple={{ foreground: true }}
       style={({ pressed }) => [base.action, android
         ? { overflow: 'hidden', borderRadius: pressed ? 10 : filled ? 16 : 24, backgroundColor: tint ?? color.selection }
-        : pressed && base.pressed]}>
-      {!android && (compact ? <View pointerEvents="none" style={{ position: 'absolute', width: 40, height: 40 }}>
-        <ControlSurface radius={20} tint={tint} fallback={tint ?? color.surface} />
-      </View> : <ControlSurface radius={22} tint={tint} fallback={tint ?? color.surface} />)}
-      {iconStyle ? <Animated.View pointerEvents="none" style={iconStyle}>{symbol}</Animated.View> : symbol}
+        : !glass && pressed && base.pressed]}>
+      {android ? content : <ButtonFace style={[base.action, compact && { width: 40, height: 40 }]}
+        radius={compact ? 20 : 22} tint={disabled ? undefined : tint} disabled={disabled} fallback={tint ?? color.surface}>
+        {content}
+      </ButtonFace>}
     </Pressable>
   );
 }

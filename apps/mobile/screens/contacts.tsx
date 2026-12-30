@@ -15,7 +15,7 @@ import { recoveryHint } from '../mobileInvitation';
 import { NodeError } from '../nodeApi';
 import type { ContactActions, Person } from '../model';
 import { themedStyles } from './theme';
-import { Avatar, ControlSurface, noScrollIndicators } from './ui';
+import { Avatar, ButtonFace, ControlSurface, noScrollIndicators, useLiquidGlass } from './ui';
 
 const Menu = Platform.OS === 'ios' || Platform.OS === 'android'
   ? requireNativeView<ViewProps & {
@@ -130,6 +130,7 @@ export function ContactLinkNotice({ dismiss, beforeManage }: { dismiss: () => vo
   const router = useRouter();
   const { base, color, s } = useStyles();
   const { bottom, paddingLeft, paddingRight } = useScreen();
+  const glass = useLiquidGlass();
   const hide = useRef(dismiss);
   useEffect(() => { hide.current = dismiss; }, [dismiss]);
   useEffect(() => {
@@ -145,10 +146,11 @@ export function ContactLinkNotice({ dismiss, beforeManage }: { dismiss: () => vo
   return <View pointerEvents="box-none" style={[s.notice, { bottom: bottom + 12, left: paddingLeft + 12, right: paddingRight + 12 }]}>
     <Pressable accessibilityRole="button" accessibilityLiveRegion="polite" accessibilityLabel="Contact link created. Manage invitations"
       testID="manage-contact-link" onPress={() => { dismiss(); beforeManage?.(); router.push('/invitations'); }}
-      style={({ pressed }) => [s.row, s.pill, s.toast, pressed && base.pressed]}>
-      <ControlSurface radius={24} fallback={color.surface} />
-      <Text style={[base.copy, { color: color.text, flexShrink: 1 }]}>Contact link created</Text>
-      <Text style={s.action}>Manage</Text>
+      style={({ pressed }) => [{ maxWidth: '94%' }, !glass && pressed && base.pressed]}>
+      <ButtonFace style={[s.row, s.toast, !glass && s.outline]} radius={24} fallback={color.surface}>
+        <Text style={[base.copy, { color: color.text, flexShrink: 1 }]}>Contact link created</Text>
+        <Text style={s.action}>Manage</Text>
+      </ButtonFace>
     </Pressable>
   </View>;
 }
@@ -402,7 +404,8 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   progress: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
   pill: { maxWidth: '94%', paddingHorizontal: 18 },
   notice: { position: 'absolute', zIndex: 10, alignItems: 'center' },
-  toast: { minHeight: 48, paddingVertical: 10, borderRadius: 24, borderColor: color.line, borderWidth: StyleSheet.hairlineWidth },
+  toast: { minHeight: 48, paddingVertical: 10, paddingHorizontal: 18 },
+  outline: { borderColor: color.line, borderWidth: StyleSheet.hairlineWidth },
   code: { gap: 8 },
   pin: { fontSize: 22, letterSpacing: 5, textAlign: 'center' },
   preparing: { flexShrink: 1 },

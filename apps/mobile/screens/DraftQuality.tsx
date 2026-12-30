@@ -97,7 +97,7 @@ export function QualitySheet({ photos, current, close, changeQuality, canSendOri
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
     </Animated.View>
     <Animated.View style={[s.sheet, position]} entering={reduced ? undefined : FadeIn.duration(145)}>
-      <ControlSurface radius={28} fallback={color.panel} tint={color.panel + 'D9'} />
+      <ControlSurface radius={28} fallback={color.panel} />
       <GestureDetector gesture={dismiss}>
         <View style={s.header}>
           <IconButton name="xmark" label="Cancel" testID="quality-cancel" onPress={close} compact />

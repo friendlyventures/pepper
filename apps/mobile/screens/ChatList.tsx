@@ -34,7 +34,7 @@ import { PositionedList, SearchableContacts, useContactSearch } from './ContactS
 import { contactShareHint } from '../invitationLink';
 import { ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
 import { GroupEditor } from './Groups';
-import { MainDrawer } from './MainDrawer';
+import { DrawerDetails, MainDrawer } from './MainDrawer';
 import { CallHistory } from './CallHistory';
 import { PinMenu } from './PinMenu';
 import { usePinMotion } from './PinMotion';
@@ -76,11 +76,11 @@ function RequestsRow({ count, rail, compact }: { count: number; rail: boolean; c
       <SymbolView name="person.badge.plus" size={22} tintColor={color.primary} />
       {rail && badge}
     </View>
-    {!rail && <>
+    {!rail && <DrawerDetails style={s.requestDetails}>
       <Text style={[base.title, s.name]}>Requests</Text>
       {badge}
       <SymbolView name="chevron.right" size={15} weight="semibold" tintColor={color.muted} />
-    </>}
+    </DrawerDetails>}
   </Pressable>;
 }
 
@@ -257,7 +257,7 @@ export function ChatsFrame({ selected, children }: {
         }}
         style={({ pressed }) => [rail ? s.avatar : [s.chat, !!width && s.compact], (pressed || active) && s.highlight]}>
         <View><NewsAvatar size={width ? 44 : 56} />{rail && badge}</View>
-        {!rail && <View style={s.details}>
+        {!rail && <DrawerDetails style={s.details}>
           <View style={s.line}>
             <View style={[s.name, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
               <Text numberOfLines={1} style={[base.title, { flexShrink: 1 }]}>Pepper News</Text>
@@ -269,7 +269,7 @@ export function ChatsFrame({ selected, children }: {
             <Text style={[s.previewSlot, s.preview]} numberOfLines={2}>{post.title} · {post.body}</Text>
             {badge}
           </View>
-        </View>}
+        </DrawerDetails>}
       </Pressable>
     </Animated.View>;
   }
@@ -303,7 +303,7 @@ export function ChatsFrame({ selected, children }: {
             <OnlineDot size={size} online={present} reduceMotion={reduced} colors={color}
               background={pressed || active ? color.surface : background} />
           </Animated.View>
-          <View style={s.details}>
+          <DrawerDetails style={s.details}>
             <View style={s.line}>
               <Text numberOfLines={1} style={[base.title, s.name]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
               {last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
@@ -318,7 +318,7 @@ export function ChatsFrame({ selected, children }: {
                 <Text style={s.count} accessibilityLabel={unread + ' unread'}>{unread > 99 ? '99+' : unread}</Text>
               </View>}
             </View>
-          </View>
+          </DrawerDetails>
         </>}
       </PinMenu>
     );
@@ -648,6 +648,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   chat: { flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingVertical: 11 },
   requests: { alignItems: 'center', paddingVertical: 6 },
+  requestDetails: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   requestIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.surface,
     alignItems: 'center', justifyContent: 'center' },
   // As a row slides down, reveal the restored chat just behind its top edge.
