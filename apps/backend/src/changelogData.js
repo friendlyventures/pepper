@@ -21,7 +21,7 @@ export const releases = [
     changes: [
       'On supported devices, tap Picture in Picture to keep watching a call when you switch apps.',
       'The floating picture shows the shared screen first and returns to the other person’s camera when sharing ends.',
-      'On Android, camera video keeps moving after a lens change and speech plays more evenly during video calls.',
+      'On Android, this update fixes a camera freeze after switching lenses and reduces audio gaps during video calls.',
     ],
   },
   {

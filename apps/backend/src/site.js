@@ -243,6 +243,9 @@ export async function publicSite(request, env = {}) {
   if (search && !(/^\/setup(?:\/(?:host|install|pair|chat))?$/.test(pathname) && search === '?host=remote')) {
     return new Response(null, { status: 404 });
   }
+  if (pathname === '/linux' || pathname === '/linux/') {
+    return Response.redirect('https://peppermessenger.com/get/linux', 308);
+  }
   // Bare domains can start on HTTP. Leave private fragments in the browser.
   if (protocol === 'http:') return Response.redirect('https://peppermessenger.com' + pathname + search, 308);
   if (pathname.startsWith('/site/')) return siteAsset(request, env.SITE, pathname);
