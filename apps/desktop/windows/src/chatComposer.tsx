@@ -113,8 +113,10 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
   const attachments = supports || (!peer.bot && sendAttachment);
   const audience = !editing && botAudience(peer, draft);
   const command = !peer.bot && !editing && !attachment && !recording && gifQuery(value) !== null;
-  const linkPreview = useComposerPreview(chat, peer.id, value, !peer.bot && !peer.deleted && !command &&
-    !editing && !preparing && !recording && !images?.length && !attachment);
+  const previewEnabled = !peer.bot && !peer.deleted && !command && !editing && !preparing &&
+    !recording && !images?.length && !attachment;
+  const linkPreview = useComposerPreview(chat, peer.id, value, previewEnabled);
+  const pasteText = useRef('');
   const posters = useContext(GifPosterContext);
   const allowGif = !!(!peer.bot && supports && canSendVideos && !editing && !attachment && !images?.length);
   const gifs = useInlineGif(value, allowGif && focused && command && !preparing, peer.id);
@@ -456,13 +458,27 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
           {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
           onInput={e => {
             const event = e.nativeEvent as InputEvent;
-            if (event.isTrusted && event.inputType === 'insertFromPaste' && !event.isComposing && event.data) {
-              linkPreview.paste(event.data);
+            const text = event.data || pasteText.current;
+            pasteText.current = '';
+            if (event.isTrusted && event.inputType === 'insertFromPaste' && !event.isComposing && text) {
+              linkPreview.paste(text);
             }
           }}
           onPaste={e => {
+            pasteText.current = '';
             const files = Array.from(e.clipboardData.files);
-            if (!files.length && e.clipboardData.types.includes('text/plain')) return;
+            if (!files.length && e.clipboardData.types.includes('text/plain')) {
+              // InputEvent.data can be null. Keep the text only until this
+              // insertion or the end of the task if the paste is cancelled.
+              if (previewEnabled && e.nativeEvent.isTrusted && !e.defaultPrevented) {
+                const text = e.clipboardData.getData('text/plain');
+                if (text.length <= 4000) {
+                  pasteText.current = text.replace(/\r\n?/g, '\n');
+                  setTimeout(() => { pasteText.current = ''; }, 0);
+                }
+              }
+              return;
+            }
             e.preventDefault();
             void attach(files, 'paste');
           }}
