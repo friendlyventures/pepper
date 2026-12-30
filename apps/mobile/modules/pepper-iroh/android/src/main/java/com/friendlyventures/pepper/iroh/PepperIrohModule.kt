@@ -183,14 +183,18 @@ class PepperIrohModule : Module() {
     main.postDelayed(deadline, 60_000)
     // The microphone prompt itself can pause the Activity. Wait for both
     // the result and resume; permission alone never starts voice I/O.
-    permissions.askForPermissions({
-      main.post {
-        if (permission === promise) {
-          received = true
-          if (foreground) finishPermission(true)
+    try {
+      permissions.askForPermissions({
+        main.post {
+          if (permission === promise) {
+            received = true
+            if (foreground) finishPermission(true)
+          }
         }
-      }
-    }, *required)
+      }, *required)
+    } catch (_: Exception) {
+      if (permission === promise) finishPermission(false)
+    }
   }
 
   private fun hasCameraPermission() = foreground &&
@@ -684,6 +688,9 @@ class PepperIrohModule : Module() {
       connectVoice(id, remote, muted, observed = false)
     }
     AsyncFunction("voiceAlive") { id: String -> voice.alive(id) }
+    AsyncFunction("voiceRing") { id: String, expires: Double ->
+      CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, "incoming", expires) { foreground }
+    }
     AsyncFunction("voiceTone") { id: String, cue: String ->
       CallTones.change(this@PepperIrohModule, appContext.reactContext?.applicationContext, id, cue) { foreground }
     }
