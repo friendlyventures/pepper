@@ -13,11 +13,18 @@ const video = require('../electron/linux-video.cjs');
 assert.equal(process.platform, 'linux');
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pepper-camera-'));
-const y4m = path.join(home, 'red.y4m');
+const y4m = path.join(home, 'motion.y4m');
 const plane = 320 * 240;
-const frame = Buffer.concat([Buffer.from('FRAME\n'), Buffer.alloc(plane, 81),
-  Buffer.alloc(plane / 4, 90), Buffer.alloc(plane / 4, 240)]);
-fs.writeFileSync(y4m, Buffer.concat([Buffer.from('YUV4MPEG2 W320 H240 F15:1 Ip A1:1 C420\n'), ...Array(15).fill(frame)]));
+const frames = Array.from({ length: 30 }, (_, index) => {
+  const [y, u, v] = index < 15 ? [81, 90, 240] : [145, 54, 34];
+  const luma = Buffer.alloc(plane, y);
+  for (let row = 0; row < 240; row++) {
+    const left = row * 320 + 10 * index;
+    luma.fill(200, left, left + 20);
+  }
+  return Buffer.concat([Buffer.from('FRAME\n'), luma, Buffer.alloc(plane / 4, u), Buffer.alloc(plane / 4, v)]);
+});
+fs.writeFileSync(y4m, Buffer.concat([Buffer.from('YUV4MPEG2 W320 H240 F15:1 Ip A1:1 C420\n'), ...frames]));
 app.setPath('userData', home);
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -46,9 +53,15 @@ async function run() {
   assert.equal(proof.camera, true, 'No synthetic camera');
   const faults = [];
   let received = 0;
+  let lastStamp = -1;
+  let changed = 0, previous;
   const media = video.create({
     window: win, keyframe() { media.forceKeyFrame(); },
     send(meta, data) {
+      assert.ok(meta.timestamp > lastStamp && data.length > 0);
+      lastStamp = meta.timestamp;
+      if (previous && !previous.equals(data)) changed++;
+      previous = data;
       received++;
       media.frame(meta, data);
       return true;
@@ -69,14 +82,36 @@ async function run() {
     assert.ok(camera && display);
     assert.notEqual(display.webContents.getOSProcessId(), camera.webContents.getOSProcessId());
     assert.notEqual(win.webContents.getOSProcessId(), camera.webContents.getOSProcessId());
-    for (const surface of [camera, display]) {
-      await wait(async () => {
-        const image = await surface.webContents.capturePage();
-        if (image.isEmpty()) return false;
+    // A fresh timestamp on a stale frame is insufficient. Both native
+    // surfaces must change colour repeatedly through the end of the run.
+    const states = [camera, display].map(view => ({ view, colour: '', flips: 0, at: 0 }));
+    const start = performance.now();
+    let checked = 0, before = 0;
+    while (performance.now() - start < 10000) {
+      await delay(180);
+      for (const state of states) {
+        const image = await state.view.webContents.capturePage();
+        if (image.isEmpty()) continue;
         const [b, g, r] = image.resize({ width: 1, height: 1 }).toBitmap();
-        return r > 175 && b < 60 && g < 60;
-      }, 'Expected red capture and isolated decode surfaces');
+        const colour = r > 160 && g < 90 && b < 90 ? 'red' : g > 160 && r < 90 && b < 90 ? 'green' : '';
+        if (colour && state.colour !== colour) {
+          if (state.colour) state.flips++;
+          state.colour = colour;
+          state.at = performance.now();
+        }
+      }
+      const now = performance.now();
+      if (now - checked > 2000 && checked) {
+        assert.ok(changed - before >= 5, 'Encoded camera stopped changing');
+        before = changed;
+        checked = now;
+      }
+      checked ||= now;
+      for (const state of states) assert.ok(now - (state.at || start) < 2700, 'Frozen camera surface');
     }
+    console.log('Camera packets / changed / preview flips / remote flips:', received, changed, ...states.map(s => s.flips));
+    assert.ok(states.every(s => s.flips >= 7));
+    assert.ok(changed >= 40);
     assert.equal(camera.getBounds().x, 365);
     media.scene({ ...rect, preview: { ...rect.preview, x: 20 } });
     assert.equal(camera.getBounds().x, 35);
