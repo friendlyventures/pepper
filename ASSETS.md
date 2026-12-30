@@ -30,7 +30,7 @@ System symbols and emoji shown in the interface retain their original rights.
 
 The photographs use the [Unsplash License](https://unsplash.com/license).
 
-- `jump.webp`, `jump-small.webp` and the blurred backdrop in the tour show
+- `jump.webp` and `jump-small.webp` show
   [Flathead Lake by Josiah Gardner](https://unsplash.com/photos/Tb9FJ4Znz-U).
 - `splash.webp` and the tour show [a dog on a dock](https://unsplash.com/photos/aZox57cA-eI).
   The tour also shows [the dog shaking off water](https://unsplash.com/photos/t8qgBxIlgPk).

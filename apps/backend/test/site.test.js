@@ -5,13 +5,16 @@ import worker from '../src/index.js';
 const origin = 'https://peppermessenger.com';
 const page = path => worker.fetch(new Request(origin + path), {});
 
-test('the public tour is opt-in and private links do not load its assets or share image', async () => {
+test('the homepage defers video loading and private links omit its assets and share image', async () => {
   const root = await page('/');
   assert.match(root.headers.get('content-security-policy'), /media-src 'self'/);
   const home = await root.text();
   assert.match(home, /property="og:image" content="https:\/\/peppermessenger\.com\/site\//);
   assert.match(home, /href="\/setup"/);
   assert.match(home, /href="\/download"/);
+  assert.match(home, /href="#watch"/);
+  assert.match(home, /id="watch"/);
+  assert.match(home, /href="\/site\/overview\.mp4"/);
   assert.match(home, /<video[^>]+preload="none"/);
   assert.doesNotMatch(home, /<video[^>]+src=|<source |<script[^>]+src="https?:/);
   for (const path of ['/pair', '/invite', '/connect', '/bot', '/contact']) {
