@@ -81,6 +81,8 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
     RUNTIME.as_ref().unwrap().block_on(async {
         let mut node = Node::open(25_000);
         let h = node.h;
+        let details = || serde_json::from_str::<Value>(&status(h).unwrap()).unwrap();
+        assert!(details()["peer"].is_null());
         assert!(pepper_ring_answer(h));
         assert!(!pepper_ring_answer(h));
         assert_eq!(pepper_ring_audio(h, true, false), 0);
@@ -92,6 +94,10 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
             .send(node.snapshot(false))
             .unwrap();
         drop(node.expect("accept").await);
+        assert_eq!(
+            details()["peer"],
+            node.snapshot(false)["body"]["active"]["peer"]
+        );
         node.expect("sync")
             .await
             .1

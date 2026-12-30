@@ -70,6 +70,7 @@ enum Decision {
 struct State {
     phase: Phase,
     id: Option<String>,
+    peer: Option<String>,
     decision: Decision,
     voice: Option<(u64, Arc<Call>)>,
 }
@@ -176,6 +177,7 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
         state: Mutex::new(State {
             phase: Phase::Resolving,
             id: None,
+            peer: None,
             decision: Decision::Wait,
             voice: None,
         }),
@@ -205,7 +207,7 @@ pub fn status(handle: u64) -> Option<String> {
         s.finish();
     }
     let state = s.state.lock().ok()?;
-    Some(serde_json::json!({"state":state.phase,"callId":state.id,"expiresAt":s.gate.expires.load(SeqCst)}).to_string())
+    Some(serde_json::json!({"state":state.phase,"callId":state.id,"peer":state.peer,"expiresAt":s.gate.expires.load(SeqCst)}).to_string())
 }
 
 /// Explicit OS answer. Even an early answer waits for authenticated resolution.

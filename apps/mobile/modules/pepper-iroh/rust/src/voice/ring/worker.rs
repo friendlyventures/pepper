@@ -308,10 +308,13 @@ impl Owner {
     }
 
     async fn drive(&mut self, s: &Session) -> Option<()> {
-        let id = self.update(s, json!({"action":"resolve"})).await?.id;
+        // Only the paired node's verified response can identify a caller.
+        let active = self.update(s, json!({"action":"resolve"})).await?;
+        let id = active.id;
         {
             let mut state = s.state.lock().ok()?;
             state.id = Some(id.clone());
+            state.peer = Some(active.peer);
             if state.decision == Decision::Wait {
                 state.phase = Phase::Ringing;
             }
