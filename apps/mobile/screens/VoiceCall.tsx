@@ -9,6 +9,8 @@ import { callDuration } from '../callTimeline';
 import { useChat } from '../chatContext';
 import { CallLayer } from './CallMenu';
 import { CallRoster } from './CallRoster';
+import type { Corner } from '../callPreview';
+import { CameraPreview, HeaderPreview } from './CameraPreview';
 import { CallVideo } from './CallVideo';
 import { useScreen } from './Screen';
 import { SharedCallScreen } from './SharedCallScreen';
@@ -56,6 +58,7 @@ function status(call: LiveCall) {
       if (video?.screenCountdown) return `Screen picker in ${video.screenCountdown}…`;
       if (video?.pendingSource === 'screen') return 'Starting screen share…';
       if (video?.pendingSource === 'camera') return 'Starting camera…';
+      if (video?.cameraFailed && video.local === 'off') return 'Camera unavailable';
       if (video?.local === 'screen') return 'Sharing your screen';
       if (CallVideo && video?.ready) {
         if (video.remote === 'screen') return 'Viewing shared screen';
@@ -96,6 +99,7 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
   const source = visual?.pendingSource ?? visual?.local;
   const sharing = source === 'screen';
   const camera = source === 'camera';
+  const retry = visual?.cameraFailed && visual.local === 'off' && !visual.pendingSource;
   const startingCamera = visual?.pendingSource === 'camera';
   // A reconnect or a revoked capability must never strand a running capture.
   const canStart = !minimized && phase === 'active' && !!CallVideo && visual?.ready &&
@@ -117,10 +121,10 @@ function Controls({ calls, call, compact = false, rail = false, dockWidth }: Pro
     {!incoming && control(muted ? 'Unmute' : 'Mute', muted ? 'mic.slash' : 'mic',
       () => calls.mute(id, !muted), muted ? 'muted' : undefined)}
     {!incoming && calls.camera && (camera || (canStart && calls.video && visual.camera)) &&
-      control(startingCamera ? 'Cancel camera' : camera ? 'Turn camera off' : sharing ? 'Switch to camera' : 'Turn camera on',
+      control(startingCamera ? 'Cancel camera' : camera ? 'Turn camera off' : sharing ? 'Switch to camera' : retry ? 'Retry camera' : 'Turn camera on',
         startingCamera ? 'xmark' : camera || sharing ? 'video' : 'video.slash',
         () => calls.camera?.(id, !camera), camera ? 'muted' : undefined,
-        startingCamera ? 'Cancel' : 'Camera')}
+        startingCamera ? 'Cancel' : retry ? 'Retry' : 'Camera')}
     {!incoming && calls.screen && (sharing
       ? <Pressable accessibilityRole="button" accessibilityLabel={stopLabel} onPress={() => calls.screen?.(id, false)}
           style={({ pressed }) => !glass && pressed && s.pressed}>
@@ -181,30 +185,13 @@ export function CallStrip({ call, calls }: Props) {
   </View>;
 }
 
-function Preview({ calls, call, compact = false, paired = false }: Props & { compact?: boolean; paired?: boolean }) {
-  const glass = useLiquidGlass();
-  if (!CallVideo) return null;
-  return <View style={[s.preview, paired && s.pairedPreview, compact && s.compactPreview]}>
-    <CallVideo style={StyleSheet.absoluteFill} pointerEvents="none" callId={call.id} local contentFit="cover"
-      accessible accessibilityRole="image" accessibilityLabel="Your camera" />
-    {calls.video && call.visual?.camera && calls.flipCamera && !call.visual.pending && !call.visual.pendingSource &&
-      <Pressable accessibilityRole="button" accessibilityLabel="Flip camera" onPress={() => calls.flipCamera?.(call.id)}
-        style={({ pressed }) => [compact && s.flipTarget, (compact || !glass) && pressed && s.pressed]}>
-        {compact ? <View style={s.flipBadge}>
-          <SymbolView name="arrow.triangle.2.circlepath.camera" size={15} tintColor={ink.text} />
-        </View> : <ButtonFace style={[s.circle, s.small]} radius={24} dark fallback={ink.surface}>
-          <SymbolView name="arrow.triangle.2.circlepath.camera" size={22} tintColor={ink.text} />
-        </ButtonFace>}
-      </Pressable>}
-  </View>;
-}
-
 export function VoiceCall({ call, calls }: Props) {
   const glass = useLiquidGlass();
   const { contacts, setBusy } = useChat();
   const { width, height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
   const { paddingLeft, paddingRight, fold } = useScreen();
+  const [corner, setCorner] = useState<Corner>('bottomRight');
   const [details, setDetails] = useState(false);
   const reported = useRef<string | undefined>(undefined);
   const fitScreen = useRef<(() => boolean) | null>(null);
@@ -247,8 +234,9 @@ export function VoiceCall({ call, calls }: Props) {
   const preview = live?.local === 'camera';
   const available = height - top - bottom;
   const short = available < 460;
-  const shortPreview = short && preview && !fold && width - paddingLeft - paddingRight >= 390;
-  const paired = preview && !remote && !fold && !shortPreview;
+  const flip = calls.video && live?.camera && calls.flipCamera && !live.pending && !live.pendingSource
+    ? () => calls.flipCamera?.(call.id) : undefined;
+  const local = preview && <CameraPreview id={call.id} corner={corner} move={setCorner} flip={flip} />;
   const paneWidth = fold?.start ?? width - paddingLeft - paddingRight;
   const dock = call.phase !== 'incoming' && !call.room;
   const smallButtons = dock && (short || paneWidth < 320);
@@ -324,7 +312,7 @@ export function VoiceCall({ call, calls }: Props) {
               {details && path ? path : status(call)}
             </Text>}
           </View>
-          {preview && !fold && <Preview calls={calls} call={call} compact />}
+          {preview && !fold && <HeaderPreview id={call.id} flip={flip} />}
           {tools}
         </View>
         <SharedCallScreen key={call.id} id={call.id} name={name} visual={live} rail={rail} fitScreen={fitScreen}>
@@ -338,29 +326,26 @@ export function VoiceCall({ call, calls }: Props) {
             <ControlSurface radius={20} dark fallback={Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB'} />
             {identity}
           </View>}
-          {shortPreview && <Preview calls={calls} call={call} compact />}
           {tools}
         </View>
-        <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
-          contentContainerStyle={s.stageContent} contentInsetAdjustmentBehavior="never">
-          {path && details && <Text style={s.detail}>{path}</Text>}
-          <View style={[s.stage, paired && s.pairedStage]}>
-            {preview && !fold && !shortPreview && <Preview calls={calls} call={call} paired={paired && !short} />}
-            {!remote && <View style={[s.identity, paired && s.pairedIdentity]}>
-              {peer && <View>
-                {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
-                <Avatar person={peer} size={compact ? 88 : 144} />
-              </View>}
-              {!compact && identity}
+        {path && details && <Text numberOfLines={2} style={s.detail}>{path}</Text>}
+        <View style={s.flex}>
+          {!remote && <ScrollView {...noScrollIndicators} style={s.flex} keyboardShouldPersistTaps="always"
+            contentContainerStyle={s.identity} contentInsetAdjustmentBehavior="never">
+            {peer && <View>
+              {(call.phase === 'calling' || call.phase === 'ringing') && <CallingPulse />}
+              <Avatar person={peer} size={compact ? 88 : 144} />
             </View>}
-          </View>
-        </ScrollView>
+            {!compact && identity}
+          </ScrollView>}
+          {!fold && local}
+        </View>
         <View style={[dock && s.dock, dock && paneWidth < 284 && s.tightDock, smallButtons && s.controls, remote && s.tray]}>
           <Controls calls={calls} call={call} compact={smallButtons} dockWidth={dock ? paneWidth : undefined} />
         </View>
       </View>}
-      {preview && fold && <View style={[s.secondPane, { left: paddingLeft + fold.start + fold.gap, top, right: paddingRight }]}>
-        <Preview calls={calls} call={call} />
+      {preview && fold && <View style={[s.secondPane, { left: paddingLeft + fold.start + fold.gap, top, bottom, right: paddingRight }]}>
+        {local}
       </View>}
     </View>
   </CallLayer>;
@@ -378,7 +363,6 @@ const s = StyleSheet.create({
   close: { alignSelf: 'center', marginVertical: 12 },
   closeFace: { minWidth: 140, minHeight: 48, padding: 12, justifyContent: 'center', alignItems: 'center' },
   dismiss: { minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' },
-  stageContent: { flexGrow: 1 },
   controls: { alignItems: 'center', paddingBottom: 12 },
   room: { paddingHorizontal: 12, paddingTop: 8, gap: 8 },
   roomHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
@@ -390,21 +374,12 @@ const s = StyleSheet.create({
   outputText: { flexShrink: 1, fontSize: 15, fontWeight: '500', color: ink.text },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   badge: { flexShrink: 1, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 20 },
-  stage: { flexGrow: 1, paddingVertical: 12, gap: 12 },
-  pairedStage: { flexDirection: 'row-reverse', justifyContent: 'center', alignItems: 'center' },
-  pairedIdentity: { flexGrow: 0 },
   sharingHeader: { flexDirection: 'row', alignItems: 'center', padding: 6, gap: 8 },
   landscape: { flexDirection: 'row' },
   sharingRail: { flexDirection: 'column', width: 60 },
   railInfo: { justifyContent: 'center', alignSelf: 'stretch' },
   railNote: { fontSize: 13, textAlign: 'center' },
-  preview: { width: 102, height: 136, alignSelf: 'flex-end', justifyContent: 'flex-end', alignItems: 'center',
-    borderRadius: 20, overflow: 'hidden', padding: 4, backgroundColor: ink.surface },
-  compactPreview: { alignSelf: 'center', width: 48, height: 48, borderRadius: 12, padding: 0 },
-  pairedPreview: { alignSelf: 'center', width: 144, height: 192 },
-  flipTarget: { width: 48, height: 48, justifyContent: 'flex-end', alignItems: 'flex-end' },
-  flipBadge: { width: 23, height: 23, borderRadius: 12, backgroundColor: ink.background + 'CC', alignItems: 'center', justifyContent: 'center' },
-  secondPane: { position: 'absolute', padding: 12 },
+  secondPane: { position: 'absolute', marginHorizontal: 12 },
   dock: { alignSelf: 'center', width: '100%', maxWidth: 416, paddingHorizontal: 4 },
   tightDock: { paddingHorizontal: 0 },
   tray: { paddingTop: 12, backgroundColor: Platform.OS === 'ios' ? ink.panel : ink.panel + 'EB', borderRadius: 28 },
