@@ -42,14 +42,14 @@ glibc=${glibc#GLIBC_}
 # The system package may use Chromium's privileged fallback on distributions
 # that restrict unprivileged user namespaces. Its entire parent path is root-owned.
 mkdir -p "$deb/usr/bin"
-ln -s /opt/Pepper/pepper "$deb/usr/bin/pepper"
+ln -s /opt/Pepper/pepper "$deb/usr/bin/pepper-messenger"
 desktop-file-validate "$id.desktop"
 install -Dm644 "$id.desktop" "$deb/usr/share/applications/$id.desktop"
 install -Dm644 "$icon" "$deb/usr/share/icons/hicolor/256x256/apps/$id.png"
-install -Dm644 ../../../LICENSE "$deb/usr/share/doc/pepper/copyright"
+install -Dm644 ../../../LICENSE "$deb/usr/share/doc/pepper-messenger/copyright"
 mkdir "$deb/DEBIAN"
 cat > "$deb/DEBIAN/control" <<EOF
-Package: pepper
+Package: pepper-messenger
 Version: $version
 Architecture: $arch
 Section: net

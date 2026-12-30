@@ -65,8 +65,16 @@ async function stage(root) {
   await fs.copyFile(path.resolve(client, '../../../packages/brand/pepper.json'), path.join(source, 'electron/pepper.json'));
   await fs.copyFile(path.join(__dirname, 'package.json'), path.join(source, 'package.json'));
   const archive = path.join(resources, 'app.asar');
-  await asar.createPackage(source, archive);
-  for (const entry of ['dist/index.html', 'dist-preload/preload.cjs', 'electron/main.cjs', 'electron/pepper.json']) {
+  // Avoid globbing the absolute build path. Glob metacharacters and hidden
+  // directories in a checkout must not produce a silent empty archive.
+  const entries = await fs.readdir(source, { recursive: true, withFileTypes: true });
+  const files = entries.map(entry => {
+    if (!entry.isDirectory() && !entry.isFile()) throw new Error('Unexpected ASAR entry ' + entry.name);
+    return path.join(entry.parentPath, entry.name);
+  });
+  await asar.createPackageFromFiles(source, archive, files.sort());
+  for (const entry of ['dist/index.html', 'dist-preload/preload.cjs', 'electron/main.cjs', 'electron/pepper.json',
+    'electron/linux-share.cjs', 'electron/statements.json']) {
     if (!asar.statFile(archive, entry).size) throw new Error('Invalid app archive entry ' + entry);
   }
 }
