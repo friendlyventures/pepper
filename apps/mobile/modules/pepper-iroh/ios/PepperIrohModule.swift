@@ -8,7 +8,9 @@ public final class PepperIrohModule: Module {
   private var monitor: NWPathMonitor?
   private var previousPath: NWPath?
 
-  private let voice = AppleVoiceSession()
+  private let voice = AppleVoiceSession(toneFocus: { token, id, active in
+    CallTones.shared.speechChanged(token, id: id, active: active)
+  })
   private var ringObserver: NSObjectProtocol?
 
   private static var canShare: Bool {
@@ -61,7 +63,7 @@ public final class PepperIrohModule: Module {
   public func definition() -> ModuleDefinition {
     let sending = SendWindow()
     let voice = self.voice
-    let toneOwner = UUID()
+    let toneOwner = voice.toneOwner
     Name("PepperIroh")
     Constant("groupVoiceSupported") { AppleVoiceSession.groupVoiceSupported }
     Constant("voiceContinuationSupported") {
@@ -259,6 +261,11 @@ public final class PepperIrohModule: Module {
     }
     AsyncFunction("voiceMute") { (id: String, muted: Bool, promise: Promise) in
       voice.mute(id, muted: muted) { promise.resolve($0) }
+    }
+    AsyncFunction("voiceRing") { (id: String, expires: Double, promise: Promise) in
+      DispatchQueue.main.async {
+        promise.resolve(CallTones.shared.play(toneOwner, id: id, name: "incoming", expiresAt: expires))
+      }
     }
     AsyncFunction("voiceTone") { (id: String, cue: String, promise: Promise) in
       DispatchQueue.main.async { promise.resolve(CallTones.shared.play(toneOwner, id: id, name: cue)) }

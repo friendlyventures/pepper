@@ -85,6 +85,8 @@ final class AppleVoiceSession {
   private let cameraPermission: AppleCamera.Permission
   private let authorized: () -> Bool
   private let requestAccess: (@escaping (Bool) -> Void) -> Void
+  let toneOwner = UUID()
+  private let toneFocus: (@MainActor (UUID, String, Bool) -> Void)?
   private let audioFocus: (UInt64, Bool) -> Void
   private let notifications: () -> NotificationCenter
   private let supportsGroups: Bool
@@ -103,6 +105,7 @@ final class AppleVoiceSession {
        supportsGroups: Bool = AppleVoiceSession.groupVoiceSupported,
        videoSupported: Bool = AppleVisualSession.supported,
        cameraPermission: AppleCamera.Permission = .system,
+       toneFocus: (@MainActor (UUID, String, Bool) -> Void)? = nil,
        audioFocus: @escaping (UInt64, Bool) -> Void = { _, _ in },
        notifications: @escaping () -> NotificationCenter = {
          #if os(macOS)
@@ -117,6 +120,7 @@ final class AppleVoiceSession {
     self.authorized = authorized
     self.requestAccess = requestAccess
     self.audioFocus = audioFocus
+    self.toneFocus = toneFocus
     self.notifications = notifications
   }
 
@@ -323,6 +327,7 @@ final class AppleVoiceSession {
   }
 
   private func startAudio(_ pending: Call, muted: Bool) -> Bool {
+    if let toneFocus { DispatchQueue.main.sync { toneFocus(toneOwner, pending.id, true) } }
     pending.claim = AppleAudioClaim.acquire()
     guard pending.claim != nil, authorized(),
           pending.lease.map({ $0 > .now }) ?? (pending.group == nil),
@@ -537,6 +542,7 @@ final class AppleVoiceSession {
     current.claim?.restore?()
     #endif
     current.claim = nil
+    if let toneFocus { DispatchQueue.main.async { [toneOwner] in toneFocus(toneOwner, current.id, false) } }
   }
 }
 
