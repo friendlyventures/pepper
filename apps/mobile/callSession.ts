@@ -74,6 +74,7 @@ export type VoiceEngine = Partial<Pick<import('./ringEnrollment').RingEngine,
   voiceScreen?(id: string, enabled: boolean): Promise<boolean>;
   voiceVisualStatus?(id: string): Promise<VisualStatus>;
   voiceTone?(id: string, cue: Cue): Promise<boolean>;
+  voiceRingOffer?(id: string, expiresAt: number, video: boolean): Promise<boolean>;
   voiceRing?(id: string, expiresAt: number): Promise<boolean>;
   voiceVideoSpeaker?(id: string): Promise<boolean>;
   voiceAudioRoute?(id: string): Promise<string>;
@@ -423,9 +424,14 @@ export function createCalls(binding: Binding) {
   let reconnectTone: ReturnType<typeof setTimeout> | undefined;
   function play(id: string, cue: Cue) {
     const live = snapshot?.active;
-    if (cue === 'incoming' && live?.id === id && engine.voiceRing && Number.isSafeInteger(live.expiresAt)) {
-      void engine.voiceRing(id, live.expiresAt).catch(() => false);
-      return;
+    if (cue === 'incoming' && live?.id === id && Number.isSafeInteger(live.expiresAt)) {
+      const alert = engine.voiceRingOffer
+        ? engine.voiceRingOffer(id, live.expiresAt, live.mode === 'video')
+        : engine.voiceRing?.(id, live.expiresAt);
+      if (alert) {
+        void alert.catch(() => false);
+        return;
+      }
     }
     void engine.voiceTone?.(id, cue).catch(() => false);
   }
