@@ -19,7 +19,7 @@ const group = (id, op, value, detail) => ipcRenderer.invoke('runtime:voice', 'gr
 let visualReady = false;
 let cameraReady = false;
 let screenReady = false;
-if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera, screen) => {
+if (voice === 'visual') ipcRenderer.on('runtime:visual-ready', (_, ready, camera, screen = process.platform === 'win32') => {
   visualReady = ready === true;
   cameraReady = visualReady && camera === true;
   screenReady = visualReady && screen === true;
@@ -63,7 +63,7 @@ module.exports = {
           return true;
         },
         voiceScreenIntent(id) {
-          if (!visualReady || !navigator.userActivation.isActive) return false;
+          if (!screenReady || !navigator.userActivation.isActive) return false;
           void ipcRenderer.invoke('runtime:voice', 'screenIntent', id).catch(() => {});
           return true;
         },

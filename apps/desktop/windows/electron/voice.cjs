@@ -334,13 +334,18 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
       const account = accepted?.id === id ? accepted : undefined;
       const session = { id, phase: 'opening', paired: account?.endpoint };
       accepted = undefined;
+      // A native audio answer can acquire video later. Reserve the pipes
+      // when spawning this caller, but wait for an authenticated offer pair
+      // and a successful upgrade before using them. No owner in audio open.
+      const dormant = op === 'open' && value && host && Number.isFinite(account?.sent) &&
+        account.direction === 'outgoing' && !account.accepted.ringEvent && !account.accepted.peerMedia;
       session.worker = worker(binary, launch, () => {
         session.group?.dispose();
         active = undefined;
         if (!session.group) tones?.close(id, true);
         if (session.picking) audio.cancel();
         if (session.phase === 'live') onLive(false);
-      }, op === 'openMedia' ? host?.broker : undefined);
+      }, op === 'openMedia' || dormant ? host?.broker : undefined);
       active = session;
       if (op === 'groupOpen') {
         session.group = require('./voice-group.cjs').groupSession(id, session.worker, () => {
@@ -360,7 +365,7 @@ function createVoice(binary, allowed, focused, onLive, launch = spawn, audio, ho
           throw unavailable();
         }
         open.media = host.owner();
-      } else if (account && value && host && Number.isFinite(account.sent)) {
+      } else if (dormant) {
         // The answering device may still be in its native audio call.
         // Pin the offer exchange now, before the peer acquires visuals.
         session.dormant = mediaSession(account, value, host, session.worker.visual, { dormant: true });

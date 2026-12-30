@@ -161,6 +161,13 @@ function broker(window, [,,, input, output], control, create = require('./linux-
   }
 
   async function request(command) {
+    if (command.op === 'detach') {
+      // Account retirement is permanent. Stop locally even if the native
+      // acknowledgement is lost. Keep the voice process and its FIFO alive.
+      if (!closed) expire();
+      try { return await control(command); }
+      finally { close(); }
+    }
     if (closed) return failed;
     if (command.op === 'scene') {
       const rect = valid() && (remote || local?.kind === 1) ? command.rect : null;
