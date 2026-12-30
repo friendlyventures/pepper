@@ -34,6 +34,10 @@ With Pepper Node 1.1.4 or later, **Incoming voice calls** is selected by default
 
 Each phone has its own switch. Turning off incoming calls keeps message notifications on. Turning off message notifications also stops background calls. Calls can appear on the lock screen. Your microphone stays off until you answer.
 
+With **Previews** on, the incoming call screen can show the caller’s name after Pepper verifies the call. Android can also show their saved notification picture. On iPhone, the name can appear while locked even with notification previews set to **When Unlocked**. Choose **No previews** in Pepper to hide caller details and clear the phone’s local caller directory.
+
+If Android didn’t ring, check **Settings → Notifications → Calls on this device**. When available, the note below the switch shows what happened to the last call alert on this phone. It doesn’t record names, numbers or conversations.
+
 You can answer or decline a voice call from the lock screen. Answer on one device and the others stop ringing. Pepper plays progress sounds as calls ring, connect, reconnect and end. System calls use your phone’s ringtone. Focus, Do Not Disturb and notification settings can silence calls. If the switch is missing or setup hasn’t finished, keep Pepper open to receive calls.
 
 ## Video calls and screen sharing
