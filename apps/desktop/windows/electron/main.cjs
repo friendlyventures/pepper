@@ -136,11 +136,6 @@ async function start() {
 }
 
 async function runSmoke(page) {
-  if (linux) {
-    const probe = await require('./linux-video.cjs').probe();
-    if (!probe.send || !probe.receive) throw new Error('Linux sandboxed H.264 loopback failed');
-    console.log('Verified Linux sandboxed H.264 loopback');
-  }
   if (linux && app.isPackaged) {
     const { safeStorage } = require('electron');
     const value = require('node:crypto').randomUUID();
@@ -549,6 +544,11 @@ async function runSmoke(page) {
   await click(back);
   await waitFor(`${query('.win-search input')}?.value === 'pier' &&
     ${query('.win-result[aria-current=true] bdi')}?.textContent === 'Jo Bennett'`);
+  if (linux) {
+    const probe = await require('./linux-video.cjs').probe();
+    if (!probe.send || !probe.receive) throw new Error('Linux sandboxed H.264 loopback failed');
+    console.log('Verified Linux sandboxed H.264 loopback');
+  }
   console.log('Pepper smoke test passed');
   app.exit(0);
 }
