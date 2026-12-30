@@ -9,13 +9,13 @@ export { desktopLink, parseDesktopLink } from './invitationLink';
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const isCode = (value: unknown): value is string => typeof value === 'string' && /^[0-9]{6}$/.test(value);
 
-type DesktopPlatform = 'macos' | 'windows';
+export type DesktopPlatform = 'macos' | 'windows' | 'linux';
 export type DesktopHello = { platform: DesktopPlatform; code: string; verifier: string };
 
 export async function inspectDesktop(endpoint: string): Promise<DesktopHello> {
   if (!isId(endpoint)) throw new Error('Invalid desktop link');
   const hello = await linkRequest<DesktopHello>(endpoint, 'hello', {});
-  if ((hello?.platform !== 'macos' && hello?.platform !== 'windows') || !isCode(hello.code) || !isId(hello.verifier)) {
+  if ((hello?.platform !== 'macos' && hello?.platform !== 'windows' && hello?.platform !== 'linux') || !isCode(hello.code) || !isId(hello.verifier)) {
     throw new Error('Invalid desktop response');
   }
   return { platform: hello.platform, code: hello.code, verifier: hello.verifier };

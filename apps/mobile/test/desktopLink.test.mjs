@@ -88,6 +88,19 @@ test('a scan only inspects the desktop, approval keeps the phone token and passk
   ]);
 });
 
+test('Linux sign-in confirms the exact platform shown on the phone', async () => {
+  const linux = { ...hello, platform: 'linux' };
+  responses['/v1/link/hello'] = () => linux;
+  const displayed = await inspectDesktop(endpoint);
+  assert.deepEqual(displayed, linux);
+  await assert.rejects(approveDesktop(device, endpoint, hello));
+  assert.equal(calls.at(-1).path, '/v1/link/hello');
+  await approveDesktop(device, endpoint, displayed);
+  assert.equal(calls.find(call => call.path === '/v1/link/start').body.platform, 'linux');
+  responses['/v1/link/hello'] = () => ({ ...hello, platform: 'other' });
+  await assert.rejects(inspectDesktop(endpoint));
+});
+
 test('a changed comparison, a different passkey account or a reflected phone token blocks approval', async () => {
   await assert.rejects(approveDesktop(device, endpoint, { ...hello, verifier: '0'.repeat(64) }));
   assert.equal(calls.at(-1).path, '/v1/link/hello');
