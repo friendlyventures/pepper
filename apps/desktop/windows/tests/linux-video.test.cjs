@@ -10,14 +10,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function setup(t, env = { DISPLAY: ':1' }) {
-  const tasks = [], sent = [], faults = [], choices = [];
+  const tasks = [], sent = [], faults = [], choices = [], drags = [];
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true,
-    getContentSize: () => [375, 510], webContents: { send: assert.fail, focus() {} },
+    getContentSize: () => [375, 510], webContents: {
+      send(...args) { drags.push(args); }, focus() {}, getZoomFactor: () => 1.25,
+    },
     contentView: {
       children: [],
       removeChildView(view) { this.children = this.children.filter(c => c !== view); },
-      addChildView(view) { this.children.push(view); },
+      addChildView(view) { this.removeChildView(view); this.children.push(view); },
     },
   });
   class WebContentsView {
@@ -44,6 +46,7 @@ function setup(t, env = { DISPLAY: ':1' }) {
       tasks.push(wc);
     }
     setBounds(b) { this.bounds = b; }
+    setBorderRadius(r) { this.radius = r; }
   }
   const electron = { WebContentsView, app: { commandLine: { getSwitchValue: () => env.ozone } },
     desktopCapturer: {
@@ -66,14 +69,14 @@ function setup(t, env = { DISPLAY: ':1' }) {
   const picture = mod.exports.create({ window, send(meta, bytes) { sent.push([meta, bytes]); return true; },
     fault: kind => faults.push(kind), keyframe() {} });
   t.after(() => picture.close());
-  return { tasks, sent, faults, choices, picture, window };
+  return { tasks, sent, faults, choices, picture, window, drags };
 }
 
 const metadata = { timestamp: 9, width: 640, height: 480, keyframe: true, kind: 1 };
 const bytes = Buffer.alloc(8, 7);
 
 test('Linux isolates decode from capture and never publishes a prior camera after reentry', async t => {
-  const { tasks, sent, faults, picture, window } = setup(t);
+  const { tasks, sent, faults, picture, window, drags } = setup(t);
   assert.equal(await picture.acquire('camera'), true);
   const [old] = tasks;
   old.emitPicture('packet', metadata, bytes);
@@ -109,6 +112,34 @@ test('Linux isolates decode from capture and never publishes a prior camera afte
   assert.equal(window.contentView.children.length, 0);
   picture.remote(0);
   assert.equal(receiver.closed, true);
+  assert.deepEqual(drags, []);
+});
+
+test('A movable camera tile stays inside the remote camera and cannot overlap call actions', async t => {
+  const { picture, window, tasks, drags } = setup(t);
+  await picture.acquire('camera');
+  picture.start('camera');
+  const scene = { x: 5, y: 40, width: 350, height: 350, zoom: 1, panX: 0, panY: 0 };
+  const preview = { x: 240, y: 200, width: 100, height: 140 };
+  const stack = () => window.contentView.children.map(v => tasks.indexOf(v.webContents));
+  picture.scene(scene);
+  assert.deepEqual(stack(), [0]);
+  picture.remote(1);
+  picture.scene({ ...scene, preview });
+  assert.deepEqual(stack(), [1, 0]);
+  const tile = window.contentView.children[1];
+  assert.equal(tile.bounds.x, 245);
+  assert.equal(tile.bounds.y, 240);
+  tile.webContents.emit('before-mouse-event', { preventDefault() {} },
+    { type: 'mouseDown', button: 'left', x: 10, y: 5 });
+  assert.deepEqual(drags, [['picture:preview', 'mouseDown', 200, 164]]);
+  picture.scene({ ...scene, preview: { ...preview, y: 220 } });
+  assert.deepEqual(stack(), [1]);
+  picture.remote(2);
+  picture.scene({ ...scene, preview });
+  assert.deepEqual(stack(), [2]);
+  picture.scene(null);
+  assert.deepEqual(stack(), []);
 });
 
 test('A single desktop source still requires explicit choice and cannot be released after stop', async t => {

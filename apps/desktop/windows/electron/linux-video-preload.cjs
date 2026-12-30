@@ -176,6 +176,14 @@ function capture(camera) {
         } else if (action === 'force') requestKey();
         else if (action === 'ack') pending = Math.max(0, pending - 1);
       });
+      if (camera) {
+        canvas().style.transform = 'scaleX(-1)';
+        canvas().style.objectFit = 'cover';
+        ipc.on('picture', (_, action, tile) => {
+          if (action !== 'preview') return;
+          canvas().style.cursor = tile ? 'grab' : 'default';
+        });
+      }
       return true;
     } catch { reset(); return false; }
   });
@@ -198,6 +206,7 @@ function display() {
     }
     if (op !== 'frame') return;
     try {
+      target.style.objectFit = meta.kind === 1 ? 'cover' : 'contain';
       if (!decoder || width !== meta.width || height !== meta.height) {
         if (!meta.keyframe) return reset();
         decoder?.close();

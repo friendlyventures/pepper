@@ -5,6 +5,9 @@ ipcRenderer.on('runtime:resume', () => window.dispatchEvent(new Event('pepper-re
 if (process.platform === 'linux') ipcRenderer.on('picture:pan', (_event, type, x, y) => {
   document.dispatchEvent(new CustomEvent('pepper-picture-pan', { detail: { type, x, y } }));
 });
+if (process.platform === 'linux') ipcRenderer.on('picture:preview', (_event, type, x, y) => {
+  document.dispatchEvent(new CustomEvent('pepper-preview-pan', { detail: { type, x, y } }));
+});
 window.addEventListener('online', event => {
   if (event.isTrusted) ipcRenderer.send('runtime:online');
 });

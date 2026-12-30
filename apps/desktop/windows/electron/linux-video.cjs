@@ -162,19 +162,34 @@ function create({ window, send, fault, keyframe }) {
   let source, waiting = true, outstanding = 0;
   const live = () => !retired && visible(window);
 
+  // A camera preview never crosses into the decoder or the app. The
+  // validated inset is relative to the picture and may not cover controls.
+  function inset() {
+    if (remoteKind !== 1 || !rect?.preview || source !== 'camera' || !started) return;
+    const { x, y, width, height } = rect.preview;
+    if ([x, y, width, height].every(Number.isSafeInteger) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
+        x + width <= rect.width && y + height <= rect.height) return { x: rect.x + x, y: rect.y + y, width, height };
+  }
+
   function refresh() {
     for (const task of [display, local]) {
       if (!task || !live()) continue;
-      const shown = !!rect && (remoteKind ? task === display : task === local && source === 'camera' && started);
-      if (!shown) {
+      const tile = task === local && inset();
+      const place = tile || (task === display || (!remoteKind && source === 'camera' && started) ? rect : null);
+      if (!place) {
         if (task === local && source === 'screen' && !started) continue;
         window.contentView.removeChildView(task.view);
         continue;
       }
-      const { width, height, x, y } = rect;
+      const { width, height, x, y } = place;
       task.view.setBounds({ x, y, width, height });
-      if (!window.contentView.children.includes(task.view)) window.contentView.addChildView(task.view);
+      const stack = window.contentView.children;
+      if (!stack.includes(task.view) || (tile && stack.at(-1) !== task.view)) window.contentView.addChildView(task.view);
       if (task === display) task.send('scene', rect);
+      else {
+        task.view.setBorderRadius(tile ? 14 : 0);
+        task.send('preview', !!tile);
+      }
     }
   }
 
@@ -203,6 +218,21 @@ function create({ window, send, fault, keyframe }) {
       task.send('ack');
       if (!ok) task.send('force');
     }, fail);
+    if (kind === 'camera') {
+      let dragging = false;
+      task.view.webContents.on('before-mouse-event', (event, mouse) => {
+        if (!live() || local !== task || !window.isFocused()) return;
+        if (mouse.type === 'mouseUp') window.webContents.focus();
+        if (!inset()) { dragging = false; return; }
+        if (mouse.type === 'mouseDown') dragging = mouse.button === 'left';
+        if (!dragging || !['mouseDown', 'mouseMove', 'mouseUp'].includes(mouse.type)) return;
+        event.preventDefault();
+        const factor = window.webContents.getZoomFactor();
+        window.webContents.send('picture:preview', mouse.type,
+          (mouse.x + rect.preview.x) / factor, (mouse.y + rect.preview.y) / factor);
+        if (mouse.type === 'mouseUp') dragging = false;
+      });
+    }
     // getDisplayMedia requires a focused document and transient activation.
     // Only the broker can reach this call, after validating screen consent.
     if (kind === 'screen') {
