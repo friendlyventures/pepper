@@ -796,8 +796,9 @@ function retiredBot(person: Person) {
   return person.bot && (!person.bot.assigned || person.bot.blocked || person.bot.status === 'removed');
 }
 
-export function dismissDraftPreview(peer: string, body: string) {
-  db.runSync("UPDATE composer_drafts SET skipPreview=1 WHERE peer=? AND json_extract(draft,'$.body')=?", peer, body);
+export function dismissDraftPreview(device: Device, peer: string, body: string) {
+  db.runSync(`UPDATE composer_drafts SET skipPreview=1 WHERE peer=? AND json_extract(draft,'$.body')=?
+    AND EXISTS (SELECT 1 FROM device WHERE json_extract(account,'$.id')=?)`, peer, body, device.account.id);
 }
 
 export function draftPreviewDismissed(peer: string, body: string) {

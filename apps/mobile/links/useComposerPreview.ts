@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { ChatsProps } from '../model';
 import type { PreparedPreview } from './composerPreview';
@@ -9,9 +9,12 @@ const inactive = () => () => {};
 // immediately before or after the corresponding controlled field change.
 export function useComposerPreview({ composerPreviews: store, conservePrefetch }: Pick<ChatsProps, 'composerPreviews' | 'conservePrefetch'>,
   peer: string, text: string, enabled: boolean) {
-  const [intent, setIntent] = useState<{ store: typeof store; peer: string; value: string }>();
+  const pending = useRef<{ store: typeof store; peer: string; value: string } | undefined>(undefined);
+  const [sequence, signalPaste] = useState(0);
   const paste = useCallback((value: string) => {
-    if (!conservePrefetch && store && enabled && value && value.length <= 4000) setIntent({ store, peer, value });
+    if (conservePrefetch || !store || !enabled || !value || value.length > 4000) return;
+    pending.current = { store, peer, value };
+    signalPaste(n => n + 1);
   }, [store, peer, enabled, conservePrefetch]);
   const entry = useSyncExternalStore(store?.subscribe ?? inactive, () => store?.get(peer));
   const current = enabled && entry && store?.current(peer, text);
@@ -19,22 +22,26 @@ export function useComposerPreview({ composerPreviews: store, conservePrefetch }
     if (entry && enabled && !current) store?.clear(peer);
   }, [entry, current, enabled, peer, store]);
   useEffect(() => {
+    const intent = pending.current;
     if (!intent) return;
     if (!enabled || conservePrefetch || !store || store !== intent.store || peer !== intent.peer || store.match(peer, text, intent.value)) {
-      setIntent(undefined);
+      pending.current = undefined;
     }
-  }, [intent, enabled, peer, text, store, conservePrefetch]);
+  }, [sequence, enabled, peer, text, store, conservePrefetch]);
   // Edits cannot extend the lifetime of an unmatched paste.
   useEffect(() => {
+    const intent = pending.current;
     if (!intent) return;
-    const timer = setTimeout(() => setIntent(last => last === intent ? undefined : last), 350);
+    const timer = setTimeout(() => {
+      if (pending.current === intent) pending.current = undefined;
+    }, 350);
     return () => clearTimeout(timer);
-  }, [intent]);
+  }, [sequence]);
   return {
     card: current ? current.card : undefined,
     paste,
     dismiss() { store?.dismiss(peer, text); },
-    clear() { setIntent(undefined); store?.clear(peer); },
+    clear() { pending.current = undefined; store?.clear(peer); },
     submission(body: string): PreparedPreview | undefined {
       return store?.current(peer, body);
     },

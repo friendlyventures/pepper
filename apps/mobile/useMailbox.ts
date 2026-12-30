@@ -289,7 +289,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
-  const composerPreviews = useMemo(() => createComposerPreviews(null, mail.dismissDraftPreview), [device]);
+  const composerPreviews = useMemo(() => createComposerPreviews(null, (peer, text) =>
+    mail.dismissDraftPreview(device, peer, text)), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
   const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
   const [unmetered, setUnmetered] = useState(false);
