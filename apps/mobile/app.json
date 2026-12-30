@@ -2,7 +2,7 @@
   "expo": {
     "name": "Pepper",
     "slug": "pepper",
-    "version": "1.1.10",
+    "version": "1.1.11",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -83,7 +83,7 @@
       "favicon": "./assets/favicon.png"
     },
     "scheme": "pepper",
-    "runtimeVersion": "pepper-ios-1.1.10",
+    "runtimeVersion": "pepper-ios-1.1.11",
     "updates": {
       "checkAutomatically": "NEVER",
       "url": "https://updates.peppermessenger.com/updates",
