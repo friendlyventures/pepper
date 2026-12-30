@@ -24,7 +24,7 @@ public final class PepperActionsModule: Module {
       let cycle = Locale.autoupdatingCurrent.hourCycle
       return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
     }
-    Events("onImagePaste", "onVoiceEnd", "onAssistantRequest")
+    Events("onImagePaste", "onTextPaste", "onVoiceEnd", "onAssistantRequest")
     AsyncFunction("takeAssistantRequest") { [weak self] () -> [String: String]? in
       MainActor.assumeIsolated {
         // Subscribe and drain atomically so a shortcut arriving during JS
@@ -190,7 +190,9 @@ public final class PepperActionsModule: Module {
       self.pastes.removeValue(forKey: tag)?.detach()
       guard enabled else { return true }
       guard let view = self.appContext?.findView(withTag: tag, ofType: UIView.self),
-            let paste = ImagePaste(view, importer: DraftMedia.importer(), emit: { [weak self] images, skipped in
+            let paste = ImagePaste(view, importer: DraftMedia.importer(), pastedText: { [weak self] text in
+              self?.sendEvent("onTextPaste", ["tag": tag, "text": text])
+            }, emit: { [weak self] images, skipped in
               self?.sendEvent("onImagePaste", ["tag": tag, "images": images, "skipped": skipped])
             }) else { return false }
       self.pastes[tag] = paste

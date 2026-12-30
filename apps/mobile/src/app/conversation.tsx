@@ -64,6 +64,9 @@ import { editMentions, gifCompletion, insertMention, maxMentions, mentionMember,
 import { InlineGifPanel } from '../../screens/InlineGifPanel';
 import { gifQuery, useInlineGif, type GifItem } from '../../inlineGif';
 import { TypingIndicator, typingBubbleHeight } from '../../TypingBubble';
+import { useComposerPreview } from '../../links/useComposerPreview';
+import { ComposerLinkPreview } from '../../screens/ComposerLinkPreview';
+import { useTextPaste } from '../../screens/useImagePaste';
 import { usePhotoDraft } from '../../screens/PhotoDraft';
 import { discardDraftExports, prepareDraftSend, prepareOriginalFile } from '../../mobileMediaExport';
 import { discardOriginal } from '../../mobileLargeFiles';
@@ -1429,6 +1432,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   };
   const botTarget = editing ? undefined : contact?.group?.members.find(p => p.bot &&
     (p.id === reply?.sender || mentions?.some(m => m.id === p.id)));
+  const previewEnabled = interactive && allowMedia && !covered && !editing && !hasMedia && !botTarget && !gifMode;
+  const linkPreview = useComposerPreview(chat, peer, text, previewEnabled);
+  useTextPaste(input, previewEnabled, linkPreview.paste);
   const error = editing?.error ?? sendError;
   // Leaving the conversation cancels a pending choice. Switching apps
   // while a selected GIF downloads is still part of the same send.
@@ -1731,7 +1737,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         ? [chat.sendAttachment(peer, body, replyTo, attachment, mentions)]
         : photos.length && sendPhotos
         ? sendPhotos(peer, body, replyTo, prepared ?? photos.map(photo => photo.image), mentions)
-        : [send(peer, body, replyTo, undefined, mentions)];
+        : [send(peer, body, replyTo, undefined, mentions, linkPreview.submission(body))];
+      linkPreview.clear();
       // The durable queue now owns any exported files, even if animation fails.
       original = undefined;
       prepared = undefined;
@@ -1786,6 +1793,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
     : null;
 
+  // Let the preview use the space above Send, including its hit target.
+  // Keep the input's wrapping width and flight origin exactly as before.
+  const expandEditor = !!linkPreview.card && !!action;
   return (
     <View testID="chat-detail" style={base.screen}>
       <View style={s.viewport} ref={stage} collapsable={false} onLayout={cancel}>
@@ -1868,7 +1878,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
               </View>
               <ComposerGesture scrollDraft={scrollDraft} releasing={extraHeight > 0}>
                 <View style={[s.compose, !rail && s.column, leading && s.leading, composerInsets]}>
-                  <View style={[s.editor, leading && s.leading]}>
+                  <View style={[s.editor, leading && s.leading,
+                    expandEditor && (leading ? { marginLeft: -capsuleSpace } : { marginRight: -capsuleSpace })]}>
                     {editing ? <IconButton compact testID="cancel-edit" label="Cancel edit" name="xmark" disabled={editing.saving} onPress={cancelEdit} />
                       : file.active ? <IconButton compact label={file.pending?.kind === 'voice' ? 'Cancel recording' : 'Remove attachment'}
                         name="xmark" onPress={() => { file.discard(); setError(''); }} />
@@ -1877,7 +1888,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         : activeTray ? 'Close photos' : 'Add photo'}
                       name="plus" disabled={gifMode || (!activeTray && (exporting || draft.original || (!!contact.bot && slots.length > 0)))} iconStyle={addStyle} onPress={draft.toggle} />}
                     <View style={s.field}>
-                      <View pointerEvents="none" style={[s.fieldSurface, { top: -extraHeight }, action && (leading ? { left: -capsuleSpace } : { right: -capsuleSpace })]}>
+                      <View pointerEvents="none" style={[s.fieldSurface, { top: -extraHeight }, action && !expandEditor && (leading ? { left: -capsuleSpace } : { right: -capsuleSpace })]}>
                         {/* The launch height must be correct on the React commit,
                             before the first UI-thread frame. */}
                         {surfaceProgress && <Animated.View style={surfaceInset} />}
@@ -1885,6 +1896,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           <ControlSurface radius={20} fallback={color.surface} />
                         </View>
                       </View>
+                      {linkPreview.card && <ComposerLinkPreview key={linkPreview.card.href}
+                        card={linkPreview.card} dismiss={linkPreview.dismiss} color={color}
+                        compact={!!reply || scrollDraft || activeTray} reduceMotion={reduceMotion} />}
                       {editing && <View style={s.editHeader}>
                         <SymbolView name="pencil" size={15} tintColor={color.primary} />
                         <Text style={s.editLabel}>{editing.saving ? 'Saving…' : editCaption ? 'Edit caption' : 'Edit message'}</Text>
@@ -1901,7 +1915,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         toggleMotion={pick => { draft.toggleMotion(pick); setError(''); }}
                         changeQuality={(ids, choice) => { draft.changeQuality(ids, choice); setError(''); }}
                         flightIndex={flightIndex} thumbnail={thumbnail} remove={draft.remove} setPreviewing={draft.setPreviewing} />}
-                      <View style={[s.inputRow, !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
+                      <View style={[s.inputRow, expandEditor && (leading ? { marginLeft: capsuleSpace } : { marginRight: capsuleSpace }),
+                        !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
                         const height = event.nativeEvent.layout.height;
                         if (height && !text && !idleHeight) setIdleHeight(height);
                         // Only a full-height draft needs its own vertical pan.
