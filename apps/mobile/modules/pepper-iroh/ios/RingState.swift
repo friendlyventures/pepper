@@ -185,11 +185,11 @@ struct RingState {
     presentationSent = send()
   }
 
-  // Deadlines come from the same fixed-duration ringing window. A later
-  // one can be a redial, never evidence that the first call has ended.
+  // Expiries from different homes cannot order calls. A distinct live
+  // event can wait for the previous worker to confirm the remote end.
   func canQueue(_ next: RingInvite) -> Bool {
     !terminal && !answered && (phase == .resolving || phase == .ringing) &&
-      next.event != invite.event && next.expires > invite.expires
+      next.event != invite.event
   }
 
   mutating func answer(now: UInt64) -> Bool {

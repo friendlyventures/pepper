@@ -17,6 +17,7 @@ static OSStatus fakeRender(void *, AudioUnitRenderActionFlags *, const AudioTime
 static PepperVoiceIO *active;
 static int starts, closes;
 static dispatch_semaphore_t connecting, finish;
+static dispatch_group_t transports;
 static int16_t captured[frame];
 static int frames;
 static bool audioReady;
@@ -115,15 +116,22 @@ void test_pcm(void) {
   starts = 0;
   connecting = dispatch_semaphore_create(0);
   finish = dispatch_semaphore_create(0);
+  transports = dispatch_group_create();
 }
 
 void wait_connecting(void) {
   assert(dispatch_semaphore_wait(connecting, dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC)) == 0);
 }
 void unblock(void) { dispatch_semaphore_signal(finish); }
+void wait_for_close(void) {
+  assert(dispatch_group_wait(transports, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0);
+}
 int start_count(void) { return starts; }
 int close_count(void) { return closes; }
-uint64_t pepper_voice_create(const char *id, bool caller) { return 1 + closes; }
+uint64_t pepper_voice_create(const char *id, bool caller) {
+  dispatch_group_enter(transports);
+  return 1 + closes;
+}
 char *pepper_voice_offer(uint64_t handle) { return strdup("local"); }
 void pepper_iroh_free(char *json) { free(json); }
 bool pepper_voice_connect(uint64_t handle, const char *offer) {
@@ -159,11 +167,15 @@ bool pepper_voice_connect_observed(uint64_t handle, const char *offer) {
 }
 bool pepper_voice_mute(uint64_t handle, bool muted) { return true; }
 bool pepper_voice_alive(uint64_t handle) { return false; }
-void pepper_voice_close(uint64_t handle) { ++closes; active = NULL; }
+void pepper_voice_close(uint64_t handle) {
+  ++closes;
+  active = NULL;
+  dispatch_group_leave(transports);
+}
 
 static _Atomic bool lateReservation;
 static bool transportMuted;
-uint64_t pepper_group_create(void) { transportMuted = false; return 1000 + closes; }
+uint64_t pepper_group_create(void) { dispatch_group_enter(transports); transportMuted = false; return 1000 + closes; }
 char *pepper_group_offer(uint64_t handle, uint8_t slot, const char *id, bool caller) {
   assert(handle >= 1000 && (slot == 1 || slot == 2));
   if (slot == 1 && !caller) {
@@ -200,4 +212,4 @@ bool pepper_group_playout(uint64_t handle, int16_t *pcm, size_t n) {
   assert(active && active->group);
   return pepper_voice_playout(handle, pcm, n);
 }
-void pepper_group_close(uint64_t handle) { assert(!active && handle >= 1000); ++closes; }
+void pepper_group_close(uint64_t handle) { assert(!active && handle >= 1000); ++closes; dispatch_group_leave(transports); }

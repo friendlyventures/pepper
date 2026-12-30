@@ -299,7 +299,7 @@ pub(super) fn run(live: &dyn Fn() -> bool, deliver: &mut Sink<'_>) -> Result<()>
                 .ok_or(E_INVALIDARG)?;
             (size, &rotated)
         };
-        if !deliver(size, data) {
+        if !deliver(size, data, false) {
             break;
         }
     }

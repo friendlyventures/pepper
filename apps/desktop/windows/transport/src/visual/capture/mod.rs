@@ -88,10 +88,8 @@ fn parent() -> Option<u32> {
     }
 }
 
-fn visible(owner: u64, pid: u32) -> bool {
-    let Ok(raw) = usize::try_from(owner) else {
-        return false;
-    };
+fn owner_window(owner: u64, pid: u32) -> Option<HWND> {
+    let raw = usize::try_from(owner).ok()?;
     let hwnd = HWND(raw as *mut _);
     let mut actual = 0;
     unsafe {
@@ -103,12 +101,19 @@ fn visible(owner: u64, pid: u32) -> bool {
             && GetAncestor(hwnd, GA_ROOT) == hwnd
             && IsWindowVisible(hwnd).as_bool()
     }
+    .then_some(hwnd)
+}
+
+// A minimized window retains WS_VISIBLE. Keep the audio session valid, but
+// stop the picker and both capture sources even before Electron sends Off.
+fn visible(owner: u64, pid: u32) -> bool {
+    owner_window(owner, pid).is_some_and(|hwnd| unsafe { !IsIconic(hwnd).as_bool() })
 }
 
 /// Both values originate in Electron main. A renderer cannot nominate a
 /// parent. Check the actual broker ancestry once, then the HWND on every tick.
 pub fn valid_owner(owner: u64, parent_pid: u32) -> bool {
-    visible(owner, parent_pid) && parent() == Some(parent_pid)
+    owner_window(owner, parent_pid).is_some() && parent() == Some(parent_pid)
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -119,7 +124,7 @@ impl Drop for Reservation {
     }
 }
 
-type Sink<'a> = dyn FnMut(Size, &[u8]) -> bool + 'a;
+type Sink<'a> = dyn FnMut(Size, &[u8], bool) -> bool + 'a;
 
 /// Run after Foundation::start on a dedicated broker MTA. The caller owns the
 /// encoder. Bind current to this one call, generation, source and epoch and
@@ -130,7 +135,7 @@ pub fn run(
     parent_pid: u32,
     current: impl Fn() -> bool,
     repair: impl Fn() -> bool,
-    mut frame: impl FnMut(Size, &[u8], u64) -> bool,
+    mut frame: impl FnMut(Size, &[u8], u64, bool) -> bool,
 ) -> Result<()> {
     if !std::env::args_os()
         .nth(1)
@@ -148,12 +153,12 @@ pub fn run(
     let live = || current() && visible(owner, parent_pid);
     let start = Instant::now();
     let mut last = 0;
-    let mut deliver = |size: Size, nv12: &[u8]| {
+    let mut deliver = |size: Size, nv12: &[u8], repeat: bool| {
         if !live() || !size.valid() || nv12.len() != size.nv12() {
             return false;
         }
         last = (start.elapsed().as_micros() as u64).max(last + 1);
-        frame(size, nv12, last)
+        frame(size, nv12, last, repeat)
     };
     if screen {
         screen::run(owner, parent_pid, &live, &repair, &mut deliver)

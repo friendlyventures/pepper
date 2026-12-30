@@ -213,3 +213,127 @@ fn retired_screen_requests_fresh_direct_without_dropping_audio_or_republishing()
     wait(|| video_read(b.0).is_some_and(|(m, data)| m.generation == 2 && data == IDR));
     audio(&a, &b);
 }
+
+#[test]
+fn static_share_keeps_the_first_picture_across_decoder_attach_but_not_reshare() {
+    let _guard = DEVICES.lock().unwrap();
+    let a = Device::open(true, true);
+    let b = Device::open(false, true);
+    thread::scope(|s| {
+        let answer = s.spawn(|| b.connect(&a));
+        assert!(a.connect(&b));
+        assert!(answer.join().unwrap());
+    });
+    wait(|| info(a.0)["ready"] == true && info(b.0)["ready"] == true);
+    let first = Metadata {
+        generation: 1,
+        epoch: select(a.0, 1, "screen").unwrap(),
+        timestamp_us: 1,
+        width: 16,
+        height: 16,
+        kind: 2,
+        keyframe: 1,
+    };
+    assert!(video_send(a.0, first, IDR));
+    wait(|| visual::pending(b.0) == 1);
+    let previous = info(b.0)["remoteEpoch"].clone();
+    // A newly attached decoder asks for an IDR before its first pull.
+    assert!(video(b.0, r#"{"op":"keyframe","generation":1}"#).is_some());
+    assert!(video_read(b.0).is_some_and(|(meta, bytes)| meta.epoch == previous && bytes == IDR));
+    assert!(video_send(
+        a.0,
+        Metadata {
+            timestamp_us: 2,
+            ..first
+        },
+        IDR
+    ));
+    wait(|| visual::pending(b.0) == 1);
+    assert!(select(a.0, 1, "off").is_some());
+    let next = select(a.0, 1, "screen").unwrap();
+    wait(|| info(b.0)["remoteEpoch"] != previous && info(b.0)["remote"] == "screen");
+    assert!(video_read(b.0).is_none());
+    assert!(!video_send(
+        a.0,
+        Metadata {
+            timestamp_us: 3,
+            ..first
+        },
+        IDR
+    ));
+    assert!(video_send(
+        a.0,
+        Metadata {
+            epoch: next,
+            ..first
+        },
+        IDR
+    ));
+    wait(|| video_read(b.0).is_some_and(|(meta, data)| meta.epoch != previous && data == IDR));
+}
+
+#[test]
+fn pulling_a_stalled_screen_retries_an_unanswered_repair() {
+    use pepper_relays::voice::video::{Event, Frame as Picture, Kind, Source};
+    let _guard = DEVICES.lock().unwrap();
+    let receiver = Device::open(false, true);
+    RUNTIME.as_ref().unwrap().block_on(async {
+        let source =
+            VoiceEndpoint::bind_video_loopback(ID.to_str().unwrap(), 1, Duration::from_secs(5))
+                .await
+                .unwrap();
+        let offer = Offer::encode(&source.addr()).unwrap();
+        let (peer, addr) = Offer::parse(receiver.1.as_bytes()).unwrap();
+        let call = lookup(receiver.0).unwrap();
+        let (connection, connected) = tokio::join!(
+            source.connect(Role::Caller, peer, addr),
+            call.connect(offer.as_bytes(), false)
+        );
+        connected.unwrap();
+        let connection = connection.unwrap();
+        let mut track = connection.start_video().unwrap();
+        assert_eq!(track.recv().await.unwrap(), Event::Ready);
+        track.set_source(Source::Live(Kind::Screen)).unwrap();
+        wait(|| info(receiver.0)["remote"] == "screen");
+        assert!(video(receiver.0, r#"{"op":"keyframe","generation":1}"#).is_some());
+        assert_eq!(track.recv().await.unwrap(), Event::KeyframeRequested);
+        // The encoder missed the first request and the screen no longer changes.
+        let repair = timeout(Duration::from_millis(1500), async {
+            loop {
+                assert!(video_read(receiver.0).is_none());
+                tokio::select! {
+                    result = track.recv() => return result.unwrap(),
+                    _ = sleep(Duration::from_millis(15)) => {},
+                }
+            }
+        })
+        .await
+        .expect("no second request while the decoder waited");
+        assert_eq!(repair, Event::KeyframeRequested);
+        track
+            .send(Picture {
+                kind: Kind::Screen,
+                width: 16,
+                height: 16,
+                timestamp_us: 1,
+                keyframe: true,
+                data: IDR.to_vec(),
+            })
+            .unwrap();
+        wait(|| video_read(receiver.0).is_some_and(|(m, bytes)| m.keyframe == 1 && bytes == IDR));
+
+        // The restored still must not become a periodic screen grab.
+        let quiet = timeout(Duration::from_millis(750), async {
+            loop {
+                assert!(video_read(receiver.0).is_none());
+                tokio::select! {
+                    result = track.recv() => return result,
+                    audio = connection.recv() => connection.send(&audio.unwrap()).unwrap(),
+                    _ = sleep(Duration::from_millis(15)) => {},
+                }
+            }
+        })
+        .await;
+        assert!(quiet.is_err(), "unexpected video feedback: {quiet:?}");
+    });
+}

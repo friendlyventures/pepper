@@ -191,16 +191,25 @@ export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false)
     const timer = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [timing]);
+  const name = peer?.name ?? 'Unknown contact';
+  const video = !call.room && hasRenderer && calls.video === true && call.kind === 'video';
+  const status = ended ? 'Call ended' : callStatus(call, now, visual.sending);
+  // The avatar stage has space for the share state. Keep the clock and
+  // route in the header, and retain the standalone status for overlays.
+  const share = call.phase === 'active' && !call.minimized && visual.sharing && visual.remote === 'off'
+    ? visual.sending : undefined;
   return {
     visual, width, height, saved,
-    peer, name: peer?.name ?? 'Unknown contact', ended, output,
+    peer, name, ended, output, status,
+    stageTitle: visual.remote === 'screen' ? 'Screen from ' + name : name,
+    stageStatus: share ? callStatus(call, now) : status,
+    subtitle: call.phase === 'incoming' ? status : share ?? (video ? 'Video call' : 'Voice call'),
     incoming: !ended && call.phase === 'incoming',
     canMute: !ended && (call.phase === 'active' || call.phase === 'reconnecting' || call.phase === 'connecting'),
     roster: call.room && !ended ? groupCallRoster(peer, account.id, call.room, call.phase) : [],
     leave: call.phase === 'incoming' ? 'Decline' : call.room ? 'Leave' : 'End call',
     answer: call.room ? 'Join' : call.kind === 'video' ? 'Audio only' : 'Answer',
-    video: !call.room && hasRenderer && calls.video === true && call.kind === 'video',
-    status: ended ? 'Call ended' : callStatus(call, now, visual.sending),
+    video,
   };
 }
 

@@ -2,6 +2,7 @@ package com.friendlyventures.pepper.iroh
 
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,6 +13,9 @@ fun main() {
   val events = LinkedBlockingQueue<String>()
   val generation = AtomicLong(0)
   val allowed = AtomicBoolean(false)
+  val activating = CountDownLatch(1)
+  val resumeActivation = CountDownLatch(1)
+  val hold = AtomicBoolean(false)
   val control = object : VideoTransport {
     var epoch = 0
     var local = "off"
@@ -24,6 +28,10 @@ fun main() {
           if (generation.get() != cmd.getLong("generation")) return null
           local = cmd.getString("source")
           result.put("epoch", ++epoch)
+          if (local == "camera" && hold.compareAndSet(true, false)) {
+            activating.countDown()
+            check(resumeActivation.await(2, TimeUnit.SECONDS))
+          }
         }
         "status" -> result.put("generation", generation.get()).put("ready", generation.get() > 0)
           .put("local", local).put("epoch", epoch)
@@ -82,9 +90,22 @@ fun main() {
     expect("hidden", "closed")
     check(!camera(2))
     session.resumeVisual()
+    // A pause can complete before an already queued camera request returns.
+    // Neither the request in flight nor a second queued one may start capture.
+    val results = LinkedBlockingQueue<Boolean>()
+    hold.set(true)
+    session.setCamera(2, true, false) { results.offer(it) }
+    check(activating.await(2, TimeUnit.SECONDS))
+    session.setCamera(2, true, false) { results.offer(it) }
+    session.pauseVisual()
+    session.resumeVisual()
+    resumeActivation.countDown()
+    repeat(2) { check(results.poll(2, TimeUnit.SECONDS) == false) { "stale camera request survived pause" } }
+    check(events.isEmpty() && session.status().local == 0)
     check(camera(2))
     expect("back")
   } finally {
+    resumeActivation.countDown()
     session.close()
   }
   expect("hidden", "closed")

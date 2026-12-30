@@ -98,7 +98,10 @@ internal class CallVideoSession(
   private val thread = HandlerThread("Pepper visual")
   private lateinit var worker: Handler
   private val closed = AtomicBoolean()
-  @Volatile private var paused = false
+  // A boolean alone cannot distinguish a rapid pause/resume while the
+  // visual worker is opening a camera or waiting for source authorization.
+  @Volatile private var foreground: Any? = Any()
+  private val paused get() = foreground == null
   private val fields = LongArray(7)
   private val buffer by lazy { ByteBuffer.allocateDirect(VideoAnnexB.LIMIT) }
   @Volatile private var camera: CallCamera? = null
@@ -120,11 +123,11 @@ internal class CallVideoSession(
   }
 
   fun pauseVisual() {
-    paused = true
+    foreground = null
     worker.postAtFrontOfQueue { stopCamera() }
   }
 
-  fun resumeVisual() { paused = false }
+  fun resumeVisual() { if (paused) foreground = Any() }
 
   private fun control(json: String) = if (closed.get()) null else transport.control(handle, json)
 
@@ -143,26 +146,30 @@ internal class CallVideoSession(
     control("""{"op":"source","generation":$generation,"source":"$value"}""")?.optLong("epoch") ?: 0L
 
   fun setCamera(generation: Long, enable: Boolean, flip: Boolean, result: (Boolean) -> Unit) {
+    val request = foreground
+    fun current() = request != null && request === foreground && !closed.get()
     if (closed.get() || !worker.post {
         if (!enable) {
           stopCamera()
           result(true)
-        } else if (closed.get() || paused || screen != null || generation <= 0 || !cameraAllowed() ||
+        } else if (!current() || screen != null || generation <= 0 || !cameraAllowed() ||
           status().generation != generation || (flip && camera == null)) result(false)
         else {
           if (flip) front = !front
           stopCamera()
           val epoch = source(generation, "camera")
-          if (epoch <= 0 || closed.get()) result(false)
-          else {
+          if (epoch <= 0 || !current() || !cameraAllowed()) {
+            if (epoch > 0) source(generation, "off")
+            result(false)
+          } else {
             val track = VideoTrack(id, true, generation, epoch, 1)
             local = track
             display.replace(null, track)
             val input = capture(worker)
             camera = input
             input.start(track, front,
-              valid = { local === track && !paused && cameraAllowed() && status().matches(track) },
-              send = { frame -> local === track && !closed.get() && !paused && transport.send(handle, track, frame) },
+              valid = { local === track && current() && cameraAllowed() && status().matches(track) },
+              send = { frame -> local === track && current() && transport.send(handle, track, frame) },
               interrupted = { if (local === track) stopCamera() },
               started = result)
           }

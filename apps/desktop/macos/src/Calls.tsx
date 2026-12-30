@@ -81,7 +81,7 @@ export function CallHistory({ calls, split, select }: {
 export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: boolean }) {
   const { calls, call, dismiss, screenKey } = props;
   const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
-    visual, width, height, saved } = useCallStatus(props, !!CallVideo);
+    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!CallVideo);
   const { remote, preview, startCamera, startScreen, cameraOn, sharing, stopCameraLabel, stopScreenLabel } = visual;
   const top = useContext(TitleBarHeight);
   const strip = call.minimized;
@@ -170,7 +170,6 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
   </View>;
   const showing = !!CallVideo && remote !== 'off';
   const backdrop = !showing && !roster.length && peer?.photo;
-  const subtitle = call.kind === 'video' ? 'Video call' : 'Voice call';
   // Keep the presentation unobscured. Only float over moving camera footage.
   const floating = remote === 'camera';
   const local = CallVideo && preview && <View style={floating ? styles.preview : styles.smallPreview}>
@@ -194,8 +193,8 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
         <Glyph name="chevron.down" color="white" size={16}/>
       </GlassButton>
       <View style={[s.fill, s.center, { paddingRight: output || (!floating && local) ? 0 : 44 }]}>
-        {showing && <Text numberOfLines={1} style={styles.name}>{remote === 'screen' ? name + ' is sharing' : name}</Text>}
-        {!incoming && <Text numberOfLines={1} style={styles.status}>{status}</Text>}
+        {showing && <Text numberOfLines={1} style={styles.name}>{stageTitle}</Text>}
+        {!incoming && <Text numberOfLines={1} style={styles.status}>{stageStatus}</Text>}
       </View>
       {!floating && local}
       {output && <GlassButton dark radius={19} label={'Audio output, ' + output.label}
@@ -217,7 +216,7 @@ export function VoiceCall(props: CallDisplay & { screenKey: ScreenKey; visible: 
           <Avatar person={member.person} size={30}/>
           <Text numberOfLines={1} style={[s.fill, styles.name]}>{member.name}</Text>
           <Text style={styles.status}>{member.status}</Text>
-        </View>) : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{incoming ? status : subtitle}</Text>}
+        </View>) : !ended && <Text style={{ fontSize: 15, color: 'white' }}>{subtitle}</Text>}
     </View>}
     <View onLayout={({ nativeEvent: { layout } }) => setLaidOut(layout.width > 0 && layout.height > 0)}
       style={[s.row, { paddingVertical: compact ? 3 : 12, gap: incoming ? 18 : 6, justifyContent: 'center' }]}>{controls}</View>

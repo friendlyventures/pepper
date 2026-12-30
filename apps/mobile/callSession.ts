@@ -110,6 +110,7 @@ type Binding = {
 type VoiceAction = { id: string; action: 'end' | 'stopScreen' | 'mute'; muted?: boolean };
 type Retry = { generation: number; at: number; sent: boolean; dialing: boolean; revoked?: boolean };
 type Attempt = {
+  confirmed?: { revision?: number };
   retry?: Retry;
   leaseUntil?: number;
   wantCamera?: boolean;
@@ -153,6 +154,9 @@ export function createCalls(binding: Binding) {
   // paired snapshot alone never adopts that audio or opens a second call.
   let systemCall: Active | undefined;
   let checkingSystem: Active | undefined;
+  let refresh = 0;
+  let checkingRefresh = 0;
+  let deferredRing: Active | undefined;
   let presentations = 0;
   let presentAfter = 0;
   let preparedSystemCall: string | undefined;
@@ -160,17 +164,18 @@ export function createCalls(binding: Binding) {
     ? engine as VoiceEngine & import('./ringEnrollment').RingEngine : undefined;
   async function inspectSystem() {
     const live = systemCall;
-    if (!ring || !live || checkingSystem === live) return;
-    const observedRevision = revision;
+    if (!ring || !live || (checkingSystem === live && checkingRefresh === refresh)) return;
+    const observedRefresh = refresh;
+    checkingRefresh = refresh;
     checkingSystem = live;
     try {
       const status = JSON.parse(await ring.ringStatus());
-      if (disposed || live !== systemCall || !approved(live.peer)) return;
+      if (disposed || observedRefresh !== refresh || live !== systemCall || !approved(live.peer)) return;
       if (live.state === 'ringing') {
         // Every attempt follows a fresh owner snapshot. Resolving, a prior
         // session still closing and an ambiguous status all retain OS ownership.
         const remaining = live.expiresAt - Date.now();
-        if (observedRevision !== revision || paused || inBackground || !live.ringEvent ||
+        if (paused || inBackground || !live.ringEvent ||
             !(remaining > 0 && remaining <= 30000) || status.active !== false || status.state !== 'idle') return;
         if (!status.pairing || status.available === false || status.fallbackEvent === live.ringEvent) {
           // Either this installation has no system registration or native
@@ -212,7 +217,7 @@ export function createCalls(binding: Binding) {
     } catch {
       // An unavailable bridge cannot authorize a second answer.
     } finally {
-      if (checkingSystem === live) checkingSystem = undefined;
+      if (checkingSystem === live && checkingRefresh === observedRefresh) checkingSystem = undefined;
     }
   }
   function systemAction(id: string, action: 'mute' | 'unmute' | 'end') {
@@ -902,7 +907,7 @@ export function createCalls(binding: Binding) {
     } catch { fail(a, a.connected ? 'mute' : a.connecting ? 'connect' : 'open'); }
   }
 
-  function receive(page: CallPage, command: CallCommand) {
+  function receive(page: CallPage, command: CallCommand, refreshPending: boolean) {
     if (page.version !== 1 || !Array.isArray(page.peers) || !Array.isArray(page.history)) throw Error('Unsupported calls');
     renewedAt = Date.now();
     const previous = snapshot;
@@ -934,7 +939,8 @@ export function createCalls(binding: Binding) {
     const live = page.active && !expired(page.active) ? page.active : null;
     if (live?.state === 'ringing' && live.direction === 'incoming')
       nextSync = Math.min(nextSync, Date.now() + 2500);
-    if (current?.phase === 'incoming' && current.id !== live?.id) permission = undefined;
+    if ((current?.phase === 'incoming' && current.id !== live?.id) ||
+        (live?.direction === 'incoming' && live.id !== current?.id)) permission = undefined;
     if (closing) {
       if (live?.id === closing.id) {
         if (command.action === 'sync') {
@@ -946,8 +952,15 @@ export function createCalls(binding: Binding) {
       }
       closing = undefined;
     }
-    // A snapshot already in flight must not cancel a queued local intent.
-    if (consentPending && command.action !== 'invite' && command.action !== 'accept') return emit();
+    // An outgoing invitation may not exist on the home yet. An incoming
+    // invitation must still belong to us when the queued answer runs.
+    if (consentPending && command.action !== 'invite' && command.action !== 'accept') {
+      if ((attempt?.caller && !live) || (live && !attempt?.caller &&
+          live.direction === 'incoming' && live.state === 'ringing' &&
+          live.id === attempt?.id && live.peer === attempt.peer && approved(live.peer))) return emit();
+      closeMedia();
+      current = undefined;
+    }
     consentPending = false;
     if (ring && live?.ringEvent && live.direction === 'incoming' && live.mode !== 'video' &&
         approved(live.peer) && !attempt && !(current?.id === live.id && current.phase === 'incoming')) {
@@ -1011,9 +1024,12 @@ export function createCalls(binding: Binding) {
             // Only this tap's reply can arm subsequent presenter updates. An
             // earlier grant may still be arriving after Stop and a second tap.
             if (command === a.requested || a.awaitingPresenter) {
-              if (live.screen && !live.peerScreen && Date.now() - (a.requestedAt ?? 0) < 10000)
-                void publishVisual(a, 'screen');
-              else if (live.peerScreen || !live.screenPending) turnOff(a, 'screen');
+              if (live.screen && !live.peerScreen && Date.now() - (a.requestedAt ?? 0) < 10000) {
+                // A delayed grant can arrive after a cancel or redial wake.
+                // Let the newer owner read confirm it before opening a picker.
+                if (refreshPending) a.awaitingPresenter = true;
+                else void publishVisual(a, 'screen');
+              } else if (live.peerScreen || !live.screenPending) turnOff(a, 'screen');
               else a.awaitingPresenter = true;
             }
           } else if ((current.visual?.local === 'screen' || current.visual?.pendingSource === 'screen') &&
@@ -1050,8 +1066,23 @@ export function createCalls(binding: Binding) {
     const operation = attempt?.operation;
     chain = chain.then(async () => {
       if (disposed) return;
+      // A sync can replace End with Decline or retire it on redial.
+      if ((command.action === 'end' || command.action === 'decline' || command.action === 'cancel') &&
+          command !== closing) return;
       if (['accept', 'invite', 'signal', 'camera', 'screen'].includes(command.action) &&
           (!attempt || !valid(attempt) || !('id' in command) || attempt.id !== command.id)) return;
+      // Reconcile a wake queued behind this decision. Once a read started
+      // after consent confirms it, duplicate hints must not starve Answer.
+      if (syncing && (command.action === 'accept' || command.action === 'invite') &&
+          (!attempt?.confirmed || attempt.confirmed.revision !== revision)) return enqueue(command);
+      if (command.action === 'accept') {
+        if (snapshot?.active?.id !== command.id || expired(snapshot.active)) {
+          closeMedia();
+          current = undefined;
+          emit();
+          return sync();
+        }
+      }
       if (command.action === 'signal' && command.generation > 1 &&
           (command.generation !== attempt?.retry?.generation || attempt.retry.revoked)) return;
       if (command.action === 'sync') {
@@ -1074,17 +1105,32 @@ export function createCalls(binding: Binding) {
       try {
         const sent = performance.now();
         const requestedRevision = revision;
+        const requestedRefresh = refresh;
+        const pending = command.action === 'sync' && consentPending ? attempt : undefined;
         const page = await binding.request(command);
-        // A newer mailbox wake already queued another sync. Don't let a
-        // canceled invitation seize the OS slot while a redial is pending.
-        if (command.action === 'sync' && dirty && requestedRevision !== revision &&
-            page.callsRevision !== revision && page.active?.direction === 'incoming' &&
-            page.active.state === 'ringing' && !attempt) return;
+        // System changes can force a refresh before the mailbox revision
+        // advances. Recheck that ticket once. Repeated hints must not
+        // starve a matching invitation from two consecutive owner reads.
+        if (command.action === 'sync') {
+          const incoming = page.active;
+          if (dirty && requestedRefresh !== refresh && !attempt &&
+              incoming?.direction === 'incoming' && incoming.state === 'ringing' &&
+              ((requestedRevision !== revision && page.callsRevision !== revision) ||
+                deferredRing?.id !== incoming.id || deferredRing.ringEvent !== incoming.ringEvent)) {
+            deferredRing = incoming;
+            return;
+          }
+          deferredRing = undefined;
+        }
         if (!disposed && engine.voiceLease) await renewAudio(command, page, sent);
         if (!disposed && !paused && (!resumePermission || resume === resumePermission)) {
           if (command.action === 'signal' && command.id === attempt?.id &&
               command.generation === attempt.retry?.generation) attempt.retry.sent = true;
-          receive(page, command);
+          receive(page, command, command.action === 'sync' ? dirty && requestedRefresh !== refresh : syncing);
+          if (pending && pending === attempt && consentPending &&
+              (requestedRevision === revision || page.callsRevision === revision)) {
+            pending.confirmed = { revision };
+          }
           resume?.();
           foreground = undefined;
           resumePermission = undefined;
@@ -1278,6 +1324,7 @@ export function createCalls(binding: Binding) {
         paused = false;
         nextSync = 0;
       }
+      if (force || value !== revision) refresh++;
       if (force || value !== revision || Date.now() >= nextSync) sync();
       revision = value;
     },

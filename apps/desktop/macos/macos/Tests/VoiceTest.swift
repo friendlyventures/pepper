@@ -187,6 +187,13 @@ import AppKit
     precondition(start_count() == 3)
     media.close(id) { _ in done.signal() }
     wait()
+    // Hangup after the grant but before open must retire one-use consent.
+    media.permission(result(true))
+    wait()
+    media.close(id) { _ in done.signal() }
+    wait()
+    media.open(id, caller: true, resolve: { _ in fatalError() }, reject: { _, _ in done.signal() })
+    wait()
     // The mobile bridge exposes this lease on iOS. Exercise it with the
     // audio fixture, including the case where JS stops executing entirely.
     let expired = DispatchSemaphore(value: 0)
@@ -197,11 +204,37 @@ import AppKit
     wait()
     active.open(id, caller: true, resolve: reply("local"), reject: reject)
     wait()
+    // The lease must retire the transport even before the audio pump starts.
+    active.connect(id, offer: "delayed", muted: false, resolve: result(false))
+    wait_connecting()
+    active.lease(id, remainingMs: 100, resolve: result(true))
+    wait()
+    wait_for_close()
+    active.home(id, json: status, resolve: reply(""))
+    wait()
+    unblock()
+    wait()
+    active.permission(result(true))
+    wait()
+    active.open(id, caller: true, resolve: reply("local"), reject: reject)
+    wait()
     active.lease(id, remainingMs: 1000, resolve: result(true))
     wait()
     active.connect(id, offer: "peer", muted: true, resolve: result(true))
     wait()
+    active.withAudio(id) { claim, _ in
+      claim?.dismissRoute = { fatalError("already dismissed") }
+      done.signal()
+    }
+    wait()
     active.setForeground(false)
+    // Selection racing background can retire its picker, never change output.
+    active.withAudio(id, dismissing: true) { claim, io in
+      precondition(claim?.dismissRoute != nil && io == nil)
+      claim?.dismissRoute = nil
+      done.signal()
+    }
+    wait()
     active.lease("stale", remainingMs: 0, resolve: result(false))
     wait()
     active.mute(id, muted: true, resolve: result(true))
@@ -303,6 +336,11 @@ import AppKit
       group.lease(id, remainingMs: 10000, group: true, resolve: result(false))
       wait()
     }
+    // A group without any audio yet relies entirely on its expiry timer.
+    beginGroup()
+    group.lease(id, remainingMs: 100, group: true, resolve: result(true))
+    wait()
+    wait_for_close()
     beginGroup()
     group.groupConnect(id, slot: 1, edgeId: first, remote: "delayed", resolve: result(false))
     wait_connecting()

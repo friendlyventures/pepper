@@ -104,7 +104,7 @@ function windowShown() {
 export function VoiceCall(props: CallDisplay & { focused: boolean }) {
   const { calls, call, dismiss } = props;
   const { peer, name, status, incoming, video, canMute, ended, roster, answer, leave, output,
-    visual, width, height, saved } = useCallStatus(props, !!setCallScene);
+    stageTitle, stageStatus, subtitle, visual, width, height, saved } = useCallStatus(props, !!setCallScene);
   const screenKey = useRef<(key: string) => boolean>(null);
   const { remote, startCamera, startScreen, cameraOn, sharing, stopScreenLabel, stopCameraLabel } = visual;
   const screen = remote === 'screen';
@@ -188,8 +188,8 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
     <header>
       <button ref={minimize} aria-label={ended ? 'Close' : 'Minimize call'} data-initial-focus onClick={dismiss}><ChevronDown/></button>
       <span className="win-truncate">
-        {scene && <strong className="win-truncate">{screen ? name + ' is sharing' : name}</strong>}
-        {!incoming && status}
+        {scene && <strong className="win-truncate">{stageTitle}</strong>}
+        {!incoming && stageStatus}
       </span>
       {output && <button className="call-output" aria-label={'Audio output, ' + output.label} aria-haspopup="menu"
         title="Choose audio output" onClick={output.open}>
@@ -206,7 +206,7 @@ export function VoiceCall(props: CallDisplay & { focused: boolean }) {
           <Avatar person={member.person} size={30}/>
           <bdi className="win-truncate">{member.name}</bdi>
           <span>{member.status}</span>
-        </div>) : !ended && <p>{incoming ? status : call.kind === 'video' && video ? 'Video call' : 'Voice call'}</p>}
+        </div>) : !ended && <p>{subtitle}</p>}
     </section>}
     <footer className={incoming ? 'incoming' : undefined}>{controls}</footer>
   </Dialog>;

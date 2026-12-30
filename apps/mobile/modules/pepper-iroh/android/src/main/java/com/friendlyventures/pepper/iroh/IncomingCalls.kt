@@ -155,22 +155,30 @@ internal object IncomingCalls {
       if (cold && s?.progress?.answered != true) protect(app, event)
       return true
     }
-    if (s != null && (s.ticket.event == event || expires <= s.ticket.expires)) return refuse("expired")
+    if (s?.ticket?.event == event) return refuse("expired")
     if (cold) wake(app, "received")
     val inbox = inbox(app) ?: return refuse("unregistered")
     if (!RingAlerts(app).allowed(create = true)) return refuse("unavailable")
     val old = inbox.pending
-    val ticket = inbox.present(event, expires, now(), active = s != null) ?: return refuse("expired")
+    val active = s != null || opening != null
+    if (inbox.present(event, expires, now(), active) == null) return refuse("expired")
     fallback = null
     RingStore(app).write(inbox)
     if (cold) protect(app, event)
-    if (s != null) return true
-    if (old != null && old !== ticket) RingAlerts(app).cancel()
+    if (active) return true
+    val ticket = inbox.pending ?: return false
     if (cold) wake(app, "resolving")
     val request = Opening(inbox, ticket, fresh = ticket !== old)
     opening = request
     start(app, request)
-    return session?.ticket === ticket || opening === request
+    return session != null || opening != null
+  }
+
+  // Read the just-persisted inbox again so a successor can never inherit
+  // the previous request's handle, answer grant or Telecom transaction.
+  private fun resumeWaiting(app: Context, inbox: RingInbox): Boolean {
+    val next = inbox.waiting ?: return false
+    return runCatching { present(app, next.event, next.expires) }.getOrDefault(false)
   }
 
   private fun start(app: Context, request: Opening, attempt: Int = 0) {
@@ -193,9 +201,10 @@ internal object IncomingCalls {
     val alerts = RingAlerts(app)
     if (!ticket.valid(now()) || now() >= inbox.config.expires || !alerts.allowed()) {
       opening = null
-      release()
       inbox.retire(ticket.event, ticket.expires, now())
       RingStore(app).write(inbox)
+      if (resumeWaiting(app, inbox)) return
+      release()
       changed()
       return
     }
@@ -207,11 +216,12 @@ internal object IncomingCalls {
       worker.schedule({ start(app, request, attempt + 1) }, 100L shl attempt, TimeUnit.MILLISECONDS)
     } else {
       opening = null
-      release()
       // Only a fresh ticket that never obtained a native handle may
       // fall back. Persist its tombstone before notifying the foreground.
       inbox.retire(ticket.event, ticket.expires, now())
       RingStore(app).write(inbox)
+      if (resumeWaiting(app, inbox)) return
+      release()
       val available = VoiceAudioIO.available(app)
       if (request.fresh && available && alerts.allowsForeground()) fallback = ticket
       wake(app, if (available) "failed" else "busy")
@@ -239,7 +249,7 @@ internal object IncomingCalls {
   fun retainRing(app: Context, done: () -> Unit) {
     if (session == null && opening == null) {
       val inbox = inbox(app)
-      val pending = inbox?.waiting ?: inbox?.pending
+      val pending = inbox?.pending ?: inbox?.waiting
       if (pending != null) present(app, pending.event, pending.expires)
     }
     val s = session
@@ -306,12 +316,12 @@ internal object IncomingCalls {
         } else {
           val inbox = inbox(app) ?: return false
           if (s == null && event !in inbox.stopped) wake(app, "stopped")
-          if (opening?.ticket?.matches(event, expires) == true) {
-            opening = null
-            release()
-          }
-          if (inbox.retire(event, expires, now())) RingAlerts(app).cancel()
+          val cancelStart = opening?.ticket?.matches(event, expires) == true
+          if (cancelStart) opening = null
+          val retired = inbox.retire(event, expires, now())
+          if (retired) RingAlerts(app).cancel()
           RingStore(app).write(inbox)
+          if (s == null && (cancelStart || retired) && !resumeWaiting(app, inbox)) release()
         }
       }
       "decline" -> {
@@ -452,9 +462,8 @@ internal object IncomingCalls {
     runCatching { s.service?.finish() }
     if (!forget) {
       s.inbox.retire(s.ticket.event, s.ticket.expires, now())
-      runCatching { RingStore(s.app).write(s.inbox) }
-      val next = s.inbox.waiting
-      if (next != null && runCatching { present(s.app, next.event, next.expires) }.getOrDefault(false)) return
+      val saved = runCatching { RingStore(s.app).write(s.inbox) }.isSuccess
+      if (saved && resumeWaiting(s.app, s.inbox)) return
     }
     release()
     changed()

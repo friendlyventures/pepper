@@ -25,19 +25,22 @@ internal class ScreenPacing {
   private var busy = false
   private var dirty = false
   private var key = true
-  private var drawn = false
+  // A resize invalidates even a picture already on the codec thread.
+  // Only begin() after that job releases can claim the new geometry.
+  @Volatile var hasFrame = false
+    private set
   private var next = 0L
 
   fun change() { dirty = true }
   fun idr() { key = true }
   fun resized() {
-    drawn = false
+    hasFrame = false
     dirty = false
     key = true
   }
 
   fun delay(now: Long): Long? {
-    if (busy || (!dirty && (!key || !drawn))) return null
+    if (busy || (!dirty && (!key || !hasFrame))) return null
     return (next - now).coerceAtLeast(0)
   }
 
@@ -46,7 +49,7 @@ internal class ScreenPacing {
     next = now + 33_333L
     busy = true
     dirty = false
-    drawn = true
+    hasFrame = true
     return key.also { key = false }
   }
 

@@ -293,12 +293,15 @@ final class AppleVoiceSession {
 
   // The pointer is borrowed only within the owning control queue. Always
   // resolve again after a picker returns, including the identity of the claim.
+  // A picker selection can race backgrounding. Allow cleanup on the same
+  // claim then, but withhold the device so the choice cannot be applied.
   func withAudio(_ id: String, dismissing: Bool = false, perform: @escaping (AppleAudioClaim?, OpaquePointer?) -> Void) {
     queue.async { [self] in
       guard !invalid, foreground || dismissing, authorized() else { perform(nil, nil); return }
+      let canChangeRoute = foreground
       if let call, call.id == id, let io = call.audio, let claim = call.claim,
          call.lease.map({ $0 > .now }) ?? true {
-        perform(claim, io)
+        perform(claim, canChangeRoute ? io : nil)
         return
       }
       #if os(iOS)
@@ -310,7 +313,7 @@ final class AppleVoiceSession {
             perform(nil, nil)
             return
           }
-          perform(claim, io)
+          perform(claim, canChangeRoute ? io : nil)
         }
         return
       }
@@ -418,7 +421,7 @@ final class AppleVoiceSession {
         return
       }
       pending.lease = received + .milliseconds(Int(remainingMs))
-      if group { scheduleExpiry(pending) }
+      scheduleExpiry(pending)
       resolve(true)
     }
   }
@@ -450,7 +453,10 @@ final class AppleVoiceSession {
   func close(_ id: String, resolve: @escaping Resolve) {
     queue.async { [self] in
       if let current = direct, current.id == id { stop(current) }
-      else if call == nil && requesting { generation += 1 }
+      else if call == nil {
+        consent = nil
+        if requesting { generation += 1 }
+      }
       resolve(nil)
     }
   }
@@ -581,19 +587,18 @@ extension AppleVoiceSession {
     }
   }
 
-  // Enforce the authenticated deadline even while waiting for other members,
-  // when there is no audio timer. The initial timeout never permits dialing.
+  // Direct connection setup and waiting for group members both precede
+  // the audio pump. Enforce the lease even if JS stalls during that interval.
   private func scheduleExpiry(_ pending: Call) {
-    guard let group = pending.group else { return }
-    let deadline = pending.lease ?? group.initialDeadline
+    guard let deadline = pending.lease ?? pending.group?.initialDeadline else { return }
     // Round up to the next millisecond. Dispatch timers can also fire
     // early, so recheck the continuous clock before accepting expiry.
-    let interval = ContinuousClock.now.duration(to: deadline).components
-    let milliseconds = interval.seconds * 1000 + interval.attoseconds / 1_000_000_000_000
+    let milliseconds = ContinuousClock.now.duration(to: deadline) / .milliseconds(1)
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler { [weak self, weak pending] in
-      guard let self, let pending, self.call === pending else { return }
-      if (pending.lease ?? group.initialDeadline) <= .now { self.stop(pending) }
+      guard let self, let pending, self.call === pending,
+            let current = pending.lease ?? pending.group?.initialDeadline else { return }
+      if current <= .now { self.stop(pending) }
       else { self.scheduleExpiry(pending) }
     }
     pending.expiry?.cancel()

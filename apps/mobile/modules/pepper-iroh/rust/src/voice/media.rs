@@ -66,15 +66,30 @@ impl Audio {
     }
 
     pub(super) fn playout(&self) -> Option<Frame> {
-        let (at, samples) = self.output.pop()?;
-        (at.elapsed() < FRESH).then_some(samples)
+        // Skip expired PCM, but bound the work even if a producer refills
+        // the queue while the audio callback is running.
+        for _ in 0..self.output.capacity() {
+            let (at, samples) = self.output.pop()?;
+            if at.elapsed() < FRESH {
+                return Some(samples);
+            }
+        }
+        None
     }
 
     fn next_input(&self, generation: u64) -> Frame {
-        self.input
-            .pop()
-            .filter(|(at, epoch, _)| *epoch == generation && at.elapsed() < FRESH)
-            .map_or(SILENCE, |(_, _, samples)| samples)
+        for _ in 0..self.input.capacity() {
+            if self.generation.load(SeqCst) != generation {
+                break;
+            }
+            let Some((at, epoch, samples)) = self.input.pop() else {
+                break;
+            };
+            if epoch == generation && at.elapsed() < FRESH {
+                return samples;
+            }
+        }
+        SILENCE
     }
 }
 
@@ -144,8 +159,10 @@ impl Jitter {
             self.latest = Some((stamp, now));
         }
         if self.next.is_none_or(|next| stamp >= next + 6 * STEP) {
-            self.queue.clear();
-            self.next = Some(stamp);
+            // Preserve one consecutive predecessor if a burst crosses the
+            // queue limit. It already supplies the normal reorder headroom.
+            self.queue.retain(|&t, _| t + STEP == stamp);
+            self.next = Some(self.queue.keys().next().copied().unwrap_or(stamp));
             self.primed = false;
         }
         self.queue.insert(stamp, packet);
@@ -153,14 +170,29 @@ impl Jitter {
     }
 
     fn tick(&mut self, decoder: &mut Decoder) -> Frame {
-        let Some(stamp) = self.next else {
+        let Some(mut stamp) = self.next else {
             return SILENCE;
         };
         if !self.primed {
             self.primed = true;
             self.losses = 0;
+            self.late = false;
             let _ = decoder.reset_state();
-            return SILENCE;
+            // After an underflow a whole burst can arrive before this tick.
+            // Resume at the latest consecutive pair instead of re-priming
+            // with silence and carrying the entire outage as playout delay.
+            let Some((&newest, _)) = self.queue.last_key_value() else {
+                return SILENCE;
+            };
+            if self.last_played.is_none() || newest == stamp {
+                return SILENCE;
+            }
+            self.queue.retain(|&t, _| t + STEP >= newest);
+            if self.queue.len() == 1 {
+                self.next = Some(newest);
+                return SILENCE;
+            }
+            stamp = newest - STEP;
         }
         // Extend playout only while the queue is still empty after a
         // missed deadline. Reordering and true loss keep normal cadence.
@@ -522,6 +554,53 @@ mod tests {
                 assert_eq!(jitter.last_played, Some((tick as u32 - 2) * STEP));
             }
         }
+    }
+
+    #[test]
+    fn delayed_burst_restarts_with_live_audio_on_the_first_available_tick() {
+        let packets = speech(48, false);
+        for held in [5, 6, 9] {
+            let mut decoder = Codec::new().unwrap().decoder;
+            let mut jitter = Jitter::default();
+            for packet in &packets[..20] {
+                assert!(jitter.insert(packet.clone()));
+                jitter.tick(&mut decoder);
+            }
+            // An outage long enough to exhaust concealment, followed by a
+            // single network delivery straddling the reorder queue limit.
+            for _ in 0..held {
+                jitter.tick(&mut decoder);
+            }
+            for packet in &packets[20..20 + held] {
+                assert!(jitter.insert(packet.clone()));
+            }
+            for (tick, packet) in packets.iter().enumerate().skip(20 + held) {
+                assert!(jitter.insert(packet.clone()));
+                let frame = jitter.tick(&mut decoder);
+                assert!(frame != SILENCE, "silent after {held} ticks at {tick}");
+                assert_eq!(jitter.last_played, Some((tick as u32 - 1) * STEP));
+            }
+        }
+    }
+
+    #[test]
+    fn unusable_pcm_does_not_hide_a_fresh_frame_in_the_same_callback() {
+        let audio = Audio::new();
+        let expired = Instant::now() - FRESH;
+        audio.output.force_push((expired, [20; SAMPLES]));
+        audio.output.force_push((Instant::now(), [21; SAMPLES]));
+        assert_eq!(audio.playout(), Some([21; SAMPLES]));
+        audio.input.force_push((expired, 0, [22; SAMPLES]));
+        audio.capture(&[23; SAMPLES]);
+        assert_eq!(audio.next_input(0), [23; SAMPLES]);
+        audio.capture(&[24; SAMPLES]);
+        audio.mute(true);
+        audio.mute(false);
+        audio.capture(&[25; SAMPLES]);
+        assert_eq!(
+            audio.next_input(audio.generation.load(SeqCst)),
+            [25; SAMPLES]
+        );
     }
 
     #[test]

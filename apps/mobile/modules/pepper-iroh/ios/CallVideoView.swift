@@ -77,10 +77,10 @@ final class PepperCallVideo: CallVideoBase {
   static func show(_ pixels: CVPixelBuffer?, id: String, local: Bool, mirror: Bool = false) -> Bool {
     var presented = false
     for view in attached.allObjects where view.callId == id && view.local == local {
-      if let pixels {
+      if let pixels, !view.bounds.isEmpty {
         // A busy renderer can leave an older frame visible indefinitely.
         // Retry static shares until this view accepts a current picture.
-        view.hasCurrentFrame = !view.bounds.isEmpty && view.drawFrame(pixels, mirror: mirror)
+        view.hasCurrentFrame = view.drawFrame(pixels, mirror: mirror)
         if view.hasCurrentFrame { presented = true }
       } else { view.clear() }
     }
