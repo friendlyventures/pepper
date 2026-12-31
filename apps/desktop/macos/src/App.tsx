@@ -20,12 +20,13 @@ import { useInvitations } from '../../shared/useInvitations';
 import { desktopNodeUpdate, showOrderedNodeUpdate } from '../../shared/nodeUpdate';
 import { Demo } from './Demo';
 import { Inbox } from './Inbox';
-import { observeSavedShares, type SavedShare } from './savedShares';
+import { observeSavedShares, type SavedShare, type SavedShareInbox } from './savedShares';
 import { SignIn } from './SignIn';
 import { Button, Mark, Note, s, TitleBarHeight, useColors, useTitleBarHeight } from './ui';
 
 const noop = () => {};
-const shares = NativeModules.PepperSavedShares;
+type NativeInbox = SavedShareInbox & ConstructorParameters<typeof NativeEventEmitter>[0];
+const shares: NativeInbox | undefined = NativeModules.PepperSavedShares;
 
 async function waitForChanges(device: Device, revision: number): Promise<boolean> {
   const id = irohId(device.url);
@@ -136,7 +137,7 @@ export default function App() {
   useEffect(() => {
     // During restore the account is unknown. Never erase a cold-launch share
     // until the Keychain actually confirms the Mac is signed out.
-    if (device === null) void shares?.setAccount(null).catch(noop);
+    if (device === null) void shares?.setAccount(null, false).catch(noop);
   }, [device]);
 
   // Register before draining any cold-start URLs, once the Keychain has settled.

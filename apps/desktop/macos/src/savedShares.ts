@@ -4,7 +4,7 @@ export type SavedShare = {
   id: string; account: string; text: string; media: ChatImage[];
   file?: Extract<ChatAttachment, { kind: 'file' }>; error?: string;
 };
-type Inbox = {
+export type SavedShareInbox = {
   setAccount(account: string | null, largeFiles: boolean): Promise<boolean>;
   pending(account: string): Promise<SavedShare | null>;
   finish(id: string): Promise<void>;
@@ -13,7 +13,7 @@ type Inbox = {
 // Listen before draining. A share can arrive while checking an empty inbox,
 // or during a long conversion that outlives the current sign-in.
 export function observeSavedShares(
-  inbox: Inbox, account: string,
+  inbox: SavedShareInbox, account: string,
   subscribe: (wake: () => void) => { remove(): void },
   enqueue: (item: SavedShare) => void,
   notice: (message: string) => void,
