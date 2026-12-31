@@ -480,6 +480,108 @@ impl Store {
 mod tests {
     use super::*;
 
+    fn dashboard() -> Value {
+        json!({"id":"dashboard","surface":"tab","title":"Sales","fallback":"View sales",
+               "blocks":[{"type":"text","text":"Today"}]})
+    }
+
+    #[test]
+    fn bot_ui_device_direct_app_overrides_old_placement_but_preserves_mute() -> Result<()> {
+        let (root, store, hub, session) = bot_messages::tests::fixture()?;
+        let bot = session.id;
+        let peer = bot.to_string();
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let mut view = dashboard();
+        store.publish_ui(&session, &"a".repeat(64), "owner", &view, false)?;
+        let id = store.ui_device_views(&peer)?[0]["id"].clone();
+        let remove = json!({"action":"approve","peer":peer,"id":id,"enabled":false});
+        store.bot_ui_request(&phone, serde_json::from_value(remove.clone())?)?;
+        view["appOnly"] = json!(true);
+        let before = store.sync_device(&phone, 0)?;
+        store.publish_ui(&session, &"b".repeat(64), "owner", &view, true)?;
+        let after = store.sync_device(&laptop, 0)?;
+        assert_ne!(before.bot_ui_revision, after.bot_ui_revision);
+        assert_eq!(before.cursor, after.cursor);
+        let delayed = json!({"action":"select","peer":peer,"id":null,"seq":2});
+        let result = store.bot_ui_request(&phone, serde_json::from_value(delayed)?)?;
+        assert_eq!(result["ack"], 2);
+        assert_eq!(result["selected"], id);
+        let tab = &result["views"][0];
+        assert_eq!(tab["canApprove"], false);
+        assert_eq!(tab["approved"], true);
+        assert_eq!(tab["alerts"], true);
+        assert_eq!(tab["unread"], true);
+        assert!(
+            store
+                .bot_ui_request(&phone, serde_json::from_value(remove)?)
+                .is_err()
+        );
+        let mute = json!({"action":"alerts","peer":peer,"id":id,"enabled":false,"seq":3});
+        store.bot_ui_request(&phone, serde_json::from_value(mute)?)?;
+        drop(store);
+        let mut store = Store::open(&root.path().join("archive"), None)?;
+        store.bots = Some(hub);
+        store.publish_ui(&session, &"c".repeat(64), "owner", &view, true)?;
+        let get = json!({"action":"sync","peer":peer});
+        let page = store.bot_ui_request(&laptop, serde_json::from_value(get)?)?;
+        assert_eq!(page["selected"], id);
+        assert_eq!(page["views"][0]["alerts"], false);
+        assert_eq!(page["views"][0]["unread"], true);
+        store.block_bot(bot, true)?;
+        assert!(store.ui_device_views(&peer)?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bot_ui_device_group_app_requires_distinct_approval_and_activation() -> Result<()> {
+        let (root, mut store, hub, session) = bot_messages::tests::fixture()?;
+        let bot = session.id;
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let group = store.create_bot_group(bot, "Sales", Uuid::new_v4())?;
+        let db = Shared::new(Store::open(&root.path().join("archive"), None)?);
+        hub.attach(&db).await?;
+        db.admin_add_group_bot(bot, group.clone(), Uuid::new_v4())
+            .await?;
+        let grant = store.posting_seat(&group, bot)?.unwrap().0;
+        let dest = store
+            .set_group_posting(&group, bot, grant, true, None)?
+            .unwrap();
+        let mut app = dashboard();
+        app["appOnly"] = json!(true);
+        store.publish_ui(&session, &"a".repeat(64), &dest, &app, false)?;
+        let id = store.ui_device_views(&group)?[0]["id"].clone();
+        let toggle = |action: &str, enabled: bool| {
+            serde_json::from_value(json!({"action":action,"peer":group,"id":id,"enabled":enabled}))
+        };
+        assert!(
+            store
+                .bot_ui_request(&phone, toggle("appOnly", true)?)
+                .is_err()
+        );
+        store.bot_ui_request(&phone, toggle("approve", true)?)?;
+        assert!(!store.ui_app_only(&group)?);
+        let page = store.bot_ui_request(&phone, toggle("appOnly", true)?)?;
+        assert_eq!(page["selected"], id);
+        assert_eq!(page["views"][0]["canApprove"], true);
+        assert!(store.ui_app_only(&group)?);
+        let delayed = json!({"action":"select","peer":group,"id":id,"seq":7});
+        let result = store.bot_ui_request(&laptop, serde_json::from_value(delayed)?)?;
+        assert_eq!(result["ack"], 7);
+        let restored = store.bot_ui_request(&phone, toggle("appOnly", false)?)?;
+        assert!(restored["selected"].is_null());
+        assert_eq!(restored["views"][0]["approved"], true);
+        store.bot_ui_request(&phone, toggle("appOnly", true)?)?;
+        store.bot_ui_request(&phone, toggle("approve", false)?)?;
+        store.bot_ui_request(&phone, toggle("approve", true)?)?;
+        assert!(!store.ui_app_only(&group)?);
+        store.bot_ui_request(&phone, toggle("appOnly", true)?)?;
+        store.withdraw_ui(&session, &"b".repeat(64), &dest, "tab", "dashboard")?;
+        assert!(!store.ui_group_app_only(&group, id.as_str().unwrap())?);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn bot_ui_device_block_suppresses_private_group_responses_only() -> Result<()> {
         let (root, mut store, hub, session) = bot_messages::tests::fixture()?;
