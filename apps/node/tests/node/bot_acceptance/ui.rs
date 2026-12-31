@@ -144,10 +144,18 @@ async fn tabs_restore_without_messages_and_stale_retries_cannot_change_them() ->
 // A second account on this node receives the creator's group projection
 // asynchronously. Wait for a particular shared view before testing isolation.
 async fn replicated(guest: &Phone, group: &str, key: &str) -> Result<Value> {
+    wait_for_views(guest, group, |page| view(page, key).is_ok()).await
+}
+
+async fn wait_for_views(
+    guest: &Phone,
+    group: &str,
+    ready: impl Fn(&Value) -> bool,
+) -> Result<Value> {
     timeout(Duration::from_secs(15), async {
         loop {
             let page = snapshot(guest, group).await?;
-            if view(&page, key).is_ok() {
+            if ready(&page) {
                 return Ok(page);
             }
             sleep(Duration::from_millis(75)).await;
@@ -205,10 +213,15 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     published(&mut worker, &publish(&target, "tab", "schedule")).await?;
     let pending = snapshot(&owner, &group).await?;
     let tab = view(&pending, "schedule")?;
-    let approve = json!({"action":"approve","peer":group,"id":tab["id"],"enabled":true});
-    api(&guest, UI, approve.clone(), 403).await?;
+    let approve =
+        |enabled: bool| json!({"action":"approve","peer":group,"id":tab["id"],"enabled":enabled});
+    let mode =
+        |enabled: bool| json!({"action":"appOnly","peer":group,"id":tab["id"],"enabled":enabled});
+    api(&guest, UI, approve(true), 403).await?;
     ensure!(tab["approved"] == false && tab["canApprove"] == true);
-    api(&owner, UI, approve, 200).await?;
+    api(&owner, UI, approve(true), 200).await?;
+    // A regular tab cannot be elevated by an out-of-date client.
+    api(&owner, UI, mode(true), 409).await?;
     api(
         &owner,
         UI,
@@ -280,6 +293,36 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     guessed["requestId"] = json!(Uuid::new_v4());
     guessed["id"] = vote["id"].clone();
     api(&guest, UI, guessed, 409).await?;
+
+    // The bot can advertise app-only mode but only the group creator can choose it.
+    let mut offer = publish(&target, "tab", "schedule");
+    offer["view"]["appOnly"] = json!(true);
+    published(&mut worker, &offer).await?;
+    let offered = snapshot(&owner, &group).await?;
+    let supported = view(&offered, "schedule")?;
+    ensure!(supported["supportsAppOnly"] == true && supported["appOnly"] != true);
+    api(&guest, UI, mode(true), 403).await?;
+    api(&owner, UI, mode(true), 200).await?;
+    let active_app = |page: &Value| view(page, "schedule").is_ok_and(|v| v["appOnly"] == true);
+    let member = wait_for_views(&guest, &group, active_app).await?;
+    ensure!(view(&member, "receipt").is_err());
+    let paired = snapshot(&other, &group).await?;
+    ensure!(active_app(&paired) && view(&paired, "receipt")?["private"] == true);
+    api(&guest, UI, mode(false), 403).await?;
+    api(&other, UI, mode(false), 200).await?;
+    let restored = wait_for_views(&guest, &group, |p| {
+        view(p, "schedule").is_ok() && !active_app(p)
+    })
+    .await?;
+    ensure!(view(&restored, "schedule")?["approved"] == true);
+    // Re-approval must never resurrect a past decision to replace Chat.
+    api(&owner, UI, mode(true), 200).await?;
+    api(&owner, UI, approve(false), 200).await?;
+    api(&owner, UI, mode(true), 409).await?;
+    wait_for_views(&guest, &group, |p| view(p, "schedule").is_err()).await?;
+    api(&other, UI, approve(true), 200).await?;
+    ensure!(!active_app(&replicated(&guest, &group, "schedule").await?));
+    ensure!(!active_app(&snapshot(&owner, &group).await?));
     for (device, before) in history {
         ensure!(sync(device, true, 0).await?["messages"] == before);
     }
