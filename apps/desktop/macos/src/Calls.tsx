@@ -1,5 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
-import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { cameraFit } from '../../../mobile/callPreview';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
@@ -38,13 +38,14 @@ export function CallHistory({ calls, split, select, position: session, reduced }
   const [indicator] = React.useState(() => new Animated.Value(Number(missed)));
   const [opacity] = React.useState(() => new Animated.Value(1));
   const restored = useRef<typeof position | null>(null);
+  const { height } = useWindowDimensions();
   useLayoutEffect(() => {
     if (reduced) {
       opacity.setValue(1);
       indicator.setValue(Number(missed));
       return;
     }
-    opacity.setValue(0);
+    opacity.setValue(0.66);
     const timing = { easing: Easing.out(Easing.cubic), useNativeDriver: false, isInteraction: false };
     const motion = Animated.parallel([
       Animated.timing(indicator, { ...timing, toValue: Number(missed), duration: 190 }),
@@ -80,6 +81,9 @@ export function CallHistory({ calls, split, select, position: session, reduced }
     </View>
     <Animated.View style={[s.fill, { opacity }]}>
       <FlatList ref={list} key={String(missed)} style={s.fill} data={rows}
+        // The first virtualized batch must extend past the saved viewport.
+        // AppKit otherwise clamps a deep offset to the first ten rows.
+        initialNumToRender={Math.max(10, Math.ceil((position.y + height) / 60))}
         onLayout={() => {
           if (restored.current === position) return;
           restored.current = position;
