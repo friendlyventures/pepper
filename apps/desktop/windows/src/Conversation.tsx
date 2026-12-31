@@ -13,7 +13,7 @@ import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } 
 import { messageContent, pendingLink } from '../../../mobile/links/preview';
 import { emojiReplyMetrics, largeEmoji } from '../../../mobile/largeEmoji';
 import type { WebLink } from '../../../mobile/links/messageLinks';
-import { linkCard, loadingLinkAspect, loadingLinkWidth } from '../../../mobile/links/linkCard';
+import { linkCaption, linkCard, loadingLinkAspect, loadingLinkWidth } from '../../../mobile/links/linkCard';
 import { CodeCopy } from '../../../mobile/links/CodeCopy';
 import { MentionProfile } from './Mentions';
 import { mentionMember, validMentions } from '../../../mobile/mentions';
@@ -120,22 +120,46 @@ const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matc
 function flyLink(bubble: HTMLElement, card: Element, motion: Launch, timing: KeyframeAnimationOptions) {
   const from = motion.link!;
   const to = bubble.getBoundingClientRect();
-  const top = motion.reply?.top ?? from.top;
-  const bottom = bubble.querySelector('.chat-text') ? motion.source.bottom : from.bottom;
-  const scaleX = from.width / to.width;
-  const scaleY = Math.max((bottom - top) / to.height, Math.min(1, scaleX) * .8);
-  const hidden = Math.max(0, to.height - (bottom - top) / scaleY);
-  const x = from.left - to.left;
-  const y = top - to.top;
+  // Match the card itself. Surrounding text should neither push it away
+  // from the draft origin nor stretch the artwork to a long line.
+  const body = bubble.querySelector('.chat-text');
+  const target = body ? card.getBoundingClientRect() : to;
+  const top = !body && motion.reply ? motion.reply.top : from.top;
+  const scaleX = from.width / target.width;
+  const scaleY = Math.max((from.bottom - top) / target.height, Math.min(1, scaleX) * .8);
+  const hidden = Math.max(0, target.height - (from.bottom - top) / scaleY);
+  const above = target.top - to.top;
+  const left = target.left - to.left;
+  const x = from.left - target.left;
+  const y = top - target.top;
+  const crop = [above, to.right - target.right, to.bottom - target.bottom + hidden, left].map(v => v + 'px').join(' ');
   const style = getComputedStyle(bubble);
+  if (body) {
+    // Keep every line inside the expanding surface, including captions
+    // that follow the card as it grows out of a compact preview.
+    const after = body.previousElementSibling === card;
+    const transformOrigin = after ? 'left top' : 'left bottom';
+    const shift = after ? -hidden : 0;
+    body.animate([
+      { transformOrigin, transform: 'translateY(' + shift + 'px) scale(' + target.width / to.width + ',0)', opacity: 0 },
+      { opacity: 0, offset: .4 },
+      { transformOrigin, transform: 'none', opacity: 1 },
+    ], timing);
+    const art = card.querySelector('img, .link-placeholder');
+    const width = art?.getBoundingClientRect().width;
+    if (width) art?.animate([{ scale: target.width / width + ' 1' }, { scale: 'none' }], timing);
+  }
   if (hidden) card.animate([
     { transform: 'translateY(' + -hidden + 'px)', clipPath: 'inset(' + hidden + 'px 0 0)' },
     { transform: 'none', clipPath: 'inset(0)' },
   ], timing);
+  // Move the scale origin with the clip edge. Its top then follows the
+  // same translation curve as the preceding row even for very long text.
   return bubble.animate([
     { transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scaleX + ',' + scaleY + ')',
-      clipPath: 'inset(0 0 ' + hidden + 'px round 14px)', backgroundColor: style.getPropertyValue('--surface') },
-    { transform: 'none', clipPath: 'inset(0 round 0)', backgroundColor: style.backgroundColor },
+      transformOrigin: left + 'px ' + above + 'px', clipPath: 'inset(' + crop + ' round 14px)',
+      backgroundColor: style.getPropertyValue('--surface') },
+    { transform: 'none', transformOrigin: '0 0', clipPath: 'inset(0 round ' + style.borderRadius + ')', backgroundColor: style.backgroundColor },
   ], timing);
 }
 
@@ -157,7 +181,11 @@ function usePendingLinkSize(pending: boolean) {
     if (!height || reduced()) return;
     const timing = { duration: 210, easing: 'cubic-bezier(.22,.61,.36,1)' };
     if (height !== node.offsetHeight) node.animate([{ height: height + 'px' }, { height: node.offsetHeight + 'px' }], timing);
-    node.querySelector('.chat-card, .chat-text:only-child')?.animate([{ opacity: .45 }, { opacity: 1 }], timing);
+    // Only the metadata is new. Keep the host and original text legible
+    // throughout, including when the lookup falls back to a plain link.
+    node.querySelectorAll('.chat-card :is(img, strong, span)').forEach(part => {
+      part.animate([{ opacity: .45 }, { opacity: 1 }], timing);
+    });
   }, [pending]);
   return bubble;
 }
@@ -826,6 +854,12 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
   };
   const openLink = (link: WebLink) => void openExternal(link.destination ? { confirm: link.href } : link.href)
     .catch(() => report('Couldn’t open this link.'));
+  const description = link && match === undefined ? linkCaption(content) : undefined;
+  const text = body && !standalone && <div className="chat-text" inert={!!selection} dir="auto"
+    tabIndex={separateCaption ? 0 : undefined} aria-keyshortcuts={separateCaption ? 'Shift+F10 ContextMenu' : undefined}>
+    {description ? description.text :
+      <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />}
+  </div>;
   const failed = status === 'failed' ? message : album?.find(item => item.status === 'failed');
   const retryID = !peer.deleted && !botSendError(peer) && failed?.submissionId;
   const placement = receiptPlacement(mine && last, peer.saved, status);
@@ -872,10 +906,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
             {reference}
             {glyph}
           </div> : glyph
-        ) : body && !standalone && <div className="chat-text" inert={!!selection} dir="auto"
-          tabIndex={separateCaption ? 0 : undefined} aria-keyshortcuts={separateCaption ? 'Shift+F10 ContextMenu' : undefined}>
-          <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />
-        </div>}
+        ) : !description?.after && text}
         {link && <div className="chat-card" inert={!!selection}
           style={{ width: card?.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card?.width ?? loadingLinkWidth }}>
           <button onClick={() => openLink(link)} title={link.href} data-place={card?.place && true}
@@ -901,6 +932,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
             try { removeLinkPreview(caption); } catch { report('Couldn’t remove preview.'); }
           }}><X size={13}/></button>}
         </div>}
+        {description?.after && text}
         {!overlay &&
           <Reactions inactive={!!selection} key={galleryKey(caption)} message={caption} peer={peer} report={report} timestamp={timestamp}
             target={separateCaption ? 'caption' : undefined}/>}

@@ -82,7 +82,7 @@ button.chat-person:hover { background: var(--surface); }
   gap: calc(var(--action-slot) - var(--composer-height));
 }
 .chat-compose > .chat-round { width: var(--composer-height); height: var(--composer-height); }
-.draft-link-slot { display: flex; flex-direction: column; justify-content: flex-end; height: 0; overflow: clip; }
+.draft-link-slot { display: flex; flex-direction: column; justify-content: flex-end; overflow: clip; }
 .draft-link {
   flex: none;
   position: relative;
@@ -141,7 +141,7 @@ button.chat-person:hover { background: var(--surface); }
 }
 .draft-link button:hover { color: var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
-  .draft-link-slot { transition: height 200ms ease-out; }
+  .draft-link-slot { height: var(--link-height, 0px); transition: height 200ms ease-out; }
   .draft-link { animation: chat-controls-in 160ms ease-out; }
   .draft-link img, .draft-link strong, .draft-link div[dir] { animation: chat-controls-in 180ms ease-out; }
   .link-placeholder-title { animation: link-pulse 900ms ease-in-out alternate infinite var(--loop-play-state, running); }
@@ -780,6 +780,7 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
    content needs its own inset and corners. */
 .chat-card { position: relative; max-width: 100%; }
 .chat-text:has(+ .chat-card) { padding-bottom: 8px; }
+.chat-card + .chat-text { padding-top: calc(8px - var(--bubble-y)); }
 .chat-card button:first-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

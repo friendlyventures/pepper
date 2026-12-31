@@ -13,8 +13,8 @@ export function DraftLink({ card, ...props }: Props) {
   useLayoutEffect(() => {
     const node = slot.current!;
     const preview = node.firstElementChild;
-    if (!preview) { node.style.height = '0px'; return; }
-    const resize = () => { node.style.height = preview.getBoundingClientRect().height + 8 + 'px'; };
+    if (!preview) { node.style.removeProperty('--link-height'); return; }
+    const resize = () => { node.style.setProperty('--link-height', preview.getBoundingClientRect().height + 8 + 'px'); };
     const observer = new ResizeObserver(resize);
     observer.observe(preview);
     resize();

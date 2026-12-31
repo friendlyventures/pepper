@@ -1,4 +1,4 @@
-import { type ComponentRef, type ReactNode, type Ref, useEffect, useLayoutEffect, useState } from 'react';
+import { type ComponentRef, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -14,20 +14,25 @@ const dissolve = FadeIn.duration(180);
 // Only mounted for sends whose paste was still resolving. Keep intrinsic
 // layout for the first measurement, then animate the actual space in the
 // inverted list, including a lookup that fails and leaves only the URL.
-export function ResolvingLink({ pending, children }: { pending: boolean; children: ReactNode }) {
+export function ResolvingLink({ pending, captionAfter, children }: { pending: boolean; captionAfter: boolean; children: ReactNode }) {
   const reduceMotion = useReducedMotion();
   const extent = useSharedValue(-1);
+  const target = useRef(-1);
   const viewport = useAnimatedStyle(() => ({
     height: extent.value < 0 ? undefined : extent.value,
   }));
   if (reduceMotion) return children;
-  return <Animated.View style={[styles.clip, viewport]}>
-    <Animated.View key={pending ? 'placeholder' : 'result'} entering={pending ? undefined : dissolve}
-      style={{ flexShrink: 0 }} onLayout={({ nativeEvent: { layout } }) => {
-        extent.set(pending || extent.get() < 0 ? layout.height : withTiming(layout.height, reveal));
-      }}>
+  // Keep the same text mounted through success and failure. Fading the
+  // entire row in again would briefly leave an empty bubble. Pin a trailing
+  // caption to the lower edge so taller artwork never pushes it out of view.
+  return <Animated.View style={[styles.clip, captionAfter && styles.pinBottom, viewport]}>
+    <View style={{ flexShrink: 0 }} onLayout={({ nativeEvent: { layout } }) => {
+      if (target.current === layout.height) return;
+      target.current = layout.height;
+      extent.set(pending || extent.get() < 0 ? layout.height : withTiming(layout.height, reveal));
+    }}>
       {children}
-    </Animated.View>
+    </View>
   </Animated.View>;
 }
 
@@ -99,6 +104,7 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
 
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
+  pinBottom: { justifyContent: 'flex-end' },
   frame: { marginHorizontal: 6, maxWidth: loadingLinkWidth + 26, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden' },
   placeholder: { width: '72%', height: 10, borderRadius: 5, marginVertical: 4 },
   content: { position: 'absolute', bottom: 0, left: 0, right: 0 },

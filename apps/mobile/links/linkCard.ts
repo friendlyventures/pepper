@@ -4,6 +4,21 @@ export const loadingLinkWidth = 264;
 export const loadingLinkAspect = 1.9;
 export const pendingArtDelay = 170;
 
+// Move only an isolated URL line into its card. Keep prose, formatting,
+// explicit labels and multi-link messages intact, including for Copy and Edit.
+// Callers require an actionable card (or its pending link) before using this.
+export function linkCaption({ parts, links }: ReturnType<typeof messageContent>) {
+  if (links.length !== 1 || parts.length !== 2) return;
+  const [link] = links;
+  if (link.destination || link.bold || link.italic || link.strike || link.code || link.quote || link.heading || link.mentionId) return;
+  const after = parts[0] === link;
+  const other = parts[after ? 1 : 0];
+  if (typeof other !== 'string') return;
+  const text = after ? other.replace(/^\r?\n/, '') : other.replace(/\r?\n$/, '');
+  if (text === other || !text.trim() || /[\r\n]/.test(text)) return;
+  return { text, after };
+}
+
 // Reserve the final image frame before decoding. A tall product photo gets
 // a narrower card, with room for its title even at extreme aspect ratios.
 export function linkCard({ card, text }: ReturnType<typeof messageContent>) {

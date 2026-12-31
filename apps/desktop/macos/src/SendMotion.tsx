@@ -46,7 +46,7 @@ export function EmojiGlyph({ value, highlighted }: { value: string; highlighted?
 }
 
 type Box = { left: number; top: number; width: number; height: number };
-type Destination = { row: React.RefObject<View | null>; bubble: React.RefObject<View | null>; caption: React.RefObject<View | null> };
+type Destination = { linkText: React.RefObject<View | null>; row: React.RefObject<View | null>; bubble: React.RefObject<View | null>; caption: React.RefObject<View | null> };
 export type SendDateMotion = { opacity: Animated.Value; translateY: Animated.AnimatedInterpolation<number> };
 type Flight = {
   date?: SendDateMotion;
@@ -59,7 +59,7 @@ type Flight = {
   footerHeight: number;
   remaining: React.RefObject<number>;
   measure: () => void;
-  to?: Box & { caption: number; captionInset: number; lift: number; quote?: Box };
+  to?: Box & { caption: number; linkText: number; captionInset: number; lift: number; quote?: Box };
   offset: number; typingHeight: number; progress: Animated.Value; lift: Animated.AnimatedInterpolation<number>; target: Destination;
 };
 
@@ -137,7 +137,7 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
       thumbnail: thumbnail.current?.getBoundingClientRect(),
       uri,
       progress, lift: lift(carry),
-      target: { row: React.createRef(), bubble: React.createRef(), caption: React.createRef() },
+      target: { linkText: React.createRef(), row: React.createRef(), bubble: React.createRef(), caption: React.createRef() },
       date: startsNewDay(latest?.createdAt, message.createdAt)
         ? { opacity: new Animated.Value(0), translateY: lift(-carry) } : undefined,
       measure() {
@@ -163,15 +163,29 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
 export function linkTransform({ link, to, stage, progress, atOrigin }: Flight) {
   if (!link || !to) return;
   const settle = (a: number, b = 0) => atOrigin ? a : progress.interpolate({ inputRange: [0, 1], outputRange: [a, b] });
+  const cardHeight = Math.max(1, to.height - to.linkText);
   return {
+    // Exchange the hidden caption for equal space below the bubble so its
+    // growth never changes the list height or the position of earlier rows.
+    marginBottom: to.linkText ? settle(to.linkText) : undefined,
     // Outgoing bubbles live in a row-reverse Yoga container.
     left: settle(to.left + stage.left - link.left + (to.width - link.width) / 2),
-    top: settle(link.top - stage.top - to.top - to.lift + (link.height - to.height) / 2),
+    top: settle(link.top - stage.top - to.top - to.lift + (link.height - cardHeight) / 2),
     transform: [
       { scaleX: settle(link.width / to.width, 1) },
-      { scaleY: settle(link.height / to.height, 1) },
+      { scaleY: settle(link.height / cardHeight, 1) },
     ],
   };
+}
+
+// Let the actual transcript caption unfold beside the moving artwork.
+// It stays at its final line width and never scales into the picture.
+export function linkTextFrame({ target, progress, atOrigin, to }: Flight, text: React.ReactElement) {
+  return <Animated.View ref={target.linkText} style={to && {
+    overflow: 'hidden',
+    height: atOrigin ? 0 : progress.interpolate({ inputRange: [0, 1], outputRange: [0, to.linkText] }),
+    opacity: atOrigin ? 0 : progress.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0, 1] }),
+  }}>{text}</Animated.View>;
 }
 
 export function SendRow({ moving, reserveHeight, tail, children }: {
@@ -214,7 +228,8 @@ function destination({ target, stage, typingHeight, previous, footerHeight, emoj
   if (emoji && (!text?.width || (emoji.quote && !quote?.width))) return;
   const frame = (box: Box) => ({ left: box.left - stage.left, top: top + (box.top - bubble.top),
     width: box.width, height: box.height });
-  return { caption, captionInset, ...frame(emoji && text ? text : bubble), quote: quote && frame(quote), lift };
+  const linkText = target.linkText.current?.getBoundingClientRect().height ?? 0;
+  return { caption, linkText, captionInset, ...frame(emoji && text ? text : bubble), quote: quote && frame(quote), lift };
 }
 
 export function SendingBubble({ flight, photoWidth, finish, children, quote, draftGrowth, showTimestamps }: {

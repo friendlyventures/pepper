@@ -9,7 +9,7 @@ export type PreparedPreview = {
 };
 
 export type ComposerCard = { href: string; host: string; page?: LinkPreview; loading: boolean };
-type Entry = PreparedPreview & { card?: ComposerCard };
+type Entry = PreparedPreview & { token: string; card?: ComposerCard };
 
 // One cache per signed-in mailbox, never shared between accounts or processes.
 // Restoring a draft can reuse its local result but cannot initiate a request.
@@ -42,7 +42,7 @@ export function createComposerPreviews(
     dismiss(peer: string, text?: string) {
       const current = entries.get(peer);
       if (!current) return;
-      set(peer, { href: current.href, page: null });
+      set(peer, { href: current.href, token: current.token, page: null });
       if (text !== undefined) onDismiss?.(peer, text);
     },
     // A paste event alone does not authorize fetching a different URL in
@@ -55,11 +55,12 @@ export function createComposerPreviews(
       const existing = entries.get(peer);
       if (existing?.href === href && existing.card) return true;
       const pending = createLinkPreview(pasted, support.rich, support.social, support.maps);
-      const entry = { href, pending, card: { href, host, loading: true } };
+      const token = target.destination ?? target.text;
+      const entry = { href, token, pending, card: { href, host, loading: true } };
       set(peer, entry);
       void pending.then(page => {
         if (entries.get(peer) !== entry) return;
-        set(peer, { href, page, card: page ? { href, host, page, loading: false } : undefined });
+        set(peer, { href, token, page, card: page ? { href, host, page, loading: false } : undefined });
       });
       return true;
     },

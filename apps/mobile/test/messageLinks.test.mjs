@@ -5,7 +5,7 @@ import { contactLink } from '../contactLink.ts';
 import { connectLink, nodeLink } from '../nodeLink.ts';
 import { isMapLink } from '../links/mapsPreview.ts';
 import maps from '../../../packages/relay-routing/src/maps-cases.json' with { type: 'json' };
-import { linkCard } from '../links/linkCard.ts';
+import { linkCaption, linkCard } from '../links/linkCard.ts';
 
 // Substitute the native policy/HTTP boundary so an accidental request during
 // render is observable without contacting a real website.
@@ -330,5 +330,21 @@ test('shared places open the original URL and never fetch while rendering or on 
     assert.equal(messageContent(body + ' ' + social, { href: social, title: 'Post' }).card.link.href, social);
     assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
     assert.deepEqual(requests.slice(start), [href]);
+  }
+});
+
+test('only a separate URL line can become a card beside its original caption', () => {
+  const url = 'https://www.example.org/first';
+  for (const after of [true, false]) {
+    const body = after ? url + '\nSee this' : 'See this\r\n' + url;
+    for (const preview of [undefined, { href: url, title: 'Example' }]) {
+      const content = messageContent(body, preview);
+      assert.deepEqual(linkCaption(content), { text: 'See this', after });
+      assert.equal(content.text, body);
+    }
+  }
+  for (const body of ['See ' + url, url + ' please', 'See\n' + url + '\nplease',
+    url + '\n' + url, '**See this**\n' + url, '[Here](' + url + ')\nSee this', url + '\nTwo\nlines']) {
+    assert.equal(linkCaption(messageContent(body)), undefined, body);
   }
 });

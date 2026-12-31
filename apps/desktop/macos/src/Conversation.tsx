@@ -32,7 +32,7 @@ import { GifPanel } from './GifPanel';
 import { ProfileTransition } from './ProfileTransition';
 import { Glass, GlassBezel, GlassButton } from './Glass';
 import { glassEditorHeight } from './GlassText';
-import { linkTransform, emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap, SendingBubble, SendRow,
+import { linkTextFrame, linkTransform, emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap, SendingBubble, SendRow,
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
@@ -681,7 +681,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       {...(!picked && plainText && messageActions)}>
       {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
       point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} end={end} mine={mine} hasFooter={times.inline || !!pills.length} /> :
-      <MessageText content={content} onMention={onMention} colors={c} desktop outgoing={mine}
+      <MessageText wrapText={moving?.link ? text => linkTextFrame(moving, text) : undefined}
+        content={content} onMention={onMention} colors={c} desktop outgoing={mine}
         mapPin={content.card?.map && <Glyph name="mappin.and.ellipse" color={c.primaryHover} size={13} />}
         flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}

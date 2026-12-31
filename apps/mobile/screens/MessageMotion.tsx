@@ -15,7 +15,8 @@ import { photoJoinRadius, photoSize } from '../MessagePhoto';
 import { photoFlight, photoFlightDuration } from '../photoGeometry';
 import { MessageText, messageMatch, messageRuns, useMessageContent } from '../links/MessageText';
 import { SymbolView } from './symbols';
-import { linkFlight } from './linkFlight';
+import { linkCaption } from '../links/linkCard';
+import { captionFlight, linkFlight } from './linkFlight';
 import { glassDuration, glassFrame } from './glassFlight';
 
 const round = 18;
@@ -108,6 +109,7 @@ function insertion(message: Message, dock = 0, receipt = 0, flight?: Flight) {
     key: albumKey(message), layout, flight,
     row: createRef<React.ComponentRef<typeof View>>(),
     target: flight ? createRef<React.ComponentRef<typeof View>>() : undefined,
+    caption: flight?.preview ? createRef<HostView>() : undefined,
     quote: flight?.quote ? createRef<HostView>() : undefined,
     footer: flight?.time ? createRef<HostView>() : undefined,
   };
@@ -241,16 +243,17 @@ export function FlyingMessage({ item, stage, newer, dock, finish }: {
   }, [destination, elapsed, finish, id, lifetime, progress]));
 
   return flight && target ? <SendOverlay id={id} flight={flight} layout={layout} insertedRow={row}
-    target={target} quote={item.quote} footer={footer} stage={stage} dock={dock} newer={newer} finish={finish} /> : null;
+    target={target} caption={item.caption} quote={item.quote} footer={footer} stage={stage} dock={dock} newer={newer} finish={finish} /> : null;
 }
 
-function SendOverlay({ id, flight, layout, stage, target, quote, footer, insertedRow, newer, dock, finish }: {
+function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer, insertedRow, newer, dock, finish }: {
   id: string;
   flight: Flight;
   layout: SendLayout;
   newer: SendLayout[];
   stage: RefObject<React.ComponentRef<typeof View> | null>;
   target: RefObject<React.ComponentRef<typeof View> | null>;
+  caption?: RefObject<HostView | null>;
   quote?: RefObject<HostView | null>;
   footer?: RefObject<HostView | null>;
   insertedRow: RefObject<React.ComponentRef<typeof View> | null>;
@@ -262,6 +265,7 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   const emoji = largeEmoji(message);
   const typedSize = textSize * useWindowDimensions().fontScale;
   const content = useMessageContent(message);
+  const captionAfter = !!preview && !!linkCaption(content)?.after;
   // Keep encoded image data on the JS side. The UI thread interpolates bounds only.
   const thumbX = photo?.x ?? from.x;
   const thumbY = photo?.y ?? from.y - attachmentHeight;
@@ -273,7 +277,7 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   // tall as the visible field plus the scroll offset of its first line.
   const end = useSharedValue({ x: 0, y: 0, width: preview?.width ?? from.width, quoteX: 0, quoteY: 0, quoteWidth: 0,
     height: preview?.height ?? from.height + (from.glass ? Math.max(0, from.scroll ?? 0) : 0),
-    photoHeight: 0, footerHeight: 0, quoteHeight: 0 });
+    photoHeight: 0, footerHeight: 0, quoteHeight: 0, captionHeight: 0 });
 
   useLayoutEffect(() => {
     // Read after the single-line composer and the real, hidden row have laid
@@ -304,11 +308,12 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
     // text in the wrap guard, scroll range or moving glyph clip.
     const footerHeight = footer?.current?.getBoundingClientRect().height ?? 0;
     end.value = { x: to.left - bounds.left, y, width: to.width, height: to.height, photoHeight, footerHeight, quoteHeight,
+      captionHeight: caption?.current?.getBoundingClientRect().height ?? 0,
       quoteX: quoteBounds ? quoteBounds.left - bounds.left : 0,
       quoteY: quoteBounds ? y + quoteBounds.top - to.top : 0,
       quoteWidth: quoteBounds?.width ?? 0 };
     destination.set({ row: row.height, dock: collapsed.height });
-  }, [attachmentHeight, destination, dock, emoji, end, finish, footer, from.height, from.scroll, id, insertedRow, layout.dock, message, photo, preview, quote, stage, target]);
+  }, [attachmentHeight, caption, destination, dock, emoji, end, finish, footer, from.height, from.scroll, id, insertedRow, layout.dock, message, photo, preview, quote, stage, target]);
 
   // Additional sends and arrivals push every earlier overlay by exactly
   // the same amount as the matching row in the inverted transcript.
@@ -481,13 +486,23 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   });
   // A send from a compact preview can start shorter than the artwork.
   // Reveal upward from the host line, never through a blank rectangle.
-  const cardBody = useAnimatedStyle(() => {
+  const body = useDerivedValue(() => {
     const frame = link.value;
-    if (!frame) return {};
+    if (!frame) return;
     const dest = end.value;
-    return {
-      height: Math.min(dest.height, frame.height - dest.quoteHeight - progress.value * dest.footerHeight),
-    };
+    const height = frame.height - dest.quoteHeight - progress.value * dest.footerHeight;
+    return captionFlight(height, dest.height, dest.captionHeight, progress.value, captionAfter);
+  });
+  const cardBody = useAnimatedStyle(() => body.value ? { height: body.value.height } : {});
+  // Fabric may present the overlay one frame before measuring the target.
+  // The trailing caption must not push the host off a compact card then.
+  const alignCard = useAnimatedStyle(() => ({
+    transform: [{ translateY: captionAfter && !destination.value.row ? 8 : body.value?.shift ?? 0 }],
+  }));
+  const revealCaption = useAnimatedStyle(() => {
+    const portion = body.value?.portion ?? 0;
+    return { display: captionAfter && !destination.value.row ? 'none' : 'flex',
+      opacity: Math.max(0, Math.min(1, (portion - 0.55) / 0.4)), transform: [{ scale: portion }] };
   });
   if (emoji) return <>
     {flight.quote && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
@@ -503,11 +518,12 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
     style={[s.flight, s.mine, s.glassOrigin, card]}>
     {flight.quote?.content}
     <Animated.View style={[s.linkBody, cardBody]}>
-      <View style={s.bubble}>
+      <Animated.View style={[s.bubble, alignCard]}>
         <MessageText content={content} colors={color} style={[s.type, s.sentText]} outgoing moving
           flushArtwork={!message.replyTo}
+          wrapText={text => <Animated.View style={[captionAfter ? s.glassOrigin : s.linkCaption, revealCaption]}>{text}</Animated.View>}
           mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />} />
-      </View>
+      </Animated.View>
     </Animated.View>
     {stamp}
   </Animated.View>;
@@ -563,6 +579,7 @@ export const useMessageStyles = themedStyles(({ color }) => StyleSheet.create({
   glassOrigin: { transformOrigin: 'left top' },
   flight: { zIndex: 3, position: 'absolute', overflow: 'hidden', top: 0, left: 0 },
   linkBody: { justifyContent: 'flex-end', overflow: 'hidden' },
+  linkCaption: { transformOrigin: 'left bottom' },
   flyingText: { position: 'absolute', top: 7, left: textInset, right: textInset },
   input: { flex: 1, minHeight: 39, maxHeight: 144,
     borderRadius: 20, paddingHorizontal: textInset, paddingTop: 9, paddingBottom: 9 },

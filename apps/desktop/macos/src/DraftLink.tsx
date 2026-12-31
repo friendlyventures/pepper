@@ -10,31 +10,27 @@ import { Glyph, MacPressable, useColors } from './ui';
 export function LinkSlot({ holding, reduce, children }: {
   holding: boolean; reduce: boolean; children: React.ReactNode;
 }) {
-  const [motion] = useState(() => ({
-    height: new Animated.Value(0), alpha: new Animated.Value(1),
-  }));
+  const [height] = useState(() => new Animated.Value(0));
   const [settled, setSettled] = useState(!holding);
   const child = useRef<View>(null);
   const resizing = !holding && !settled && !reduce;
   useLayoutEffect(() => {
-    if (holding) { setSettled(false); motion.alpha.setValue(1); return; }
+    if (holding) { setSettled(false); return; }
     if (!resizing) { setSettled(true); return; }
     const toValue = child.current?.getBoundingClientRect().height ?? 0;
     const options = { duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false };
-    motion.alpha.setValue(0);
-    const animation = Animated.parallel([
-      Animated.timing(motion.height, { ...options, toValue }),
-      Animated.timing(motion.alpha, { ...options, toValue: 1 }),
-    ]);
+    // The same caption belongs to both states. Fading the slot itself
+    // would briefly blank the text on success and on a failed lookup.
+    const animation = Animated.timing(height, { ...options, toValue });
     animation.start(({ finished }) => { if (finished) setSettled(true); });
     return () => animation.stop();
-  }, [holding, resizing, motion]);
-  return <Animated.View style={resizing && { height: motion.height, opacity: motion.alpha }}>
+  }, [holding, resizing, height]);
+  return <Animated.View style={resizing && { height }}>
     {/* Include the artwork margins, keeping the bottom
         clipped clear of the receipt until the row finishes growing. */}
     <View style={resizing && { flex: 1, overflow: 'hidden', marginHorizontal: -12, paddingHorizontal: 12,
         marginTop: -7, paddingTop: 7 }}>
-      <View ref={child} collapsable={false} onLayout={holding ? e => motion.height.setValue(e.nativeEvent.layout.height) : undefined}>
+      <View ref={child} collapsable={false} onLayout={holding ? e => height.setValue(e.nativeEvent.layout.height) : undefined}>
         {children}
       </View>
     </View>
