@@ -5,7 +5,7 @@ import { showAlert } from '../showAlert';
 import type { Message } from '../model';
 import { isLink, type MessagePart, type WebLink } from './messageLinks';
 import { CodeCopy, CopyCode } from './CodeCopy';
-import { messageContent, previewLink } from './preview';
+import { messageContent, pendingLink } from './preview';
 import { linkCard, loadingLinkAspect, loadingLinkWidth } from './linkCard';
 import { runStyle } from './runStyle';
 
@@ -101,8 +101,7 @@ export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemo
   const loading = previewPending && !preview && !linkPreviewRemoved && !editedAt;
   return useMemo(() => {
     const result = messageContent(body, preview, mentions);
-    const target = loading ? previewLink(body) : undefined;
-    return { ...result, pending: target && result.links.find(link => link.href === target.href) };
+    return { ...result, pending: loading ? pendingLink(result.links) : undefined };
   }, [body, preview, mentions, loading]);
 }
 

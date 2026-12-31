@@ -10,7 +10,7 @@ import { foldSearch } from '../../../mobile/searchIndex';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
 import { useTypingHeads } from '../../../mobile/useTypingHeads';
 import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
-import { messageContent, previewLink } from '../../../mobile/links/preview';
+import { messageContent, pendingLink } from '../../../mobile/links/preview';
 import { emojiReplyMetrics, largeEmoji } from '../../../mobile/largeEmoji';
 import type { WebLink } from '../../../mobile/links/messageLinks';
 import { linkCard, loadingLinkAspect, loadingLinkWidth } from '../../../mobile/links/linkCard';
@@ -800,7 +800,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
     [body, linkPreview, linkPreviewRemoved, mentions, peer, account]);
   const card = linkCard(content);
   const pending = mine && caption.previewPending && !linkPreviewRemoved && !caption.editedAt && !card
-    ? previewLink(body) : undefined;
+    ? pendingLink(content.links) : undefined;
   const standalone = card?.standalone || (pending && !pending.destination && content.text.trim() === pending.text);
   const bubble = usePendingLinkSize(!!pending);
   const link = card?.link ?? pending;

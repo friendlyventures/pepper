@@ -272,7 +272,8 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   // Before layout measures the hidden row, the text must be at least as
   // tall as the visible field plus the scroll offset of its first line.
   const end = useSharedValue({ x: 0, y: 0, width: preview?.width ?? from.width, quoteX: 0, quoteY: 0, quoteWidth: 0,
-    height: from.height + (from.glass ? Math.max(0, from.scroll ?? 0) : 0), photoHeight: 0, footerHeight: 0, quoteHeight: 0 });
+    height: preview?.height ?? from.height + (from.glass ? Math.max(0, from.scroll ?? 0) : 0),
+    photoHeight: 0, footerHeight: 0, quoteHeight: 0 });
 
   useLayoutEffect(() => {
     // Read after the single-line composer and the real, hidden row have laid
@@ -468,13 +469,24 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
       ],
     };
   });
+  const link = useDerivedValue(() => preview && linkFlight(preview, end.value, progress.value));
   const card = useAnimatedStyle(() => {
-    if (!preview) return {};
-    const frame = linkFlight(preview, end.value, progress.value);
+    const frame = link.value;
+    if (!frame) return {};
     return {
       width: frame.width, height: frame.height,
       borderBottomRightRadius: round + (tail - round) * progress.value,
       transform: [{ translateX: frame.x }, { translateY: frame.y - offset.value }, { scale: frame.scale }],
+    };
+  });
+  // A send from a compact preview can start shorter than the artwork.
+  // Reveal upward from the host line, never through a blank rectangle.
+  const cardBody = useAnimatedStyle(() => {
+    const frame = link.value;
+    if (!frame) return {};
+    const dest = end.value;
+    return {
+      height: Math.min(dest.height, frame.height - dest.quoteHeight - progress.value * dest.footerHeight),
     };
   });
   if (emoji) return <>
@@ -490,11 +502,13 @@ function SendOverlay({ id, flight, layout, stage, target, quote, footer, inserte
   if (preview) return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[s.flight, s.mine, s.glassOrigin, card]}>
     {flight.quote?.content}
-    <View style={s.bubble}>
-      <MessageText content={content} colors={color} style={[s.type, s.sentText]} outgoing moving
-        flushArtwork={!message.replyTo}
-        mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />} />
-    </View>
+    <Animated.View style={[s.linkBody, cardBody]}>
+      <View style={s.bubble}>
+        <MessageText content={content} colors={color} style={[s.type, s.sentText]} outgoing moving
+          flushArtwork={!message.replyTo}
+          mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />} />
+      </View>
+    </Animated.View>
     {stamp}
   </Animated.View>;
   return (
@@ -548,6 +562,7 @@ export const useMessageStyles = themedStyles(({ color }) => StyleSheet.create({
   fill: { zIndex: 1, position: 'absolute', top: 0, left: 0 },
   glassOrigin: { transformOrigin: 'left top' },
   flight: { zIndex: 3, position: 'absolute', overflow: 'hidden', top: 0, left: 0 },
+  linkBody: { justifyContent: 'flex-end', overflow: 'hidden' },
   flyingText: { position: 'absolute', top: 7, left: textInset, right: textInset },
   input: { flex: 1, minHeight: 39, maxHeight: 144,
     borderRadius: 20, paddingHorizontal: textInset, paddingTop: 9, paddingBottom: 9 },

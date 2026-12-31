@@ -75,6 +75,12 @@ export function previewLink(body: string, rich = true, social = true, maps = tru
   return firstEligible(messageLinks(body), rich, social, maps);
 }
 
+// A local pending marker has no destination of its own. Never guess which
+// URL an older node allowed when the body contains multiple candidates.
+export function pendingLink(links: WebLink[]) {
+  return links.length === 1 ? firstEligible(links) : undefined;
+}
+
 // Only explicit pastes and the author’s send path call this. Rendering a transcript never
 // contacts the linked site, even for our own messages.
 export async function createLinkPreview(body: string, rich = true, social = false, maps = false): Promise<LinkPreview | null> {
