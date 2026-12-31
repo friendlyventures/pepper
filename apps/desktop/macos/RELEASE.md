@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.39 beta
+
+- Calls slides in over the main menu, and Back returns you to the menu.
+- When you open a chat from Contacts or Saved Messages from Settings, Back returns you to the same spot in the list.
+- You return to the main menu when you close My Profile or Settings or cancel a new group you started there.
+
 ## Pepper 1.1.38 beta
 
 - Calls remembers your All or Missed filter and your place in each list until you sign out.

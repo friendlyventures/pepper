@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioRouteLabel, chooseCall, isCallContact, type CallActions, type CallChoice, type LiveCall } from '../../mobile/calling';
 import type { Corner } from '../../mobile/callPreview';
 import { callTimeline } from '../../mobile/callTimeline';
@@ -164,6 +164,25 @@ export function useCallPresentation({ calls, call }: CallDisplay, visible: boole
 }
 
 export type HistoryPosition = ReturnType<typeof useCallShell>['historyPosition'];
+
+// The list owns no navigation state. Retain it through Back so a quick
+// reversal resumes the same surface, with the same scroll and filter.
+export function useHistorySlide(open: boolean, reduced: boolean) {
+  const [state, set] = useState({ open: false, moving: false, reverse: false, id: 0 });
+  if (state.open !== open || (state.moving && reduced)) {
+    set({ open, moving: !reduced, reverse: state.moving, id: state.id + 1 });
+  }
+  const settle = useCallback((id: number) => {
+    set(current => current.id === id && current.moving ? { ...current, moving: false } : current);
+  }, []);
+  useEffect(() => {
+    if (!state.moving) return;
+    // Animation completion can be lost if the window is hidden.
+    const timeout = setTimeout(() => settle(state.id), 500);
+    return () => clearTimeout(timeout);
+  }, [state, settle]);
+  return { ...state, settle };
+}
 
 export function useCallHistory(calls: CallActions, session: HistoryPosition) {
   const { contacts } = useChat();

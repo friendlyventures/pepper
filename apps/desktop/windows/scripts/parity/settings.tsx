@@ -124,6 +124,40 @@ async function verifySettings() {
     if (scheme() !== system) throw Error('Theme preview persisted after leaving Appearance');
     if (document.activeElement !== row || index.scrollTop !== offset) throw Error('Lost selection after ' + row.innerText);
   }
+  const saved = index.querySelector<HTMLButtonElement>('[data-testid="settings-saved"]')!;
+  saved.focus({ preventScroll: true });
+  saved.click();
+  await settle();
+  if (!document.querySelector('[aria-label="Back to Settings"]') || index.checkVisibility()) {
+    throw Error('Saved Messages lost its Settings origin');
+  }
+  escape();
+  await settle();
+  if (!index.checkVisibility() || document.activeElement !== saved || index.scrollTop !== offset) {
+    throw Error('Saved Messages reset its Settings parent');
+  }
+  escape();
+  await settle();
+  if (document.querySelector('dialog[open]')) throw Error('Direct Settings opened a stale drawer');
+  document.querySelector<HTMLButtonElement>('.win-menu-trigger')!.click();
+  const menu = document.querySelector<HTMLDialogElement>('.win-menu[open]')!;
+  const contacts = menu.querySelector<HTMLButtonElement>('[data-target="contacts"]')!;
+  contacts.click();
+  await Promise.allSettled(menu.getAnimations({ subtree: true }).map(a => a.finished));
+  await settle();
+  const person = document.querySelector<HTMLButtonElement>('.win-member')!;
+  person.focus({ preventScroll: true });
+  person.click();
+  await settle();
+  if (!document.querySelector('[aria-label="Back to Contacts"]')) throw Error('Contact lost its origin');
+  escape();
+  await settle();
+  if (document.activeElement !== person || !person.checkVisibility()) throw Error('Contacts lost its place');
+  escape();
+  await settle();
+  if (!document.querySelector('.win-menu[open]') || !document.activeElement?.matches('[data-target="contacts"]')) {
+    throw Error('Contacts did not restore its drawer item');
+  }
 }
 Object.assign(window, { verifySettings });
 

@@ -43,7 +43,7 @@ export function accountNavigation(page: string | null) {
     ? 'settings' as const : null;
   return {
     parent,
-    retainChat: page === 'settings' || page === 'profile' || page === 'news' || page === 'requests' || !!parent,
+    retainChat: page === 'contacts' || page === 'settings' || page === 'profile' || page === 'news' || page === 'requests' || !!parent,
   };
 }
 

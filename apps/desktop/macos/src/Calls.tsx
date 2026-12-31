@@ -8,8 +8,10 @@ import { callWindowGrace, callWindowSize } from '../../shared/callWindow';
 import { CameraStage } from './CameraStage';
 import { CallWindowButtons } from './CallWindowButtons';
 import { CallVideo } from './CallVideo';
+import { PaneSlide } from './PaneStack';
+import { chatSlideCurve, chatSlideDuration } from '../../shared/chatSlide';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, type HistoryPosition, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, type HistoryPosition, useCallHistory, useHistorySlide, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { GlassButton } from './Glass';
 import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
@@ -26,14 +28,32 @@ function usePanelFocus(visible: boolean) {
   return first;
 }
 
-export function CallHistory({ calls, split, select, position: session, reduced }: {
-  position: HistoryPosition; reduced: boolean;
-  calls: CallActions; split: boolean; select: (peer: string) => void;
-}) {
+type HistoryProps = {
+  position: HistoryPosition; reduced: boolean; fromMenu: boolean;
+  calls: CallActions; select: (peer: string) => void;
+};
+
+export function CallHistory({ split, width, ...props }: HistoryProps & { split: boolean; width: number }) {
+  const { calls, reduced } = props;
+  const top = useContext(TitleBarHeight) + (calls.current?.minimized ? callStripHeight : 0);
+  const { open, moving, reverse, id, settle } = useHistorySlide(!!calls.historyOpen, reduced);
+  if (!open && !moving) return null;
+  return <View accessibilityViewIsModal={open && !split} accessibilityElementsHidden={!open}
+    pointerEvents={open ? 'auto' : 'none'}
+    style={[StyleSheet.absoluteFill, split && splitSidebar, { top, overflow: 'hidden' }]}>
+    <PaneSlide style={s.fill} motion={moving ? {
+      id, pop: !open, front: true, compact: false, reverse, travel: width,
+      duration: chatSlideDuration, curve: chatSlideCurve,
+    } : { id: 0 }} onSettled={e => settle(e.nativeEvent.id)}>
+      <HistoryList {...props} />
+    </PaneSlide>
+  </View>;
+}
+
+function HistoryList({ calls, fromMenu, select, position: session, reduced }: HistoryProps) {
   const c = useColors();
-  const top = useContext(TitleBarHeight);
   const { rows, missed, filter, position } = useCallHistory(calls, session);
-  const back = usePanelFocus(true);
+  const back = usePanelFocus(!!calls.historyOpen);
   const list = useRef<FlatList<(typeof rows)[number]>>(null);
   const [indicator] = React.useState(() => new Animated.Value(Number(missed)));
   const [opacity] = React.useState(() => new Animated.Value(1));
@@ -54,10 +74,9 @@ export function CallHistory({ calls, split, select, position: session, reduced }
     motion.start();
     return () => motion.stop();
   }, [missed, reduced, indicator, opacity]);
-  return <View accessibilityViewIsModal={!split} style={[StyleSheet.absoluteFill, split && splitSidebar,
-    { top, backgroundColor: c.panel, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.line }]}>
+  return <View style={[s.fill, { backgroundColor: c.panel, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.line }]}>
     <View style={[s.row, { padding: 10 }]}>
-      <MacPressable ref={back} accessibilityRole="button" accessibilityLabel="Back to chats" focusable
+      <MacPressable ref={back} accessibilityRole="button" accessibilityLabel={fromMenu ? 'Back to menu' : 'Back to chats'} focusable
         onPress={() => calls.closeHistory()} highlight={c.surface} style={[styles.round, s.center]}>
         <Glyph name="chevron.left" size={16} color={c.primary}/>
       </MacPressable>

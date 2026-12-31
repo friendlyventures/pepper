@@ -29,10 +29,18 @@
 .chat-call-event time { font-size: 11px; color: var(--muted); }
 .call-back { background: var(--surface); border-radius: 12px; min-height: 40px; padding-inline: 10px; }
 .call-back:hover { color: var(--primary); }
-.call-history {
+.call-history-frame {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
   z-index: 15;
+  overflow: clip;
+}
+.call-history-frame[inert] .call-history { transform: translateX(100%); }
+@starting-style {
+  .call-history-frame .call-history { transform: translateX(100%); }
+}
+.call-history {
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -54,12 +62,10 @@
 .call-history .win-segments button { position: relative; }
 .call-history .win-segments button[aria-pressed=true] { background: transparent; }
 @media (prefers-reduced-motion: no-preference) {
-  .call-history { animation: call-history-in 145ms ease-out; }
   .call-records { animation: call-records-in 145ms ease-out; }
   .call-history .win-segments::before { transition: transform 190ms ease-out; }
 }
 @keyframes call-records-in { from { opacity: 0.66; } }
-@keyframes call-history-in { from { opacity: 0; } }
 .call-records { overflow-y: auto; padding: 0 6px; }
 .call-records p { text-align: center; color: var(--muted); }
 .call-record { min-height: 60px; padding-right: 4px; }

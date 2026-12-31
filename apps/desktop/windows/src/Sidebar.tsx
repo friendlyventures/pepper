@@ -30,6 +30,7 @@ import { SignInEntry, SignInMessage } from './SignInMessage';
 import { useSignInMessage } from '../../../mobile/useSignInMessage';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
+import { useMenuVisit } from '../../shared/useMenuVisit';
 import { accountNavigation, type AccountPanel, filterLayout, inboxLayout, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
 import { Conversation, type Draft, type ReadingPosition } from './Conversation';
@@ -230,6 +231,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const demo = connection === 'demo';
   const mode = useSyncExternalStore(subscribeResize, () => windowMode(window.innerWidth));
   const [hidden, setHidden] = useState(false);
+  const drawer = useMenuVisit(account.id);
   const [selected, setSelected] = useState<string | null>(() => demo && mode !== 'single' ? contacts[0]?.id : null);
   const [page, setPanel] = useState<Panel>(null);
   useLayoutEffect(() => {
@@ -258,6 +260,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const search = useRef<HTMLInputElement>(null);
   const searchKey = useRef<string | null>(null);
   const menu = useRef<HTMLDialogElement>(null);
+  const [historyMenu, setHistoryMenu] = useState(false);
+  const returnToMenu = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const listTop = useRef(0);
   const anchor = useRef<string | undefined>(undefined);
@@ -310,10 +314,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   const { parent, retainChat } = accountNavigation(page);
   const section = isSettingsSection(page) ? page : undefined;
   useLayoutEffect(() => {
-    if (parent) return;
-    if (page === 'settings') settingsTrigger.current?.focus({ preventScroll: true });
+    if (parent || drawer.parent) return;
+    if (page === 'settings' || page === 'contacts') settingsTrigger.current?.focus({ preventScroll: true });
     settingsTrigger.current = null;
-  }, [page, parent]);
+  }, [page, parent, drawer.parent]);
   const scoped = !page && current && !current.deleted && current.id === scope ? current : undefined;
   const scopedInput = useRef<HTMLInputElement>(null);
   const session = useConversationSearch(chat, scoped?.id, hit => setTarget(hit.message));
@@ -324,10 +328,14 @@ export function Inbox({ focused, invitation, dismiss }: {
   const rail = layout === 'rail';
   const searchOrigin = useRef<{ layout: typeof layout; top: number; selected: string | null } | null>(null);
   const backTarget = useMemo(() => {
-    if (page || !current || layout === 'split' || layout === 'list') return;
+    if (page || !current || layout === 'list') return;
+    if (drawer.parent || drawer.root === 'saved') return {
+      label: drawer.parent === 'settings' ? 'Back to Settings' : drawer.parent === 'contacts' ? 'Back to Contacts' : 'Back to menu',
+    };
+    if (layout === 'split') return;
     if (resultOpen && searching) return { label: 'Back to search results' };
     if (layout === 'detail') return chatBackLabel(chat.unreadByPeer, current.id);
-  }, [page, current, layout, resultOpen, searching, chat.unreadByPeer]);
+  }, [page, current, layout, resultOpen, searching, chat.unreadByPeer, drawer.parent, drawer.root]);
   const showSearch = searching && !page && (layout === 'split' || layout === 'list');
   const fullList = (layout === 'list' || (layout === 'split' && !scoped)) && !showSearch;
   const { results, more, loading, refreshing, showProgress, loadMore } = useChatSearch(chat, query, filter);
@@ -365,7 +373,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     setQuery('');
     setHighlight(null);
   }
-  function open(next: Panel, id: string | null = selected, hit?: SearchResult, media?: Message) {
+  function open(next: Panel, id: string | null = selected, hit?: SearchResult, media?: Message, route?: () => void) {
     if (hit) {
       // An indexed hit may disappear during sync between rendering and activation.
       if (refreshing) return;
@@ -380,6 +388,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (fullList && list.current) listTop.current = list.current.scrollTop;
     if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : page === 'requests' ? requestRowKey : current?.id;
     const update = () => {
+      if (route) route();
+      else if (!next && !media) drawer.reset();
       if (hit) {
         setHighlight(hit.key);
         setResultOpen(true);
@@ -395,6 +405,10 @@ export function Inbox({ focused, invitation, dismiss }: {
       // Reviewing a request only covers the chat. Preserve its current reading position.
       if (next !== 'requests') setVisit(previous => previous + 1);
     };
+    if (route && (page === 'contacts' || page === 'settings') && !next && id ||
+        route && drawer.parent && next === drawer.parent) {
+      return navigatePane('detail', !next, update);
+    }
     if ((page === 'settings' && accountNavigation(next).parent) || (parent && next === parent)) {
       return navigatePane('detail', !parent, update);
     }
@@ -408,18 +422,62 @@ export function Inbox({ focused, invitation, dismiss }: {
   function closePanel() {
     if (contactBack.current?.()) return;
     if (page === 'requests' && current) setPanel(null);
-    else if (!profile.current?.cancelEdit() && !settingsBack.current?.()) open(parent);
+    else if (!profile.current?.cancelEdit() && !settingsBack.current?.()) {
+      open(parent, selected, undefined, undefined, page === drawer.root ? drawer.back : undefined);
+    }
   }
   function openSettingsPage(destination: 'settingsProfile' | 'contactInvitations' | SettingsSection) {
     settingsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open(destination);
   }
+  useLayoutEffect(() => {
+    if (!calls?.historyOpen) return;
+    // A direct launch can race an already completed Back (notably with
+    // reduced motion). A modal drawer must not strand Calls underneath.
+    menu.current?.close();
+    returnToMenu.current = false;
+  }, [calls?.historyOpen]);
+
+  function backFromHistory() {
+    returnToMenu.current = historyMenu;
+    calls?.closeHistory();
+  }
+  function historyClosed() {
+    if (historyMenu && returnToMenu.current) {
+      const dialog = menu.current;
+      if (dialog) {
+        dialog.inert = false;
+        dialog.showModal();
+        dialog.querySelector<HTMLElement>('[data-calls]')?.focus({ preventScroll: true });
+      }
+    }
+    returnToMenu.current = false;
+    setHistoryMenu(false);
+  }
+  useLayoutEffect(() => {
+    if (!drawer.returning) return;
+    const dialog = menu.current;
+    if (dialog && !invitation && focused) {
+      dialog.showModal();
+      dialog.querySelector<HTMLElement>('[data-target="' + drawer.returning + '"]')?.focus({ preventScroll: true });
+    }
+    drawer.reset();
+  }, [drawer.returning]);
+
   function showMenu() {
     menu.current?.showModal();
   }
-  async function hideMenu(next?: Panel | 'saved' | 'calls' | 'newGroup') {
+  async function hideMenu(next?: 'profile' | 'settings' | 'contacts' | 'saved' | 'calls' | 'newGroup') {
     const dialog = menu.current;
     if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
+    if (next === 'calls') {
+      // Retain the drawer visually but free the native top layer so the
+      // split conversation stays interactive. Back restores its focus trap.
+      dialog.close();
+      setHistoryMenu(true);
+      openHistory();
+      return;
+    }
     // Keep the native focus trap until both the drawer and backdrop finish.
     // CSS transitions can reverse from a partially open position.
     dialog.setAttribute('data-closing', '');
@@ -427,22 +485,25 @@ export function Inbox({ focused, invitation, dismiss }: {
     await Promise.allSettled(transitions.map(animation => animation.finished));
     dialog.removeAttribute('data-closing');
     if (!dialog.open || !dialog.isConnected) return;
-    if (next === 'saved') select(account.id);
-    else if (next === 'calls') {
+    if (next === 'saved') open(null, account.id, undefined, undefined, () => drawer.enter('saved', selected));
+    else if (next === 'newGroup') {
       dialog.close();
-      openHistory();
-    } else if (next === 'newGroup') {
-      dialog.close();
+      drawer.enter(next, selected);
       setComposeSheet(next);
-    } else if (next) open(next);
+    } else if (next) open(next, selected, undefined, undefined, () => drawer.enter(next, selected));
     else dialog.close();
   }
   function callTranscript(id: string) {
+    drawer.reset();
     // Close profile details without starting a new unread visit.
     stopSearch();
     setPanel(null);
     setSelected(id);
     setCallVisit(previous => previous + 1);
+  }
+  function openChild(parent: 'contacts' | 'settings', id: string) {
+    settingsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    open(null, id, undefined, undefined, () => drawer.follow(parent, selected));
   }
   function select(id: string) {
     open(null, id);
@@ -488,6 +549,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function back() {
     if (resultOpen && searching) setResultOpen(false);
+    else if (drawer.parent || drawer.root === 'saved') open(drawer.parent ?? null, drawer.previous, undefined, undefined, drawer.back);
     else open(null, null);
   }
   function toggleSidebar() {
@@ -502,6 +564,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
 
   useNotificationOpen(chat, id => {
+    drawer.reset();
     setComposeSheet(undefined);
     if (id === undefined) {
       if (invitation) return;
@@ -588,7 +651,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (calls?.historyOpen) {
         if (key === 'escape' || (e.altKey && key === 'arrowleft')) {
           e.preventDefault();
-          calls.closeHistory();
+          backFromHistory();
         }
         return;
       }
@@ -678,6 +741,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </svg>
     </button>
     <dialog className="win-menu" ref={menu} closedby="any" aria-label="Main menu"
+      inert={historyMenu} data-covered={historyMenu ? layout : undefined} data-away={historyMenu && calls?.historyOpen || undefined}
       onCancel={event => { event.preventDefault(); void hideMenu(); }}
       onKeyDown={event => {
         if (event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
@@ -685,16 +749,16 @@ export function Inbox({ focused, invitation, dismiss }: {
           void hideMenu();
         }
       }}>
-      <button className="win-menu-account" onClick={() => hideMenu('profile')}>
+      <button className="win-menu-account" data-target="profile" onClick={() => hideMenu('profile')}>
         <Avatar person={account} size={48} />
         <span className="win-truncate"><bdi>{account.name}</bdi><small>My Profile</small></span>
         <ChevronRight size={16} />
       </button>
-      {saved && <button onClick={() => hideMenu('saved')}><Bookmark size={20}/> {saved.name}</button>}
-      {calls && <button onClick={() => hideMenu('calls')}><Phone size={20}/> {historyLabel(calls.missed)}</button>}
-      {requests && <button onClick={() => hideMenu('contacts')}><UsersRound size={20}/> Contacts</button>}
-      {groups && <button onClick={() => hideMenu('newGroup')}><UserRoundPlus size={20}/> New group</button>}
-      <button onClick={() => hideMenu('settings')} aria-keyshortcuts="Control+,">
+      {saved && <button data-target="saved" onClick={() => hideMenu('saved')}><Bookmark size={20}/> {saved.name}</button>}
+      {calls && <button data-calls onClick={() => hideMenu('calls')}><Phone size={20}/> {historyLabel(calls.missed)}</button>}
+      {requests && <button data-target="contacts" onClick={() => hideMenu('contacts')}><UsersRound size={20}/> Contacts</button>}
+      {groups && <button data-target="newGroup" onClick={() => hideMenu('newGroup')}><UserRoundPlus size={20}/> New group</button>}
+      <button data-target="settings" onClick={() => hideMenu('settings')} aria-keyshortcuts="Control+,">
         <SettingsIcon size={20} />Settings<kbd>Ctrl+,</kbd>
       </button>
     </dialog>
@@ -803,24 +867,28 @@ export function Inbox({ focused, invitation, dismiss }: {
       </div>
       {rail ? compose : footer}
     </aside>}
-    {layout !== 'list' && <div ref={detail} inert={!!scoped && layout !== 'split' && session.list} className="win-detail" key={page && !retainChat ? page : current?.id ?? 'empty'}>
-      {page === 'news' ? <News news={news} close={closePanel} active={focused && !sheet && !covered && !signIn.message} /> : page &&
+    {layout !== 'list' && <div ref={detail} inert={!!scoped && layout !== 'split' && session.list} className="win-detail" key={page && !retainChat ? page : (drawer.parent ? drawer.previous : current?.id) ?? 'empty'}>
+      {page === 'news' ? <News news={news} close={closePanel} active={focused && !sheet && !covered && !signIn.message} /> : (page || drawer.parent) &&
         <InvitationCreated.Provider value={inviteToast.show}>
-        {page !== 'contacts' && page !== 'requests' &&
+        {page && page !== 'contacts' && page !== 'requests' &&
           <PanelHeader title={section ? settingsTitles[section] : page === 'settings' ? 'Settings'
             : page === 'contactInvitations' ? 'Invitations' : 'My Profile'}
             back={!!parent} autoFocus={!!parent} dismiss={closePanel} />}
-        {(page === 'settings' || parent) && <Settings ref={settingsBack} visible={!parent || !!section} section={section}
+        {(page === 'settings' || parent || drawer.parent === 'settings') && <Settings ref={settingsBack} visible={!!page && (!parent || !!section)} section={section}
           onSection={openSettingsPage} onProfile={() => openSettingsPage('settingsProfile')}
-          onInvitations={() => openSettingsPage('contactInvitations')} onSaved={select} />}
+          onInvitations={() => openSettingsPage('contactInvitations')} onSaved={id => openChild('settings', id)} />}
         {(page === 'profile' || page === 'settingsProfile') && <Profile ref={profile} />}
         {page === 'contactInvitations' && <InvitationSettings />}
-        {(page === 'requests' || page === 'contacts') && <Contacts key={page} ref={contactBack}
-          mode={page} close={closePanel} select={select} toast={!sheet && toast} />}
+        {(page === 'requests' || page === 'contacts' || drawer.parent === 'contacts') &&
+          <div style={{ display: page ? 'contents' : 'none' }}>
+            <Contacts key={page ?? 'contacts'} ref={page ? contactBack : null}
+              mode={page === 'requests' ? 'requests' : 'contacts'} close={closePanel}
+              select={page === 'contacts' ? id => openChild('contacts', id) : select} toast={!sheet && toast} />
+          </div>}
         {page !== 'contacts' && page !== 'requests' && !sheet && toast}
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
-        <Conversation peer={current} visit={visit} callVisit={callVisit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+        <Conversation key={current.id} peer={current} visit={visit} callVisit={callVisit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
@@ -843,11 +911,15 @@ export function Inbox({ focused, invitation, dismiss }: {
   </main>
   {sheet && <InvitationCreated.Provider value={inviteToast.show}>
     {sheet === 'newGroup' && groups ?
-      <GroupPicker actions={groups} cancel={() => setComposeSheet(undefined)} done={select} /> :
+      <GroupPicker actions={groups} cancel={() => {
+        setComposeSheet(undefined);
+        if (drawer.root === 'newGroup') drawer.back();
+      }} done={select} /> :
       <Contacts key={invitation?.id ?? sheet} mode="message" invitation={invitation} select={select} toast={toast}
         close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
   </InvitationCreated.Provider>}
-  {calls?.historyOpen && <CallHistory key={historyPosition.account} position={historyPosition} calls={calls} split={layout === 'split'} select={select}/>}
+  {calls && <CallHistory key={historyPosition.account} position={historyPosition} calls={calls} split={layout === 'split'}
+    fromMenu={historyMenu} onBack={backFromHistory} onClosed={historyClosed} select={select}/>}
   </CallTranscript.Provider></CallAudio.Provider>
   </LocationWindowContext.Provider>;
 }
