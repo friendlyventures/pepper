@@ -737,6 +737,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     focusSearch();
   }
   function back() {
+    // App-only pages have a nested Updates reader even without a transcript.
+    if (appRouteActive && conversation.current?.dismissAction()) return;
     if (hasSearch) return focusSearch();
     if (historyChild) {
       rememberPosition();
@@ -1018,7 +1020,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         if (panelBack.current) panelBack.current();
         else if (panel) closePanel();
         else if (searching || (hasSearch && layout === 'split')) clearSearch();
-        else if (current && !conversation.current?.dismissAction()) back();
+        else if (current && (appRouteActive || !conversation.current?.dismissAction())) back();
         else cursor.clear();
       }
     });

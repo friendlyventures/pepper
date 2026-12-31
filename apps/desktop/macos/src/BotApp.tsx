@@ -199,8 +199,9 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
     position: () => initialPosition, selecting: false, switchBlocked: !!app?.pending,
     focus() {}, dismissSelection: () => false, finishQuality() {},
     dismissAction() {
+      if (app?.pending) return true;
       if (!update) return false;
-      if (!app?.pending) show();
+      show();
       return true;
     },
   }));

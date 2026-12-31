@@ -997,10 +997,13 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
   useLayoutEffect(() => setDetails(false), [visit, destination]);
   useEffect(() => { if (target && view) handled(); }, [target, view, handled]);
   useLayoutEffect(() => {
-    if (details || !update || covered || obscured) return;
+    if (details || (!update && !app?.pending) || covered || obscured) return;
     function dismiss(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') ||
-          (event.target instanceof Element && event.target.closest('.win-sidebar'))) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      // Closing the drawer restores focus to its trigger. Back still belongs
+      // to the reader there, while sidebar search keeps its own shortcuts.
+      if (event.target instanceof Element && event.target.closest('.win-sidebar') &&
+          !event.target.closest('.win-menu-trigger')) return;
       if (event.key === 'Escape' || event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
         event.preventDefault();
         if (!app?.pending) show();
