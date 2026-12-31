@@ -3,6 +3,17 @@ import type { ChatsProps, NotificationMode } from '../../mobile/model';
 type Inbox = Pick<ChatsProps, 'contacts' | 'botUI'>;
 type Target = { peer: string; view: string };
 type Active = Target & { handle: string };
+
+// Re-read on a toast click in case a suspended desktop hasn't seen the
+// removal yet. The server can only authorize the already-matched target.
+export function authorizedUpdate(snapshot: unknown, id: string) {
+  const page = snapshot as { ok?: boolean; views?: unknown[] } | undefined;
+  return page?.ok === true && Array.isArray(page.views) && page.views.some(value => {
+    const view = value as Record<string, unknown> | null;
+    return view?.id === id && (view.surface === 'message' || view.surface === 'tab') &&
+      view.approved === true && view.alerts === true && view.unread === true;
+  });
+}
 export type UpdateState = {
   preference: NotificationMode;
   revisions: Map<string, Map<string, number>>;

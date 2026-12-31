@@ -7,7 +7,7 @@ import type { NotificationReply, ReplyHandler } from '../../../mobile/notificati
 import type { AddressBook, PushSnapshot, ReactionAlert } from '../../../mobile/pushInbox';
 import { notificationContent, reconcile, reconcileReactions, reconcileRequests, type RequestBaseline, type Baseline } from '../../shared/incoming.ts';
 import { notificationChoice, notificationPolicy } from './notificationChoice.ts';
-import { reconcileUpdates, resolveUpdate, type UpdateState } from '../../shared/botAlerts.ts';
+import { authorizedUpdate, reconcileUpdates, resolveUpdate, type UpdateState } from '../../shared/botAlerts.ts';
 export { reconcile, reconcileReactions };
 
 type Preview = { title: string; body: string; icon: Uint8Array };
@@ -44,13 +44,25 @@ export function useNotificationOpen(chat: ChatsProps, open: (peer?: string, botV
   const previous = useRef<RequestBaseline | undefined>(undefined);
   const updates = useRef<UpdateState | undefined>(undefined);
   const preference = !notifications?.enabled ? 'off' : notifications.previews ? 'preview' : 'generic';
+  const visit = useRef(0);
+  const checked = useEffectEvent((id: string, attempt: number, expires: number) => {
+    if (attempt !== visit.current || Date.now() >= expires || preference === 'off' ||
+        updates.current?.preference !== preference || connection === 'revoked' || connection === 'offline') return;
+    const current = resolveUpdate(chat, updates.current, id);
+    if (current) open(current.peer, current.view);
+  });
   const receive = useEffectEvent((destination: Destination) => {
+    const attempt = ++visit.current;
     if (typeof destination === 'string') open(destination);
     else if ('updateSession' in destination) {
-      if (destination.updateSession !== session || preference === 'off' || connection !== 'online' ||
-          checkingConnection || catchingUp || updates.current?.preference !== preference) return;
+      if (destination.updateSession !== session || preference === 'off' || connection === 'revoked' ||
+          updates.current?.preference !== preference) return;
       const target = resolveUpdate(chat, updates.current, destination.id);
-      if (target) open(target.peer, target.view);
+      if (!target || !notifications?.verifyBotAlert) return;
+      const expires = Date.now() + 15_000;
+      void notifications.verifyBotAlert(target.peer, target.view).then(active => {
+        if (active) checked(destination.id, attempt, expires);
+      }).catch(() => {});
     } else if (destination.requestSession === session && preference !== 'off' && connection !== 'revoked') open();
   });
   const demo = connection === 'demo';
@@ -60,6 +72,7 @@ export function useNotificationOpen(chat: ChatsProps, open: (peer?: string, botV
     updates.current = undefined;
     const unsubscribe = bridge().onOpen(destination => receive(destination));
     return () => {
+      visit.current++;
       unsubscribe();
       void bridge().requests(null);
       void bridge().updates(null);
@@ -303,6 +316,10 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
     for (const peer of arrivals.slice(-16)) notify(peer);
     for (const reaction of reacted) notify(reaction.peer, reaction);
   }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
-  return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false,
+  async function verifyBotAlert(peer: string, id: string) {
+    const { requestBotUI } = await import('../../../mobile/nodeApi.ts');
+    return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id);
+  }
+  return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false, verifyBotAlert,
     change, offer, dismiss: () => change('later') };
 }

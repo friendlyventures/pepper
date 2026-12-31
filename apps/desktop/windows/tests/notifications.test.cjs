@@ -57,7 +57,7 @@ const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
 
 test('Windows and Linux retire bot receipts without revealing private fields or allowing chat replies', async () => {
-  const { reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
   const { randomUUID } = require('node:crypto');
   for (const platform of ['linux', 'win32']) {
     const { win, sync, updates, toasts } = session(platform);
@@ -82,6 +82,9 @@ test('Windows and Linux retire bot receipts without revealing private fields or 
     toasts[0].emit('show');
     const { handle } = state.live[0];
     assert.equal(resolveUpdate(chat, state, handle).peer, a);
+    assert.equal(authorizedUpdate({ ok: true, views: [view] }, 'local'), true);
+    assert.equal(authorizedUpdate({ ok: true, views: [] }, 'local'), false);
+    assert.equal(authorizedUpdate({ ok: true, views: [{ ...view, approved: false }] }, 'local'), false);
     view.notify = false;
     view.revision++;
     deliver();
