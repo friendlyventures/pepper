@@ -678,22 +678,19 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     transform: [{ translateX: pose.value.left }, { translateY: pose.value.bottom - height }],
   }));
   const clip = useAnimatedStyle(() => {
-    const { tx, ty, sx, sy } = pose.value;
+    const { tx, ty, width, height, scale, round } = pose.value;
     const corners = frame.value?.corners;
-    const dragRound = zoom.value === 1 ? clamp(Math.abs(y.value) / 48, 0, 1) : 0;
-    const round = Math.max(dragRound, 1 - progress.value ** 5) / Math.max(sx, sy);
     return {
+      width, height,
       opacity: frame.value ? 1 : progress.value,
-      transform: [{ translateX: tx }, { translateY: ty }, { scaleX: sx }, { scaleY: sy }],
+      transform: [{ translateX: tx }, { translateY: ty }, { scale }],
       borderTopLeftRadius: (corners?.top ?? 0) * round, borderTopRightRadius: (corners?.top ?? 0) * round,
       borderBottomLeftRadius: (corners?.left ?? 0) * round, borderBottomRightRadius: (corners?.right ?? 0) * round,
     };
   });
   const picture = useAnimatedStyle(() => {
-    const { panX, panY, imageX, imageY } = pose.value;
-    return { transform: [
-      { translateX: panX }, { translateY: panY }, { scaleX: imageX }, { scaleY: imageY },
-    ] };
+    const { panX, panY, zoom } = pose.value;
+    return { transform: [{ translateX: panX }, { translateY: panY }, { scale: zoom }] };
   });
 
   // Keep the source thumbnail as the only visible layer until the viewer
@@ -703,7 +700,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
       pointerEvents={ready ? 'auto' : 'none'} accessibilityViewIsModal onAccessibilityEscape={close}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'black' }, dim]} />
       <GestureDetector gesture={gestures}>
-        <View style={StyleSheet.absoluteFill} collapsable={false}>
+        <View style={styles.clip} collapsable={false}>
           <Animated.View style={[styles.mask, clip]}>
             <Animated.View style={[{ width, height, flexShrink: 0 }, picture]}>
               {entries.map((entry, i) => {
@@ -811,7 +808,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   retry: { backgroundColor: color.surface, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 14 },
   retryText: { color: color.text, fontWeight: '600', fontSize: 16 },
   waiting: { opacity: 0 },
-  mask: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  mask: { flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   clip: { ...StyleSheet.absoluteFill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   controls: { position: 'absolute', alignItems: 'center', gap: 8 },
   footer: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
