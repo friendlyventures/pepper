@@ -1,0 +1,336 @@
+import type { Person } from './model';
+import type { BotCommand, BotConversation, BotPreference, BotUI, BotView } from './botUi';
+import { isBotBlocks } from './botBlock';
+
+type Snapshot = { ok: true; revision: number; ack: number; selected: string | null; views: BotView[] };
+type Local = { page?: Snapshot; edits: BotPreference[] };
+type Peer = Local & {
+  id: string;
+  bots: Set<string>;
+  fresh: boolean;
+  seen: Map<string, number>;
+  pending?: string;
+  error?: string;
+  retryAt: number;
+  keyboard?: { bot: string; requestId: string; until: number };
+  open?: { id: string; revision: number; until: number };
+  result?: BotConversation;
+};
+
+type Options = {
+  directory: Person[];
+  store: { read(): Map<string, string>; save(peer: string, value?: string): void };
+  request(command: BotCommand): Promise<unknown>;
+  uuid(): string;
+  publish(value: BotUI): void;
+  active(): boolean;
+  current(): boolean;
+};
+
+function count(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+}
+
+function snapshot(value: unknown): Snapshot | undefined {
+  const page = value as Snapshot;
+  if (page?.ok !== true || !count(page.ack) || !count(page.revision) ||
+      !(page.selected === null || typeof page.selected === 'string') ||
+      !Array.isArray(page.views) || page.views.length > 128) return;
+  const views: BotView[] = [];
+  const ids = new Set<string>();
+  for (const v of page.views) {
+    if (!v || ![v.id, v.viewId, v.botId, v.botName, v.title, v.fallback].every(s => typeof s === 'string' && s) ||
+        (v.archive !== undefined && typeof v.archive !== 'boolean') ||
+        (v.archive && (v.private || v.surface !== 'message')) ||
+        ids.has(v.id) || !['tab', 'message', 'keyboard'].includes(v.surface) || !count(v.created) || !count(v.revision) ||
+        ![v.private, v.open, v.approved, v.canApprove, v.unread, v.notify, v.alerts].every(b => typeof b === 'boolean')) continue;
+    ids.add(v.id);
+    // A newer control unsupported on this installation is never actionable.
+    views.push(isBotBlocks(v.blocks) ? v : { ...v, blocks: [{ type: 'text', text: v.fallback }] });
+  }
+  return { ok: true, revision: page.revision, ack: page.ack, selected: page.selected, views };
+}
+
+function restore(raw?: string): Local {
+  if (raw) {
+    try {
+      const { page, edits } = JSON.parse(raw);
+      const saved = snapshot(page);
+      let seq = saved?.ack ?? 0;
+      if (saved && Array.isArray(edits) && edits.every((e: BotPreference) => {
+        if (!count(e.seq) || e.seq <= seq) return false;
+        seq = e.seq;
+        return (e.action === 'select' && (e.id === null || typeof e.id === 'string')) ||
+          (e.action === 'alerts' && typeof e.id === 'string' && typeof e.enabled === 'boolean');
+      })) return { page: saved, edits };
+    } catch { /* Rebuild unreadable local data from the authenticated snapshot. */ }
+  }
+  return { edits: [] };
+}
+
+function targets(directory: Person[]) {
+  const result = new Map<string, Set<string>>();
+  const blocked = new Set(directory.filter(p => p.bot?.blocked).map(p => p.id));
+  for (const person of directory) {
+    if (person.deleted) continue;
+    const members = person.group?.members ?? (person.bot?.assigned ? [person] : []);
+    const bots = members.filter(p => p.bot && !p.deleted && !p.bot.blocked && !blocked.has(p.id) &&
+      (p.bot.status === 'connected' || p.bot.status === 'offline'));
+    if (bots.length) result.set(person.id, new Set(bots.map(bot => bot.id)));
+  }
+  return result;
+}
+
+function valid(peer: Peer, view: BotView, admin = false) {
+  return peer.page?.views.some(v => v.id === view.id && v.revision === view.revision &&
+    v.botId === view.botId && peer.bots.has(v.botId) && (admin ? v.canApprove : v.approved));
+}
+
+// One instance per authenticated mailbox. The only replayable writes are
+// user preferences and visibility receipts. Never persist or retry form data.
+export function createBotUI(options: Options) {
+  const peers = new Map<string, Peer>();
+  const focused = new Map<string, object>();
+  let revision: number | undefined;
+  let busy = false;
+  const live = (p: Peer) => options.current() && peers.get(p.id) === p;
+
+  function focus(id: string) {
+    const owner = {};
+    focused.set(id, owner);
+    return () => {
+      if (focused.get(id) !== owner) return;
+      focused.delete(id);
+      const p = peers.get(id);
+      if (p && live(p)) {
+        p.keyboard = undefined;
+        p.open = undefined;
+        p.result = undefined;
+      }
+    };
+  }
+
+  function publish(changed?: Peer) {
+    if (changed) changed.result = undefined;
+    const results = new Map<string, BotConversation>();
+    for (const p of peers.values()) results.set(p.id, p.result ??= conversation(p));
+    options.publish({ focus, forPeer: id => results.get(id) });
+  }
+
+  function save(p: Peer) {
+    options.store.save(p.id, JSON.stringify({ page: p.page, edits: p.edits }));
+  }
+
+  function updateDirectory(directory: Person[], cached?: Map<string, string>) {
+    const allowed = targets(directory);
+    let changed = false;
+    for (const [id, previous] of peers) {
+      const next = allowed.get(id);
+      if (!next || previous.bots.size !== next.size || [...next].some(bot => !previous.bots.has(bot))) {
+        peers.delete(id);
+        options.store.save(id);
+        changed = true;
+      }
+    }
+    for (const [id, bots] of allowed) {
+      if (peers.has(id)) continue;
+      peers.set(id, { ...restore(cached?.get(id)), id, bots, fresh: false, seen: new Map(), retryAt: 0 });
+      changed = true;
+    }
+    if (cached) for (const id of cached.keys()) if (!allowed.has(id)) options.store.save(id);
+    if (changed || cached) publish();
+  }
+
+  function conversation(p: Peer): BotConversation {
+    const visible = p.page?.views.filter(v => p.bots.has(v.botId) && (!v.archive || p.id === v.botId)) ?? [];
+    const views = visible.filter(v => v.approved).map(v => {
+      const alert = p.edits.find(e => e.action === 'alerts' && e.id === v.id);
+      return { ...v, alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
+        open: p.open?.id === v.id && p.open.revision === v.revision };
+    });
+    const tabs = views.filter(v => v.surface === 'tab');
+    const selection = p.edits.find(e => e.action === 'select');
+    const selected = selection ? selection.id : p.page?.selected;
+    return {
+      tabs, selected: tabs.find(v => v.id === selected),
+      messages: views.filter(v => v.surface === 'message').sort((a, b) => a.created - b.created),
+      keyboards: views.filter(v => v.surface === 'keyboard'),
+      approvals: visible.filter(v => !v.approved && v.canApprove),
+      pending: p.pending, loading: !p.fresh, error: p.error,
+      select(tab) {
+        if (!live(p) || !p.page || (tab && (tab.surface !== 'tab' || !valid(p, tab)))) return;
+        edit(p, { action: 'select', id: tab?.id ?? null, seq: next(p) });
+      },
+      alerts(view, enabled) {
+        if (!live(p) || !valid(p, view)) return;
+        edit(p, { action: 'alerts', id: view.id, enabled, seq: next(p) });
+      },
+      seen(view) {
+        if (!live(p) || !valid(p, view) || !view.unread) return;
+        p.seen.set(view.id, view.revision);
+        void drain();
+      },
+      consume(view) {
+        const open = p.open;
+        if (!live(p) || !open || open.id !== view.id || open.revision !== view.revision) return false;
+        p.open = undefined;
+        publish(p);
+        return focused.has(p.id) && options.active() && open.until > Date.now() && !!valid(p, view);
+      },
+      approve: (view, enabled) => submit(p, view, { peer: p.id, action: 'approve', id: view.id, enabled }),
+      invoke: (view, actionId, fields = {}) => submit(p, view, {
+        peer: p.id, action: 'invoke', id: view.id, revision: view.revision,
+        actionId, fields, requestId: options.uuid().toLowerCase(),
+      }),
+    };
+  }
+
+  function next(p: Peer) {
+    return (p.edits.at(-1)?.seq ?? p.page?.ack ?? 0) + 1;
+  }
+
+  function edit(p: Peer, change: BotPreference) {
+    // Retain the newest value for each key, in issue order. A late response
+    // can acknowledge an older sequence but must not undo newer taps.
+    p.edits = p.edits.filter(e => e.action !== change.action || (change.action === 'alerts' && change.id !== e.id));
+    p.edits.push(change);
+    save(p);
+    publish(p);
+    void drain();
+  }
+
+  function apply(p: Peer, result: unknown) {
+    const page = snapshot(result);
+    if (!page) throw new Error('Invalid bot response.');
+    if (p.fresh && p.page && (page.revision < p.page.revision || page.ack < p.page.ack)) return;
+    // A keyboard presentation is a one-shot response on the invoking device.
+    // Restored snapshots and syncs on other devices never summon a keyboard.
+    const intent = p.keyboard;
+    if (intent && intent.until > Date.now() && options.active() && focused.has(p.id)) {
+      const open = page.views.find(v => v.open && v.surface === 'keyboard' && v.private && v.approved &&
+        v.botId === intent.bot && v.openRequestId === intent.requestId);
+      if (open) {
+        p.open = { id: open.id, revision: open.revision, until: intent.until };
+        p.keyboard = undefined;
+      }
+    }
+    p.page = page;
+    // Do not release the transcript read gate on a first response that
+    // predates a preference change already advertised on the mailbox.
+    p.fresh = p.fresh || page.revision >= (revision ?? 0);
+    p.retryAt = 0;
+    p.error = undefined;
+    p.edits = p.edits.filter(e => e.seq > page.ack && (e.id === null ||
+      page.views.some(v => v.approved && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
+    for (const [id, rev] of p.seen) {
+      if (!page.views.some(v => v.id === id && v.revision === rev && v.approved && v.unread)) p.seen.delete(id);
+    }
+    save(p);
+    publish(p);
+  }
+
+  async function submit(p: Peer, view: BotView, command: BotCommand) {
+    if (!live(p) || !options.active() || !valid(p, view, command.action === 'approve')) {
+      throw new Error('This view has changed. Try again.');
+    }
+    if (p.pending) throw new Error('An action is already in progress.');
+    // Leave room for the authenticated envelope under the 32 KiB frame limit.
+    if (new TextEncoder().encode(JSON.stringify(command)).length > 32 * 1024 - 256) {
+      throw new Error('Shorten your answers and try again.');
+    }
+    p.pending = view.id;
+    p.error = undefined;
+    if (command.action === 'invoke' && focused.has(p.id)) {
+      p.keyboard = { bot: view.botId, requestId: command.requestId, until: Date.now() + 30_000 };
+    }
+    publish(p);
+    try {
+      const result = await options.request(command);
+      if (live(p)) apply(p, result);
+    } catch {
+      if (live(p)) {
+        p.keyboard = undefined;
+        p.fresh = false;
+        p.error = 'Couldn’t confirm the change. Check the latest update.';
+      }
+      throw new Error('Couldn’t confirm the change. Check the latest update.');
+    } finally {
+      if (live(p)) {
+        p.pending = undefined;
+        publish(p);
+        void drain();
+      }
+    }
+  }
+
+  function job(p: Peer): BotCommand | undefined {
+    if (revision === undefined || p.pending || p.retryAt > Date.now()) return;
+    if (!p.fresh || !p.page || p.page.revision < revision) return { peer: p.id, action: 'sync' };
+    if (p.edits.length) return { peer: p.id, ...p.edits[0] };
+    for (const [id, revision] of p.seen) return { peer: p.id, action: 'seen', id, revision };
+  }
+
+  // Coalesce mailbox wakes while an exchange is pending. Limit automatic
+  // requests to one at a time so typing, calls and sends keep their turn.
+  async function drain() {
+    if (busy) return;
+    busy = true;
+    try {
+      while (options.current() && options.active()) {
+        const p = [...peers.values()].find(candidate => job(candidate));
+        if (!p) return;
+        const command = job(p)!;
+        // A rapidly changing dashboard must leave turns for other chats.
+        peers.delete(p.id);
+        peers.set(p.id, p);
+        const sentAt = revision;
+        try {
+          const result = await options.request(command);
+          if (!live(p)) continue;
+          apply(p, result);
+          if (('seq' in command && (p.page?.ack ?? 0) < command.seq) ||
+              (command.action === 'seen' && p.seen.get(command.id) === command.revision) ||
+              (command.action === 'sync' && revision === sentAt && job(p)?.action === 'sync')) {
+            p.retryAt = Date.now() + 2000;
+          }
+        } catch (error) {
+          if (!live(p)) continue;
+          const status = (error as { status?: number })?.status;
+          if (status === 401 || status === 403 || status === 404) {
+            p.page = undefined;
+            p.edits = [];
+            p.seen.clear();
+            options.store.save(p.id);
+          } else if (status === 400 || status === 409 || status === 422) {
+            if ('seq' in command) p.edits = p.edits.filter(e => e.seq !== command.seq);
+            if (command.action === 'seen') p.seen.delete(command.id);
+            save(p);
+          }
+          p.retryAt = Date.now() + 2000;
+          p.fresh = false;
+          p.error = 'Couldn’t refresh this bot.';
+          publish(p);
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  updateDirectory(options.directory, options.store.read());
+  return {
+    sync(version: number | undefined, directory: Person[]) {
+      if (!options.current()) return;
+      // The home node can restore a backup with an earlier revision. A late
+      // pre-restore response must not revive a retired view or mark it read.
+      if (revision !== undefined && count(version) && version < revision) {
+        for (const p of peers.values()) options.store.save(p.id);
+        peers.clear();
+        publish();
+      }
+      revision = count(version) ? version : undefined;
+      updateDirectory(revision === undefined ? [] : directory);
+      void drain();
+    },
+  };
+}

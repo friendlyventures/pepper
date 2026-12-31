@@ -8,6 +8,8 @@ import { startHomeTrials } from './callHomes';
 import { withGroupCalls } from './groupCalls';
 import { attachCameraQuality, type CameraQualityControl } from './cameraQuality';
 import { createCalls, hasVoiceEngine, type VoiceEngine } from './callSession';
+import { createBotUI } from './botUiSession';
+import type { BotUI } from './botUi';
 import { takeSignIn, webAdmin, type AdminSignIn } from './adminSignIn';
 import { useNodeUpdates } from './nodeUpdates';
 import { createVideoDurations } from './videoDurations';
@@ -19,7 +21,7 @@ import { subscribeReconnect } from './subscribeReconnect';
 
 import {
   callRequest, observeCall, requestCallHome, requestGroupCall, inviteProtected, listInvites, revokeInvite,
-  addGroupBot, blockBot, editBotProfile, getFilePreview, setGroupBotPosting,
+  addGroupBot, blockBot, editBotProfile, getFilePreview, requestBotUI, setGroupBotPosting,
   acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
   changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
@@ -290,6 +292,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
+  const [botInterface, setBotInterface] = useState<{ pairing: Device; ui: BotUI }>();
   const composerPreviews = useMemo(() => createComposerPreviews(null, (peer, text) =>
     mail.dismissDraftPreview(device, peer, text)), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -386,6 +389,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const rename = useRef<{ supported?: boolean; saving: boolean; revision: number }>({ saving: false, revision: 0 });
   const portrait = useRef<{ initial?: Promise<unknown>; editing: boolean }>({ editing: false });
   const botRevision = useRef(0);
+  const blockedBot = useRef<(id: string) => void>(() => {});
   const botWrites = useRef(new Set<string>());
   const botInvites = useRef(new Map<string, string>());
   const [canDelete, setCanDelete] = useState(false);
@@ -539,6 +543,21 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     function open() {
       return !stopped && session.current === 'open';
     }
+
+    const botUI = createBotUI({
+      directory: callDirectory.current,
+      store: mail.botUIStore(device),
+      request: command => requestBotUI(device, command),
+      uuid: randomUUID, active: () => active, current: open,
+      publish: ui => setBotInterface({ pairing: device, ui }),
+    });
+    let botContacts = callDirectory.current.filter(p => p.bot);
+    let botGroups = callDirectory.current.filter(p => p.group);
+    let botUiRevision: number | undefined;
+    blockedBot.current = id => {
+      botContacts = botContacts.map(p => p.id === id && p.bot ? { ...p, bot: { ...p.bot, blocked: true } } : p);
+      botUI.sync(botUiRevision, botContacts.concat(botGroups));
+    };
 
     // Capabilities are live. Never advertise a lease on an older runtime or
     // repurpose the mailbox's (possibly relayed) connection for voice.
@@ -879,7 +898,12 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         if (!open()) return;
         if (page.rewindFrom !== undefined) unreadWindow = undefined;
         if (active && epoch === foreground) hints.replace('groups', page);
-        if (mail.applyGroupPage(device, page)) {
+        const changed = mail.applyGroupPage(device, page);
+        if (page.rewindFrom === undefined && botUiRevision !== undefined) {
+          botGroups = page.groups;
+          botUI.sync(botUiRevision, botContacts.concat(botGroups));
+        }
+        if (changed) {
           const aligned = direct && direct.unreadRevision === page.unreadRevision;
           historyChanged(page.messages, aligned ? direct.unreadIds ?? unreadWindow?.ids : undefined);
           publishHistory();
@@ -1161,7 +1185,16 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           const request = active && epoch === foreground ? challenge : undefined;
           setSignIn(current => !request ? undefined
             : current?.device === device && current.request.id === request.id ? current : { device, request });
-          if (mail.applyPage(device, page)) {
+          const changed = mail.applyPage(device, page);
+          // Establish pending tab resolution before the new directory becomes
+          // visible. A newly paired device must not mark Chat read on arrival.
+          if (page.rewindFrom === undefined) {
+            botUiRevision = page.botUiRevision;
+            botContacts = page.contacts.filter(p => p.bot);
+            if (!page.canGroups) botGroups = [];
+            botUI.sync(botUiRevision, botContacts.concat(botGroups));
+          }
+          if (changed) {
             retired.current = new Set(page.contacts.filter(peer => peer.deleted).map(peer => peer.id));
             botIds.current = new Set(page.contacts.filter(p => p.bot).map(p => p.id));
             historyChanged(page.messages, page.unreadIds ?? unreadWindow?.ids);
@@ -1616,6 +1649,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     void refresh();
     return () => {
       stopped = true;
+      blockedBot.current = () => {};
       detachCalls();
       unsubscribe();
       reconnectRef.current = () => {};
@@ -2031,6 +2065,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           if (session.current !== 'open') return;
           botRevision.current++;
           mail.saveBotBlock(device, id, blocked, accessRevision);
+          if (blocked) blockedBot.current(id);
           setData(mail.snapshot());
         } finally {
           botWrites.current.delete(id);
@@ -2159,6 +2194,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   [downloads, path, loadImage]);
   return {
     ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect: retryConnection, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
+    botUI: connection !== 'revoked' && botInterface?.pairing === device ? botInterface.ui : undefined,
     calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
     cameraQuality: connection !== 'revoked' && calling?.device === device && calling.actions.video ? cameraQuality : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,

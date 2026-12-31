@@ -2942,6 +2942,49 @@ test('a restored draft keeps its local preview dismissal through reply changes h
   } finally { hooks.deregister(); }
 });
 
+test('bot UI wakes on a revision-only page, persists an offline selection and cannot cross pairings', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  mail.ackReceipts(mail.nextReceipts());
+  const bot = { ...peer, bot: { status: 'connected', assigned: true } };
+  const tab = { id: 'view', viewId: 'sales', title: 'Sales', fallback: 'Overview', surface: 'tab',
+    botId: peer.id, botName: peer.name, revision: 1, created: 1, approved: true, canApprove: true,
+    unread: false, alerts: false, notify: false, private: false, open: false, blocks: [{ type: 'divider' }] };
+  let revision, conversation;
+  const calls = [];
+  respond = ({ path, body }) => {
+    if (path === '/v1/bots/ui') {
+      calls.push(body);
+      if (body.action === 'select') return { status: 503 };
+      return { status: 200, body: { ok: true, revision, views: [tab], selected: revision === 1 ? tab.id : null, ack: 0 } };
+    }
+    return { status: 200, body: { ...page, contacts: [bot], messages: [], botUiRevision: revision } };
+  };
+  observeSync = value => { if (value?.ui?.forPeer) conversation = value.ui.forPeer(peer.id); };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.deepEqual(calls, []);
+  revision = 0;
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(conversation.selected, undefined);
+  revision = 1;
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(conversation.selected.id, tab.id);
+  conversation.select();
+  await setImmediate();
+  const store = mail.botUIStore(device);
+  const cached = store.read().get(peer.id);
+  assert.deepEqual(JSON.parse(cached).edits, [{ action: 'select', id: null, seq: 1 }]);
+  assert.deepEqual(calls.map(c => c.action), ['sync', 'sync', 'select']);
+  unmount();
+  unmount = undefined;
+  await mail.forget();
+  await mail.remember(device);
+  store.save(peer.id, cached);
+  assert.equal(mail.botUIStore(device).read().size, 0);
+});
+
 test('a draft from another device appears without a message and a concurrent edit survives refresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());

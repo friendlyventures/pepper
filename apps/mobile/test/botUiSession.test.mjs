@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+
+const hook = registerHooks({ resolve(name, context, next) {
+  return next(name === './botBlock' ? './botBlock.ts' : name, context);
+} });
+const { createBotUI } = await import('../botUiSession.ts');
+hook.deregister();
+
+const bot = { id: 'bot', bot: { status: 'connected', assigned: true } };
+const group = { id: 'group:1', group: { members: [bot] } };
+const tab = { id: 'tab1', viewId: 'feeds', botId: bot.id, botName: 'RSS', surface: 'tab', created: 1,
+  title: 'Feeds', fallback: 'No feeds', revision: 1, blocks: [{ type: 'button', actionId: 'add', label: 'Add' }],
+  notify: false, unread: false, open: false, private: false, approved: true, canApprove: true, alerts: false };
+
+function client(who, request, peer = bot, disk = new Map()) {
+  let active = true, open = true, ui, seq = 0;
+  const directory = [peer], writes = [], visible = [];
+  const session = createBotUI({
+    request: async body => { writes.push(body); return request(body); },
+    directory, publish: snapshot => {
+      ui = snapshot;
+      const app = snapshot.forPeer(peer.id);
+      if (app && !app.loading) visible.push(app.selected?.id);
+    }, uuid: () => who + ++seq,
+    store: { read: () => disk, save: (key, raw) => raw ? disk.set(key, raw) : disk.delete(key) },
+    current: () => open, active: () => active,
+  });
+  return {
+    app: () => ui.forPeer(peer.id), visible, writes, disk, focus: () => ui.focus(peer.id),
+    close: () => { open = false; }, offline: () => { active = false; },
+    wake: async (version, people = directory) => { session.sync(version, people); await setImmediate(); },
+  };
+}
+
+test('offline selection survives restart, converges across paired clients without messages, and falls back after removal', async () => {
+  const state = { ok: true, revision: 0, views: [tab], selected: null };
+  const paired = (id, disk) => {
+    let ack = 0;
+    return client(id, body => {
+      if (body.action === 'select') {
+        ack = body.seq;
+        state.selected = body.id;
+        state.revision++;
+      }
+      return { ...state, ack };
+    }, group, disk);
+  };
+  let a = paired('phone');
+  const b = paired('desktop');
+  await a.wake(undefined);
+  assert.equal(a.writes.length, 0); // Old node.
+  await a.wake(0);
+  await b.wake(0);
+  a.offline();
+  a.app().select(tab);
+  assert.equal(a.app().selected.id, tab.id);
+  a.close();
+  a = paired('phone', a.disk);
+  assert.equal(a.app().selected.id, tab.id);
+  assert.equal(a.app().loading, true);
+  await a.wake(0);
+  await b.wake(state.revision);
+  assert.equal(b.app().selected.id, tab.id);
+  assert.equal(b.app().loading, false);
+  b.app().select();
+  await setImmediate();
+  await a.wake(state.revision);
+  assert.equal(a.app().selected, undefined);
+  a.offline();
+  a.app().select(tab);
+  a.close();
+  state.views = [];
+  a = paired('phone', a.disk);
+  await a.wake(++state.revision);
+  assert.equal(a.app().selected, undefined);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync']);
+});
+
+test('a late acknowledgement cannot clobber a newer choice or replay after a sibling takes over', async () => {
+  const first = Promise.withResolvers();
+  const page = { ok: true, ack: 0, revision: 1, views: [tab], selected: null };
+  const a = client('phone', async body => {
+    if (body.seq === 1) return first.promise;
+    if (body.seq === 2) throw new Error('response lost');
+    return page;
+  });
+  await a.wake(1);
+  a.app().select(tab);
+  a.app().select();
+  first.resolve({ ...page, revision: 2, selected: tab.id, ack: 1 });
+  await setImmediate();
+  assert.equal(a.app().selected, undefined);
+  assert.deepEqual(a.writes.map(w => w.seq), [undefined, 1, 2]);
+  a.close();
+  const resumed = client('phone', () => ({ ...page, revision: 4, selected: tab.id, ack: 2 }), bot, a.disk);
+  await resumed.wake(4);
+  assert.equal(resumed.app().selected.id, tab.id);
+  assert.deepEqual(resumed.writes.map(w => w.action), ['sync']);
+});
+
+for (const peer of [bot, group]) test('only the invoking foreground conversation can open its keyboard once in ' + peer.id, async () => {
+  const page = { ok: true, ack: 0, revision: 1, views: [tab], selected: null };
+  const a = client('phone', () => page, peer);
+  const b = client('desktop', () => page, peer);
+  const blur = a.focus();
+  b.focus();
+  await a.wake(1);
+  await b.wake(1);
+  await Promise.all([a, b].map(c => c.app().invoke(tab, 'add', { field: 'one-off input' })));
+  const keyboard = { ...tab, surface: 'keyboard', id: 'kb', open: true, private: true, openRequestId: 'phone1' };
+  page.views = [tab, keyboard];
+  await a.wake(++page.revision);
+  await b.wake(page.revision);
+  assert.equal(b.app().keyboards[0].open, false);
+  assert.equal(a.app().keyboards[0].open, true);
+  assert.equal(a.app().consume(keyboard), true);
+  assert.equal(a.app().consume(keyboard), false);
+  assert.equal(a.disk.get(peer.id).includes('one-off input'), false);
+  await a.app().invoke(tab, 'add');
+  blur();
+  a.focus();
+  page.views = [tab, { ...keyboard, revision: 2, openRequestId: 'phone2' }];
+  await a.wake(++page.revision);
+  assert.equal(a.app().keyboards[0].open, false);
+});
+
+test('an in-flight page followed by a newer hint resolves before another mailbox wake', async () => {
+  const first = Promise.withResolvers();
+  const page = { ok: true, ack: 0, revision: 1, views: [tab], selected: null };
+  let reads = 0;
+  const a = client('phone', () => ++reads === 1 ? first.promise : { ...page, revision: 2, selected: tab.id });
+  await a.wake(1);
+  await a.wake(2);
+  first.resolve(page);
+  await setImmediate();
+  assert.equal(a.app().selected.id, tab.id);
+  assert.deepEqual(a.visible, [tab.id]);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'sync']);
+});
+
+test('pending tabs are never selected or invoked and only acknowledged views clear their own badges', async () => {
+  let page = { ok: true, ack: 0, revision: 1, views: [{ ...tab, approved: false }], selected: tab.id };
+  const a = client('phone', cmd => {
+    if (cmd.action === 'approve') page = { ...page, revision: 2, views: [{ ...tab, unread: true }] };
+    if (cmd.action === 'seen') page = { ...page, revision: 3, views: [tab] };
+    return page;
+  }, group);
+  await a.wake(1);
+  assert.equal(a.app().selected, undefined);
+  const review = a.app().approvals[0];
+  a.app().select(review);
+  await assert.rejects(a.app().invoke(review, 'add'));
+  await a.app().approve(review, true);
+  assert.equal(a.app().selected.unread, true);
+  a.app().seen(a.app().selected);
+  await setImmediate();
+  assert.equal(a.app().selected.unread, false);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'approve', 'seen']);
+  assert.deepEqual(a.writes.at(-1), { action: 'seen', peer: group.id, id: tab.id, revision: 1 });
+});
+
+test('withdrawal while invoking suppresses a late result and old renderer callbacks', async () => {
+  const pending = Promise.withResolvers();
+  const page = { ok: true, ack: 0, revision: 1, views: [tab], selected: null };
+  const a = client('phone', body => body.action === 'invoke' ? pending.promise : page);
+  await a.wake(1);
+  const app = a.app();
+  const request = app.invoke(tab, 'add');
+  await assert.rejects(app.invoke(tab, 'add'));
+  await a.wake(2, []);
+  pending.resolve(page);
+  await request;
+  app.select(tab);
+  await assert.rejects(app.invoke(tab, 'add'));
+  assert.equal(a.app(), undefined);
+  assert.equal(a.disk.size, 0);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
+});

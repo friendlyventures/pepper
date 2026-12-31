@@ -63,6 +63,12 @@ db.execSync(`
   CREATE TRIGGER IF NOT EXISTS discard_composer_drafts AFTER DELETE ON device BEGIN
     DELETE FROM composer_drafts;
   END;
+  CREATE TABLE IF NOT EXISTS bot_ui (
+    peer TEXT PRIMARY KEY, value TEXT NOT NULL
+  ) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS discard_bot_ui AFTER DELETE ON device BEGIN
+    DELETE FROM bot_ui;
+  END;
   CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY, version INTEGER NOT NULL, photo TEXT
   );
@@ -387,6 +393,27 @@ type Row = MediaQualityDefaults & {
 
 function current() {
   return db.getFirstSync<Row>('SELECT * FROM device');
+}
+
+// Guard every write with the pairing key. A late response cannot recreate
+// cleared state, even if the same user has already paired the device again.
+export function botUIStore(device: Device) {
+  const row = current();
+  const key = row && row.url === device.url && JSON.parse(row.account).id === device.account.id ? row.key : null;
+  return {
+    read() {
+      const entries = db.getAllSync<{ peer: string; value: string }>(
+        'SELECT peer,value FROM bot_ui WHERE EXISTS(SELECT 1 FROM device WHERE key=?)', key);
+      return new Map(entries.map(entry => [entry.peer, entry.value]));
+    },
+    save(peer: string, value?: string) {
+      if (value === undefined) {
+        db.runSync('DELETE FROM bot_ui WHERE peer=? AND EXISTS(SELECT 1 FROM device WHERE key=?)', peer, key);
+      } else {
+        db.runSync('INSERT OR REPLACE INTO bot_ui(peer,value) SELECT ?,? FROM device WHERE key=?', peer, value, key);
+      }
+    },
+  };
 }
 
 // A process can stop between writing an upload snapshot and committing its
@@ -1056,6 +1083,7 @@ function pinnedPeers() {
 }
 
 function retireChatState(peer: string) {
+  db.runSync('DELETE FROM bot_ui WHERE peer=?', peer);
   db.runSync('DELETE FROM composer_drafts WHERE peer=?', peer);
   db.runSync('DELETE FROM chat_pins WHERE peer=?', peer);
   db.runSync('DELETE FROM pending_pins WHERE peer=?', peer);
@@ -2050,7 +2078,10 @@ export function saveBotBlock(device: Device, id: string, blocked: boolean, acces
   person.bot.accessRevision = accessRevision;
   db.withTransactionSync(() => {
     db.runSync('UPDATE device SET contacts=? WHERE slot=1', JSON.stringify(contacts));
-    if (blocked) stopBotSends(id);
+    if (blocked) {
+      db.runSync('DELETE FROM bot_ui WHERE peer=?', id);
+      stopBotSends(id);
+    }
   });
 }
 
