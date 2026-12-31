@@ -4,10 +4,10 @@ const resume = 'After installing, reopen your original link. You can also sign i
 export const downloads = {
   // Populate only from a verified pepper-linux release. See the backend guide.
   linux: {
-    version: '1.1.8',
+    version: '1.1.9',
     glibc: '2.34',
-    debSha256: '9d4b61b0af1c248c29bcfa2636bc81b35aba845e0f1c4bbc4e5aa05b2f554041',
-    appImageSha256: '409d04065d29e4316c597c3c7aeab09785a585207b2b5da25a65605187119e54',
+    debSha256: '016d7398dfc2626a6f0827d11b4684e68d45ff23514fb2886e88c39ceae4dc2b',
+    appImageSha256: '922adc0e98f068c5a87e8cd4fc826fedb1f97172018d05fa69d0541a06ead5f4',
     aptKeySha256: 'b7446b2f7c22ab16d570794ac4c3622747702836706285707011328f034f33d6',
     nix: true,
   },
@@ -17,13 +17,13 @@ export const downloads = {
     requirements: resume,
   },
   mac: {
-    version: '1.1.36',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.36-20261231011741-universal.zip',
+    version: '1.1.37',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.37-20261231014646-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
-    version: '1.1.32',
-    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.32/Pepper-Setup-1.1.32-x64.exe',
+    version: '1.1.33',
+    url: 'https://github.com/friendlyventures/pepper-windows/releases/download/v1.1.33/Pepper-Setup-1.1.33-x64.exe',
     requirements: '64-bit Windows on Intel or AMD',
   },
 };
