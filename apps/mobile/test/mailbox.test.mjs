@@ -4460,6 +4460,21 @@ test('sharing ranks recent conversations without exporting message contents or g
   ]);
 });
 
+test('app-only shortcuts preserve shared content for review and still open the app without a payload', () => {
+  const group = { id: 'group:trip', name: 'Trip', group: { members: [peer, account] } };
+  const contacts = [peer, group];
+  const botUI = { forPeer: id => id === group.id ? { appOnly: { id: 'map' } } : undefined };
+  const item = { id: 'share-app-123456', accountId: shareScope(device), peer: group.id, confirmed: true, text: href };
+  assert.deepEqual(shareTargets({ account, contacts, messages: [], botUI }, Date.now()).map(p => p.id), [peer.id]);
+  for (const os of ['ios', 'android']) {
+    assert.deepEqual(routeShare(item, device, contacts, os, botUI), { action: 'review', peer: undefined });
+    assert.equal(item.text, href);
+    assert.throws(() => routeShare({ ...item, accountId: 'other' }, device, contacts, os, botUI));
+  }
+  assert.equal(routeShare({ ...item, text: '' }, device, contacts, 'android', botUI).action, 'open');
+  assert.equal(routeShare(item, device, contacts, 'ios').action, 'send');
+});
+
 test('Saved Messages leads sharing even when empty, stays private and requires the current account and node capability', () => {
   const item = { id: 'save-share-123456', peer: account.id, accountId: shareScope(device), text: href, confirmed: true };
   assert.throws(() => routeShare(item, device, [account], 'ios'));

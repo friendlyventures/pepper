@@ -294,6 +294,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   } {
   const [data, setData] = useState(mail.snapshot);
   const [botInterface, setBotInterface] = useState<{ pairing: Device; ui: BotUI }>();
+  // Recheck restrictions between awaits in a multi-recipient forward, even
+  // when the picker and its original callbacks predate the mode change.
+  const liveBotUI = useRef<BotUI | undefined>(undefined);
   const composerPreviews = useMemo(() => createComposerPreviews(null, (peer, text) =>
     mail.dismissDraftPreview(device, peer, text)), [device]);
   const mobile = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -548,13 +551,17 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       return !stopped && session.current === 'open';
     }
 
+    liveBotUI.current = undefined;
     const botUI = createBotUI({
       account: device.account.id,
       directory: callDirectory.current,
       store: mail.botUIStore(device),
       request: command => requestBotUI(device, command),
       uuid: randomUUID, active: () => active, current: open,
-      publish: ui => setBotInterface({ pairing: device, ui }),
+      publish: ui => {
+        liveBotUI.current = ui;
+        setBotInterface({ pairing: device, ui });
+      },
     });
     let botContacts = callDirectory.current.filter(p => p.bot);
     let botGroups = callDirectory.current.filter(p => p.group);
@@ -998,7 +1005,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         }
         if (result.accepted) {
           mail.accepted(device, result.value.message);
-          if (!botIds.current.has(draft.recipient)) donateShare(device, draft.recipient);
+          if (!botIds.current.has(draft.recipient) && !liveBotUI.current?.forPeer(draft.recipient)?.appOnly) donateShare(device, draft.recipient);
         } else if (result.status === 499) {
           mail.discardUpload(device, draft);
         } else {
@@ -1104,7 +1111,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           if (retrying) clearRetry();
           if (result.accepted) {
             mail.accepted(device, result.value.message);
-            if (!botIds.current.has(draft.recipient)) donateShare(device, draft.recipient);
+            if (!botIds.current.has(draft.recipient) && !liveBotUI.current?.forPeer(draft.recipient)?.appOnly) donateShare(device, draft.recipient);
           } else {
             mail.markFailed(draft.id, true);
           }
@@ -1675,7 +1682,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const checkContact = useCallback((peer: string) => {
     if (session.current !== 'open') throw new Error('Pair this device again to send.');
     const contact = data.contacts.find(person => person.id === peer && !person.deleted);
-    if (retired.current.has(peer) || !contact) {
+    if (retired.current.has(peer) || !contact || liveBotUI.current?.forPeer(peer)?.appOnly) {
       throw new Error('Contact unavailable.');
     }
     return contact;
@@ -1922,6 +1929,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
 
   const sendForward = useCallback(async (request: ForwardRequest) => {
     if (session.current !== 'open' || retired.current.has(request.recipient)) throw new Error('Chat unavailable.');
+    if (liveBotUI.current?.forPeer(request.recipient)?.appOnly) throw new ForwardRejected('This app can’t receive forwarded messages.');
     if (!isGroupId(request.recipient) && mail.directContact(request.recipient)?.bot) {
       throw new ForwardRejected('Bots can’t receive forwarded messages.');
     }

@@ -28,10 +28,10 @@ export function useForwardPicker(messages: readonly Message[], close: (notice?: 
   const [error, setError] = useState('');
   const sending = useRef(false);
 
-  const { contacts, account, messages: recent } = chat;
-  const all = useMemo(() => forwardTargets({ contacts, account, messages: recent }, ''), [contacts, account, recent]);
-  const rows = useMemo(() => query ? forwardTargets({ contacts, account, messages: recent }, query) : all,
-    [contacts, account, recent, query, all]);
+  const { contacts, account, messages: recent, botUI } = chat;
+  const all = useMemo(() => forwardTargets({ contacts, account, messages: recent, botUI }, ''), [contacts, account, recent, botUI]);
+  const rows = useMemo(() => query ? forwardTargets({ contacts, account, messages: recent, botUI }, query) : all,
+    [contacts, account, recent, botUI, query, all]);
   const recipients = all.filter(p => selected.includes(p.id));
   const first = messages[0];
   const motion = useMemo(() => forwardMotion(messages), [messages]);

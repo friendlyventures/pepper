@@ -53,13 +53,16 @@ function shareable(person: Person, local: string) {
   return person.saved ? person.id === local : person.id !== local;
 }
 
-export function routeShare(item: SharedItem, device: Device, contacts: Person[], platform: string) {
+export function routeShare(item: SharedItem, device: Device, contacts: Person[], platform: string, botUI?: ChatsProps['botUI']) {
   const { peer } = item;
   if (item.error) throw new Error(item.error);
   if ((item.accountId || peer) && item.accountId !== shareScope(device)) {
     throw new Error('Share this item again from your current account.');
   }
-  if (peer && !contacts.some(p => p.id === peer && shareable(p, device.account.id))) throw new Error('This chat is no longer available.');
+  const appOnly = !!peer && !!botUI?.forPeer(peer)?.appOnly;
+  if (peer && !contacts.some(p => p.id === peer && (shareable(p, device.account.id) || (appOnly && !p.deleted)))) {
+    throw new Error('This chat is no longer available.');
+  }
   if ((item.text !== undefined && typeof item.text !== 'string') ||
       (item.media !== undefined && (!Array.isArray(item.media) || item.media.some(m =>
         !m || (m.kind !== undefined && m.kind !== 'gif' && m.kind !== 'video'))))) {
@@ -73,20 +76,22 @@ export function routeShare(item: SharedItem, device: Device, contacts: Person[],
   }
   if (platform === 'ios') {
     if (item.confirmed !== true || !peer) throw new Error('Please share this item again.');
-    return { action: 'send', peer, ...(file && { file }) } as const;
+    if (!appOnly) return { action: 'send', peer, ...(file && { file }) } as const;
   }
   // Android launcher shortcuts have a recipient but no payload. Any
   // content from another app requires review, regardless of intent extras.
-  if (peer && !file && !item.text && !item.media?.length) return { action: 'open', peer } as const;
-  return { action: 'review', ...(file && { file }) } as const;
+  if (platform === 'android' && peer && !file && !item.text && !item.media?.length) return { action: 'open', peer } as const;
+  // A previously published shortcut can outlive Chat. Keep the payload in
+  // review until an eligible recipient is chosen, even on a confirmed share.
+  return { action: 'review', peer: appOnly ? undefined : peer, ...(file && { file }) } as const;
 }
 
 // Saved Messages is a permanent destination, even without a first note.
 // Only destination metadata crosses the bridge, never message bodies or rosters.
-export function shareTargets({ account, contacts, messages }: Pick<ChatsProps, 'account' | 'contacts' | 'messages'>, now: number) {
+export function shareTargets({ account, contacts, messages, botUI }: Pick<ChatsProps, 'account' | 'contacts' | 'messages' | 'botUI'>, now: number) {
   const latest = latestByChat(messages.filter(m => m.status !== 'failed'), account.id);
   const cutoff = now - 30 * 86400000;
-  return contacts.filter(peer => shareable(peer, account.id))
+  return contacts.filter(peer => shareable(peer, account.id) && !botUI?.forPeer(peer.id)?.appOnly)
     .sort((a, b) => Number(!!b.saved) - Number(!!a.saved) || chatActivityAt(latest.get(b.id)) - chatActivityAt(latest.get(a.id)))
     .map<Target>(({ id, name, photo, group, saved }) => saved
       ? { id, name, saved: true, group: false, recent: false }

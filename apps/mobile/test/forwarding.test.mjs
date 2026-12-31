@@ -38,6 +38,15 @@ test('private notes default to anonymous, existing attribution survives and capt
   assert.deepEqual(toggleForwardOption(toggleForwardOption(anonymous, 'hideCaption'), 'hideCaption'), anonymous);
 });
 
+test('forwarding excludes a group only while an approved app replaces Chat', () => {
+  const group = { selected: { supportsAppOnly: true } };
+  const botUI = { forPeer: id => id === 'group:g' ? group : undefined };
+  assert.deepEqual(forwardTargets({ ...book, botUI }, 'friend').map(p => p.id), ['group:g']);
+  group.appOnly = group.selected;
+  assert.deepEqual(forwardTargets({ ...book, botUI }, 'friend'), []);
+  assert.deepEqual(forwardTargets({ ...book, botUI }, '').map(p => p.id), ['me', 'sam']);
+});
+
 test('hiding senders by default keeps captions and lets you restore credit for one forward', () => {
   const messages = [original, { ...original, id: '2', forwardedFrom: 'Maya' }];
   const start = () => initialForwardOptions(messages, true);

@@ -95,10 +95,11 @@ export function forwardPreview(book: Book, messages: readonly Message[], options
   };
 }
 
-export function forwardTargets({ contacts, account, messages }: Book & Pick<ChatsProps, 'messages'>, query: string) {
+export function forwardTargets({ contacts, account, messages, botUI }: Book & Pick<ChatsProps, 'messages' | 'botUI'>, query: string) {
   const latest = latestByChat(messages, account.id);
   const term = query.trim().toLocaleLowerCase();
-  return contacts.filter(c => !c.deleted && !c.bot && !!c.saved === (c.id === account.id) && c.name.toLocaleLowerCase().includes(term))
+  return contacts.filter(c => !c.deleted && !c.bot && !!c.saved === (c.id === account.id) &&
+    !botUI?.forPeer(c.id)?.appOnly && c.name.toLocaleLowerCase().includes(term))
     .sort((a, b) => Number(!!b.saved) - Number(!!a.saved) ||
       chatActivityAt(latest.get(b.id)) - chatActivityAt(latest.get(a.id)) || a.name.localeCompare(b.name));
 }
