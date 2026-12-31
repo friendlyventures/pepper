@@ -1,5 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef } from 'react';
-import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, DeviceEventEmitter, Easing, FlatList, Image, NativeModules, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { cameraFit } from '../../../mobile/callPreview';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
@@ -9,7 +9,7 @@ import { CameraStage } from './CameraStage';
 import { CallWindowButtons } from './CallWindowButtons';
 import { CallVideo } from './CallVideo';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, type HistoryPosition, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { GlassButton } from './Glass';
 import { CallButton } from './ChatToolbar';
 import { Avatar, focusMacControl, Glyph, MacPressable, Note, s, TitleBarHeight, useColors } from './ui';
@@ -26,13 +26,34 @@ function usePanelFocus(visible: boolean) {
   return first;
 }
 
-export function CallHistory({ calls, split, select }: {
+export function CallHistory({ calls, split, select, position: session, reduced }: {
+  position: HistoryPosition; reduced: boolean;
   calls: CallActions; split: boolean; select: (peer: string) => void;
 }) {
   const c = useColors();
   const top = useContext(TitleBarHeight);
-  const { rows, missed, filter } = useCallHistory(calls);
+  const { rows, missed, filter, position } = useCallHistory(calls, session);
   const back = usePanelFocus(true);
+  const list = useRef<FlatList<(typeof rows)[number]>>(null);
+  const [indicator] = React.useState(() => new Animated.Value(Number(missed)));
+  const [opacity] = React.useState(() => new Animated.Value(1));
+  const restored = useRef<typeof position | null>(null);
+  const { height } = useWindowDimensions();
+  useLayoutEffect(() => {
+    if (reduced) {
+      opacity.setValue(1);
+      indicator.setValue(Number(missed));
+      return;
+    }
+    opacity.setValue(0.66);
+    const timing = { easing: Easing.out(Easing.cubic), useNativeDriver: false, isInteraction: false };
+    const motion = Animated.parallel([
+      Animated.timing(indicator, { ...timing, toValue: Number(missed), duration: 190 }),
+      Animated.timing(opacity, { ...timing, toValue: 1, duration: 145 }),
+    ]);
+    motion.start();
+    return () => motion.stop();
+  }, [missed, reduced, indicator, opacity]);
   return <View accessibilityViewIsModal={!split} style={[StyleSheet.absoluteFill, split && splitSidebar,
     { top, backgroundColor: c.panel, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.line }]}>
     <View style={[s.row, { padding: 10 }]}>
@@ -40,45 +61,64 @@ export function CallHistory({ calls, split, select }: {
         onPress={() => calls.closeHistory()} highlight={c.surface} style={[styles.round, s.center]}>
         <Glyph name="chevron.left" size={16} color={c.primary}/>
       </MacPressable>
-      <Text accessibilityRole="header" style={[s.title, { fontSize: 18, color: c.text }]}>Calls</Text>
+      <Text accessibilityRole="header" style={[s.title, s.fill, { fontSize: 17, color: c.text, textAlign: 'center' }]}>Calls</Text>
+      <View style={{ width: 36 }} />
     </View>
     <View style={[s.row, { backgroundColor: c.surface, marginHorizontal: 12, marginBottom: 8, padding: 3, borderRadius: 17 }]}>
-      {[false, true].map(value => {
-        const label = value ? 'Missed' : 'All';
-        return <MacPressable key={label} accessibilityRole="button" accessibilityLabel={label} focusable
-          accessibilityState={{ selected: value === missed }} onPress={() => filter(value)}
-          style={[s.fill, s.center, { height: 27, borderRadius: 15, backgroundColor: value === missed ? c.background : undefined }]}>
-          <Text style={{ fontSize: 13, color: value === missed ? c.text : c.muted, fontWeight: value === missed ? '600' : '400' }}>{label}</Text>
-        </MacPressable>;
-      })}
+      <View style={[s.row, s.fill]}>
+        <Animated.View pointerEvents="none" style={{ position: 'absolute', width: '50%', height: 27,
+          backgroundColor: c.background, borderRadius: 15,
+          left: indicator.interpolate({ inputRange: [0, 1], outputRange: ['0%', '50%'] }) }} />
+        {[false, true].map(value => {
+          const label = value ? 'Missed' : 'All';
+          return <MacPressable key={label} accessibilityRole="button" accessibilityLabel={label} focusable
+            accessibilityState={{ selected: value === missed }} onPress={() => filter(value)}
+            style={[s.fill, s.center, { height: 27, borderRadius: 15 }]}>
+            <Text style={{ fontSize: 13, color: value === missed ? c.text : c.muted, fontWeight: value === missed ? '600' : '400' }}>{label}</Text>
+          </MacPressable>;
+        })}
+      </View>
     </View>
-    <FlatList key={String(missed)} style={s.fill} data={rows} keyExtractor={item => item.row.id}
-      keyboardShouldPersistTaps="handled" ListEmptyComponent={<View style={s.page}>
-        <Note>{missed ? 'No missed calls' : 'No recent calls'}</Note>
-      </View>}
-      renderItem={({ item: { row, peer } }) => {
-        const name = peer?.name ?? 'Unknown contact';
-        const label = recordLabel(row);
-        return <View style={[s.row, { paddingHorizontal: 6, minHeight: 60, gap: 6 }]}>
-          <MacPressable accessibilityRole="button" disabled={!peer} focusable={!!peer} highlight={c.surface}
-            accessibilityLabel={[name, label, new Date(row.startedAt).toLocaleString()].join(', ')}
-            onPress={() => {
-              if (!peer) return;
-              calls.closeHistory();
-              select(peer.id);
-            }} style={[s.row, s.fill, { padding: 6, borderRadius: 12 }]}>
-            {peer ? <Avatar person={peer} size={38}/> : <Glyph name="phone" size={22} color={c.muted}/>}
-            <View style={[s.fill, { gap: 3 }]}>
-              <View style={s.row}>
-                <Text numberOfLines={1} style={[s.fill, { color: c.text, fontSize: 13, fontWeight: '600' }]}>{name}</Text>
-                <Text style={{ color: c.muted, fontSize: 12 }}>{callDate(row.startedAt)}</Text>
+    <Animated.View style={[s.fill, { opacity }]}>
+      <FlatList ref={list} key={String(missed)} style={s.fill} data={rows}
+        // The first virtualized batch must extend past the saved viewport.
+        // AppKit otherwise clamps a deep offset to the first ten rows.
+        initialNumToRender={Math.max(10, Math.ceil((position.y + height) / 60))}
+        onLayout={() => {
+          if (restored.current === position) return;
+          restored.current = position;
+          if (position.y) list.current?.scrollToOffset({ offset: position.y, animated: false });
+        }}
+        scrollEventThrottle={16} onScroll={({ nativeEvent: e }) => {
+          position.y = Math.max(0, Math.min(e.contentOffset.y, e.contentSize.height - e.layoutMeasurement.height));
+        }} keyExtractor={item => item.row.id}
+        keyboardShouldPersistTaps="handled" ListEmptyComponent={<View style={s.page}>
+          <Note>{missed ? 'No missed calls' : 'No recent calls'}</Note>
+        </View>}
+        renderItem={({ item: { row, peer } }) => {
+          const name = peer?.name ?? 'Unknown contact';
+          const label = recordLabel(row);
+          return <View style={[s.row, { paddingHorizontal: 6, minHeight: 60, gap: 6 }]}>
+            <MacPressable accessibilityRole="button" disabled={!peer} focusable={!!peer} highlight={c.surface}
+              accessibilityLabel={[name, label, new Date(row.startedAt).toLocaleString()].join(', ')}
+              onPress={() => {
+                if (!peer) return;
+                calls.closeHistory();
+                select(peer.id);
+              }} style={[s.row, s.fill, { padding: 6, borderRadius: 12 }]}>
+              {peer ? <Avatar person={peer} size={38}/> : <Glyph name="phone" size={22} color={c.muted}/>}
+              <View style={[s.fill, { gap: 3 }]}>
+                <View style={s.row}>
+                  <Text numberOfLines={1} style={[s.fill, { color: c.text, fontSize: 13, fontWeight: '600' }]}>{name}</Text>
+                  <Text style={{ color: c.muted, fontSize: 12 }}>{callDate(row.startedAt)}</Text>
+                </View>
+                <Text style={{ color: row.outcome === 'missed' ? c.error : c.muted, fontSize: 12 }}>{label}</Text>
               </View>
-              <Text style={{ color: row.outcome === 'missed' ? c.error : c.muted, fontSize: 12 }}>{label}</Text>
-            </View>
-          </MacPressable>
-          {peer && <CallButton peer={peer}/>}
-        </View>;
-      }}/>
+            </MacPressable>
+            {peer && <CallButton peer={peer}/>}
+          </View>;
+        }}/>
+    </Animated.View>
   </View>;
 }
 

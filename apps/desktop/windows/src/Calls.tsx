@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronLeft, Headphones, House, Link2, Mic, MicOff, MonitorUp, Phone, RefreshCw, Square, Video, VideoOff, Volume2, X } from 'lucide-react';
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, type HistoryPosition, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
 import { CallButton } from './PeerProfile';
 import { Dialog } from './Dialog';
@@ -39,10 +39,17 @@ export function useCallVideoFocus(audio: boolean) {
   }, [audio]);
 }
 
-export function CallHistory({ calls, split, select }: {
+export function CallHistory({ calls, split, select, position: session }: {
+  position: HistoryPosition;
   calls: CallActions; split: boolean; select: (peer: string) => void;
 }) {
-  const { rows, missed, filter } = useCallHistory(calls);
+  const { rows, missed, filter, position } = useCallHistory(calls, session);
+  // The ref cleanup reads the offset while the old filter is still attached.
+  const records = useCallback((list: HTMLDivElement | null) => {
+    if (!list) return;
+    list.scrollTop = position.y;
+    return () => { position.y = list.scrollTop; };
+  }, [position]);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const prior = document.activeElement === document.body
@@ -64,11 +71,11 @@ export function CallHistory({ calls, split, select }: {
       <button ref={back} className="win-icon" aria-label="Back to chats" onClick={() => calls.closeHistory()}><ChevronLeft/></button>
       <h2>Calls</h2>
     </header>
-    <div className="win-segments" role="group" aria-label="Call filter">
+    <div className="win-segments" data-missed={missed} role="group" aria-label="Call filter">
       <button aria-pressed={!missed} onClick={() => filter(false)}>All</button>
       <button aria-pressed={missed} onClick={() => filter(true)}>Missed</button>
     </div>
-    <div className="call-records" key={String(missed)}>
+    <div className="call-records" ref={records} key={String(missed)}>
       {!rows.length && <p>{missed ? 'No missed calls' : 'No recent calls'}</p>}
       {rows.map(({ row, peer }) => <div className="call-record" key={row.id}>
         <button className="call-contact" disabled={!peer} onClick={() => {

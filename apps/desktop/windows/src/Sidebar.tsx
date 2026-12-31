@@ -319,7 +319,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const session = useConversationSearch(chat, scoped?.id, hit => setTarget(hit.message));
   const browsing = searching && !page && (!resultOpen || !current);
   const layout = inboxLayout(mode, hidden, !!(current || page), browsing);
-  const { calls, display, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
+  const { calls, display, historyPosition, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
   useCallVideoFocus(audio);
   const rail = layout === 'rail';
   const searchOrigin = useRef<{ layout: typeof layout; top: number; selected: string | null } | null>(null);
@@ -847,7 +847,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       <Contacts key={invitation?.id ?? sheet} mode="message" invitation={invitation} select={select} toast={toast}
         close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
   </InvitationCreated.Provider>}
-  {calls?.historyOpen && <CallHistory calls={calls} split={layout === 'split'} select={select}/>}
+  {calls?.historyOpen && <CallHistory key={historyPosition.account} position={historyPosition} calls={calls} split={layout === 'split'} select={select}/>}
   </CallTranscript.Provider></CallAudio.Provider>
   </LocationWindowContext.Provider>;
 }

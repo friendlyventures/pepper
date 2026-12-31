@@ -452,7 +452,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [preview, mentioned]);
   const incoming = pendingRequests(chat);
   const layout = inboxLayout(mode, hidden, !!(current || panel), searching && !scope);
-  const { calls, display, expanded, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
+  const { calls, display, historyPosition, expanded, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
   useLayoutEffect(() => {
     if (layout !== 'rail') setRestoreRail(false);
   }, [layout]);
@@ -1301,7 +1301,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Button label={desktopNodeUpdate(chat.nodeUpdates).dismiss} onPress={chat.nodeUpdates.close} />
       </View>
     </View>}
-    {calls?.historyOpen && <CallHistory calls={calls} split={split} select={id => select(id, 'row')}/>}
+    {calls?.historyOpen && <CallHistory key={historyPosition.account} position={historyPosition} reduced={reduced} calls={calls} split={split} select={id => select(id, 'row')}/>}
     {!!confirmation && <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.center, { padding: 20 }]}>
       <Text numberOfLines={2} accessibilityRole="alert" style={[s.name, { backgroundColor: c.text,
         color: c.background, borderRadius: 12, overflow: 'hidden', paddingVertical: 10, paddingHorizontal: 16 }]}>

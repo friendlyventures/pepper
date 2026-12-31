@@ -107,6 +107,11 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
   const calls = chat.connection === 'revoked' ? undefined : chat.calls;
   const current = calls?.current;
   const supported = !!calls;
+  // A single account session owns the selection and both scroll offsets.
+  // They survive closing the panel, but never persist across sign-outs.
+  const historyPosition = useMemo(() => ({
+    account, missed: false, all: { y: 0 }, filtered: { y: 0 },
+  }), [account]);
   const audio = calls?.audioClaimed ?? (!!current && current.phase !== 'incoming' && current.phase !== 'failed');
   useLayoutEffect(() => {
     if (supported) return onPrepareCallAudio(releasePlayback);
@@ -125,7 +130,7 @@ export function useCallShell(split: boolean, releasePlayback: () => Promise<void
   const display = current ?? (calls && previous?.account === account ? previous.call : undefined);
   const expanded = !!display && !display.minimized;
   return {
-    calls, display, expanded,
+    calls, display, expanded, historyPosition,
     audio,
     covered: expanded || (!!calls?.historyOpen && !split),
     dismiss: () => {
@@ -158,16 +163,22 @@ export function useCallPresentation({ calls, call }: CallDisplay, visible: boole
   }, [id]);
 }
 
-export function useCallHistory(calls: CallActions) {
+export type HistoryPosition = ReturnType<typeof useCallShell>['historyPosition'];
+
+export function useCallHistory(calls: CallActions, session: HistoryPosition) {
   const { contacts } = useChat();
-  const [missed, filter] = useState(false);
+  const [missed, setMissed] = useState(session.missed);
+  function filter(value: boolean) {
+    session.missed = value;
+    setMissed(value);
+  }
   const rows = useMemo(() => {
     const people = new Map(contacts.filter(p => !p.deleted).map(p => [p.id, p]));
     return calls.history.filter(row => !missed || row.outcome === 'missed')
       .sort((a, b) => b.startedAt - a.startedAt)
       .map(row => ({ row, peer: people.get(row.peer) }));
   }, [contacts, calls.history, missed]);
-  return { rows, missed, filter };
+  return { rows, missed, filter, position: missed ? session.filtered : session.all };
 }
 
 export function useCallStatus({ calls, call }: CallDisplay, hasRenderer = false) {
