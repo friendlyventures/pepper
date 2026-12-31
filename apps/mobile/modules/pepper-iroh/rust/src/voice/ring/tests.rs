@@ -266,6 +266,7 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
         let h = node.h;
         let details = || serde_json::from_str::<Value>(&status(h).unwrap()).unwrap();
         assert!(details()["peer"].is_null());
+        assert_eq!(details()["video"], false);
         assert!(pepper_ring_answer(h));
         assert!(!pepper_ring_answer(h));
         assert_eq!(pepper_ring_audio(h, true, false), 0);
@@ -281,6 +282,7 @@ fn winning_answer_reconciles_lost_reply_and_requires_os_activation() {
             details()["peer"],
             node.snapshot(false)["body"]["active"]["peer"]
         );
+        assert_eq!(details()["video"], false);
         node.expect("sync")
             .await
             .1
@@ -452,6 +454,10 @@ fn video_offer_cannot_change_after_authenticated_resolution() {
             .unwrap();
         let (request, reply) = node.expect("accept").await;
         assert_eq!(request, json!({"action":"accept","id":ID}));
+        // Even a quick answer must retain the authenticated invitation
+        // mode for CallKit. This is independent of the audio-only accept.
+        let details: Value = serde_json::from_str(&status(node.h).unwrap()).unwrap();
+        assert_eq!(details["video"], true);
         reply.send(node.snapshot(true)).unwrap();
         node.wait("ended").await;
         assert!(audio(node.h, true, false).is_none());

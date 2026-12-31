@@ -1,1 +1,1 @@
-Open https://iroh.computer/ in Safari, tap Share, and choose Pepper. Send the page to Saved Messages and check that you get one link and a preview. Try adding a note and sharing a selected passage too. Check that your words are preserved.
+Try answering a video call from the Lock Screen. Check that your camera stays off until you turn it on. Then answer a voice call, open Pepper and turn on both cameras. Share your screen, stop sharing and check that the camera picture keeps moving on both phones.

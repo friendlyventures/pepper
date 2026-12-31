@@ -17,6 +17,7 @@ internal class VoicePlayout(private val clock: Clock = SystemClock) {
   }
 
   private var due = clock.now()
+  private var initial = true
 
   private fun waitUntil(deadline: Long) {
     while (true) {
@@ -27,19 +28,27 @@ internal class VoicePlayout(private val clock: Clock = SystemClock) {
   }
 
   // Both sides run at 48 kHz but their callbacks are not phase locked.
-  // On an early pull allow half a period for the decoder, then realign.
+  // Align once on startup. After that, retry inside the current slot,
+  // keeping the next deadline fixed so delays do not accumulate.
   // A decoded silent block is valid data and needs no retry.
   inline fun next(samples: ShortArray, live: () -> Boolean, poll: (ShortArray) -> Boolean): Boolean {
     waitUntil(due)
     val now = clock.now()
-    if (now - due >= PERIOD) due = now
+    // A delayed writer can still consume both queued blocks. Beyond
+    // that, restart from now rather than chasing evicted speech.
+    if (now - due >= 2 * PERIOD) due = now
     if (!live()) return false
     var ready = poll(samples)
-    if (!ready && now - due < PERIOD / 2) {
-      waitUntil(due + PERIOD / 2)
+    while (!ready) {
+      val retry = clock.now()
+      if (retry - due >= PERIOD) break
+      waitUntil(minOf(retry + PERIOD / 4, due + PERIOD))
       if (!live()) return false
       ready = poll(samples)
-      if (ready) due += PERIOD / 2
+    }
+    if (initial) {
+      due = clock.now()
+      initial = false
     }
     due += PERIOD
     if (!ready) samples.fill(0)

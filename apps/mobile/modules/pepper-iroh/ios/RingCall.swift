@@ -148,7 +148,8 @@ extension AppleRing: CXProviderDelegate {
     let uuid = ledger.reportID(invite, session: session?.uuid)
     session?.reports.begin()
     let update = CXCallUpdate()
-    update.localizedCallerName = "Pepper voice call"
+    update.localizedCallerName = session?.state.genericTitle ?? "Pepper call"
+    update.hasVideo = session?.state.reportedVideo == true
     update.remoteHandle = CXHandle(type: .generic, value: "Pepper")
     update.supportsGrouping = false
     update.supportsUngrouping = false
@@ -238,7 +239,16 @@ extension AppleRing: CXProviderDelegate {
     let previous = session.state.phase
     let previousID = session.state.callID
     let allowed = authorized && (registration?.expiresAt ?? 0) > now
-    switch session.state.advance(status, now: now, elapsed: session.elapsed, allowed: allowed) {
+    let step = session.state.advance(status, now: now, elapsed: session.elapsed, allowed: allowed)
+    if let video = session.state.takeModeUpdate(reported: session.reported) {
+      // Offer type only. Answer still borrows audio, and a camera or
+      // screen needs a separate explicit action in the unlocked app.
+      let update = CXCallUpdate()
+      update.hasVideo = video
+      update.localizedCallerName = session.state.genericTitle
+      provider.reportCall(with: session.uuid, updated: update)
+    }
+    switch step {
     case .stop:
       if status.state != .ended { AppleAudioClaim.log.error("callkit-activation-or-lease-lost") }
       end(session, status.state == .ended ? .remoteEnded : .failed)

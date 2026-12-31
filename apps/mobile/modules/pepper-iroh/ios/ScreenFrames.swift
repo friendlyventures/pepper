@@ -12,6 +12,61 @@ struct ScreenQuality: Decodable, Equatable {
   ]
 }
 
+// Transport admission does not mean a large keyframe arrived in time.
+// A retry of a second large IDR in a short burst needs a smaller picture.
+// Keep that size while moving, then restore the negotiated profile on fresh
+// input. Never start a timer that publishes an unsolicited keyframe.
+struct ScreenRepair {
+  private var large = 0
+  private var until = DispatchTime(uptimeNanoseconds: 0)
+  private var bytes = 0
+  private var probing = false
+  private var cooldown = 6
+
+  var shortEdge: Int? {
+    switch large {
+    case 0, 1: return nil
+    case 2: return 480
+    case 3: return 360
+    case 4: return 240
+    default: return 144
+    }
+  }
+
+  // Under persistent loss leave time for the prior repair to drain.
+  var retryInterval: UInt64 { large >= 4 ? 300_000_000 : 100_000_000 }
+
+  mutating func input(at now: DispatchTime) {
+    guard large > 0, now >= until else { return }
+    // Try one step on a new capture, even after a long idle period. Going
+    // straight back to full size can stall a constrained link for seconds.
+    large -= 1
+    probing = large > 0
+    cooldown = 6
+    until = now + .seconds(cooldown)
+    bytes = 0
+  }
+
+  mutating func encoded(_ count: Int) { bytes = count }
+
+  mutating func request(at now: DispatchTime) {
+    if probing && now < until {
+      // The larger picture needed a repair. Return to the last working
+      // size immediately and give the link longer before trying again.
+      large += 1
+      cooldown = 18
+    } else {
+      if large == 1 && now >= until { large = 0 }
+      // Consume an IDR only once even when several polls see one request.
+      let thresholds = [64, 64, 40, 24, 12]
+      if large < thresholds.count, bytes > thresholds[large] * 1024 { large += 1 }
+    }
+    probing = false
+    bytes = 0
+    until = now + .seconds(cooldown)
+  }
+}
+
 /// ScreenCaptureKit emits idle notifications for static text. Keep the most
 /// recent complete frame for IDR repair and retry a final, backpressured frame
 /// without waiting for the presenter to move the pointer.
@@ -34,6 +89,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   private var fastUntil = DispatchTime(uptimeNanoseconds: 0)
   private var overloadedUntil = DispatchTime(uptimeNanoseconds: 0)
   private var accelerated = false
+  private var repair = ScreenRepair()
   private var failures = 0
   private var refinements = 0
   private lazy var encoder = AppleVideoEncoder(output: { [weak self] frame in
@@ -41,12 +97,14 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     self.lock.withLock { self.accelerated = frame.hardwareAccelerated == true }
     let delivered = self.output(frame)
     let stamp = frame.pts.value
+    let keyBytes = frame.idr ? frame.bytes.count : 0
     self.queue.async {
+      if keyBytes > 0 { self.repair.encoded(keyBytes) }
       guard delivered else { self.recover(); return }
       self.failures = 0
       self.refineWhenIdle(after: stamp)
     }
-  }, failure: { [weak self] in self?.queue.async { [weak self] in self?.recover() } })
+  }, failure: { [weak self] in self?.queue.async { [weak self] in self?.recover(encoderFailed: true) } })
 
   init(output: @escaping (AppleVideoEncoder.Frame) -> Bool, stopped: @escaping () -> Void) {
     self.output = output
@@ -70,10 +128,14 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     }
   }
 
-  static func size(points: CGSize, scale: CGFloat, reduced: Bool = false) -> CGSize? {
+  static func size(points: CGSize, scale: CGFloat, reduced: Bool = false, repairEdge: Int? = nil) -> CGSize? {
     let w = points.width * scale, h = points.height * scale
     guard w.isFinite, h.isFinite, min(w, h) >= 16 else { return nil }
-    let factor = min(1, (reduced ? 1280 : 1920) / max(w, h), (reduced ? 720 : 1080) / min(w, h))
+    var factor = min(1, (reduced ? 1280 : 1920) / max(w, h), (reduced ? 720 : 1080) / min(w, h))
+    if let repairEdge {
+      let repair = min(CGFloat(repairEdge) / min(w, h), CGFloat(repairEdge) * 16 / 9 / max(w, h))
+      if repair * min(w, h) >= 16 { factor = min(factor, repair) }
+    }
     let width = Int(w * factor) & ~1, height = Int(h * factor) & ~1
     guard min(width, height) >= 16 else { return nil }
     return CGSize(width: width, height: height)
@@ -83,6 +145,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     dispatchPrecondition(condition: .onQueue(queue))
     guard !closed else { return }
     let now = DispatchTime.now()
+    repair.input(at: now)
     let elapsed = now.uptimeNanoseconds - firstInput.uptimeNanoseconds
     inputs += 1
     if elapsed >= 500_000_000 {
@@ -114,7 +177,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
   private func submit(refining: Bool = false) {
     guard !pending, !closed, let pixels else { return }
     let now = DispatchTime.now().uptimeNanoseconds
-    let due = lastContent + (keyframe ? 100_000_000 : 1_000_000_000 / UInt64(quality.fps))
+    let due = lastContent + (keyframe ? repair.retryInterval : 1_000_000_000 / UInt64(quality.fps))
     if now < due {
       retry(at: due)
       return
@@ -122,7 +185,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     let stamp = CMTime(value: Int64(now / 1000), timescale: 1_000_000)
     // Rotate only the coalesced frame. The wire format has no orientation
     // field and a 180-degree flip still needs a new keyframe.
-    guard let upright = rotation.apply(pixels, orientation, reduced: quality.tier == 0) else {
+    guard let upright = rotation.apply(pixels, orientation, reduced: quality.tier == 0, repairEdge: repair.shortEdge) else {
       if !refining { stopStream() }
       return
     }
@@ -149,8 +212,11 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
     }
   }
 
-  private func recover() {
+  private func recover(encoderFailed: Bool = false) {
     guard !closed else { return }
+    // A locally oversized access unit cannot reach the transport at all.
+    if encoderFailed { repair.encoded(VideoAnnexB.limit) }
+    repair.request(at: .now())
     refinements = 0
     failures += 1
     if failures > 1 { lock.withLock { overloadedUntil = .now() + .milliseconds(600) } }
@@ -164,6 +230,7 @@ final class ScreenFrames: NSObject, @unchecked Sendable {
 
   func requestIDR() {
     queue.async { [weak self] in
+      self?.repair.request(at: .now())
       self?.refinements = 0
       self?.keyframe = true
       self?.submit()
@@ -218,9 +285,9 @@ final class ScreenRotation {
   private let rotated = ScreenPool()
 
   func apply(_ image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, copy: Bool = false,
-             reduced: Bool = false) -> CVPixelBuffer? {
+             reduced: Bool = false, repairEdge: Int? = nil) -> CVPixelBuffer? {
     let source = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-    guard let size = ScreenFrames.size(points: source, scale: 1, reduced: reduced) else { return nil }
+    guard let size = ScreenFrames.size(points: source, scale: 1, reduced: reduced, repairEdge: repairEdge) else { return nil }
     var normalized = image
     if copy || source != size || CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
       if transfer == nil, VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) != noErr {

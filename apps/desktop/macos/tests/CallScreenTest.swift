@@ -28,6 +28,48 @@ private func picture(_ value: Int32) -> CVPixelBuffer {
 
 @main struct ScreenTest {
   @MainActor static func main() {
+    // Two oversized IDRs need another repair, not the same oversized
+    // packet. Several polls of one request only count its bytes once.
+    let now = DispatchTime.now()
+    var repair = ScreenRepair()
+    let portrait = CGSize(width: 720, height: 1280)
+    func repairedSize() -> CGSize? {
+      ScreenFrames.size(points: portrait, scale: 1, reduced: true, repairEdge: repair.shortEdge)
+    }
+    repair.encoded(204_113)
+    repair.request(at: now)
+    repair.request(at: now)
+    precondition(repairedSize() == portrait)
+    repair.encoded(204_113)
+    repair.request(at: now + .seconds(1))
+    precondition(repairedSize() == CGSize(width: 480, height: 852))
+    repair.encoded(48_000)
+    repair.request(at: now + .seconds(2))
+    precondition(repairedSize() == CGSize(width: 360, height: 640))
+    repair.encoded(15_000)
+    repair.request(at: now + .seconds(3))
+    repair.input(at: now + .seconds(5))
+    precondition(repairedSize() == CGSize(width: 360, height: 640))
+    repair.encoded(35_000)
+    repair.request(at: now + .seconds(5))
+    precondition(repairedSize() == CGSize(width: 240, height: 426))
+    precondition(repair.retryInterval == 300_000_000)
+    repair.encoded(35_000)
+    repair.request(at: now + .seconds(6))
+    precondition(repairedSize() == CGSize(width: 144, height: 256))
+    // Even a long idle only promotes one step. If that probe fails, the
+    // previous size holds for 18 seconds, then fresh input climbs gradually.
+    repair.input(at: now + .seconds(60))
+    precondition(repairedSize()?.width == 240)
+    repair.encoded(35_000)
+    repair.request(at: now + .seconds(61))
+    repair.input(at: now + .seconds(78))
+    precondition(repairedSize()?.width == 144)
+    for (index, width) in [240, 360, 480, 720].enumerated() {
+      repair.input(at: now + .seconds(79 + 6 * index))
+      precondition(repairedSize()?.width == CGFloat(width))
+    }
+
     let cfg = CallScreen.configuration(points: CGSize(width: 1080, height: 1920), scale: 2)!
     precondition(cfg.width == 1080 && cfg.height == 1920 && !cfg.capturesAudio && cfg.preservesAspectRatio)
     precondition(CallScreen.configuration(points: .zero, scale: 1) == nil)

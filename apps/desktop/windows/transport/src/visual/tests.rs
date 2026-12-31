@@ -36,28 +36,27 @@ fn verify(frames: &[Frame], size: Size, first: u64) {
 #[test]
 fn decodes_external_baseline_with_cropped_luma_and_interleaved_chroma() -> Result<()> {
     let runtime = Foundation::start()?;
-    let size = Size {
-        width: 160,
-        height: 90,
-    };
-    let mut decoder = Decoder::new(&runtime, size)?;
-    let mut frames = decoder.push(&Picture {
-        timestamp_us: 0,
-        keyframe: true,
-        annex_b: annex_b::RED.to_vec(),
-    })?;
-    frames.extend(decoder.finish()?);
-    assert_eq!(frames.len(), 1);
-    let pixels = &frames[0].nv12;
-    assert_eq!(pixels.len(), size.nv12());
-    let (y, uv) = pixels.split_at(160 * 90);
-    assert!(y.iter().all(|v| v.abs_diff(81) < 4));
-    assert!(
-        uv.as_chunks::<2>()
-            .0
-            .iter()
-            .all(|pair| pair[0].abs_diff(90) < 4 && pair[1].abs_diff(240) < 4)
-    );
+    for (packet, width, height) in [(annex_b::RED, 160, 90), (annex_b::APPLE_RED, 192, 108)] {
+        let size = Size { width, height };
+        let mut decoder = Decoder::new(&runtime, size)?;
+        let mut frames = decoder.push(&Picture {
+            timestamp_us: 0,
+            keyframe: true,
+            annex_b: packet.to_vec(),
+        })?;
+        frames.extend(decoder.finish()?);
+        assert_eq!(frames.len(), 1);
+        let pixels = &frames[0].nv12;
+        assert_eq!(pixels.len(), size.nv12());
+        let (y, uv) = pixels.split_at((width * height) as usize);
+        assert!(y.iter().all(|v| v.abs_diff(81) < 4));
+        assert!(
+            uv.as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| pair[0].abs_diff(90) < 4 && pair[1].abs_diff(240) < 4)
+        );
+    }
     Ok(())
 }
 

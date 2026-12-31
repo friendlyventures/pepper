@@ -157,6 +157,7 @@ struct RingState {
     let callId: UUID?
     let expiresAt: UInt64
     var peer: String? = nil
+    var video: Bool? = nil
   }
   enum Step { case wait, fulfill, audio, stop }
   let invite: RingInvite
@@ -168,6 +169,22 @@ struct RingState {
   private(set) var callID: UUID?
   private var firstPeer: String?
   private(set) var verifiedPeer: String?
+  private var offeredVideo: Bool?
+  private(set) var reportedVideo: Bool?
+
+  // PushKit must report immediately, before resolution. Send the verified
+  // mode once both CallKit and the paired node have accepted this event.
+  mutating func takeModeUpdate(reported: Bool) -> Bool? {
+    guard reported, !terminal, verifiedPeer != nil, reportedVideo == nil,
+          let offeredVideo else { return nil }
+    reportedVideo = offeredVideo
+    return offeredVideo
+  }
+
+  var genericTitle: String {
+    guard let reportedVideo else { return "Pepper call" }
+    return reportedVideo ? "Pepper video call" : "Pepper voice call"
+  }
   private(set) var phase = Status.Phase.resolving
   private(set) var terminal = false
 
@@ -230,7 +247,10 @@ struct RingState {
     // can select a local contact. Older engines have no peer field.
     verifiedPeer = nil
     if phase != .resolving, callID != nil, let peer = status.peer, RingRegistration.hex(peer) {
-      if firstPeer == nil { firstPeer = peer }
+      if firstPeer == nil {
+        firstPeer = peer
+        offeredVideo = status.video ?? false
+      }
       if firstPeer == peer { verifiedPeer = peer }
     }
     switch phase {

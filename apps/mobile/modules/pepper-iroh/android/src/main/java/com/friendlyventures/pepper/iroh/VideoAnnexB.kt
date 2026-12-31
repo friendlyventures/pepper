@@ -74,7 +74,7 @@ internal object VideoAnnexB {
     }
     val format = if (requireNotNull(idr)) {
       val params = if (sps == null && pps == null) requireNotNull(local).format()
-        else dimensions(requireNotNull(sps), requireNotNull(pps))
+        else dimensions(requireNotNull(sps), requireNotNull(pps), receiving = local == null)
       require(slices <= 254 && payload.position() + params.sps.size + params.pps.size <= LIMIT)
       if (local != null && sps != null) {
         local.add(params.sps)
@@ -112,13 +112,24 @@ internal object VideoAnnexB {
     }
   }
 
-  // Parse the constrained-baseline SPS through frame cropping before allowing
-  // a peer's dimensions to reach MediaCodec. This profile is progressive 4:2:0.
-  private fun dimensions(sps: ByteArray, pps: ByteArray): Format {
-    require(sps.size >= 9 && pps.size >= 6 && sps[5].toInt() == 66 && (sps[6].toInt() and 64) != 0)
-    val bits = Bits(sps)
+  // VideoToolbox's Baseline fallback omits constraint_set1_flag. Accept its
+  // progressive 4:2:0 pictures on receive only. Keep constrained output for
+  // older peers, and check the coded and cropped sizes before opening AVC.
+  private fun dimensions(sps: ByteArray, pps: ByteArray, receiving: Boolean = false): Format {
+    require(sps.size >= 9 && pps.size >= 6 && sps[5].toInt() == 66)
+    val bits = Bits(sps, 8)
     with(bits) {
-      require(ue() <= 31 && ue() <= 12) // sps id, log2_max_frame_num_minus4
+      val spsId = ue()
+      require(spsId <= 31 && ue() <= 12) // log2_max_frame_num_minus4
+      if (sps[6].toInt() and 64 == 0) {
+        require(receiving && sps[6].toInt() and 3 == 0)
+        with(Bits(pps, 5)) {
+          require(ue() <= 255 && ue() == spsId)
+          require(bit() == 0) // No CABAC.
+          bit() // bottom_field_pic_order_in_frame_present_flag
+          require(ue() == 0) // Single slice group.
+        }
+      }
       when (ue()) {
         0 -> require(ue() <= 12)
         1 -> {
@@ -144,8 +155,7 @@ internal object VideoAnnexB {
     }
   }
 
-  private class Bits(private val bytes: ByteArray) {
-    private var index = 8 // prefix, NAL header, profile, constraints, level
+  private class Bits(private val bytes: ByteArray, private var index: Int) {
     private var remaining = 0
     private var value = 0
     fun bit(): Int {

@@ -130,7 +130,10 @@ internal class VoiceAudioIO(
     val format = AudioFormat.Builder().setEncoding(PCM).setSampleRate(RATE)
       .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
     val track = AudioTrack.Builder().setAudioAttributes(attributes).setAudioFormat(format)
-      .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(maxOf(outputMin, 4 * SAMPLES)).build()
+      // Two decoded periods plus one for a delayed writer during video.
+      // The platform minimum is bytes, not 16-bit samples.
+      .setTransferMode(AudioTrack.MODE_STREAM)
+      .setBufferSizeInBytes(maxOf(outputMin, 3 * SAMPLES * Short.SIZE_BYTES)).build()
     output = track
     check(live() && modeAvailable() && track.state == AudioTrack.STATE_INITIALIZED)
     track.play()
@@ -237,7 +240,11 @@ internal class VoiceAudioIO(
   private fun worker(name: String, pump: (ShortArray) -> Unit) {
     thread(name = name, isDaemon = true) {
       try {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        try {
+          Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: SecurityException) {
+          Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        }
         val samples = ShortArray(SAMPLES)
         while (live()) pump(samples)
       } catch (_: RuntimeException) {

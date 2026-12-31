@@ -7,7 +7,31 @@ private class Time : VoicePlayout.Clock {
   override fun pause(ns: Long) { check(ns > 0); this.ns += ns }
 }
 
+// The decoder can deliver two adjacent packets only 2 ms apart. A video
+// stall can also wake the writer a full period late with both still queued.
+// Neither condition should splice silence into the middle of speech.
+private fun delayedSpeech() {
+  val time = Time()
+  val output = VoicePlayout(time)
+  val pcm = ShortArray(960)
+  var next = 0
+  var consumed = 0
+  repeat(300) { frame ->
+    if (frame % 31 == 17) time.ns += 44_000_000L
+    check(output.next(pcm, { true }) { samples ->
+      while (time.ns >= (next * 20 + 7 + if (next % 52 == 11) 18 else 0) * 1_000_000L) next++
+      consumed = maxOf(consumed, next - 2)
+      if (consumed == next) false else {
+        samples.fill((++consumed).toShort())
+        true
+      }
+    }) { "Inserted silence at frame $frame" }
+    check(pcm.all { it.toInt() == frame + 1 }) { "Skipped speech at frame $frame" }
+  }
+}
+
 fun main() {
+  delayedSpeech()
   val time = Time()
   val output = VoicePlayout(time)
   val pcm = ShortArray(960)
