@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.42 beta
+
+- Open a tab beside Chat to browse a bot’s feed, dashboard or list. Pepper remembers your choice for each conversation across paired devices.
+- Use buttons and forms inside messages or open the bot keyboard from an empty message field.
+- Group bots can send personal results marked Only you. These features require a compatible bot and Pepper Node 1.1.11 or later.
+
 ## Pepper 1.1.41 beta
 
 - Chats show when Pepper is reconnecting. Select Reconnect beside a queued message to try again sooner.

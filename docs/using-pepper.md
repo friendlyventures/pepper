@@ -106,6 +106,17 @@ Select the group title to rename it, change its photo or see members. Removing t
 
 Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and fellow group members](../apps/node/README.md#who-sees-your-profile) can see them. Changing your name leaves your account ID intact.
 
+## Use a bot inside a conversation
+
+Some bots offer a page beside **Chat**. For example, a feed reader might have a **Feeds** tab where you can save articles or manage subscriptions. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+
+- **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
+- **Find shortcuts.** When the bot offers a keyboard, use the keyboard button inside the empty message field. Start typing and it gets out of the way. The **+** button still opens attachments.
+- **Check the audience.** A group bot can send a personal result marked **Only you**. The bot and the nodes processing it can read it. Other group members do not receive it. An ordinary message you type in the group still goes to the group.
+- **Manage tabs.** A group creator can approve a tab from a bot with permission to post updates. Choose whether to receive alerts for a tab. Looking at the page leaves unread chat messages alone.
+
+These controls require an updated bot, Pepper app and Pepper Node. Bot operators can see what you submit. Avoid entering passwords, recovery codes or payment details.
+
 ## Write and share messages
 
 Draft text, mentions and the message you’re replying to sync through your home node. Its operator can read saved drafts. Clear the text and dismiss the reply to discard a draft. Unsent attachments stay on the device where you picked them.

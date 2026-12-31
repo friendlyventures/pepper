@@ -1,7 +1,5 @@
 **Unsigned beta installer.** Windows may warn about an unknown publisher. A checksum from this same download location does not authenticate the publisher. The in-app updater requires Pepper's signed manifest and verifies the installer digest.
 
-- Chats show when Pepper is reconnecting. Select Reconnect beside a queued message to try again sooner.
-- New messages come in while Pepper sends a backlog on a slow connection.
-- A large download can resume after a brief interruption without starting over.
-- Locking your computer no longer marks visible messages as read.
-- Reading an older message on another device keeps alerts for newer messages.
+- Open a tab beside Chat to browse a bot’s feed, dashboard or list. Pepper remembers your choice for each conversation across paired devices.
+- Use buttons and forms inside messages or open the bot keyboard from an empty message field.
+- Group bots can send personal results marked Only you. These features require a compatible bot and Pepper Node 1.1.11 or later.
