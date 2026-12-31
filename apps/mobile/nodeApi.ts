@@ -303,6 +303,11 @@ export function disablePush(device: Device) {
   return request(device.url, '/v1/push', device.token, { action: 'disable' });
 }
 
+export function resolveBotAlert(device: Device, tag: string) {
+  return request<{ target: { peer: string; id: string } | null }>(
+    device.url, '/v1/push', device.token, { action: 'openBot', tag });
+}
+
 export function acknowledgeReactions(device: Device, entries: number[]) {
   return request(device.url, '/v1/push', device.token, { action: 'seenReactions', entries });
 }

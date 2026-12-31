@@ -251,8 +251,10 @@ internal object MessagePreview {
     if (MessageService.foreground && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (!manager.areNotificationsEnabled()) return
-    val target = update?.let { preview?.target(it.inbox.scope) }
-    if (preview != null && target != null) {
+    // Personal bot cards have no conversation shortcut or public Reply.
+    val bot = preview?.opened?.has("botTag") == true
+    val target = if (bot) null else update?.let { preview?.target(it.inbox.scope) }
+    if (update != null && preview != null && target != null) {
       val avatar = NotificationAvatar.icon(context, update.inbox.scope, preview.senderId, preview.sender)
       val message = ConversationAlerts.incoming(preview.sender, preview.personKey(update.inbox.scope), preview.body, avatar)
       val id = tag.substringAfterLast(':')
@@ -269,6 +271,12 @@ internal object MessagePreview {
       val scope = requireNotNull(update).inbox.scope
       launch.action = "pepper.openRequests.$scope"
       launch.putExtra("pepper.requestScope", scope)
+    } else if (bot && update != null && preview.senderId == null && preview.groupId == null) {
+      val locator = update.inbox.scope + tag.substringAfterLast(':')
+      if (preview.opened.opt("botTag") == locator) {
+        launch.action = "pepper.openBot.$locator"
+        launch.putExtra("pepper.groupTag", locator)
+      }
     }
     val tap = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     @Suppress("DEPRECATION")

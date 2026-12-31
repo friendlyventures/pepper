@@ -2,6 +2,7 @@
 const { ipcRenderer } = require('electron');
 
 module.exports = {
+  updates: snapshot => ipcRenderer.invoke('notifications:updates', snapshot),
   requests: snapshot => ipcRenderer.invoke('notifications:requests', snapshot),
   sync: snapshot => ipcRenderer.invoke('notifications:sync', snapshot),
   show: message => ipcRenderer.invoke('notifications:show', message),

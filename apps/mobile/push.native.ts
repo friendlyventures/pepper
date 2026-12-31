@@ -11,7 +11,7 @@ import * as provider from './pushProvider';
 import { restoreForReply, snapshot as mailboxSnapshot } from './mailbox';
 import { sendNotificationReply, type NativeReply, type ReplyHandler } from './notificationReply';
 import type { ChatsProps, Device, NotificationControl, NotificationMode } from './model';
-import { disablePush, registerRing, NodeError, pushTicket, setPushBadge, subscribePush } from './nodeApi';
+import { disablePush, registerRing, NodeError, pushTicket, resolveBotAlert, setPushBadge, subscribePush } from './nodeApi';
 import { readInbox, readPendingMessages, sameAvatars, selectAvatars, type AddressBook, type Inbox, type PendingPush, type PushSnapshot } from './pushInbox';
 import { deferAutomaticUpdate } from './updateLifecycle';
 
@@ -695,7 +695,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
   // A notification can wake the app before it becomes active or before
   // sync adds a new contact/group to the local archive. Hold only the last
   // tap, briefly, so reconnecting later can't unexpectedly change chats.
-  const pendingTap = useRef<{ tag: unknown; revision: number; expires: number } | null>(null);
+  const pendingTap = useRef<{ tag: unknown; revision: number; expires: number; resolving?: boolean } | null>(null);
   const visit = useRef(0);
   const tapTargets = useEffectEvent(() => book?.account.id === device.account.id
     ? book.contacts.filter(person => !person.deleted && !person.saved) : []);
@@ -733,6 +733,35 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
     }
     const scope = subscription.scope;
     if (!scope) return;
+    // A bot locator is the subscription scope + alert ID, never a proposed
+    // recipient. The node checks current membership and mute/read state.
+    if (tap.tag.startsWith(scope)) {
+      if (tap.resolving) return;
+      tap.resolving = true;
+      const pairing = await hash(device.token).catch(() => undefined);
+      const result = pairing && pairing === subscription.pairing && pendingTap.current === tap
+        ? await resolveBotAlert(device, tap.tag).catch(() => undefined) : undefined;
+      tap.resolving = false;
+      if (pendingTap.current !== tap || (!mac && AppState.currentState !== 'active')) return;
+      const current = read();
+      if (tap.revision !== revision || Date.now() >= tap.expires || current?.scope !== scope ||
+          !pairing || current.pairing !== pairing || !current.previews || current.disabling || current.clearPending) {
+        pendingTap.current = null;
+        return;
+      }
+      const target = result?.target;
+      if (!target || typeof target.id !== 'string') {
+        pendingTap.current = null;
+        showAlert('Update unavailable', result ? 'This alert is no longer active.' : 'Reconnect to check for updates.');
+        return;
+      }
+      if (!tapTargets().some(person => person.id === target.peer && (person.group || person.bot && !person.bot.blocked))) return;
+      pendingTap.current = null;
+      router.navigate({ pathname: '/conversation', params: {
+        peer: target.peer, botView: target.id, notificationVisit: String(++visit.current),
+      } });
+      return;
+    }
     // Hash chat IDs only. A group member is never a tap target merely
     // because they authored the message or reaction.
     const contacts = tapTargets();

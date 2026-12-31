@@ -25,6 +25,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
   const messages = new Map();
   const reactionToasts = new Map();
   const requestToasts = new Map();
+  const updates = new Map();
+  let updateSession;
   let requestSession;
   const displayed = new WeakSet();
   const replies = new Map();
@@ -48,7 +50,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     unread.clear();
     reactions.clear();
     requestSession = undefined;
-    for (const alerts of [messages, reactionToasts, requestToasts]) {
+    updateSession = undefined;
+    for (const alerts of [messages, reactionToasts, requestToasts, updates]) {
       for (const peer of alerts.keys()) clear(alerts, peer);
     }
     if (!quitting && tray && !win.isDestroyed()) {
@@ -151,7 +154,10 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     for (const peer of reactionToasts.keys()) {
       if (preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);
     }
-    if (preference !== mode) clearRequests();
+    if (preference !== mode) {
+      clearRequests();
+      clearUpdates();
+    }
     mode = preference;
     if (mode === 'off') cancelRing?.();
     unread = next;
@@ -168,6 +174,36 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     for (const peer of requestToasts.keys()) clear(requestToasts, peer);
     requestSession = undefined;
   }
+
+  function clearUpdates() {
+    for (const id of updates.keys()) clear(updates, id);
+    updateSession = undefined;
+  }
+
+  // A private card must never inherit the group's reply action. Keep only
+  // renderer-generated random handles, never peer IDs, controls or URLs.
+  handle('notifications:updates', snapshot => {
+    if (!snapshot) return clearUpdates();
+    const { session, active, arrivals, preference } = snapshot;
+    const handle = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
+    if (!handle(session) || !Array.isArray(active) || active.length > 16 || !active.every(handle) ||
+        !Array.isArray(arrivals) || arrivals.length > 16) throw new Error('Invalid bot updates');
+    if (session !== updateSession || preference !== mode) clearUpdates();
+    if (preference !== mode || mode === 'off') return;
+    updateSession = session;
+    for (const id of updates.keys()) if (!active.includes(id)) clear(updates, id);
+    if (!Notification.isSupported()) return;
+    for (const { id, title, body } of arrivals) {
+      if (!active.includes(id) || updates.has(id)) continue;
+      const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New update' };
+      if (mode === 'preview' && typeof title === 'string' && title.length <= 128 &&
+          ['Private update', 'Updated a tab', 'New update'].includes(body)) {
+        options.title = title;
+        options.body = body;
+      }
+      present(updates, id, options, { updateSession: session, id });
+    }
+  });
 
   handle('notifications:requests', snapshot => {
     if (!snapshot) return clearRequests();
@@ -261,7 +297,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     });
     // Like macOS, allow a visible chat to retire this exact alert before
     // showing it. Focus alone does not tell us whether a message was read.
-    if (alerts === messages && attending()) {
+    if ((alerts === messages || alerts === updates) && attending()) {
       setTimeout(() => {
         if (alerts.get(peer) === toast) toast.show();
       }, 800).unref();

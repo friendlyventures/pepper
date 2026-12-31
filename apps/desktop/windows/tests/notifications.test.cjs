@@ -41,6 +41,7 @@ function session(platform = 'win32') {
   return {
     win, toasts, activate, incoming,
     requests: snapshot => handlers['notifications:requests'](event, snapshot),
+    updates: snapshot => handlers['notifications:updates'](event, snapshot),
     sync: (counts, preference, replaced, reactions, retained) => handlers['notifications:sync'](event, counts && {
       counts, preference, replaced, reactions, retained, badge: new Uint8Array(32 * 32 * 4),
     }),
@@ -54,6 +55,45 @@ function session(platform = 'win32') {
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
+
+test('Windows and Linux retire bot receipts without revealing private fields or allowing chat replies', async () => {
+  const { reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const { randomUUID } = require('node:crypto');
+  for (const platform of ['linux', 'win32']) {
+    const { win, sync, updates, toasts } = session(platform);
+    const view = { id: 'local', botName: 'Poll', revision: 1, surface: 'message', private: true,
+      notify: true, unread: true, approved: true, alerts: true, fallback: 'Confidential' };
+    const chat = { contacts: [{ id: a }], botUI: { forPeer: () => ({ tabs: [], messages: [view] }) } };
+    let state;
+    const deliver = () => {
+      const { next, arrivals } = reconcileUpdates(chat, 'preview', state, randomUUID);
+      state = next;
+      updates({ session: pairing, preference: 'preview', arrivals, active: next.live.map(t => t.handle) });
+    };
+    sync({}, 'preview');
+    deliver();
+    assert.equal(toasts.length, 0);
+    view.revision++;
+    deliver();
+    deliver();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].options.body, 'Private update');
+    assert.ok(!toasts[0].options.hasReply);
+    toasts[0].emit('show');
+    const { handle } = state.live[0];
+    assert.equal(resolveUpdate(chat, state, handle).peer, a);
+    view.notify = false;
+    view.revision++;
+    deliver();
+    assert.equal(state.live[0].handle, handle);
+    win.webContents.on('notifications:open', () => assert.fail('Stale notification'));
+    view.alerts = false;
+    assert.equal(resolveUpdate(chat, state, handle), undefined);
+    deliver();
+    toasts[0].emit('click');
+    assert.equal(toasts[0].closed, true);
+  }
+});
 
 test('Linux uses launcher badges, does not trap Close and opens the chat from the notification', () => {
   const { win, sync, arrive, toasts } = session('linux');

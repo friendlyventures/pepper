@@ -30,6 +30,12 @@ func snapshot(_ revision: Int64, _ active: [String], _ id: String? = nil, in sub
 }
 
 let read = snapshot(3, [b])!
+let privateCard = Preview(sender: "Poll", senderId: nil, groupId: nil, groupName: nil,
+                          body: "Private update", botTag: scope + b)
+precondition(privateCard.botTarget(snapshot(2, [b], b)!) == scope + b)
+precondition(privateCard.botTarget(snapshot(2, [a], a)!) == nil)
+precondition(privateCard.botTarget(snapshot(2, [b], b, in: a)!) == nil)
+precondition(privateCard.botTarget(read) == nil)
 precondition(read.removes(snapshot(1, [a], a)!))
 precondition(!read.removes(snapshot(2, [a, b], b)!))
 precondition(!read.removes(snapshot(4, [a], a)!))

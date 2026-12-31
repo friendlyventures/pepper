@@ -6,10 +6,10 @@ export const router = {
   canDismiss: () => false,
   dismissAll: () => {},
   navigate: (route:
-    | { pathname: '/conversation'; params: { peer: string; notificationVisit?: string } }
+    | { pathname: '/conversation'; params: { peer: string; notificationVisit?: string; botView?: string } }
     | { pathname: '/requests'; params: { requestVisit: string } }
   ) => {
     if (route.pathname === '/requests') DeviceEventEmitter.emit('PepperCommand', 'requests');
-    else DeviceEventEmitter.emit('PepperOpenConversation', route.params.peer);
+    else DeviceEventEmitter.emit('PepperOpenConversation', route.params.peer, route.params.botView);
   },
 };
