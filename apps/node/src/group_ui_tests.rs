@@ -1,0 +1,123 @@
+use super::*;
+use serde_json::{from_value, json, to_value};
+
+fn exchange(from: &Store, to: &Store, g: &str) -> Result<replication::Batch> {
+    let hello = Hello {
+        group: g.to_owned(),
+        signal: None,
+        attachments: true,
+        forwards: true,
+        caption_reactions: true,
+        png_photos: true,
+        extended_media: true,
+        paired_media: true,
+        large_video: true,
+        bots: true,
+        bot_posts: true,
+        bot_edits: true,
+    };
+    let summary = to.group_summary(from.account.id, &hello)?;
+    let (page, _) = from.group_batch(g, to.account.id, from_value(to_value(summary)?)?)?;
+    Ok(from_value(to_value(page)?)?)
+}
+
+#[test]
+fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("owner"), Some("Creator"))?;
+    let mut member = additional_account(root.path(), "Hosted")?;
+    let mut other = Store::open(&root.path().join("remote"), Some("Third"))?;
+    let (_, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    pair(&host, &other)?;
+    let actor = member.account.id;
+    let creator = host.account.id;
+    let g = &host.create_group(Some("Status"), &[actor, other.account.id])?;
+    join(&mut host, &mut member, g)?;
+    join(&mut host, &mut other, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    let tab = json!({"surface":"tab","title":"Status","fallback":"View status","id":"dashboard",
+        "blocks":[{"type":"button","actionId":"vote","label":"Vote"}]});
+    host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
+    transfer(&host, &member, g)?;
+    let id = host.ui_device_views(g)?[0]["id"].clone();
+    assert!(member.ui_replicas(g)?.is_empty());
+    let approval = from_value(json!({"action":"approve","peer":g,"id":id,"enabled":true}))?;
+    host.bot_ui_request(&host.test_device()?, approval)?;
+    transfer(&host, &member, g)?;
+    transfer(&host, &other, g)?;
+    assert_eq!(member.ui_replicas(g)?[0]["id"], id);
+    let req = Uuid::new_v4();
+    let tap = from_value::<crate::store::bot_ui::Invoke>(
+        json!({"id":id,"actionId":"vote","requestId":req,
+        "revision":1,"fields":{}}),
+    )?;
+    member.ui_remote_invoke(g, tap.clone())?;
+    member.ui_remote_invoke(g, tap.clone())?;
+    assert!(exchange(&member, &other, g)?.ui_request().is_none());
+    let page = exchange(&member, &host, g)?;
+    assert_eq!(page.ui_request(), Some(req));
+    assert!(
+        host.apply_group_batch(g, other.account.id, page.clone())
+            .is_err()
+    );
+    host.apply_group_batch(g, actor, page.clone())?;
+    let frame = host.next_ui_action(bot)?.unwrap();
+    assert_eq!(frame["actionId"], "vote");
+    host.ack_ui_action(&session, from_value(frame["eventId"].clone())?)?;
+    host.apply_group_batch(g, actor, page)?;
+    member.ui_delivered(g, req)?;
+    assert!(host.next_ui_action(bot)?.is_none());
+
+    let reply = json!({"surface":"message","title":"Receipt","fallback":"Recorded","id":"receipt",
+        "blocks":[{"type":"text","text":"Your vote was recorded"}]});
+    let target = frame["actorGrant"].as_str().unwrap();
+    host.publish_ui(&session, &"b".repeat(64), target, &reply, true)?;
+    let old = exchange(&host, &member, g)?;
+    assert!(other.apply_group_batch(g, creator, old.clone()).is_err());
+    assert!(
+        member
+            .apply_group_batch(g, other.account.id, old.clone())
+            .is_err()
+    );
+    let mut silent = reply.clone();
+    silent["title"] = json!("Vote saved");
+    host.publish_ui(&session, &"c".repeat(64), target, &silent, false)?;
+    transfer(&host, &member, g)?;
+    member.apply_group_batch(g, creator, old.clone())?;
+    let views = member.ui_device_views(g)?;
+    let receipt = views.iter().find(|v| v["private"] == true).unwrap();
+    assert_eq!(receipt["revision"], 2);
+    assert_eq!(receipt["unread"], true);
+    assert_eq!(receipt["notify"], false);
+    assert_eq!(host.ui_device_views(g)?.len(), 1);
+    transfer(&host, &other, g)?;
+    assert_eq!(other.ui_device_views(g)?.len(), 1);
+    assert_eq!(other.ui_device_views(g)?[0]["unread"], false);
+    assert_eq!(count(&member, g)?, 0);
+    let mut pending = tap;
+    pending.request_id = Uuid::new_v4();
+    member.ui_remote_invoke(g, pending)?;
+    let queued = exchange(&member, &host, g)?;
+    host.remove_group(g, actor)?;
+    assert!(host.apply_group_batch(g, actor, queued.clone()).is_err());
+    transfer_signal(&mut host, &member, g)?;
+    assert!(member.ui_replicas(g)?.is_empty());
+    host.add_group(g, &[actor])?;
+    join(&mut host, &mut member, g)?;
+    assert!(member.apply_group_batch(g, creator, old).is_err());
+    assert!(host.apply_group_batch(g, actor, queued).is_err());
+    assert!(exchange(&member, &host, g)?.ui_request().is_none());
+    assert!(
+        host.publish_ui(&session, &"d".repeat(64), target, &reply, true)
+            .is_err()
+    );
+    assert_eq!(member.ui_device_views(g)?.len(), 1);
+    host.withdraw_ui(&session, &"e".repeat(64), &dest, "tab", "dashboard")?;
+    transfer(&host, &member, g)?;
+    assert!(member.ui_device_views(g)?.is_empty());
+    Ok(())
+}

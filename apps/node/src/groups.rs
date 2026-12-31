@@ -21,6 +21,8 @@ mod bot_invitations;
 mod bot_seats;
 #[path = "group_posting.rs"]
 mod posting;
+#[path = "group_bot_ui.rs"]
+mod ui;
 pub(crate) use bot_seats::{bot_allowed, reply_bot};
 #[path = "group_changes.rs"]
 pub(crate) mod changes;
