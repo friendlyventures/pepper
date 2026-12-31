@@ -6,6 +6,7 @@ import { type Dispatch, type SetStateAction, useCallback, useEffect, useEffectEv
 import { ActivityIndicator, Button, Linking, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChatContext } from '../../chatContext';
@@ -56,6 +57,7 @@ type Invitations = {
 function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: Invitations }) {
   const { base, color, navigation } = useTheme();
   const sidebar = useChatPanes();
+  const reduced = useReducedMotion();
   useCallDisplay(value.calls?.current);
   const [sheetOpen, setSheetOpen] = useState(false);
   const { vertical } = useScreen();
@@ -95,6 +97,7 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 contentStyle: { backgroundColor: color.background },
               }}>
                 <Stack.Screen name="index" />
+                <Stack.Screen name="calls" options={{ animation: reduced ? 'fade' : 'default' }} />
                 <Stack.Screen name="conversation" options={{ animation: sidebar ? 'none' : 'default' }} />
                 <Stack.Screen name="chat-info" options={({ route }) =>
                   Platform.OS === 'android' && route.params && 'fromHeader' in route.params ? { animation: 'none' } : {}} />

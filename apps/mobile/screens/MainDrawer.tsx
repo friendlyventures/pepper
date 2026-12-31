@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { createContext, type ReactNode, use, useLayoutEffect, useState } from 'react';
 import { BackHandler, FlatList, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
@@ -17,7 +17,7 @@ import { Avatar, IconButton, noScrollIndicators } from './ui';
 
 type Props = {
   contactsVisit?: number;
-  close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
+  history: () => void; close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
 };
 
 const corner = 34;
@@ -123,7 +123,7 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   </View>;
 }
 
-function DrawerPanel({ close, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
+function DrawerPanel({ close, history, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
   const [directory, setDirectory] = useState(!!contactsVisit);
   const router = useRouter();
   const { account, calls, requests, groups, contacts } = useChat();
@@ -149,7 +149,8 @@ function DrawerPanel({ close, open, share, newGroup, width, inset, contactsVisit
   // Opening the drawer again picks up capabilities learned since then.
   const [showCalls] = useState(!!calls);
   const dismiss = directory ? back : close;
-  const covered = useCover(dismiss);
+  const focused = useIsFocused();
+  const covered = useCover(dismiss, focused) || !focused;
   useLayoutEffect(() => {
     if (covered) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { dismiss(); return true; });
@@ -187,7 +188,7 @@ function DrawerPanel({ close, open, share, newGroup, width, inset, contactsVisit
         <SymbolView name="chevron.right" size={15} tintColor={color.muted} />
       </Pressable>
       {saved && item('bookmark.fill', 'Saved Messages', () => visit(() => open(saved)), 'open-saved-messages')}
-      {showCalls && calls && item('phone', 'Calls', () => visit(calls.openHistory), 'open-calls',
+      {showCalls && calls && item('phone', 'Calls', history, 'open-calls',
         calls.missed > 0 ? `${calls.missed} missed` : undefined)}
       {item('person.2.fill', 'Contacts', () => setDirectory(true), 'open-contacts')}
       {groups && item('person.badge.plus', 'New group', () => visit(newGroup), 'new-group')}

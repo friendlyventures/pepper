@@ -80,7 +80,7 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
   const { peer } = useGlobalSearchParams();
   const { account: { id: account }, loadImage } = useChat();
   const posters = useMemo(() => new PreviewCache<VideoThumbnail>(32), [loadImage]);
-  const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean; returning?: MediaAnchor } | null>(null);
+  const [open, setOpen] = useState<{ photo: PhotoRequest; page: Page; path: string; peer: typeof peer; account: string; controls: boolean; ready: boolean; painted?: boolean; returning?: MediaAnchor } | null>(null);
   // A gallery can outlive its source cell, or the chat's permission to reply.
   const [composer, setComposer] = useState<PhotoReplyTarget>();
   const registerReply = useCallback((target: PhotoReplyTarget) => {
@@ -119,8 +119,18 @@ export function PhotoLightboxProvider({ children }: { children: (viewingPhoto: b
     setOpen(state => state && state.photo === photo ? { ...state, returning } : state);
     composer.reply(item);
   }
+  // A cold Android ImageView can report its bitmap before drawing it. Show
+  // the overlay first, keeping the thumbnail underneath until the next frame.
+  const painting = Platform.OS === 'android' && open?.ready && !open.painted &&
+    !open.photo.fromQuote && !open.photo.message.image?.kind ? open.photo : undefined;
+  useLayoutEffect(() => {
+    if (!painting) return;
+    const id = requestAnimationFrame(() => setOpen(state =>
+      state?.photo === painting ? { ...state, painted: true } : state));
+    return () => cancelAnimationFrame(id);
+  }, [painting]);
   // A quote has its own anchor. Never hide or advance the original album behind it.
-  const active = open?.ready && !open.returning && !open.photo.fromQuote ? open.page.key : undefined;
+  const active = open?.ready && !painting && !open.returning && !open.photo.fromQuote ? open.page.key : undefined;
   const viewer = useMemo(() => ({ present, register, registerReply, viewing: !!photo, origin: photo?.thumbnail, active }),
     [present, register, registerReply, photo, active]);
   return (
@@ -693,8 +703,7 @@ export function MediaViewer({ destination, reactionsFor, ready, revealMedia, pag
     return { transform: [{ translateX: panX }, { translateY: panY }, { scale: zoom }] };
   });
 
-  // Keep the source thumbnail as the only visible layer until the viewer
-  // can replace it. This commit also hides the original via viewer.active.
+  // Keep the source thumbnail visible until the viewer can replace it.
   return (
     <View testID="photo-viewer" style={[StyleSheet.absoluteFill, !ready && styles.waiting]}
       pointerEvents={ready ? 'auto' : 'none'} accessibilityViewIsModal onAccessibilityEscape={close}>

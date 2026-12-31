@@ -56,6 +56,12 @@ function useGlobalState() {
   const [tablet] = useState(chatListPosition);
   const [rail] = useState(chatListPosition);
   const [recents] = useState(chatListPosition);
+  // Keep separate history positions in the account's navigation session.
+  const [calls] = useState(() => {
+    let missed = false;
+    return { all: chatListPosition(), filtered: chatListPosition(),
+      selected: () => missed, select: (value: boolean) => { missed = value; } };
+  });
   const [open, setOpen] = useState(false);
   const { setBusy } = useChat();
   useEffect(() => {
@@ -63,7 +69,7 @@ function useGlobalState() {
     setBusy(true, 'automatic');
     return () => setBusy(false, 'automatic');
   }, [open, setBusy]);
-  return { session, open, setOpen, chats, tablet, rail, recents };
+  return { session, open, setOpen, chats, tablet, rail, recents, calls };
 }
 
 type Target = { peer: string; ref: MessageRef; ticket?: string; scoped?: boolean };
