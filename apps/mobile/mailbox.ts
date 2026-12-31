@@ -532,6 +532,13 @@ db.execSync(`
     WHERE json_extract(message,'$.botAuthorName') IS NOT NULL;
   -- Group receipts identify the conversation and message, but not the sender.
   CREATE INDEX IF NOT EXISTS history_group_id ON history(id) WHERE id GLOB 'group:*';
+  -- Use the same local paste in the list and transcript without changing the wire message.
+  DROP VIEW IF EXISTS temp.queued_messages;
+  CREATE TEMP VIEW queued_messages AS
+    SELECT peer, stamp, rowid AS sequence, message,
+      CASE WHEN pastePreview=submissionId THEN 2
+        WHEN pastePreview<>'' THEN 1 ELSE 0 END AS pendingPreview, pastePreview AS preview
+    FROM queue;
   DROP VIEW IF EXISTS temp.saved_messages;
   CREATE TEMP VIEW saved_messages AS
     SELECT h.conversation AS peer, h.stamp, h.rowid AS sequence, h.sender, h.id, h.message,
@@ -635,25 +642,20 @@ function albumSiblings(peer: string, messages: Message[]) {
   return siblings;
 }
 
-// The local paste travels separately from the wire message. Project it
-// consistently before and after the node assigns the message its final ID.
-const queuedPreview = `CASE WHEN pastePreview=submissionId THEN 2
-  WHEN pastePreview<>'' THEN 1 ELSE 0 END, pastePreview`;
-
 export function messageWindow(peer: string, { anchor = end, before, after }: WindowRequest) {
   const { stamp, sequence } = anchor;
   const left = db.getAllSync<Stored>(`
     SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)<(?,?)
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,${queuedPreview}
-      FROM queue WHERE peer=? AND (stamp,rowid)<(?,?)
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+      FROM queued_messages WHERE peer=? AND (stamp,sequence)<(?,?)
     ORDER BY stamp DESC,sequence DESC LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, before + 6);
   const right = anchor === end ? [] : db.getAllSync<Stored>(`
     SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,${queuedPreview}
-      FROM queue WHERE peer=? AND (stamp,rowid)>=(?,?)
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+      FROM queued_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
     ORDER BY stamp,sequence LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, after + 6);
   before = includeAlbum(left, before);
@@ -1171,7 +1173,7 @@ export function snapshot() {
         CROSS JOIN history h ON h.sender=a.sender AND h.id=a.peer||':'||a.id
         WHERE a.peer=person ORDER BY a.entry DESC LIMIT 1) FROM contacts WHERE person GLOB 'group:*'
     )
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,${queuedPreview} FROM queue WHERE rowid IN (
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview FROM queued_messages WHERE sequence IN (
       SELECT (SELECT rowid FROM queue WHERE peer=person ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM contacts
     )
     ORDER BY stamp,sequence
