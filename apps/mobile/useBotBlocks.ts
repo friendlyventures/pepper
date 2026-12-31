@@ -1,0 +1,97 @@
+import { useRef, useState } from 'react';
+
+import { linkHost, type BotBlock } from './botBlock';
+
+type Button = Extract<BotBlock, { type: 'button' }>;
+export type BotBlocksProps = {
+  blocks: BotBlock[];
+  pending?: boolean;
+  disabled?: boolean;
+  onAction: (actionId: string, fields: Record<string, string>) => void | Promise<unknown>;
+  onLink: (url: string) => void | Promise<unknown>;
+};
+
+// Both the typed field cache and confirmation belong only to this rendered
+// surface. Hosts key it by account, peer, scoped view id and revision.
+function fields(blocks: BotBlock[]): [string, string][] {
+  return blocks.flatMap((block): [string, string][] => {
+    if ('blocks' in block) return fields(block.blocks);
+    if (block.type === 'input') return [[block.id, block.value ?? '']];
+    if (block.type === 'toggle') return [[block.id, String(!!block.value)]];
+    if (block.type === 'choice' && block.value) return [[block.id, block.value]];
+    return [];
+  });
+}
+
+function validate(blocks: BotBlock[], values: Map<string, string>): string | undefined {
+  for (const block of blocks) {
+    if ('blocks' in block) {
+      const problem = validate(block.blocks, values);
+      if (problem) return problem;
+    } else if (block.type === 'input') {
+      const value = values.get(block.id) ?? '';
+      if (block.required && !value.trim()) return 'Fill in “' + block.label + '”.';
+      if (new TextEncoder().encode(value).length > 4096) return 'Shorten “' + block.label + '”.';
+    }
+  }
+}
+
+export function useBotBlocks({ blocks, onAction, onLink, disabled, pending }: BotBlocksProps) {
+  const [values, setValues] = useState(() => new Map(fields(blocks)));
+  const [confirming, setConfirming] = useState<string>();
+  const [issue, setIssue] = useState<{ path: string; message: string }>();
+  const [busy, setBusy] = useState<string>();
+  const lock = useRef(false);
+  const blocked = !!(busy || pending || disabled);
+
+  function set(id: string, value: string) {
+    if (blocked || lock.current) return;
+    setIssue(undefined);
+    setConfirming(undefined);
+    setValues(old => new Map(old).set(id, value));
+  }
+
+  async function press(path: string, block: Button | Extract<BotBlock, { type: 'link' }>) {
+    if (blocked || lock.current) return;
+    setIssue(undefined);
+    if (block.type === 'button') {
+      if (block.disabled) return;
+      const problem = validate(blocks, values);
+      if (problem) return setIssue({ path, message: problem });
+      if ((block.confirm || block.style === 'destructive') && confirming !== path) return setConfirming(path);
+    } else if (!linkHost(block.url)) return;
+    setConfirming(undefined);
+    lock.current = true;
+    setBusy(path);
+    try {
+      if (block.type === 'button') await onAction(block.actionId, Object.fromEntries(values));
+      else await onLink(block.url);
+    } catch {
+      setIssue({ path, message: block.type === 'link' ? 'Couldn’t open the link.' : 'Couldn’t complete this action.' });
+    } finally {
+      lock.current = false;
+      setBusy(undefined);
+    }
+  }
+  return { values, set, press, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
+}
+
+export type BotForm = ReturnType<typeof useBotBlocks>;
+
+// A common zero line preserves comparisons for mixed gains and losses.
+// Normalize before subtraction, even for data near Number.MAX_VALUE.
+export function chartBars({ values, labels, label }: Extract<BotBlock, { type: 'chart' }>) {
+  const max = Math.max(0, ...values);
+  const min = Math.min(0, ...values);
+  const scale = Math.max(max, -min) || 1;
+  const span = max / scale - min / scale || 1;
+  const baseline = -min / scale / span * 100;
+  const bars = values.map((value, index) => {
+    const height = Math.abs(value) / scale / span * 100;
+    return {
+      height, bottom: value >= 0 ? baseline : Math.max(0, baseline - height),
+      title: [labels?.[index], value.toLocaleString()].filter(Boolean).join(' · '),
+    };
+  });
+  return { bars, baseline, description: [label, ...bars.map(bar => bar.title)].join(', ') };
+}
