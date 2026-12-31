@@ -161,15 +161,23 @@ export async function handle(storage, env, request, hooks = {}) {
   // legitimately share the same revision. Never persist the unread tags.
   const { inbox } = request;
   if (inbox && current.scope === inbox.scope && inbox.revision < current.revision) return 429;
-  // Silent refreshes and alerts have independent budgets, even without badges.
+  // Silent refreshes and alerts have independent budgets. A 204 retires the
+  // job at the node, so even a legacy unbadged alert needs a retry on throttle.
   const throttle = request.badgeOnly ? 'nextBadge' : 'next';
-  if (current[throttle] > now) return inbox || request.badge !== undefined ? 429 : 204;
+  if (current[throttle] > now) return 429;
   // Cover both FCM authorization (3s) and delivery (4s). A late response
   // must not release a newer request's slot.
   const busyUntil = now + 10_000;
   kv.put('active', { ...current, busyUntil });
+  // Signing and OAuth can yield to revocation, replacement or a new attempt.
+  // Recheck synchronously immediately before submitting the device payload.
+  const checkRoute = () => {
+    const latest = kv.get('active');
+    if (latest?.sender !== credential || latest.until <= Date.now()) return 410;
+    if (latest.busyUntil !== busyUntil) return 503;
+  };
   const result = await (notify ?? provider(active.platform))(
-    env, decrypted, expires, undefined, request,
+    env, decrypted, expires, undefined, { ...request, checkRoute },
   ).catch(() => 503);
   const latest = kv.get('active');
   if (latest?.sender === credential && latest.busyUntil === busyUntil) {

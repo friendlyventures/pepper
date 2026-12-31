@@ -39,8 +39,10 @@ async function accessToken(env, send) {
   return token;
 }
 
-export async function deliver(env, fid, expires, challenge, { preview, badge, badgeOnly, inbox, kind } = {}, send = fetch) {
+export async function deliver(env, fid, expires, challenge, { preview, badge, badgeOnly, inbox, kind, checkRoute } = {}, send = fetch) {
   const token = await accessToken(env, send);
+  const failure = checkRoute?.();
+  if (failure) return failure;
   const remaining = expires - Date.now();
   if (remaining <= 0) return 204;
   const android = { priority: 'HIGH', ttl: Math.floor(remaining / 1000) + 's' };

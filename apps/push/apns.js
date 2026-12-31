@@ -23,8 +23,10 @@ async function jwt(env) {
   return token;
 }
 
-export async function deliver(env, token, expires, challenge, { preview, badge, badgeOnly, inbox, kind } = {}, send = fetch) {
+export async function deliver(env, token, expires, challenge, { preview, badge, badgeOnly, inbox, kind, checkRoute } = {}, send = fetch) {
   const authorization = await jwt(env);
+  const failure = checkRoute?.();
+  if (failure) return failure;
   if (Date.now() >= expires) return 204;
   // Apple treats any badge change, including zero, as an alert push.
   // A silent control without a badge is a background push at priority 5.
