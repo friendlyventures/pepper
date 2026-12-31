@@ -6,8 +6,12 @@ type Snapshot = { ok: true; revision: number; ack: number; selected: string | nu
 type Local = { page?: Snapshot; edits: BotPreference[] };
 type Peer = Local & {
   id: string;
+  group: boolean;
+  creator: boolean;
   /** Eligible bots in this chat, and whether they may address this member privately. */
   bots: Map<string, boolean>;
+  /** First live read may replace a higher cached cursor after a node restore. */
+  synced?: boolean;
   fresh: boolean;
   seen: Map<string, number>;
   pending?: string;
@@ -19,6 +23,7 @@ type Peer = Local & {
 };
 
 type Options = {
+  account: string;
   directory: Person[];
   store: { read(): Map<string, string>; save(peer: string, value?: string): void };
   request(command: BotCommand): Promise<unknown>;
@@ -43,12 +48,18 @@ function snapshot(value: unknown): Snapshot | undefined {
     if (!v || ![v.id, v.viewId, v.botId, v.botName, v.title, v.fallback].every(s => typeof s === 'string' && s) ||
         (v.archive !== undefined && typeof v.archive !== 'boolean') ||
         (v.archive && (v.private || v.surface !== 'message')) ||
+        (v.supportsAppOnly !== undefined && typeof v.supportsAppOnly !== 'boolean') ||
+        (v.appOnly !== undefined && typeof v.appOnly !== 'boolean') ||
+        (v.supportsAppOnly && (v.private || v.surface !== 'tab')) ||
+        (v.appOnly && (!v.supportsAppOnly || !v.approved)) ||
         ids.has(v.id) || !['tab', 'message', 'keyboard'].includes(v.surface) || !count(v.created) || !count(v.revision) ||
         ![v.private, v.open, v.approved, v.canApprove, v.unread, v.notify, v.alerts].every(b => typeof b === 'boolean')) continue;
     ids.add(v.id);
     // A newer control unsupported on this installation is never actionable.
-    views.push(isBotBlocks(v.blocks) ? v : { ...v, blocks: [{ type: 'text', text: v.fallback }] });
+    views.push({ ...v, contentVersion: v.revision,
+      blocks: isBotBlocks(v.blocks) ? v.blocks : [{ type: 'text', text: v.fallback }] });
   }
+  if (views.filter(v => v.appOnly).length > 1) return;
   return { ok: true, revision: page.revision, ack: page.ack, selected: page.selected, views };
 }
 
@@ -69,14 +80,21 @@ function restore(raw?: string): Local {
   return { edits: [] };
 }
 
-function targets(directory: Person[]) {
-  const result = new Map<string, Map<string, boolean>>();
+export function cachedAppOnly(raw?: string) {
+  return restore(raw).page?.views.some(v => v.appOnly) === true;
+}
+
+function targets(directory: Person[], account: string) {
+  const result = new Map<string, Pick<Peer, 'bots' | 'group' | 'creator'>>();
   const blocked = new Set(directory.filter(p => p.bot?.blocked).map(p => p.id));
   for (const person of directory) {
     if (person.deleted || blocked.has(person.id)) continue;
     const members = person.group?.members ?? (person.bot?.assigned ? [person] : []);
     const bots = members.filter(p => p.bot && !p.deleted && (p.bot.status === 'connected' || p.bot.status === 'offline'));
-    if (bots.length) result.set(person.id, new Map(bots.map(p => [p.id, !p.bot?.blocked && !blocked.has(p.id)])));
+    if (bots.length) result.set(person.id, {
+      bots: new Map(bots.map(p => [p.id, !p.bot?.blocked && !blocked.has(p.id)])),
+      group: !!person.group, creator: !!person.group && person.group.creator === account,
+    });
   }
   return result;
 }
@@ -85,14 +103,29 @@ function targets(directory: Person[]) {
 // Apply to restored data as well as network responses before caching either.
 function restrict(p: Peer, page: Snapshot) {
   page.views = page.views.filter(v => p.bots.has(v.botId) && (!v.private || p.bots.get(v.botId)) &&
-    (!v.archive || p.id === v.botId));
+    (!v.archive || p.id === v.botId) && (!p.group || p.creator || v.approved));
+  const previous = new Map(p.page?.views.map(v => [v.id, v]));
+  page.views = page.views.map(v => {
+    const old = previous.get(v.id);
+    // Never accept a caller-supplied form key. Identical repaints preserve
+    // input focus, but all actions and receipts use the latest revision.
+    const unchanged = old && old.botId === v.botId && old.viewId === v.viewId && old.surface === v.surface &&
+      old.private === v.private && old.approved === v.approved && !!old.appOnly === !!v.appOnly &&
+      JSON.stringify(old.blocks) === JSON.stringify(v.blocks);
+    return { ...v, canApprove: v.canApprove && (p.group ? p.creator : !v.appOnly),
+      contentVersion: unchanged ? old.contentVersion ?? old.revision : v.revision };
+  });
+  if (page.views.some(v => v.appOnly)) {
+    p.open = undefined;
+    p.keyboard = undefined;
+  }
   p.edits = p.edits.filter(e => e.seq > page.ack && (e.id === null ||
     page.views.some(v => v.approved && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
   p.page = page;
 }
 
 function valid(peer: Peer, view: BotView, admin = false) {
-  return peer.page?.views.some(v => v.id === view.id && v.revision === view.revision &&
+  return peer.page?.views.find(v => v.id === view.id && v.revision === view.revision &&
     v.botId === view.botId && peer.bots.has(v.botId) && (admin ? v.canApprove : v.approved));
 }
 
@@ -132,7 +165,7 @@ export function createBotUI(options: Options) {
   }
 
   function updateDirectory(directory: Person[], cached?: Map<string, string>) {
-    const allowed = targets(directory);
+    const allowed = targets(directory, options.account);
     let changed = false;
     for (const id of peers.keys()) {
       if (!allowed.has(id)) {
@@ -141,12 +174,13 @@ export function createBotUI(options: Options) {
         changed = true;
       }
     }
-    for (const [id, bots] of allowed) {
+    for (const [id, { bots, group, creator }] of allowed) {
       const old = peers.get(id);
-      if (old && old.bots.size === bots.size && [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
+      if (old && old.group === group && old.creator === creator && old.bots.size === bots.size &&
+          [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
       // Replace the session object to fence late responses under the old policy.
       const local = old ? { page: old.page, edits: old.edits } : restore(cached?.get(id));
-      const p: Peer = { ...local, id, bots, fresh: false, seen: new Map(), retryAt: 0 };
+      const p: Peer = { ...local, id, bots, group, creator, fresh: false, seen: new Map(), retryAt: 0 };
       if (local.page) {
         const size = local.page.views.length;
         restrict(p, { ...local.page });
@@ -167,16 +201,18 @@ export function createBotUI(options: Options) {
         open: p.open?.id === v.id && p.open.revision === v.revision };
     });
     const tabs = views.filter(v => v.surface === 'tab');
+    const appOnly = tabs.find(v => v.appOnly);
     const selection = p.edits.find(e => e.action === 'select');
     const selected = selection ? selection.id : p.page?.selected;
     return {
-      tabs, selected: tabs.find(v => v.id === selected),
-      messages: views.filter(v => v.surface === 'message').sort((a, b) => a.created - b.created),
-      keyboards: views.filter(v => v.surface === 'keyboard'),
+      tabs, appOnly, selected: appOnly ?? tabs.find(v => v.id === selected),
+      messages: views.filter(v => v.surface === 'message' && (!appOnly || v.private)).sort((a, b) => a.created - b.created),
+      keyboards: appOnly ? [] : views.filter(v => v.surface === 'keyboard'),
       approvals: visible.filter(v => !v.approved && v.canApprove),
       pending: p.pending, loading: !p.fresh, error: p.error,
       select(tab) {
-        if (!live(p) || !p.page || (tab && (tab.surface !== 'tab' || !valid(p, tab)))) return;
+        if (!live(p) || !p.page || p.page.views.some(v => v.appOnly) ||
+            (tab && (tab.surface !== 'tab' || !valid(p, tab)))) return;
         edit(p, { action: 'select', id: tab?.id ?? null, seq: next(p) });
       },
       alerts(view, enabled) {
@@ -196,6 +232,7 @@ export function createBotUI(options: Options) {
         return focused.has(p.id) && options.active() && open.until > Date.now() && !!valid(p, view);
       },
       approve: (view, enabled) => submit(p, view, { peer: p.id, action: 'approve', id: view.id, enabled }),
+      setAppOnly: (view, enabled) => submit(p, view, { peer: p.id, action: 'appOnly', id: view.id, enabled }),
       invoke: (view, actionId, fields = {}) => submit(p, view, {
         peer: p.id, action: 'invoke', id: view.id, revision: view.revision,
         actionId, fields, requestId: options.uuid().toLowerCase(),
@@ -220,7 +257,8 @@ export function createBotUI(options: Options) {
   function apply(p: Peer, result: unknown) {
     const page = snapshot(result);
     if (!page) throw new Error('Invalid bot response.');
-    if (p.fresh && p.page && (page.revision < p.page.revision || page.ack < p.page.ack)) return;
+    if (p.synced && p.page && (page.revision < p.page.revision || page.ack < p.page.ack)) return;
+    p.synced = true;
     // A keyboard presentation is a one-shot response on the invoking device.
     // Restored snapshots and syncs on other devices never summon a keyboard.
     const intent = p.keyboard;
@@ -246,8 +284,17 @@ export function createBotUI(options: Options) {
   }
 
   async function submit(p: Peer, view: BotView, command: BotCommand) {
-    if (!live(p) || !options.active() || !valid(p, view, command.action === 'approve')) {
+    const current = valid(p, view, command.action === 'approve' || command.action === 'appOnly');
+    if (!live(p) || !options.active() || !current) {
       throw new Error('This view has changed. Try again.');
+    }
+    const appOnly = p.page?.views.find(v => v.appOnly);
+    if (command.action === 'appOnly' && (!p.fresh || !p.creator || !current.approved ||
+        !current.supportsAppOnly || !!current.appOnly === command.enabled)) {
+      throw new Error('Check the latest group settings and try again.');
+    }
+    if (command.action === 'invoke' && appOnly && current !== appOnly && !(current.private && current.surface === 'message')) {
+      throw new Error('This group is using another view.');
     }
     if (p.pending) throw new Error('An action is already in progress.');
     // Leave room for the authenticated envelope under the 32 KiB frame limit.
@@ -256,7 +303,7 @@ export function createBotUI(options: Options) {
     }
     p.pending = view.id;
     p.error = undefined;
-    if (command.action === 'invoke' && focused.has(p.id)) {
+    if (command.action === 'invoke' && !appOnly && focused.has(p.id)) {
       p.keyboard = { bot: view.botId, requestId: command.requestId, until: Date.now() + 30_000 };
     }
     publish(p);

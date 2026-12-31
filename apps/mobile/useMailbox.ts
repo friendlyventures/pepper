@@ -545,6 +545,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     }
 
     const botUI = createBotUI({
+      account: device.account.id,
       directory: callDirectory.current,
       store: mail.botUIStore(device),
       request: command => requestBotUI(device, command),

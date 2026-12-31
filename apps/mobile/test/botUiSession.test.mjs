@@ -6,11 +6,11 @@ import { setImmediate } from 'node:timers/promises';
 const hook = registerHooks({ resolve(name, context, next) {
   return next(name === './botBlock' ? './botBlock.ts' : name, context);
 } });
-const { createBotUI } = await import('../botUiSession.ts');
+const { cachedAppOnly, createBotUI } = await import('../botUiSession.ts');
 hook.deregister();
 
 const bot = { id: 'bot', bot: { status: 'connected', assigned: true } };
-const group = { id: 'group:1', group: { members: [bot] } };
+const group = { id: 'group:1', group: { creator: 'me', members: [bot] } };
 const tab = { id: 'tab1', viewId: 'feeds', botId: bot.id, botName: 'RSS', surface: 'tab', created: 1,
   title: 'Feeds', fallback: 'No feeds', revision: 1, blocks: [{ type: 'button', actionId: 'add', label: 'Add' }],
   notify: false, unread: false, open: false, private: false, approved: true, canApprove: true, alerts: false };
@@ -20,7 +20,7 @@ function client(who, request, peer = bot, disk = new Map()) {
   const directory = [peer], writes = [], visible = [];
   const session = createBotUI({
     request: async body => { writes.push(body); return request(body); },
-    directory, publish: snapshot => {
+    account: 'me', directory, publish: snapshot => {
       ui = snapshot;
       const app = snapshot.forPeer(peer.id);
       if (app && !app.loading) visible.push(app.selected?.id);
@@ -192,4 +192,120 @@ test('withdrawal while invoking suppresses a late result and old renderer callba
   assert.equal(a.app(), undefined);
   assert.equal(a.disk.size, 0);
   assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
+});
+
+test('owner app-only is restored offline, hides chat and keyboards, and keeps private Updates actionable', async () => {
+  const dashboard = { ...tab, canApprove: false, supportsAppOnly: true, appOnly: true };
+  const update = { ...tab, id: 'vote', surface: 'message', private: true, unread: true };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [
+    dashboard, update, { ...tab, id: 'public', surface: 'message' }, { ...tab, id: 'keys', surface: 'keyboard' },
+  ] };
+  const a = client('phone', () => page);
+  await a.wake(1);
+  assert.equal(a.app().appOnly.id, tab.id);
+  assert.equal(cachedAppOnly(a.disk.get(bot.id)), true);
+  assert.deepEqual(a.app().messages.map(v => v.id), [update.id]);
+  assert.deepEqual(a.app().keyboards, []);
+  a.app().select();
+  await assert.rejects(a.app().setAppOnly(dashboard, false));
+  await a.app().invoke(update, 'add');
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
+  a.close();
+  const restored = client('phone', () => ({ ...page, revision: 2, views: [] }), bot, a.disk);
+  assert.equal(restored.app().appOnly.id, tab.id);
+  assert.equal(restored.app().selected.id, tab.id);
+  await restored.wake(2);
+  assert.equal(restored.app().appOnly, undefined);
+  assert.equal(restored.app().selected, undefined);
+  assert.equal(cachedAppOnly(restored.disk.get(bot.id)), false);
+});
+
+test('a quiet form repaint preserves the local form key while invoking only the current revision', async () => {
+  const form = { ...tab, contentVersion: 999, blocks: [{ type: 'input', id: 'url', label: 'URL' }, ...tab.blocks] };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [form] };
+  const a = client('phone', () => page);
+  await a.wake(1);
+  const old = a.app().tabs[0];
+  assert.equal(old.contentVersion, 1);
+  page.views = [{ ...form, revision: 2, contentVersion: 88 }];
+  await a.wake(++page.revision);
+  const latest = a.app().tabs[0];
+  assert.equal(latest.contentVersion, old.contentVersion);
+  await assert.rejects(a.app().invoke(old, 'add'));
+  await a.app().invoke(latest, 'add', { url: 'https://example.com' });
+  assert.equal(a.writes.at(-1).revision, 2);
+  page.views = [{ ...form, revision: 3, blocks: tab.blocks }];
+  await a.wake(++page.revision);
+  assert.equal(a.app().tabs[0].contentVersion, 3);
+});
+
+test('lost creator confirmation reconciles without a second write or a speculative switch', async () => {
+  const offer = { ...tab, supportsAppOnly: true };
+  const page = { ok: true, ack: 0, revision: 1, selected: null, views: [offer] };
+  const a = client('phone', cmd => {
+    if (cmd.action === 'appOnly') {
+      page.revision++;
+      page.views = [{ ...offer, appOnly: true }];
+      throw new Error('reply lost');
+    }
+    return page;
+  }, group);
+  await a.wake(1);
+  await assert.rejects(a.app().setAppOnly(offer, true));
+  await setImmediate();
+  assert.equal(a.app().appOnly.id, tab.id);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'appOnly', 'sync']);
+});
+
+test('only creator confirmation activates a supported group tab, siblings follow without losing their preference', async () => {
+  const offer = { ...tab, supportsAppOnly: true };
+  const previous = { ...tab, id: 'sales' };
+  const page = { ok: true, ack: 0, revision: 1, selected: previous.id, views: [previous, offer] };
+  const enable = Promise.withResolvers();
+  const creator = client('phone', cmd => {
+    if (cmd.action === 'appOnly') {
+      if (cmd.enabled) return enable.promise;
+      page.views = [previous, offer];
+      page.revision++;
+    }
+    return page;
+  }, group);
+  const sibling = client('desktop', () => page, group);
+  await creator.wake(1);
+  await sibling.wake(1);
+  const original = sibling.app();
+  await assert.rejects(creator.app().setAppOnly(previous, true));
+  const enabling = creator.app().setAppOnly(offer, true);
+  assert.equal(creator.app().selected.id, previous.id);
+  assert.equal(creator.app().appOnly, undefined);
+  assert.deepEqual(creator.writes.at(-1), { action: 'appOnly', peer: group.id, id: tab.id, enabled: true });
+  page.revision++;
+  page.views = [previous, { ...offer, appOnly: true }];
+  enable.resolve(page);
+  await enabling;
+  await sibling.wake(page.revision);
+  assert.equal(sibling.app().appOnly.id, tab.id);
+  original.select();
+  assert.equal(sibling.app().selected.id, tab.id);
+  assert.deepEqual(sibling.writes.map(w => w.action), ['sync', 'sync']);
+  const member = client('member', () => page, { ...group, group: { ...group.group, creator: 'another' } });
+  await member.wake(page.revision);
+  assert.equal(member.app().appOnly.canApprove, false);
+  await assert.rejects(member.app().setAppOnly(member.app().appOnly, false));
+  await creator.app().setAppOnly(creator.app().appOnly, false);
+  await sibling.wake(page.revision);
+  assert.equal(sibling.app().appOnly, undefined);
+  assert.equal(sibling.app().selected.id, previous.id);
+});
+
+test('unsupported, private, malformed or unapproved flags cannot take over a group', async () => {
+  const active = { ...tab, supportsAppOnly: true, appOnly: true };
+  const views = [{ ...active, id: 'bad', appOnly: 'yes' }, { ...active, id: 'unsupported', supportsAppOnly: false },
+    { ...active, id: 'private', private: true }, { ...active, id: 'message', surface: 'message' },
+    { ...active, id: 'pending', approved: false }];
+  const a = client('phone', () => ({ ok: true, ack: 0, revision: 1, selected: null, views }), group);
+  await a.wake(1);
+  assert.equal(a.app().appOnly, undefined);
+  for (const view of views) await assert.rejects(a.app().setAppOnly(view, true));
+  assert.equal(a.writes.length, 1);
 });
