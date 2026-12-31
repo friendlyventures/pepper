@@ -173,7 +173,7 @@ Check the destination, sender, action, revision and submitted values against you
 
 Choose exactly one target for each view.
 
-- `owner` publishes to the authorized owner's private chat.
+- `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. Direct conversations with other contacts continue to use the ordinary message API.
 - An authorized [group destination](#group-updates) publishes for the group. This is the usual choice for a group bot.
 - Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the trail opens. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
 
@@ -198,13 +198,20 @@ Choose exactly one target for each view.
 
 Keep routine refreshes silent. Set `notify:true` on a meaningful event. The audience follows the target, subject to each person's alert preferences. Reusing the original request ID on retry avoids a second signal. Use `open:true` inside a personal keyboard view only in direct response to an action within five minutes. The client decides whether to open it. Always let someone continue from the keyboard button.
 
+### Keep a message in history
+
+For a lasting article or other owner alert, set `view.archive:true` on an owner `message` and `notify:true` on its first publication. Include the article link and enough text to be useful in a fallback of up to 4,000 UTF-8 bytes. The node creates one ordinary alert. Compatible clients render the interactive card in its place. Older apps receive the same item in text. Updating the card leaves that original text unchanged and sends no additional alert.
+
+Use a new ID for each new article. Never change archive mode for the same item. Withdrawing a card leaves its original text in history. Deleting the original also removes the card. Other views are bounded snapshots, so keep long-term data in the worker and offer paging. The snapshot includes at most 128 views within 512 KiB. Older cards can drop out as it fills. Tabs and keyboards share a limit of eight per audience within 150 KiB.
+
 ### Building a view
 
 Every view includes a stable `id`, `surface`, `title`, plain-text `fallback` and a nonempty `blocks` array. Use the [schema](https://docs.peppermessenger.com/bots/v1/schema.json) for exact field names. Pepper controls appearance, accessibility, navigation and the audience label. Views contain data. Scripts, HTML and custom styles are unsupported.
 
 | Blocks | Authoring notes |
 | --- | --- |
-| `stack`, `row`, `grid`, `divider` | Nest blocks to build sections and collections. Pick an order that reads well on a narrow screen. |
+| `stack`, `row`, `grid`, `divider` | Nest blocks to build lists and collections. Pick an order that reads well on a narrow screen. |
+| `section` | Give a group of blocks a label. Set `collapsed:true` for details to reveal on demand. Keep inputs, toggles and choices outside sections to avoid submitting hidden values. |
 | `text` | Choose title, body, caption, success or error styling. |
 | `metric`, `progress`, `chart` | Include labels. Progress ranges from 0 to 1. Chart labels, when supplied, must match the value count. |
 | `choice`, `toggle`, `input` | Give each field a unique ID. Use option IDs for choices and mark mandatory text inputs with `required:true`. |

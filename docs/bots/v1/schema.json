@@ -73,6 +73,18 @@
       "oneOf": [
         {
           "type": "object",
+          "required": ["type", "label", "blocks"],
+          "additionalProperties": false,
+          "description": "A disclosure section. Descendants cannot contain editable controls.",
+          "properties": {
+            "type": {"const": "section"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "collapsed": {"type": "boolean", "default": false},
+            "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}}
+          }
+        },
+        {
+          "type": "object",
           "required": ["type", "text"],
           "additionalProperties": false,
           "properties": {
@@ -627,7 +639,8 @@
             "title": {"$ref": "#/$defs/uiLabel"},
             "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
             "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}},
-            "open": {"type": "boolean"}
+            "open": {"type": "boolean"},
+            "archive": {"const": true}
           }
         },
         "notify": {"type": "boolean"}
