@@ -82,7 +82,8 @@ function Block({ block, path, form, c }: Item & Context) {
             return <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: form.blocked }}
               accessibilityLabel={block.label + ', ' + option.label} focusable={!form.blocked} disabled={form.blocked}
               onPress={() => form.set(block.id, option.id)}
-              style={({ pressed }) => [s.control, s.item, { backgroundColor: selected ? c.primary : c.surface, opacity: pressed ? 0.7 : 1 }]}>
+              style={({ pressed }) => [s.control, s.item, { backgroundColor: selected ? c.primary : c.panel,
+                borderColor: selected ? c.primary : c.line, opacity: pressed ? 0.7 : 1 }]}>
               <Text style={[s.action, { color: selected ? c.onPrimary : c.text }]}>{option.label}</Text>
             </Pressable>;
           })}
@@ -99,13 +100,14 @@ function Block({ block, path, form, c }: Item & Context) {
         {confirming && <Text accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Text>}
         <Pressable accessibilityRole={block.type === 'button' ? 'button' : 'link'} accessibilityState={{ disabled, busy }}
           disabled={disabled} focusable={!disabled} onPress={() => void form.press(path, block)}
-          style={({ pressed }) => [s.control, s.grow, { backgroundColor: primary ? c.primary : c.surface, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
+          style={({ pressed }) => [s.control, s.grow, { backgroundColor: primary ? c.primary : c.panel,
+            borderColor: primary ? c.primary : c.line, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
           <Text style={[s.action, { color: ink, opacity: busy ? 0 : 1 }]}>{block.label}{block.type === 'link' && ' ↗'}</Text>
           {busy && <ActivityIndicator style={StyleSheet.absoluteFill} color={ink} />}
           {block.type === 'link' && <Text style={[label, { textAlign: 'center' }]}>{linkHost(block.url)}</Text>}
         </Pressable>
         {confirming && <Pressable disabled={disabled} focusable={!disabled} accessibilityRole="button" onPress={form.cancel}
-          style={({ pressed }) => [s.control, pressed && { backgroundColor: c.surface }]}><Text style={[s.action, { color: c.text }]}>Cancel</Text></Pressable>}
+          style={({ pressed }) => [s.control, { borderWidth: 0 }, pressed && { backgroundColor: c.surface }]}><Text style={[s.action, { color: c.text }]}>Cancel</Text></Pressable>}
         {form.issue?.path === path && <Text accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Text>}
       </View>;
     }
@@ -176,7 +178,7 @@ const s = StyleSheet.create({
   track: { height: 7, borderRadius: 4 },
   input: { borderRadius: desktop ? 8 : 12, minHeight: desktop ? 32 : 44, borderWidth: 1,
     fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 5 : 9 },
-  control: { borderRadius: desktop ? 9 : 13, paddingVertical: desktop ? 7 : 10, minHeight: desktop ? 32 : 44,
+  control: { borderWidth: StyleSheet.hairlineWidth, borderRadius: desktop ? 9 : 13, paddingVertical: desktop ? 7 : 10, minHeight: desktop ? 32 : 44,
     justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
   action: { textAlign: 'center', fontWeight: '600', fontSize: desktop ? 14 : 16 },
 });

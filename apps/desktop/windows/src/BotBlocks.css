@@ -82,13 +82,14 @@
   font-weight: 600;
   padding: 7px 10px;
   border-radius: 9px;
-  background: var(--surface);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .bot-blocks .bb-control .bb-caption { display: block; }
 .bot-blocks .bb-control:enabled:hover { background: var(--selection); }
-.bot-blocks .bb-control:is([data-style=primary], [aria-pressed=true]) { background: var(--primary); color: var(--onPrimary); }
+.bot-blocks .bb-control:is([data-style=primary], [aria-pressed=true]) { background: var(--primary); color: var(--onPrimary); box-shadow: none; }
 .bot-blocks .bb-control:is([data-style=primary], [aria-pressed=true]):enabled:hover { background: var(--primaryHover); }
 .bot-blocks .bb-control:enabled:active { opacity: .7; }
 .bot-blocks .bb-control[aria-busy=true] { cursor: progress; }
