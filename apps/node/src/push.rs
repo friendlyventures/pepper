@@ -1087,6 +1087,7 @@ fn refresh_routes(db: &Connection, time: i64, badge_changed: bool) -> Result<()>
 }
 
 struct Job {
+    device: String,
     event: String,
     route: String,
     credential: String,
@@ -1099,27 +1100,39 @@ struct Job {
     inbox: Option<Inbox>,
 }
 
+#[cfg(test)]
 fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
+    next_available(db, time, &[])
+}
+
+fn next_available(db: &Connection, time: i64, busy: &[String]) -> Result<Option<Job>> {
     reconcile_requests(db, time)?;
     db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
     // Look up the total at dispatch, including retries, so an older job cannot
     // restore the count from before a read or another incoming message. Keep
     // previews in receive order even if the provider throttles an earlier one.
-    let row = db
-        .query_row(
+    // A refresh wins ties only. Otherwise repeated reads in another chat can
+    // keep replacing the silent update ahead of a visible alert until expiry.
+    let mut select = db.prepare_cached(
             "SELECT event,route,credential,expires,attempt,preview,
                     CASE WHEN badge=1 THEN (SELECT count(*) FROM unread)+(SELECT count(*) FROM group_alerts) END,badge_only,
                     inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry),
-                    request_entry IS NOT NULL
+                    request_entry IS NOT NULL,j.device
              FROM push_jobs j JOIN push_routes USING(device)
-             WHERE due<=? AND (badge_only=1 OR NOT EXISTS (
+             WHERE due<=? AND j.device NOT IN (SELECT value FROM json_each(?))
+             AND (badge_only=1 OR NOT EXISTS (
                SELECT 1 FROM push_jobs prev WHERE prev.device=j.device
                AND prev.badge_only=0 AND prev.rowid<j.rowid
-             )) ORDER BY badge_only DESC,due,j.rowid LIMIT 1",
-            [time],
-            |r| {
+             )) ORDER BY due,badge_only DESC,j.rowid LIMIT 1")?;
+    let busy = serde_json::to_string(busy)?;
+    // Drain up to one inbox of stale jobs without sleeping between them.
+    // Yield the store after that even if many devices have stale backlogs.
+    for _ in 0..16 {
+        let row = select
+            .query_row(params![time, busy], |r| {
                 Ok((
                     Job {
+                        device: r.get(11)?,
                         event: r.get(0)?,
                         route: r.get(1)?,
                         credential: r.get(2)?,
@@ -1134,23 +1147,24 @@ fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
                     r.get::<_, Option<[u8; 32]>>(8)?,
                     r.get::<_, Option<i64>>(9)?,
                 ))
-            },
-        )
-        .optional()?;
-    let Some((mut job, key, entry)) = row else {
-        return Ok(None);
-    };
-    if let Some(key) = key {
-        let inbox = Inbox::snapshot(db, &key, entry)?;
-        // Never deliver an old alert after a read or eviction. A pre-upgrade
-        // queue may also contain an alert without a matching unread entry.
-        if !job.badge_only && inbox.id.is_none() {
-            db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
+            })
+            .optional()?;
+        let Some((mut job, key, entry)) = row else {
             return Ok(None);
+        };
+        if let Some(key) = key {
+            let inbox = Inbox::snapshot(db, &key, entry)?;
+            // Never deliver an old alert after a read or eviction. A pre-upgrade
+            // queue may also contain an alert without a matching unread entry.
+            if !job.badge_only && inbox.id.is_none() {
+                db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
+                continue;
+            }
+            job.inbox = Some(inbox);
         }
-        job.inbox = Some(inbox);
+        return Ok(Some(job));
     }
-    Ok(Some(job))
+    Ok(None)
 }
 
 fn finish(db: &Connection, job: Job, status: u16, time: i64) -> Result<()> {
@@ -1211,11 +1225,7 @@ pub async fn dispatch(db: Shared) -> ! {
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
     };
-    loop {
-        let Ok(Some(job)) = db.run(|s| next(&s.db, now())).await else {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            continue;
-        };
+    dispatch_with(db, |job| async {
         let status = client
             .post(format!("{GATEWAY}/send"))
             .bearer_auth(&job.credential)
@@ -1224,7 +1234,37 @@ pub async fn dispatch(db: Shared) -> ! {
             .await
             .map(|r| r.status().as_u16())
             .unwrap_or(0);
-        let _ = db.run(move |s| finish(&s.db, job, status, now())).await;
+        (job, status)
+    })
+    .await
+}
+
+async fn dispatch_with<F: Future<Output = (Job, u16)>>(db: Shared, send: impl Fn(Job) -> F) -> ! {
+    use tokio_stream::{StreamExt, StreamMap};
+    // Independent installations must not wait on another provider's timeout.
+    // Keep a single request per device even if the pending job is replaced
+    // during flight. Dropping the account worker drops all pending sends.
+    const MAX_IN_FLIGHT: usize = 4;
+    let mut pending = StreamMap::new();
+    let mut poll_at = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            // Start each send before querying another device's queue.
+            biased;
+            Some((device, (job, status))) = pending.next(), if !pending.is_empty() => {
+                pending.remove(&device);
+                let _ = db.run(move |s| finish(&s.db, job, status, now())).await;
+                poll_at = tokio::time::Instant::now();
+            }
+            _ = tokio::time::sleep_until(poll_at), if pending.len() < MAX_IN_FLIGHT => {
+                let busy = pending.keys().cloned().collect::<Vec<String>>();
+                if let Ok(Some(job)) = db.run(move |s| next_available(&s.db, now(), &busy)).await {
+                    pending.insert(job.device.clone(), Box::pin(tokio_stream::once(job).then(&send)));
+                } else {
+                    poll_at = tokio::time::Instant::now() + Duration::from_millis(500);
+                }
+            }
+        }
     }
 }
 
@@ -2157,6 +2197,18 @@ pub(super) mod tests {
             finish(&bob.db, job, 204, now())?;
         }
         assert!(next(&bob.db, now())?.is_none());
+        // The unread inbox remains full even after dispatch. Later reaction
+        // jobs outside its window must not delay a deliverable invitation.
+        for _ in 0..15 {
+            reaction(
+                &bob.db,
+                b,
+                &peer,
+                &peer,
+                &Uuid::new_v4().to_string(),
+                Some("❤️"),
+            )?;
+        }
         let mut visitor = Store::open(&dir.path().join("visitor"), Some("Visitor"))?;
         let invite = bob.contact_invite()?;
         visitor.request_contact(b, &invite.code, "Bob")?;
@@ -2167,6 +2219,81 @@ pub(super) mod tests {
         assert_eq!(request.badge, Some(16));
         let tags = request.inbox.unwrap().active;
         assert_eq!(&tags[1..], &before[..15]);
+        Ok(())
+    }
+
+    fn pending_messages(root: &std::path::Path, devices: usize) -> Result<Store> {
+        let mut bob = Store::open(&root.join("bob"), Some("Bob"))?;
+        let mut alice = Store::open(&root.join("alice"), Some("Alice"))?;
+        alice.peer(bob.account.id, "Bob")?;
+        bob.peer(alice.account.id, "Alice")?;
+        for n in 1..=devices {
+            let token = bob.test_device()?;
+            bob.push(
+                &token,
+                Action::Subscribe {
+                    route: format!("{n:064x}"),
+                    trigger: format!("{:064x}", n + devices),
+                    preview_key: None,
+                    badge: false,
+                    inbox: true,
+                },
+            )?;
+        }
+        for _ in 0..2 {
+            alice.submit(bob.account.id, Uuid::new_v4(), "message".into(), None)?;
+            let wire = alice.pending(bob.account.id)?.unwrap();
+            let id = bob.receive(alice.account.id, &wire)?;
+            alice.delivered(id)?;
+        }
+        Ok(bob)
+    }
+
+    #[test]
+    fn unrelated_refreshes_cannot_starve_unread_messages() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = pending_messages(root.path(), 1)?;
+        let start = now();
+        let mut alerts = 0;
+        // A paired reader keeps advancing the unread state in another chat
+        // while a previous request is outstanding. There is ample capacity.
+        for tick in 1..=15 {
+            let time = start + tick * 4000;
+            queue_refresh(&store.db, time)?;
+            let job = next(&store.db, time)?.unwrap();
+            if !job.badge_only {
+                alerts += 1;
+            }
+            finish(&store.db, job, 204, time)?;
+        }
+        assert_eq!(alerts, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stalled_device_does_not_block_its_sibling_or_overlap_its_own_requests() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let db = Shared::new(pending_messages(root.path(), 2)?);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = dispatch_with(db, |job| {
+            let (release, done) = tokio::sync::oneshot::channel();
+            tx.send((job.route.clone(), job.event.clone(), release))
+                .unwrap();
+            async move { (job, done.await.unwrap()) }
+        });
+        let check = async {
+            let (slow, _, _hold) = rx.recv().await.unwrap();
+            let (fast, first, release) = rx.recv().await.unwrap();
+            assert_ne!(slow, fast);
+            release.send(204).unwrap();
+            let (route, second, _hold_second) = rx.recv().await.unwrap();
+            assert_eq!(route, fast);
+            assert_ne!(first, second);
+        };
+        tokio::select! {
+            _ = worker => unreachable!(),
+            result = tokio::time::timeout(Duration::from_secs(2), check) => result?,
+        }
         Ok(())
     }
 
