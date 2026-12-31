@@ -31,6 +31,7 @@ function validate(blocks: BotBlock[], values: Map<string, string>): string | und
     } else if (block.type === 'input') {
       const value = values.get(block.id) ?? '';
       if (block.required && !value.trim()) return 'Fill in “' + block.label + '”.';
+      if (value.includes('\0')) return 'Remove unsupported characters from “' + block.label + '”.';
       if (new TextEncoder().encode(value).length > 4096) return 'Shorten “' + block.label + '”.';
     }
   }

@@ -22,12 +22,12 @@ function id(value: unknown): value is string {
 }
 
 function text(value: unknown, limit = 256, blank = false): value is string {
-  return typeof value === 'string' && value.length <= limit && (blank || !!value.trim()) &&
-    new TextEncoder().encode(value).length <= limit;
+  return typeof value === 'string' && value.length <= limit && !value.includes('\0') &&
+    (blank || !!value.trim()) && (value.length * 3 <= limit || new TextEncoder().encode(value).length <= limit);
 }
 
 export function linkHost(value: unknown): string | undefined {
-  if (!text(value, 2048) || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) || /[\s\\\p{Cc}\p{Cf}]/u.test(value)) return;
+  if (!text(value, 2048) || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/.test(value) || /[\s\\\p{Cc}\p{Cf}]/u.test(value)) return;
   try {
     const url = new URL(value);
     if (url.protocol === 'https:' && !url.username && !url.password && url.hostname) return url.host;
@@ -97,5 +97,6 @@ export function isBotBlocks(value: unknown): value is BotBlock[] {
         return false;
     }
   }
-  return list(value, 1);
+  // Check depth before serialization, including for malformed incoming trees.
+  return list(value, 1) && text(JSON.stringify(value), 48 * 1024);
 }
