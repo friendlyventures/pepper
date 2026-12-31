@@ -19,8 +19,11 @@ export function useComposerPreview({ composerPreviews: store, conservePrefetch }
   const entry = useSyncExternalStore(store?.subscribe ?? inactive, () => store?.get(peer));
   const current = enabled && entry && store?.current(peer, text);
   useEffect(() => {
-    if (entry && enabled && !current) store?.clear(peer);
-  }, [entry, current, enabled, peer, store]);
+    // Typing just before a pasted URL can temporarily join it to a word.
+    // Keep the authorized result while its original token remains. Only a
+    // matching current() can display or send it, even after a dismissal.
+    if (entry && enabled && !current && !text.includes(entry.token)) store?.clear(peer);
+  }, [entry, current, enabled, peer, store, text]);
   useEffect(() => {
     const intent = pending.current;
     if (!intent) return;

@@ -77,7 +77,7 @@ import { PhotoStrip } from '../../screens/PhotoStrip';
 import { AttachmentRow, DraftAttachment, RecordingTime } from '../../screens/AttachmentRow';
 import { useAttachmentDraft } from '../../screens/useAttachmentDraft';
 import { CodeClipboard, MessageText, useMessageContent } from '../../links/MessageText';
-import { linkCard } from '../../links/linkCard';
+import { linkCaption, linkCard } from '../../links/linkCard';
 import { contactTyping, mediaLabel, type ChatAttachment, type ChatImage, type ComposerDraft, type Mention, type Person, type Message, type MessageRef } from '../../model';
 import { pendingUpload, UploadBadge } from '../../TransferProgress';
 import { readReceiptTime, receiptFor } from '../../receipt';
@@ -235,7 +235,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const display = opening?.flight?.preview && !item.linkPreviewRemoved && !item.editedAt
     ? opening.flight.message : caption;
   const content = useMessageContent(display);
-  const [resolving] = useState(!!display.previewPending);
+  const [resolving] = useState(() => display.previewPending && { after: !!linkCaption(content)?.after });
   const emoji = largeEmoji(item);
   const card = linkCard(content);
   const match = searchNeedle && !card?.standalone ? matchRange(content.text, searchNeedle) : undefined;
@@ -327,13 +327,14 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
               const text = !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
+                  wrapText={opening?.caption && (text => <View ref={opening.caption} collapsable={false}>{text}</View>)}
                   mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />}
                   outgoing={outgoing} flushArtwork={!joinTop && !item.image && !item.attachment && !stack} />
               </View>;
               const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
                 point ? <LocationCard point={point} sender={locationSender} preview={locationPreview} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
                 time={motion.showTimestamps ? time : undefined} onOpen={() => onLocation({ id: item.id, sender: item.sender })} />
-                : resolving ? <ResolvingLink pending={!!display.previewPending}>{text}</ResolvingLink> : text;
+                : resolving ? <ResolvingLink pending={!!display.previewPending} captionAfter={resolving.after}>{text}</ResolvingLink> : text;
               const contents = <>
                 {cover.replyTo && <View ref={opening?.quote} collapsable={!opening?.quote} pointerEvents={grid ? 'none' : 'auto'}
                   style={pair ? { width: pair.width } : item.image && s.photoQuote}>

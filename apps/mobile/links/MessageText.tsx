@@ -6,7 +6,7 @@ import type { Message } from '../model';
 import { isLink, type MessagePart, type WebLink } from './messageLinks';
 import { CodeCopy, CopyCode } from './CodeCopy';
 import { messageContent, pendingLink } from './preview';
-import { linkCard, loadingLinkAspect, loadingLinkWidth } from './linkCard';
+import { linkCaption, linkCard, loadingLinkAspect, loadingLinkWidth } from './linkCard';
 import { runStyle } from './runStyle';
 
 type OpenMention = (id: string) => void;
@@ -105,7 +105,7 @@ export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemo
   }, [body, preview, mentions, loading]);
 }
 
-export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention, mapPin }: {
+export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention, mapPin, wrapText }: {
   content: ReturnType<typeof messageContent> & { pending?: WebLink };
   colors: Colors & Record<'onOutgoing' | 'outgoingNote', string>;
   outgoing?: boolean;
@@ -117,6 +117,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
   hover?: boolean;
   mapPin?: React.ReactNode;
   moving?: boolean;
+  wrapText?: (text: React.ReactElement) => React.ReactNode;
   match?: [number, number];
   onMention?: OpenMention;
 }) {
@@ -124,6 +125,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
   const { parts } = content;
   const card = linkCard(content);
   const pending = !card && content.pending;
+  const caption = !match && (card || pending) ? linkCaption(content) : undefined;
   const bare = pending && !pending.destination && content.text.trim() === pending.text;
   // A bare link owns the top edge. Keep artwork below any preceding text,
   // author, reply or caption, and reserve its final bounds before decode.
@@ -137,13 +139,16 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
   if (!match && parts.length === 1 && typeof parts[0] === 'string') {
     return <Text nativeID={nativeID} testID={testID} selectable={desktop} style={style}>{parts[0]}</Text>;
   }
+  const text = !bare && !card?.standalone && <Text nativeID={nativeID} selectable={desktop} style={style}
+      testID={desktop && !moving && !caption && (content.codes.length || content.links.length || parts.some(part => typeof part !== 'string' && part.mentionId)) ? 'message-inline' : testID}>
+      {caption?.text ?? messageRuns(parts, c, moving ? undefined : copy, desktop, match, onMention)}
+    </Text>;
+  const label = text && wrapText ? wrapText(text) : text;
+  const spacing = caption?.after ? { marginBottom: 8 } : { marginTop: 8 };
   return <>
-    {!bare && !card?.standalone && <Text nativeID={nativeID} selectable={desktop} style={style}
-      testID={desktop && !moving && (content.codes.length || content.links.length || parts.some(part => typeof part !== 'string' && part.mentionId)) ? 'message-inline' : testID}>
-      {messageRuns(parts, c, moving ? undefined : copy, desktop, match, onMention)}
-    </Text>}
+    {!caption?.after && label}
     {pending && <Pressable accessibilityRole="link" accessibilityLabel={'Loading preview for ' + pending.host}
-      onPress={() => openLink(pending)} style={{ width: loadingLinkWidth, maxWidth: '100%', marginTop: bare ? 0 : 8 }}>
+      onPress={() => openLink(pending)} style={{ width: loadingLinkWidth, maxWidth: '100%', ...(!bare && spacing) }}>
       <View style={{ marginBottom: 8, aspectRatio: loadingLinkAspect, backgroundColor: outgoing ? c.onOutgoing : c.text,
         opacity: 0.07, ...(flushArtwork && bare ? { marginHorizontal: -inset, marginTop: -7,
           borderTopLeftRadius: radius, borderTopRightRadius: radius } : { borderRadius: 10 }) }} />
@@ -153,7 +158,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
         <View style={{ width: '65%', height: 9, borderRadius: 5, backgroundColor: outgoing ? c.onOutgoing : c.text, opacity: 0.14 }} />
       </View>
     </Pressable>}
-    {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 8 }}>
+    {card && <View style={{ width: card.width, maxWidth: '100%', ...(!card.standalone && spacing) }}>
       <Pressable testID="link-preview" accessibilityRole="link"
         accessibilityLabel={card.label}
         onPress={() => openLink(card.link)} style={({ pressed }) => ({
@@ -199,5 +204,6 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
         <Text style={{ fontSize: 18, color: c.muted }}>×</Text>
       </Pressable>}
     </View>}
+    {caption?.after && label}
   </>;
 }
