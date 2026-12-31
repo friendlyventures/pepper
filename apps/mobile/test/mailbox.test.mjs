@@ -2977,6 +2977,12 @@ test('bot UI wakes on a revision-only page, persists an offline selection and ca
   const cached = store.read().get(peer.id);
   assert.deepEqual(JSON.parse(cached).edits, [{ action: 'select', id: null, seq: 1 }]);
   assert.deepEqual(calls.map(c => c.action), ['sync', 'sync', 'select']);
+  const active = JSON.parse(cached);
+  Object.assign(active.page.views[0], { supportsAppOnly: true, appOnly: true });
+  store.save(peer.id, JSON.stringify(active));
+  assert.throws(() => mail.enqueueNotificationReply(device, {
+    id: '1'.repeat(32), peer: peer.id, text: 'Stale notification',
+  }), /Conversation unavailable/);
   unmount();
   unmount = undefined;
   await mail.forget();

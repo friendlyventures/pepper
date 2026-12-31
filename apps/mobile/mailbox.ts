@@ -7,6 +7,7 @@ import { evictVideo } from './videoReplay';
 import { isGroupId, peerId } from './groups';
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
+import { cachedAppOnly } from './botUiSession';
 import { botSendError, canSendBotPhoto, editableBotVersion } from './bots';
 import { trimMentions, validMentions } from './mentions';
 import { validDisplayName } from './pairing';
@@ -1415,7 +1416,8 @@ function checkDestination(device: Device, peer: string, source: 'share' | 'notif
     ? source === 'share' && row.canSaveMessages
     : isGroupId(peer) || (JSON.parse(row.contacts) as Person[]).some(contact =>
       contact.id === peer && !contact.deleted && (source !== 'share' || !contact.bot));
-  if (!allowed) throw new Error('Conversation unavailable.');
+  if (!allowed || cachedAppOnly(db.getFirstSync<{ value: string }>(
+    'SELECT value FROM bot_ui WHERE peer=?', peer)?.value)) throw new Error('Conversation unavailable.');
 }
 
 // Keep only the opaque action ID after acceptance, including after a message

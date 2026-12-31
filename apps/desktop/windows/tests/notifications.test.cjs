@@ -42,8 +42,8 @@ function session(platform = 'win32') {
     win, toasts, activate, incoming,
     requests: snapshot => handlers['notifications:requests'](event, snapshot),
     updates: snapshot => handlers['notifications:updates'](event, snapshot),
-    sync: (counts, preference, replaced, reactions, retained) => handlers['notifications:sync'](event, counts && {
-      counts, preference, replaced, reactions, retained, badge: new Uint8Array(32 * 32 * 4),
+    sync: (counts, preference, replaced, reactions, retained, apps) => handlers['notifications:sync'](event, counts && {
+      counts, preference, replaced, reactions, retained, ...apps, badge: new Uint8Array(32 * 32 * 4),
     }),
     result: (id, queued) => handlers['notifications:reply-result'](event, { id, queued }),
     arrive: (peer, replySession, reaction, count = 1) => handlers['notifications:show'](event, {
@@ -55,6 +55,26 @@ function session(platform = 'win32') {
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
+
+test('switching to an app retires chat replies, keeps sales alerts and honors mute', () => {
+  for (const platform of ['win32', 'linux']) {
+    const { win, sync, arrive, toasts } = session(platform);
+    const enter = (count, mutedApps = []) => sync({ [a]: count }, 'preview', [], {}, [], { appOnly: [a], mutedApps });
+    sync({ [a]: 1 }, 'preview');
+    arrive(a, pairing);
+    toasts[0].emit('show');
+    enter(1);
+    assert.equal(toasts[0].closed, true);
+    if (platform === 'linux') assert.equal(win.count, 0);
+    enter(2);
+    arrive(a, pairing, undefined, 2);
+    assert.equal(toasts[1].options.hasReply, undefined);
+    assert.equal(toasts[1].options.body, 'New update');
+    enter(3, [a]);
+    arrive(a, pairing, undefined, 3);
+    assert.equal(toasts.length, 2);
+  }
+});
 
 test('Windows and Linux retire bot receipts without revealing private fields or allowing chat replies', async () => {
   const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
@@ -83,6 +103,9 @@ test('Windows and Linux retire bot receipts without revealing private fields or 
     const { handle } = state.live[0];
     assert.equal(resolveUpdate(chat, state, handle).peer, a);
     assert.equal(authorizedUpdate({ ok: true, views: [view] }, 'local'), true);
+    const dashboard = { id: 'sales', surface: 'tab', appOnly: true };
+    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, view] }, 'local'), true);
+    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, { ...view, private: false }] }, 'local'), false);
     assert.equal(authorizedUpdate({ ok: true, views: [] }, 'local'), false);
     assert.equal(authorizedUpdate({ ok: true, views: [{ ...view, approved: false }] }, 'local'), false);
     view.notify = false;

@@ -13,6 +13,8 @@ export { reconcile, reconcileReactions };
 type Preview = { title: string; body: string; icon: Uint8Array };
 type Snapshot = {
   preference: NotificationMode;
+  appOnly?: string[];
+  mutedApps?: string[];
   counts: Record<string, number>;
   reactions: Record<string, number>;
   badge?: Uint8Array;
@@ -259,12 +261,14 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   const unreadRevision = snapshot?.device === device ? snapshot.unreadRevision : undefined;
   const unreadEdits = snapshot?.device === device ? snapshot.unreadEdits : undefined;
   const recent = snapshot?.device === device ? snapshot.unreadIds : undefined;
+  const appOnly = book?.appOnly;
+  const mutedApps = book?.mutedApps;
   const currentBook = useEffectEvent(() => book);
   // A live toast belongs to one pairing. Never send device credentials to
   // the toast process or let a delayed IPC delivery cross a login boundary.
   const session = useMemo(() => crypto.randomUUID(), [device.account.id, device.url, device.token]);
   const answer = useEffectEvent(async ({ session: source, ...response }: NotificationReply & { session: string }) => {
-    if (source !== session || choice.read() !== 'preview' || !reply) return false;
+    if (currentBook()?.appOnly?.includes(response.peer) || source !== session || choice.read() !== 'preview' || !reply) return false;
     return reply(response);
   });
   useEffect(() => bridge().onReply(response => answer(response)), []);
@@ -274,13 +278,14 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   }, [session]);
   useEffect(() => {
     const data = currentBook();
+    const hidden = new Set(appOnly);
     if (total === undefined || !counts || data?.account.id !== device.account.id ||
-        Object.values(counts).reduce((sum, n) => sum + n, 0) !== total) return;
+        Object.entries(counts).reduce((sum, [peer, n]) => hidden.has(peer) ? sum : sum + n, 0) !== total) return;
     const before = previous.current;
     const { latest, unreadIds, retained, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits, recent);
     const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, reactionAlerts, data.account.id);
     previous.current = { counts, preference: mode, latest, unreadIds, lastReaction, reactions, unreadRevision };
-    void bridge().sync({ counts, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
+    void bridge().sync({ counts, appOnly, mutedApps, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
     for (const key of pending.keys()) {
       if (before?.preference !== mode || (typeof key === 'number' ? !Object.values(reactions).includes(key)
         : (before.counts[key] !== counts[key] && !retained.includes(key)) || replaced.includes(key))) pending.delete(key);
@@ -310,12 +315,12 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
         // A read on another device may have changed the count while this
         // exact alert was waiting on its photo.
         const identity = reaction ? { reaction: reaction.entry } : { count: previous.current.counts[peer] };
-        return bridge().show({ peer, ...identity, preview: result, replySession: result && reply ? session : undefined });
+        return bridge().show({ peer, ...identity, preview: result, replySession: result && reply && !currentBook()?.appOnly?.includes(peer) ? session : undefined });
       });
     };
     for (const peer of arrivals.slice(-16)) notify(peer);
     for (const reaction of reacted) notify(reaction.peer, reaction);
-  }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
+  }, [session, total, counts, appOnly, mutedApps, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
   async function verifyBotAlert(peer: string, id: string) {
     const { requestBotUI } = await import('../../../mobile/nodeApi.ts');
     return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id);

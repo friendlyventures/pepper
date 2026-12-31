@@ -7,10 +7,13 @@ type Active = Target & { handle: string };
 // Re-read on a toast click in case a suspended desktop hasn't seen the
 // removal yet. The server can only authorize the already-matched target.
 export function authorizedUpdate(snapshot: unknown, id: string) {
-  const page = snapshot as { ok?: boolean; views?: unknown[] } | undefined;
+  const page = snapshot as { ok?: boolean; views?: { appOnly?: boolean }[] } | undefined;
+  const appOnly = Array.isArray(page?.views) && page.views.some(v => v?.appOnly === true);
   return page?.ok === true && Array.isArray(page.views) && page.views.some(value => {
     const view = value as Record<string, unknown> | null;
-    return view?.id === id && (view.surface === 'message' || view.surface === 'tab') &&
+    return view?.id === id &&
+      (!appOnly || view.appOnly === true || (view.private === true && view.surface === 'message')) &&
+      (view.surface === 'message' || view.surface === 'tab') &&
       view.approved === true && view.alerts === true && view.unread === true;
   });
 }
@@ -26,7 +29,7 @@ export function resolveUpdate(chat: Inbox, state: UpdateState | undefined, handl
   const conversation = chat.botUI?.forPeer(target.peer);
   if (!conversation || conversation.loading) return;
   return [...conversation.tabs, ...conversation.messages].some(v =>
-    v.id === target.view && v.approved && v.unread && v.alerts) ? target : undefined;
+    (!conversation.appOnly || v.appOnly || v.private) && v.id === target.view && v.approved && v.unread && v.alerts) ? target : undefined;
 }
 
 // First authenticated snapshots silently baseline each conversation. A
@@ -46,7 +49,7 @@ export function reconcileUpdates(chat: Inbox, preference: NotificationMode,
     revisions.set(person.id, next);
     for (const view of [...page.tabs, ...page.messages]) {
       next.set(view.id, view.revision);
-      if (!old || !view.notify || !view.approved || !view.unread || !view.alerts ||
+      if ((page.appOnly && !view.appOnly && !view.private) || !old || !view.notify || !view.approved || !view.unread || !view.alerts ||
           preference === 'off' || (old.get(view.id) ?? 0) >= view.revision) continue;
       const replacing = live.findIndex(t => t.peer === person.id && t.view === view.id);
       if (replacing >= 0) live.splice(replacing, 1);

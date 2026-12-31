@@ -6,7 +6,7 @@ export type PushSnapshot = {
   device: Device; inbox?: Inbox; reactionAlerts?: ReactionAlert[];
   unreadRevision?: number; unreadEdits?: Message[]; unreadIds?: Record<string, string[]>;
 };
-export type AddressBook = Pick<ChatsProps, 'account' | 'contacts' | 'messages'>;
+export type AddressBook = Pick<ChatsProps, 'account' | 'contacts' | 'messages'> & { appOnly?: string[]; mutedApps?: string[] };
 
 const opaque = (tag: unknown): tag is string => typeof tag === 'string' && /^[0-9a-f]{32}$/.test(tag);
 
