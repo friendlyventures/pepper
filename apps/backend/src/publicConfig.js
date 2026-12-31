@@ -17,8 +17,8 @@ export const downloads = {
     requirements: resume,
   },
   mac: {
-    version: '1.1.32',
-    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.32-20261230212144-universal.zip',
+    version: '1.1.33',
+    url: 'https://updates.peppermessenger.com/macos/Pepper-1.1.33-20261231000336-universal.zip',
     requirements: 'Apple silicon and Intel',
   },
   windows: {
