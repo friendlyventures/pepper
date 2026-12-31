@@ -94,6 +94,7 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/bots/group",
     "/v1/bots/group-posting",
     "/v1/bots/profile",
+    "/v1/bots/ui",
     "/v1/logout",
     "/v1/link/start",
     "/v1/link/finish",
@@ -190,6 +191,11 @@ async fn account_request(
                 Reply::Updated(Some(inbox)) => json!({"ok":true,"inbox":inbox}),
                 Reply::Updated(None) => json!({"ok": true}),
             }
+        }
+        "/v1/bots/ui" => {
+            let token = bearer(&headers)?;
+            let request = account_body(body)?;
+            db.run(move |s| s.bot_ui_request(&token, request)).await?
         }
         "/v1/bots/block" => {
             #[derive(Deserialize)]
@@ -1548,6 +1554,108 @@ mod account_tests {
             page["body"]["news"],
             json!({"subscribed":false,"readThrough":9,"ack":3})
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bot_ui_device_selection_and_badges_are_paired_but_not_messages() -> Result<()> {
+        const PATH: &str = "/v1/bots/ui";
+        const SYNC: &str = "/v1/sync?after=0";
+        let (dir, owner, hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let bot = session.id;
+        let phone = owner.test_device()?;
+        let laptop = owner.test_device()?;
+        let mut wake = owner.subscribe(&laptop)?;
+        let db = Shared::new(owner);
+        let get = json!({"action":"sync","peer":bot});
+        let before = request(&db, &laptop, SYNC, Value::Null).await?["body"].clone();
+        assert!(before["botUiRevision"].is_number());
+        assert_eq!(
+            request(&db, "invalid", PATH, get.clone()).await?["status"],
+            401
+        );
+        assert_eq!(
+            request(&db, &phone, PATH, get.clone()).await?["body"]["views"],
+            json!([])
+        );
+        wake.borrow_and_update();
+        let session = db.run(move |s| {
+            let mut tab = json!({"id":"feeds","title":"Feeds","surface":"tab",
+                "fallback":"Open feeds","blocks":[{"type":"button","label":"Refresh","actionId":"refresh"}]});
+            s.publish_ui(&session, &"a".repeat(64), "owner", &tab, true)?;
+            tab["title"] = json!("All feeds");
+            s.publish_ui(&session, &"b".repeat(64), "owner", &tab, false)?;
+            Ok(session)
+        }).await?;
+        assert!(wake.has_changed()?);
+        let snapshot = request(&db, &laptop, PATH, get.clone()).await?["body"].clone();
+        let tab = &snapshot["views"][0];
+        let id = &tab["id"];
+        assert!(id.is_string());
+        assert_eq!(tab["unread"], true);
+        assert_eq!(tab["notify"], false);
+        assert_eq!(tab["alerts"], false);
+        assert_eq!(tab["revision"], 2);
+        assert!(snapshot["selected"].is_null());
+
+        let select = json!({"peer":bot,"action":"select","id":id,"seq":3});
+        wake.borrow_and_update();
+        assert_eq!(
+            request(&db, &phone, PATH, select.clone()).await?["body"]["ack"],
+            3
+        );
+        assert!(wake.has_changed()?);
+        let after = request(&db, &laptop, SYNC, Value::Null).await?["body"].clone();
+        assert_ne!(after["botUiRevision"], snapshot["revision"]);
+        assert_eq!(after["cursor"], before["cursor"]);
+        assert_eq!(after["messages"], json!([]));
+        let other = request(&db, &laptop, PATH, get.clone()).await?["body"].clone();
+        assert_eq!(other["selected"], *id);
+        assert_eq!(other["ack"], 0);
+        assert_eq!(other["revision"], after["botUiRevision"]);
+        assert_eq!(other["views"][0]["unread"], true);
+
+        let missing = json!({"action":"select","peer":bot,"seq":1});
+        assert_eq!(request(&db, &laptop, PATH, missing).await?["status"], 400);
+        let alerts = json!({"action":"alerts","peer":bot,"seq":1,"id":id,"enabled":true});
+        assert_eq!(
+            request(&db, &laptop, PATH, alerts).await?["body"]["views"][0]["alerts"],
+            true
+        );
+        let seen = json!({"action":"seen","peer":bot,"id":id,"revision":2});
+        assert_eq!(
+            request(&db, &laptop, PATH, seen).await?["body"]["views"][0]["unread"],
+            false
+        );
+        let invoke = json!({"action":"invoke","peer":bot,"id":id,"requestId":Uuid::new_v4(),
+            "revision":2,"actionId":"refresh","fields":{}});
+        assert_eq!(request(&db, &phone, PATH, invoke).await?["status"], 200);
+        drop(db);
+        let mut restored = Store::open(&dir.path().join("archive"), None)?;
+        restored.bots = Some(hub);
+        let db = Shared::new(restored);
+        let page = request(&db, &phone, PATH, get.clone()).await?["body"].clone();
+        assert_eq!(page["selected"], *id);
+        assert_eq!(page["views"][0]["unread"], false);
+        assert_eq!(page["views"][0]["alerts"], true);
+        let chat = json!({"peer":bot,"action":"select","seq":2,"id":null});
+        assert_eq!(request(&db, &laptop, PATH, chat).await?["status"], 200);
+        wake = db.with_store(move |s| s.subscribe(&laptop)).await?;
+        let retry = request(&db, &phone, PATH, select).await?["body"].clone();
+        assert_eq!(retry["ack"], 3);
+        assert!(retry["selected"].is_null());
+        assert!(!wake.has_changed()?);
+
+        let choose = json!({"peer":bot,"action":"select","id":id,"seq":4});
+        assert_eq!(
+            request(&db, &phone, PATH, choose).await?["body"]["selected"],
+            *id
+        );
+        db.run(move |s| s.withdraw_ui(&session, &"c".repeat(64), "owner", "tab", "feeds"))
+            .await?;
+        let withdrawn = request(&db, &phone, PATH, get).await?["body"].clone();
+        assert_eq!(withdrawn["views"], json!([]));
+        assert!(withdrawn["selected"].is_null());
         Ok(())
     }
 

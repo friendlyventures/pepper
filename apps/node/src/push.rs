@@ -417,6 +417,7 @@ impl Store {
         page.media_quality = Some(media_quality);
         page.news = Some(news);
         page.draft_revision = Some(super::drafts::revision(&self.db)?);
+        page.bot_ui_revision = Some(super::bot_ui_device::revision(&self.db)?);
         page.unread_count += self
             .db
             .query_row("SELECT count(*) FROM group_alerts", [], |row| {

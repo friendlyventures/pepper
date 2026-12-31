@@ -1,0 +1,336 @@
+//! Device-visible state belongs to the authenticated account. Bot publication,
+//! personal preferences and conversation read cursors have separate lifetimes.
+use super::*;
+use serde_json::{Value, json};
+
+pub(super) const SCHEMA: &str = include_str!("bot_ui_device.sql");
+
+#[derive(Deserialize)]
+pub(crate) struct Request {
+    peer: String,
+    #[serde(flatten)]
+    command: Command,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+enum Command {
+    Sync {},
+    Select {
+        // A missing ID must never silently reset another device to Chat.
+        #[serde(deserialize_with = "Option::deserialize")]
+        id: Option<String>,
+        seq: i64,
+    },
+    Alerts {
+        id: String,
+        enabled: bool,
+        seq: i64,
+    },
+    Seen {
+        id: String,
+        revision: i64,
+    },
+    Approve {
+        id: String,
+        enabled: bool,
+    },
+    Invoke(bot_ui::Invoke),
+}
+
+pub(super) fn revision(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("SELECT revision FROM bot_ui_clock", [], |r| r.get(0))?)
+}
+
+fn advance(db: &Connection) -> Result<()> {
+    db.execute("UPDATE bot_ui_clock SET revision=revision+1", [])?;
+    Ok(())
+}
+
+fn find<'a>(views: &'a [Value], id: &str) -> Result<&'a Value> {
+    views
+        .iter()
+        .find(|view| view["id"] == id)
+        .ok_or(Denied::BotUnavailable.into())
+}
+
+fn approved(view: &Value) -> bool {
+    view["approved"] == true
+}
+
+fn tab(view: &Value) -> bool {
+    view["surface"] == "tab"
+}
+
+fn device_view_revision(view: &Value) -> Result<i64> {
+    view["revision"]
+        .as_i64()
+        .context("Missing bot view revision")
+}
+
+impl Store {
+    // Check placement on the authoritative store before replication or invoking
+    // a callback. Authorization to see this exact view must be checked separately.
+    pub(crate) fn ui_approved(&self, peer: &str, id: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT v.surface<>'tab' OR coalesce(p.approved, ?3)
+             FROM bot_ui_views v LEFT JOIN bot_ui_preferences p USING(peer,id)
+             WHERE v.peer=?1 AND v.id=?2",
+                params![peer, id, !peer.starts_with("group:")],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    // Runs within the publisher's transaction. A private response for a
+    // different participant must never reach this account's event clock.
+    pub(crate) fn ui_published(
+        &self,
+        peer: &str,
+        actor: Option<EndpointId>,
+        id: &str,
+        revision: i64,
+        notify: bool,
+    ) -> Result<()> {
+        let event = notify && self.ui_approved(peer, id)?;
+        if peer.starts_with("group:") {
+            self.ui_publish_group(peer, actor, id, revision, event)?;
+        }
+        if actor.is_none_or(|member| member == self.account.id) {
+            self.ui_received(peer, id, revision, event)?;
+        }
+        Ok(())
+    }
+
+    // Called for this participant's updates only, after storing the view.
+    // A quiet repaint advances the snapshot but preserves any unresolved event.
+    pub(crate) fn ui_received(
+        &self,
+        peer: &str,
+        id: &str,
+        revision: i64,
+        notify: bool,
+    ) -> Result<()> {
+        advance(&self.db)?;
+        if notify {
+            let changed = self.db.execute(
+                "INSERT INTO bot_ui_preferences(peer,id,event) VALUES(?,?,?)
+                 ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event
+                 WHERE event<excluded.event",
+                params![peer, id, revision],
+            )?;
+            if changed > 0
+                && self.ui_device_views(peer)?.iter().any(|view| {
+                    view["id"] == id
+                        && approved(view)
+                        && view["unread"] == true
+                        && view["alerts"] == true
+                })
+            {
+                self.ui_alert(peer, id, revision)?;
+            }
+        }
+        Ok(())
+    }
+
+    // A participant's devices never query a remote bot's store directly.
+    // The replica has already passed group and author checks, including
+    // placement by the creator. Personal preferences never replicate out.
+    fn ui_authority(&self, peer: &str) -> Result<Option<bool>> {
+        if peer.starts_with("group:") {
+            return Ok(self
+                .db
+                .query_row(
+                    "SELECT creator=? FROM group_chats WHERE id=? AND state='joined'",
+                    params![self.account.id.to_string(), peer],
+                    |r| r.get(0),
+                )
+                .optional()?);
+        }
+        let bot: EndpointId = peer.parse().map_err(|_| Denied::Invalid)?;
+        ensure!(bot.to_string() == peer, Denied::Invalid);
+        Ok(self.bot_contact(bot)?.then_some(true))
+    }
+
+    pub(crate) fn ui_device_views(&self, peer: &str) -> Result<Vec<Value>> {
+        let Some(authority) = self.ui_authority(peer)? else {
+            return Ok(vec![]);
+        };
+        let mut views = if authority {
+            self.ui_views(peer, self.account.id)?
+        } else {
+            self.ui_replicas(peer)?
+        };
+        let mut stmt = self.db.prepare_cached(
+            "SELECT approved,alerts,event,seen FROM bot_ui_preferences WHERE peer=? AND id=?",
+        )?;
+        for view in &mut views {
+            let id = view["id"].as_str().context("Missing bot view identifier")?;
+            let (placement, alerts, event, seen): (Option<bool>, Option<bool>, i64, i64) = stmt
+                .query_row(params![peer, id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .optional()?
+                .unwrap_or_default();
+            let can_approve = authority && tab(view);
+            let visible = !can_approve || placement.unwrap_or(!peer.starts_with("group:"));
+            view["canApprove"] = json!(can_approve);
+            view["approved"] = json!(visible);
+            view["alerts"] = json!(alerts.unwrap_or(view["surface"] == "message"));
+            view["unread"] = json!(visible && event > seen);
+            view["notify"] = json!(visible && event == device_view_revision(view)?);
+        }
+        Ok(views)
+    }
+
+    fn ui_placement(&self, peer: &str, id: &str, view: &Value, enabled: bool) -> Result<()> {
+        ensure!(view["canApprove"] == true, Denied::Owner);
+        if approved(view) == enabled {
+            return Ok(());
+        }
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO bot_ui_preferences(peer,id,approved) VALUES(?,?,?)
+             ON CONFLICT(peer,id) DO UPDATE SET approved=excluded.approved,event=0",
+            params![peer, id, enabled],
+        )?;
+        if !enabled {
+            self.ui_clear_alert(id)?;
+            tx.execute(
+                "DELETE FROM bot_ui_selected WHERE peer=? AND id=?",
+                [peer, id],
+            )?;
+        }
+        if peer.starts_with("group:") {
+            self.owner(peer)?;
+            self.ui_publish_group(peer, None, id, device_view_revision(view)?, false)?;
+        }
+        advance(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn ui_seen(&self, peer: &str, id: &str, revision: i64, view: &Value) -> Result<()> {
+        ensure!(
+            approved(view) && (1..=device_view_revision(view)?).contains(&revision),
+            Denied::BotUnavailable
+        );
+        let tx = self.db.unchecked_transaction()?;
+        // A delayed acknowledgement must not clear a newer badge or alert.
+        if tx.execute(
+            "UPDATE bot_ui_preferences SET seen=?3 WHERE peer=?1 AND id=?2
+             AND event>seen AND event<=?3",
+            params![peer, id, revision],
+        )? > 0
+        {
+            self.ui_clear_alert(id)?;
+            advance(&tx)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn bot_ui_request(&self, token: &str, request: Request) -> Result<Value> {
+        let Request { peer, command } = request;
+        let (device, mut ack): (String, i64) = self
+            .db
+            .query_row(
+                "SELECT d.id,coalesce(a.ack,0) FROM devices d LEFT JOIN bot_ui_acks a
+             ON a.device=d.id AND a.peer=? WHERE d.digest=?",
+                params![peer, digest(token.as_bytes())],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Denied::Auth)?;
+        ensure!(!peer.is_empty() && peer.len() <= 128, Denied::Invalid);
+        let mut views = self.ui_device_views(&peer)?;
+        match command {
+            Command::Sync {} => (),
+            Command::Invoke(action) => {
+                let view = find(&views, &action.id)?;
+                ensure!(approved(view), Denied::BotUnavailable);
+                if self.ui_authority(&peer)? == Some(true) {
+                    self.ui_invoke(&peer, self.account.id, action)?;
+                } else {
+                    self.ui_remote_invoke(&peer, action)?;
+                }
+            }
+            Command::Approve { id, enabled } => {
+                ensure!(self.ui_authority(&peer)? == Some(true), Denied::Owner);
+                self.ui_placement(&peer, &id, find(&views, &id)?, enabled)?;
+                views = self.ui_device_views(&peer)?;
+            }
+            Command::Seen { id, revision } => {
+                self.ui_seen(&peer, &id, revision, find(&views, &id)?)?;
+                views = self.ui_device_views(&peer)?;
+            }
+            Command::Select { seq, .. } | Command::Alerts { seq, .. } => {
+                ensure!((1..(1_i64 << 53)).contains(&seq), Denied::Invalid);
+                // A lost response must not let an old retry undo another
+                // paired device's subsequent explicit choice.
+                if seq > ack {
+                    let tx = self.db.unchecked_transaction()?;
+                    let changed = match command {
+                        Command::Select { id: Some(id), .. } => {
+                            let view = find(&views, &id)?;
+                            ensure!(tab(view) && approved(view), Denied::BotUnavailable);
+                            tx.execute(
+                                "INSERT INTO bot_ui_selected(peer,id) VALUES(?,?)
+                                 ON CONFLICT(peer) DO UPDATE SET id=excluded.id WHERE id<>excluded.id",
+                                params![peer,id],
+                            )?
+                        }
+                        Command::Select { id: None, .. } => {
+                            ensure!(self.ui_authority(&peer)?.is_some(), Denied::BotUnavailable);
+                            tx.execute("DELETE FROM bot_ui_selected WHERE peer=?", [&peer])?
+                        }
+                        Command::Alerts { id, enabled, .. } => {
+                            let view = find(&views, &id)?;
+                            ensure!(approved(view), Denied::BotUnavailable);
+                            if !enabled {
+                                self.ui_clear_alert(&id)?;
+                            }
+                            tx.execute(
+                                "INSERT INTO bot_ui_preferences(peer,id,alerts) VALUES(?,?,?)
+                                 ON CONFLICT(peer,id) DO UPDATE SET alerts=excluded.alerts
+                                 WHERE alerts IS NOT excluded.alerts",
+                                params![peer, id, enabled],
+                            )?
+                        }
+                        _ => unreachable!(),
+                    };
+                    if changed > 0 {
+                        advance(&tx)?;
+                    }
+                    tx.execute(
+                        "INSERT INTO bot_ui_acks(device,peer,ack) VALUES(?,?,?)
+                         ON CONFLICT(device,peer) DO UPDATE SET ack=excluded.ack",
+                        params![device, peer, seq],
+                    )?;
+                    tx.commit()?;
+                    ack = seq;
+                    views = self.ui_device_views(&peer)?;
+                }
+            }
+        }
+        let selected: Option<String> = self
+            .db
+            .query_row(
+                "SELECT id FROM bot_ui_selected WHERE peer=?",
+                [&peer],
+                |r| r.get(0),
+            )
+            .optional()?
+            .filter(|id: &String| {
+                views
+                    .iter()
+                    .any(|v| v["id"] == id.as_str() && tab(v) && approved(v))
+            });
+        Ok(
+            json!({"ok":true, "revision":revision(&self.db)?, "selected":selected, "ack":ack, "views":views}),
+        )
+    }
+}

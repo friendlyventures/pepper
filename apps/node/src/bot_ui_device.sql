@@ -1,0 +1,62 @@
+-- This revision is for the account's devices. Never advance a transcript
+-- cursor for a tab update or a view acknowledgement.
+CREATE TABLE IF NOT EXISTS bot_ui_clock(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO bot_ui_clock VALUES(1,0);
+CREATE TABLE IF NOT EXISTS bot_ui_selected(
+ peer TEXT PRIMARY KEY, id TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS bot_ui_acks(
+ device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+ peer TEXT NOT NULL, ack INTEGER NOT NULL, PRIMARY KEY(device,peer)
+) STRICT, WITHOUT ROWID;
+-- IDs are immutable per publishing grant; different actors' copies are separate.
+-- Null alerts and approval use the surface's default.
+CREATE TABLE IF NOT EXISTS bot_ui_preferences(
+ peer TEXT NOT NULL, id TEXT NOT NULL, alerts INTEGER, approved INTEGER,
+ event INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(peer,id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS bot_ui_retire AFTER INSERT ON retirement BEGIN
+ DELETE FROM bot_ui_selected;
+ DELETE FROM bot_ui_preferences;
+ DELETE FROM bot_ui_acks;
+END;
+-- Ignore old device retries via the retained ack, even across a membership
+-- change. A rejoin must not restore last visit or personal event state.
+CREATE TRIGGER IF NOT EXISTS bot_ui_membership AFTER UPDATE OF grant,state ON group_chats
+ WHEN (NEW.grant<>OLD.grant OR NEW.state<>OLD.state)
+ AND EXISTS(SELECT 1 FROM group_bots WHERE group_id=OLD.id) BEGIN
+ DELETE FROM bot_ui_selected WHERE peer=OLD.id;
+ DELETE FROM bot_ui_preferences WHERE peer=OLD.id;
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_leave AFTER DELETE ON group_chats BEGIN
+ DELETE FROM bot_ui_selected WHERE peer=OLD.id;
+ DELETE FROM bot_ui_preferences WHERE peer=OLD.id;
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+-- Bot access and profile changes also invalidate the clients' snapshots.
+CREATE TRIGGER IF NOT EXISTS bot_ui_seat AFTER UPDATE ON group_bots
+ WHEN NEW.active<>OLD.active OR NEW.name<>OLD.name OR NEW.epoch<>OLD.epoch OR
+ ((NEW.status IN ('offline','connected'))<>(OLD.status IN ('offline','connected'))) BEGIN
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_destination AFTER DELETE ON group_bot_destinations BEGIN
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_contact AFTER UPDATE ON bot_contacts
+ WHEN NEW.blocked<>OLD.blocked OR NEW.assigned<>OLD.assigned OR NEW.name<>OLD.name OR
+ ((NEW.status IN ('offline','connected'))<>(OLD.status IN ('offline','connected'))) BEGIN
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_access AFTER UPDATE OF revision ON bot_access
+ WHEN NEW.revision<>OLD.revision BEGIN
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_unassign AFTER DELETE ON bot_access BEGIN
+ DELETE FROM bot_ui_selected WHERE peer=OLD.id;
+ DELETE FROM bot_ui_preferences WHERE peer=OLD.id;
+ UPDATE bot_ui_clock SET revision=revision+1;
+END;

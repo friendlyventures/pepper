@@ -37,6 +37,8 @@ pub(crate) mod calls;
 mod deletions;
 #[path = "drafts.rs"]
 mod drafts;
+#[path = "bot_ui_device.rs"]
+pub(crate) mod bot_ui_device;
 #[path = "edits.rs"]
 mod edits;
 #[path = "mentions.rs"]
@@ -344,6 +346,8 @@ pub struct Page {
     pub media_quality: Option<media_quality::Snapshot>,
     #[serde(rename = "draftRevision", skip_serializing_if = "Option::is_none")]
     pub draft_revision: Option<i64>,
+    #[serde(rename = "botUiRevision", skip_serializing_if = "Option::is_none")]
+    pub bot_ui_revision: Option<i64>,
     #[serde(rename = "canLinkPreview")]
     pub can_link_preview: bool,
     #[serde(rename = "canRichLinkPreview")]
@@ -940,6 +944,7 @@ impl Store {
             )?;
         }
         reactions::initialize_ranking(&db)?;
+        db.execute_batch(bot_ui_device::SCHEMA)?;
         db.execute_batch(forward::SCHEMA)?;
         db.execute_batch(images::FALLBACK_SCHEMA)?;
         if !db.column_exists(None, "account", "hide_forward_sender")? {
@@ -1548,6 +1553,7 @@ impl Store {
             news: None,
             media_quality: None,
             draft_revision: None,
+            bot_ui_revision: None,
             can_link_preview: true,
             can_rich_link_preview: true,
             can_saved_link_preview: true,
