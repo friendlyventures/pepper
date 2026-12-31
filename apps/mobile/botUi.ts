@@ -25,11 +25,17 @@ export type BotView = {
   alerts: boolean;
   approved: boolean;
   canApprove: boolean;
+  /** May be offered to a group creator. This flag alone never hides Chat. */
+  supportsAppOnly?: boolean;
+  /** Confirmed by the authenticated home node for this conversation. */
+  appOnly?: boolean;
 };
 
 export type BotConversation = {
   tabs: BotView[];
   selected?: BotView;
+  /** Takes precedence over temporary Chat navigation and the saved selection. */
+  appOnly?: BotView;
   keyboards: BotView[];
   messages: BotView[];
   approvals: BotView[];
@@ -43,6 +49,7 @@ export type BotConversation = {
   consume: (view: BotView) => boolean;
   alerts: (view: BotView, enabled: boolean) => void;
   approve: (view: BotView, enabled: boolean) => Promise<void>;
+  setAppOnly: (view: BotView, enabled: boolean) => Promise<void>;
   invoke: (view: BotView, actionId: string, fields?: Record<string, string>) => Promise<void>;
 };
 
@@ -59,6 +66,6 @@ export type BotCommand = { peer: string } & (
   | BotPreference
   | { action: 'sync' }
   | { action: 'seen'; id: string; revision: number }
-  | { action: 'approve'; id: string; enabled: boolean }
+  | { action: 'approve' | 'appOnly'; id: string; enabled: boolean }
   | { action: 'invoke'; id: string; revision: number; requestId: string; actionId: string; fields: Record<string, string> }
 );
