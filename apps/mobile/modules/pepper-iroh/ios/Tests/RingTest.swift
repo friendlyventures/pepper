@@ -121,11 +121,31 @@ import Foundation
     func fresh() -> RingState { RingState(invite: invite, received: now) }
     let resolving = RingState.Status(state: .resolving, callId: nil, expiresAt: invite.expires)
     let ringing = RingState.Status(state: .ringing, callId: id, expiresAt: invite.expires, peer: hex)
+    // Neither an unverified push nor a missing report grants a mode update.
+    // A quick audio answer may already be in flight when the video offer resolves.
+    let video = try JSONDecoder().decode(RingState.Status.self, from: Data(
+      #"{"state":"ringing","callId":"\#(id)","expiresAt":\#(invite.expires),"peer":"\#(hex)","video":true}"#.utf8))
+    for reportFirst in [true, false] {
+      var offer = fresh()
+      precondition(offer.genericTitle == "Pepper call")
+      precondition(offer.takeModeUpdate(reported: reportFirst) == nil)
+      precondition(offer.advance(video, now: now, elapsed: 0, allowed: true) == .wait)
+      if !reportFirst { precondition(offer.takeModeUpdate(reported: false) == nil) }
+      precondition(offer.takeModeUpdate(reported: true) == true)
+      precondition(offer.genericTitle == "Pepper video call")
+      precondition(offer.takeModeUpdate(reported: true) == nil && !offer.activated)
+    }
+    var early = fresh()
+    precondition(early.answer(now: now))
+    precondition(early.advance(video, now: now, elapsed: 0, allowed: true) == .wait)
+    precondition(early.takeModeUpdate(reported: true) == true && !early.activated)
     var visible = fresh()
     var receipts = 0
     func send() -> Bool { receipts += 1; return true }
     visible.confirmPresentation(reported: true, send: send)
     precondition(visible.advance(ringing, now: now, elapsed: 0, allowed: true) == .wait)
+    precondition(visible.takeModeUpdate(reported: true) == false)
+    precondition(visible.genericTitle == "Pepper voice call")
     visible.confirmPresentation(reported: false, send: send)
     var answered = visible
     precondition(answered.answer(now: now))

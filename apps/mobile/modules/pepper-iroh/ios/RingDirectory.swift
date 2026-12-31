@@ -113,7 +113,8 @@ extension AppleRing {
 
   private func rename(_ session: RingCall, _ name: String?) {
     let update = CXCallUpdate()
-    update.localizedCallerName = name ?? "Pepper voice call"
+    update.localizedCallerName = name ?? session.state.genericTitle
+    update.hasVideo = session.state.reportedVideo == true
     provider.reportCall(with: session.uuid, updated: update)
     session.named = name != nil
   }

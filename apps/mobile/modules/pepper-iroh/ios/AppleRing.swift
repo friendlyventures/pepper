@@ -62,7 +62,7 @@ final class AppleRing: NSObject, PKPushRegistryDelegate {
     let config = CXProviderConfiguration()
     config.maximumCallGroups = 1
     config.maximumCallsPerCallGroup = 1
-    config.supportsVideo = false
+    config.supportsVideo = AppleVisualSession.supported
     config.supportedHandleTypes = [.generic]
     config.includesCallsInRecents = false
     provider = CXProvider(configuration: config)
