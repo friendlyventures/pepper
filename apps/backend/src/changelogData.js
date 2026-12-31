@@ -1,6 +1,31 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'bot-apps',
+    builds: { ios: '1.1.17 · Internal TestFlight build 36', android: '1.1.17 · Google Play internal build 26', mac: '1.1.42', windows: '1.1.38', linux: '1.1.14' },
+    changes: [
+      'Open a feed or dashboard beside Chat. Pepper remembers your tab across paired devices.',
+      'Bots can also open as standalone apps. Group creators can choose App only in group info and restore Chat later without losing history.',
+      'Use buttons in a message or open the bot keyboard from an empty message field. Personal results are marked Only you.',
+      'Bot apps require Pepper Node 1.1.11 or later and a compatible bot.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'menu-return',
+    builds: { ios: '1.1.17 · Internal TestFlight build 36', android: '1.1.17 · Google Play internal build 26', mac: '1.1.42', windows: '1.1.38', linux: '1.1.14' },
+    changes: [
+      'After opening a conversation from Calls or Contacts, go back to the same spot in the list.',
+      'Search Contacts on a phone or tablet.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'node-bot-apps', builds: { node: '1.1.11' },
+    changes: [
+      'Authorized bots can publish interactive pages and messages, receive button taps and send personal updates to individual group members.',
+      'Group creators approve bot tabs and can choose to show just the app. Members on older nodes may still send chat messages.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'chat-recovery',
     builds: { ios: '1.1.16 · Internal TestFlight build 35', android: '1.1.16 · Google Play internal build 25', mac: '1.1.41', windows: '1.1.37', linux: '1.1.13' },
     changes: [
