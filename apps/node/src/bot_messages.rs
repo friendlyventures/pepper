@@ -1031,7 +1031,7 @@ impl Store {
         Ok(message)
     }
 
-    fn insert_bot_dm(
+    pub(super) fn insert_bot_dm(
         &self,
         bot: EndpointId,
         source: Option<Uuid>,

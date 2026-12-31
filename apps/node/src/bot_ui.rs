@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS bot_ui_views(
  notify INTEGER NOT NULL,updated INTEGER NOT NULL,
  UNIQUE(peer,actor,bot,surface,view_id,scope,member)
 );
+-- A compact receipt follows the immutable DM (including its deletion marker).
+-- Never duplicate the story if its UI has rolled out of the recent-card window.
+CREATE TABLE IF NOT EXISTS bot_ui_archive(
+ bot TEXT NOT NULL,key_digest BLOB NOT NULL,message TEXT NOT NULL,
+ PRIMARY KEY(bot,key_digest), FOREIGN KEY(bot,message) REFERENCES messages(sender,id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS bot_ui_message ON bot_ui_archive(bot,message);
+CREATE TRIGGER IF NOT EXISTS erase_bot_ui_message AFTER INSERT ON dm_deletions BEGIN
+ DELETE FROM bot_ui_views WHERE id=NEW.id AND bot=NEW.sender AND peer=NEW.sender;
+END;
 CREATE TABLE IF NOT EXISTS bot_ui_keyboard_requests(
  id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,request TEXT NOT NULL,created INTEGER NOT NULL
 ) STRICT;
@@ -34,6 +44,7 @@ CREATE TABLE IF NOT EXISTS bot_ui_actions(
 );
 CREATE TRIGGER IF NOT EXISTS erase_bot_ui AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_ui_actions;
+ DELETE FROM bot_ui_archive;
  DELETE FROM bot_ui_requests;
  DELETE FROM bot_ui_views;
 END;
@@ -235,6 +246,8 @@ impl Store {
         drop(hub.worker_grant(session)?);
         let bot = session.id;
         let tx = self.db.unchecked_transaction()?;
+        let archive = view["archive"] == true;
+        ensure!(!archive || target == "owner", Denied::Invalid);
         let open = view["open"] == true;
         let (dest, actor, live) = self.ui_target(bot, target, open)?;
         ensure!(actor.is_none() || view["surface"] != "tab", Denied::Invalid);
@@ -265,8 +278,39 @@ impl Store {
              WHERE peer=? AND actor=? AND bot=? AND surface=? AND view_id=? AND scope=? AND member=?",
             params![live.peer,who,bot.to_string(),surface,key,live.scope,live.member],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
-        let (id, mut revision, old) =
+        let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        if !withdraw && target == "owner" && surface == "message" {
+            if revision > 0 {
+                let old_view: Value = serde_json::from_str(&old)?;
+                ensure!((old_view["archive"] == true) == archive, Denied::Invalid);
+            } else {
+                // Reject stale republishing after withdrawal, eviction or deletion, even if the
+                // worker changes request IDs. Do not retain a second copy of the message body.
+                let key_digest = digest(key.as_bytes());
+                ensure!(
+                    !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bot_ui_archive WHERE bot=? AND key_digest=?)",
+                        params![bot.to_string(), key_digest],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    Denied::BotUnavailable
+                );
+                if archive {
+                    ensure!(notify, Denied::Invalid);
+                    let fallback = view["fallback"].as_str().ok_or(Denied::Invalid)?;
+                    let message = self.insert_bot_dm(bot, None, fallback, None)?;
+                    self.remember_bot_request(bot, message, session.generation, request)?;
+                    id = message.to_string();
+                    tx.execute(
+                        "INSERT INTO bot_ui_archive VALUES(?,?,?)",
+                        params![bot.to_string(), key_digest, id],
+                    )?;
+                }
+            }
+        }
+        // The archived DM owns its only alert, unread entry and push.
+        let notify = notify && !archive;
         if withdraw {
             ensure!(revision > 0, Denied::BotUnavailable);
             revision += 1;

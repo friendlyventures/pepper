@@ -177,3 +177,55 @@ async fn private_grants_do_not_cross_group_members_or_renewed_memberships() -> R
     assert!(store.ui_invoke(&group, me, vote(&card)).is_err());
     Ok(())
 }
+
+#[test]
+fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let peer = bot.to_string();
+    let me = store.account.id;
+    let mut card = sample();
+    card["archive"] = json!(true);
+    let first = card.clone();
+    let key = "a".repeat(64);
+    assert!(
+        store
+            .publish_ui(&session, &key, "owner", &card, false)
+            .is_err()
+    );
+    assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    assert!(
+        store
+            .publish_ui(&session, &"c".repeat(64), "owner", &sample(), true)
+            .is_err()
+    );
+    card["title"] = json!("Saved");
+    card["fallback"] = json!("UI updated");
+    assert_eq!(
+        store.publish_ui(&session, &"b".repeat(64), "owner", &card, false)?,
+        2
+    );
+    let messages = store.sync(0)?.messages;
+    assert_eq!(messages.len(), 1);
+    let m = &messages[0];
+    assert_eq!(m.sender, bot);
+    assert_eq!(m.body, first["fallback"]);
+    let v = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(v["id"], m.id.to_string());
+    assert_eq!(v["archive"], true);
+    assert_eq!(v["notify"], false);
+    store.delete_message(serde_json::from_value(
+        json!({"sender":bot,"id":m.id,"scope":"me"}),
+    )?)?;
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert_eq!(store.publish_ui(&session, &key, "owner", &first, true)?, 1);
+    assert!(
+        store
+            .publish_ui(&session, &"d".repeat(64), "owner", &first, true)
+            .is_err()
+    );
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert!(store.sync(0)?.messages.is_empty());
+    Ok(())
+}

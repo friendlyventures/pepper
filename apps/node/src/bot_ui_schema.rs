@@ -169,11 +169,17 @@ impl<'a> Form<'a> {
 }
 
 pub(crate) fn valid_ui_view(v: &Value) -> bool {
-    only(v, &["id", "surface", "title", "fallback", "blocks", "open"])
-        && id(&v["id"])
+    only(
+        v,
+        &[
+            "id", "surface", "title", "fallback", "blocks", "open", "archive",
+        ],
+    ) && id(&v["id"])
         && matches!(v["surface"].as_str(), Some("tab" | "message" | "keyboard"))
         && label(&v["title"])
         && text(&v["fallback"], 4096)
+        && v.get("archive")
+            .is_none_or(|a| a == true && v["surface"] == "message" && text(&v["fallback"], 4000))
         && v.get("open")
             .is_none_or(|o| o.is_boolean() && v["surface"] == "keyboard")
         && serde_json::to_vec(v).is_ok_and(|b| b.len() <= 48 * 1024)
