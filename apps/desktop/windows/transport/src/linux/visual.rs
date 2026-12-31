@@ -14,7 +14,7 @@ use std::{
 };
 
 // The decoder boundary is identical to Windows: in-band SPS/PPS, bounded
-// progressive Constrained Baseline, dimensions must match the envelope.
+// progressive Baseline, dimensions must match the envelope.
 #[path = "../visual/annex_b.rs"]
 mod annex_b;
 use annex_b::{MAX_UNIT, Size};

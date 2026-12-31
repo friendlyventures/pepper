@@ -71,14 +71,37 @@ impl Bits {
     }
 }
 
-fn dimensions(sps: &[u8]) -> Option<Size> {
-    // Constrained Baseline, 4:2:0, progressive only.
-    if *sps.get(1)? != 66 || sps.get(2)? & 0x40 == 0 {
+fn baseline_pps(pps: &[u8], sps_id: u32) -> Option<()> {
+    let mut bits = Bits::new(pps.get(1..)?);
+    if bits.ue()? > 255 || bits.ue()? != sps_id || bits.bit()? != 0 {
+        return None; // Missing sequence or CABAC.
+    }
+    bits.bit()?; // bottom_field_pic_order_in_frame_present_flag
+    (bits.ue()? == 0).then_some(()) // Single slice group.
+}
+
+enum Direction {
+    Receive,
+    Send,
+}
+
+fn dimensions(sps: &[u8], pps: &[u8], direction: Direction) -> Option<Size> {
+    // VideoToolbox can emit Baseline (42 00) instead of Constrained
+    // Baseline (42 c0). Both use the same progressive 4:2:0 geometry
+    // below. Keep sending Constrained Baseline to older peers.
+    if *sps.get(1)? != 66 {
         return None;
     }
     let mut bits = Bits::new(sps.get(4..)?);
-    if bits.ue()? > 31 || bits.ue()? > 12 {
+    let id = bits.ue()?;
+    if id > 31 || bits.ue()? > 12 {
         return None;
+    }
+    if sps[2] & 0x40 == 0 {
+        if matches!(direction, Direction::Send) || sps[2] & 3 != 0 {
+            return None;
+        }
+        baseline_pps(pps, id)?;
     }
     match bits.ue()? {
         0 => {
@@ -128,22 +151,22 @@ fn dimensions(sps: &[u8]) -> Option<Size> {
 }
 
 #[derive(Default)]
-struct Units {
+struct Units<'a> {
     count: usize,
-    sps: Option<Size>,
-    pps: bool,
+    sps: Option<&'a [u8]>,
+    pps: Option<&'a [u8]>,
     idr: Option<bool>,
 }
 
-impl Units {
-    fn push(&mut self, unit: &[u8]) -> Option<()> {
+impl<'a> Units<'a> {
+    fn push(&mut self, unit: &'a [u8]) -> Option<()> {
         self.count += 1;
         if self.count > 256 || unit.len() < 2 || unit[0] & 0x80 != 0 {
             return None;
         }
         match unit[0] & 31 {
-            7 if self.idr.is_none() && self.sps.is_none() => self.sps = Some(dimensions(unit)?),
-            8 if self.idr.is_none() && !self.pps => self.pps = true,
+            7 if self.idr.is_none() && self.sps.is_none() => self.sps = Some(unit),
+            8 if self.idr.is_none() && self.pps.is_none() => self.pps = Some(unit),
             1 | 5 => {
                 let idr = unit[0] & 31 == 5;
                 if self.idr.replace(idr).is_some_and(|prior| prior != idr) {
@@ -156,7 +179,7 @@ impl Units {
         Some(())
     }
 
-    fn parse(packet: &[u8]) -> Option<Self> {
+    fn parse(packet: &'a [u8]) -> Option<Self> {
         if packet.len() > MAX_UNIT {
             return None;
         }
@@ -183,29 +206,39 @@ impl Units {
         units.push(&packet[start..packet.len() - zeros])?;
         Some(units)
     }
+
+    fn matches(&self, size: Size, keyframe: bool, direction: Direction) -> bool {
+        if self.idr != Some(keyframe) || !size.valid() {
+            return false;
+        }
+        match (keyframe, self.sps, self.pps) {
+            (true, Some(sps), Some(pps)) => dimensions(sps, pps, direction) == Some(size),
+            (false, None, None) => true,
+            _ => false,
+        }
+    }
 }
 
 pub fn validate(packet: &[u8], size: Size, keyframe: bool) -> bool {
-    Units::parse(packet).is_some_and(|u| {
-        u.idr == Some(keyframe)
-            && u.pps == keyframe
-            && u.sps == keyframe.then_some(size)
-            && size.valid()
-    })
+    Units::parse(packet).is_some_and(|u| u.matches(size, keyframe, Direction::Receive))
 }
 
 // Some encoders advertise SPS/PPS out of band. Pepper needs them in every IDR.
 pub fn encoded(mut bytes: Vec<u8>, size: Size, header: &[u8]) -> Option<(Vec<u8>, bool)> {
     let units = Units::parse(&bytes)?;
     let key = units.idr?;
-    if key && units.sps.is_none() && !units.pps {
+    let units = if key && units.sps.is_none() && units.pps.is_none() {
         if header.is_empty() || header.len() > MAX_UNIT - bytes.len() {
             return None;
         }
         bytes.splice(..0, header.iter().copied());
-        return validate(&bytes, size, true).then_some((bytes, true));
-    }
-    (units.pps == key && units.sps == key.then_some(size) && size.valid()).then_some((bytes, key))
+        Units::parse(&bytes)?
+    } else {
+        units
+    };
+    units
+        .matches(size, key, Direction::Send)
+        .then_some((bytes, key))
 }
 
 // Synthetic red 160x90 from libx264 Baseline (no SEI). Six padded luma lines.
@@ -220,9 +253,56 @@ pub const RED: &[u8] = &[
     0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x5d, 0x78,
 ];
 
+// Synthetic red 192x108 from Apple VideoToolbox Baseline (no SEI).
+#[cfg(test)]
+pub const APPLE_RED: &[u8] = &[
+    0x00, 0x00, 0x00, 0x01, 0x27, 0x42, 0x00, 0x14, 0xab, 0x41, 0x87, 0xfd, 0xa0, 0x00, 0x00, 0x00,
+    0x01, 0x28, 0xce, 0x3c, 0x80, 0x00, 0x00, 0x01, 0x25, 0xb8, 0x20, 0x00, 0x8f, 0xff, 0xff, 0xe0,
+    0x8a, 0x28, 0x00, 0x08, 0x5a, 0xf8, 0xe0, 0x00, 0x22, 0x77, 0x1c, 0x00, 0x04, 0xf7, 0xaf, 0xbe,
+    0xfb, 0xef, 0xbe, 0xfb, 0xef, 0xbe, 0xfa, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba,
+    0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb,
+    0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+    0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xbc,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apple_baseline_is_receive_only_and_still_checks_the_sps() {
+        let size = Size {
+            width: 192,
+            height: 108,
+        };
+        assert!(validate(APPLE_RED, size, true));
+        assert!(!validate(
+            APPLE_RED,
+            Size {
+                height: 112,
+                ..size
+            },
+            true
+        ));
+        assert!(!validate(APPLE_RED, size, false));
+        assert!(encoded(APPLE_RED.to_vec(), size, &[]).is_none());
+        let (header, idr) = APPLE_RED.split_at(21);
+        assert!(encoded(idr.to_vec(), size, header).is_none());
+
+        for (index, value) in [
+            (5, 77),    // Main
+            (5, 100),   // High
+            (6, 1),     // reserved bit
+            (18, 0xa0), // wrong SPS
+            (18, 0xee), // CABAC
+            (18, 0xc4), // more than one slice group
+        ] {
+            let mut invalid = APPLE_RED.to_vec();
+            invalid[index] = value;
+            assert!(!validate(&invalid, size, true));
+        }
+    }
+
     #[test]
     fn cropped_sps_must_agree_with_declared_geometry_and_picture_kind() {
         let (header, idr) = RED.split_at(37);

@@ -1,5 +1,10 @@
 //! Electron keeps one process alive for its entire session. Only the host's
 //! stdin/stdout pipes carry credentials, messages and URLs.
+
+// The Windows PR checks run without the optional Media Foundation features.
+#[cfg(all(test, windows, not(feature = "visual")))]
+#[path = "visual/annex_b.rs"]
+mod annex_b;
 #[cfg(any(
     test,
     all(windows, feature = "voice"),
