@@ -20,6 +20,7 @@ const Overlay = (Platform.OS === 'ios' || Platform.OS === 'android')
   : null;
 
 type Prepare = (item: Message, tag?: number | null) => Promise<((success: boolean) => void) | undefined>;
+export const DeletingClip = createContext(false);
 export const MessageDust = createContext<Prepare | null>(null);
 
 export function useDeletionEffects(thread: readonly AlbumRow[], active: boolean, hasNewer: boolean,
