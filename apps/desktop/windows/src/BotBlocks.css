@@ -18,6 +18,7 @@
 .bot-blocks :is(.bb-grid, .bb-row) { flex-wrap: wrap; }
 .bot-blocks .bb-grid > * { flex: 1 1 124px; min-width: 0; }
 .bot-blocks .bb-row > * { flex: 1 1 86px; min-width: 0; }
+.bot-blocks .bb-row > .bb-field:has(> [role=link]) { flex-basis: 116px; }
 .bot-blocks .bb-axis { align-items: center; justify-content: space-between; }
 .bot-blocks .bb-axis > span + span { text-align: end; }
 .bot-blocks :is(.bb-title, .bb-text, .bb-value) { white-space: pre-wrap; user-select: text; }

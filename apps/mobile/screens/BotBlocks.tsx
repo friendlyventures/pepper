@@ -26,7 +26,7 @@ function Block({ block, path, form, c }: Item & Context) {
     case 'stack': case 'row': case 'grid': {
       const wrap = block.type !== 'stack';
       return <View style={wrap ? s.wrap : s.stack}>
-        {block.blocks.map((child, i) => <View key={i} style={wrap && (block.type === 'grid' ? s.cell : s.item)}>
+        {block.blocks.map((child, i) => <View key={i} style={wrap && (block.type === 'grid' ? s.cell : child.type === 'link' ? s.link : s.item)}>
           <Block block={child} path={path + '.' + i} form={form} c={c} />
         </View>)}
       </View>;
@@ -102,7 +102,7 @@ function Block({ block, path, form, c }: Item & Context) {
           disabled={disabled} focusable={!disabled} onPress={() => void form.press(path, block)}
           style={({ pressed }) => [s.control, s.grow, { backgroundColor: primary ? c.primary : c.panel,
             borderColor: primary ? c.primary : c.line, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
-          <Text style={[s.action, { color: ink, opacity: busy ? 0 : 1 }]}>{block.label}{block.type === 'link' && ' ↗'}</Text>
+          <Text style={[s.action, { color: ink, opacity: busy ? 0 : 1 }]}>{block.label}{block.type === 'link' && '\u00a0↗'}</Text>
           {busy && <ActivityIndicator style={StyleSheet.absoluteFill} color={ink} />}
           {block.type === 'link' && <Text style={[label, { textAlign: 'center' }]}>{linkHost(block.url)}</Text>}
         </Pressable>
@@ -165,6 +165,7 @@ const s = StyleSheet.create({
   shrink: { flexShrink: 1 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   item: { flexBasis: 86, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  link: { flexBasis: desktop ? 116 : 130, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   cell: { flexBasis: 124, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   panel: { borderRadius: 14, gap: 4, padding: 12, flexGrow: 1, borderWidth: StyleSheet.hairlineWidth },
   label: { fontSize: desktop ? 12 : 13, lineHeight: desktop ? 16 : 18, fontWeight: '500' },

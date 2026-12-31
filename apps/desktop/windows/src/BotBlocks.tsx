@@ -66,7 +66,7 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
         <button type="button" role={block.type === 'link' ? 'link' : undefined} className="bb-control"
           disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
           data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
-          {block.label}{block.type === 'link' && <> ↗<span className="bb-caption">{linkHost(block.url)}</span></>}
+          {block.label}{block.type === 'link' && <>&nbsp;↗<span className="bb-caption">{linkHost(block.url)}</span></>}
         </button>
         {confirming && <button className="bb-control" type="button" disabled={form.blocked} onClick={form.cancel}>Cancel</button>}
         {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
