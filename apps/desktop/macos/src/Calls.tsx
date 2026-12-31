@@ -35,7 +35,8 @@ type HistoryProps = {
 
 export function CallHistory({ split, width, ...props }: HistoryProps & { split: boolean; width: number }) {
   const { calls, reduced } = props;
-  const top = useContext(TitleBarHeight) + (calls.current?.minimized ? callStripHeight : 0);
+  // Inbox already places the entire sidebar below a minimized call.
+  const top = useContext(TitleBarHeight);
   const { open, moving, reverse, id, settle } = useHistorySlide(!!calls.historyOpen, reduced);
   if (!open && !moving) return null;
   return <View accessibilityViewIsModal={open && !split} accessibilityElementsHidden={!open}
@@ -50,7 +51,7 @@ export function CallHistory({ split, width, ...props }: HistoryProps & { split: 
   </View>;
 }
 
-function HistoryList({ calls, fromMenu, select, position: session, reduced }: HistoryProps) {
+export function HistoryList({ calls, fromMenu, select, position: session, reduced }: HistoryProps) {
   const c = useColors();
   const { rows, missed, filter, position } = useCallHistory(calls, session);
   const back = usePanelFocus(!!calls.historyOpen);

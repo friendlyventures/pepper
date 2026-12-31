@@ -16,7 +16,9 @@ Keep access to both the node and your passkey. A passkey alone can’t restore a
 
 ## Find Settings and contacts
 
-On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
+Open the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to search for someone, add a contact or share your own link. You can also open **My Profile**, **Saved Messages** and **Calls** from this menu.
+
+If you open a conversation from **Calls** or **Contacts**, use Back to return to that list. Use Back again to return to the menu. On desktop you can also press Escape. **New group** opens a form you can cancel to return to the menu.
 
 ## Open Pepper from a widget
 

@@ -521,8 +521,8 @@ function ShareContact(props: Omit<React.ComponentProps<typeof ContactAction>, 'i
   return <ContactAction {...props} icon="square.and.arrow.up" />;
 }
 
-export function Contacts({ requestsOnly, directory, invitation, close, newGroup, select, ref }: {
-  requestsOnly?: boolean; directory?: boolean; invitation?: Invitation | null; close: () => void;
+export function Contacts({ requestsOnly, directory, fromMenu, invitation, close, newGroup, select, ref }: {
+  requestsOnly?: boolean; directory?: boolean; fromMenu?: boolean; invitation?: Invitation | null; close: () => void;
   newGroup?: () => void; select: (id: string) => void; ref?: React.Ref<() => void>;
 }) {
   const c = useColors();
@@ -541,8 +541,7 @@ export function Contacts({ requestsOnly, directory, invitation, close, newGroup,
     dismiss();
   }
   React.useImperativeHandle(ref, () => leave);
-  const header = <PanelHeader title={title} back={step !== 'list'} disabled={working} close={leave} />;
-  if (!requests) return <>{header}<Note>Contacts are unavailable.</Note></>;
+  const header = <PanelHeader title={title} back={step !== 'list'} fromMenu={fromMenu && listing} disabled={working} close={leave} />;
   if (listing) return <>
     {header}
     <View style={{ paddingHorizontal: 16, paddingBottom: 8, width: '100%', maxWidth: 460, alignSelf: 'center' }}>
@@ -567,7 +566,7 @@ export function Contacts({ requestsOnly, directory, invitation, close, newGroup,
       contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 10, paddingBottom: 16 }}>
       <OverlayScroller />
       <View style={{ width: '100%', maxWidth: 440 }}>
-        {!filter.trim() && <>
+        {requests && !filter.trim() && <>
           {groups && newGroup && <ContactAction icon="person.2.fill" label="New group" disabled={working} onPress={newGroup} />}
           <ContactAction icon="person.badge.plus" label="Add contact" disabled={working}
             onPress={() => { links.clearFeedback(); setStep('add'); }} />
@@ -591,6 +590,7 @@ export function Contacts({ requestsOnly, directory, invitation, close, newGroup,
       </View>
     </ScrollView>
   </>;
+  if (!requests) return <>{header}<Note>Contacts are unavailable.</Note></>;
   const invitations = groups?.invitations.map(invite => <View key={invite.id} style={{ gap: 6 }}>
     <View style={s.row}>
       <Avatar person={invite.inviter} size={32} />

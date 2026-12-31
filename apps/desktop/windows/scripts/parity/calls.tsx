@@ -106,10 +106,23 @@ async function exercise(update: (value: CallActions) => void) {
   await settle();
   if (document.querySelectorAll('.call-contact').length !== 1) throw Error('Expected only missed calls');
   get('.call-contact').click();
+  await settle();
   if (log.pop() !== 'close') throw Error('History must close on navigation');
   update(calls);
   await waitSlide();
   if (get('.win-menu[open]')) throw Error('Choosing a conversation returned to the menu');
+  get('.chat-head [aria-label="Back to Calls"]').click();
+  await settle();
+  if (log.pop() !== 'history') throw Error('Conversation lost its Calls origin');
+  update({ ...calls, historyOpen: true });
+  await waitSlide();
+  if (!get('.call-history [aria-label="Back to menu"]') ||
+    !get('.call-history .win-segments[data-missed=true]')) throw Error('Back lost the Calls filter or menu');
+  get('.call-contact').click();
+  await settle();
+  if (log.pop() !== 'close') throw Error('Re-entering chat did not close history');
+  update(calls);
+  await waitSlide();
   if (get('.chat-head [aria-label="Call River Park"]') || !get('.chat-head .chat-find')) throw Error('Expected profile entry, no handset');
   const editor = get('textarea[aria-label="Message"]') as HTMLTextAreaElement;
   editor.focus();

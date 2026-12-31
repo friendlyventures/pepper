@@ -35,9 +35,12 @@ async function exercise() {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Unsent draft');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await settle();
+      input.setSelectionRange(2, 6);
     }
     if (index === 2) {
-      if (input.value !== 'Unsent draft') throw Error('Draft lost on return');
+      if (input.value !== 'Unsent draft' || input.selectionStart !== 2 || input.selectionEnd !== 6) {
+        throw Error('Draft or its selection lost on return');
+      }
       // The selected row may be offscreen when / expands a rail into search.
       const sidebar = list();
       if (sidebar) sidebar.scrollTop = 261;

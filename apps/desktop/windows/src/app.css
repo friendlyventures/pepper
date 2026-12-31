@@ -295,6 +295,8 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   flex: 1;
 }
 .win-list-content { position: relative; display: flow-root; padding: 0 6px; }
+/* Keep the parked Chats offset when pins resize underneath Calls. */
+.win-sidebar[inert] .win-list { overflow-anchor: none; }
 .win-list, .chat-scroll { container-type: size; scrollbar-width: none; }
 /* Stay in the right margin without reserving a gutter, even while dragging. */
 .win-scrollbar {
@@ -552,7 +554,10 @@ button.win-pending:hover { color: var(--primary); }
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-width: 0;
+  /* During a resize Chromium lays out the old sidebar once before React
+     collapses it. Don't briefly wrap the transcript narrower than the
+     minimum window and let scroll anchoring move the reading position. */
+  min-width: min(100%, 320px);
   background: var(--background);
 }
 @property --profile-progress { syntax: "<number>"; inherits: false; initial-value: 0; }
@@ -626,6 +631,28 @@ button.win-pending:hover { color: var(--primary); }
   @keyframes list-return { from { transform: translateX(-100px); filter: brightness(.765); } }
   @keyframes chat-enter { from { transform: translateX(100%); } }
   @keyframes chat-exit { to { transform: translateX(100%); } }
+  /* The drawer and its backdrop live in the browser's top layer, outside
+     the inbox snapshot. Move the full surface beneath a fixed title bar. */
+  :root:active-view-transition-type(menu) {
+    .win-titlebar { view-transition-name: menu-bar; }
+    &::view-transition-group(menu-bar) { z-index: 1; }
+    &::view-transition-old(root), &::view-transition-new(root) {
+      animation: var(--chat-slide-duration) var(--chat-slide-curve) both;
+      mix-blend-mode: normal;
+    }
+    &:active-view-transition-type(chat-push)::view-transition-new(root) { animation-name: chat-enter; }
+    &:active-view-transition-type(chat-pop)::view-transition-old(root) { animation-name: chat-exit; z-index: 1; }
+  }
+  :root:active-view-transition-type(new-group) {
+    .win-sheet { view-transition-name: group-sheet; }
+    &::view-transition-new(group-sheet), &::view-transition-old(group-sheet) {
+      animation: group-rise 220ms var(--chat-slide-curve) both;
+    }
+    &::view-transition-old(group-sheet) { animation-direction: reverse; }
+  }
+  @keyframes group-rise { from { opacity: 0; transform: translateY(40px); } }
+  :root:active-view-transition .win-menu,
+  :root:active-view-transition .win-menu::backdrop { transition: none; }
   .win-menu { transition: transform .2s var(--ease-out-circ); }
   .win-menu::backdrop { transition: opacity .2s var(--ease-out-circ); }
   .win-menu[data-covered]::before { transition: opacity .185s ease; }

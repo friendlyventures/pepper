@@ -37,7 +37,7 @@
 }
 .call-history-frame[inert] .call-history { transform: translateX(100%); }
 @starting-style {
-  .call-history-frame .call-history { transform: translateX(100%); }
+  :root:not(:active-view-transition) .call-history-frame .call-history { transform: translateX(100%); }
 }
 .call-history {
   height: 100%;

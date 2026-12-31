@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useChat } from '../chatContext';
 import { headerTravel } from '../headerMotion';
+import { useMenuBackLabel } from './MenuPage';
 import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
 import { contactOnline, type Person } from '../model';
@@ -68,6 +69,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const present = !status && contactOnline(contact, chat);
   const margins = useChatHeaderMargins();
   const inlineBack = !split && !vertical;
+  const menuBack = useMenuBackLabel();
   const observe = chat.calls?.observe;
   useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
 
@@ -123,9 +125,10 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     // Report the lowest control that can overlap incoming messages. The
     // inline back button stays fixed even when the contact scrolls away.
     <View ref={inlineBack ? ref : undefined} pointerEvents="box-none" style={[s.overlay, margins]}>
-      {inlineBack && <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
-        {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
-      </ChatBackBadge>}
+      {inlineBack && (menuBack ? <BackButton label={menuBack} iconColor={iconColor} /> :
+        <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
+          {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
+        </ChatBackBadge>)}
       <Animated.View ref={inlineBack || hidden ? undefined : ref}
         pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden}
         importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[s.capsule, lift]}>

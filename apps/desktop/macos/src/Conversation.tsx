@@ -26,6 +26,7 @@ import { useTranscriptTimes } from '../../shared/native/TranscriptTimes';
 import { useMentionPicker } from '../../shared/useMentionPicker';
 import { useEmojiPicker } from '../../shared/useEmojiPicker';
 import { emojiStripHeight, emoticonSend, insertEmoji } from '../../shared/emoji';
+import { rememberSelection, restoredSelection } from '../../shared/draftSelection';
 import { selectionChanged, textChanged, type ComposerInput } from './composerEmoticons';
 import { EmojiStrip } from './EmojiStrip';
 import { editorText, mentionKeys, MentionProfile } from './Mentions';
@@ -1052,14 +1053,14 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   return { Cell, waiting, metrics, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
 }
 
-export function Conversation({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
+export function Conversation({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, backLabel, underMenu, details, sidebar, ref,
   find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: {
   openQuality: (request: QualityRequest) => void;
   preview: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions; closeSearch: () => void;
   searchMatch?: { message: Message; term: string };
   forward?: (messages: readonly Message[]) => void;
   forwarding: boolean;
-  backToSearch: boolean;
+  backToSearch: boolean; backLabel?: string; underMenu: boolean;
   peer: Person; active: boolean; focused: boolean; obscured?: boolean; drafts: Map<string, Draft>;
   initialPosition?: ReadingPosition;
   destination?: BotDestination;
@@ -1130,19 +1131,26 @@ export function Conversation({ peer, destination, active: visible, focused: wind
   }, []);
   // Returning from a profile reuses the existing editor, so autoFocus
   // alone would leave keyboard input without a destination.
-  const wasActive = useRef(active);
+  const wasActive = useRef(active && !underMenu);
   const wasPreparing = useRef(media.preparing);
   useLayoutEffect(() => {
     if (!active) {
       animatingToLatest.current = false;
       media.cancel();
     }
-    if (active && !searchActive && (!wasActive.current || (focused && wasPreparing.current && !media.preparing))) {
+    if (active && !underMenu && !searchActive && (!wasActive.current || (focused && wasPreparing.current && !media.preparing))) {
       field.current?.focus();
+      if (!wasActive.current && !editing) {
+        const saved = drafts.get(peer.id)?.text;
+        if (saved) {
+          const range = restoredSelection(drafts, peer.id, saved);
+          field.current?.setSelection(range.start, range.end);
+        }
+      }
     }
     wasPreparing.current = media.preparing;
-    wasActive.current = active;
-  }, [active, focused, searchActive, media.cancel, media.preparing]);
+    wasActive.current = active && !underMenu;
+  }, [active, focused, searchActive, media.cancel, media.preparing, underMenu, drafts, peer.id, editing]);
   const selection = useRef<{ start: number; end: number } | undefined>(undefined);
   const emoticon = useRef<ComposerInput>({});
   const { inset, editorHeight } = narrow ? compactChat : wideChat;
@@ -1459,9 +1467,10 @@ export function Conversation({ peer, destination, active: visible, focused: wind
   useLayoutEffect(() => {
     selection.current = undefined;
     emoticon.current = {};
-    const end = (editing?.body ?? drafts.get(peer.id)?.text ?? '').length;
-    if (!end) return;
-    field.current?.setSelection(end, end);
+    const text = editing?.body ?? drafts.get(peer.id)?.text ?? '';
+    if (!text) return;
+    const range = editing ? { start: text.length, end: text.length } : restoredSelection(drafts, peer.id, text);
+    field.current?.setSelection(range.start, range.end);
   }, [editing, drafts, peer.id]);
   function endEdit() {
     setEditing(undefined);
@@ -1497,6 +1506,7 @@ export function Conversation({ peer, destination, active: visible, focused: wind
   useImperativeHandle(ref, () => ({
     switchBlocked: picked.active || !!editing || saving || busy || gifs.active,
     position() {
+      if (!editing) rememberSelection(drafts, peer.id, draft.text, selection.current);
       // The first wheel event can be the only scroll sample before ⌘K.
       // Pinning needs two samples to distinguish scrolling from a resize,
       // but for restoration we can use the visible viewport directly.
@@ -1900,8 +1910,8 @@ export function Conversation({ peer, destination, active: visible, focused: wind
     <Animated.View testID="conversation-toolbar" pointerEvents="box-none"
       style={[s.row, { position: 'absolute', top: chatToolbar.top, gap: chatToolbar.gap, left: inset, right: inset, opacity: toolbarOpacity }]}>
       {picked.active ? <SelectionTitle controls={controls} /> : inlineSearch ? null : <>
-      {back && <ChatBackBadge counts={chat.unreadByPeer} peer={peer.id} colors={c} desktop toSearch={backToSearch}>
-        {label => <GlassButton toolbarButton label={label} onPress={back} style={toolbarCircle}>
+      {back && <ChatBackBadge counts={backLabel ? undefined : chat.unreadByPeer} peer={peer.id} colors={c} desktop toSearch={backToSearch}>
+        {label => <GlassButton toolbarButton label={(!backToSearch && backLabel) || label} onPress={back} style={toolbarCircle}>
           <Glyph name="chevron.left" size={16} color={c.primary} />
         </GlassButton>}
       </ChatBackBadge>}
@@ -2026,7 +2036,7 @@ export function Conversation({ peer, destination, active: visible, focused: wind
               <Text style={{ ...textMetrics, color: c.muted }}> Search GIFs</Text>
             </GifHint>}
             {/* NSTextView skips JS key handling during IME composition. */}
-            <TextInput testID="composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && (!searchActive || !!editing)} multiline
+            <TextInput testID="composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && !underMenu && (!searchActive || !!editing)} multiline
               onLayout={prepareEditor} caretHidden={!!emptyGlass}
               {...editorText(value, mentions, peer, account)} editable={active && !saving && !media.preparing} placeholder={flight ? '' : editing?.image || editing?.attachment ||
                 (!editing && (draft.attachment || (peer.bot && draft.images?.length))) ? 'Caption' : 'Message'}

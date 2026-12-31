@@ -1,8 +1,7 @@
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { isCallContact } from '../calling';
 import { callEventLabel } from '../callTimeline';
@@ -10,65 +9,16 @@ import { useChat } from '../chatContext';
 import { isGroupId } from '../groups';
 import type { Person } from '../model';
 import { useChatTimestamp } from '../useChatTimestamp';
-import { CallChooser, CallLayer, CallOptions } from './CallMenu';
+import { CallChooser } from './CallMenu';
 import { useGlobalSearch } from './ChatSearch';
 import { PositionedList } from './ContactSearch';
-import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
-import { actionSize, mediaControl, themedStyles } from './theme';
-import { Avatar, IconButton } from './ui';
+import { themedStyles } from './theme';
+import { Avatar } from './ui';
 
 type Open = (person: Person) => void;
 
-// Split layouts keep the conversation beside the call history. A compact
-// phone presents the same list inside its native navigation stack.
-export function CallHistory({ open, dismiss, width }: { open: Open; dismiss: () => void; width: number }) {
-  const chat = useChat();
-  const { calls } = chat;
-  const { paddingTop, paddingLeft, paddingRight, bottom, fold } = useScreen();
-  const { s, base } = useStyles();
-  const focused = useIsFocused();
-  const reduced = useReducedMotion();
-  const progress = useSharedValue(0);
-  const [closing, setClosing] = useState(false);
-  const finish = useRef(dismiss);
-  useLayoutEffect(() => { finish.current = dismiss; }, [dismiss]);
-  const complete = useCallback(() => finish.current(), []);
-  useLayoutEffect(() => {
-    if (!focused) return;
-    progress.set(withTiming(closing ? 0 : 1, {
-      duration: reduced ? 130 : closing ? 170 : 210, easing: Easing.out(Easing.cubic),
-      reduceMotion: ReduceMotion.Never, // Opacity only when motion is reduced.
-    }, done => { if (done && closing) scheduleOnRN(complete); }));
-  }, [closing, complete, focused, progress, reduced]);
-  const fade = useAnimatedStyle(() => ({ opacity: progress.get() }));
-  const slide = useAnimatedStyle(() => ({
-    transform: [{ translateX: reduced ? 0 : (I18nManager.isRTL ? -1 : 1) * 36 * (1 - progress.get()) }],
-  }));
-  const [target, setTarget] = useState<string>();
-  const person = target && chat.contacts.find(contact => contact.id === target);
-  if (target && (!focused || !person || !isCallContact(chat, person) || calls?.current)) setTarget(undefined);
-  if (!focused) return null;
-  const close = target ? () => setTarget(undefined) : () => setClosing(true);
-  return <CallLayer sheet close={close}>
-    <Animated.View pointerEvents={closing ? 'none' : 'box-none'} style={[s.flex, fade, { paddingLeft, paddingRight }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={close} style={s.shade} />
-      <Animated.View style={[s.panel, slide,
-        { width: fold?.start ?? width, paddingTop, paddingBottom: bottom }]}>
-        <View style={base.bar}>
-          <IconButton name="chevron.left" label="Back to main menu" onPress={close} />
-          <Text accessibilityRole="header" style={[base.title, s.center]}>Calls</Text>
-          <View style={s.spacer} />
-        </View>
-        <HistoryList open={open} split={{ target, setTarget }} />
-      </Animated.View>
-    </Animated.View>
-  </CallLayer>;
-}
-
-export function HistoryList({ open, split }: {
-  open: Open; split?: { target?: string; setTarget: (id?: string) => void };
-}) {
+export function HistoryList({ open }: { open: Open }) {
   const chat = useChat();
   const { calls, contacts } = chat;
   // Only mark history seen while this destination is actually visible.
@@ -89,9 +39,7 @@ export function HistoryList({ open, split }: {
   // A widget can push a conversation while the Android chooser is open.
   // Keep the list mounted for Back, but drop the pending callback on blur.
   const focused = useIsFocused();
-  const [choice, setChoice] = useState<string>();
-  const target = split ? split.target : choice;
-  const setTarget = split?.setTarget ?? setChoice;
+  const [target, setTarget] = useState<string>();
   const timestamp = useChatTimestamp();
   const people = useMemo(() => new Map(contacts.map(person => [person.id, person])), [contacts]);
   const all = useMemo(() => [...(calls?.history ?? [])].sort((a, b) => b.startedAt - a.startedAt), [calls?.history]);
@@ -150,7 +98,7 @@ export function HistoryList({ open, split }: {
         }} />
     </Animated.View>;
   }
-  if (!split && choice && !choose) setChoice(undefined);
+  if (target && !choose) setTarget(undefined);
   return <View testID="call-history" style={s.flex}>
     <View style={s.flex} accessibilityElementsHidden={!!choose} importantForAccessibility={choose ? 'no-hide-descendants' : 'auto'}>
       <View style={s.filter}>
@@ -171,19 +119,12 @@ export function HistoryList({ open, split }: {
         {list(true)}
       </View>
     </View>
-    {choose && (split ? <View style={s.confirm} accessibilityViewIsModal>
-      <Pressable accessibilityLabel="Cancel" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} />
-      <CallOptions person={choose} close={cancel} openChat={() => open(choose)} />
-    </View> : <CallChooser person={choose} close={cancel} openChat={() => open(choose)} />)}
+    {choose && <CallChooser person={choose} close={cancel} openChat={() => open(choose)} />}
   </View>;
 }
 
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   flex: { flex: 1 },
-  shade: { ...StyleSheet.absoluteFill, backgroundColor: mediaControl.fill },
-  panel: { flex: 1, maxWidth: '100%', backgroundColor: color.background },
-  center: { flex: 1, textAlign: 'center' },
-  spacer: { width: actionSize },
   filter: { marginHorizontal: 12, marginVertical: 4, padding: 3, backgroundColor: color.surface, borderRadius: 22 },
   track: { flexDirection: 'row' },
   tab: { flex: 1, ...base.center, minHeight: 38, paddingVertical: 6 },
@@ -194,5 +135,4 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   contact: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
   empty: { textAlign: 'center', margin: 24 },
   missed: { color: color.error },
-  confirm: { ...StyleSheet.absoluteFill, padding: 12, alignItems: 'center', justifyContent: 'flex-end', backgroundColor: mediaControl.fill },
 }));

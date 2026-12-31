@@ -217,9 +217,9 @@ function ShareContact({ label, onPress, disabled }: Parameters<typeof ContactBut
   </button>;
 }
 
-export function Contacts({ mode, invitation = null, close, select, ref, toast }: {
+export function Contacts({ mode, invitation = null, close, select, ref, toast, fromMenu }: {
   mode: 'message' | 'contacts' | 'requests'; invitation?: Invitation | null; close: () => void;
-  select: (id: string) => void; ref?: Ref<() => boolean>; toast?: ReactNode;
+  select: (id: string) => void; ref?: Ref<() => boolean>; toast?: ReactNode; fromMenu?: boolean;
 }) {
   const chat = useChat();
   const { account, requests, contacts, groups } = chat;
@@ -232,8 +232,9 @@ export function Contacts({ mode, invitation = null, close, select, ref, toast }:
       useContactPicker(chat, mode, invitation, working, close);
   useImperativeHandle(ref, () => back);
   if (step === 'group' && groups) return <GroupPicker nested actions={groups} cancel={dismiss} done={select} />;
-  const header = <PanelHeader title={title} back={step !== 'list'} dismiss={dismiss} busy={working} autoFocus={requestsOnly} />;
-  const picker = !requests ? <>{header}<p role="status">Contacts are unavailable.</p></> : <>
+  const header = <PanelHeader title={title} back={step !== 'list' || (fromMenu && 'Back to menu')}
+    dismiss={dismiss} busy={working} autoFocus={requestsOnly || fromMenu} />;
+  const picker = !requests && !(directory && listing) ? <>{header}<p role="status">Contacts are unavailable.</p></> : <>
     {header}
     {listing && <div className="win-recipient-search">
       <label>
@@ -253,7 +254,7 @@ export function Contacts({ mode, invitation = null, close, select, ref, toast }:
       <div className="win-form win-contacts">
         {notice && <p role="status">{notice}</p>}
         {requestsOnly && replies.feedback()}
-        {!notice && requestsOnly && requests.incoming.length > 0 && <>
+        {!notice && requestsOnly && requests && requests.incoming.length > 0 && <>
           <h2>Contact requests</h2>
           {requests.incoming.map(person => <div className="win-request" key={person.id}>
             <div className="win-person">
@@ -279,7 +280,7 @@ export function Contacts({ mode, invitation = null, close, select, ref, toast }:
           </div>)}
         </>}
         {!notice && requestsOnly && groups && <Invitations actions={groups} select={select} working={working} replies={replies} />}
-        {!requestsOnly && (review ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
+        {!requestsOnly && (review && requests ? <ContactReview invitation={review} account={account} contacts={contacts} requests={requests}
           working={working} perform={links.perform} select={select} close={finish}
           identity={person => <Identity person={person} />}
           note={text => <p>{text}</p>}
@@ -298,7 +299,7 @@ export function Contacts({ mode, invitation = null, close, select, ref, toast }:
             <button className={contact ? 'win-action primary' : 'win-action'} disabled={working || !contact}>Review contact</button>
           </form> :
           <>
-            {!filter.trim() && <div className="win-recipient-actions">
+            {requests && !filter.trim() && <div className="win-recipient-actions">
               {!directory && groups && <button className="win-recipient-action" disabled={working} onClick={() => setStep('group')}>
                 <UsersRound size={18} />New group
               </button>}
@@ -322,7 +323,7 @@ export function Contacts({ mode, invitation = null, close, select, ref, toast }:
             </div>
           </>)}
         {(review || step === 'add') && links.feedback}
-        {requestsOnly && requests.outgoing.length > 0 && <>
+        {requestsOnly && requests && requests.outgoing.length > 0 && <>
           <h2>Awaiting approval</h2>
           {requests.outgoing.map(person => <Identity key={person.id} person={person} />)}
         </>}

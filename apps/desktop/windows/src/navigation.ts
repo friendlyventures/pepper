@@ -3,7 +3,7 @@ import { chatSlideCurve, chatSlideDuration, profileClearance, profileCurve, prof
 
 // Capture only the pane being replaced. Keeping it at its final size prevents
 // rewrapping the conversation during a navigation transition.
-export function navigatePane(pane: 'inbox' | 'detail', push: boolean, update: () => void, profile = false) {
+export function navigatePane(pane: 'inbox' | 'detail' | 'menu' | 'new-group', push: boolean, update: () => void, profile = false) {
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return update();
   const style = document.documentElement.style;
   style.setProperty('--chat-slide-duration', (profile ? profileDuration : chatSlideDuration) + 'ms');

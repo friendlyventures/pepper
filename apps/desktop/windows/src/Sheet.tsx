@@ -37,10 +37,10 @@ export function Sheet({ title, busy, dismiss, children }: {
 }
 
 export function PanelHeader({ title, back, dismiss, busy, action, autoFocus }: {
-  title: string; back?: boolean; dismiss: () => void; busy?: boolean; action?: ReactNode; autoFocus?: boolean;
+  title: string; back?: boolean | string; dismiss: () => void; busy?: boolean; action?: ReactNode; autoFocus?: boolean;
 }) {
   const Icon = back ? ChevronLeft : X;
-  const label = back ? 'Back' : 'Close';
+  const label = typeof back === 'string' ? back : back ? 'Back' : 'Close';
   return <header className="win-panel-header" style={{ minHeight: sheetLayout.barHeight }}>
     <button type="button" className="win-icon win-close" disabled={busy} autoFocus={autoFocus}
       style={{ width: sheetLayout.button, height: sheetLayout.button }}

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { ArrowUp, Check, FileText, Images, LoaderCircle, Mic, Pencil, Plus, X } from 'lucide-react';
 import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
 import { DraftLink } from './DraftLink';
@@ -13,6 +13,7 @@ import { messagePreview } from '../../../mobile/chatPreview';
 import { groupAuthor } from '../../../mobile/groups';
 import type { ChatImage, Mention, Message, Person } from '../../../mobile/model';
 import { canSaveRevision, gifShortcut, hasContent, hasUpdateDraft, maxPhotos, photoStack, sendDraft, type Draft } from '../../shared/composer';
+import { rememberSelection, restoredSelection } from '../../shared/draftSelection';
 import { useDesktopDraft } from '../../shared/useDesktopDraft';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { avatarGutter, bubbleInsets, bubbleTimeGap, stackSpan, chatToolbar, compactChat, composerHeight, gifPanel, maxPhotoWidth, maxTextBubble, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
@@ -152,10 +153,18 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
     report('');
   }, [drafts, peer.id, report, setDraft]);
 
+  const rememberCursor = useEffectEvent((field: HTMLTextAreaElement) => {
+    if (!editing) rememberSelection(drafts, peer.id, field.value, { start: field.selectionStart, end: field.selectionEnd });
+  });
   useLayoutEffect(() => {
     const field = input.current;
-    if (field?.value) field.setSelectionRange(field.value.length, field.value.length);
-  }, []);
+    if (!field) return;
+    if (field.value) {
+      const { start, end } = restoredSelection(drafts, peer.id, field.value);
+      field.setSelectionRange(start, end);
+    }
+    return () => rememberCursor(field);
+  }, [drafts, peer.id]);
 
   useLayoutEffect(() => {
     if (draft.reply && !present(draft.reply)) update({ reply: undefined });
