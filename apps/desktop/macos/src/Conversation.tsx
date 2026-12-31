@@ -32,7 +32,7 @@ import { GifPanel } from './GifPanel';
 import { ProfileTransition } from './ProfileTransition';
 import { Glass, GlassBezel, GlassButton } from './Glass';
 import { glassEditorHeight } from './GlassText';
-import { emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap, SendingBubble, SendRow,
+import { linkTransform, emojiFrame, EmojiGlyph, EmojiQuoteBackground, emojiQuoteInsets, listGap, SendingBubble, SendRow,
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
@@ -77,7 +77,7 @@ import type { QualityChoice, QualityRequest } from './DraftQuality';
 import { CopyCode } from '../../../mobile/links/CodeCopy';
 import { activateRun, CodeClipboard, MessageText, useMessageContent } from '../../../mobile/links/MessageText';
 import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
-import { DraftLink } from './DraftLink';
+import { DraftLink, LinkSlot } from './DraftLink';
 import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
 import { Avatar, Button, Glyph, MacPressable, MenuAnchor, Note, OverlayScroller, s, useColors } from './ui';
 
@@ -495,7 +495,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const emoji = !album && largeEmoji(item);
   const caption = albumCaption(item, album);
   const separateCaption = !!caption.body && isAlbumPhoto(caption);
-  const content = useMessageContent(caption);
+  const content = useMessageContent(moving?.link && !caption.linkPreviewRemoved && !caption.editedAt ? moving.message : caption);
+  const [resolveLink] = useState(!!content.pending);
   const point = messageLocation(item);
   const showAuthor = showGroupAuthor(run, row, { map: !!point, emoji: !!emoji });
   const showMention = React.useContext(MentionProfile);
@@ -672,7 +673,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     {pair && <EmojiQuoteBackground />}
     <Quote peer={peer} message={quote} />
   </MacPressable>;
-  const body = !!caption.body && <View pointerEvents={picked ? 'none' : 'auto'} accessibilityElementsHidden={!!picked}
+  const captionView = !!caption.body && <View pointerEvents={picked ? 'none' : 'auto'} accessibilityElementsHidden={!!picked}
     style={point ? { marginHorizontal: -bubbleInsets.paddingHorizontal,
       marginTop: hasHeader ? 0 : -bubbleInsets.paddingVertical } : item.image && textSurface}>
     <View ref={moving?.target.caption} accessible={plainText}
@@ -689,6 +690,8 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     {timedCaption && tray}
   </View>;
 
+  const body = resolveLink ? <LinkSlot holding={!!content.pending} reduce={reduceMotion}>{captionView}</LinkSlot> : captionView;
+
   return <SendRow moving={moving} reserveHeight={reserveHeight} tail={tail}>
     {newDay && <Animated.View pointerEvents="none" style={dateMotion && {
       opacity: dateMotion.opacity, transform: [{ translateY: dateMotion.translateY }],
@@ -699,7 +702,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     <View onMouseEnter={trackHover ? () => setHover(true) : undefined}
       onMouseLeave={trackHover || hover ? () => setHover(false) : undefined}
       style={{ marginBottom: end ? groupGap : continuationGap,
-        opacity: moving && !moving.glass && !moving.emoji ? 0 : undefined,
+        opacity: moving && !moving.glass && !moving.emoji && !(moving.link && moving.to) ? 0 : undefined,
         backgroundColor: searchTerm != null ? c.primary + '16' : undefined, borderRadius: 10 }}>
       {highlight && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
         marginHorizontal: narrow ? -10 : -15, backgroundColor: c.primary, opacity: highlight,
@@ -731,7 +734,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
             emoji ? { alignItems: align, gap: bubbleInsets.gap } :
               size ? { overflow: album ? 'visible' : 'hidden', width: size.width } : textSurface, mine && times.sent,
             expandPhoto && item.image && !item.image.kind && !album && { backgroundColor: textSurface.backgroundColor },
-            album && { marginHorizontal: (photoWidth - size!.width) / 2 }]}>
+            album && { marginHorizontal: (photoWidth - size!.width) / 2 }, moving && linkTransform(moving)]}>
           {!picked && menuAnchor()}
           {/* Preserve VoiceOver attribution without grouping or disabling media controls. */}
           {run?.first && !showAuthor && !plainText && !preview && <View accessible
@@ -817,7 +820,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
       {!!(retryID || prefix || statusLabel || error) && <Animated.View
         ref={item.editedAt || noteTime || retryID || error ? undefined : receiptRef}
         style={[{ alignItems: align }, run && { marginLeft: avatarGutter }, shift, mine && times.sent,
-          { opacity: moving?.glass?.receipt ?? moving?.emoji?.receipt }]}>
+          { opacity: moving?.glass?.receipt ?? moving?.emoji?.receipt ?? (moving?.link ? moving.progress : undefined) }]}>
         {retryID ? <Button label={receiptFor(failed).label + ' · Retry'} disabled={!!picked} danger onPress={() => retry(retryID)} />
           : placement === 'footer' && !pending && item.status === 'queued' ? <View
             style={{ marginTop: 3, marginHorizontal: 4, flexDirection: 'row', gap: 4 }}>
@@ -1916,8 +1919,10 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
                 <Glyph name="xmark.circle.fill" color={c.muted} size={16} />
               </Button>
             </ComposerContext>}
-            {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} height={paneHeight} reply={!!draft.reply}
-              reduce={motion.reduce} dismiss={() => { linkPreview.dismiss(); field.current?.focus(); }} />}
+            {linkPreview.href && <LinkSlot key={linkPreview.href} holding={!!linkPreview.card} reduce={motion.reduce}>
+              {linkPreview.card && <DraftLink cardRef={motion.link} card={linkPreview.card} height={paneHeight} reply={!!draft.reply}
+                reduce={motion.reduce} dismiss={() => { linkPreview.dismiss(); field.current?.focus(); }} />}
+            </LinkSlot>}
             {audience && <View style={{ paddingTop: 8, paddingHorizontal: 12 }}><Note>{audience}</Note></View>}
             {attachment.phase && attachment.phase !== 'file' && <VoiceRecorder {...attachment} />}
             {!editing && draft.attachment && <DraftAttachment ref={motion.thumbnail} attachment={draft.attachment} remove={removeAttachment} />}

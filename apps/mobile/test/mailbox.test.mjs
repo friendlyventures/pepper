@@ -5201,11 +5201,21 @@ test('paste results follow their own submission across acknowledgement without r
     const prepared = stage === 'dismiss' ? { page: null } : stage === 'ready'
       ? { page: preview } : { pending: Promise.resolve(preview) };
     const draft = mail.enqueue(device, peer.id, href, undefined, undefined, undefined, undefined, undefined, prepared);
-    assert.equal(mail.nextDraft().body, href);
-    if (stage === 'before') mail.finishPaste(draft, preview);
+    const wire = mail.nextDraft();
+    assert.equal(wire.body, href);
+    assert.equal(wire.previewPending, undefined);
+    assert.equal(wire.linkPreview, undefined);
+    const displayed = () => thread().find(m => m.submissionId === draft.id);
+    assert.equal(displayed().previewPending, prepared.pending ? true : undefined);
+    assert.deepEqual(displayed().linkPreview, prepared.page ?? undefined);
+    if (stage === 'before') {
+      assert.ok(mail.finishPaste(draft, preview));
+      assert.deepEqual(displayed().linkPreview, preview);
+    }
     const sent = { ...draft, id: 'wire-' + stage, status: 'sent' };
     mail.accepted(device, sent);
     assert.equal(mail.nextPreviewFetch(), null);
+    assert.equal(displayed().previewPending, stage === 'after' ? true : undefined);
     if (stage === 'after') {
       assert.equal(mail.nextPreviewUpdate(), null);
       assert.ok(mail.finishPaste(draft, preview));
@@ -5214,6 +5224,7 @@ test('paste results follow their own submission across acknowledgement without r
       assert.equal(mail.nextPreviewUpdate(), null);
       continue;
     }
+    assert.deepEqual(displayed().linkPreview, preview);
     const update = mail.nextPreviewUpdate();
     assert.equal(update.id, sent.id);
     assert.deepEqual(JSON.parse(update.preview), preview);

@@ -1,47 +1,80 @@
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { type ComponentRef, type ReactNode, type Ref, useLayoutEffect } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import type { Colors } from '../../../packages/brand/themes';
 import type { ComposerCard } from '../links/composerPreview';
+import { loadingLinkAspect, loadingLinkWidth } from '../links/linkCard';
 import { isMapLink } from '../links/mapsPreview';
 import { SymbolView } from './symbols';
 
 const reveal = { duration: 260, easing: Easing.bezier(0.2, 0.8, 0.2, 1) };
+const dissolve = FadeIn.duration(180);
+
+// Only mounted for sends whose paste was still resolving. Keep intrinsic
+// layout for the first measurement, then animate the actual space in the
+// inverted list, including a lookup that fails and leaves only the URL.
+export function ResolvingLink({ pending, children }: { pending: boolean; children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const extent = useSharedValue(-1);
+  const viewport = useAnimatedStyle(() => ({
+    height: extent.value < 0 ? undefined : extent.value,
+  }));
+  if (reduceMotion) return children;
+  return <Animated.View style={[styles.clip, viewport]}>
+    <Animated.View key={pending ? 'placeholder' : 'result'} entering={pending ? undefined : dissolve}
+      style={{ flexShrink: 0 }} onLayout={({ nativeEvent: { layout } }) => {
+        extent.set(pending || extent.get() < 0 ? layout.height : withTiming(layout.height, reveal));
+      }}>
+      {children}
+    </Animated.View>
+  </Animated.View>;
+}
 
 // Measure the content independently of its animated viewport. The caret stays
 // anchored above the keyboard while the artwork unfolds into the conversation.
-export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotion }: {
-  card: ComposerCard; dismiss: () => void; color: Colors; compact: boolean; reduceMotion: boolean;
+export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotion, ref }: {
+  ref?: Ref<ComponentRef<typeof View>>;
+  card?: ComposerCard; dismiss: () => void; color: Colors; compact: boolean; reduceMotion: boolean;
 }) {
   const { height, width, fontScale } = useWindowDimensions();
+  const extent = useSharedValue(0);
+  const viewport = useAnimatedStyle(() => ({ height: extent.value, marginTop: Math.min(6, extent.value) }));
+  useLayoutEffect(() => {
+    if (!card) extent.set(reduceMotion ? 0 : withTiming(0, reveal));
+  }, [card, extent, reduceMotion]);
+  if (!card) return <Animated.View pointerEvents="none" style={viewport} />;
   const { page, host, loading } = card;
   const image = page?.image;
-  const place = page && isMapLink(card.href);
-  const wide = !!image && !compact && height >= 730 && width < height && fontScale < 1.35;
-  const extent = useSharedValue(0);
-  const viewport = useAnimatedStyle(() => ({ height: extent.value }));
+  const place = isMapLink(card.href);
+  const wide = !place && (loading || !!image) && !compact && height >= 730 && width < height && fontScale < 1.35;
   return (
-    <Animated.View style={[styles.frame, { backgroundColor: color.panel }, viewport]}>
+    <Animated.View ref={ref} collapsable={false} style={[styles.frame, { backgroundColor: color.panel }, viewport]}>
       <View style={styles.content} onLayout={({ nativeEvent: { layout } }) => {
         extent.set(reduceMotion ? layout.height : withTiming(layout.height, reveal));
       }}>
-        <Animated.View key={loading ? 'pending' : 'ready'} accessible accessibilityLiveRegion="polite"
-          accessibilityLabel={[loading && 'Loading preview', page?.title, place && page.description, host].filter(Boolean).join(', ')}
-          entering={reduceMotion ? undefined : FadeIn.duration(180)} style={!wide && styles.row}>
-          {image ? <Image accessible={false} source={{ uri: 'data:image/jpeg;base64,' + image.jpeg }}
-            fadeDuration={0} style={wide ? { width: '100%', aspectRatio: Math.max(1.9, image.width / image.height),
-              maxHeight: 202 } : styles.thumb} />
-            : loading && !reduceMotion ? <ActivityIndicator color={color.muted} />
+        <View accessible accessibilityLiveRegion="polite"
+          accessibilityLabel={[loading && 'Loading preview', page?.title, place && page?.description, host].filter(Boolean).join(', ')}
+          style={!wide && styles.row}>
+          {(image || loading) && !place ? <View style={[wide ? { width: '100%', aspectRatio: image
+            ? Math.max(loadingLinkAspect, image.width / image.height) : loadingLinkAspect } : styles.thumb,
+            { backgroundColor: color.line, overflow: 'hidden' }]}>
+            {image && <Animated.Image entering={reduceMotion ? undefined : dissolve} accessible={false} source={{ uri: 'data:image/jpeg;base64,' + image.jpeg }}
+              fadeDuration={0} style={StyleSheet.absoluteFill} />}
+          </View>
             : <SymbolView name={place ? 'mappin.and.ellipse' : 'link'} size={20} tintColor={color.primary} />}
           <View style={wide ? styles.caption : styles.details}>
-            {page && <Text numberOfLines={wide ? 3 : 2} maxFontSizeMultiplier={1.6}
-              style={[styles.title, { color: color.text }]}>{page.title}</Text>}
-            {place && page.description && <Text numberOfLines={2} maxFontSizeMultiplier={1.6}
+            {!place && <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}
+              style={[styles.note, { color: color.primaryHover }]}>{host}</Text>}
+            {loading && <View style={[styles.placeholder, { backgroundColor: color.line }]} />}
+            {page && <Animated.Text entering={reduceMotion ? undefined : dissolve} numberOfLines={wide ? 3 : 2} maxFontSizeMultiplier={1.6}
+              style={[styles.title, { color: color.text }]}>{page.title}</Animated.Text>}
+            {place && page?.description && <Text numberOfLines={2} maxFontSizeMultiplier={1.6}
               style={[styles.note, { color: color.text }]}>{page.description}</Text>}
-            <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}
-              style={[styles.note, { color: color.muted }]}>{host}</Text>
+            {place && <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}
+              style={[styles.note, { color: color.muted }]}>{host}</Text>}
           </View>
-        </Animated.View>
+        </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Remove link preview"
           accessibilityHint="Keeps the link in your message" testID="dismiss-link-preview"
           onPress={dismiss} style={styles.close}>
@@ -55,14 +88,16 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
 }
 
 const styles = StyleSheet.create({
-  frame: { marginHorizontal: 6, marginTop: 6, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden' },
+  clip: { overflow: 'hidden' },
+  frame: { marginHorizontal: 6, maxWidth: loadingLinkWidth + 26, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden' },
+  placeholder: { width: '72%', height: 10, borderRadius: 5, marginVertical: 4 },
   content: { position: 'absolute', top: 0, left: 0, right: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingLeft: 10, paddingRight: 46, paddingVertical: 8 },
   thumb: { width: 44, height: 44, borderRadius: 8 },
   details: { flex: 1, gap: 2 },
-  caption: { paddingHorizontal: 11, paddingVertical: 9, gap: 3 },
+  caption: { paddingHorizontal: 13, paddingTop: 8, paddingBottom: 7, gap: 3 },
   title: { fontWeight: '600', fontSize: 15, letterSpacing: -0.2 },
-  note: { fontSize: 13 },
+  note: { fontWeight: '600', fontSize: 13 },
   close: { position: 'absolute', top: 0, right: 0, width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   corner: { marginLeft: 12, marginBottom: 12 },
   circle: { height: 26, width: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },

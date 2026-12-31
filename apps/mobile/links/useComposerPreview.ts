@@ -38,6 +38,9 @@ export function useComposerPreview({ composerPreviews: store, conservePrefetch }
     return () => clearTimeout(timer);
   }, [sequence]);
   return {
+    // Keep the same sizing host through dismissal or a failed lookup. A
+    // different draft or a send clears the key and drops the frame at once.
+    href: current ? current.href : undefined,
     card: current ? current.card : undefined,
     paste,
     dismiss() { store?.dismiss(peer, text); },

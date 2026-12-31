@@ -10,10 +10,10 @@ import { foldSearch } from '../../../mobile/searchIndex';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
 import { useTypingHeads } from '../../../mobile/useTypingHeads';
 import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
-import { messageContent } from '../../../mobile/links/preview';
+import { messageContent, previewLink } from '../../../mobile/links/preview';
 import { emojiReplyMetrics, largeEmoji } from '../../../mobile/largeEmoji';
 import type { WebLink } from '../../../mobile/links/messageLinks';
-import { linkCard } from '../../../mobile/links/linkCard';
+import { linkCard, loadingLinkAspect, loadingLinkWidth } from '../../../mobile/links/linkCard';
 import { CodeCopy } from '../../../mobile/links/CodeCopy';
 import { MentionProfile } from './Mentions';
 import { mentionMember, validMentions } from '../../../mobile/mentions';
@@ -37,7 +37,7 @@ import { portraitRange } from '../../../mobile/portraitMotion';
 import { contactOnline, contactTyping, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { localTime } from '../../../mobile/localClock';
 import { dayTitle, startsNewDay } from '../../../mobile/transcriptDates';
-import { photoFlightFrames, photoFlightDuration, sendDateFadeStart } from '../../shared/sendMotion';
+import { linkFlightDuration, photoFlightFrames, photoFlightDuration, sendDateFadeStart } from '../../shared/sendMotion';
 import { DatePin, dateStyle } from './DatePin';
 import { canDiscardFailed, readReceiptTime, receiptFor } from '../../../mobile/receipt';
 import { receiptPrefix, receiptRow } from '../../../mobile/receiptRow';
@@ -113,6 +113,54 @@ function flyPhoto(bubble: HTMLElement, photo: Element, from: DOMRect, to: DOMRec
 }
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Keep the transcript's line measure and image frame throughout the move.
+// In short windows a thumbnail starts in the composer. Reveal the tall
+// artwork from behind its caption instead of flattening the entire picture.
+function flyLink(bubble: HTMLElement, card: Element, motion: Launch, timing: KeyframeAnimationOptions) {
+  const from = motion.link!;
+  const to = bubble.getBoundingClientRect();
+  const top = motion.reply?.top ?? from.top;
+  const bottom = bubble.querySelector('.chat-text') ? motion.source.bottom : from.bottom;
+  const scaleX = from.width / to.width;
+  const scaleY = Math.max((bottom - top) / to.height, Math.min(1, scaleX) * .8);
+  const hidden = Math.max(0, to.height - (bottom - top) / scaleY);
+  const x = from.left - to.left;
+  const y = top - to.top;
+  const style = getComputedStyle(bubble);
+  if (hidden) card.animate([
+    { transform: 'translateY(' + -hidden + 'px)', clipPath: 'inset(' + hidden + 'px 0 0)' },
+    { transform: 'none', clipPath: 'inset(0)' },
+  ], timing);
+  return bubble.animate([
+    { transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scaleX + ',' + scaleY + ')',
+      clipPath: 'inset(0 0 ' + hidden + 'px round 14px)', backgroundColor: style.getPropertyValue('--surface') },
+    { transform: 'none', clipPath: 'inset(0 round 0)', backgroundColor: style.backgroundColor },
+  ], timing);
+}
+
+// A lookup can finish during the send or seconds afterwards. Only watch
+// locally pending links. The existing tail observer follows this resize,
+// while a reader who has scrolled away retains their normal scroll anchor.
+function usePendingLinkSize(pending: boolean) {
+  const bubble = useRef<HTMLDivElement>(null);
+  const previous = useRef<number>(0);
+  useLayoutEffect(() => {
+    const node = bubble.current!;
+    if (pending) {
+      const watch = new ResizeObserver(() => { previous.current = node.offsetHeight; });
+      watch.observe(node);
+      return () => watch.disconnect();
+    }
+    const height = previous.current;
+    previous.current = 0;
+    if (!height || reduced()) return;
+    const timing = { duration: 210, easing: 'cubic-bezier(.22,.61,.36,1)' };
+    if (height !== node.offsetHeight) node.animate([{ height: height + 'px' }, { height: node.offsetHeight + 'px' }], timing);
+    node.querySelector('.chat-card, .chat-text:only-child')?.animate([{ opacity: .45 }, { opacity: 1 }], timing);
+  }, [pending]);
+  return bubble;
+}
 const stored = (message: Message, peer: Person, local: string) => !peer.deleted &&
   message.status !== 'failed' && message.status !== 'queued' && peerId(message, local) === peer.id;
 
@@ -300,6 +348,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     const bubble = row?.querySelector<HTMLElement>('.chat-bubble');
     if (!row || !bubble) return;
     const stack = bubble.closest<HTMLElement>('[data-stack]');
+    const link = motion.link?.width && motion.link.height ? bubble.querySelector('.chat-card') : null;
     const destination = bubble.querySelector(motion.image ? '.chat-stack, .chat-photo' : motion.sent.attachment ? '.chat-attachment' : '.chat-text') ?? bubble;
     const to = destination.getBoundingClientRect();
     const emoji = destination.classList.contains('chat-large-emoji');
@@ -339,9 +388,9 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     // Start together on the document timeline. Add translations so that
     // rapid sends preserve the remaining movement of earlier rows.
     const singlePhoto = motion.singlePhoto && !stack && destination.matches('.chat-photo[data-still]');
-    const timing = { duration: singlePhoto ? photoFlightDuration : 290, easing: text ? 'cubic-bezier(.28,0,.18,1)' : 'cubic-bezier(.24,.47,.23,1)' };
+    const timing = { duration: singlePhoto ? photoFlightDuration : link ? linkFlightDuration : 290, easing: text ? 'cubic-bezier(.28,0,.18,1)' : 'cubic-bezier(.24,.47,.23,1)' };
     let moveTiming = timing;
-    const quote = motion.reply && text && bubble.querySelector('.chat-ref .chat-quote');
+    const quote = !link && motion.reply && text && bubble.querySelector('.chat-ref .chat-quote');
     if (motion.reply && quote && emoji) {
       // Only the glyph scales. Fly the quote from the composer independently
       // so its text stays legible and the chip settles beside the glyph.
@@ -376,7 +425,8 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
         quote.animate([{ width: start.width + 'px' }, { width: end.width + 'px' }], timing);
       }
     }
-    const move = singlePhoto ? flyPhoto(bubble, destination, motion.source, to, timing) :
+    const move = link ? flyLink(bubble, link, motion, timing) :
+      singlePhoto ? flyPhoto(bubble, destination, motion.source, to, timing) :
       (emoji ? destination : stack ?? bubble).animate([{ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' }, { transform: 'none' }],
       moveTiming);
     if (motion.newDay) {
@@ -405,10 +455,10 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     for (const { cell, shift } of visible) cell.animate([{ translate: '0 ' + shift + 'px' }, { translate: 'none' }],
       { ...timing, composite: 'add' });
     if (text || singlePhoto) {
-      row.dataset.sending = singlePhoto ? 'photo' : 'text';
+      row.dataset.sending = singlePhoto ? 'photo' : link ? 'link' : 'text';
       move.onfinish = move.oncancel = () => { delete row.dataset.sending; };
     }
-    if (!emoji) bubble.animate([{ backgroundColor: 'transparent' }, { backgroundColor: color }],
+    if (!emoji && !link) bubble.animate([{ backgroundColor: 'transparent' }, { backgroundColor: color }],
       { duration: 180, easing: text ? 'ease-in-out' : 'ease-out' });
     // Reserve the footer in the measured destination, but keep it invisible
     // until the text has cleared the composer. No layout change at handoff.
@@ -749,6 +799,11 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
     mentions && validMentions(body, mentions).filter(token => mentionMember(token.id, peer, account))),
     [body, linkPreview, linkPreviewRemoved, mentions, peer, account]);
   const card = linkCard(content);
+  const pending = mine && caption.previewPending && !linkPreviewRemoved && !caption.editedAt && !card
+    ? previewLink(body) : undefined;
+  const standalone = card?.standalone || (pending && !pending.destination && content.text.trim() === pending.text);
+  const bubble = usePendingLinkSize(!!pending);
+  const link = card?.link ?? pending;
   const removable = mine && !!card && !!removeLinkPreview && stored(caption, peer, account.id);
   const separateCaption = !!body && isAlbumPhoto(caption);
   const overlay = message.image && !body && !card;
@@ -783,7 +838,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
     role={run ? 'group' : undefined} aria-label={run && run.author.name + (run.author.bot ? ', Bot' : '')}>
     <RowCheck selection={selection} message={message} album={album}/>
     <div className="chat-group" inert={!!selection && !album} data-stack={album?.length}>
-      <div className="chat-bubble" data-photo={!!message.image} data-emoji={emoji ? true : undefined} data-incoming={mine ? undefined : albumKey(row)}
+      <div ref={bubble} className="chat-bubble" data-photo={!!message.image} data-emoji={emoji ? true : undefined} data-incoming={mine ? undefined : albumKey(row)}
         tabIndex={selection ? undefined : 0} aria-haspopup={selection ? undefined : 'dialog'}
         aria-keyshortcuts={selection ? undefined : 'Shift+F10 ContextMenu'}
         onKeyDown={e => {
@@ -817,15 +872,19 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
             {reference}
             {glyph}
           </div> : glyph
-        ) : body && !card?.standalone && <div className="chat-text" inert={!!selection} dir="auto"
+        ) : body && !standalone && <div className="chat-text" inert={!!selection} dir="auto"
           tabIndex={separateCaption ? 0 : undefined} aria-keyshortcuts={separateCaption ? 'Shift+F10 ContextMenu' : undefined}>
           <MessageRuns onMention={showMember} parts={content.parts} open={openLink} match={match ? matchRange(content.text, foldSearch(match.trim())) : undefined} />
         </div>}
-        {card && <div className="chat-card" inert={!!selection}
-          style={{ width: card.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card.width }}>
-          <button onClick={() => openLink(card.link)} title={card.link.href} aria-label={card.place && card.label}
-            data-place={card.place && true}>
-            {card.place ? <>
+        {link && <div className="chat-card" inert={!!selection}
+          style={{ width: card?.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card?.width ?? loadingLinkWidth }}>
+          <button onClick={() => openLink(link)} title={link.href} data-place={card?.place && true}
+            aria-label={card ? card.place && card.label : 'Loading preview for ' + link.host}>
+            {!card ? <>
+              <div className="link-placeholder" style={{ aspectRatio: loadingLinkAspect }} aria-hidden />
+              <small>{link.host}</small>
+              <div className="link-placeholder-title" aria-hidden />
+            </> : card.place ? <>
               <strong dir="auto">{card.place.name}</strong>
               {card.place.address && <span dir="auto" className="chat-address">{card.place.address}</span>}
               {card.place.details && <span dir="auto">{card.place.details}</span>}

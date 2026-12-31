@@ -1,11 +1,29 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { LoaderCircle, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { ComposerCard } from '../../../mobile/links/composerPreview';
 import { draftLink } from '../../shared/draftLink';
 
-export function DraftLink({ card, reply, dismiss }: {
-  card: ComposerCard; reply: boolean; dismiss: () => void;
-}) {
+type Props = { card?: ComposerCard; reply: boolean; dismiss: () => void };
+
+// Keep only the measured slot when a lookup fails or is dismissed. Sending
+// unmounts the slot entirely so the real row owns the next frame.
+export function DraftLink({ card, ...props }: Props) {
+  const slot = useRef<HTMLDivElement>(null);
+  const visible = !!card;
+  useLayoutEffect(() => {
+    const node = slot.current!;
+    const preview = node.firstElementChild;
+    if (!preview) { node.style.height = '0px'; return; }
+    const resize = () => { node.style.height = preview.getBoundingClientRect().height + 8 + 'px'; };
+    const observer = new ResizeObserver(resize);
+    observer.observe(preview);
+    resize();
+    return () => observer.disconnect();
+  }, [visible]);
+  return <div className="draft-link-slot" ref={slot}>{card && <Preview {...props} card={card} />}</div>;
+}
+
+function Preview({ card, reply, dismiss }: Required<Props>) {
   const root = useRef<HTMLDivElement>(null);
   const [[height, widthAvailable], setSize] = useState([window.innerHeight, 324]);
   useLayoutEffect(() => {
@@ -25,17 +43,19 @@ export function DraftLink({ card, reply, dismiss }: {
     };
   }, []);
   const { title, host, address, compact, label, image, loading, width, artwork } = draftLink(card, height, widthAvailable, reply);
-  return <div ref={root} className="draft-link" style={{ width }}>
+  return <div ref={root} className="draft-link" style={{ width }} data-loading={loading || undefined}>
     <div role="status" aria-label={label}>
       <div className="draft-link-art" style={{ height: artwork }}>
-        {artwork > 0 && <img style={{ width, height: artwork }} src={image} alt="" draggable={false} />}
+        {artwork > 0 && image && <img style={{ width, height: artwork }} src={image} alt="" draggable={false} />}
       </div>
       <div className="draft-link-title" data-wide={!!artwork || undefined} style={{ paddingRight: artwork ? 10 : 38 }}>
-        {compact && <img src={image} width={44} height={44} alt="" draggable={false} />}
+        {compact && (image ? <img src={image} width={44} height={44} alt="" draggable={false} /> :
+          <div className="link-placeholder" style={{ width: 44, height: 44 }} aria-hidden />)}
         <div>
-          {loading ? <LoaderCircle size={16} className="chat-spinner" aria-hidden /> : <strong dir="auto">{title}</strong>}
+          {!address && <span>{host}</span>}
+          {loading ? <div className="link-placeholder-title" aria-hidden /> : <strong dir="auto">{title}</strong>}
           {address && <div dir="auto">{address}</div>}
-          <span>{host}</span>
+          {address && <span>{host}</span>}
         </div>
       </div>
     </div>
