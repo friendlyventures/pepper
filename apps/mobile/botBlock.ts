@@ -17,7 +17,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 function id(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(value);
+  return typeof value === 'string' && !['__proto__', 'constructor', 'prototype'].includes(value) && /^[A-Za-z0-9_.:-]{1,80}$/.test(value);
 }
 
 function text(value: unknown, limit = 256, blank = false): value is string {
@@ -26,7 +26,7 @@ function text(value: unknown, limit = 256, blank = false): value is string {
 }
 
 export function linkHost(value: unknown): string | undefined {
-  if (!text(value, 2048) || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) || /[\s\\p{Cc}]/u.test(value)) return;
+  if (!text(value, 2048) || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) || /[\s\\\p{Cc}\p{Cf}]/u.test(value)) return;
   try {
     const url = new URL(value);
     if (url.protocol === 'https:' && !url.username && !url.password && url.hostname) return url.host;
