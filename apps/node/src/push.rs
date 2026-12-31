@@ -1208,6 +1208,18 @@ fn finish(db: &Connection, job: Job, status: u16, time: i64) -> Result<()> {
         }
         _ => {
             db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
+            // The gateway allows one visible alert per three seconds. Avoid
+            // spending another round trip and rate-limit slot on a known
+            // rejection. Leave silent refreshes and other credentials alone.
+            if status == 204 && !job.badge_only {
+                db.execute(
+                    "UPDATE push_jobs SET due=max(due,?1)
+                     WHERE badge_only=0 AND device=?2 AND EXISTS (
+                       SELECT 1 FROM push_routes WHERE device=?2 AND route=?3 AND credential=?4
+                     )",
+                    params![time + 3000, job.device, job.route, job.credential],
+                )?;
+            }
         }
     }
     Ok(())
@@ -2208,11 +2220,14 @@ pub(super) mod tests {
         let page = bob.sync_device(&phone, 0)?;
         assert_eq!(page.reaction_alerts.len(), 16);
         assert_eq!(page.inbox.unwrap().active, before);
-        for _ in 0..16 {
-            let job = next(&bob.db, now())?.unwrap();
+        let start = now();
+        for tick in 0..16 {
+            let time = start + tick * 3000;
+            let job = next(&bob.db, time)?.unwrap();
             assert_eq!(job.badge, Some(16));
             assert!(job.preview.is_none());
-            finish(&bob.db, job, 204, now())?;
+            finish(&bob.db, job, 204, time)?;
+            assert!(next(&bob.db, time + 2999)?.is_none());
         }
         assert!(next(&bob.db, now())?.is_none());
         // The unread inbox remains full even after dispatch. Later reaction
@@ -2293,24 +2308,36 @@ pub(super) mod tests {
         let root = tempfile::tempdir()?;
         let db = Shared::new(pending_messages(root.path(), 2)?);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let worker = dispatch_with(db, |job| {
+        let worker = dispatch_with(db.clone(), |job| {
             let (release, done) = tokio::sync::oneshot::channel();
-            tx.send((job.route.clone(), job.event.clone(), release))
-                .unwrap();
+            tx.send((
+                job.route.clone(),
+                job.event.clone(),
+                job.badge_only,
+                release,
+            ))
+            .unwrap();
             async move { (job, done.await.unwrap()) }
         });
         let check = async {
-            let (slow, _, _hold) = rx.recv().await.unwrap();
-            let (fast, first, release) = rx.recv().await.unwrap();
+            let (slow, _, _, _hold) = rx.recv().await.unwrap();
+            let (fast, first, _, release) = rx.recv().await.unwrap();
             assert_ne!(slow, fast);
+            db.run(|s| queue_refresh(&s.db, now())).await.unwrap();
             release.send(204).unwrap();
-            let (route, second, _hold_second) = rx.recv().await.unwrap();
+            // A refresh can use its own budget while alerts are cooling down.
+            let (route, _, refresh, release) = rx.recv().await.unwrap();
+            assert_eq!(route, fast);
+            assert!(refresh);
+            release.send(204).unwrap();
+            let (route, second, refresh, _hold_second) = rx.recv().await.unwrap();
+            assert!(!refresh);
             assert_eq!(route, fast);
             assert_ne!(first, second);
         };
         tokio::select! {
             _ = worker => unreachable!(),
-            result = tokio::time::timeout(Duration::from_secs(2), check) => result?,
+            result = tokio::time::timeout(Duration::from_secs(10), check) => result?,
         }
         Ok(())
     }
