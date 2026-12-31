@@ -23,6 +23,15 @@ CREATE TRIGGER IF NOT EXISTS bot_ui_retire AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_ui_preferences;
  DELETE FROM bot_ui_acks;
 END;
+-- A worker withdrawal, bounded history eviction or deletion of an archived
+-- story must not leave orphaned preferences. Archived DMs may be deleted
+-- without a new worker publication, so wake the account in that case too.
+CREATE TRIGGER IF NOT EXISTS bot_ui_forget_view AFTER DELETE ON bot_ui_views BEGIN
+ DELETE FROM bot_ui_preferences WHERE peer=OLD.peer AND id=OLD.id;
+ DELETE FROM bot_ui_selected WHERE peer=OLD.peer AND id=OLD.id;
+ UPDATE bot_ui_clock SET revision=revision+1
+ WHERE OLD.surface='message' AND OLD.destination='owner' AND OLD.actor='';
+END;
 -- Ignore old device retries via the retained ack, even across a membership
 -- change. A rejoin must not restore last visit or personal event state.
 CREATE TRIGGER IF NOT EXISTS bot_ui_membership AFTER UPDATE OF grant,state ON group_chats

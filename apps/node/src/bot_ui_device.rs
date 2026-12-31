@@ -122,16 +122,30 @@ impl Store {
                  WHERE event<excluded.event",
                 params![peer, id, revision],
             )?;
-            if changed > 0
-                && self.ui_device_views(peer)?.iter().any(|view| {
-                    view["id"] == id
-                        && approved(view)
-                        && view["unread"] == true
-                        && view["alerts"] == true
-                })
-            {
+            if changed > 0 {
+                // The inbox rechecks authorization, alerts and unread state
+                // against the same device snapshot before enqueueing.
                 self.ui_alert(peer, id, revision)?;
             }
+        } else if peer.starts_with("group:")
+            && !self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_ui_views WHERE group_id=?1 AND id=?2)
+             OR EXISTS(SELECT 1 FROM bot_ui_views WHERE peer=?1 AND id=?2)",
+                params![peer, id],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            // A replica is replaced wholesale. Test the final projection
+            // here to avoid losing selection on every partial update.
+            self.db.execute(
+                "DELETE FROM bot_ui_selected WHERE peer=? AND id=?",
+                [peer, id],
+            )?;
+            self.db.execute(
+                "DELETE FROM bot_ui_preferences WHERE peer=? AND id=?",
+                [peer, id],
+            )?;
+            self.ui_clear_alert(peer, id)?;
         }
         Ok(())
     }
@@ -179,9 +193,12 @@ impl Store {
             let visible = !can_approve || placement.unwrap_or(!peer.starts_with("group:"));
             view["canApprove"] = json!(can_approve);
             view["approved"] = json!(visible);
-            view["alerts"] = json!(alerts.unwrap_or(view["surface"] == "message"));
-            view["unread"] = json!(visible && event > seen);
-            view["notify"] = json!(visible && event == device_view_revision(view)?);
+            // Archived cards use the ordinary DM's unread state and alert.
+            let interactive = visible && view["archive"] != true;
+            view["alerts"] =
+                json!(view["archive"] != true && alerts.unwrap_or(view["surface"] == "message"));
+            view["unread"] = json!(interactive && event > seen);
+            view["notify"] = json!(interactive && event == device_view_revision(view)?);
         }
         Ok(views)
     }
@@ -198,7 +215,7 @@ impl Store {
             params![peer, id, enabled],
         )?;
         if !enabled {
-            self.ui_clear_alert(id)?;
+            self.ui_clear_alert(peer, id)?;
             tx.execute(
                 "DELETE FROM bot_ui_selected WHERE peer=? AND id=?",
                 [peer, id],
@@ -226,7 +243,7 @@ impl Store {
             params![peer, id, revision],
         )? > 0
         {
-            self.ui_clear_alert(id)?;
+            self.ui_clear_alert(peer, id)?;
             advance(&tx)?;
         }
         tx.commit()?;
@@ -289,9 +306,12 @@ impl Store {
                         }
                         Command::Alerts { id, enabled, .. } => {
                             let view = find(&views, &id)?;
-                            ensure!(approved(view), Denied::BotUnavailable);
+                            ensure!(
+                                approved(view) && view["archive"] != true,
+                                Denied::BotUnavailable
+                            );
                             if !enabled {
-                                self.ui_clear_alert(&id)?;
+                                self.ui_clear_alert(&peer, &id)?;
                             }
                             tx.execute(
                                 "INSERT INTO bot_ui_preferences(peer,id,alerts) VALUES(?,?,?)
