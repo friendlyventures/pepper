@@ -3,3 +3,4 @@
 - Open a tab beside Chat to browse a bot’s feed, dashboard or list. Pepper remembers your choice for each conversation across paired devices.
 - Use buttons and forms inside messages or open the bot keyboard from an empty message field.
 - Group bots can send personal results marked Only you. These features require a compatible bot and Pepper Node 1.1.11 or later.
+- Open a conversation from Calls or Contacts and go back to the same place in the list.
