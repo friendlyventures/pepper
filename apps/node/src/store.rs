@@ -31,14 +31,14 @@ mod accounts;
 pub use accounts::{NewAccount, SessionFinish};
 #[path = "activity.rs"]
 pub mod activity;
+#[path = "bot_ui_device.rs"]
+pub(crate) mod bot_ui_device;
 #[path = "calls.rs"]
 pub(crate) mod calls;
 #[path = "deletions.rs"]
 mod deletions;
 #[path = "drafts.rs"]
 mod drafts;
-#[path = "bot_ui_device.rs"]
-pub(crate) mod bot_ui_device;
 #[path = "edits.rs"]
 mod edits;
 #[path = "mentions.rs"]

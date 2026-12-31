@@ -178,6 +178,22 @@ impl Store {
         } else {
             self.ui_replicas(peer)?
         };
+        // Blocking a bot is a personal preference. Keep the group's shared
+        // surfaces (and their admin controls) intact, but suppress private
+        // responses on every device, including alert and action lookups.
+        if peer.starts_with("group:") && views.iter().any(|v| v["private"] == true) {
+            let blocked = self
+                .db
+                .prepare_cached("SELECT id FROM bot_contacts WHERE blocked")?
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()?;
+            views.retain(|v| {
+                v["private"] != true
+                    || v["botId"]
+                        .as_str()
+                        .is_some_and(|bot| !blocked.contains(bot))
+            });
+        }
         let mut stmt = self.db.prepare_cached(
             "SELECT approved,alerts,event,seen FROM bot_ui_preferences WHERE peer=? AND id=?",
         )?;
@@ -352,5 +368,62 @@ impl Store {
         Ok(
             json!({"ok":true, "revision":revision(&self.db)?, "selected":selected, "ack":ack, "views":views}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bot_ui_device_block_suppresses_private_group_responses_only() -> Result<()> {
+        let (root, mut store, hub, session) = bot_messages::tests::fixture()?;
+        let bot = session.id;
+        let device = store.test_device()?;
+        let group = store.create_bot_group(bot, "Poll", Uuid::new_v4())?;
+        let db = Shared::new(Store::open(&root.path().join("archive"), None)?);
+        hub.attach(&db).await?;
+        db.admin_add_group_bot(bot, group.clone(), Uuid::new_v4())
+            .await?;
+        let grant = store.posting_seat(&group, bot)?.unwrap().0;
+        let destination = store
+            .set_group_posting(&group, bot, grant, true, None)?
+            .unwrap();
+        let card = json!({"id":"ballot","surface":"message","title":"Poll","fallback":"Choose",
+            "blocks":[{"type":"button","label":"Vote","actionId":"vote"}]});
+        store.publish_ui(&session, &"1".repeat(64), &destination, &card, false)?;
+        let id = store.ui_device_views(&group)?[0]["id"].clone();
+        let vote = |id: &Value| {
+            serde_json::from_value(json!({"action":"invoke","peer":group,
+            "id":id,"revision":1,"requestId":Uuid::new_v4(),"actionId":"vote","fields":{}}))
+        };
+        store.bot_ui_request(&device, vote(&id)?)?;
+        let event = store.next_ui_action(bot)?.unwrap();
+        let actor = event["actorGrant"].as_str().unwrap();
+        store.publish_ui(&session, &"2".repeat(64), actor, &card, true)?;
+        let views = store.ui_device_views(&group)?;
+        assert_eq!(views.len(), 2);
+        let private = &views.iter().find(|v| v["private"] == true).unwrap()["id"];
+        assert!(
+            views
+                .iter()
+                .any(|v| v["id"] == *private && v["unread"] == true)
+        );
+        let before = revision(&store.db)?;
+        store.block_bot(bot, true)?;
+        assert!(revision(&store.db)? > before);
+        let remaining = store.ui_device_views(&group)?;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["id"], id);
+        assert!(store.bot_ui_request(&device, vote(private)?).is_err());
+        store.publish_ui(&session, &"3".repeat(64), actor, &card, true)?;
+        store.block_bot(bot, false)?;
+        assert!(
+            store
+                .ui_device_views(&group)?
+                .iter()
+                .all(|v| v["unread"] == false)
+        );
+        Ok(())
     }
 }

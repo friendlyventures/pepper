@@ -60,6 +60,17 @@ CREATE TRIGGER IF NOT EXISTS bot_ui_contact AFTER UPDATE ON bot_contacts
  ((NEW.status IN ('offline','connected'))<>(OLD.status IN ('offline','connected'))) BEGIN
  UPDATE bot_ui_clock SET revision=revision+1;
 END;
+-- A rapid unblock must not revive personal alerts that were pending or
+-- arrived while blocked. Group-wide announcements remain unchanged.
+CREATE TRIGGER IF NOT EXISTS bot_ui_personal_block AFTER UPDATE OF blocked ON bot_contacts
+ WHEN NEW.blocked<>OLD.blocked BEGIN
+ UPDATE bot_ui_preferences SET seen=event WHERE event>seen AND (peer,id) IN (
+   SELECT peer,id FROM bot_ui_views WHERE bot=NEW.id AND actor<>''
+   UNION ALL
+   SELECT v.group_id,v.id FROM group_ui_views v JOIN group_bots b USING(group_id,grant)
+   WHERE b.id=NEW.id AND json_extract(v.projection,'$.view.private')=1
+ );
+END;
 CREATE TRIGGER IF NOT EXISTS bot_ui_access AFTER UPDATE OF revision ON bot_access
  WHEN NEW.revision<>OLD.revision BEGIN
  UPDATE bot_ui_clock SET revision=revision+1;
