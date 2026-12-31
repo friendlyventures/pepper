@@ -732,7 +732,7 @@ impl Store {
         self.bot_event(bot, owner)
     }
 
-    fn bot_references(
+    pub(super) fn bot_references(
         &self,
         bot: EndpointId,
         sender: EndpointId,
@@ -1215,7 +1215,7 @@ impl Pending {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bots::Hub;
 
@@ -1237,7 +1237,7 @@ mod tests {
         Ok(())
     }
 
-    fn fixture() -> Result<(tempfile::TempDir, Store, Hub, crate::bots::Session)> {
+    pub(crate) fn fixture() -> Result<(tempfile::TempDir, Store, Hub, crate::bots::Session)> {
         let root = tempfile::tempdir()?;
         let data = root.path().join("archive");
         let mut store = Store::open(&data, Some("Ada"))?;

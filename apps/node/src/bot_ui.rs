@@ -1,0 +1,454 @@
+//! UI published by the authenticated local worker. The group creator's archive
+//! is authoritative. No worker-supplied account ID can address a participant.
+use super::*;
+use crate::bots::Session;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[path = "bot_ui_schema.rs"]
+mod schema;
+pub(crate) use schema::valid_ui_view;
+
+const DAY: i64 = 86_400_000;
+const OPEN_WINDOW: i64 = 300_000;
+const SNAPSHOT_BYTES: usize = 512 * 1024;
+pub(super) const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS bot_ui_views(
+ id TEXT PRIMARY KEY,bot TEXT NOT NULL,peer TEXT NOT NULL,actor TEXT NOT NULL,
+ surface TEXT NOT NULL,view_id TEXT NOT NULL,body TEXT NOT NULL,revision INTEGER NOT NULL,
+ created INTEGER NOT NULL,scope TEXT NOT NULL,member TEXT NOT NULL,destination TEXT NOT NULL,
+ notify INTEGER NOT NULL,updated INTEGER NOT NULL,
+ UNIQUE(peer,actor,bot,surface,view_id,scope,member)
+);
+CREATE TABLE IF NOT EXISTS bot_ui_requests(
+ bot TEXT NOT NULL,request TEXT NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,
+ PRIMARY KEY(bot,request)
+);
+CREATE TABLE IF NOT EXISTS bot_ui_actions(
+ event TEXT PRIMARY KEY,bot TEXT NOT NULL,peer TEXT NOT NULL,actor TEXT NOT NULL,request TEXT NOT NULL,
+ payload BLOB NOT NULL,scope TEXT NOT NULL,member TEXT NOT NULL,destination TEXT NOT NULL,
+ created INTEGER NOT NULL,grant_digest BLOB NOT NULL UNIQUE,frame TEXT,UNIQUE(actor,request)
+);
+CREATE INDEX IF NOT EXISTS bot_ui_actor_time ON bot_ui_actions(bot,created);
+CREATE INDEX IF NOT EXISTS bot_ui_pending ON bot_ui_actions(bot,created) WHERE frame IS NOT NULL;
+";
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Invoke {
+    pub id: String,
+    pub revision: i64,
+    pub request_id: Uuid,
+    pub action_id: String,
+    pub fields: BTreeMap<String, String>,
+}
+
+pub(crate) fn valid_ui_action(view: &Value, action: &Invoke) -> bool {
+    serde_json::to_vec(&action.fields).is_ok_and(|b| b.len() <= 32 * 1024)
+        && schema::allowed(view, action)
+}
+
+struct Destination {
+    peer: String,
+    name: String,
+    scope: String,
+    member: String,
+}
+
+impl Store {
+    // The bot registry and group seats have independent revocation epochs.
+    // Include the specific posting destination as it can be rotated in place.
+    fn ui_destination(
+        &self,
+        bot: EndpointId,
+        dest: &str,
+        actor: Option<EndpointId>,
+    ) -> Result<Destination> {
+        self.require_hosted_bot(bot)?;
+        let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
+        let profile = hub
+            .profile(bot)?
+            .filter(|p| matches!(p.status.as_str(), "connected" | "offline"))
+            .ok_or(Denied::BotUnavailable)?;
+        let (epoch, assignment) = hub.epoch(self.account.id, bot)?;
+        if dest == "owner" {
+            let access = hub.access(bot)?;
+            ensure!(
+                access.direct_messages
+                    && access.owner_alerts
+                    && actor.is_none_or(|a| a == self.account.id),
+                Denied::BotUnavailable
+            );
+            let revision = self.bot_access_revision(bot)?;
+            self.check_bot_revision(bot, &revision)?;
+            return Ok(Destination {
+                peer: bot.to_string(),
+                name: profile.name,
+                scope: format!("{epoch}:{assignment}:{revision}"),
+                member: String::new(),
+            });
+        }
+        let (peer,grant):(String,String)=self.db.query_row(
+            "SELECT d.group_id,d.grant FROM group_bot_destinations d JOIN group_bots b USING(group_id,grant)
+             WHERE d.destination=? AND b.id=? AND b.active",params![dest,bot.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))
+            .optional()?.ok_or(Denied::BotUnavailable)?;
+        self.owner(&peer)?;
+        self.require_bot_group_access(bot, &peer)?;
+        let member = match actor {
+            Some(person) => self
+                .db
+                .query_row(
+                    "SELECT grant FROM group_members WHERE group_id=? AND id=? AND pending=0",
+                    params![peer, person.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Denied::BotUnavailable)?,
+            None => String::new(),
+        };
+        Ok(Destination {
+            peer,
+            name: profile.name,
+            scope: format!("{epoch}:{grant}:{dest}"),
+            member,
+        })
+    }
+
+    fn ui_grant(&self, event: &str) -> String {
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &self.key.to_bytes());
+        let tag = ring::hmac::sign(&key, format!("bot/ui/actor/{event}").as_bytes());
+        format!("cua_{}", URL_SAFE_NO_PAD.encode(tag.as_ref()))
+    }
+
+    fn ui_target(
+        &self,
+        bot: EndpointId,
+        target: &str,
+        open: bool,
+    ) -> Result<(String, Option<EndpointId>, Destination)> {
+        if target == "owner" || target.starts_with("cng_") {
+            ensure!(!open, Denied::Invalid);
+            return Ok((
+                target.to_owned(),
+                None,
+                self.ui_destination(bot, target, None)?,
+            ));
+        }
+        ensure!(
+            target.starts_with("cua_") && target.len() == 47,
+            Denied::Invalid
+        );
+        let (dest, actor, scope, member): (String, String, String, String) = self
+            .db
+            .query_row(
+                "SELECT destination,actor,scope,member FROM bot_ui_actions
+              WHERE bot=? AND grant_digest=? AND created>?",
+                params![
+                    bot.to_string(),
+                    digest(target.as_bytes()),
+                    now() - if open { OPEN_WINDOW } else { DAY }
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or(Denied::BotUnavailable)?;
+        let actor = Some(actor.parse()?);
+        let live = self.ui_destination(bot, &dest, actor)?;
+        ensure!(
+            live.scope == scope && live.member == member,
+            Denied::BotUnavailable
+        );
+        Ok((dest, actor, live))
+    }
+
+    pub(crate) fn publish_ui(
+        &self,
+        session: &Session,
+        request: &str,
+        target: &str,
+        view: &Value,
+        notify: bool,
+    ) -> Result<i64> {
+        ensure!(valid_ui_view(view), Denied::Invalid);
+        self.write_ui(session, request, target, view, notify, false)
+    }
+
+    pub(crate) fn withdraw_ui(
+        &self,
+        session: &Session,
+        request: &str,
+        target: &str,
+        surface: &str,
+        key: &str,
+    ) -> Result<i64> {
+        self.write_ui(
+            session,
+            request,
+            target,
+            &json!({"surface":surface,"id":key}),
+            false,
+            true,
+        )
+    }
+
+    fn write_ui(
+        &self,
+        session: &Session,
+        request: &str,
+        target: &str,
+        view: &Value,
+        notify: bool,
+        withdraw: bool,
+    ) -> Result<i64> {
+        ensure!(
+            request.len() == 64
+                && request
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+            Denied::Invalid
+        );
+        let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
+        drop(hub.worker_grant(session)?);
+        let bot = session.id;
+        let tx = self.db.unchecked_transaction()?;
+        let open = view["open"] == true;
+        let (dest, actor, live) = self.ui_target(bot, target, open)?;
+        ensure!(actor.is_none() || view["surface"] != "tab", Denied::Invalid);
+        let who = actor.map(|a| a.to_string()).unwrap_or_default();
+        let payload = digest(&serde_json::to_vec(&(
+            target,
+            view,
+            notify,
+            &live.scope,
+            &live.member,
+        ))?);
+        let prior = tx
+            .query_row(
+                "SELECT payload,revision FROM bot_ui_requests WHERE bot=? AND request=?",
+                params![bot.to_string(), request],
+                |r| Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        if let Some((expected, rev)) = prior {
+            ensure!(expected == payload, Denied::Conflict);
+            return Ok(rev);
+        }
+        let body = serde_json::to_string(view)?;
+        let surface = view["surface"].as_str().ok_or(Denied::Invalid)?;
+        let key = view["id"].as_str().ok_or(Denied::Invalid)?;
+        let existing=tx.query_row(
+            "SELECT id,revision,body FROM bot_ui_views
+             WHERE peer=? AND actor=? AND bot=? AND surface=? AND view_id=? AND scope=? AND member=?",
+            params![live.peer,who,bot.to_string(),surface,key,live.scope,live.member],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
+        let (id, mut revision, old) =
+            existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        if withdraw {
+            ensure!(revision > 0, Denied::BotUnavailable);
+            revision += 1;
+            tx.execute("DELETE FROM bot_ui_views WHERE id=?", [&id])?;
+            self.ui_published(&live.peer, actor, &id, revision, false)?;
+        } else if body != old || open || notify {
+            revision += 1;
+            let stamp = now();
+            tx.execute("INSERT INTO bot_ui_views(id,bot,peer,actor,surface,view_id,body,revision,created,scope,member,destination,notify,updated)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+               body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
+               params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
+            // Limit retained cards independently per audience. Avoid evicting unrelated tabs.
+            if surface == "message" {
+                tx.execute("DELETE FROM bot_ui_views WHERE rowid IN (SELECT rowid FROM bot_ui_views
+                    WHERE peer=? AND actor=? AND surface='message' ORDER BY rowid DESC LIMIT -1 OFFSET 128)",params![live.peer,who])?;
+            } else {
+                let (count,size):(i64,i64)=tx.query_row(
+                    "SELECT count(*),sum(length(CAST(body AS BLOB))) FROM bot_ui_views WHERE peer=? AND actor=? AND surface!='message'",
+                    params![live.peer,who],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                ensure!(count <= 8 && size <= 150 * 1024, Denied::Capacity);
+            }
+            self.ui_published(&live.peer, actor, &id, revision, notify)?;
+        }
+        tx.execute(
+            "INSERT INTO bot_ui_requests VALUES(?,?,?,?)",
+            params![bot.to_string(), request, payload, revision],
+        )?;
+        tx.execute("DELETE FROM bot_ui_requests WHERE rowid IN (SELECT rowid FROM bot_ui_requests WHERE bot=? ORDER BY rowid DESC LIMIT -1 OFFSET 16384)",[bot.to_string()])?;
+        // Lock only at commit, after every operation that can consult the registry.
+        if dest == "owner" {
+            let _grant = hub.owner_alert_grant(session)?;
+            tx.commit()?;
+        } else {
+            let _grant = hub.worker_grant(session)?;
+            tx.commit()?;
+        }
+        Ok(revision)
+    }
+
+    pub(crate) fn ui_views(&self, peer: &str, actor: EndpointId) -> Result<Vec<Value>> {
+        let mut query = self.db.prepare(
+            "SELECT id,bot,actor,body,revision,created,scope,member,destination,notify,updated
+             FROM bot_ui_views WHERE peer=? AND (actor='' OR actor=?)
+             ORDER BY surface='message',rowid DESC",
+        )?;
+        let mut rows = query.query(params![peer, actor.to_string()])?;
+        let mut result = vec![];
+        let mut bytes = 2;
+        let mut destinations = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let bot: EndpointId = row.get::<_, String>(1)?.parse()?;
+            let private = !row.get::<_, String>(2)?.is_empty();
+            let dest: String = row.get(8)?;
+            let entry = destinations
+                .entry((bot, dest.clone()))
+                .or_insert_with(|| self.ui_destination(bot, &dest, Some(actor)));
+            let live = match entry {
+                Ok(live) => live,
+                Err(e) if e.is::<Denied>() => continue,
+                Err(_) => anyhow::bail!("UI access check failed"),
+            };
+            if live.peer != peer
+                || row.get::<_, String>(6)? != live.scope
+                || (private && row.get::<_, String>(7)? != live.member)
+            {
+                continue;
+            }
+            let mut v: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            v["viewId"] = v["id"].take();
+            v["id"] = json!(row.get::<_, String>(0)?);
+            v["botId"] = json!(bot);
+            v["botName"] = json!(live.name);
+            v["revision"] = json!(row.get::<_, i64>(4)?);
+            v["created"] = json!(row.get::<_, i64>(5)?);
+            v["private"] = json!(private);
+            v["open"] = json!(v["open"] == true && row.get::<_, i64>(10)? > now() - OPEN_WINDOW);
+            v["notify"] = json!(row.get::<_, bool>(9)?);
+            bytes += serde_json::to_vec(&v)?.len() + 1;
+            if bytes > SNAPSHOT_BYTES {
+                break;
+            }
+            result.push(v);
+            if result.len() >= 128 {
+                break;
+            }
+        }
+        result.reverse();
+        Ok(result)
+    }
+
+    pub(crate) fn ui_invoke(&self, peer: &str, actor: EndpointId, action: Invoke) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let payload = digest(&serde_json::to_vec(&(peer, &action))?);
+        let request = action.request_id.to_string();
+        let prior = tx
+            .query_row(
+                "SELECT payload FROM bot_ui_actions WHERE actor=? AND request=?",
+                params![actor.to_string(), request],
+                |r| r.get::<_, [u8; 32]>(0),
+            )
+            .optional()?;
+        if let Some(expected) = prior {
+            ensure!(payload == expected, Denied::Conflict);
+            return Ok(());
+        }
+        let (bot,scope,dest,member,body):(String,String,String,String,String)=tx.query_row(
+            "SELECT bot,scope,destination,member,body FROM bot_ui_views WHERE id=? AND revision=? AND peer=? AND (actor='' OR actor=?)",
+            params![action.id,action.revision,peer,actor.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))
+            .optional()?.ok_or(Denied::BotUnavailable)?;
+        let bot: EndpointId = bot.parse()?;
+        let live = self.ui_destination(bot, &dest, Some(actor))?;
+        ensure!(
+            live.peer == peer
+                && scope == live.scope
+                && (member.is_empty() || member == live.member),
+            Denied::BotUnavailable
+        );
+        let view: Value = serde_json::from_str(&body)?;
+        ensure!(valid_ui_action(&view, &action), Denied::Invalid);
+        let event = Uuid::new_v4().to_string();
+        let token = self.ui_grant(&event);
+        let (chat, sender) = self.bot_references(bot, actor, (dest != "owner").then_some(peer));
+        let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":dest=="owner",
+            "chatId":chat,"senderId":sender,"viewId":view["id"],"surface":view["surface"],
+            "revision":action.revision,"actionId":action.action_id,"fields":action.fields});
+        if dest != "owner" {
+            frame["destinationId"] = json!(dest);
+        }
+        let stamp = now();
+        tx.execute(
+            "DELETE FROM bot_ui_actions WHERE bot=? AND created<=?",
+            params![bot.to_string(), stamp - DAY],
+        )?;
+        let (total, pending): (i64, i64) = tx.query_row(
+            "SELECT count(*),count(frame) FROM bot_ui_actions WHERE bot=?",
+            [bot.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        ensure!(total < 16384 && pending < 512, Denied::Full);
+        tx.execute("INSERT INTO bot_ui_actions(event,bot,peer,actor,request,payload,scope,member,destination,created,grant_digest,frame)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",params![event,bot.to_string(),peer,actor.to_string(),request,payload,scope,live.member,dest,stamp,
+                digest(token.as_bytes()),serde_json::to_string(&frame)?])?;
+        tx.commit()?;
+        self.bot_wake_pending.set(true);
+        self.wake_bots();
+        Ok(())
+    }
+
+    pub(crate) fn next_ui_action(&self, bot: EndpointId) -> Result<Option<Value>> {
+        if self
+            .bots
+            .as_ref()
+            .is_none_or(|h| h.owner() != self.account.id)
+        {
+            return Ok(None);
+        }
+        self.db.execute(
+            "DELETE FROM bot_ui_actions WHERE bot=? AND created<=?",
+            params![bot.to_string(), now() - DAY],
+        )?;
+        loop {
+            let row = self
+                .db
+                .query_row(
+                    "SELECT event,frame,destination,actor,scope,member FROM bot_ui_actions
+                WHERE bot=? AND frame IS NOT NULL ORDER BY created,rowid LIMIT 1",
+                    [bot.to_string()],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((event, body, dest, actor, scope, member)) = row else {
+                return Ok(None);
+            };
+            match self.ui_destination(bot, &dest, Some(actor.parse()?)) {
+                Ok(live) if live.scope == scope && live.member == member => {
+                    let mut frame: Value = serde_json::from_str(&body)?;
+                    frame["actorGrant"] = json!(self.ui_grant(&event));
+                    return Ok(Some(frame));
+                }
+                Err(e) if !e.is::<Denied>() => return Err(e),
+                _ => {
+                    self.db
+                        .execute("DELETE FROM bot_ui_actions WHERE event=?", [event])?;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn ack_ui_action(&self, session: &Session, event: Uuid) -> Result<()> {
+        let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
+        let _grant = hub.worker_grant(session)?;
+        // Discard submitted data, keep only the receipt and scoped response right.
+        self.db.execute(
+            "UPDATE bot_ui_actions SET frame=NULL WHERE event=? AND bot=?",
+            params![event.to_string(), session.id.to_string()],
+        )?;
+        Ok(())
+    }
+}

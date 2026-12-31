@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 #[path = "bot_messages.rs"]
 pub(crate) mod bot_messages;
+#[path = "bot_ui.rs"]
+pub(crate) mod bot_ui;
 #[path = "contact_store.rs"]
 mod contact_store;
 #[path = "group_contacts.rs"]
@@ -927,6 +929,7 @@ impl Store {
             db.execute_batch("ALTER TABLE call_history ADD COLUMN mode TEXT NOT NULL DEFAULT 'voice' CHECK(mode IN ('voice','video'));")?;
         }
         db.execute_batch(bot_messages::SCHEMA)?;
+        db.execute_batch(bot_ui::SCHEMA)?;
         db.execute_batch(group_contacts::SCHEMA)?;
         db.execute_batch(bot_messages::feedback::SCHEMA)?;
         // Events queued before the upgrade must stay reply-only.
