@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 #[path = "bot_messages.rs"]
 pub(crate) mod bot_messages;
+#[path = "bot_ui.rs"]
+pub(crate) mod bot_ui;
 #[path = "contact_store.rs"]
 mod contact_store;
 #[path = "group_contacts.rs"]
@@ -29,6 +31,8 @@ mod accounts;
 pub use accounts::{NewAccount, SessionFinish};
 #[path = "activity.rs"]
 pub mod activity;
+#[path = "bot_ui_device.rs"]
+pub(crate) mod bot_ui_device;
 #[path = "calls.rs"]
 pub(crate) mod calls;
 #[path = "deletions.rs"]
@@ -342,6 +346,8 @@ pub struct Page {
     pub media_quality: Option<media_quality::Snapshot>,
     #[serde(rename = "draftRevision", skip_serializing_if = "Option::is_none")]
     pub draft_revision: Option<i64>,
+    #[serde(rename = "botUiRevision", skip_serializing_if = "Option::is_none")]
+    pub bot_ui_revision: Option<i64>,
     #[serde(rename = "canLinkPreview")]
     pub can_link_preview: bool,
     #[serde(rename = "canRichLinkPreview")]
@@ -727,6 +733,8 @@ pub enum Denied {
     GroupBotsUnavailable,
     #[error("This bot can’t receive this type of message.")]
     BotTextOnly,
+    #[error("This conversation is app-only. Open the app in an updated version of Pepper.")]
+    BotAppOnly,
     #[error("This bot is unavailable.")]
     BotUnavailable,
     #[error("Bot post not found")]
@@ -927,6 +935,7 @@ impl Store {
             db.execute_batch("ALTER TABLE call_history ADD COLUMN mode TEXT NOT NULL DEFAULT 'voice' CHECK(mode IN ('voice','video'));")?;
         }
         db.execute_batch(bot_messages::SCHEMA)?;
+        db.execute_batch(bot_ui::SCHEMA)?;
         db.execute_batch(group_contacts::SCHEMA)?;
         db.execute_batch(bot_messages::feedback::SCHEMA)?;
         // Events queued before the upgrade must stay reply-only.
@@ -937,6 +946,7 @@ impl Store {
             )?;
         }
         reactions::initialize_ranking(&db)?;
+        db.execute_batch(bot_ui_device::SCHEMA)?;
         db.execute_batch(forward::SCHEMA)?;
         db.execute_batch(images::FALLBACK_SCHEMA)?;
         if !db.column_exists(None, "account", "hide_forward_sender")? {
@@ -1545,6 +1555,7 @@ impl Store {
             news: None,
             media_quality: None,
             draft_revision: None,
+            bot_ui_revision: None,
             can_link_preview: true,
             can_rich_link_preview: true,
             can_saved_link_preview: true,

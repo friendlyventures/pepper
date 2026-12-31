@@ -106,6 +106,14 @@ If you're using a coding agent, choose **Copy instructions** under **Build your 
 3. If **Custom relays** appears, use **Copy URLs** and set `PEPPER_RELAY_URLS` to that exact value. Otherwise leave it unset. The comma-separated HTTPS list replaces both default relays. The [example workers](https://docs.peppermessenger.com/bots/v1/examples.md) reject HTTP, including local HTTP test relays.
 4. Start one worker. It dials the node over Iroh using `pepper/bot/1`. No public setup port is needed. Check **Connected** for a running worker or **First connected** under **Deployment details** for one that has already finished. A second worker gets `busy`. Stop the old process before moving hosts.
 
+### Give a bot a page in a conversation
+
+A worker that negotiates [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) can publish a page beside Chat, a card in the conversation or an input panel. A personal bot needs a direct assignment to the hosting owner, direct messages and owner alerts. In a group, first allow the bot to post updates. The group creator chooses which tabs to show. Other participants can use approved tabs and receive private follow-ups to their own actions.
+
+A worker can open its owner conversation directly into a standalone app. For a group the creator can choose **App only** for a supported tab and turn Chat back on later. History stays intact. Older home nodes may still send group messages.
+
+Upgrade the node and the participating apps for these controls. Older workers continue to use ordinary events and replies. A worker can keep an article in the owner's history as a regular text message for older apps. A private group response is never converted to a public message.
+
 ### Limit access to a hosted bot
 
 Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Only the hosting node owner can change these limits through a private setup session. The bot token cannot change them. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.

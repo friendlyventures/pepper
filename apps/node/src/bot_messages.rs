@@ -462,6 +462,9 @@ impl Store {
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
         let (epoch, assignment) = self.validate_bot_access(bot, revision)?;
         ensure!(hub.access(bot)?.direct_messages, Denied::BotUnavailable);
+        // Only new submissions reach this point. A retry of an accepted
+        // message remains idempotent after the bot switches to app mode.
+        ensure!(self.app_only_tab(bot)?.is_none(), Denied::BotAppOnly);
         ensure!(
             hub.profile(bot)?
                 .is_some_and(|p| matches!(p.status.as_str(), "connected" | "offline")),
@@ -732,7 +735,7 @@ impl Store {
         self.bot_event(bot, owner)
     }
 
-    fn bot_references(
+    pub(super) fn bot_references(
         &self,
         bot: EndpointId,
         sender: EndpointId,
@@ -1031,7 +1034,7 @@ impl Store {
         Ok(message)
     }
 
-    fn insert_bot_dm(
+    pub(super) fn insert_bot_dm(
         &self,
         bot: EndpointId,
         source: Option<Uuid>,
@@ -1215,7 +1218,7 @@ impl Pending {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bots::Hub;
 
@@ -1237,7 +1240,7 @@ mod tests {
         Ok(())
     }
 
-    fn fixture() -> Result<(tempfile::TempDir, Store, Hub, crate::bots::Session)> {
+    pub(crate) fn fixture() -> Result<(tempfile::TempDir, Store, Hub, crate::bots::Session)> {
         let root = tempfile::tempdir()?;
         let data = root.path().join("archive");
         let mut store = Store::open(&data, Some("Ada"))?;

@@ -831,7 +831,12 @@ async fn exchange_group(
             return Ok(true);
         }
         ensure!(recv.read_to_end(2).await? == b"ok");
-        if let Some((grant, sequence)) = authored {
+        if let Some(request) = batch.ui_request() {
+            let group = job.hello.group.clone();
+            db.with_store(move |s| s.ui_delivered(&group, request))
+                .await?;
+            true
+        } else if let Some((grant, sequence)) = authored {
             let g = job.hello.group.clone();
             let confirming = db
                 .run(move |s| s.group_stored(&g, peer, grant, sequence))

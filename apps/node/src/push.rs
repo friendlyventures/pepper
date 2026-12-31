@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[path = "bot_ui_alerts.rs"]
+mod bot_ui_alerts;
+
 pub(super) const GATEWAY: &str = "https://push.peppermessenger.com/v1";
 const SCHEMA: &str = "
 PRAGMA foreign_keys=ON;
@@ -158,6 +161,7 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    bot_ui_alerts::initialize(db)?;
     Ok(())
 }
 
@@ -224,6 +228,7 @@ impl Inbox {
              ), alerts AS (
                  SELECT entry,0 AS priority FROM messages
                  UNION ALL SELECT entry,1 FROM reaction_alerts
+                 UNION ALL SELECT entry,1 FROM bot_ui_alerts
                  UNION ALL SELECT entry,CASE WHEN entry=(SELECT max(entry) FROM request_alerts)
                      THEN -1 ELSE 1 END FROM request_alerts
                  ORDER BY priority,entry DESC LIMIT 16
@@ -273,12 +278,16 @@ pub enum Action {
     SeenReactions {
         entries: Vec<i64>,
     },
+    OpenBot {
+        tag: String,
+    },
     Disable,
 }
 
 pub enum Reply {
     Ticket(TicketRequest),
     Updated(Option<Inbox>),
+    BotTarget(Option<(String, String)>),
 }
 
 pub(super) fn valid(value: &str) -> bool {
@@ -417,6 +426,7 @@ impl Store {
         page.media_quality = Some(media_quality);
         page.news = Some(news);
         page.draft_revision = Some(super::drafts::revision(&self.db)?);
+        page.bot_ui_revision = Some(super::bot_ui_device::revision(&self.db)?);
         page.unread_count += self
             .db
             .query_row("SELECT count(*) FROM group_alerts", [], |row| {
@@ -442,6 +452,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         if let Some(key) = secret {
+            self.reconcile_bot_ui_alerts(now())?;
             page.inbox = Some(Inbox::snapshot(&self.db, &key, None)?);
         }
         if page.cursor > issued {
@@ -456,6 +467,9 @@ impl Store {
     // Issue a request only after authenticating. The caller performs network
     // I/O after Shared::run has released the account lock.
     pub fn push(&mut self, token: &str, action: Action) -> Result<Reply> {
+        if let Action::OpenBot { tag } = action {
+            return self.open_bot_alert(token, &tag).map(Reply::BotTarget);
+        }
         let tx = self.db.transaction()?;
         let device: String = tx
             .query_row(
@@ -466,6 +480,7 @@ impl Store {
             .optional()?
             .ok_or(Denied::Auth)?;
         let snapshot = match action {
+            Action::OpenBot { .. } => unreachable!(),
             Action::Ticket { claim } => {
                 ensure!(valid(&claim), Denied::Invalid);
                 return Ok(Reply::Ticket(TicketRequest { claim }));
@@ -1063,7 +1078,7 @@ fn trim_jobs(db: &Connection) -> Result<()> {
              CASE WHEN inbox_key IS NULL THEN 8 ELSE 16 END AS capacity,
              row_number() OVER (PARTITION BY device ORDER BY
                CASE WHEN request_entry=(SELECT max(entry) FROM request_alerts) THEN -1
-                    WHEN reaction_entry IS NOT NULL OR request_entry IS NOT NULL THEN 1 ELSE 0 END,
+                    WHEN reaction_entry IS NOT NULL OR request_entry IS NOT NULL OR bot_entry IS NOT NULL THEN 1 ELSE 0 END,
                j.rowid DESC) AS rank
              FROM push_jobs j JOIN push_routes USING(device) WHERE badge_only=0) WHERE rank>capacity)",
         [],
@@ -1122,7 +1137,7 @@ fn next_available(db: &Connection, time: i64, busy: &[String]) -> Result<Option<
     let mut select = db.prepare_cached(
             "SELECT event,route,credential,expires,attempt,preview,
                     CASE WHEN badge=1 THEN (SELECT count(*) FROM unread)+(SELECT count(*) FROM group_alerts) END,badge_only,
-                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry),
+                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry,bot_entry),
                     request_entry IS NOT NULL,j.device
              FROM push_jobs j JOIN push_routes USING(device)
              WHERE due<=? AND j.device NOT IN (SELECT value FROM json_each(?))
@@ -1288,7 +1303,11 @@ async fn dispatch_with<F: Future<Output = (Job, u16)>>(db: Shared, send: impl Fn
             }
             _ = tokio::time::sleep_until(poll_at), if pending.len() < MAX_IN_FLIGHT => {
                 let busy = pending.keys().cloned().collect::<Vec<String>>();
-                if let Ok(Some(job)) = db.run(move |s| next_available(&s.db, now(), &busy)).await {
+                if let Ok(Some(job)) = db.run(move |s| {
+                    let time = now();
+                    s.reconcile_bot_ui_alerts(time)?;
+                    s.next_app_push(time, &busy)
+                }).await {
                     pending.insert(job.device.clone(), Box::pin(tokio_stream::once(job).then(&send)));
                 } else {
                     poll_at = tokio::time::Instant::now() + Duration::from_millis(500);
@@ -1361,6 +1380,117 @@ pub(super) mod tests {
         for value in private {
             assert!(!metadata.contains(value), "private value in push metadata");
         }
+    }
+
+    #[test]
+    fn app_only_reroutes_queued_posts_without_reply_or_badge() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        store.notify_bot_owner(&session, "sale.1", "New sale")?;
+        let app = json!({"id":"sales","title":"Sales","surface":"tab","appOnly":true,
+            "fallback":"Sales","blocks":[{"type":"text","text":"Summary"}]});
+        store.publish_ui(&session, &"c".repeat(64), "owner", &app, false)?;
+        let time = now() + 100;
+        let mut job = store.next_app_push(time, &[])?.unwrap();
+        if job.badge_only {
+            finish(&store.db, job, 204, time)?;
+            job = store.next_app_push(time, &[])?.unwrap();
+        }
+        let body = job.body();
+        assert_eq!(body["badge"], 0);
+        let preview = open_preview(&body)?;
+        assert!(preview.get("senderId").is_none() && preview.get("groupId").is_none());
+        let tag = preview["botTag"].as_str().unwrap();
+        let peer = session.id.to_string();
+        let tab = store
+            .ui_device_views(&peer)?
+            .into_iter()
+            .find(|v| v["appOnly"] == true)
+            .unwrap();
+        assert_eq!(
+            store.open_bot_alert(&phone, tag)?,
+            Some((peer, tab["id"].as_str().unwrap().to_owned()))
+        );
+        assert_eq!(store.sync_device(&phone, 0)?.unread_count, 1);
+        store.block_bot(session.id, true)?;
+        assert!(store.open_bot_alert(&phone, tag)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn bot_ui_only_opens_for_the_subscribed_device_while_access_is_live() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        let other = store.test_device()?;
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let card = json!({"id":"vote","title":"Ballot","surface":"message","fallback":"Voted",
+            "blocks":[{"type":"text","text":"Yes"}]});
+        for _ in 0..2 {
+            store.publish_ui(&session, &"c".repeat(64), "owner", &card, true)?;
+        }
+        let count = |store: &Store| {
+            store.db.query_row(
+                "SELECT count(*) FROM push_jobs WHERE bot_entry IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        assert_eq!(count(&store)?, 1);
+        let now = now();
+        store.reconcile_bot_ui_alerts(now)?;
+        let mut job = next(&store.db, now)?.unwrap();
+        if job.badge_only {
+            finish(&store.db, job, 204, now)?;
+            job = next(&store.db, now)?.unwrap();
+        }
+        let body = job.body();
+        assert_private_metadata(&body, &["vote", "Scout", "Ballot", "botTag"]);
+        assert_eq!(body["badge"], 0);
+        let preview = open_preview(&body)?;
+        assert!(
+            preview.get("senderId").is_none()
+                && preview.get("groupId").is_none()
+                && preview.get("message").is_none()
+        );
+        let tag = preview["botTag"].as_str().unwrap();
+        assert_eq!(
+            tag,
+            format!(
+                "{}{}",
+                body["inbox"]["scope"].as_str().unwrap(),
+                body["inbox"]["id"].as_str().unwrap()
+            )
+        );
+        assert!(store.open_bot_alert(&other, tag)?.is_none());
+        assert_eq!(
+            store.open_bot_alert(&phone, tag)?.unwrap().0,
+            session.id.to_string()
+        );
+        finish(&store.db, job, 503, now)?;
+        store.block_bot(session.id, true)?;
+        assert!(store.open_bot_alert(&phone, tag)?.is_none());
+        store.reconcile_bot_ui_alerts(now + 10_000)?;
+        assert_eq!(count(&store)?, 0);
+        Ok(())
     }
 
     #[test]
@@ -1500,6 +1630,8 @@ pub(super) mod tests {
             "DROP TRIGGER unread_added; DROP TRIGGER unread_removed;
             DROP TRIGGER group_alert_added; DROP TRIGGER group_alert_removed;
             DROP TRIGGER reaction_alert_added; DROP TRIGGER reaction_alert_removed;
+            DROP INDEX pending_bot_ui_alerts; ALTER TABLE push_jobs DROP COLUMN bot_entry;
+            DROP TABLE bot_ui_alerts;
             DROP INDEX pending_request_alerts; ALTER TABLE push_jobs DROP COLUMN request_entry;
             DROP TABLE request_alerts; DROP VIEW pending_push_requests;
             DROP TABLE unread_clock; ALTER TABLE push_routes DROP COLUMN inbox_key;",

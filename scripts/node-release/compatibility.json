@@ -1,5 +1,5 @@
 {
-  "version": "1.1.10",
+  "version": "1.1.11",
   "minimum": "0.66.0",
-  "notes": "Message alerts reach your devices sooner when one connection is slow or you’re reading another chat."
+  "notes": "Bots can offer standalone apps, tabs, message cards and keyboards. Group creators can turn Chat off for a supported dashboard and bring it back later."
 }

@@ -77,6 +77,11 @@ pub(crate) enum Summary {
         bot_posts: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot_edit_clock: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ui_stamp: Option<Hash>,
+        // A version sent only to the creator advertises app-only support.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ui_app_only: Option<Uuid>,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -89,6 +94,8 @@ pub(crate) enum Summary {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Batch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ui: Option<ui::Page>,
     head: Hash,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     avatar: Option<Signed<avatar::Snapshot>>,
@@ -109,6 +116,13 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    pub(crate) fn ui_request(&self) -> Option<Uuid> {
+        match &self.ui {
+            Some(ui::Page::Action { invoke, .. }) => Some(invoke.request_id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn transfer(&self, group: &str) -> Result<Option<Arc<Transfer>>> {
         for signed in &self.posts {
             let post = &signed.data;
@@ -117,6 +131,7 @@ impl Batch {
             {
                 ensure!(
                     self.posts.len() == 1
+                        && self.ui.is_none()
                         && self.avatar.is_none()
                         && self.rosters.is_empty()
                         && self.profiles.is_empty()
@@ -386,12 +401,23 @@ impl Store {
             },
             bot_profiles: Some(
                 profiles
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .map(|(id, version, _)| (id, version))
                     .collect(),
             ),
             bot_posts: true,
             bot_edit_alerts: true,
+            ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
+                Some(self.ui_version(g)?)
+            } else {
+                None
+            },
+            ui_stamp: if state == "joined" && !profiles.is_empty() {
+                self.ui_progress(g, peer)?
+            } else {
+                None
+            },
             bot_edit_clock: if hello.bot_edits && peer == key_creator(g)? {
                 Some(self.bot_edit_clock(g)?)
             } else {
@@ -428,6 +454,8 @@ impl Store {
             png_avatars,
             bot_posts,
             bot_edit_clock,
+            ui_stamp,
+            ui_app_only,
             bot_edit_alerts,
             avatar,
             revision,
@@ -490,6 +518,7 @@ impl Store {
         )?;
         ensure!((0..=MAX_REVISIONS).contains(&revision) && tips.len() <= MAX_REVISIONS as usize);
         let mut batch = Batch {
+            ui: None,
             head,
             avatar: None,
             rosters: vec![],
@@ -663,6 +692,17 @@ impl Store {
             batch.bot_edits = self.bot_edit_page(g, after, bot_edit_alerts)?;
             confirming |= batch.bot_edits.len() == PAGE_SIZE;
         }
+        // Optional, addressed pages remain separate from signed history,
+        // including transfers to peers from before bot UI support.
+        if let Some(base) = ui_stamp
+            && let Some(page) = self.ui_page(g, peer, base, ui_app_only)?
+        {
+            if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
+                batch.ui = Some(page);
+                return Ok((batch, false));
+            }
+            confirming = true;
+        }
         // Profiles only use space left after history. Full pages, large
         // transfers and roster changes above already request another pass.
         if let Some(known) = member_profile
@@ -711,6 +751,34 @@ impl Store {
                 .chain(batch.annotations.keys())
                 .all(|&index| index < batch.posts.len())
         );
+        if let Some(page) = batch.ui {
+            ensure!(
+                state == "joined"
+                    && batch.rosters.is_empty()
+                    && batch.profiles.is_empty()
+                    && batch.posts.is_empty()
+                    && batch.bot_edits.is_empty()
+                    && batch.proofs.is_empty()
+                    && batch.avatar.is_none()
+                    && batch.member_profile.is_none()
+            );
+            match page {
+                ui::Page::Snapshot {
+                    member,
+                    base,
+                    version,
+                    views,
+                } => {
+                    self.ui_accept_snapshot(g, peer, member, base, version, views)?;
+                    tx.commit()?;
+                }
+                ui::Page::Action { member, invoke } => {
+                    tx.commit()?;
+                    self.ui_accept_action(g, peer, member, invoke)?;
+                }
+            }
+            return Ok(authors);
+        }
         if let Some(profile) = batch.member_profile {
             ensure!(
                 state == "joined"

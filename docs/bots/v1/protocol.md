@@ -95,6 +95,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `edit`, `delete` | Request each operation in `auth.capabilities` to [manage group posts](#edit-or-delete-a-group-post). |
 | `editNotify` | With `edit`, send an alert for a changed post. |
 | `reactions` | Include `reactions` in `auth.capabilities` to [receive feedback](#reaction-feedback). |
+| `ui.v1` | Request `ui.v1` to [publish views and receive actions](#publishing-an-interface). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
@@ -104,6 +105,154 @@ For example, to receive reactions and manage group posts, send this instead of t
 ```json
 {"type":"auth","token":"pepper_demo_only_1","capabilities":["reactions","edit","delete"]}
 ```
+
+## Publishing an interface
+
+Opt in with `"capabilities":["ui.v1"]` in `auth`. Wait for `ui.v1` in `ready` on every connection. Keep plain commands for people on older clients. Without negotiation, skip interface frames. Never turn a failed personal delivery into a group post.
+
+Choose a surface for each publication. Every surface accepts the same native controls.
+
+| Surface | When to use it | What an update does |
+| --- | --- | --- |
+| `tab` | A feed, work queue, dashboard or other page beside Chat, or a standalone app. | Replaces the page in place. No chat post. A group creator approves the tab. Participants can return to their last chosen tab across paired devices. |
+| `message` | A time-specific card such as a poll, article or incident. | Revises the card at its original position. Use a different ID for a new item. |
+| `keyboard` | Shortcuts, a ballot or a form. | Revises a panel available from the keyboard button inside an empty composer. A private follow-up can request that the panel open once. |
+
+For example, a trail bot can publish this list to a group. In this example a member can ask for a closure alert without sending a chat message.
+
+```json
+{
+  "type": "ui",
+  "requestId": "3e0b01d790f584613928a281ca26b4a9dbee6cc19068198593c7d95cff4100a5",
+  "target": "cng_0123456789abcdef0123456789abcdef",
+  "notify": false,
+  "view": {
+    "id": "trails",
+    "surface": "tab",
+    "title": "Trails",
+    "fallback": "Pine Loop is open. Bridge Trail is closed.",
+    "blocks": [
+      {"type":"text","style":"title","text":"Pine Loop"},
+      {"type":"text","style":"success","text":"Open · 3 km"},
+      {"type":"divider"},
+      {"type":"text","style":"title","text":"Bridge Trail"},
+      {"type":"text","text":"Closed until the afternoon inspection."},
+      {"type":"button","actionId":"watch.bridge","label":"Tell me if it opens today"}
+    ]
+  }
+}
+```
+
+The node returns `{"type":"published","requestId":"…","revision":1}`. It accepted the view. A participant might still need to approve it. For a refresh, keep the target, surface and view ID. Send the complete next view with a fresh request ID. To remove it send `withdraw` with `requestId`, `target`, `surface` and `viewId`. For both operations use a unique request ID of **64 lowercase hexadecimal characters**. Persist the request before sending. Replay its exact body and key after a lost receipt.
+
+A `rejected` response includes the request ID and a code of `invalid` or `forbidden`. Check your content or permission before retrying. Never guess another target. Treat a malformed frame separately under [Errors](#errors).
+
+### Actions and audience
+
+A button sends the worker an event. Here a member has asked about Bridge Trail.
+
+```json
+{
+  "type": "event",
+  "kind": "action",
+  "eventId": "e408c0d2-f389-4898-9957-dfee86aa53c1",
+  "owner": false,
+  "chatId": "group1",
+  "senderId": "user1",
+  "destinationId": "cng_0123456789abcdef0123456789abcdef",
+  "surface": "tab",
+  "viewId": "trails",
+  "revision": 1,
+  "actionId": "watch.bridge",
+  "fields": {},
+  "actorGrant": "cua_0123456789012345678901234567890123456789012"
+}
+```
+
+Check the destination, sender, action, revision and submitted values against your own policy. Deduplicate by `eventId`. Record the result durably before you [acknowledge](#one-exchange). A tap submits the visible form values as strings, including `"true"` or `"false"` for toggles. Treat all values as untrusted. Only request fields you need. A worker receives no composer draft or keystrokes.
+
+Choose exactly one target for each view.
+
+- `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. Direct conversations with other contacts continue to use the ordinary message API.
+- An authorized [group destination](#group-updates) publishes for the group. This is the usual choice for a group bot.
+- Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the trail opens. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
+
+```json
+{
+  "type": "ui",
+  "requestId": "975a2a1373bef6771030dbeca72b629dc97a36b05954db6d3bf7e77fe4c89d03",
+  "target": "cua_0123456789012345678901234567890123456789012",
+  "notify": false,
+  "view": {
+    "surface": "message",
+    "id": "bridge.watch",
+    "title": "Bridge Trail",
+    "fallback": "We'll let you know if the trail opens today.",
+    "blocks": [
+      {"type":"text","text":"We'll let you know if the trail opens today."},
+      {"type":"button","actionId":"stop.bridge","label":"Cancel alert"}
+    ]
+  }
+}
+```
+
+Keep routine refreshes silent. Set `notify:true` on a meaningful event. The audience follows the target, subject to each person's alert preferences. Reusing the original request ID on retry avoids a second signal. Use `open:true` inside a personal keyboard view only in direct response to an action within five minutes. The client decides whether to open it. Always let someone continue from the keyboard button.
+
+### Open directly into an app
+
+Use `appOnly:true` on a public `tab` when the entire workflow fits on one page. Include a way to reach every important action on the page itself. For example, this personal reader offers subscription management, saved items and an article even when the chat composer is absent.
+
+```json
+{
+  "type": "ui",
+  "requestId": "37ec8592d158b2cde721d1ade8e0dd7176c9df11525baa39ae603474d3a753b1",
+  "target": "owner",
+  "view": {
+    "id": "reader",
+    "surface": "tab",
+    "appOnly": true,
+    "title": "Feeds",
+    "fallback": "The return of the night train",
+    "blocks": [
+      {"type":"row","blocks":[
+        {"type":"button","actionId":"feeds","label":"Subscriptions"},
+        {"type":"button","actionId":"saved","label":"Saved"}
+      ]},
+      {"type":"button","actionId":"add","label":"Add feed"},
+      {"type":"divider"},
+      {"type":"text","style":"title","text":"The return of the night train"},
+      {"type":"link","label":"Read article","url":"https://example.org/trains"}
+    ]
+  }
+}
+```
+
+For `owner`, opening the bot goes straight to this app. Publish a replacement view with the same ID to show a form, return to the list or load the next page. A refresh can notify the reader without creating a message. Keep navigation state in the worker, including a route back from each form.
+
+For a group destination the same flag offers a choice. Only the group creator can switch an approved tab to **App only**. Approval alone leaves Chat available. One app can be active for the whole group. The creator can restore Chat, and removing the app also ends this mode. Existing history stays in the archive. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
+
+Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
+
+### Keep a message in history
+
+For a lasting article or other owner alert, set `view.archive:true` on an owner `message` and `notify:true` on its first publication. Include the article link and enough text to be useful in a fallback of up to 4,000 UTF-8 bytes. The node creates one ordinary alert. Compatible clients render the interactive card in its place. Older apps receive the same item in text. Updating the card leaves that original text unchanged and sends no additional alert.
+
+Use a new ID for each new article. Never change archive mode for the same item. Withdrawing a card leaves its original text in history. Deleting the original also removes the card. Other views are bounded snapshots, so keep long-term data in the worker and offer paging. The snapshot includes at most 128 views within 512 KiB. Older cards can drop out as it fills. Tabs and keyboards share a limit of eight per audience within 150 KiB.
+
+### Building a view
+
+Every view includes a stable `id`, `surface`, `title`, plain-text `fallback` and a nonempty `blocks` array. Use the [schema](https://docs.peppermessenger.com/bots/v1/schema.json) for exact field names. Pepper controls appearance, accessibility, navigation and the audience label. Views contain data. Scripts, HTML and custom styles are unsupported.
+
+| Blocks | Authoring notes |
+| --- | --- |
+| `stack`, `row`, `grid`, `divider` | Nest blocks to build lists and collections. Pick an order that reads well on a narrow screen. |
+| `section` | Give a group of blocks a label. Set `collapsed:true` for details to reveal on demand. Keep inputs, toggles and choices outside sections to avoid submitting hidden values. |
+| `text` | Choose title, body, caption, success or error styling. |
+| `metric`, `progress`, `chart` | Include labels. Progress ranges from 0 to 1. Chart labels, when supplied, must match the value count. |
+| `choice`, `toggle`, `input` | Give each field a unique ID. Use option IDs for choices and mark mandatory text inputs with `required:true`. |
+| `button`, `link` | Name the effect of a button. Add `confirm` for a sensitive change. Links open HTTPS destinations without embedded credentials. |
+
+Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most 128 blocks, four levels of nesting and 64 options or chart points per control. Page long lists with action buttons. IDs use 1–80 ASCII letters, digits, periods, underscores, colons or hyphens. Avoid `constructor`, `prototype` and `__proto__`. Count UTF-8 bytes. Labels and titles allow 256 bytes, URLs 2,048, and text, fallback and input values 4,096 each. Omit unused fields.
 
 ## Events
 
@@ -115,6 +264,7 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `mention` | A group member selects the bot in a mention. Typing its name alone doesn't count. | Reply or skip. |
 | `reply` | A group member replies to a bot message. | Reply or skip. |
 | `reaction` | Someone adds, changes or removes a reaction on a bot message. | Acknowledge only. |
+| `action` | Someone submits an [interface action](#actions-and-audience). | Process, publish any result and acknowledge. |
 
 ### Identifiers
 

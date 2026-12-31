@@ -197,3 +197,38 @@ CREATE TRIGGER IF NOT EXISTS forget_bot_edit_alert AFTER DELETE ON group_changes
  WHEN OLD.kind='bot-edit' BEGIN
  DELETE FROM group_bot_edit_alerts WHERE group_id=OLD.group_id AND sender=OLD.sender AND id=OLD.id;
 END;
+
+-- UI never joins the transferable post log. One projection per current seat,
+-- with callbacks addressed exclusively to the creator on the reverse route.
+-- A projection can repeat exactly when the creator toggles a mode off.
+-- A per-group revision prevents a delayed earlier activation from replaying.
+CREATE TABLE IF NOT EXISTS group_ui_versions(
+ group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE,
+ version TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS group_ui_views(
+ group_id TEXT NOT NULL, grant TEXT NOT NULL, id TEXT NOT NULL,
+ projection TEXT NOT NULL, PRIMARY KEY(group_id,id),
+ FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS group_ui_actions(
+ group_id TEXT NOT NULL, request TEXT NOT NULL, grant TEXT NOT NULL,
+ body TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(group_id,request),
+ FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS group_ui_notifications(
+ group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
+ member TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
+ PRIMARY KEY(group_id,member,id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS forget_ui_membership AFTER UPDATE OF state,grant ON group_chats
+ WHEN NEW.state!='joined' OR NEW.grant!=OLD.grant BEGIN
+ DELETE FROM group_ui_views WHERE group_id=OLD.id;
+ DELETE FROM group_ui_actions WHERE group_id=OLD.id;
+ DELETE FROM group_ui_notifications WHERE group_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_ui_bot AFTER UPDATE OF active,epoch,status ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
+ DELETE FROM group_ui_views WHERE group_id=NEW.group_id AND grant=NEW.grant;
+ DELETE FROM group_ui_actions WHERE group_id=NEW.group_id AND grant=NEW.grant;
+END;

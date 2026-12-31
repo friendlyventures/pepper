@@ -3708,3 +3708,6 @@ async fn bot_posts_edit_and_delete_on_paired_devices_and_peers() -> Result<()> {
     }
     Ok(())
 }
+
+#[path = "group_ui_tests.rs"]
+mod group_ui;

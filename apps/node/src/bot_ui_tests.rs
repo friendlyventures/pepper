@@ -1,0 +1,305 @@
+use super::*;
+use crate::store::bot_messages::tests::fixture;
+
+fn sample() -> Value {
+    json!({"id":"poll","surface":"message","title":"Choice","fallback":"Choose a route",
+    "blocks":[{"type":"stack","blocks":[
+        {"type":"input","id":"stop","label":"Stop","required":true},
+        {"type":"choice","id":"route","label":"Route","options":[{"id":"north","label":"North"}]},
+        {"type":"button","label":"Vote","actionId":"vote"},
+        {"type":"button","label":"Reset","actionId":"reset","disabled":true}]}]})
+}
+
+fn vote(v: &Value) -> Invoke {
+    Invoke {
+        id: v["id"].as_str().unwrap().to_owned(),
+        revision: v["revision"].as_i64().unwrap(),
+        action_id: "vote".to_owned(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::from([
+            ("route".into(), "north".into()),
+            ("stop".into(), "Library".into()),
+        ]),
+    }
+}
+
+#[test]
+fn view_and_action_validation_rejects_unsafe_or_ambiguous_inputs() {
+    let view = sample();
+    assert!(valid_ui_view(&view));
+    for block in [
+        json!({"type":"link","label":"Visit","url":"http://example.com"}),
+        json!({"type":"link","label":"Visit","url":"https://a@example.com"}),
+        json!({"type":"text","text":"Hello","script":"run"}),
+        json!({"type":"toggle","id":"stop","label":"Stop"}),
+        json!({"type":"chart","label":"Points","values":[0,1],"labels":["a"]}),
+        json!({"type":"progress","label":"Total","value":2}),
+    ] {
+        let mut bad = view.clone();
+        bad["blocks"].as_array_mut().unwrap().push(block);
+        assert!(!valid_ui_view(&bad));
+    }
+    let mut section = view.clone();
+    section["blocks"] = json!([{"type":"section","label":"Today","collapsed":true,"blocks":[{"type":"button","label":"Open","actionId":"show"}]}]);
+    assert!(valid_ui_view(&section));
+    section["blocks"][0]["blocks"] = view["blocks"].clone();
+    assert!(!valid_ui_view(&section));
+    let mut too_deep = view;
+    for _ in 0..4 {
+        too_deep["blocks"] = json!([{"type":"row","blocks":too_deep["blocks"]}]);
+    }
+    assert!(!valid_ui_view(&too_deep));
+}
+
+#[test]
+fn app_only_owner_tab_blocks_new_messages_and_keeps_history_until_withdrawal() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let me = store.account.id;
+    let peer = bot.to_string();
+    let submit = Uuid::new_v4();
+    let prior = store.submit(bot, submit, "Original".into(), None)?;
+    let mut app = sample();
+    app["appOnly"] = json!(true);
+    assert!(!valid_ui_view(&app));
+    app["surface"] = json!("keyboard");
+    assert!(!valid_ui_view(&app));
+    app["surface"] = json!("tab");
+    assert_eq!(
+        store.publish_ui(&session, &"a".repeat(64), "owner", &app, false)?,
+        1
+    );
+    let v = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(v["supportsAppOnly"], true);
+    assert_eq!(v["appOnly"], true);
+    assert_eq!(
+        store.submit(bot, submit, "Original".into(), None)?.id,
+        prior.id
+    );
+    let denied = store
+        .submit(bot, Uuid::new_v4(), "New".into(), None)
+        .err()
+        .unwrap();
+    assert!(matches!(
+        denied.downcast_ref::<Denied>(),
+        Some(Denied::BotAppOnly)
+    ));
+    assert_eq!(store.sync(0)?.messages.len(), 1);
+    let mut other = app.clone();
+    other["id"] = json!("other");
+    assert!(
+        store
+            .publish_ui(&session, &"b".repeat(64), "owner", &other, false)
+            .is_err()
+    );
+    app.as_object_mut().unwrap().remove("appOnly");
+    assert!(
+        store
+            .publish_ui(&session, &"c".repeat(64), "owner", &app, false)
+            .is_err()
+    );
+    store.ui_invoke(&peer, me, vote(&v))?;
+    let action = store.next_ui_action(bot)?.unwrap();
+    assert!(
+        store
+            .publish_ui(
+                &session,
+                &"d".repeat(64),
+                action["actorGrant"].as_str().unwrap(),
+                &other,
+                false
+            )
+            .is_err()
+    );
+    store.withdraw_ui(&session, &"e".repeat(64), "owner", "tab", "poll")?;
+    store.submit(bot, Uuid::new_v4(), "Chat again".into(), None)?;
+    assert_eq!(store.sync(0)?.messages.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn owner_actions_replay_until_ack_and_do_not_write_chat_messages() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let peer = bot.to_string();
+    let me = store.account.id;
+    let mut view = sample();
+    let publish =
+        |k: &str, v: &Value, notify| store.publish_ui(&session, &k.repeat(64), "owner", v, notify);
+    assert_eq!(publish("a", &view, true)?, 1);
+    assert_eq!(publish("a", &view, true)?, 1);
+    assert_eq!(publish("b", &view, false)?, 1);
+    assert!(publish("a", &view, false).is_err());
+    let first = store.ui_views(&peer, me)?.remove(0);
+    let action = vote(&first);
+    for (k, v) in [("route", "west"), ("stop", ""), ("other", "injected")] {
+        let mut bad = action.clone();
+        bad.fields.insert(k.into(), v.into());
+        assert!(store.ui_invoke(&peer, me, bad).is_err());
+    }
+    let mut bad = action.clone();
+    bad.action_id = "reset".into();
+    assert!(store.ui_invoke(&peer, me, bad).is_err());
+    store.ui_invoke(&peer, me, action.clone())?;
+    let frame = store.next_ui_action(bot)?.unwrap();
+    assert_eq!(store.next_ui_action(bot)?.unwrap(), frame);
+    assert_eq!(frame["fields"]["stop"], "Library");
+    assert_eq!(frame["senderId"], store.bot_references(bot, me, None).1);
+    assert!(frame.get("destinationId").is_none());
+    assert!(!frame.to_string().contains(&me.to_string()));
+    store.ack_ui_action(&session, serde_json::from_value(frame["eventId"].clone())?)?;
+    view["title"] = json!("Round 2");
+    assert_eq!(publish("c", &view, false)?, 2);
+    assert_eq!(publish("a", &sample(), true)?, 1);
+    let second = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(second["revision"], 2);
+    store.ui_invoke(&peer, me, action)?;
+    assert!(store.next_ui_action(bot)?.is_none());
+    assert!(store.ui_invoke(&peer, me, vote(&first)).is_err());
+    assert_eq!(
+        store.withdraw_ui(&session, &"d".repeat(64), "owner", "message", "poll")?,
+        3
+    );
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert_eq!(publish("e", &view, false)?, 1);
+    let fresh = store.ui_views(&peer, me)?.remove(0);
+    assert_ne!(fresh["id"], first["id"]);
+    store.ui_invoke(&peer, me, vote(&fresh))?;
+    store.block_bot(bot, true)?;
+    store.block_bot(bot, false)?;
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert!(store.next_ui_action(bot)?.is_none());
+    assert!(store.sync(0)?.messages.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn private_grants_do_not_cross_group_members_or_renewed_memberships() -> Result<()> {
+    let (root, mut store, hub, session) = fixture()?;
+    let bot = session.id;
+    let me = store.account.id;
+    let group = store.create_bot_group(bot, "Poll", Uuid::new_v4())?;
+    let db = Shared::new(Store::open(&root.path().join("archive"), None)?);
+    hub.attach(&db).await?;
+    db.admin_add_group_bot(bot, group.clone(), Uuid::new_v4())
+        .await?;
+    let seat = store.posting_seat(&group, bot)?.unwrap().0;
+    let dest = store
+        .set_group_posting(&group, bot, seat, true, None)?
+        .unwrap();
+    let actor = SecretKey::generate().public();
+    store.db.execute(
+        "INSERT INTO group_members VALUES(?,?,'Peer',0,1,?,NULL)",
+        params![group, actor.to_string(), Uuid::new_v4().to_string()],
+    )?;
+    let view = sample();
+    store.publish_ui(&session, &"a".repeat(64), &dest, &view, false)?;
+    let card = store.ui_views(&group, actor)?.remove(0);
+    let request = vote(&card);
+    store.ui_invoke(&group, actor, request.clone())?;
+    let frame = store.next_ui_action(bot)?.unwrap();
+    assert_eq!(frame["destinationId"], dest);
+    let target = frame["actorGrant"].as_str().unwrap();
+    let mut keyboard = sample();
+    keyboard["surface"] = json!("keyboard");
+    keyboard["open"] = json!(true);
+    assert!(
+        store
+            .publish_ui(&session, &"b".repeat(64), &dest, &keyboard, true)
+            .is_err()
+    );
+    store.publish_ui(&session, &"c".repeat(64), target, &keyboard, true)?;
+    let private = store.ui_views(&group, actor)?.pop().unwrap();
+    assert_eq!(private["private"], true);
+    assert_eq!(private["open"], true);
+    assert_eq!(private["openRequestId"], request.request_id.to_string());
+    assert_eq!(store.ui_views(&group, me)?.len(), 1);
+    assert!(store.ui_invoke(&group, me, vote(&private)).is_err());
+    store.db.execute(
+        "UPDATE bot_ui_actions SET created=?",
+        [now() - OPEN_WINDOW - 1000],
+    )?;
+    assert!(
+        store
+            .publish_ui(&session, &"d".repeat(64), target, &keyboard, false)
+            .is_err()
+    );
+    store.publish_ui(&session, &"e".repeat(64), target, &view, false)?;
+    store.db.execute(
+        "UPDATE group_members SET grant=? WHERE group_id=? AND id=?",
+        params![Uuid::new_v4().to_string(), group, actor.to_string()],
+    )?;
+    assert_eq!(store.ui_views(&group, actor)?.len(), 1);
+    assert!(
+        store
+            .publish_ui(&session, &"f".repeat(64), target, &view, true)
+            .is_err()
+    );
+    assert!(store.ui_invoke(&group, actor, vote(&private)).is_err());
+    assert!(store.next_ui_action(bot)?.is_none());
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    tab["appOnly"] = json!(true);
+    store.publish_ui(&session, &"0".repeat(64), &dest, &tab, false)?;
+    let raw = store.ui_views(&group, me)?.pop().unwrap();
+    assert_eq!(raw["supportsAppOnly"], true);
+    assert!(raw.get("appOnly").is_none());
+    assert!(store.app_only_tab(bot)?.is_none());
+    store.set_group_posting(&group, bot, seat, false, Some(&dest))?;
+    assert!(store.ui_views(&group, me)?.is_empty());
+    assert!(store.ui_invoke(&group, me, vote(&card)).is_err());
+    Ok(())
+}
+
+#[test]
+fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let peer = bot.to_string();
+    let me = store.account.id;
+    let mut card = sample();
+    card["archive"] = json!(true);
+    let first = card.clone();
+    let key = "a".repeat(64);
+    assert!(
+        store
+            .publish_ui(&session, &key, "owner", &card, false)
+            .is_err()
+    );
+    assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    assert!(
+        store
+            .publish_ui(&session, &"c".repeat(64), "owner", &sample(), true)
+            .is_err()
+    );
+    card["title"] = json!("Saved");
+    card["fallback"] = json!("UI updated");
+    assert_eq!(
+        store.publish_ui(&session, &"b".repeat(64), "owner", &card, false)?,
+        2
+    );
+    let messages = store.sync(0)?.messages;
+    assert_eq!(messages.len(), 1);
+    let m = &messages[0];
+    assert_eq!(m.sender, bot);
+    assert_eq!(m.body, first["fallback"]);
+    let v = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(v["id"], m.id.to_string());
+    assert_eq!(v["archive"], true);
+    assert_eq!(v["notify"], false);
+    store.delete_message(serde_json::from_value(
+        json!({"sender":bot,"id":m.id,"scope":"me"}),
+    )?)?;
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert_eq!(store.publish_ui(&session, &key, "owner", &first, true)?, 1);
+    assert!(
+        store
+            .publish_ui(&session, &"d".repeat(64), "owner", &first, true)
+            .is_err()
+    );
+    assert!(store.ui_views(&peer, me)?.is_empty());
+    assert!(store.sync(0)?.messages.is_empty());
+    Ok(())
+}

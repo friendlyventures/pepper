@@ -50,6 +50,7 @@ fn action_error(error: anyhow::Error) -> End {
 }
 
 struct Options {
+    ui: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
@@ -69,6 +70,19 @@ enum Request {
         capabilities: Vec<String>,
         #[serde(default)]
         owner_photos: bool,
+    },
+    Ui {
+        request_id: String,
+        target: String,
+        view: Value,
+        #[serde(default)]
+        notify: bool,
+    },
+    Withdraw {
+        request_id: String,
+        target: String,
+        surface: String,
+        view_id: String,
     },
     Ping {},
     Delivered {
@@ -318,6 +332,7 @@ pub(crate) async fn serve(
                     _ => End::Unauthorized,
                 })?;
             let options = Options {
+                ui: capabilities.iter().any(|s| s == "ui.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
@@ -370,6 +385,7 @@ struct Pending {
     dm: bool,
     owner_dm: bool,
     feedback: bool,
+    action: bool,
     event: Uuid,
     deadline: Instant,
 }
@@ -378,9 +394,16 @@ async fn next(
     hub: &Hub,
     session: &Arc<Session>,
     cursor: &mut usize,
+    ui: bool,
     out: &mut SendStream,
 ) -> Result<Option<Pending>> {
-    let stores = hub.stores();
+    let mut stores = hub.stores();
+    // Give actions their own turn even when another participant continuously
+    // sends commands. Only the bot owner's archive can queue UI actions.
+    let actions = stores.len();
+    if ui && let Some(owner) = hub.store(hub.owner()) {
+        stores.push(owner);
+    }
     let bot = session.id;
     let reactions = session.reactions;
     // A busy chat on one account should not starve the other accounts.
@@ -391,6 +414,9 @@ async fn next(
         let (store, mut frame) = if let Some(store) = stores.get(index) {
             let Some(frame) = store
                 .run(move |s| {
+                    if index == actions {
+                        return s.next_ui_action(bot);
+                    }
                     if let Some(frame) = s.next_worker_event(bot)? {
                         return Ok(Some(frame));
                     }
@@ -416,6 +442,7 @@ async fn next(
             .as_str()
             .and_then(|s| s.parse().ok())
             .ok_or(End::Unavailable)?;
+        let action = frame["kind"] == "action";
         let feedback = frame["kind"] == "reaction";
         if feedback && !reactions {
             return Err(End::Forbidden);
@@ -454,6 +481,7 @@ async fn next(
             dm,
             owner_dm,
             feedback,
+            action,
             event,
             deadline: Instant::now() + PROCESSING,
         }));
@@ -537,6 +565,9 @@ async fn run(
     if options.owner_photos {
         capabilities.push("ownerPhotos");
     }
+    if options.ui {
+        capabilities.push("ui.v1");
+    }
     if options.edit {
         capabilities.push("edit");
         capabilities.push("editNotify");
@@ -549,7 +580,7 @@ async fn run(
         json!({"type":"ready","botId":bot,"capabilities":capabilities}),
     )
     .await?;
-    let mut pending = next(hub, session, &mut cursor, out).await?;
+    let mut pending = next(hub, session, &mut cursor, options.ui, out).await?;
     let mut upload = Upload::default();
     loop {
         // Keep the same read alive across queue wakeups, including partial UTF-8.
@@ -562,7 +593,7 @@ async fn run(
                 _ = tokio::time::sleep_until(deadline) => return Err(End::Unavailable),
                 changed = updates.changed(), if pending.is_none() => {
                     changed.map_err(|_| End::Unavailable)?;
-                    pending = next(hub, session, &mut cursor, out).await?;
+                    pending = next(hub, session, &mut cursor, options.ui, out).await?;
                 }
                 result = &mut request => break result?,
             }
@@ -635,13 +666,45 @@ async fn run(
                 )
                 .await?;
             }
-            Request::Post { .. }
+            Request::Ui { .. }
+            | Request::Withdraw { .. }
+            | Request::Post { .. }
             | Request::Edit { .. }
             | Request::Delete { .. }
             | Request::Ack { .. }
                 if !upload.bytes.is_empty() =>
             {
                 return Err(End::Invalid);
+            }
+            command @ (Request::Ui { .. } | Request::Withdraw { .. }) => {
+                if !options.ui {
+                    return Err(End::Forbidden);
+                }
+                let lease = Arc::clone(session);
+                let response=owner_db.run(move |s|{
+                    let (request_id,result)=match command {
+                        Request::Ui{request_id,target,view,notify}=>{
+                            let result=s.publish_ui(&lease,&request_id,&target,&view,notify);
+                            (request_id,result)
+                        }
+                        Request::Withdraw{request_id,target,surface,view_id}=>{
+                            let result=s.withdraw_ui(&lease,&request_id,&target,&surface,&view_id);
+                            (request_id,result)
+                        }
+                        _=>unreachable!(),
+                    };
+                    match result {
+                        Ok(revision)=>Ok(json!({"type":"published","requestId":request_id,"revision":revision})),
+                        Err(e)=>match e.downcast_ref::<Denied>(){
+                            Some(denied)=>{
+                                let code=if matches!(denied,Denied::Invalid|Denied::Conflict){"invalid"}else{"forbidden"};
+                                Ok(json!({"type":"rejected","requestId":request_id,"code":code}))
+                            }
+                            None=>Err(e),
+                        },
+                    }
+                }).await.map_err(action_error)?;
+                write(out, response).await?;
             }
             Request::Post {
                 destination_id,
@@ -735,7 +798,7 @@ async fn run(
             } => {
                 let p = pending
                     .as_ref()
-                    .filter(|p| !p.feedback && p.event == event_id)
+                    .filter(|p| !p.feedback && !p.action && p.event == event_id)
                     .ok_or(End::Forbidden)?;
                 if photo_sha256.is_some() && !p.owner_dm {
                     return Err(End::Forbidden);
@@ -771,12 +834,20 @@ async fn run(
                     .take()
                     .filter(|p| p.event == event_id)
                     .ok_or(End::Forbidden)?;
-                p.store
-                    .ack(bot, event_id, generation)
-                    .await
-                    .map_err(action_error)?;
+                if p.action {
+                    let lease = Arc::clone(session);
+                    owner_db
+                        .run(move |s| s.ack_ui_action(&lease, event_id))
+                        .await
+                        .map_err(action_error)?;
+                } else {
+                    p.store
+                        .ack(bot, event_id, generation)
+                        .await
+                        .map_err(action_error)?;
+                }
                 write(out, json!({"type":"acked","eventId":event_id})).await?;
-                pending = next(hub, session, &mut cursor, out).await?;
+                pending = next(hub, session, &mut cursor, options.ui, out).await?;
             }
         }
     }

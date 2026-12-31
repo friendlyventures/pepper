@@ -21,6 +21,8 @@ mod bot_invitations;
 mod bot_seats;
 #[path = "group_posting.rs"]
 mod posting;
+#[path = "group_bot_ui.rs"]
+mod ui;
 pub(crate) use bot_seats::{bot_allowed, reply_bot};
 #[path = "group_changes.rs"]
 pub(crate) mod changes;
@@ -967,6 +969,12 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        // A mode change blocks only new local submissions. Existing operations
+        // still compare against their receipts, and already signed peer history
+        // (including messages from older homes) remains replayable.
+        if prior.is_none() && matches!(kind, Kind::Message | Kind::Forward { .. }) {
+            ensure!(!self.ui_app_only(g)?, Denied::BotAppOnly);
+        }
         let photo = upload
             .map(|image| image.decode_for_send(tx, g, author, operation, prior.is_some()))
             .transpose()?

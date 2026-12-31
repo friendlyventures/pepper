@@ -6,6 +6,9 @@ use pepper_relays::Relays;
 use reqwest::{Client, header};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+#[path = "bot_acceptance/ui.rs"]
+mod ui;
+
 pub(super) struct Admin {
     origin: String,
     http: Client,
