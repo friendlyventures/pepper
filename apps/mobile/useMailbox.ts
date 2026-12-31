@@ -28,6 +28,7 @@ import {
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
 import { StagedFileUnavailable, type DownloadSink } from './largeFiles';
+import { botBadges } from './botBadges';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
@@ -435,7 +436,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       if (session.current === 'open') setData(mail.snapshot());
     });
   }, [device]);
-  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', unreadCount, pushSnapshot, data, unreadByPeer, reply,
+  const visibleBotUI = connection !== 'revoked' && botInterface?.pairing === device ? botInterface.ui : undefined;
+  const badges = useMemo(() => botBadges(data, visibleBotUI, unreadByPeer, unreadCount),
+    [data, visibleBotUI, unreadByPeer, unreadCount]);
+  const notifications = usePush(device, setBusy, canPreviewPush && connection === 'online', badges.total, pushSnapshot, badges.book, unreadByPeer, reply,
     reconnect, canRing && connection === 'online', calling?.device === device && calling.actions.busy);
   useEffect(() => {
     missingRing.current = notifications?.missingRing;
@@ -2194,8 +2198,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       () => session.current === 'open' && AppState.currentState !== 'background'),
   [downloads, path, loadImage]);
   return {
-    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect: retryConnection, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
-    botUI: connection !== 'revoked' && botInterface?.pairing === device ? botInterface.ui : undefined,
+    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect: retryConnection, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping,
+    unreadByPeer: badges.unreadByPeer, botUI: visibleBotUI,
     calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
     cameraQuality: connection !== 'revoked' && calling?.device === device && calling.actions.video ? cameraQuality : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,
