@@ -1,3 +1,4 @@
+import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
 import { botAudience, botMediaError, deliveryCaption } from '../../shared/botContacts';
 import { closeGap, DeletionMotion } from '../../shared/deletionMotion';
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
@@ -52,6 +53,7 @@ import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { ChatBackBadge } from '../../../mobile/ChatBackBadge';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
+import { copyLinkTarget } from '../../shared/messageCopy';
 import { messageLocation, staticLocationBody } from '../../../mobile/location';
 import { LocationCard, MapPreviewsEnabled } from './Location';
 import { useConversationHistory } from '../../../mobile/useConversationHistory';
@@ -567,8 +569,9 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     bubbleIDs.set(rowKey, menuId);
     return () => { bubbleIDs.delete(rowKey); };
   }, [bubbleIDs, rowKey, menuId]);
+  const copyLink = copyLinkTarget(caption, content.links);
   const menuOptions = {
-    messageLift,
+    messageLift, copyLink: !!copyLink,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
     reply: !botSendError(peer) && stored && !!canReply && !!reply, forward: forwardable, edit: editable, react: reactOnMessage, remove: !!remove,
     // The wire format for both regular videos and looping GIFs is MP4.
@@ -606,6 +609,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     } else if (action === 'edit') {
       if (target ? captionMenu.edit : editable) edit?.(target ? caption : item);
     } else if (action === 'copy') { if (caption.body) Clipboard.setString(staticLocationBody(caption.body)); }
+    else if (action === 'copyLink') { if (copyLink) Clipboard.setString(copyLink); }
     else if (action === 'copyMedia') {
       if (!item.image || !loadImage) return;
       const available = () => !stored || !history || !!history.locate(peer.id, item);
@@ -1017,9 +1021,9 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
 }
 
 export function Conversation({ peer, active, focused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
-  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, closeSearch }: {
+  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: {
   openQuality: (request: QualityRequest) => void;
-  preview: () => void; inlineSearch: boolean; closeSearch: () => void;
+  preview: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions; closeSearch: () => void;
   searchMatch?: { message: Message; term: string };
   forward?: (messages: readonly Message[]) => void;
   forwarding: boolean;
@@ -1544,6 +1548,12 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   }, [picked.startAlbum, picked.start, inlineSearch, closeSearch]);
   const beginSelection = active && !forwarding && !busy && !editing && !saving && !flight && !picked.active
     ? startSelection : undefined;
+  useSearchActions(publishSearch, chat, peer, closeSearch, beginSelection ? {
+    reply: allowPhotoReply && !media.preparing ? beginReply : undefined,
+    edit: beginEdit,
+    forward: forward && (item => forward([item])),
+    select: item => { if (locate(item)) picked.start(item); },
+  } : {});
   const renderMessage = useCallback(({ item, index }: { item: AlbumRow; index: number }) =>
     item.botNotice ? <>
       {boundary && albumContains(item, boundary) && <UnreadDivider color={c.primary} />}

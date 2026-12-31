@@ -1,6 +1,19 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'mobile-search-menu', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
+    changes: [
+      'Press and hold a message while searching to copy it without losing your place. If it includes one link and a caption, choose Copy link or Copy text.',
+      'On Android, animated GIFs keep their image during the deletion effect.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'profile-presence', builds: { mac: '1.1.36', windows: '1.1.32', linux: '1.1.8' },
+    changes: [
+      'The green online dot stays with the portrait as you open and close a profile.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'link-captions', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14', mac: '1.1.35', windows: '1.1.31', linux: '1.1.7' },
     changes: [
       'Put a link on its own line above or below a short caption. The preview stays on the same side of the caption when you send.',

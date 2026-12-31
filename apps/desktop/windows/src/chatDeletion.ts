@@ -6,34 +6,44 @@ const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // Chromium's SVG renderer can paint a detached, styled XHTML subtree. Limit
 // the snapshot to this bubble and its embedded media. Never capture the window.
 const properties = ('display position inset width height box-sizing margin padding border border-radius box-shadow ' +
-  'background-color background-image color opacity overflow object-fit font-family font-weight font-style font-size ' +
+  'background-color background-image color opacity visibility overflow object-fit font-family font-weight font-style font-size ' +
   'line-height text-decoration text-align text-overflow white-space overflow-wrap tab-size direction ' +
-  'flex-wrap gap align-items justify-content grid-template-columns -webkit-line-clamp -webkit-box-orient').split(' ');
+  'flex-wrap gap align-items justify-content grid-template-columns grid-template-rows grid-auto-flow grid-row ' +
+  'z-index -webkit-line-clamp -webkit-box-orient').split(' ');
 
 type Raster = { pixels: ImageData; scale: number };
 
-async function capture(bubble: HTMLElement, width: number, height: number, crop: number, budget: number) {
+async function capture(bubble: HTMLElement, width: number, height: number, crop: number, budget: number, inset: number) {
   const copy = bubble.cloneNode(true) as HTMLElement;
   const originals = [bubble, ...bubble.querySelectorAll<HTMLElement>('*')];
   [copy, ...copy.querySelectorAll<HTMLElement>('*')].forEach((child, i) => {
     const source = originals[i];
     const css = getComputedStyle(source);
-    if (source instanceof HTMLVideoElement) {
-      // Preserve the displayed frame without loading the movie a second time.
+    // Reuse decoded media. An album can contain six full-size photos; bound
+    // their snapshots before serializing the SVG, just as for a movie frame.
+    const uri = source instanceof HTMLImageElement ? source.getAttribute('src') : null;
+    if (source instanceof HTMLImageElement && (!source.naturalWidth || !uri?.startsWith('data:image/'))) {
+      child.removeAttribute('src');
+    } else if (source instanceof HTMLVideoElement || (source instanceof HTMLImageElement && uri && uri.length > 512 * 1024)) {
+      const video = source instanceof HTMLVideoElement;
       const frame = document.createElement('canvas');
-      const scale = Math.min(1, 640 / Math.max(source.videoWidth, source.videoHeight));
-      frame.width = Math.max(1, source.videoWidth * scale);
-      frame.height = Math.max(1, source.videoHeight * scale);
-      if (source.readyState >= 2) frame.getContext('2d')!.drawImage(source, 0, 0, frame.width, frame.height);
+      const w = video ? source.videoWidth : source.naturalWidth;
+      const h = video ? source.videoHeight : source.naturalHeight;
+      const fit = w && h ? Math.max(source.clientWidth / w, source.clientHeight / h) : 1;
+      const scale = Math.min(1, 640 / Math.max(1, w, h), fit);
+      frame.width = Math.max(1, w * scale);
+      frame.height = Math.max(1, h * scale);
+      if (!video || source.readyState >= 2) frame.getContext('2d')!.drawImage(source, 0, 0, frame.width, frame.height);
       const image = new Image();
       image.src = frame.toDataURL();
       child.replaceWith(image);
       child = image;
     }
-    if (child instanceof HTMLImageElement && !child.src.startsWith('data:image/')) child.removeAttribute('src');
     child.removeAttribute('href');
     for (const property of properties) child.style.setProperty(property, css.getPropertyValue(property));
+    if (source.classList.contains('chat-slide')) child.style.transform = css.transform;
   });
+  copy.style.marginLeft = inset + 'px';
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const foreign = document.createElementNS(svg.namespaceURI, 'foreignObject');
   svg.setAttribute('width', String(width));
@@ -129,14 +139,16 @@ function prepare(list: HTMLElement, keys: string[]) {
     if (!bubble) continue;
     const rect = bubble.getBoundingClientRect();
     const top = Math.max(viewport.top, rect.top);
-    const width = Math.ceil(rect.width);
+    // The back cards of an album extend beyond the cover on either side.
+    const fan = bubble.closest('[data-stack]')?.getBoundingClientRect() ?? rect;
+    const width = Math.ceil(fan.width);
     const visible = Math.ceil(Math.min(rect.bottom, viewport.bottom) - top);
     if (!width || visible <= 0) continue;
     height += rect.height;
-    if (budget <= 0 || grains.length >= 8 || bubble.closest('[data-stack]')) continue;
+    if (budget <= 0 || grains.length >= 8) continue;
     grains.push({
-      raster: capture(bubble, width, visible, Math.round(top - rect.top), budget).catch(() => undefined),
-      left: rect.left - viewport.left, top: top - viewport.top,
+      raster: capture(bubble, width, visible, Math.round(top - rect.top), budget, rect.left - fan.left).catch(() => undefined),
+      left: fan.left - viewport.left, top: top - viewport.top,
     });
     budget -= width * visible;
   }

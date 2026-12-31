@@ -1,3 +1,4 @@
+import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
 import { navigatePane } from './navigation';
 import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
@@ -971,7 +972,7 @@ type Props = {
   back?: { label: string; badge?: string; onClick: () => void };
   sidebar?: SidebarAction;
   onGalleryOpen?: () => void;
-  match?: Message; needle?: string; closeSearch?: () => void; inlineSearch: boolean;
+  match?: Message; needle?: string; closeSearch?: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions;
   find: () => void; target?: Message; handled: () => void; visit?: number; callVisit?: number;
 };
 
@@ -979,7 +980,7 @@ export function Conversation(props: Props) {
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
+function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, publishSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
   const chat = useChat();
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
@@ -1203,6 +1204,12 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         editing || !editMessage || message.sender !== account.id || !stored(message, peer, account.id)) return;
     return () => setPending({ edit: message });
   }
+  useSearchActions(publishSearch, chat, peer, closeSearch, !editing && !selecting && !forwarding && !details && !covered ? {
+    reply: canReply && !botError ? message => setPending({ reply: message }) : undefined,
+    edit: editMessage && !peer.bot ? message => editAction(message)?.() : undefined,
+    forward: chat.forward && (message => setForwarding({ messages: [message] })),
+    select: message => { if (timeline.locate(message, false)) selection.start(message); },
+  } : {});
   return <section ref={pane} inert={covered} className="chat-pane" aria-label={peer.name}
     data-switch-blocked={!!(selecting || editing || menu || preview || forwarding || gallery || deleting || member || location.point) || undefined} data-selecting={selecting || undefined}
     style={{ ...desktopChatStyle, ...dateStyle, ...selectionStyle, ...portraitStyle, ...emojiReplyStyle, maxWidth: reader?.view.width, maxHeight: reader?.view.height }}
@@ -1222,6 +1229,10 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     <CodeCopy write={writeCode} notice={message => <div role="status" className="chat-copied">{message}</div>}>
     <div className="chat-scroll" role="log" inert={details} data-group={peer.group ? '' : undefined} ref={timeline.list} onScroll={timeline.scroll}
       onWheel={event => { if (event.deltaY) timeline.tookControl(); }}
+      onMouseDownCapture={closeSearch ? event => {
+        // Let the dialog restore the search field, not the underlying link.
+        if (event.button === 2 && (event.target as Element).closest('.chat-bubble')) event.preventDefault();
+      } : undefined}
       data-times={showTimes && !inlineTimes ? '' : undefined}
       onContextMenu={async e => {
         if (selecting) return e.preventDefault();

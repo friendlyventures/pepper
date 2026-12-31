@@ -671,6 +671,7 @@ final class ClipSurface: NSView, LightboxSurface {
         wantsLayer = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        poster.name = "PepperClipPoster"
         poster.contentsGravity = gravity
         poster.masksToBounds = true
         poster.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]

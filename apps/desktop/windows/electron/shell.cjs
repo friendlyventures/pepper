@@ -352,6 +352,21 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
   handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
+  handle('shell:search-menu', value => {
+    const { x, y, options } = value ?? {};
+    const [width, height] = win.getContentSize();
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || x > width || y < 0 || y > height) return null;
+    const choices = [
+      ['reply', 'Reply'], ['forward', 'Forward'], ['edit', options?.caption === true ? 'Edit caption' : 'Edit'],
+      ['copyLink', 'Copy link'], ['copy', 'Copy text'], ['select', 'Select'],
+    ].filter(([action]) => options?.[action] === true);
+    if (!choices.length) return null;
+    return new Promise(resolve => {
+      Menu.buildFromTemplate(choices.map(([action, label]) => ({ label, click: () => resolve(action) })))
+        .popup({ window: win, x, y, callback: () => resolve(null) });
+    });
+  });
   handle('shell:news-menu', value => actionMenu(value, 'Unsubscribe'));
   // Only return a fixed choice. Copy and Save As validate the photo separately.
   handle('shell:photo-menu', value => {

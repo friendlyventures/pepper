@@ -1,3 +1,4 @@
+import type { SearchActions } from '../../shared/searchActions';
 import { LocationWindowContext, useLocationWindow } from '../../shared/useLocationViewer';
 import { DetachedLocation } from './Location';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests } from '../../shared/incoming';
@@ -240,6 +241,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [callVisit, setCallVisit] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [resultActions, setResultActions] = useState<SearchActions>();
   const [scope, setScope] = useState<string>();
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [resultOpen, setResultOpen] = useState(false);
@@ -710,7 +712,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   <main className={'win-inbox ' + layout} inert={calls?.historyOpen && layout !== 'split'}>
     {switcher && !page && <QuickSwitcher key={switcher} current={current?.id} recent={visits.current}
       sorted={sorted} select={select} finished={() => setSwitcher(id => id === switcher ? undefined : id)} />}
-    {scoped && <ChatSearch session={session} peer={scoped} input={scopedInput}
+    {scoped && <ChatSearch actions={resultActions} session={session} peer={scoped} input={scopedInput}
       menu={menuButton} compose={compose} footer={footer} split={layout === 'split'} rail={rail} global={() => find()} close={stopSearch}/>}
     {layout !== 'detail' && !(scoped && layout === 'split') && <aside className="win-sidebar" inert={calls?.historyOpen}
       style={rail ? { width: railWidth } : layout === 'split' ? splitSidebar : undefined}>
@@ -822,6 +824,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}
+          publishSearch={scoped ? setResultActions : undefined}
           closeSearch={scoped && stopSearch} inlineSearch={!!scoped && layout !== 'split'}
           showInChat={(peer, message) => open(null, peer, undefined, message)}
           target={target} handled={() => setTarget(undefined)}

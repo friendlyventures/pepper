@@ -239,6 +239,34 @@ test('pin, timestamp and news menus require an explicit choice in a trusted, in-
   assert.deepEqual(labels, ['Pin chat', 'Unpin chat', 'Show Times', 'Hide Times', 'Unsubscribe', 'Unsubscribe', 'Show in Chat', 'Show in Chat']);
 });
 
+test('search result menus expose only available actions and never act on dismissal', async () => {
+  const page = { mainFrame: { url: appURL } };
+  const win = { webContents: page, isDestroyed: () => false, getContentSize: () => [320, 500] };
+  const event = { sender: page, senderFrame: page.mainFrame };
+  const handlers = {};
+  let rows, selected;
+  install(win, {
+    ipcMain: { handle(channel, action) { handlers[channel] = action; } },
+    Menu: { buildFromTemplate(items) {
+      rows = items.map(item => item.label);
+      return { popup({ callback }) {
+        items.find(item => item.label === selected)?.click();
+        callback();
+      } };
+    } },
+  });
+  const open = handlers['shell:search-menu'];
+  const request = { x: 12, y: 24, options: { copy: true, copyLink: true, reply: true,
+    edit: 'yes', delete: true, select: true } };
+  assert.equal(await open(event, { ...request, x: -1 }), null);
+  assert.equal(await open(event, request), null);
+  assert.deepEqual(rows, ['Reply', 'Copy link', 'Copy text', 'Select']);
+  selected = 'Copy link';
+  assert.equal(await open(event, request), 'copyLink');
+  selected = 'Edit caption';
+  assert.equal(await open(event, { ...request, options: { edit: true, caption: true } }), 'edit');
+});
+
 test('photo copy writes only a decoded, in-bounds image from the trusted frame', async () => {
   const page = { mainFrame: { url: appURL } };
   const win = { webContents: page, isDestroyed: () => false };
