@@ -1585,6 +1585,8 @@ pub(super) mod tests {
             "DROP TRIGGER unread_added; DROP TRIGGER unread_removed;
             DROP TRIGGER group_alert_added; DROP TRIGGER group_alert_removed;
             DROP TRIGGER reaction_alert_added; DROP TRIGGER reaction_alert_removed;
+            DROP INDEX pending_bot_ui_alerts; ALTER TABLE push_jobs DROP COLUMN bot_entry;
+            DROP TABLE bot_ui_alerts;
             DROP INDEX pending_request_alerts; ALTER TABLE push_jobs DROP COLUMN request_entry;
             DROP TABLE request_alerts; DROP VIEW pending_push_requests;
             DROP TABLE unread_clock; ALTER TABLE push_routes DROP COLUMN inbox_key;",
