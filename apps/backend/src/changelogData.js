@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'mac-signed-out-launch', builds: { mac: '1.1.33' },
+    changes: [
+      'Fixed a crash that could prevent Pepper from opening on a Mac when you were signed out.',
+      'If Pepper quits before it can update, download the latest Mac app and replace Pepper in Applications. You can leave your other devices signed in.',
+    ],
+  },
+  {
     date: '2026-12-30', id: 'safari-sharing', builds: { ios: '1.1.14 · Internal TestFlight build 33' },
     changes: [
       'Sharing a page from Safari now sends one link even when Safari supplies two versions of the same address.',
