@@ -17,6 +17,7 @@ export type BotView = {
   created: number;
   private: boolean;
   open: boolean;
+  openRequestId?: string;
   notify: boolean;
   unread: boolean;
   alerts: boolean;
@@ -36,12 +37,15 @@ export type BotConversation = {
   /** Only explicit tab choices persist. Jumps to messages temporarily show Chat. */
   select: (tab?: BotView) => void;
   seen: (view: BotView) => void;
+  /** Take a live keyboard request once, including requests we suppress. */
+  consume: (view: BotView) => boolean;
   alerts: (view: BotView, enabled: boolean) => void;
   approve: (view: BotView, enabled: boolean) => Promise<void>;
   invoke: (view: BotView, actionId: string, fields?: Record<string, string>) => Promise<void>;
 };
 
 export type BotUI = {
+  focus: (peer: string) => () => void;
   forPeer: (peer: string) => BotConversation | undefined;
 };
 
