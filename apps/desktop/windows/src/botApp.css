@@ -22,7 +22,8 @@
   background: var(--background);
   border-bottom: 1px solid var(--line);
 }
-.bot-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; flex: 1; }
+.bot-tabs, .bot-tabs-scroll { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.bot-tabs-scroll { overflow-x: auto; scrollbar-width: thin; }
 .bot-tabs button, .bot-allow button, .bot-choice, .bot-heading button {
   color: var(--muted);
   display: flex;

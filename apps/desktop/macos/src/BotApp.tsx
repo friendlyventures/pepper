@@ -57,19 +57,24 @@ function Tabs({ bot }: Props) {
   }
   React.useLayoutEffect(() => reveal(panel?.id ?? ''), [panel?.id]);
   if (!app) return null;
-  return <View style={[s.line, { height: tabHeight, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line }]}>
-  <ScrollView ref={scroll} horizontal showsHorizontalScrollIndicator={false}
+  return <View style={[s.line, { height: tabHeight, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line, paddingLeft: 10 }]}>
+  <MacPressable accessibilityRole="tab" accessibilityState={{ selected: !panel }} accessibilityLabel="Chat"
+    focusable={!app.pending} disabled={!!app.pending} onPress={() => choose()}
+    highlight={c.surface} style={[s.line, s.tab, !panel && { backgroundColor: c.selection }]}>
+    <Text style={{ fontSize: 13, fontWeight: '600', color: panel ? c.muted : c.primary }}>Chat</Text>
+  </MacPressable>
+  <ScrollView ref={scroll} horizontal
     style={{ flex: 1, height: tabHeight }}
-    contentContainerStyle={[s.line, { paddingHorizontal: 10 }]} scrollEventThrottle={16}
+    contentContainerStyle={s.line} scrollEventThrottle={16}
     onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; }}
     onLayout={e => { width.current = e.nativeEvent.layout.width; reveal(panel?.id ?? ''); }}>
-    {[undefined, ...app.tabs, ...app.approvals].map(tab => {
-      const title = tab ? viewTitle(tab, bot.group) : 'Chat';
-      const id = tab?.id ?? '';
-      const selected = panel?.id === tab?.id;
-      const suffix = tab && !tab.approved ? ' · Review' : '';
+    {[...app.tabs, ...app.approvals].map(tab => {
+      const title = viewTitle(tab, bot.group);
+      const id = tab.id;
+      const selected = panel?.id === id;
+      const suffix = !tab.approved ? ' · Review' : '';
       return <MacPressable key={id} accessibilityRole="tab" accessibilityState={{ selected }}
-        accessibilityLabel={title + suffix + (tab?.unread ? ', unread' : '')}
+        accessibilityLabel={title + suffix + (tab.unread ? ', unread' : '')}
         focusable={!app.pending} disabled={!!app.pending} onPress={() => choose(tab)}
         onFocus={() => reveal(id)}
         onLayout={e => { positions.current.set(id, e.nativeEvent.layout); if (selected) reveal(id); }}
@@ -77,7 +82,7 @@ function Tabs({ bot }: Props) {
         <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: selected ? c.primary : c.muted, maxWidth: 190 }}>
           {title + suffix}
         </Text>
-        {tab?.unread && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.primary }}/>}
+        {tab.unread && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.primary }}/>}
       </MacPressable>;
     })}
   </ScrollView>
@@ -94,7 +99,6 @@ function Page({ bot, view }: Props & { view: BotView }) {
   const app = bot.app!;
   return <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
     <View style={[s.content, { maxWidth: 660, alignSelf: 'center', width: '100%' }]}>
-      {bot.group && <Text style={{ color: c.primary, fontWeight: '600' }}>{view.botName}</Text>}
       {!view.approved && <Text style={{ color: c.text }}>Allow {view.botName} to add “{view.title}” to this conversation?</Text>}
       <Surface bot={bot} view={view}/>
       {view.canApprove && <View style={[s.line, { justifyContent: 'flex-end' }]}>

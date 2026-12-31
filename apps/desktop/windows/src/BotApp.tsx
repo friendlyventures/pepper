@@ -72,8 +72,9 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
   };
   return <div className="bot-app" inert={hidden}>
     <div className="bot-tabbar"><nav className="bot-tabs" aria-label="Conversation views">
-      <button ref={!panel ? active : undefined} aria-pressed={!panel} disabled={!!app.pending}
+      <button aria-pressed={!panel} disabled={!!app.pending}
         onClick={() => bot.choose()}>Chat</button>
+      <div className="bot-tabs-scroll">
       {[...app.tabs, ...app.approvals].map(tab => {
         const selected = panel?.id === tab.id;
         const title = viewTitle(tab, bot.group);
@@ -82,6 +83,7 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
           <span>{title}</span>{!tab.approved ? 'Review' : tab.unread && <i aria-label="Unread"/>}
         </button>;
       })}
+      </div>
     </nav>
     {panel?.approved && <button className="bot-bell" disabled={!!app.pending} aria-pressed={panel.alerts}
             aria-label="Tab notifications" title={panel.alerts ? 'Mute notifications' : 'Enable notifications'}
@@ -90,7 +92,6 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
           </button>}</div>
     {panel && <div key={panel.id} className="bot-page" role="region" aria-label={panel.title} tabIndex={0}>
       <div className="bot-content">
-        {bot.group && <header className="bot-heading"><strong>{panel.botName}</strong></header>}
         {!panel.approved && <p>Allow {panel.botName} to add “{panel.title}” to this conversation?</p>}
         <Surface bot={bot} view={panel} />
         {panel.canApprove && <div className="bot-allow">
