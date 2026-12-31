@@ -1,5 +1,5 @@
 {
-  "version": "1.1.10",
+  "version": "1.1.11",
   "minimum": "0.66.0",
-  "notes": "Message alerts reach your devices sooner when one connection is slow or you’re reading another chat."
+  "notes": "Bots can publish tabs, interactive messages and keyboards. Group creators approve new tabs. Each account’s tab choice follows it to other devices."
 }
