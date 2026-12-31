@@ -1319,7 +1319,9 @@ pub(super) mod tests {
     }
 
     pub(in crate::store) fn take_photo(db: &Connection) -> Result<Value> {
-        let job = next(db, now())?.unwrap();
+        // Advance the fixture clock through the gateway budget for albums.
+        let time = db.query_row("SELECT min(due) FROM push_jobs", [], |r| r.get(0))?;
+        let job = next(db, time)?.unwrap();
         let request = job.body();
         assert_private_metadata(&request, &["photo", "thumbnail", "captioned"]);
         let preview = open_preview(&request)?;
@@ -1330,7 +1332,7 @@ pub(super) mod tests {
         let raw = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
         let image = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg)?;
         assert!(image.width().max(image.height()) <= 96);
-        finish(db, job, 204, now())?;
+        finish(db, job, 204, time)?;
         Ok(preview)
     }
 
