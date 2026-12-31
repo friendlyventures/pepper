@@ -29,7 +29,7 @@ import { emojiReplyLayout, largeEmoji } from '../../largeEmoji';
 import { useShowTimestamps } from '../../showTimestamps';
 import { receiptOpacity } from '../../screens/glassFlight';
 import { ChatsFrame, useDetailRail } from '../../screens/ChatList';
-import { SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch';
+import { resumeSearchKeyboard, SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch';
 import { useConversationSearch } from '../../useConversationSearch';
 import { matchRange } from '../../useChatSearch';
 import { foldSearch } from '../../searchIndex';
@@ -309,7 +309,7 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
     <BubbleFrame opening={opening} previous={previous}>
       {date !== undefined && <DaySeparator stamp={date} />}
       {divider}
-      <View pointerEvents={browsing ? 'none' : 'auto'} style={[s.row, !!run && s.groupRow]} onLayout={run ? groupCell?.onBubbleLayout : undefined}>
+      <View style={[s.row, !!run && s.groupRow]} onLayout={run ? groupCell?.onBubbleLayout : undefined}>
         {mode.marks && <RowCheck selection={selection} motion={mode} row={item} album={stack?.photos} label={label} />}
         {/* Only the saved bubble hugs its content. The selection target spans the transcript. */}
         <Animated.View pointerEvents={grid ? 'box-none' : selection ? 'none' : 'auto'} style={[contact?.saved && s.alignEnd, insets, shift]}
@@ -1279,10 +1279,24 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     setConfirmation(undefined);
     setForwarding(messages);
   }, []);
+  // Copy, reactions and dismissals leave the highlighted result in place.
+  // Reply and Edit need the composer that search replaced. Wait for its ref.
+  const pendingComposer = useRef(false);
+  const focusComposer = useCallback(() => {
+    if (!searching) return input.current?.focus();
+    pendingComposer.current = true;
+    setSearching(false);
+  }, [searching]);
+  useLayoutEffect(() => {
+    if (searching || !pendingComposer.current) return;
+    pendingComposer.current = false;
+    input.current?.focus();
+    resumeSearchKeyboard(input.current);
+  }, [searching]);
   const onReply = useCallback((item: Message) => {
     setReply(item);
-    input.current?.focus();
-  }, [setReply]);
+    focusComposer();
+  }, [setReply, focusComposer]);
   const receipt = useRef<HostView>(null);
   const { insertions, latestSend, launch, finish, cancel } = useSendMotion(history.rows, account.id);
   const flight = latestSend?.flight;
@@ -1487,7 +1501,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     setProfilePeer(undefined);
     if (contact && !contact.deleted && !selection.active) openSearch();
   }, [profilePeer, peer, setProfilePeer, contact, selection.active, openSearch]));
-  const canSelect = writable && !searching && !picks && !editing?.saving && !file.pending && !pendingMedia && !draft.previewing &&
+  const canSelect = writable && !picks && !editing?.saving && !file.pending && !pendingMedia && !draft.previewing &&
     !forwarding && !flight && !gif.active;
   const resumeDraft = useRef(false);
   const pauseDraft = useCallback(() => {
@@ -1501,10 +1515,14 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     resumeDraft.current = false;
   };
   const selectMessage = useCallback((item: Message) => {
+    // A list action can target a different result than the one behind it.
+    if (session.list) search.request(peer, item);
+    setSearching(false);
     pauseDraft();
     selection.start(item);
-  }, [selection, pauseDraft]);
+  }, [selection, pauseDraft, session.list, search, peer]);
   const selectAlbum = useCallback((items: readonly Message[]) => {
+    setSearching(false);
     pauseDraft();
     selection.startAlbum(items);
   }, [selection, pauseDraft]);
@@ -1538,8 +1556,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     stopTyping();
     setError('');
     setEditing({ message, body: message.body, mentions: message.mentions });
-    input.current?.focus();
-  }, [stopTyping]);
+    focusComposer();
+  }, [stopTyping, focusComposer]);
 
   function cancelEdit() {
     setEditing(undefined);
@@ -1789,6 +1807,15 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     }
   }
 
+  // The same conversation owns both the transcript and its list of matches.
+  // Derive availability once so a list action cannot bypass a pending edit or export.
+  const messageActions = {
+    onReply: canStartReply ? onReply : undefined,
+    onSelect: canSelect ? selectMessage : undefined,
+    onForward: chat.forward && !file.pending && !exporting ? onForward : undefined,
+    onEdit: !editing && !file.pending && !pendingMedia && writable && !contact.bot && editMessage ? onEdit : undefined,
+  };
+
   const action = editing ? <ComposerAction leading={leading} testID="save-edit" label="Save edit" name="checkmark" filled disabled={!canSave} onPress={saveEdit} />
     : file.pending?.kind === 'voice' ? <ComposerAction leading={leading} label="Stop recording" name="stop.fill" filled
       disabled={!file.pending.started || file.pending.stopping} onPress={file.stop} />
@@ -1826,12 +1853,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             typingMembers={chat.typingMembers?.[peer]}
             account={account} contact={contact} retry={retry}
             header={header} bottom={dockHeight} unread={chat.unreadByPeer?.[peer]} onRead={reading && markRead ? onRead : undefined}
-            onAuthor={openAuthor} onMention={setProfileId} onReply={canStartReply ? onReply : undefined}
-            selection={picks} mode={mode} onSelect={canSelect ? selectMessage : undefined} onSelectAlbum={canSelect ? selectAlbum : undefined}
-            onForward={chat.forward && !file.pending && !exporting ? onForward : undefined}
-            onEdit={!editing && !file.pending && !pendingMedia && writable && !contact.bot && editMessage ? onEdit : undefined} />
+            onAuthor={openAuthor} onMention={setProfileId} {...messageActions}
+            selection={picks} mode={mode} onSelectAlbum={canSelect ? selectAlbum : undefined} />
         </TranscriptSurface>
-        </CodeClipboard>
         {confirmation && <View pointerEvents="none" style={[s.confirmation, { bottom: dockHeight + 12, left, right }]}>
           <View style={s.receiptPill}>
             {Platform.OS === 'ios' && <ControlSurface radius={18} fallback={color.panel} />}
@@ -1841,10 +1865,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         {/* Keep opacity on stable hosts. Swapping the animated styles on a
             single host can show the new title at the previous opacity for a frame. */}
         <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left, right }, searching && { bottom: dockHeight }, mode.restore]}>
-          {searching ? <SearchPanel scoped session={session} close={closeSearch} />
+          {searching ? <SearchPanel scoped session={session} close={closeSearch} messageActions={messageActions} />
           : !picks && <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
             split={split} vertical={vertical} progress={headerMotion.progress} />}
         </Animated.View>
+        </CodeClipboard>
         <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left, right }, mode.fade]}>
           {picks && <SelectionHeader ref={header} selection={picks} vertical={vertical} cancel={sharing ? cancelShare : cancelSelection} sharing={sharing} />}
         </Animated.View>

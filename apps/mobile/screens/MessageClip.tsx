@@ -9,6 +9,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import { useChat } from '../chatContext';
 import { onPrepareCallAudio } from '../prepareCallAudio';
+import { DeletingClip } from './MessageDust';
 import { CallAudio } from './CallAudio';
 import { hdrPlaybackClip } from '../hdrPlayback';
 import { canPreloadMedia, galleryKey } from '../mediaGallery';
@@ -364,7 +365,10 @@ function Playback({ uri, identity, gif, compact, badge, viewing, open, fail }: {
   const player = useClipPlayer(uri, gif);
   const copyActions = useContext(MediaCopyActions);
   const status = useClipStatus(player);
-  const sharp = Platform.OS === 'android' && (!gif || reduced);
+  // TextureView pixels are missing from Android's software snapshots.
+  // Hold the existing poster in front while deletion is being confirmed.
+  const deleting = useContext(DeletingClip);
+  const sharp = Platform.OS === 'android' && (!gif || reduced || deleting);
   const poster = usePoster(player, identity, status === 'readyToPlay', sharp);
   const [rendered, setRendered] = useState(false);
   useEffect(() => { if (status === 'error') fail(); }, [status, fail]);

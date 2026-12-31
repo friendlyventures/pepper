@@ -28,6 +28,7 @@ import { deferredVideo } from '../receivedVideo';
 import { downloadVideoCopy, removeClip } from '../receivedVideoFile';
 import { copyCachedVideo, copyMedia } from '../savePhoto';
 import { DeleteMessageDialog } from './DeleteMessageDialog';
+import { DeletingClip } from './MessageDust';
 import { BubbleTime } from './MessageMotion';
 import { Sheet, useScreen } from './Screen';
 import { SwipeReply } from './SwipeReply';
@@ -107,7 +108,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   timestamp?: { time: string; ref?: Ref<React.ComponentRef<typeof View>> };
   // Album photos and their shared caption have sibling native menus. The
   // enclosing swipe gesture still owns the entire row.
-  region?: 'photo' | 'caption';
+  region?: 'photo' | 'caption' | 'result';
   children: (reactions: (photo?: Message) => ReactNode, wrapPhoto?: (photo: ReactNode) => ReactNode, quickReact?: () => void) => ReactNode;
   links: WebLink[]; codes: string[]; parts: MessagePart[]; hasLinkPreview: boolean;
   onReply?: (item: Message) => void;
@@ -168,10 +169,15 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const author = contact && groupAuthor(contact, item.sender, item.botAuthorName);
   const sender = outgoing ? 'You' : author?.name ?? 'Unknown contact';
   const align = outgoing ? s.end : s.start;
-  // Both GIFs and regular videos are stored and copied as MP4.
-  const mediaCopyLabel = !target && item.image && loadImage ? (item.image.kind ? 'Copy video' : 'Copy photo') : '';
+  // The native menu has a second copy action for the object alongside
+  // the text. Use the parsed destination, never a preview's display URL.
+  const link = !point && !item.image && !item.attachment && links.length === 1 && links[0].href !== copiedBody
+    ? links[0].href : undefined;
+  const mediaCopyLabel = link ? 'Copy link' :
+    !target && item.image && loadImage ? (item.image.kind ? 'Copy video' : 'Copy photo') : '';
 
   function copyOriginal() {
+    if (link) return copy(link);
     if (target || !item.image || !loadImage) return;
     const image = item.image;
     copy({
@@ -294,7 +300,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   function menu(bubble: ReactNode) {
     if (!Menu) return <View style={align}>{bubble}</View>;
     return (
-      <Menu ref={bubbleRef} accessible={!!target || (!item.image && !item.attachment && !point)}
+      <Menu ref={bubbleRef} accessible={region !== 'result' && (!!target || (!item.image && !item.attachment && !point))}
         accessibilityLabel={[label, ...summary].join(', ')} style={region ? s.stretch : align} body={displayBody}
         mediaCopyLabel={mediaCopyLabel} accessibilityActions={actions}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
@@ -355,14 +361,16 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const quickReact = enabled && !outgoing && author?.bot && !selecting && !region &&
     parts.every(part => typeof part === 'string') && quickReactions.length
     ? () => setReaction(mine === quickReactions[0] ? null : quickReactions[0]) : undefined;
-  const body = region === 'photo' ? children(reactions, menu) : menu(children(reactions, undefined, quickReact));
+  const message = region === 'photo' ? children(reactions, menu) : menu(children(reactions, undefined, quickReact));
+  const body = Platform.OS === 'android' && item.image?.kind === 'gif'
+    ? <DeletingClip.Provider value={dialog === 'delete'}>{message}</DeletingClip.Provider> : message;
   const content = overlay ? <MediaReactionOverlay.Provider value={pills.length ? (
     <ReactionPills pills={pills} media={overlay} photoBadge={!item.image?.kind} messageKey={item.sender + ':' + item.id}
       colors={color} reduceMotion />
   ) : null}>{body}</MediaReactionOverlay.Provider> : body;
   return (
     <>
-      {target ? <View pointerEvents={selecting ? 'none' : 'auto'} accessibilityElementsHidden={selecting}
+      {region === 'result' ? content : target ? <View pointerEvents={selecting ? 'none' : 'auto'} accessibilityElementsHidden={selecting}
         importantForAccessibility={selecting ? 'no-hide-descendants' : 'auto'}>{content}</View>
         : <SwipeReply outgoing={outgoing} reply={reply} selecting={selecting}>{content}</SwipeReply>}
       {dialog === 'delete' && stored && deleteMessage && (

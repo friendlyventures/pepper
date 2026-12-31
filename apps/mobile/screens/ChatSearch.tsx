@@ -1,14 +1,16 @@
 import { requireNativeModule } from 'expo';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import type { NativeStackNavigationProp } from 'expo-router/native-stack';
-import { createContext, type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ComponentProps, type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { chatListPosition } from '../chatPanes';
 import { useChat } from '../chatContext';
 import { CallCover } from './CallMenu';
 import { PhotoPresentation } from '../MessagePhoto';
-import type { MessageRef } from '../model';
+import { useMessageContent } from '../links/MessageText';
+import type { Message, MessageRef, Person } from '../model';
+import { MessageActions } from './MessageActions';
 import { useChatTimestamp } from '../useChatTimestamp';
 import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../useChatSearch';
 import type { ConversationSearchSession } from '../useConversationSearch';
@@ -18,6 +20,15 @@ import { actionSize, themedStyles } from './theme';
 import { Avatar, ButtonFace, ControlSurface, IconButton, noScrollIndicators, useLiquidGlass } from './ui';
 
 const actions = requireNativeModule<{ resumeComposer: (tag: number) => Promise<boolean> }>('PepperActions');
+
+// When search and the composer exchange focus, Android may accept
+// focus before it serves the new input connection. The native helper
+// retries on the next frame only if this editor still owns focus.
+export function resumeSearchKeyboard(editor: ComponentRef<typeof TextInput> | null) {
+  if (Platform.OS !== 'android') return;
+  const tag = findNodeHandle(editor);
+  if (tag != null) void actions.resumeComposer(tag);
+}
 
 function useSession() {
   const [query, setQuery] = useState('');
@@ -84,13 +95,15 @@ export function ChatSearchProvider({ children }: { children: ReactNode }) {
   return <Global.Provider value={global}><Jump.Provider value={jump}>{children}</Jump.Provider></Global.Provider>;
 }
 
+type ScopedActions = Pick<ComponentProps<typeof MessageActions>, 'onReply' | 'onForward' | 'onEdit' | 'onSelect'>;
+
 type PanelProps = {
   close: () => void;
   visible?: boolean;
 } & ({
   scoped?: false; session: ReturnType<typeof useSession>; choose: (item: SearchResult) => void; children?: ReactNode;
 } | {
-  scoped: true; session: ConversationSearchSession;
+  scoped: true; session: ConversationSearchSession; messageActions: ScopedActions;
 });
 
 export function SearchDock({ session }: { session: ConversationSearchSession }) {
@@ -113,6 +126,19 @@ export function SearchDock({ session }: { session: ConversationSearchSession }) 
       </ButtonFace>
     </Pressable>
   </View>;
+}
+
+// A hit is only a snippet. Give the native menu the original message,
+// so copying a match never truncates the body or substitutes a page title.
+function ResultActions({ message, person, children, messageActions }: {
+  message: Message; person: Person; children: ReactNode; messageActions: ScopedActions;
+}) {
+  const { account } = useChat();
+  const { links, codes, parts, card } = useMessageContent(message);
+  return <MessageActions {...messageActions} region="result" item={message} contact={person} outgoing={message.sender === account.id}
+    links={links} codes={codes} parts={parts} hasLinkPreview={!!card} reactionWidth={0} delivery="" label={message.body}>
+    {() => children}
+  </MessageActions>;
 }
 
 export function SearchPanel(props: PanelProps) {
@@ -169,12 +195,7 @@ export function SearchPanel(props: PanelProps) {
           <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />}
         <TextInput ref={input} testID={scoped ? 'scoped-search-input' : 'chat-search-input'}
           accessibilityLabel={scoped ? 'Search this chat' : 'Search chats and messages'}
-          onFocus={scoped && Platform.OS === 'android' ? () => {
-            // The new editor can gain focus before Android serves its input
-            // connection. Ask again on the next native frame while still focused.
-            const tag = findNodeHandle(input.current);
-            if (tag != null) void actions.resumeComposer(tag);
-          } : undefined}
+          onFocus={scoped ? () => resumeSearchKeyboard(input.current) : undefined}
           value={query} onChangeText={covered ? undefined : type} autoCorrect={false} autoCapitalize="none"
           placeholder={scoped ? 'Search this chat' : 'Search'} placeholderTextColor={color.muted} returnKeyType="search"
           onKeyPress={event => {
@@ -226,8 +247,7 @@ export function SearchPanel(props: PanelProps) {
         const { person, title, message, snippet, match } = item;
         const selected = item.key === selection;
         const bot = person.bot || message?.botAuthorName || person.group?.members.some(p => p.id === message?.sender && p.bot);
-        return <>
-          {index === firstMessage && index > 0 && <Text accessibilityRole="header" style={[base.note, s.heading]}>Messages</Text>}
+        const hit = (
           <Pressable testID={'search-result-' + index} accessibilityRole="button" accessibilityState={{ selected }} disabled={refreshing}
             style={({ pressed }) => [s.hit, (pressed || selected) && s.highlight]}
             onPress={() => {
@@ -246,6 +266,11 @@ export function SearchPanel(props: PanelProps) {
               </> : snippet}</Text>
             </View>
           </Pressable>
+        );
+        return <>
+          {index === firstMessage && index > 0 && <Text accessibilityRole="header" style={[base.note, s.heading]}>Messages</Text>}
+          {scoped && message && !message.botNotice && !message.notificationPreview && !refreshing
+            ? <ResultActions message={message} person={person} messageActions={props.messageActions}>{hit}</ResultActions> : hit}
         </>;
       }} />)}
   </View>;
