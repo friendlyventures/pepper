@@ -1383,6 +1383,72 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn bot_ui_only_opens_for_the_subscribed_device_while_access_is_live() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        let other = store.test_device()?;
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let card = json!({"id":"vote","title":"Ballot","surface":"message","fallback":"Voted",
+            "blocks":[{"type":"text","text":"Yes"}]});
+        for _ in 0..2 {
+            store.publish_ui(&session, &"c".repeat(64), "owner", &card, true)?;
+        }
+        let count = |store: &Store| {
+            store.db.query_row(
+                "SELECT count(*) FROM push_jobs WHERE bot_entry IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        assert_eq!(count(&store)?, 1);
+        let now = now();
+        store.reconcile_bot_ui_alerts(now)?;
+        let mut job = next(&store.db, now)?.unwrap();
+        if job.badge_only {
+            finish(&store.db, job, 204, now)?;
+            job = next(&store.db, now)?.unwrap();
+        }
+        let body = job.body();
+        assert_private_metadata(&body, &["vote", "Scout", "Ballot", "botTag"]);
+        assert_eq!(body["badge"], 0);
+        let preview = open_preview(&body)?;
+        assert!(
+            preview.get("senderId").is_none()
+                && preview.get("groupId").is_none()
+                && preview.get("message").is_none()
+        );
+        let tag = preview["botTag"].as_str().unwrap();
+        assert_eq!(
+            tag,
+            format!(
+                "{}{}",
+                body["inbox"]["scope"].as_str().unwrap(),
+                body["inbox"]["id"].as_str().unwrap()
+            )
+        );
+        assert!(store.open_bot_alert(&other, tag)?.is_none());
+        assert_eq!(
+            store.open_bot_alert(&phone, tag)?.unwrap().0,
+            session.id.to_string()
+        );
+        finish(&store.db, job, 503, now)?;
+        store.block_bot(session.id, true)?;
+        assert!(store.open_bot_alert(&phone, tag)?.is_none());
+        store.reconcile_bot_ui_alerts(now + 10_000)?;
+        assert_eq!(count(&store)?, 0);
+        Ok(())
+    }
+
+    #[test]
     fn restored_device_resumes_before_reused_change_numbers() -> Result<()> {
         let root = tempfile::tempdir()?;
         let path = root.path().join("alice");
