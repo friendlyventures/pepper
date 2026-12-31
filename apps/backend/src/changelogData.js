@@ -1,6 +1,35 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'chat-recovery',
+    builds: { ios: '1.1.16 · Internal TestFlight build 35', android: '1.1.16 · Google Play internal build 25', mac: '1.1.41', windows: '1.1.37', linux: '1.1.13' },
+    changes: [
+      'When Pepper loses its connection, you can select Reconnect beside a queued message to try again sooner.',
+      'New messages arrive while Pepper sends a backlog on a slow connection.',
+      'Large downloads can continue after a brief interruption without starting over.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'unread-alerts',
+    builds: { ios: '1.1.16 · Internal TestFlight build 35', android: '1.1.16 · Google Play internal build 25', mac: '1.1.41', windows: '1.1.37', linux: '1.1.13' },
+    changes: [
+      'Reading an older message on one device keeps alerts for newer messages on your other devices.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'locked-desktop', builds: { windows: '1.1.37', linux: '1.1.13' },
+    changes: [
+      'Messages in an open chat stay unread while your computer is locked.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'node-message-alerts', builds: { node: '1.1.10' },
+    changes: [
+      'A slow device no longer holds up message alerts on your other devices.',
+      'Pepper combines read updates so they are less likely to delay new alerts.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'lock-screen-video', builds: { ios: '1.1.15 · Internal TestFlight build 34' },
     changes: [
       'Pepper tells iOS when a verified incoming call includes video, so the Lock Screen can show it as a video call.',
