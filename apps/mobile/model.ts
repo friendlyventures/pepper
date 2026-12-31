@@ -296,6 +296,7 @@ export type NotificationControl = {
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
 
 export type ChatsProps = {
+  botUI?: import('./botUi').BotUI;
   composerPreviews?: import('./links/composerPreview').ComposerPreviews;
   calls?: import('./calling').CallActions;
   incomingCalls?: IncomingCalls;
