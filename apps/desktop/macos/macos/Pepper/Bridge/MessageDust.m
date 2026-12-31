@@ -6,7 +6,7 @@
 // Each pixel belongs to just one of a handful of sparse planes per tile.
 // Core Animation moves them independently without a view per particle, a
 // display loop in JS, or copying message contents across the bridge.
-static CALayer *Scatter(NSData *pixels, size_t width, size_t height, CGRect frame) {
+static CALayer *MakeParticles(NSData *pixels, size_t width, size_t height, CGRect frame) {
     CALayer *cloud = [CALayer layer];
     cloud.frame = frame;
     // AppKit may reorder the scroll view's backing layer during the commit.
@@ -45,31 +45,38 @@ static CALayer *Scatter(NSData *pixels, size_t width, size_t height, CGRect fram
                 specks.magnificationFilter = kCAFilterNearest;
                 specks.opacity = 0;
                 [cloud addSublayer:specks];
-
-                CGFloat dx = (NSInteger)arc4random_uniform(89) - 28;
-                CGFloat dy = (NSInteger)arc4random_uniform(115) - 92;
-                CABasicAnimation *drift = [CABasicAnimation animationWithKeyPath:@"position"];
-                drift.fromValue = [NSValue valueWithPoint:specks.position];
-                drift.toValue = [NSValue valueWithPoint:NSMakePoint(specks.position.x + dx, specks.position.y + dy)];
-                drift.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.24 :0.08 :0.66 :1];
-                CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation"];
-                turn.fromValue = @0;
-                turn.toValue = @(dx * 0.01);
-                CAKeyframeAnimation *fade = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-                fade.values = @[@1, @0.94, @0];
-                fade.keyTimes = @[@0, @0.2, @1];
-                CAAnimationGroup *group = [CAAnimationGroup animation];
-                group.duration = (640 + arc4random_uniform(320)) / 1000.0;
-                group.beginTime = 0.32 * x / width + arc4random_uniform(85) / 1000.0;
-                drift.duration = turn.duration = fade.duration = group.duration;
-                group.animations = @[drift, turn, fade];
-                group.fillMode = kCAFillModeBackwards;
-                [specks addAnimation:group forKey:@"drift"];
             }
         }
     }
     CGColorSpaceRelease(space);
     return cloud;
+}
+
+// The snapshot can spend a commit waiting for Fabric to unmount the row.
+// Animations with relative delays on that detached layer can expire against
+// the system clock. Start them together only once the overlay is in place.
+static void Scatter(CALayer *bubble, CFTimeInterval start) {
+    for (CALayer *specks in bubble.sublayers) {
+        CGFloat dx = (NSInteger)arc4random_uniform(89) - 28;
+        CGFloat dy = (NSInteger)arc4random_uniform(115) - 92;
+        CABasicAnimation *drift = [CABasicAnimation animationWithKeyPath:@"position"];
+        drift.fromValue = [NSValue valueWithPoint:specks.position];
+        drift.toValue = [NSValue valueWithPoint:NSMakePoint(specks.position.x + dx, specks.position.y + dy)];
+        drift.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.24 :0.08 :0.66 :1];
+        CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation"];
+        turn.fromValue = @0;
+        turn.toValue = @(dx * 0.01);
+        CAKeyframeAnimation *fade = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        fade.values = @[@1, @0.94, @0];
+        fade.keyTimes = @[@0, @0.2, @1];
+        CAAnimationGroup *group = [CAAnimationGroup animation];
+        group.duration = (640 + arc4random_uniform(320)) / 1000.0;
+        group.beginTime = start + 0.32 * CGRectGetMinX(specks.frame) / CGRectGetWidth(bubble.bounds) + arc4random_uniform(85) / 1000.0;
+        drift.duration = turn.duration = fade.duration = group.duration;
+        group.animations = @[drift, turn, fade];
+        group.fillMode = kCAFillModeBackwards;
+        [specks addAnimation:group forKey:@"drift"];
+    }
 }
 
 static NSView *FindBubble(NSView *root, NSString *identifier) {
@@ -182,7 +189,7 @@ RCT_EXPORT_METHOD(removeRows:(NSArray<NSString *> *)identifiers scene:(NSString 
         CGContextTranslateCTM(ctx, -visible.origin.x, -visible.origin.y);
         [item.layer renderInContext:ctx];
         CGContextRelease(ctx);
-        [cloud addSublayer:Scatter(bitmap, width, height, [stage convertRect:visible fromView:item])];
+        [cloud addSublayer:MakeParticles(bitmap, width, height, [stage convertRect:visible fromView:item])];
     }
     if (!stage) return;
 
@@ -241,8 +248,9 @@ RCT_EXPORT_METHOD(removeRows:(NSArray<NSString *> *)identifiers scene:(NSString 
     NSString *token = _token;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _cloud.beginTime = [stage.layer convertTime:CACurrentMediaTime() fromLayer:nil];
     [stage.layer addSublayer:_cloud];
+    CFTimeInterval start = [_cloud convertTime:CACurrentMediaTime() fromLayer:nil];
+    for (CALayer *bubble in _cloud.sublayers) Scatter(bubble, start);
     for (NSView *row in _rows) {
         // Fabric can recycle a date label into the empty-state title in
         // this same commit. Only the original React row should close the gap.
