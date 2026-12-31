@@ -1,3 +1,4 @@
+import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
 import { botAudience, botMediaError, deliveryCaption } from '../../shared/botContacts';
 import { closeGap, DeletionMotion } from '../../shared/deletionMotion';
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
@@ -1020,9 +1021,9 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
 }
 
 export function Conversation({ peer, active, focused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
-  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, closeSearch }: {
+  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: {
   openQuality: (request: QualityRequest) => void;
-  preview: () => void; inlineSearch: boolean; closeSearch: () => void;
+  preview: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions; closeSearch: () => void;
   searchMatch?: { message: Message; term: string };
   forward?: (messages: readonly Message[]) => void;
   forwarding: boolean;
@@ -1547,6 +1548,12 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   }, [picked.startAlbum, picked.start, inlineSearch, closeSearch]);
   const beginSelection = active && !forwarding && !busy && !editing && !saving && !flight && !picked.active
     ? startSelection : undefined;
+  useSearchActions(publishSearch, chat, peer, closeSearch, beginSelection ? {
+    reply: allowPhotoReply && !media.preparing ? beginReply : undefined,
+    edit: beginEdit,
+    forward: forward && (item => forward([item])),
+    select: item => { if (locate(item)) picked.start(item); },
+  } : {});
   const renderMessage = useCallback(({ item, index }: { item: AlbumRow; index: number }) =>
     item.botNotice ? <>
       {boundary && albumContains(item, boundary) && <UnreadDivider color={c.primary} />}

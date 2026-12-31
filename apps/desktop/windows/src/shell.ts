@@ -32,7 +32,7 @@ interface Shell {
   saveFile(name: string, jpeg: string): Promise<void>;
   openDocumentWith(name: string, data: string): Promise<void>;
   photoMenu(x: number, y: number, reply: boolean, showInChat: boolean, canCopy?: boolean): Promise<'reply' | 'showInChat' | 'copy' | 'save' | null>;
-  searchMenu(x: number, y: number, copyLink: boolean): Promise<boolean | 'copyLink'>;
+  searchMenu(x: number, y: number, options: Record<string, boolean>): Promise<string | null>;
   sharedMediaMenu(x: number, y: number): Promise<boolean>;
   pinMenu(pinned: boolean, x: number, y: number): Promise<boolean>;
   timesMenu(visible: boolean, x: number, y: number): Promise<boolean>;

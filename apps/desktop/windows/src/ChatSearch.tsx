@@ -1,3 +1,4 @@
+import type { SearchActions } from '../../shared/searchActions';
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, Search, UsersRound, X } from 'lucide-react';
 import type { Person } from '../../../mobile/model';
@@ -21,27 +22,30 @@ export function ClearSearch({ size = 14 }: { size?: number }) {
   </svg>;
 }
 
-export function SearchRow({ hit, active, select, scoped }: { scoped?: boolean; hit: SearchResult; active: boolean; select?: () => void }) {
+export function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; hit: SearchResult; active: boolean; select?: () => void }) {
   const timestamp = useChatTimestamp();
   const { person, message, title, snippet, match } = hit;
-  const copy = scoped && !!message?.body && !message.notificationPreview;
+  const options = message && actions?.options(message);
+  const copy = !!actions && !!message?.body && !message.notificationPreview;
+  const enabled = copy || (options && Object.values(options).some(Boolean));
   async function menu(row: HTMLButtonElement, x?: number, y?: number) {
-    if (!copy) return;
+    if (!enabled || !message) return;
     const rect = row.getBoundingClientRect();
-    const link = copyLinkTarget(message);
+    const link = copy && copyLinkTarget(message);
     const choice = await searchMenu(Math.round(x ?? rect.left + rect.width / 2),
-      Math.round(y ?? rect.top + rect.height / 2), !!link);
+      Math.round(y ?? rect.top + rect.height / 2), { ...options, copy, copyLink: !!link, caption: !!(message.image || message.attachment) });
     if (!row.isConnected || !choice) return;
+    if (choice !== 'copy' && choice !== 'copyLink') return actions?.choose(message, choice);
     const text = choice === 'copyLink' ? link : staticLocationBody(message.body);
     if (text) await navigator.clipboard.writeText(text);
   }
   return <button className="win-chat-row win-result"
-    onMouseDown={copy ? event => { if (event.button === 2) event.preventDefault(); } : undefined}
-    onContextMenu={copy ? event => {
+    onMouseDown={enabled ? event => { if (event.button === 2) event.preventDefault(); } : undefined}
+    onContextMenu={enabled ? event => {
       event.preventDefault();
       void menu(event.currentTarget, event.clientX, event.clientY).catch(() => {});
     } : undefined}
-    onKeyDown={copy ? event => {
+    onKeyDown={enabled ? event => {
       if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
         event.preventDefault();
         void menu(event.currentTarget).catch(() => {});
@@ -62,8 +66,8 @@ export function SearchRow({ hit, active, select, scoped }: { scoped?: boolean; h
   </button>;
 }
 
-export function ChatSearch({ session, peer, input, split, rail, menu, compose, footer, global, close }: {
-  session: ConversationSearchSession; peer: Person; input: RefObject<HTMLInputElement | null>;
+export function ChatSearch({ actions, session, peer, input, split, rail, menu, compose, footer, global, close }: {
+  actions?: SearchActions; session: ConversationSearchSession; peer: Person; input: RefObject<HTMLInputElement | null>;
   menu: ReactNode; compose: ReactNode; footer: ReactNode; split: boolean; rail: boolean; global: () => void; close: () => void;
 }) {
   const { query, type, list, filter, current, results, countLabel, canOlder, canNewer,
@@ -145,7 +149,7 @@ export function ChatSearch({ session, peer, input, split, rail, menu, compose, f
     }}>
       <OverlayScrollbar/>
       <div className="win-list-content">
-        {results.map(hit => <SearchRow scoped key={hit.key} hit={hit} active={session.selectedKey === hit.key}
+        {results.map(hit => <SearchRow actions={actions} key={hit.key} hit={hit} active={session.selectedKey === hit.key}
           select={() => jump(() => choose(hit))}/>)}
         {more && !loading && <button className="win-more" onClick={loadMore}>Show more</button>}
       </div>

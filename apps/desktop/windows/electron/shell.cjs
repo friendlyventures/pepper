@@ -336,14 +336,13 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       throw new Error('Could not open the link');
     }
   });
-  function actionMenu(value, label, icon, copyLink = false) {
+  function actionMenu(value, label, icon) {
     const { x, y } = value ?? {};
     const [width, height] = win.getContentSize();
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         x < 0 || x > width || y < 0 || y > height) return false;
     return new Promise(resolve => {
       Menu.buildFromTemplate([
-        ...(copyLink ? [{ label: 'Copy link', click: () => resolve('copyLink') }] : []),
         { label, icon: icon && menuIcon(nativeImage, icon), click: () => resolve(true) },
       ]).popup({ window: win, x, y, callback: () => resolve(false) });
     });
@@ -353,7 +352,21 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
   handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
-  handle('shell:search-menu', value => actionMenu(value, 'Copy text', 'copy', value?.copyLink === true));
+  handle('shell:search-menu', value => {
+    const { x, y, options } = value ?? {};
+    const [width, height] = win.getContentSize();
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || x > width || y < 0 || y > height) return null;
+    const choices = [
+      ['reply', 'Reply'], ['forward', 'Forward'], ['edit', options?.caption === true ? 'Edit caption' : 'Edit'],
+      ['copyLink', 'Copy link'], ['copy', 'Copy text'], ['select', 'Select'],
+    ].filter(([action]) => options?.[action] === true);
+    if (!choices.length) return null;
+    return new Promise(resolve => {
+      Menu.buildFromTemplate(choices.map(([action, label]) => ({ label, click: () => resolve(action) })))
+        .popup({ window: win, x, y, callback: () => resolve(null) });
+    });
+  });
   handle('shell:news-menu', value => actionMenu(value, 'Unsubscribe'));
   // Only return a fixed choice. Copy and Save As validate the photo separately.
   handle('shell:photo-menu', value => {

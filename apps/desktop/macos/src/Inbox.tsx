@@ -1,3 +1,4 @@
+import type { SearchActions } from '../../shared/searchActions';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
 import { CallChooser, PresentCall } from './CallChooser';
@@ -245,22 +246,25 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   </MacPressable>;
 }
 
-function SearchRow({ hit, active, select, scoped }: { scoped: boolean; hit: SearchResult; active: boolean; select: () => void }) {
+function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; hit: SearchResult; active: boolean; select: () => void }) {
   const c = useColors();
   const timestamp = useChatTimestamp();
   const { person, title, message, snippet, match } = hit;
   const bot = botSearchHit(person, message);
   const date = message && timestamp(message.createdAt);
   const menuId = 'chat-menu:search:' + React.useId();
-  const copy = scoped && !!message?.body && !message.notificationPreview;
+  const options = message && actions?.options(message);
+  const copy = !!actions && !!message?.body && !message.notificationPreview;
+  const enabled = copy || (options && Object.values(options).some(Boolean));
   const link = copy && copyLinkTarget(message);
-  const menuOptions = { menuId, copy, copyLink: !!link, searchResult: true };
+  const menuOptions = { ...options, caption: !!(message?.image || message?.attachment), menuId, copy, copyLink: !!link, searchResult: true };
   function apply(action?: string) {
     if (copy && action === 'copy') Clipboard.setString(staticLocationBody(message.body));
     if (link && action === 'copyLink') Clipboard.setString(link);
+    if (message) actions?.choose(message, action);
   }
   return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }}
-    {...(copy && {
+    {...(enabled && {
       testID: menuId, focusable: true, keyDownEvents: [{ key: 'F10', shiftKey: true }],
       onKeyDown: ({ nativeEvent }) => {
         if (nativeEvent.shiftKey && nativeEvent.key === 'F10') void NativeModules.MessageMenu.show(menuOptions).then(apply);
@@ -270,7 +274,7 @@ function SearchRow({ hit, active, select, scoped }: { scoped: boolean; hit: Sear
     onPress={select} highlight={active ? undefined : c.surface}
     style={[s.row, { height: rowHeight, borderRadius: 10, paddingHorizontal: 6, gap: 10,
       cursor: 'pointer', backgroundColor: active ? c.selection : 'transparent' }]}>
-    {copy && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
+    {enabled && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
       menuOptions={menuOptions} onMessageAction={({ nativeEvent }) => apply(nativeEvent.action)} />}
     <Avatar person={person} size={40} />
     <View style={[s.fill, { gap: 2 }]}>
@@ -348,6 +352,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     TextInput.State.currentlyFocusedInput()?.blur();
     setPreview(id);
   }, []);
+  const [resultActions, setResultActions] = useState<SearchActions>();
   const [scope, setScope] = useState<string>();
   const [jump, setJump] = useState<{ peer: string; message: Message; media?: boolean }>();
   const [stale, setStale] = useState(false);
@@ -1117,7 +1122,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           : showResults ? <>
           {hasHeading && index === heading && <Text style={[s.note, { height: headingHeight, paddingLeft: 8,
             paddingTop: 5, fontWeight: '600', color: c.muted }]}>Messages</Text>}
-          <SearchRow scoped={!!scope} hit={item} active={active === item.key} select={() => choose(item)} />
+          <SearchRow actions={scope ? resultActions : undefined} hit={item} active={active === item.key} select={() => choose(item)} />
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
           onFocus={visible && browse ? () => focusRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}
@@ -1197,6 +1202,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
           peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
+          publishSearch={visible && scope === current.id ? setResultActions : undefined}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
           forward={visible && chat.forward ? openForward : undefined} forwarding={!!forwarding || switching || !!quality}
           openQuality={setQuality}

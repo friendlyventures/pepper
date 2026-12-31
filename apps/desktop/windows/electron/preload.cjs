@@ -108,7 +108,7 @@ contextBridge.exposeInMainWorld('pepper', {
     saveFile: (name, jpeg) => ipcRenderer.invoke('shell:save-file', { name, jpeg }),
     openDocumentWith: (name, data) => ipcRenderer.invoke('shell:open-document-with', { name, data }),
     photoMenu: (x, y, reply, showInChat, canCopy) => ipcRenderer.invoke('shell:photo-menu', { x, y, reply, showInChat, canCopy }),
-    searchMenu: (x, y, copyLink) => ipcRenderer.invoke('shell:search-menu', { x, y, copyLink }),
+    searchMenu: (x, y, options) => ipcRenderer.invoke('shell:search-menu', { x, y, options }),
     sharedMediaMenu: (x, y) => ipcRenderer.invoke('shell:shared-media-menu', { x, y }),
     pinMenu: (pinned, x, y) => ipcRenderer.invoke('shell:pin-menu', { pinned, x, y }),
     timesMenu: (visible, x, y) => ipcRenderer.invoke('shell:times-menu', { visible, x, y }),
