@@ -1,6 +1,12 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'desktop-history-navigation', builds: { mac: '1.1.38', windows: '1.1.34', linux: '1.1.10' },
+    changes: [
+      'Calls remembers your All or Missed filter and your place in each list until you sign out.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'calls-navigation', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
     changes: [
       'When you open Calls from the main menu, Back returns to that menu. All and Missed remember where you scrolled during this session.',
