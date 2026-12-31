@@ -53,6 +53,7 @@ impl From<anyhow::Error> for Failure {
             StaleForward => StatusCode::PRECONDITION_FAILED,
             UploadRequired => StatusCode::PRECONDITION_REQUIRED,
             BotTextOnly
+            | BotAppOnly
             | AttachmentsUnavailable
             | PngPhotosUnavailable
             | ExtendedMediaUnavailable => StatusCode::UNPROCESSABLE_ENTITY,

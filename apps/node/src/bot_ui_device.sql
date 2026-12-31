@@ -7,6 +7,21 @@ INSERT OR IGNORE INTO bot_ui_clock VALUES(1,0);
 CREATE TABLE IF NOT EXISTS bot_ui_selected(
  peer TEXT PRIMARY KEY, id TEXT NOT NULL
 ) STRICT;
+-- Only the group creator's archive ever stores this choice. The prior
+-- personal tab selection remains available when conversation mode returns.
+CREATE TABLE IF NOT EXISTS bot_ui_group_app(
+ peer TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE,
+ id TEXT NOT NULL REFERENCES bot_ui_views(id) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS bot_ui_drop_app AFTER UPDATE OF state,grant,creator ON group_chats
+ WHEN NEW.state<>'joined' OR NEW.grant<>OLD.grant OR NEW.creator<>OLD.creator BEGIN
+ DELETE FROM bot_ui_group_app WHERE peer=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_drop_app_seat AFTER UPDATE OF active,status,epoch ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
+ DELETE FROM bot_ui_group_app WHERE peer=OLD.group_id AND id IN
+  (SELECT id FROM bot_ui_views WHERE peer=OLD.group_id AND bot=OLD.id);
+END;
 CREATE TABLE IF NOT EXISTS bot_ui_acks(
  device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
  peer TEXT NOT NULL, ack INTEGER NOT NULL, PRIMARY KEY(device,peer)

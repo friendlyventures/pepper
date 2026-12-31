@@ -35,6 +35,10 @@ enum Command {
         id: String,
         enabled: bool,
     },
+    AppOnly {
+        id: String,
+        enabled: bool,
+    },
     Invoke(bot_ui::Invoke),
 }
 
@@ -62,6 +66,14 @@ fn tab(view: &Value) -> bool {
     view["surface"] == "tab"
 }
 
+fn active_app(views: &[Value]) -> Option<&str> {
+    views
+        .iter()
+        .find(|v| v["appOnly"] == true)?
+        .get("id")?
+        .as_str()
+}
+
 fn device_view_revision(view: &Value) -> Result<i64> {
     view["revision"]
         .as_i64()
@@ -75,7 +87,9 @@ impl Store {
         Ok(self
             .db
             .query_row(
-                "SELECT v.surface<>'tab' OR coalesce(p.approved, ?3)
+                "SELECT v.surface<>'tab'
+                 OR (?3 AND v.destination='owner' AND v.actor='' AND json_extract(v.body,'$.appOnly') IS 1)
+                 OR coalesce(p.approved, ?3)
              FROM bot_ui_views v LEFT JOIN bot_ui_preferences p USING(peer,id)
              WHERE v.peer=?1 AND v.id=?2",
                 params![peer, id, !peer.starts_with("group:")],
@@ -83,6 +97,58 @@ impl Store {
             )
             .optional()?
             .unwrap_or(false))
+    }
+
+    // The creator owns this setting. Both the local snapshot and the
+    // per-member projections check placement and live access independently.
+    pub(crate) fn ui_group_app_only(&self, peer: &str, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_ui_group_app WHERE peer=? AND id=?)",
+            [peer, id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(crate) fn ui_app_only(&self, peer: &str) -> Result<bool> {
+        // Keep ordinary group sends independent of bot and replica lookups.
+        if peer.starts_with("group:")
+            && !self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_ui_group_app WHERE peer=?1)
+             OR EXISTS(SELECT 1 FROM group_ui_views WHERE group_id=?1)",
+                [peer],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(false);
+        }
+        Ok(active_app(&self.ui_device_views(peer)?).is_some())
+    }
+
+    fn set_group_app(&self, peer: &str, id: &str, view: &Value, enabled: bool) -> Result<()> {
+        self.owner(peer)?;
+        ensure!(
+            approved(view) && view["canApprove"] == true && view["supportsAppOnly"] == true,
+            Denied::BotUnavailable
+        );
+        let tx = self.db.unchecked_transaction()?;
+        let changed = if enabled {
+            tx.execute(
+                "INSERT INTO bot_ui_group_app(peer,id) VALUES(?,?)
+                 ON CONFLICT(peer) DO UPDATE SET id=excluded.id WHERE id<>excluded.id",
+                [peer, id],
+            )?
+        } else {
+            tx.execute(
+                "DELETE FROM bot_ui_group_app WHERE peer=? AND id=?",
+                [peer, id],
+            )?
+        };
+        if changed != 0 {
+            self.ui_publish_group(peer, None, id, device_view_revision(view)?, false)?;
+            advance(&tx)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     // Runs within the publisher's transaction. A private response for a
@@ -205,14 +271,33 @@ impl Store {
                 })
                 .optional()?
                 .unwrap_or_default();
-            let can_approve = authority && tab(view);
-            let visible = !can_approve || placement.unwrap_or(!peer.starts_with("group:"));
+            let group = peer.starts_with("group:");
+            let supports = tab(view) && view["private"] == false && view["supportsAppOnly"] == true;
+            let can_approve = authority && tab(view) && (group || !supports);
+            let visible = !can_approve || placement.unwrap_or(!group);
+            // A declaration is never sufficient to change a group. Members
+            // get the effective flag only from the creator's projection.
+            let active = visible
+                && supports
+                && if !group {
+                    true
+                } else if authority {
+                    self.ui_group_app_only(peer, id)?
+                } else {
+                    view["appOnly"] == true
+                };
+            if active {
+                view["appOnly"] = json!(true);
+            } else if let Some(map) = view.as_object_mut() {
+                map.remove("appOnly");
+            }
             view["canApprove"] = json!(can_approve);
             view["approved"] = json!(visible);
             // Archived cards use the ordinary DM's unread state and alert.
             let interactive = visible && view["archive"] != true;
-            view["alerts"] =
-                json!(view["archive"] != true && alerts.unwrap_or(view["surface"] == "message"));
+            view["alerts"] = json!(
+                view["archive"] != true && alerts.unwrap_or(active || view["surface"] == "message")
+            );
             view["unread"] = json!(interactive && event > seen);
             view["notify"] = json!(interactive && event == device_view_revision(view)?);
         }
@@ -220,6 +305,10 @@ impl Store {
     }
 
     fn ui_placement(&self, peer: &str, id: &str, view: &Value, enabled: bool) -> Result<()> {
+        ensure!(
+            view["appOnly"] != true || peer.starts_with("group:"),
+            Denied::BotUnavailable
+        );
         ensure!(view["canApprove"] == true, Denied::Owner);
         if approved(view) == enabled {
             return Ok(());
@@ -231,6 +320,10 @@ impl Store {
             params![peer, id, enabled],
         )?;
         if !enabled {
+            tx.execute(
+                "DELETE FROM bot_ui_group_app WHERE peer=? AND id=?",
+                [peer, id],
+            )?;
             self.ui_clear_alert(peer, id)?;
             tx.execute(
                 "DELETE FROM bot_ui_selected WHERE peer=? AND id=?",
@@ -296,6 +389,14 @@ impl Store {
                 self.ui_placement(&peer, &id, find(&views, &id)?, enabled)?;
                 views = self.ui_device_views(&peer)?;
             }
+            Command::AppOnly { id, enabled } => {
+                ensure!(
+                    peer.starts_with("group:") && self.ui_authority(&peer)? == Some(true),
+                    Denied::Owner
+                );
+                self.set_group_app(&peer, &id, find(&views, &id)?, enabled)?;
+                views = self.ui_device_views(&peer)?;
+            }
             Command::Seen { id, revision } => {
                 self.ui_seen(&peer, &id, revision, find(&views, &id)?)?;
                 views = self.ui_device_views(&peer)?;
@@ -307,6 +408,9 @@ impl Store {
                 if seq > ack {
                     let tx = self.db.unchecked_transaction()?;
                     let changed = match command {
+                        // Consume a delayed selection from an older/offline
+                        // device without replacing the pre-app preference.
+                        Command::Select { .. } if active_app(&views).is_some() => 0,
                         Command::Select { id: Some(id), .. } => {
                             let view = find(&views, &id)?;
                             ensure!(tab(view) && approved(view), Denied::BotUnavailable);
@@ -365,6 +469,7 @@ impl Store {
                     .iter()
                     .any(|v| v["id"] == id.as_str() && tab(v) && approved(v))
             });
+        let selected = active_app(&views).or(selected.as_deref());
         Ok(
             json!({"ok":true, "revision":revision(&self.db)?, "selected":selected, "ack":ack, "views":views}),
         )

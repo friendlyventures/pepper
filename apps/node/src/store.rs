@@ -733,6 +733,8 @@ pub enum Denied {
     GroupBotsUnavailable,
     #[error("This bot can’t receive this type of message.")]
     BotTextOnly,
+    #[error("This conversation is app-only. Open the app in an updated version of Pepper.")]
+    BotAppOnly,
     #[error("This bot is unavailable.")]
     BotUnavailable,
     #[error("Bot post not found")]
