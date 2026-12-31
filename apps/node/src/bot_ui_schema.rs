@@ -7,7 +7,7 @@ fn only(v: &Value, allowed: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|obj| obj.keys().all(|k| allowed.contains(&k.as_str())))
 }
-fn id(v: &Value) -> bool {
+pub(super) fn id(v: &Value) -> bool {
     v.as_str().is_some_and(|s| {
         (1..=80).contains(&s.len())
             && s.bytes()
@@ -75,6 +75,15 @@ impl<'a> Form<'a> {
                             Some("title" | "body" | "caption" | "success" | "error")
                         )
                     })
+            }
+            "section" => {
+                // Collapsing a section must never submit invisible fields.
+                let prior = self.fields.len();
+                only(b, &["type", "label", "blocks", "collapsed"])
+                    && label(&b["label"])
+                    && b.get("collapsed").is_none_or(Value::is_boolean)
+                    && self.blocks(&b["blocks"], depth + 1)
+                    && prior == self.fields.len()
             }
             "stack" | "grid" | "row" => {
                 only(b, &["type", "blocks"]) && self.blocks(&b["blocks"], depth + 1)

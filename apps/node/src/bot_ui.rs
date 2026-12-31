@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS bot_ui_views(
  notify INTEGER NOT NULL,updated INTEGER NOT NULL,
  UNIQUE(peer,actor,bot,surface,view_id,scope,member)
 );
+CREATE TABLE IF NOT EXISTS bot_ui_keyboard_requests(
+ id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,request TEXT NOT NULL,created INTEGER NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS bot_ui_requests(
  bot TEXT NOT NULL,request TEXT NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,
  PRIMARY KEY(bot,request)
@@ -29,6 +32,23 @@ CREATE TABLE IF NOT EXISTS bot_ui_actions(
  payload BLOB NOT NULL,scope TEXT NOT NULL,member TEXT NOT NULL,destination TEXT NOT NULL,
  created INTEGER NOT NULL,grant_digest BLOB NOT NULL UNIQUE,frame TEXT,UNIQUE(actor,request)
 );
+CREATE TRIGGER IF NOT EXISTS erase_bot_ui AFTER INSERT ON retirement BEGIN
+ DELETE FROM bot_ui_actions;
+ DELETE FROM bot_ui_requests;
+ DELETE FROM bot_ui_views;
+END;
+CREATE TRIGGER IF NOT EXISTS erase_bot_ui_destination AFTER DELETE ON group_bot_destinations BEGIN
+ DELETE FROM bot_ui_actions WHERE destination=OLD.destination;
+ DELETE FROM bot_ui_views WHERE destination=OLD.destination;
+END;
+CREATE TRIGGER IF NOT EXISTS erase_bot_ui_contact AFTER DELETE ON bot_access BEGIN
+ DELETE FROM bot_ui_actions WHERE peer=OLD.id;
+ DELETE FROM bot_ui_views WHERE peer=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS erase_bot_ui_revision AFTER UPDATE OF revision ON bot_access WHEN OLD.revision<>NEW.revision BEGIN
+ DELETE FROM bot_ui_actions WHERE peer=OLD.id;
+ DELETE FROM bot_ui_views WHERE peer=OLD.id;
+END;
 CREATE INDEX IF NOT EXISTS bot_ui_actor_time ON bot_ui_actions(bot,created);
 CREATE INDEX IF NOT EXISTS bot_ui_pending ON bot_ui_actions(bot,created) WHERE frame IS NOT NULL;
 ";
@@ -181,6 +201,10 @@ impl Store {
         surface: &str,
         key: &str,
     ) -> Result<i64> {
+        ensure!(
+            matches!(surface, "tab" | "keyboard" | "message") && schema::id(&json!(key)),
+            Denied::Invalid
+        );
         self.write_ui(
             session,
             request,
@@ -255,11 +279,22 @@ impl Store {
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
+            if surface == "keyboard" {
+                tx.execute("DELETE FROM bot_ui_keyboard_requests WHERE id=?", [&id])?;
+                if open {
+                    // The initiating request is never chosen by the worker and
+                    // cannot cause another paired device's keyboard to change.
+                    tx.execute("INSERT INTO bot_ui_keyboard_requests SELECT ?,request,created FROM bot_ui_actions
+                       WHERE bot=? AND grant_digest=? AND created>?",
+                       params![id,bot.to_string(),digest(target.as_bytes()),stamp-OPEN_WINDOW])?;
+                }
+            }
             // Limit retained cards independently per audience. Avoid evicting unrelated tabs.
             if surface == "message" {
                 tx.execute("DELETE FROM bot_ui_views WHERE rowid IN (SELECT rowid FROM bot_ui_views
                     WHERE peer=? AND actor=? AND surface='message' ORDER BY rowid DESC LIMIT -1 OFFSET 128)",params![live.peer,who])?;
             } else {
+                self.clear_stale_controls(&live.peer, actor)?;
                 let (count,size):(i64,i64)=tx.query_row(
                     "SELECT count(*),sum(length(CAST(body AS BLOB))) FROM bot_ui_views WHERE peer=? AND actor=? AND surface!='message'",
                     params![live.peer,who],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -281,6 +316,34 @@ impl Store {
             tx.commit()?;
         }
         Ok(revision)
+    }
+
+    fn clear_stale_controls(&self, peer: &str, actor: Option<EndpointId>) -> Result<()> {
+        let mut stmt=self.db.prepare(
+            "SELECT id,bot,destination,scope,member FROM bot_ui_views WHERE peer=? AND actor=? AND surface!='message'")?;
+        let mut rows = stmt.query(params![
+            peer,
+            actor.map(|a| a.to_string()).unwrap_or_default()
+        ])?;
+        let mut stale = Vec::new();
+        while let Some(row) = rows.next()? {
+            let bot = row.get::<_, String>(1)?.parse()?;
+            match self.ui_destination(bot, &row.get::<_, String>(2)?, actor) {
+                Ok(live)
+                    if live.scope == row.get::<_, String>(3)?
+                        && live.member == row.get::<_, String>(4)? =>
+                {
+                    continue;
+                }
+                Err(e) if !e.is::<Denied>() => return Err(e),
+                _ => stale.push(row.get::<_, String>(0)?),
+            }
+        }
+        for id in stale {
+            self.db
+                .execute("DELETE FROM bot_ui_views WHERE id=?", [id])?;
+        }
+        Ok(())
     }
 
     pub(crate) fn ui_views(&self, peer: &str, actor: EndpointId) -> Result<Vec<Value>> {
@@ -319,7 +382,21 @@ impl Store {
             v["revision"] = json!(row.get::<_, i64>(4)?);
             v["created"] = json!(row.get::<_, i64>(5)?);
             v["private"] = json!(private);
-            v["open"] = json!(v["open"] == true && row.get::<_, i64>(10)? > now() - OPEN_WINDOW);
+            let keyboard = if private && v["surface"] == "keyboard" && v["open"] == true {
+                self.db
+                    .query_row(
+                        "SELECT request FROM bot_ui_keyboard_requests WHERE id=? AND created>?",
+                        params![row.get::<_, String>(0)?, now() - OPEN_WINDOW],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+            } else {
+                None
+            };
+            v["open"] = json!(keyboard.is_some());
+            if let Some(request) = keyboard {
+                v["openRequestId"] = json!(request);
+            }
             v["notify"] = json!(row.get::<_, bool>(9)?);
             bytes += serde_json::to_vec(&v)?.len() + 1;
             if bytes > SNAPSHOT_BYTES {
@@ -452,3 +529,7 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "bot_ui_tests.rs"]
+mod tests;

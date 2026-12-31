@@ -397,7 +397,13 @@ async fn next(
     ui: bool,
     out: &mut SendStream,
 ) -> Result<Option<Pending>> {
-    let stores = hub.stores();
+    let mut stores = hub.stores();
+    // Give actions their own turn even when another participant continuously
+    // sends commands. Only the bot owner's archive can queue UI actions.
+    let actions = stores.len();
+    if ui && let Some(owner) = hub.store(hub.owner()) {
+        stores.push(owner);
+    }
     let bot = session.id;
     let reactions = session.reactions;
     // A busy chat on one account should not starve the other accounts.
@@ -408,10 +414,10 @@ async fn next(
         let (store, mut frame) = if let Some(store) = stores.get(index) {
             let Some(frame) = store
                 .run(move |s| {
-                    if let Some(frame) = s.next_worker_event(bot)? {
-                        return Ok(Some(frame));
+                    if index == actions {
+                        return s.next_ui_action(bot);
                     }
-                    if ui && let Some(frame) = s.next_ui_action(bot)? {
+                    if let Some(frame) = s.next_worker_event(bot)? {
                         return Ok(Some(frame));
                     }
                     if reactions {
