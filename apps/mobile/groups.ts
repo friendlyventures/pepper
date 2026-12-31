@@ -86,7 +86,7 @@ export function chatRecents(contacts: readonly Person[], messages: readonly Mess
 
 // An unsent first message must be reachable even before there's any history.
 export function listChats(contacts: Person[], messages: Message[], pinned?: readonly string[],
-  drafts?: ChatsProps['composerDrafts']): Person[] {
+  drafts?: ChatsProps['composerDrafts'], botUI?: ChatsProps['botUI']): Person[] {
   const active = new Set(pinned);
   for (const { sender, recipient } of messages) {
     if (isGroupId(recipient)) continue;
@@ -98,8 +98,22 @@ export function listChats(contacts: Person[], messages: Message[], pinned?: read
     if (!person.deleted && (draft?.body.trim() || draft?.reply)) return true;
     return person.saved
       ? pinned?.includes(person.id) || messages.some(m => m.sender === person.id && m.recipient === person.id)
-      : !person.bot || active.has(person.id);
+      : !person.bot || active.has(person.id) || !!botUI?.forPeer(person.id)?.appOnly;
   });
+}
+
+// Do not manufacture a Message. An app can appear before the first DM, and
+// neither a hidden draft nor a private reply belongs in the row's preview.
+export function appInbox(chat: Pick<ChatsProps, 'botUI'>, peer: string) {
+  const app = chat.botUI?.forPeer(peer);
+  const page = app?.appOnly;
+  if (!app || !page) return;
+  const updates = app.messages.filter(v => v.private && v.unread);
+  return {
+    preview: page.fallback || page.title,
+    unread: Number(page.unread) + updates.length,
+    createdAt: Math.max(page.created, ...updates.map(v => v.created)) * 1000,
+  };
 }
 
 export type ReactionPill = { emoji: string; people: Person[]; count: number; mine: boolean };

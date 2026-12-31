@@ -13,6 +13,8 @@ export type BotView = {
   fallback: string;
   blocks: BotBlock[];
   revision: number;
+  /** Client key for form state only. Callbacks always use the current revision. */
+  contentVersion?: number;
   /** Unix seconds, anchored to first publication. */
   created: number;
   private: boolean;
