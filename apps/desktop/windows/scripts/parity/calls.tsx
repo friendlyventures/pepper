@@ -61,8 +61,9 @@ async function exercise(update: (value: CallActions) => void) {
     click('.win-menu', 'Calls · 2 missed');
     update({ ...calls, historyOpen: true });
   };
+  // update() commits synchronously. Inspect motion before a background
+  // compositor can advance the entire transition between two frames.
   fromMenu();
-  await settle();
   if (log.join() !== 'history' || get('dialog[open]')) throw Error('Calls should cover the menu');
   if (motion && !get('.call-history').getAnimations().length) throw Error('Missing Calls push');
   await waitSlide();
@@ -80,7 +81,6 @@ async function exercise(update: (value: CallActions) => void) {
   click('.call-history', 'Back to menu');
   if (log.pop() !== 'close') throw Error('Back did not leave history');
   update({ ...longHistory, historyOpen: false });
-  await settle();
   if (motion && !get('.call-history')?.getAnimations().length) throw Error('Missing Calls pop');
   await waitSlide();
   if (!get('.win-menu[open]') || !document.activeElement?.matches('[data-calls]')) throw Error('Back lost the menu');
