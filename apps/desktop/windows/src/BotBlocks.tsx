@@ -1,0 +1,88 @@
+import { linkHost, type BotBlock } from '../../../mobile/botBlock';
+import { chartBars, useBotBlocks, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import './BotBlocks.css';
+
+export function BotBlocks(props: BotBlocksProps) {
+  const form = useBotBlocks(props);
+  return <div className="bot-blocks">
+    {props.blocks.map((block, i) => <Block key={i} block={block} path={String(i)} form={form} />)}
+  </div>;
+}
+
+function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
+  switch (block.type) {
+    case 'stack': case 'row': case 'grid':
+      return <div className={'bb-' + block.type}>
+        {block.blocks.map((child, i) => <Block key={i} block={child} path={path + '.' + i} form={form} />)}
+      </div>;
+    case 'text':
+      return block.style === 'title' ? <h3 className="bb-title">{block.text}</h3> :
+        <div className={'bb-text bb-' + (block.style ?? 'body')}>{block.text}</div>;
+    case 'divider':
+      return <div className="bb-divider" role="separator" />;
+    case 'metric':
+      return <div className="bb-panel">
+        <span className="bb-caption">{block.label}</span>
+        <strong className="bb-value">{block.value}</strong>
+        {block.detail && <span className="bb-caption">{block.detail}</span>}
+      </div>;
+    case 'chart': {
+      const { bars, baseline, description } = chartBars(block);
+      return <div className="bb-panel" role="img" aria-label={description}>
+        <span className="bb-caption">{block.label}</span>
+        <div className="bb-plot" style={{ gap: bars.length <= 20 ? 3 : 0 }}>
+          <span className="bb-baseline" style={{ bottom: baseline + '%' }} />
+          {bars.map(({ height, bottom, title }, i) => <span key={i} title={title} className="bb-column">
+            <span style={{ bottom: bottom + '%', height: height + '%',
+              background: block.values[i] < 0 ? 'var(--muted)' : 'var(--primary)' }} />
+          </span>)}
+        </div>
+        <div className="bb-axis bb-caption">
+          <span>{bars[0].title}</span>
+          {bars.length > 1 && <span>{bars[bars.length - 1].title}</span>}
+        </div>
+      </div>;
+    }
+    case 'progress': {
+      const percent = Math.round(block.value * 100);
+      return <div className="bb-field" role="progressbar" aria-label={block.label} aria-valuenow={percent}>
+        <div className="bb-axis"><span>{block.label}</span><span>{percent}%</span></div>
+        <div className="bb-track"><div style={{ width: percent + '%' }} /></div>
+      </div>;
+    }
+    case 'input':
+      return <label className="bb-field">
+        <span className="bb-caption">{block.label}{block.required ? ' *' : ''}</span>
+        <input className="bb-input" disabled={form.blocked} required={block.required} autoComplete="off" spellCheck={false}
+          placeholder={block.placeholder} value={form.values.get(block.id) ?? ''}
+          onChange={e => form.set(block.id, e.currentTarget.value)} />
+      </label>;
+    case 'toggle':
+      return <label className="bb-axis">
+        <span>{block.label}</span>
+        <input className="bb-switch" type="checkbox" role="switch" disabled={form.blocked}
+          checked={form.values.get(block.id) === 'true'} onChange={e => form.set(block.id, String(e.currentTarget.checked))} />
+      </label>;
+    case 'choice':
+      return <div className="bb-field" role="group" aria-label={block.label}>
+        <span className="bb-caption">{block.label}</span>
+        <div className="bb-row">
+          {block.options.map(option => <button type="button" key={option.id} className="bb-control" disabled={form.blocked}
+            aria-pressed={option.id === form.values.get(block.id)} onClick={() => form.set(block.id, option.id)}>{option.label}</button>)}
+        </div>
+      </div>;
+    case 'button': case 'link': {
+      const confirming = form.confirming === path && block.type === 'button';
+      return <div className="bb-field">
+        {confirming && <div role="alert">{block.confirm ?? block.label + '?'}</div>}
+        <button type="button" role={block.type === 'link' ? 'link' : undefined} className="bb-control"
+          disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
+          data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
+          {block.label}{block.type === 'link' && <> ↗<span className="bb-caption">{linkHost(block.url)}</span></>}
+        </button>
+        {confirming && <button className="bb-control" type="button" disabled={form.blocked} onClick={form.cancel}>Cancel</button>}
+        {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
+      </div>;
+    }
+  }
+}
