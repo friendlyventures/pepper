@@ -15,7 +15,18 @@ const claim = hash(token + ':' + proof);
 function storage() {
   const kv = new Map();
   kv.put = (k, v) => kv.set(k, structuredClone(v));
-  return { kv, async setAlarm() {} };
+  return { kv, async setAlarm(time) { this.alarm = time; } };
+}
+
+async function installation(fid, db = storage()) {
+  const ticket = await issueTicket(env, { claim: fid ? hash('android:' + fid + ':' + proof) : claim });
+  const start = fid
+    ? await validate('challenge-android', { fid, ...ticket }, proof, env)
+    : await validate('challenge', { token, ...ticket }, proof, env);
+  let challenge;
+  const { route } = await handle(db, env, start, { notify: async (_, __, ___, nonce) => { challenge = nonce; } });
+  const credentials = await handle(db, env, await validate('confirm', { route, challenge }, proof, env));
+  return { db, route, ...credentials };
 }
 
 test('inbox accepts only bounded opaque tags and separates alerts from controls', async () => {
@@ -48,11 +59,7 @@ test('inbox accepts only bounded opaque tags and separates alerts from controls'
 
 test('retry unbadged inbox updates, allow distinct alerts at one revision and reject stale snapshots', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
-  const db = storage();
-  let challenge;
-  const start = await validate('challenge', { token, ...await issueTicket(env, { claim }) }, proof, env);
-  const { route } = await handle(db, env, start, { notify: async (_, __, ___, nonce) => { challenge = nonce; } });
-  const { trigger } = await handle(db, env, await validate('confirm', { route, challenge }, proof, env));
+  const { db, route, trigger } = await installation();
   const [first, second] = ['ab'.repeat(16), 'cd'.repeat(16)];
   const snapshot = { scope: 'ef'.repeat(16), revision: 2, active: [first, second] };
   const sent = [];
@@ -95,6 +102,124 @@ test('tickets require a bare hash and authenticate the claim and exact expiry', 
   t.mock.timers.tick(60_000);
   assert.equal(await check({}), undefined);
   assert.equal(await handle(storage(), env, accepted), 400);
+});
+
+test('unbadged legacy alerts retry after a burst without repeating an accepted event', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { db, route, trigger } = await installation();
+  const accepted = [];
+  const expires = Date.now() + 60_000;
+  const send = async event => handle(db, env, await validate('send', { route, event, expires }, trigger, env), {
+    notify: async (_, __, ___, ____, job) => { accepted.push(job.event); return 204; },
+  });
+  const a = hash('first'), b = hash('second');
+  assert.equal(await send(a), 204);
+  assert.equal(await send(a), 204);
+  assert.equal(await send(b), 429);
+  t.mock.timers.tick(3000);
+  assert.equal(await send(b), 204);
+  assert.equal(await send(b), 204);
+  assert.deepEqual(accepted, [a, b]);
+});
+
+function firebase(name) {
+  return {
+    ...env, PEPPER_FCM_EMAIL: name + '@fv-pepper-push.iam.gserviceaccount.com',
+    PEPPER_FCM_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type:'pkcs8', format:'pem' }),
+  };
+}
+
+test('revocation while waiting for Firebase authorization stops the pending alert', async t => {
+  const { db, route, trigger, management } = await installation('c'.repeat(22));
+  const settings = firebase('test');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    if (url === 'https://oauth2.googleapis.com/token') {
+      assert.equal(await handle(db, env, await validate('revoke', { route }, management, env)), 204);
+      return Response.json({ access_token: 'fixture', expires_in: 3600 });
+    }
+    return Response.json({});
+  });
+  const job = await validate('send', { route, event: hash('message'), expires: Date.now() + 60_000 }, trigger, env);
+  const result = await handle(db, settings, job);
+  assert.deepEqual(calls, ['https://oauth2.googleapis.com/token']);
+  assert.equal(result, 410);
+});
+
+test('FCM backpressure delays only unaccepted jobs and preserves their original expiry', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { db, route, trigger } = await installation('d'.repeat(22));
+  const settings = firebase('pressure');
+  const ttls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'fake', expires_in: 3600 });
+    ttls.push(JSON.parse(options.body).message.android.ttl);
+    if (ttls.length === 2) return new Response(null, { status: 429, headers: { 'Retry-After': '8' } });
+    if (ttls.length === 3) return new Response(null, {
+      status: 503, headers: { 'Retry-After': new Date(Date.now() + 5000).toUTCString() },
+    });
+    return Response.json({});
+  });
+  const expires = Date.now() + 60_000;
+  const send = async event => handle(db, settings, await validate('send', {
+    route, event: hash(event), expires, badge: 1,
+  }, trigger, env));
+  assert.equal(await send('accepted'), 204);
+  t.mock.timers.tick(3000);
+  assert.equal(await send('pending'), 429);
+  assert.equal(await send('accepted'), 204);
+  t.mock.timers.tick(7999);
+  assert.equal(await send('pending'), 429);
+  t.mock.timers.tick(1);
+  assert.equal(await send('pending'), 429);
+  t.mock.timers.tick(4999);
+  assert.equal(await send('pending'), 429);
+  t.mock.timers.tick(1);
+  assert.equal(await send('pending'), 204);
+  assert.equal(await send('pending'), 204);
+  assert.deepEqual(ttls, ['60s', '57s', '49s', '44s']);
+});
+
+test('FCM quota limits preserve the lease and never block replacement or revocation', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const fid = 'e'.repeat(22);
+  const { db, route, trigger, management } = await installation(fid);
+  const settings = firebase('quota');
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'fake', expires_in: 3600 });
+    attempts++;
+    if (attempts === 1) return new Response(null, { status: 429 });
+    if (attempts === 2 || attempts === 4) return new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
+    return Response.json({});
+  });
+  const send = async credential => handle(db, settings, await validate('send', {
+    route, event: hash(String(Date.now())), expires: Date.now() + 60_000,
+  }, credential, env));
+  const alarm = db.alarm;
+  const lease = db.kv.get('active').until;
+  assert.equal(await send(trigger), 429);
+  t.mock.timers.tick(59_999);
+  assert.equal(await send(trigger), 429);
+  assert.equal(attempts, 1);
+  t.mock.timers.tick(1);
+  assert.equal(await send(trigger), 429);
+  assert.equal(db.alarm, alarm);
+  t.mock.timers.tick(30_000);
+  await expire(db);
+  assert.equal(db.alarm, lease);
+  assert.equal(await send(trigger), 429);
+  const replacement = await installation(fid, db);
+  assert.equal(await send(trigger), 410);
+  assert.equal(await handle(db, env, await validate('revoke', { route }, management, env)), 410);
+  assert.equal(await send(replacement.trigger), 204);
+  assert.equal(attempts, 3);
+  t.mock.timers.tick(3000);
+  assert.equal(await send(replacement.trigger), 429);
+  assert.equal(await handle(db, env, await validate('revoke', { route }, replacement.management, env)), 204);
+  assert.equal(await send(replacement.trigger), 410);
+  assert.equal(attempts, 4);
 });
 
 test('enroll only the challenged device, separate capabilities and retire stale routes', async () => {
