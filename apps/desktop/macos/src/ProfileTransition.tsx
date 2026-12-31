@@ -1,8 +1,9 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, View } from 'react-native';
-import type { Person } from '../../../mobile/model';
-import { profileClearance, profileCurve, profileDuration } from '../../shared/chatSlide';
-import { chatToolbar } from '../../shared/transcript';
+import { useChat } from '../../../mobile/chatContext';
+import { contactOnline, type Person } from '../../../mobile/model';
+import { profileClearance, profileCurve, profileDot, profileDuration } from '../../shared/chatSlide';
+import { avatarSize, chatToolbar } from '../../shared/transcript';
 import { Avatar, s, TitleBarHeight, useColors } from './ui';
 
 type Anchor = { id: string; left: number; labelWidth: number };
@@ -40,11 +41,16 @@ export function MovingProfile({ peer, anchor, progress, width, rail }: {
   peer: Person; anchor?: Anchor; progress: Animated.Value; width: number; rail: number;
 }) {
   const c = useColors();
+  const online = contactOnline(peer, useChat());
   const top = useContext(TitleBarHeight) + chatToolbar.top;
   const size = chatToolbar.profilePhoto;
   const center = (width + rail) / 2;
   const x = rail + (anchor?.left ?? 0);
   const interpolate = (from: number, to: number) => progress.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
+  const small = profileDot(avatarSize);
+  const large = profileDot(size);
+  const inset = (size - avatarSize) / 2;
+  const diameter = interpolate(small.width, large.width);
   // Follow the right edge until the outgoing text has cleared the pill.
   const titleTop = progress.interpolate({
     inputRange: [0, 0.12, 0.26, 1],
@@ -56,16 +62,24 @@ export function MovingProfile({ peer, anchor, progress, width, rail }: {
   // native Image would fade in partway through both directions.
   return <View pointerEvents="none" accessibilityElementsHidden style={{ position: 'absolute', top, left: 0, width, height: size + 34, opacity: anchor ? 1 : 0 }}>
     <Animated.View style={{ position: 'absolute', left: center - size / 2, transform: [
-      { translateX: interpolate(x + 14 - center, 0) },
+      { translateX: interpolate(x + avatarSize / 2 - center, 0) },
       { translateY: interpolate((chatToolbar.size - size) / 2, 0) },
-      { scale: interpolate(28 / size, 1) },
     ] }}>
-      <Avatar person={peer} size={size}/>
+      <Animated.View style={{ transform: [{ scale: interpolate(avatarSize / size, 1) }] }}>
+        <Avatar person={peer} size={size}/>
+      </Animated.View>
+      {online && <Animated.View style={{
+        position: 'absolute', backgroundColor: c.online, borderWidth: large.borderWidth,
+        borderColor: progress.interpolate({ inputRange: [0, 1], outputRange: [c.surface, c.background] }),
+        right: interpolate(inset + small.right, large.right),
+        bottom: interpolate(inset + small.bottom, large.bottom),
+        width: diameter, height: diameter, borderRadius: Animated.divide(diameter, 2),
+      }} />}
     </Animated.View>
     {anchor && <Animated.Text numberOfLines={1} style={[s.name, {
       position: 'absolute', color: c.text, textAlign: 'center',
       top: titleTop, lineHeight: 19,
-      left: Animated.add(interpolate(x + 28 + 7, center - label / 2), drift),
+      left: Animated.add(interpolate(x + avatarSize + 7, center - label / 2), drift),
       width: interpolate(anchor.labelWidth + 1, label),
       fontSize: interpolate(14, 16),
     }]}>{peer.name}</Animated.Text>}
