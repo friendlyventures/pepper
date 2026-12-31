@@ -28,6 +28,7 @@ import { useMediaSource } from '../../../mobile/useMediaSource';
 import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../../../mobile/useChatSearch';
 import { SignInEntry, SignInMessage } from './SignInMessage';
 import { useSignInMessage } from '../../../mobile/useSignInMessage';
+import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { useMenuVisit } from '../../shared/useMenuVisit';
@@ -337,6 +338,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (layout === 'detail') return chatBackLabel(chat.unreadByPeer, current.id);
   }, [page, current, layout, resultOpen, searching, chat.unreadByPeer, drawer.parent, drawer.root]);
   const showSearch = searching && !page && (layout === 'split' || layout === 'list');
+  const empty = emptyNotice(chat, 'chats', status?.title);
   const fullList = (layout === 'list' || (layout === 'split' && !scoped)) && !showSearch;
   const { results, more, loading, refreshing, showProgress, loadMore } = useChatSearch(chat, query, filter);
   const recents = !query.trim() && (filter === 'all' || filter === 'chats');
@@ -853,7 +855,10 @@ export function Inbox({ focused, invitation, dismiss }: {
               active={page === 'news'} select={() => open('news')} />
             : <ChatRow key={person.id} person={person} last={latest.get(person.id)} searching={showSearch}
             active={person.id === active} rail={rail} select={() => select(person.id)} />)}
-          {!sorted.length && (showSearch || (!news.latest && !incoming)) && !rail && connection !== 'connecting' && !chat.catchingUp && <p>No chats yet</p>}
+          {!sorted.length && (showSearch || (!news.latest && !incoming)) && !rail && empty && <>
+            <p>{empty.label}</p>
+            {empty.reconnect && <button className="win-more" onClick={empty.reconnect}>Reconnect</button>}
+          </>}
         </> : <>
           {results.map((hit, index) => <Fragment key={hit.key}>
             {hit.message && index > 0 && !results[index - 1].message && <h3>Messages</h3>}

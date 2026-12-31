@@ -6,7 +6,7 @@ import { profileClearance, profileCurve, profileDot, profileDuration } from '../
 import { avatarSize, chatToolbar } from '../../shared/transcript';
 import { Avatar, s, TitleBarHeight, useColors } from './ui';
 
-type Anchor = { id: string; left: number; labelWidth: number };
+type Anchor = { id: string; left: number; labelWidth: number; labelCenter: number };
 export const ProfileTransition = React.createContext<{
   header: React.RefObject<Anchor | undefined>; moving?: string;
 } | null>(null);
@@ -54,7 +54,7 @@ export function MovingProfile({ peer, anchor, progress, width, rail }: {
   // Follow the right edge until the outgoing text has cleared the pill.
   const titleTop = progress.interpolate({
     inputRange: [0, 0.12, 0.26, 1],
-    outputRange: [(chatToolbar.size - 19) / 2, 12, profileClearance + 25, size + 6],
+    outputRange: [(anchor?.labelCenter ?? chatToolbar.size / 2) - 19 / 2, 12, profileClearance + 25, size + 6],
   });
   const drift = progress.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 15, 0] });
   const label = Math.min(width - rail - 30, chatToolbar.contentWidth);

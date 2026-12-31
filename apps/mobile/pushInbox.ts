@@ -4,7 +4,7 @@ export type Inbox = { scope: string; revision: number; active: string[] };
 export type ReactionAlert = { entry: number; peer: string; sender: string; emoji: string };
 export type PushSnapshot = {
   device: Device; inbox?: Inbox; reactionAlerts?: ReactionAlert[];
-  unreadRevision?: number; unreadEdits?: Message[];
+  unreadRevision?: number; unreadEdits?: Message[]; unreadIds?: Record<string, string[]>;
 };
 export type AddressBook = Pick<ChatsProps, 'account' | 'contacts' | 'messages'>;
 

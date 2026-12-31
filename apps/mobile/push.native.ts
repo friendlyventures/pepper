@@ -381,11 +381,19 @@ async function configure(device: Device, subscription: Subscription, previews: b
   if (!trigger) throw new Error();
   const previewKey = previews ? await randomKey() : undefined;
   if (!current()) throw new Error('Push setup cancelled');
+  // When repairing a confirmed missing route for an existing preview
+  // subscription, the old key has no sender. Install the replacement first:
+  // if the subscribe reply is lost, a later badge check can recover the
+  // scope but never the key. New opt-ins still wait for acceptance.
+  if (previewKey && subscription.previews) {
+    await provider.setKey(previewKey);
+    if (!current()) throw new Error('Push setup cancelled');
+  }
   const result = await subscribePush(device, route, trigger, previewKey, subscription.badge, inbox || undefined);
   // Once accepted, finish installing the matching key even if we lost
   // focus mid-request. A queued opt-out will then remove it locally.
   if (!result.ok) throw new Error('Push setup cancelled');
-  if (previewKey) await provider.setKey(previewKey);
+  if (previewKey && !subscription.previews) await provider.setKey(previewKey);
   const scope = inbox ? await pinInbox(result.inbox) : subscription.scope;
   save({ ...subscription, scope, previews, clearPending: false });
 }
@@ -552,17 +560,24 @@ async function checkRoute(device: Device, live: () => boolean, inbox: boolean) {
   if (!granted || !current()) return;
   let result;
   try {
-    result = await setPushBadge(device, badge, inbox || undefined);
+    // Give the native request its 12s deadline plus the usual bridge
+    // grace period. A dropped callback must not hold opt-out in the queue.
+    result = await deadline(setPushBadge(device, badge, inbox || undefined), 17_000);
+    if (!result?.ok) return;
   } catch (error) {
-    if (!(error instanceof NodeError && error.status === 400) || !current()) return;
+    if (!current()) return;
+    // A timeout is not evidence of a missing subscription. Retry the
+    // authenticated check, never the subscription itself.
+    if (!(error instanceof NodeError) || error.status >= 500 || [0, 408, 429].includes(error.status)) throw error;
+    if (error.status !== 400) return;
   }
   if (result) {
-    if (!result.ok || !current()) return;
+    if (!current()) return;
     const scope = inbox ? await pinInbox(result.inbox) : subscription.scope;
     // Let the existing iOS permission upgrade still request badges once.
     const preference = android || subscription.badge !== undefined ? badge : undefined;
     if (subscription.badge !== preference || subscription.scope !== scope) save({ ...subscription, badge: preference, scope });
-    return;
+    return true;
   }
 
   const { route, management, pairing, previews = false } = subscription;
@@ -574,10 +589,12 @@ async function checkRoute(device: Device, live: () => boolean, inbox: boolean) {
     // The gateway is healthy. Restore only the node side, with a fresh
     // preview key if needed. A healthy route never rotates keys or jobs.
     await configure(device, { ...subscription, badge, renewed: Date.now() }, previews, inbox, current);
+    return true;
   } else if (foreground()) {
     // An expired route needs a visible possession challenge. Wait for the
     // next foreground sync if the Mac is inactive.
     await enroll(device, token, pairing, previews, inbox, badge, foreground);
+    return foreground();
   }
 }
 
@@ -742,11 +759,23 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
 
   const canRestore = useEffectEvent(() => supported);
   const retryOnConnect = useRef<() => void>(() => {});
+  const retryRegistration = useRef<() => void>(() => {});
   useEffect(() => {
     if (!provider.configured) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 120_000;
+    function deferRestore() {
+      const start = revision;
+      const saved = choice(device);
+      if (!live || !canRestore() || (saved !== 'preview' && saved !== 'generic')) return;
+      // The gateway has a 90-second cooldown after issuing a challenge.
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        if (live && start === revision && canRestore()) sync();
+      }, delay);
+      delay = Math.min(delay * 2, 15 * 60_000);
+    }
     function sync(rotated?: string) {
       if (AppState.currentState !== 'active') return;
       const start = revision;
@@ -766,10 +795,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
           const saved = choice(device);
           if (!current() || !restore || (saved !== 'preview' && saved !== 'generic')) return;
           setRepairFailed(true);
-          // The gateway has a 90-second cooldown after issuing a challenge.
-          clearTimeout(retry);
-          retry = setTimeout(() => { if (current() && canRestore()) sync(); }, delay);
-          delay = Math.min(delay * 2, 15 * 60_000);
+          deferRestore();
         } finally {
           if (live) {
             refresh();
@@ -802,6 +828,7 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
     });
     const tokens = provider.onRotation(sync);
     retryOnConnect.current = sync;
+    retryRegistration.current = deferRestore;
     sync();
     return () => {
       live = false;
@@ -839,27 +866,55 @@ export function usePush(device: Device, setBusy: ChatsProps['setBusy'], supporte
 
   // Existing subscriptions opt in through the authenticated badge action
   // once, without a new push challenge or replacing their preview key.
-  const probe = provider.configured && enabled && (
-    (canSync && (!scope || snapshot.inbox?.scope !== scope)) || (android && supported && unreadCount !== undefined)
-  );
+  // Android also checks badge preferences on connect. Keep that distinct
+  // from losing the inbox later in the same connected session.
+  const missingInbox = canSync && (!scope || snapshot.inbox?.scope !== scope);
+  const probe = provider.configured && enabled && (missingInbox || (android && supported && unreadCount !== undefined));
   useEffect(() => {
     if (!probe) return;
     const atStart = revision;
     let live = true;
+    let checked = false;
+    let queued = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 120_000;
     const current = () => live && atStart === revision && (mac || AppState.currentState === 'active');
-    void run(async () => {
-      if (!current()) return;
-      try {
-        await checkRoute(device, current, canSync);
-        if (current()) setRepairFailed(false);
-      } catch {
-        if (current()) setRepairFailed(true);
-      } finally {
-        if (live) refresh();
-      }
+    function check() {
+      if (!current() || checked || queued) return;
+      queued = true;
+      clearTimeout(retry);
+      void run(async () => {
+        try {
+          if (!current()) return;
+          checked = !!await checkRoute(device, current, canSync);
+          if (current() && checked) setRepairFailed(false);
+        } catch (error) {
+          if (!current()) return;
+          setRepairFailed(true);
+          if (error instanceof NodeError && (error.status === 401 || error.status === 403)) return;
+          // A failed challenge replacement clears the obsolete credentials.
+          // This effect then unmounts, so let the session own that retry.
+          if (!read()) return retryRegistration.current();
+          retry = setTimeout(check, delay);
+          delay = Math.min(delay * 2, 15 * 60_000);
+        } finally {
+          queued = false;
+          if (live) refresh();
+        }
+      });
+    }
+    // The first snapshot can arrive before activation. It can remain
+    // unchanged indefinitely while the node has no registration.
+    const state = AppState.addEventListener('change', value => {
+      if (value === 'active') check();
     });
-    return () => { live = false; };
-  }, [device, probe, canSync, refresh]);
+    check();
+    return () => {
+      live = false;
+      clearTimeout(retry);
+      state.remove();
+    };
+  }, [device, probe, missingInbox, canSync, refresh]);
 
   // Native code also compares against revisions it has received directly
   // from APNs/FCM. Equal revisions repair alerts delivered late while asleep.

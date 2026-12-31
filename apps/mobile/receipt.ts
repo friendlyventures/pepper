@@ -12,7 +12,15 @@ export function canDiscardFailed(chat: ChatsProps, message: Message) {
 
 // A pending receipt may wake the existing writer. Only a rejected message
 // gets the separate "Not sent" action that changes its durable state.
-export function pendingReceipt({ connection, retryingSend, reconnect }: ChatsProps) {
+export function pendingReceipt({ connection, retryingSend, reconnect, catchingUp }: ChatsProps) {
+  // The first page proves the route is back even if more pages are needed
+  // before the mailbox goes online. Don't interrupt that sync with a wake.
+  if (catchingUp && (connection === 'offline' || connection === 'connecting')) {
+    return { caption: 'Queued', label: 'Queued. Updating messages.', wake: undefined };
+  }
+  if (connection === 'offline' && reconnect) {
+    return { caption: 'Queued', action: 'Reconnect', label: 'Queued. Reconnect now. Retrying automatically.', wake: reconnect };
+  }
   const caption = connection === 'revoked' ? 'Not connected'
     : connection === 'offline' ? 'Reconnecting…'
     : retryingSend ? 'Retrying…'

@@ -41,7 +41,7 @@ import type { CallRecord } from '../../../mobile/calling';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
-import { chatToolbar, type SidebarAction, avatarGutter, avatarSize, bubbleInsets, compactChat, composerHeight, gifPanel, jumpThreshold, maxPhotoWidth, maxTextBubble, receiptPlacement, savingClockSize, savingClockStyle, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
+import { chatToolbar, type SidebarAction, avatarGutter, avatarSize, bubbleInsets, emptyNotice, compactChat, composerHeight, gifPanel, jumpThreshold, maxPhotoWidth, maxTextBubble, receiptPlacement, savingClockSize, savingClockStyle, sendSlot, textMetrics, wideChat } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
 import { continuationGap, PortraitButton, PortraitStage } from '../../shared/native/PortraitButton';
 import { canSaveRevision, gifShortcut, hasContent, photoStack, sendDraft, type Draft } from '../../shared/composer';
@@ -52,6 +52,8 @@ import { readWindow } from '../../../mobile/readWindow';
 import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { ChatBackBadge } from '../../../mobile/ChatBackBadge';
+import { ConversationStatus } from './ConnectionHint';
+import { useConversationTitle } from '../../../mobile/useConnectionTitle';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
 import { copyLinkTarget } from '../../shared/messageCopy';
 import { messageLocation, staticLocationBody } from '../../../mobile/location';
@@ -830,7 +832,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
           : placement === 'footer' && !pending && item.status === 'queued' ? <View
             style={{ marginTop: 3, marginHorizontal: 4, flexDirection: 'row', gap: 4 }}>
             {noteTime && <Text style={[s.tiny, { color: c.muted }]}>{noteTime}</Text>}
-            <SendingClock color={c.muted} reduced={reduceMotion} size={13} receipt />
+            <SendingClock color={c.muted} actionColor={c.primary} reduced={reduceMotion} size={13} receipt />
           </View>
           : !!(prefix || statusLabel) && <Text style={[s.tiny, { color: c.muted, marginTop: 3, marginHorizontal: 4 }]}>
             {pending ? noteTime ?? ' ' : <>{prefix}{readTime ? <>
@@ -1037,12 +1039,14 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const c = useColors();
   const chat = useChat();
   const dark = isDarkTheme(useAppearance().active);
+  const connectionTitle = useConversationTitle(chat);
+  const empty = emptyNotice(chat, 'messages', connectionTitle);
   const controls = useChatSelection(peer, active && !forwarding);
   const picked = controls.selection;
   const transition = React.useContext(ProfileTransition);
   const hiddenIdentity = transition?.moving === peer.id && { opacity: 0 };
   const previewId = 'profile-preview:' + React.useId();
-  const present = contactOnline(peer, chat);
+  const present = !connectionTitle && contactOnline(peer, chat);
   const botError = botSendError(peer);
   const { sendPhotos, sendAttachment, canSendImages, account, editMessage } = chat;
   const [initialUnread] = useState(() =>
@@ -1828,7 +1832,10 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
           <Text style={[s.note, { color: c.muted, maxWidth: 232, textAlign: 'center' }]}>
             Keep notes, files and links here across your devices.
           </Text>
-        </> : <Note>No messages yet</Note>}
+        </> : empty && <>
+          <Note>{empty.label}</Note>
+          {empty.reconnect && <Button label="Reconnect" onPress={empty.reconnect} />}
+        </>}
       </View>}
     </DateHeaders>
     </DeletionMotion>
@@ -1849,7 +1856,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
         onLongPress={preview} keyDownEvents={[{ key: 'F10', shiftKey: true }]}
         onKeyDown={({ nativeEvent }) => { if (nativeEvent.shiftKey && nativeEvent.key === 'F10') preview(); }}
         accessibilityActions={[{ name: 'Preview profile' }]} onAccessibilityAction={preview}
-        label={peer.name + (peer.bot ? ', Bot' : '') + (present ? ', Online' : '') + (peer.group ? ', group details' : ', profile')}
+        label={peer.name + (peer.bot ? ', Bot' : '') + (present ? ', Online' : '') +
+          (connectionTitle ? ', Pepper ' + connectionTitle : '') + (peer.group ? ', group details' : ', profile')}
         onPress={() => { field.current?.blur(); details(); }}
         style={[s.row, { flexShrink: 1, height: 36, paddingLeft: 4, paddingRight: 13, gap: 7, borderRadius: 18,
           cursor: 'default' }]}>
@@ -1857,17 +1865,19 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
           menuOptions={{ menuId: previewId }} onMessageAction={preview} />
         <View pointerEvents="none" style={hiddenIdentity}>
           <Avatar person={peer} size={28} />
-          <OnlineDot size={28} online={present} reduceMotion={motion.reduce} colors={c} background={c.surface} />
+          {!connectionTitle && <OnlineDot size={28} online={present} reduceMotion={motion.reduce} colors={c} background={c.surface} />}
         </View>
-        <Text style={[s.name, { color: c.text, flexShrink: 1 },
-          dark && { textShadowColor: c.background, textShadowRadius: 1.5, textShadowOffset: { width: 0, height: 0 } },
-          hiddenIdentity]} numberOfLines={1}
-          onLayout={({ nativeEvent }) => {
-            if (transition) transition.header.current = {
-              id: peer.id, left: photoLeft,
-              labelWidth: nativeEvent.layout.width,
-            };
-          }}>{peer.name}</Text>
+        <View pointerEvents="none" style={[{ flexShrink: 1, height: 28, justifyContent: 'center', alignItems: 'flex-start' }, hiddenIdentity]}>
+          <Text style={[s.name, { color: c.text, maxWidth: '100%' }, connectionTitle && { lineHeight: 16 },
+            dark && { textShadowColor: c.background, textShadowRadius: 1.5, textShadowOffset: { width: 0, height: 0 } }]}
+            numberOfLines={1} onLayout={({ nativeEvent: { layout } }) => {
+              if (transition) transition.header.current = {
+                id: peer.id, left: photoLeft, labelWidth: layout.width,
+                labelCenter: (chatToolbar.size - avatarSize) / 2 + layout.y + layout.height / 2,
+              };
+            }}>{peer.name}</Text>
+          {connectionTitle && <ConversationStatus title={connectionTitle} reduced={motion.reduce} />}
+        </View>
         <Glyph name="chevron.right" color={c.muted} size={11} />
       </GlassButton>
       <View pointerEvents="none" style={s.fill} />

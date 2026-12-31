@@ -9,7 +9,9 @@ export function trackReads(list: HTMLElement, foot: HTMLElement, report: (ids: s
     // All exposed IDs came from this fixed page. Until the batch flushes,
     // there is nothing left to measure (also covers outgoing-only pages).
     if (ids.size === rows.length) return;
-    if (!doc.hasFocus() || doc.hidden || doc.querySelector('dialog[open]')) return;
+    // A native visibility event can arrive before React retires this page.
+    if (!doc.hasFocus() || doc.hidden || doc.documentElement?.hasAttribute('data-window-hidden') ||
+        doc.querySelector('dialog[open]')) return;
     const top = list.getBoundingClientRect().top + 50;
     const bottom = foot.getBoundingClientRect().top;
     // IntersectionObserver can be a frame behind a fast scroll. Seek the
@@ -31,6 +33,7 @@ export function trackReads(list: HTMLElement, foot: HTMLElement, report: (ids: s
   // Native dialog close doesn't bubble. The main menu and attachment
   // chooser can uncover new messages without resizing or scrolling.
   doc.addEventListener('close', tracker.schedule, true);
+  doc.addEventListener('pepper-window-visibility', tracker.schedule);
   list.addEventListener('scroll', tracker.scroll);
   tracker.schedule();
   return {
@@ -38,6 +41,7 @@ export function trackReads(list: HTMLElement, foot: HTMLElement, report: (ids: s
     schedule: tracker.schedule,
     dispose() {
       doc.removeEventListener('close', tracker.schedule, true);
+      doc.removeEventListener('pepper-window-visibility', tracker.schedule);
       list.removeEventListener('scroll', tracker.scroll);
       tracker.dispose();
     },

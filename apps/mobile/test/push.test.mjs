@@ -20,7 +20,7 @@ const prompts = [];
 const scope = 'a'.repeat(32);
 const inbox = { scope, revision: 8, active: ['b'.repeat(32)] };
 const book = { account: device.account, contacts: [{ id: hash('peer'), name: 'Alex', photo: 'jpeg' }], messages: [] };
-let probe, receive, tap, reply, usePush, useMacPush, useIosPush, revokePush, revokeIos, revokeMac, expired, granted, offline, launchTag;
+let probe, receive, tap, reply, usePush, useMacPush, useIosPush, revokePush, revokeIos, revokeMac, expired, granted, offline, launchTag, installedKey;
 export const useRef = current => ({ current }), useEffectEvent = callback => callback, useCallback = callback => callback;
 let onState, readMessages, arrived, chooseNotifications;
 export const useState = initial => [typeof initial === 'function' ? initial() : initial, value => onState?.(value)];
@@ -53,7 +53,7 @@ export const onReply = listener => { reply = listener; return { remove() {} }; }
 export const onMessages = listener => { arrived = listener; return { remove() {} }; };
 export const pendingMessages = async scope => readMessages?.(scope) ?? [];
 export const restoreForReply = assert.fail, snapshot = assert.fail, sendNotificationReply = assert.fail;
-export const setKey = async () => {}, setBadge = async count => badgeWrites.push(count), unregister = async () => {};
+export const setKey = async key => { installedKey = key; }, setBadge = async count => badgeWrites.push(count), unregister = async () => {};
 export class NodeError extends Error {
   constructor(status) { super(); this.status = status; }
 }
@@ -117,6 +117,7 @@ beforeEach(t => {
   native.length = 0;
   badgeWrites.length = prompts.length = 0;
   stored.clear();
+  installedKey = undefined;
   launchTag = undefined;
   microphone = failEnrollment = false;
   expired = false;
@@ -566,13 +567,134 @@ test('an expired route requires a device challenge and preserves generic mode', 
     { id: route, trigger: hash('new trigger'), previewKey: undefined, badge: true }]);
 });
 
-test('transient and authentication errors never trigger repair', async () => {
-  for (const status of [503, 401]) {
-    probe = () => { throw new NodeError(status); };
-    launch();
+test('failed re-enrollment after a missing route retries after cooldown even with no credentials left', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  save(false, scope);
+  expired = offline = true;
+  launch(usePush, { device });
+  await setImmediate();
+  assert.equal(getItem(key), undefined);
+  assert.equal(getItem('pepper.preview.me'), 'generic');
+  expired = offline = false;
+  t.mock.timers.tick(119_999);
+  await setImmediate();
+  assert.equal(calls.filter(c => c === 'challenge-android').length, 1);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(calls.filter(c => c === 'challenge-android').length, 2);
+  assert.equal(JSON.parse(getItem(key)).previews, false);
+  assert.deepEqual(prompts, []);
+});
+
+test('a lost subscription reply during repair leaves the device able to open previews when the node confirms the route', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  save(true, scope);
+  installedKey = hash('previous key');
+  offline = true;
+  launch(usePush, { device });
+  await setImmediate();
+  const sent = calls[2].previewKey;
+  // The authenticated node accepted the key, but the reply never arrived.
+  offline = false;
+  probe = () => ({ ok: true, inbox });
+  t.mock.timers.tick(120_000);
+  await setImmediate();
+  assert.deepEqual(calls.filter(c => typeof c === 'string'), ['badge', 'renew', 'badge']);
+  assert.equal(calls.filter(c => c.previewKey).length, 1);
+  assert.ok(installedKey && installedKey === sent);
+  assert.deepEqual(native.find(item => item.inbox), { inbox });
+});
+
+test('authentication errors never authorize repair or background retries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  probe = () => { throw new NodeError(401); };
+  launch();
+  await setImmediate();
+  t.mock.timers.tick(900_000);
+  await setImmediate();
+  assert.deepEqual(calls, ['badge']);
+});
+
+test('a missing node route skipped during a cold launch is checked on activation without a remount', async t => {
+  const foreground = t.mock.method(AppState, 'addEventListener');
+  t.after(() => { AppState.currentState = 'active'; });
+  for (const [platform, mount] of [['ios', useIosPush], ['android', usePush]]) {
+    calls.length = 0;
+    foreground.mock.resetCalls();
+    save(false, scope);
+    const id = platform === 'android' ? route : hash('ios:fid');
+    setItem('pepper.push.' + platform, JSON.stringify({ ...JSON.parse(getItem(key)), route: id }));
+    setItem('pepper.preview.me', 'generic');
+    AppState.currentState = 'inactive';
+    launch(mount, { device });
     await setImmediate();
+    assert.deepEqual(calls, []);
+    AppState.currentState = 'active';
+    for (const { arguments: [, resume] } of foreground.mock.calls) resume('active');
+    await setImmediate();
+    assert.deepEqual(calls, ['badge', 'renew', { id, trigger: hash('trigger'), previewKey: undefined, badge: true }]);
+    assert.deepEqual(prompts, []);
   }
-  assert.deepEqual(calls, ['badge', 'badge']);
+});
+
+test('an interrupted route check retries the authenticated probe before repairing and stops on opt-out', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  save(true, scope);
+  probe = () => { throw new NodeError(503); };
+  launch(usePush, { device });
+  await setImmediate();
+  t.mock.timers.tick(119_999);
+  await setImmediate();
+  assert.deepEqual(calls, ['badge']);
+  probe = () => { throw new NodeError(400); };
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(calls.slice(0, 3), ['badge', 'badge', 'renew']);
+  assert.equal(calls[3].id, route);
+  assert.ok(calls[3].previewKey);
+  assert.deepEqual(prompts, []);
+  calls.length = 0;
+  probe = () => { throw new Error('offline'); };
+  const control = launch(usePush, { device });
+  await setImmediate();
+  control.change('off');
+  await setImmediate();
+  t.mock.timers.tick(900_000);
+  await setImmediate();
+  assert.deepEqual(calls, ['badge', 'disable', 'revoke']);
+  assert.equal(getItem(key), undefined);
+});
+
+test('a lost badge callback cannot block opt-out or later recover a retired route', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = Promise.withResolvers();
+  probe = () => pending.promise;
+  const control = launch();
+  await setImmediate();
+  control.change('off');
+  t.mock.timers.tick(17_000);
+  await setImmediate();
+  const retired = !getItem(key);
+  pending.reject(new NodeError(400));
+  await setImmediate();
+  assert.equal(retired, true);
+  assert.deepEqual(calls, ['badge', 'disable', 'revoke']);
+});
+
+test('transport timeout statuses retry verification with backoff without re-registering a live route', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  probe = () => { throw new NodeError(0); };
+  launch();
+  await setImmediate();
+  probe = () => { throw new NodeError(408); };
+  t.mock.timers.tick(120_000);
+  await setImmediate();
+  probe = () => ({ ok: true });
+  t.mock.timers.tick(240_000);
+  await setImmediate();
+  t.mock.timers.tick(900_000);
+  await setImmediate();
+  assert.deepEqual(calls, ['badge', 'badge', 'badge']);
 });
 
 test('opting out cancels a probe before it can recreate the subscription', async () => {
@@ -616,7 +738,8 @@ test('a fresh enrollment sends only the challenge and confirmation to the gatewa
   assert.deepEqual(native.at(-1), { inbox });
 });
 
-test('sync repairs alerts without a badge count, ignores wrong scope, and never passes names to native', async () => {
+test('sync repairs alerts without a badge count, ignores wrong scope, and never passes names to native', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   save(true, scope);
   usePush(device, () => {}, true, undefined, { device, inbox }, book);
   await setImmediate();

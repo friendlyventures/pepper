@@ -1,9 +1,9 @@
 import { requireNativeView } from 'expo';
 import { Link, useFocusEffect } from 'expo-router';
 import { type Ref, useCallback, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ViewProps } from 'react-native';
 import Animated, {
-  type SharedValue, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useReducedMotion,
+  FadeIn, LinearTransition, type SharedValue, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useReducedMotion,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -13,6 +13,7 @@ import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
 import { contactOnline, type Person } from '../model';
 import { OnlineDot } from '../OnlineDot';
+import { useConversationTitle } from '../useConnectionTitle';
 import { ProfileShortcut } from './ProfileShortcut';
 import { useScreen } from './Screen';
 import { SymbolView } from './symbols';
@@ -20,6 +21,8 @@ import { actionSize, themedStyles } from './theme';
 import { Avatar, BackButton, ButtonFace, ControlSurface, IconButton, useLiquidGlass } from './ui';
 
 const railTop = 24;
+const slideName = LinearTransition.duration(150);
+const revealStatus = FadeIn.duration(150);
 const Capsule = Platform.OS === 'ios'
   ? Animated.createAnimatedComponent(requireNativeView<ViewProps & { progress?: number }>('PepperLayout', 'CapsuleEffect'))
   : null;
@@ -61,7 +64,8 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const name = contact?.name ?? 'Unknown contact';
   const chat = useChat();
   const global = useGlobalSearch();
-  const present = contactOnline(contact, chat);
+  const status = useConversationTitle(chat);
+  const present = !status && contactOnline(contact, chat);
   const margins = useChatHeaderMargins();
   const inlineBack = !split && !vertical;
   const observe = chat.calls?.observe;
@@ -105,7 +109,12 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     <View style={s.contents} collapsable={false}>
       <ControlSurface radius={actionSize / 2} fallback={color.surface} />
       {zoom && portrait ? <Link.AppleZoom>{portrait}</Link.AppleZoom> : portrait}
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={s.name}>{name}</Text>
+      <View style={s.identity}>
+        <Animated.Text numberOfLines={1} maxFontSizeMultiplier={status ? 1.2 : 1.4} style={base.title}
+          layout={reduceMotion ? undefined : slideName}>{name}</Animated.Text>
+        {status && <Animated.Text entering={reduceMotion ? undefined : revealStatus} numberOfLines={1}
+          adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={s.status}>{status}</Animated.Text>}
+      </View>
       {contact && <SymbolView name="chevron.right" weight="bold" tintColor={color.muted} size={12} />}
     </View>
   );
@@ -120,7 +129,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       <Animated.View ref={inlineBack || hidden ? undefined : ref}
         pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden}
         importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[s.capsule, lift]}>
-        <ProfileShortcut key={peer} contact={contact} online={present} beforeProfile={beforeProfile} search={search}>
+        <ProfileShortcut key={peer} contact={contact} online={present} status={status} beforeProfile={beforeProfile} search={search}>
           {Capsule ? <Capsule pointerEvents="none" animatedProps={effect}>{label}</Capsule> : label}
         </ProfileShortcut>
       </Animated.View>
@@ -132,7 +141,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   );
 }
 
-const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
+const useStyles = themedStyles(({ color }) => StyleSheet.create({
   overlay: {
     position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3,
     flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -146,5 +155,6 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
     height: actionSize, paddingStart: (actionSize - 32) / 2, paddingEnd: 12,
     flexDirection: 'row', alignItems: 'center', gap: 8,
   },
-  name: { ...base.title, flexShrink: 1 },
+  identity: { flexShrink: 1 },
+  status: { color: color.muted, fontSize: 12, fontWeight: '500', lineHeight: 14 },
 }));

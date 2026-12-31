@@ -26,6 +26,8 @@ export class NodeError extends Error {
   }
 }
 
+class InvalidNodeResponse extends Error {}
+
 // A local transport acknowledgement, never a generic network failure.
 export { UploadCancelled };
 
@@ -247,8 +249,8 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     : { raw: await client.request(id, json), cancelRequested: false };
   let result: { status: number; body: T; nativeRelayAgeMs?: number | null; nativeNodePath?: NodePath | null };
   // JSON syntax errors may quote credentials from the response.
-  try { result = JSON.parse(raw); } catch { throw new Error('Invalid node response'); }
-  if (!Number.isInteger(result?.status)) throw new Error('Invalid node response');
+  try { result = JSON.parse(raw); } catch { throw new InvalidNodeResponse('Invalid node response'); }
+  if (!Number.isInteger(result?.status)) throw new InvalidNodeResponse('Invalid node response');
   // The original transfer can deliver the stop acknowledgement first.
   if (cancelRequested && result.status === 499 && (result.body as { cancelled?: boolean })?.cancelled === true) {
     throw new UploadCancelled();
@@ -637,6 +639,14 @@ export async function videoPreviewChunk(device: Device, message: Message, offset
   return data;
 }
 
+// A handoff may reject several requests immediately. Keep the open sink and
+// its verified chunks, but don't multiply native timeouts or retry bad data.
+const chunkRetryDelays = [400, 1600, 3200, 3400, 3400];
+function retryChunk(error: unknown) {
+  if (error instanceof NodeError) return [408, 425, 429, 500, 502, 503, 504].includes(error.status);
+  return !(error instanceof InvalidNodeResponse || error instanceof UploadCancelled);
+}
+
 export async function saveLargeFile(device: Device, message: Message, check: () => void, observe: ObserveTransfer,
   sink?: DownloadSink) {
   const { sender, id, recipient, attachment, image } = message;
@@ -647,16 +657,25 @@ export async function saveLargeFile(device: Device, message: Message, check: () 
     throw new Error('File unavailable.');
   }
   const group = isGroupId(recipient) ? recipient : undefined;
-  return saveFile(file ? safeFileName(file.name) : 'media', size, check, async (offset, track) => {
+  return saveFile(file ? safeFileName(file.name) : 'media', size, check, async (offset, track, verify) => {
     const largeFile = { action: 'get', sender, id, group, offset, ...pairedRequest(image) };
+    let retryUntil: number | undefined;
     for (let retry = 0; ; retry++) {
-      if (sink && !sink.active()) throw new Error('Sharing cancelled.');
-      check();
       try {
         return await request<{ data: string }>(device.url, '/v1/messages/image', device.token, { largeFile }, track);
       } catch (error) {
-        if (retry >= 2 || rejected(error) || error instanceof NodeError && error.status === 401) throw error;
-        await new Promise(resolve => setTimeout(resolve, retry ? 1600 : 400));
+        const delay = chunkRetryDelays[retry];
+        retryUntil ??= Date.now() + 15_000;
+        if (!delay || !retryChunk(error) || Date.now() + delay > retryUntil) throw error;
+        track(async () => 'retrying' as const);
+        // Release a bounded download slot promptly on dismissal or sign-out.
+        const wake = Date.now() + delay;
+        for (let remaining = delay; remaining > 0; remaining -= 200) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(200, remaining)));
+          verify();
+          if (Date.now() >= wake) break;
+        }
+        if (Date.now() > retryUntil) throw error;
       }
     }
   }, observe, sink);

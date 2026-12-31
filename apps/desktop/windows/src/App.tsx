@@ -45,17 +45,22 @@ function Session({ device, disconnect, invitation, dismiss, focused }: {
 }
 
 function isFocused() {
-  return document.visibilityState === 'visible' && document.hasFocus();
+  // Chromium may still report a focused document after the host locks
+  // or the window moves to the tray while background sync is enabled.
+  return document.visibilityState === 'visible' && document.hasFocus() &&
+    !document.documentElement.hasAttribute('data-window-hidden');
 }
 
 function subscribeFocus(refresh: () => void) {
   window.addEventListener('focus', refresh);
   window.addEventListener('blur', refresh);
   document.addEventListener('visibilitychange', refresh);
+  document.addEventListener('pepper-window-visibility', refresh);
   return () => {
     window.removeEventListener('focus', refresh);
     window.removeEventListener('blur', refresh);
     document.removeEventListener('visibilitychange', refresh);
+    document.removeEventListener('pepper-window-visibility', refresh);
   };
 }
 

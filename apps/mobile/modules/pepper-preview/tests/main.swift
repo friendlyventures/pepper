@@ -37,6 +37,17 @@ precondition(!read.removes(snapshot(1, [a], a, in: b)!))
 let sameRevision = snapshot(4, [a, b])!
 precondition(!sameRevision.removes(snapshot(4, [a, b], a)!))
 precondition(!sameRevision.removes(snapshot(4, [a, b], b)!))
+
+// Presentation completes after an asynchronous notification-center lookup.
+// A newer sync can retire just one alert, or replace the subscription.
+let arriving = snapshot(2, [a, b], a)!
+precondition(!arriving.canPresent(in: read))
+precondition(!arriving.canPresent(in: nil))
+precondition(!arriving.canPresent(in: snapshot(3, [a], in: b)))
+precondition(arriving.canPresent(in: snapshot(2, [a, b])))
+precondition(arriving.canPresent(in: sameRevision))
+precondition(snapshot(2, [a, b], b)!.canPresent(in: read))
+
 precondition(snapshot(-1, []) == nil && snapshot(9_007_199_254_740_992, []) == nil)
 precondition(snapshot(1, [a, a]) == nil && snapshot(1, [a], b) == nil)
 precondition(snapshot(1, [a.uppercased()]) == nil && snapshot(1, [], in: "bad") == nil)

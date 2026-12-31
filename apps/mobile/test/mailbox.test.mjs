@@ -616,6 +616,74 @@ test('foreground and network recovery retry the same draft once without waiting 
   assert.equal(attempts.length, 2);
 });
 
+for (const media of [false, true]) test(`a healthy poll after silent radio recovery releases queued ${media ? 'media' : 'text'} without a network event`, async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const update = { ...page, canSendImages: true, messages: [] };
+  mail.applyPage(device, update);
+  const first = mail.enqueue(device, peer.id, 'One', undefined, media ? photo : undefined);
+  const second = mail.enqueue(device, peer.id, 'Two');
+  const attempts = [], sent = [];
+  let available = false, recovered;
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/messages')) {
+      attempts.push(body.submissionId);
+      if (!available) throw Error('Radio unavailable');
+      sent.push(body.submissionId);
+      return { status: 200, body: { message: { ...mail.nextDraft(), id: 'ok-' + body.submissionId, status: 'sent' } } };
+    }
+    if (!available) throw Error('Radio unavailable');
+    recovered ??= Date.now();
+    return { status: 200, body: update };
+  };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  for (const ms of [1200, 2400, 4800, 9600]) {
+    t.mock.timers.tick(ms);
+    await setImmediate();
+  }
+  assert.deepEqual(attempts, Array(5).fill(first.id));
+  available = true;
+  for (let i = 0; !recovered && i < 90; i++) {
+    t.mock.timers.tick(100);
+    await setImmediate();
+  }
+  assert.ok(recovered);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(sent, [first.id, second.id]);
+  assert.equal(mail.nextDraft(), undefined);
+});
+
+test('a slow outbox yields to incoming messages without leaving a batch asleep behind a desktop wait', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const drafts = Array.from({ length: 22 }, (_, i) => mail.enqueue(device, peer.id, String(i)));
+  const sent = [], syncs = [];
+  respond = ({ path, body }) => {
+    if (path === '/v1/messages') {
+      sent.push(body.submissionId);
+      t.mock.timers.tick(600);
+      return { status: 200, body: { message: { ...mail.nextDraft(), id: 'ok-' + body.submissionId, status: 'sent' } } };
+    }
+    if (path === '/v1/activity') return { status: 200 };
+    syncs.push(Date.now() - 1000);
+    const messages = syncs.length === 1 ? [{ ...received, id: 'during' }] : [];
+    return { status: 200, body: { ...page, wakeRevision: 2, cursor: 2, messages } };
+  };
+  useMailbox(device, assert.fail, () => {}, {}, false, () => new Promise(() => {}), true);
+  await setImmediate();
+  assert.ok(mail.locate(peer.id, { id: 'during', sender: peer.id }));
+  assert.ok(syncs[0] <= 1800, `first sync took ${syncs[0]} ms`);
+  for (let i = 0; i < drafts.length && mail.hasPendingDraft(); i++) {
+    t.mock.timers.tick(1);
+    await setImmediate();
+  }
+  assert.deepEqual(sent, drafts.map(d => d.id));
+  assert.ok(syncs.length <= 7, 'avoid an extra round trip every two sends when no new messages arrive');
+  assert.ok(syncs.every((at, i) => at - (syncs[i - 1] ?? 0) < 3600), 'the inbox still gets regular turns');
+});
+
 test('chat list catch-up follows real pages across reconnects and stays quiet on routine sync', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());
@@ -705,6 +773,113 @@ test('revocation on a background portrait read still ends the pairing', async t 
   useMailbox(device, disconnect, () => {}, {});
   await setImmediate();
   assert.deepEqual(disconnect.mock.calls.map(call => call.arguments), [['forget']]);
+});
+
+test('handoff releases one stalled sync for the outbox, ignores late data and bounds repeated wakes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  let reads = 0;
+  const writes = [];
+  respond = ({ path, body }) => {
+    if (path === '/v1/messages') {
+      writes.push(body.submissionId);
+      return { status: 200, body: { message: { ...mail.nextDraft(), id: 'ok', status: 'sent' } } };
+    }
+    return ++reads === 1 ? old.promise : fresh.promise;
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  t.mock.timers.tick(500);
+  const draft = chat.send(peer.id, 'Sending on cellular');
+  connected();
+  await setImmediate();
+  t.mock.timers.tick(500);
+  await setImmediate();
+  assert.deepEqual(writes, [draft.id]);
+  assert.equal(mail.nextDraft(), undefined);
+  for (let i = 0; i < 3; i++) {
+    connected();
+    await setImmediate();
+    t.mock.timers.tick(1200);
+    await setImmediate();
+  }
+  assert.equal(reads, 2);
+  old.resolve({ status: 200, body: { ...page, cursor: 3, messages: [] } });
+  fresh.resolve({ status: 200, body: { ...page, cursor: 2, messages: [] } });
+  await setImmediate();
+  assert.equal(mail.cursor(), 2);
+  assert.deepEqual(writes, [draft.id]);
+});
+
+test('only a real background return retires a stalled sync when path notifications are missed', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  let change, reads = 0;
+  t.mock.method(AppState, 'addEventListener', (_, fn) => { change = fn; return { remove() {} }; });
+  respond = () => ++reads === 1 ? new Promise(() => {})
+    : { status: 200, body: { ...page, messages: [], cursor: 2 } };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  change('inactive');
+  change('active');
+  await setImmediate();
+  t.mock.timers.tick(500);
+  await setImmediate();
+  assert.equal(reads, 1);
+  change('background');
+  connected();
+  change('active');
+  await setImmediate();
+  t.mock.timers.tick(500);
+  await setImmediate();
+  assert.equal(mail.cursor(), 2);
+});
+
+test('a group sync superseded on handoff still honors a late revocation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  const old = Promise.withResolvers(), disconnect = t.mock.fn();
+  let reads = 0;
+  respond = ({ path }) => path === '/v1/groups' ? old.promise :
+    { status: 200, body: { ...page, messages: [], canGroups: ++reads === 1 } };
+  useMailbox(device, disconnect, () => {}, {});
+  await setImmediate();
+  connected();
+  await setImmediate();
+  t.mock.timers.tick(500);
+  await setImmediate();
+  assert.equal(reads, 2);
+  old.resolve({ status: 401 });
+  await setImmediate();
+  assert.deepEqual(disconnect.mock.calls.map(call => call.arguments), [['forget']]);
+});
+
+test('manual Reconnect releases a stuck offline retry even without outgoing mail, but leaves a fresh read alone', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  mail.ackReceipts(mail.nextReceipts());
+  let reads = 0;
+  respond = () => {
+    if (++reads === 1) throw Error('no network');
+    if (reads === 2) return new Promise(() => {});
+    return { status: 200, body: { ...page, cursor: 2, messages: [] } };
+  };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  t.mock.timers.tick(500);
+  await setImmediate();
+  chat.reconnect();
+  await setImmediate();
+  t.mock.timers.tick(3000);
+  await setImmediate();
+  assert.equal(reads, 2);
+  chat.reconnect();
+  chat.reconnect();
+  await setImmediate();
+  t.mock.timers.tick(100);
+  await setImmediate();
+  assert.equal(mail.cursor(), 2);
+  assert.equal(reads, 3);
 });
 
 test('a lost read retries promptly, then backs off, and a failed old path cannot show offline', async t => {
@@ -5615,6 +5790,24 @@ test('a restored archive can rewind a matching cursor without discarding drafts,
   assert.deepEqual(mail.nextReceipts(), []);
   assert.equal(mail.nextDraft().id, queued.id);
   assert.equal(thread().length, 2);
+});
+
+test('desktop alert IDs follow local partial reads before the node acknowledges them', async t => {
+  const os = Platform.OS;
+  Platform.OS = 'windows';
+  t.after(() => { Platform.OS = os; });
+  const newer = { ...received, id: 'second', createdAt: 2 };
+  const unreadIds = { peer: [newer.id, received.id] };
+  const alerts = [];
+  observeSync = value => { if (value?.device === device && value.unreadIds) alerts.push(value.unreadIds); };
+  respond = ({ path }) => ({ status: 200, body: path === '/v1/activity' ? { ok: true } : {
+    ...page, messages: [received, newer], cursor: 2, unreadRevision: 2, unreadCount: 2, unreadByPeer: { peer: 2 }, unreadIds,
+  } });
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.deepEqual(alerts.at(-1), unreadIds);
+  chat.markRead(peer.id, [received.id]);
+  assert.deepEqual(alerts.at(-1), { peer: [newer.id] });
 });
 
 test('Mac waits for unread reconciliation across a delayed delivery ACK and a group revision retry', async t => {

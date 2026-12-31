@@ -581,7 +581,7 @@ button.win-pending:hover { color: var(--primary); }
          shrinks it below the chat badge before the header takes over. */
       .win-online-dot[aria-hidden=false] { view-transition-name: profile-presence; }
     }
-    .chat-pane:not([inert]) > :not([inert]) :is(.chat-person > strong, .win-overview h2) {
+    .chat-pane:not([inert]) > :not([inert]) :is(.chat-identity > strong, .win-overview h2) {
       view-transition-name: profile-name;
     }
     &::view-transition-group(profile-photo), &::view-transition-group(profile-presence), &::view-transition-group(profile-name) {

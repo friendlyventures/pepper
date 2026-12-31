@@ -326,8 +326,9 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const [transport, setTransport] = useState<{ device: Device; path?: ChatsProps['nodePath']; warn: boolean }>();
   const [syncPhase, setSyncPhase] = useState<'checking' | 'updating' | 'current'>('checking');
   const [retryingSend, setRetryingSend] = useState(false);
-  const reconnectRef = useRef<() => void>(() => {});
+  const reconnectRef = useRef<(source?: 'manual') => void>(() => {});
   const reconnect = useCallback(() => reconnectRef.current(), []);
+  const retryConnection = useCallback(() => reconnectRef.current('manual'), []);
   const [nodeVersion, setNodeVersion] = useState<string | null>();
   const { controls: nodeUpdates, receive: receiveUpdates, revision: updateRevision, role: nodeRole } =
     useNodeUpdates(device, connection, reconnect);
@@ -490,6 +491,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let syncFailures = 0;
     const drafts = writeBackoff();
     const uploads = writeBackoff();
+    let quietDrain = false;
     let uploading = false;
     let uploadSettled = false;
     let retryUpload: { id: string; key: string } | undefined;
@@ -658,15 +660,55 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       return endSession('forget');
     }
 
+    // A sync on the old interface can take the whole bridge timeout to fail.
+    // Release only the loop's read, never a write. Keep at most one old
+    // request alive until its native reply or watchdog, and honor revocation.
+    const handoff = Symbol('handoff');
+    let retryingRead = false;
+    let retiredRead = false;
+    let interruptRead: ((source?: 'manual') => void) | undefined;
+    function onCurrentPath<T>(read: Promise<T>) {
+      return new Promise<T>((resolve, reject) => {
+        let retired = false;
+        // A tap can release a stalled offline retry. Never promote a push
+        // wake to a handoff or interrupt a healthy or throttled poll on tap.
+        const retryAfter = retryingRead ? Date.now() + 2000 : Infinity;
+        interruptRead = source => {
+          if (retiredRead || (source === 'manual' && Date.now() < retryAfter)) return;
+          interruptRead = undefined;
+          retired = retiredRead = true;
+          requested = true;
+          reject(handoff);
+        };
+        read.then(value => {
+          if (retired) {
+            retiredRead = false;
+            return;
+          }
+          interruptRead = undefined;
+          resolve(value);
+        }, error => {
+          if (retired) {
+            retiredRead = false;
+            if (open() && error instanceof NodeError && error.status === 401) void revokeSession();
+            return;
+          }
+          interruptRead = undefined;
+          reject(error);
+        });
+      });
+    }
+
     function networkChanged() {
       if (!open() || !active) return;
       // Even coalesced network changes invalidate a sample already in flight.
       pathEpoch++;
       setTransport(undefined);
+      interruptRead?.();
       resume(mobile);
     }
 
-    function resume(checkCalls = false) {
+    function resume(checkCalls = false, source?: 'manual') {
       if (!open() || !active) return;
       // A notification, retry tap or window focus asks for fresh data. None
       // invalidates a measured path. Background and disconnect clear it separately.
@@ -675,6 +717,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       const now = Date.now();
       if (now >= lastWake && now - lastWake < 1000) return;
       lastWake = now;
+      if (source) interruptRead?.(source);
       if (checkCalls) syncCalls(true);
       route++;
       retryWaitAt = 0;
@@ -831,7 +874,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       const read = groupRead.then(async () => {
         if (!active || !open()) return;
         const epoch = foreground;
-        const page = await syncGroups(device, mail.groupCursor());
+        const pending = syncGroups(device, mail.groupCursor());
+        const page = await (direct ? onCurrentPath(pending) : pending);
         if (!open()) return;
         if (page.rewindFrom !== undefined) unreadWindow = undefined;
         if (active && epoch === foreground) hints.replace('groups', page);
@@ -975,7 +1019,17 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       const startedOn = route;
       let reading = false;
       try {
-        for (let i = 0; drafts.ready() && i < 20; i++) {
+        // A slow radio can turn twenty sequential sends into many seconds
+        // without incoming messages. Give the inbox a turn after one poll
+        // interval, then keep draining without waiting for a desktop wake.
+        const pollAt = Date.now() + (quietDrain ? 3000 : 1200);
+        quietDrain = false;
+        let moreSends = false;
+        for (let i = 0; drafts.ready(); i++) {
+          if (i >= 20 || (active && i > 0 && Date.now() >= pollAt)) {
+            moreSends = mail.hasPendingDraft();
+            break;
+          }
           if (!active && !sending.canContinue()) break;
           clearSettledUpload();
           const draft = mail.nextDraft(uploading || !uploads.ready());
@@ -1072,9 +1126,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         let changedPages = 0;
         let nextSnapshot = 1;
         let retriedCounts = false;
+        let owePage = moreSends;
         while (active) {
           // Yield between catch-up pages for a draft queued during a read.
-          if (requested && drafts.ready() && mail.hasPendingDraft()) return;
+          if (!owePage && requested && drafts.ready() && mail.hasPendingDraft()) return;
           const revision = rename.current.revision;
           const botVersion = botRevision.current;
           const updateEpoch = updateRevision.current;
@@ -1085,7 +1140,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           let page;
           try {
             reading = true;
-            page = await sync(device, mail.cursor(), known?.revision);
+            page = await onCurrentPath(sync(device, mail.cursor(), known?.revision));
             reading = false;
           } catch (error) {
             unreadWindow = undefined;
@@ -1114,6 +1169,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
               publishHistory();
               nextSnapshot *= 2;
             } else if (page.deletions?.length) publishHistory();
+          }
+          if (owePage) {
+            owePage = false;
+            requested = true;
           }
           // Each page has a full live snapshot, independent of the history
           // cursor. Don't wait for catch-up or revive hints from before sleep.
@@ -1214,6 +1273,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
               if (pending.some(row => row.seen)) continue;
               if (pending.length) requested = true;
             }
+            const priorGroupCursor = groupState?.cursor;
             if (!page.canGroups) groupState = undefined;
             else if (active) {
               reading = true;
@@ -1256,7 +1316,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
                   if (prior > next || (prior === next && previous.unreadRevision === unreadRevision && previous.reactionAlerts?.length === alerts?.length &&
                       !alerts?.some((alert, i) => previous.reactionAlerts?.[i].entry !== alert.entry))) return previous;
                 }
-                return { device, inbox, reactionAlerts: alerts, unreadRevision, unreadEdits };
+                return { device, inbox, reactionAlerts: alerts, unreadRevision, unreadEdits,
+                  unreadIds: unreadRevision === undefined ? undefined : ids };
               });
               if (validCount(page.unreadCount) && values.every(validCount)) {
                 // A new arrival and a read can leave counts unchanged.
@@ -1404,16 +1465,29 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             setPending(prev => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
             // Group history can span several passes through the direct inbox.
             if (active && epoch === foreground && !groupState?.more) setSyncPhase('current');
+            // On quiet links amortize the round trip over more queued sends.
+            // Only the immediately following batch can use the longer slice.
+            quietDrain = moreSends && active && startedOn === route && epoch === foreground &&
+              !groupState?.more && priorGroupCursor === groupState?.cursor &&
+              !page.messages.some(m => m.sender !== device.account.id);
             break;
           }
         }
         if (active) {
+          // A tunnel can end without a path-change notification. First let
+          // sync reconcile any lost replies, then release transport retries
+          // once on recovery. Explicit node backpressure keeps its deadline.
+          if (syncFailures && startedOn === route) {
+            if (retrying) drafts.reconnect();
+            if (retryUpload) uploads.reconnect();
+          }
           setConnection('online');
+          retryingRead = false;
           syncFailures = 0;
           delay = 1200;
         }
       } catch (error) {
-        if (!open()) return;
+        if (!open() || error === handoff) return;
         // A foreground/path wake already queued a fresh sync. A late failure
         // from the old route can't speak for it. Revocation is authoritative.
         const revoked = error instanceof NodeError && error.status === 401;
@@ -1433,7 +1507,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           syncFailures++;
           // Recover a single dropped read within the title's grace period.
           // Stagger repeated retries and keep server backpressure intact.
-          if (reading && !(error instanceof NodeError)) {
+          retryingRead = reading && !(error instanceof NodeError);
+          if (retryingRead) {
             const base = syncFailures === 1 ? 250 : 1000 * 2 ** Math.min(3, syncFailures - 2);
             delay = Math.round(base * (0.9 + Math.random() * 0.2));
           } else {
@@ -1492,7 +1567,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         void refresh();
       }, () => mail.stopRetryingUpload(message));
     };
-    reconnectRef.current = resume;
+    reconnectRef.current = source => resume(false, source);
     const unsubscribe = subscribeReconnect(networkChanged, setUnmetered);
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') setSignIn(undefined);
@@ -1509,7 +1584,12 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       if (active) {
         retainingCall = false;
         calls?.foreground();
-        if (backgrounded) setSyncPhase('checking');
+        if (backgrounded) {
+          // Path events can be missed during suspension. A brief inactive
+          // transition (e.g. opening Notification Center) keeps its read.
+          interruptRead?.();
+          setSyncPhase('checking');
+        }
         backgrounded = false;
         if (sending.pending()) sending.start();
         resume(mobile && returning);
@@ -1893,6 +1973,16 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const markRead = useCallback((peer: string, ids: string[]) => {
     if (session.current !== 'open' || !mail.markRead(peer, ids)) return;
     readRevision.current++;
+    // Electron also retires pending toasts on local reads. Keep their
+    // identities aligned with the locally projected counts until sync.
+    if (Platform.OS === 'windows') {
+      const read = new Set(isGroupId(peer) ? ids.map(id => id.split('@', 1)[0]) : ids);
+      setPushSnapshot(previous => {
+        const recent = previous?.unreadIds?.[peer];
+        if (!previous || !Array.isArray(recent) || !recent.some(id => read.has(id))) return previous;
+        return { ...previous, unreadIds: { ...previous.unreadIds, [peer]: recent.filter(id => !read.has(id)) } };
+      });
+    }
     publishUnread(mail.unreadState(), true);
     wake.current();
   }, [publishUnread]);
@@ -2068,7 +2158,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       () => session.current === 'open' && AppState.currentState !== 'background'),
   [downloads, path, loadImage]);
   return {
-    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
+    ...displayed, transfers, cancelUpload, groups, bots, connection, reconnect: retryConnection, retryingSend, prepareSend, send, sendPhotos, loadImage, readCachedPhoto, react, retry, discardFailed, endSession, typing, online, lastSeen, markRead, markReactionsSeen, setTyping, unreadByPeer,
     calls: connection !== 'revoked' && calling?.device === device ? calling.actions : undefined,
     cameraQuality: connection !== 'revoked' && calling?.device === device && calling.actions.video ? cameraQuality : undefined,
     photoSources: connection === 'revoked' ? undefined : photoSources,

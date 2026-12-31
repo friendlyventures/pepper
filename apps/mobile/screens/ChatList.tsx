@@ -436,6 +436,9 @@ export function ChatsFrame({ selected, children }: {
   const settings = <IconButton name={menuIcon} label={menuLabel} testID={menuID} onPress={openMenu} />;
   const newMessage = <IconButton name="square.and.pencil" label="New message" onPress={composeMessage} filled />;
   const { sharing, share, progress, notice: linkCreated, dismissNotice } = useContactShare(requests);
+  // An empty cache before the first sync is not evidence of an empty account.
+  const waiting = !items.length && !requests?.outgoing.length && !search.query.trim() && mainMenu &&
+    (connection !== 'online' || chat.checkingConnection || chat.catchingUp);
   const menu = !mainMenu && requests && connection !== 'revoked' && <ContactMenu requests={requests} share={share} sharing={sharing} />;
   const shareContact = requests && connection !== 'revoked' && (
     <Pressable accessibilityRole="button" testID="share-my-contact" onPress={share}
@@ -565,7 +568,7 @@ export function ChatsFrame({ selected, children }: {
                     <Text style={base.copy}>Turn off</Text>
                   </Pressable>
                 </View>}
-              {!chats.length && !requestCount && shareContact && <>
+              {!waiting && !chats.length && !requestCount && shareContact && <>
                 {!requests?.outgoing.length && <View style={s.garden}><WelcomeArt /></View>}
                 {shareContact}
               </>}
@@ -585,7 +588,14 @@ export function ChatsFrame({ selected, children }: {
               {!chats.length && requestCount > 0 && shareContact}
               {requests && connection !== 'revoked' && <OutgoingRequests people={requests.outgoing} />}
             </>}
-            ListEmptyComponent={!chats.length && requests?.outgoing.length ? undefined :
+            ListEmptyComponent={(!chats.length && requests?.outgoing.length) || (waiting && !status) ? undefined :
+              waiting ? <View style={s.empty}>
+                <Text style={base.copy}>Waiting for chats…</Text>
+                {connection === 'offline' && !chat.catchingUp && chat.reconnect && <Pressable onPress={chat.reconnect} accessibilityRole="button"
+                  style={({ pressed }) => [s.choice, pressed && base.pressed]}>
+                  <Text style={[base.title, { color: color.primary }]}>Reconnect</Text>
+                </Pressable>}
+              </View> :
               <View style={s.empty}>
                 {(chats.length > 0 || !shareContact) && <>
                   <Mark />

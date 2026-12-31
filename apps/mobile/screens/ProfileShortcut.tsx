@@ -15,6 +15,7 @@ import { Avatar, useLiquidGlass } from './ui';
 type Props = {
   contact?: Person;
   online: boolean;
+  status?: string;
   beforeProfile: () => void;
   search: () => void;
   children: ReactNode;
@@ -41,7 +42,7 @@ function Portrait({ person, size }: { person: Person; size: number }) {
   </View>;
 }
 
-export function ProfileShortcut({ contact, online, beforeProfile, search, children }: Props) {
+export function ProfileShortcut({ contact, online, status, beforeProfile, search, children }: Props) {
   const router = useRouter();
   const { width, height } = useWindowDimensions();
   const { paddingLeft, paddingRight, paddingTop, bottom } = useScreen();
@@ -71,7 +72,8 @@ export function ProfileShortcut({ contact, online, beforeProfile, search, childr
   }
   const button: ComponentProps<typeof Pressable> = {
     accessibilityRole: 'button', accessibilityLabel: contact.name + (contact.bot ? ', bot' : ''),
-    accessibilityValue: online ? { text: 'Online' } : undefined,
+    accessibilityValue: status ? { text: status } : online ? { text: 'Online' } : undefined,
+    accessibilityLiveRegion: 'polite',
     accessibilityHint: contact.saved ? 'View saved media' : contact.group ? 'Group details' : 'View contact',
     accessibilityActions: contact.deleted ? [] : [{ name: 'search', label: 'Search this chat' }],
     onAccessibilityAction: ({ nativeEvent }) => { if (nativeEvent.actionName === 'search') search(); },

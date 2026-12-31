@@ -41,12 +41,12 @@ function session(platform = 'win32') {
   return {
     win, toasts, activate, incoming,
     requests: snapshot => handlers['notifications:requests'](event, snapshot),
-    sync: (counts, preference, replaced, reactions) => handlers['notifications:sync'](event, counts && {
-      counts, preference, replaced, reactions, badge: new Uint8Array(32 * 32 * 4),
+    sync: (counts, preference, replaced, reactions, retained) => handlers['notifications:sync'](event, counts && {
+      counts, preference, replaced, reactions, retained, badge: new Uint8Array(32 * 32 * 4),
     }),
     result: (id, queued) => handlers['notifications:reply-result'](event, { id, queued }),
-    arrive: (peer, replySession, reaction) => handlers['notifications:show'](event, {
-      peer, ...(reaction === undefined ? { count: 1 } : { reaction }), replySession,
+    arrive: (peer, replySession, reaction, count = 1) => handlers['notifications:show'](event, {
+      peer, ...(reaction === undefined ? { count } : { reaction }), replySession,
       preview: { title: 'Sender', body: 'Private', icon: new Uint8Array(96 * 96 * 4) },
     }),
   };
@@ -421,6 +421,49 @@ test('an arrival replaces the old alert even when reads offset or exceed it', as
   assert.ok(toasts[0].closed);
   assert.equal(toasts.length, 2);
   assert.deepEqual(reconcile({ ...next, counts }, counts, messages).arrivals, []);
+});
+
+test('a paired read during foreground grace retires only the message actually read', async t => {
+  const { reconcile } = await import('../src/notifications.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const messages = [{ sender: a, id: 'second', status: 'received', createdAt: 2 }];
+  const counts = { [a]: 2 };
+  const before = { ...reconcile(null, counts, messages), counts, unreadIds: { [a]: ['second', 'first'] } };
+  for (const platform of ['win32', 'linux']) {
+    for (const remaining of [['second'], ['first'], undefined]) {
+      const { win, sync, arrive, toasts } = session(platform);
+      win.show();
+      win.focus();
+      sync(counts, 'preview');
+      arrive(a, pairing, undefined, 2);
+      t.mock.timers.tick(400);
+      const one = { [a]: 1 };
+      const next = reconcile(before, one, messages, undefined, remaining && { [a]: remaining });
+      assert.deepEqual(next.arrivals, []);
+      sync(one, 'preview', next.replaced, {}, next.retained);
+      t.mock.timers.tick(400);
+      assert.equal(toasts.length, remaining?.[0] === 'second' ? 1 : 0, platform);
+      if (toasts.length) {
+        toasts[0].emit('show');
+        sync({}, 'preview');
+        assert.ok(toasts[0].closed);
+      }
+    }
+  }
+});
+
+test('new unread identity wins over transcript time after a read and reconnect', async () => {
+  const { reconcile } = await import('../src/notifications.ts');
+  const messages = [{ sender: a, id: 'later-time', status: 'received', createdAt: 100 }];
+  const counts = { [a]: 1 };
+  const before = { ...reconcile(null, counts, messages), counts, unreadIds: { [a]: ['later-time'] } };
+  // Another device read the first message. A delayed arrival sorts below
+  // it, so the chat summary still contains the previously read message.
+  const unreadIds = { [a]: ['delayed'] };
+  const next = reconcile(before, counts, messages, undefined, unreadIds);
+  assert.deepEqual(next.arrivals, [a]);
+  assert.deepEqual(next.replaced, [a]);
+  assert.deepEqual(reconcile({ ...next, counts, unreadIds }, counts, messages, undefined, unreadIds).arrivals, []);
 });
 
 test('deleting the latest message retires its toast without renotifying for older history', async () => {

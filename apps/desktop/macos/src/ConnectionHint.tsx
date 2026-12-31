@@ -30,19 +30,32 @@ function Ring({ size, reduced, busy }: { size: number; reduced: boolean; busy: b
     borderColor: c.primary, borderRightColor: 'transparent', opacity, transform: [{ rotate }] }} />;
 }
 
-export function ConnectionHint({ status, rail, reduced }: {
-  status: NonNullable<ReturnType<typeof useSidebarStatus>>; rail?: boolean; reduced: boolean;
-}) {
-  const c = useColors();
+function useStatusReveal(title: string | undefined, reduced: boolean) {
   const [progress] = useState(() => new Animated.Value(1));
   useLayoutEffect(() => {
-    if (reduced || !status.title || rail) return progress.setValue(1);
+    if (reduced || !title) return progress.setValue(1);
     progress.setValue(0);
     const fade = Animated.timing(progress, { toValue: 1, duration: motion.label,
       easing: Easing.out(Easing.quad), useNativeDriver: false, isInteraction: false });
     fade.start();
     return () => fade.stop();
-  }, [status.title, rail, reduced, progress]);
+  }, [title, reduced, progress]);
+  return progress;
+}
+
+export function ConversationStatus({ title, reduced }: { title: string; reduced: boolean }) {
+  const c = useColors();
+  const opacity = useStatusReveal(title, reduced);
+  return <Animated.Text numberOfLines={1} style={{ color: c.muted, maxWidth: '100%', fontSize: 11, lineHeight: 12, opacity }}>
+    {title}
+  </Animated.Text>;
+}
+
+export function ConnectionHint({ status, rail, reduced }: {
+  status: NonNullable<ReturnType<typeof useSidebarStatus>>; rail?: boolean; reduced: boolean;
+}) {
+  const c = useColors();
+  const progress = useStatusReveal(status.title, reduced || !!rail);
   return <Animated.View pointerEvents="none" accessible={!rail && !!status.title} accessibilityLabel={status.title}
     style={[{ position: 'absolute', flexDirection: 'row', gap: 4, alignItems: 'center' },
       rail ? { left: 4, top: 4, width: motion.railSize, height: motion.railSize, justifyContent: 'center' } :

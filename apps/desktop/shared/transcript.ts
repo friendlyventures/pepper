@@ -1,4 +1,17 @@
-import type { Message } from '../../mobile/model';
+import type { ChatsProps, Message } from '../../mobile/model';
+
+// An empty cache before sync says nothing about the account. Wait for
+// the same grace period as the local connection title before offering Retry.
+// Wake the existing mailbox, never start a second writer or resubmit a message.
+export function emptyNotice(chat: Pick<ChatsProps, 'connection' | 'catchingUp' | 'checkingConnection' | 'reconnect'>,
+  surface: 'chats' | 'messages', connectionTitle?: string) {
+  if (chat.connection === 'offline' && !chat.catchingUp && connectionTitle) {
+    return { label: 'Waiting for ' + surface + '…', reconnect: chat.reconnect };
+  }
+  if (chat.connection === 'demo' || (chat.connection === 'online' && !chat.catchingUp && !chat.checkingConnection)) {
+    return { label: 'No ' + surface + ' yet' };
+  }
+}
 
 // Saved Messages never has a final delivery line. Measure the pending
 // message at its final height and put the clock beside the bubble.

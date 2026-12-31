@@ -133,6 +133,7 @@ async function capture() {
       list.scrollTop = 0;
     })()`);
     if (id.startsWith('settings-nav-')) await page.executeJavaScript('window.verifySettings()');
+    if (id.startsWith('network-')) await page.executeJavaScript('window.verifyNetwork()');
     if (id.startsWith('sidebar-')) await page.executeJavaScript('window.verifySidebar()');
     if (id.startsWith('calls-')) await page.executeJavaScript('window.verifyCalls()');
     const result = await page.executeJavaScript(`({

@@ -31,7 +31,7 @@ export function Mark() {
 
 export function SendingClock({ receipt = false, compact = false }: { receipt?: boolean; compact?: boolean }) {
   const { color } = useStyles();
-  return <PendingClock color={color.muted} reduced={useReducedMotion()} receipt={receipt} compact={compact} />;
+  return <PendingClock color={color.muted} actionColor={color.primary} reduced={useReducedMotion()} receipt={receipt} compact={compact} />;
 }
 
 const glassAvailable = Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { receiptPlacement } from './transcript.ts';
+import { emptyNotice, receiptPlacement } from './transcript.ts';
 import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
 import { emojiPickerHeight, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, removedRowKeys, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
@@ -237,4 +237,17 @@ test('one sync can page, change an album cover and remove nonadjacent messages',
   });
   assert.deepEqual(removed, ['a', 'b', 'c']);
   assert.deepEqual(consulted, ['page', 'a', 'b', 'c']);
+});
+
+test('empty desktop caches never claim chats are missing during an outage or catch-up', () => {
+  const wake = () => {};
+  for (const surface of ['chats', 'messages']) {
+    const chat = { connection: 'offline', reconnect: wake };
+    assert.equal(emptyNotice(chat, surface), undefined);
+    assert.equal(emptyNotice(chat, surface, 'Reconnecting…').reconnect, wake);
+    assert.equal(emptyNotice({ ...chat, connection: 'revoked' }, surface, 'Reconnecting…'), undefined);
+    assert.equal(emptyNotice({ ...chat, catchingUp: true }, surface, 'Updating…'), undefined);
+    assert.equal(emptyNotice({ connection: 'online', catchingUp: true }, surface), undefined);
+    assert.deepEqual(emptyNotice({ connection: 'online' }, surface), { label: 'No ' + surface + ' yet' });
+  }
 });

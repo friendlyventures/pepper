@@ -59,6 +59,12 @@
 button.chat-person { padding-right: 9px; }
 button.chat-person:hover { background: var(--surface); }
 .chat-person svg { flex: none; }
+.chat-identity { display: flex; flex-direction: column; justify-content: center; min-width: 0; height: 28px; text-align: start; }
+.chat-identity:has(small) strong { line-height: 16px; }
+.chat-identity small { color: var(--muted); font-size: 11px; line-height: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-identity small { animation: win-status-in 135ms ease-out; }
+}
 .chat-person strong, .chat-quote > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-round, .chat-intent button, .chat-card button + button, .chat-strip .draft-thumb-remove, .chat-hud button {
   display: grid;
@@ -897,6 +903,7 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
 .chat-status { margin: 3px 5px 0; color: var(--muted); font-size: 11px; line-height: 14px; min-height: 1lh; }
 .chat-status.chat-saving { position: absolute; right: 100%; bottom: 3px; margin: 0; padding: 4px; }
 .chat-status strong { font-weight: 600; }
+.win-pending strong { color: var(--primary); }
 .chat-status time { font-weight: 400; font-variant-numeric: tabular-nums; }
 .chat-timestamp {
   display: block;

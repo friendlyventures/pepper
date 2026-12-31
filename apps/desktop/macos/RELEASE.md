@@ -1,10 +1,17 @@
-## Pepper 1.1.40 beta
-
-- On slower connections, Pepper retries a stalled screen share at a smaller size so the other person can see your screen.
-
 # Pepper for Mac
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
+
+## Pepper 1.1.41 beta
+
+- Chats show when Pepper is reconnecting. Select Reconnect beside a queued message to try again sooner.
+- New messages come in while Pepper sends a backlog on a slow connection.
+- A large download can resume after a brief interruption without starting over.
+- Pepper rechecks whether an alert is still unread before showing it.
+
+## Pepper 1.1.40 beta
+
+- On slower connections, Pepper retries a stalled screen share at a smaller size so the other person can see your screen.
 
 ## Pepper 1.1.39 beta
 

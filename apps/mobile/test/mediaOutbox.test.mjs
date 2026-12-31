@@ -51,7 +51,7 @@ const hooks = registerHooks({
     return { shortCircuit: true, format: 'module', source: outputText };
   },
 });
-let mail, useMailbox, forwardMessage, api, files, createFilePreviewLoader;
+let mail, useMailbox, forwardMessage, api, files, createFilePreviewLoader, createTransfers;
 before(async () => {
   try {
     mail = await import('../mailbox.ts');
@@ -59,6 +59,7 @@ before(async () => {
     ({ createFilePreviewLoader } = await import('../useFilePreview.ts'));
     api = await import('../nodeApi.ts');
     files = await import('../largeFiles.ts');
+    ({ createTransfers } = await import('../transfers.ts'));
     ({ forwardMessage } = api);
   } finally { hooks.deregister(); }
 });
@@ -367,6 +368,90 @@ test('a staged album cover preserves bytes, caption and resume position across a
     return { status: 200, body: { data: read(largeFile.offset, chunk) } };
   };
   assert.equal(await mail.loadImage(result.message, () => api.getMessageImage(device, result.message)), uri);
+});
+
+for (const outage of [5000, 10_500]) {
+  test(`a ${outage}ms handoff during a large download retries only the interrupted chunk`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    const chunk = 1024 ** 2;
+    const bytes = Buffer.concat([0, 1, 2, 3, 4, 5].map(i => Buffer.alloc(i === 5 ? 17 : chunk, i)));
+    const file = { sender: 'A', recipient: 'me', id: 'f', attachment: { kind: 'file', name: 'notes.pdf', size: bytes.length } };
+    const transfers = createTransfers(() => false);
+    const reads = [], writes = [], outcome = [];
+    const interrupted = [];
+    transfers.subscribe('f', () => {
+      if (Date.now() < 1000 + outage) interrupted.push(transfers.get('f')?.progress);
+    });
+    files.registerLargeFiles({
+      async begin() { return '23456789-0123-4567-8abc-0123456789ab'; },
+      async write(_, offset, data) { writes.push([offset, Buffer.from(data, 'base64')]); },
+      async finish() { outcome.push('finish'); }, async abort() { outcome.push('abort'); },
+    });
+    respond = async ({ body: { largeFile: { offset } } }) => {
+      reads.push(offset);
+      // Probing a new path must not flash the old percentage between failures.
+      if (offset === 4 * chunk && reads.length > 5) await new Promise(resolve => setTimeout(resolve, 200));
+      if (offset === 4 * chunk && Date.now() < 1000 + outage) throw new Error('Path unavailable');
+      return { status: 200, body: { data: bytes.subarray(offset, offset + chunk).toString('base64') } };
+    };
+    const result = transfers.track('f', observe => api.saveLargeFile(device, file, noop, observe)).catch(error => error);
+    await setImmediate();
+    t.mock.timers.tick(200);
+    await setImmediate();
+    const pending = transfers.get('f');
+    for (let i = 0; i < 150 && !outcome.length; i++) {
+      t.mock.timers.tick(100);
+      await setImmediate();
+    }
+    assert.deepEqual(outcome, ['finish']);
+    assert.equal(await result, undefined);
+    assert.equal(pending?.progress, 'retrying');
+    assert.deepEqual(interrupted, ['retrying']);
+    assert.equal(transfers.pending, false);
+    assert.deepEqual(reads.filter(n => n !== 4 * chunk), [0, chunk, 2 * chunk, 3 * chunk, 5 * chunk]);
+    assert.deepEqual(writes.map(([offset]) => offset), [0, chunk, 2 * chunk, 3 * chunk, 4 * chunk, 5 * chunk]);
+    assert.ok(Buffer.concat(writes.map(([, data]) => data)).equals(bytes));
+  });
+}
+
+test('a retrying download releases its slot promptly on dismissal and never retries invalid responses', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const video = { sender: 'A', recipient: 'me', id: 'v', image: { kind: 'video', size: 6 * 1024 ** 2 } };
+  for (const status of [401, 410, 503, undefined]) {
+    let active = true, calls = 0, settled = false;
+    const sink = { active: () => active, write: assert.fail };
+    respond = () => { calls++; return { status }; };
+    const done = api.saveLargeFile(device, video, noop, noop, sink).catch(() => { settled = true; });
+    await setImmediate();
+    assert.equal(settled, status !== 503);
+    active = false;
+    t.mock.timers.tick(200);
+    await setImmediate();
+    assert.equal(settled, true);
+    await done;
+    assert.equal(calls, 1);
+  }
+});
+
+test('an unavailable file has a finite retry budget and cannot resume after session revocation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const video = { sender: 'A', recipient: 'me', id: 'v', image: { kind: 'video', size: 6 * 1024 ** 2 } };
+  const sink = { active: () => true, write: assert.fail };
+  for (const revoke of [false, true]) {
+    let session = true, calls = 0, settled = false;
+    const check = () => { if (!session) throw new Error('Session expired'); };
+    respond = () => { calls++; return { status: 503 }; };
+    const done = api.saveLargeFile(device, video, check, noop, sink).catch(e => { settled = true; return e; });
+    await setImmediate();
+    if (revoke) session = false;
+    for (let i = 0; i < 75 && !settled; i++) {
+      t.mock.timers.tick(200);
+      await setImmediate();
+    }
+    assert.equal(settled, true);
+    assert.equal((await done).message, revoke ? 'Session expired' : 'Node request failed');
+    assert.equal(calls, revoke ? 1 : 6);
+  }
 });
 
 test('large group videos require an active playback sink and reject truncated chunks before writing', async () => {
