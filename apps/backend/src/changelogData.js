@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'media-search-desktop', builds: { mac: '1.1.37', windows: '1.1.33', linux: '1.1.9' },
+    changes: [
+      'Right-click a search result to copy the message. For a link with a caption, choose Copy link or Copy text.',
+      'Photos and clips now dissolve when deleted on Mac. Windows and Linux also show the effect when you delete a whole album.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'mobile-search-menu', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
     changes: [
       'Press and hold a message while searching to copy it without losing your place. If it includes one link and a caption, choose Copy link or Copy text.',
