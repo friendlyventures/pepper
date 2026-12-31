@@ -640,10 +640,21 @@
             "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
             "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}},
             "open": {"type": "boolean"},
-            "archive": {"const": true}
+            "archive": {"const": true},
+            "appOnly": {"const": true, "description": "Open this tab as an app for the owner or offer it to the group creator."}
           }
         },
         "notify": {"type": "boolean"}
+      },
+      "if": {"properties": {"view": {"required": ["appOnly"]}}},
+      "then": {
+        "properties": {
+          "target": {"anyOf": [{"const": "owner"}, {"$ref": "#/$defs/destinationId"}]},
+          "view": {
+            "properties": {"surface": {"const": "tab"}},
+            "not": {"anyOf": [{"required": ["archive"]}, {"required": ["open"]}]}
+          }
+        }
       }
     },
     {

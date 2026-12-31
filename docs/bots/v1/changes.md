@@ -4,7 +4,7 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 ## December 31, 2026
 
-Workers can negotiate [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) to publish persistent tabs, interactive messages and keyboards, receive form submissions and send private results inside a group.
+Workers can negotiate [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) to publish persistent tabs, interactive messages and keyboards, receive form submissions and send private results inside a group. Bots can also open directly into an app. In a group the creator decides whether to hide Chat.
 
 ## December 26, 2026
 

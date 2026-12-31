@@ -114,7 +114,7 @@ Choose a surface for each publication. Every surface accepts the same native con
 
 | Surface | When to use it | What an update does |
 | --- | --- | --- |
-| `tab` | A feed, work queue, dashboard or other page beside Chat. | Replaces the page in place. No chat post. A group creator approves the tab. Participants can return to their last chosen tab across paired devices. |
+| `tab` | A feed, work queue, dashboard or other page beside Chat, or a standalone app. | Replaces the page in place. No chat post. A group creator approves the tab. Participants can return to their last chosen tab across paired devices. |
 | `message` | A time-specific card such as a poll, article or incident. | Revises the card at its original position. Use a different ID for a new item. |
 | `keyboard` | Shortcuts, a ballot or a form. | Revises a panel available from the keyboard button inside an empty composer. A private follow-up can request that the panel open once. |
 
@@ -197,6 +197,41 @@ Choose exactly one target for each view.
 ```
 
 Keep routine refreshes silent. Set `notify:true` on a meaningful event. The audience follows the target, subject to each person's alert preferences. Reusing the original request ID on retry avoids a second signal. Use `open:true` inside a personal keyboard view only in direct response to an action within five minutes. The client decides whether to open it. Always let someone continue from the keyboard button.
+
+### Open directly into an app
+
+Use `appOnly:true` on a public `tab` when the entire workflow fits on one page. Include a way to reach every important action on the page itself. For example, this personal reader offers subscription management, saved items and an article even when the chat composer is absent.
+
+```json
+{
+  "type": "ui",
+  "requestId": "37ec8592d158b2cde721d1ade8e0dd7176c9df11525baa39ae603474d3a753b1",
+  "target": "owner",
+  "view": {
+    "id": "reader",
+    "surface": "tab",
+    "appOnly": true,
+    "title": "Feeds",
+    "fallback": "The return of the night train",
+    "blocks": [
+      {"type":"row","blocks":[
+        {"type":"button","actionId":"feeds","label":"Subscriptions"},
+        {"type":"button","actionId":"saved","label":"Saved"}
+      ]},
+      {"type":"button","actionId":"add","label":"Add feed"},
+      {"type":"divider"},
+      {"type":"text","style":"title","text":"The return of the night train"},
+      {"type":"link","label":"Read article","url":"https://example.org/trains"}
+    ]
+  }
+}
+```
+
+For `owner`, opening the bot goes straight to this app. Publish a replacement view with the same ID to show a form, return to the list or load the next page. A refresh can notify the reader without creating a message. Keep navigation state in the worker, including a route back from each form.
+
+For a group destination the same flag offers a choice. Only the group creator can switch an approved tab to **App only**. Approval alone leaves Chat available. One app can be active for the whole group. The creator can restore Chat, and removing the app also ends this mode. Existing history stays in the archive. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
+
+Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
 
 ### Keep a message in history
 
