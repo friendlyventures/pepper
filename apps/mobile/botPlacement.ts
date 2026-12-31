@@ -1,5 +1,18 @@
-import type { BotView } from './botUi';
-import type { Message } from './model';
+import type { BotConversation, BotView } from './botUi';
+import type { ChatsProps, Message } from './model';
+
+// A fresh pairing cannot safely assume Chat. Older nodes publish an
+// empty directory once sync completes. Cached app-only pages win offline.
+export function applicationMode(chat: Pick<ChatsProps, 'connection' | 'botUI'>, bot?: BotConversation) {
+  if (chat.connection === 'revoked') return false;
+  return !!bot?.appOnly || ((chat.connection === 'online' || chat.connection === 'connecting') &&
+    (!chat.botUI || (!!bot?.loading && !bot.error)));
+}
+
+export function privateUpdates(messages: readonly BotView[] = [], target?: string) {
+  return messages.filter(v => v.surface === 'message' && v.private && !v.archive)
+    .sort((a, b) => Number(b.id === target) - Number(a.id === target) || b.created - a.created);
+}
 
 // UI messages are a separate, recipient-scoped stream. Never manufacture a
 // Message for a card: that would let it enter search, forwarding or receipts.

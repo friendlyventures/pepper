@@ -12,6 +12,7 @@ const material = {
   'arrowshape.turn.up.left.fill': 'reply',
   'arrowshape.turn.up.right.fill': 'forward',
   'arrow.up': 'arrow_upward',
+  tray: 'inbox',
   bell: 'notifications',
   'bell.slash': 'notifications_off',
   keyboard: 'keyboard',

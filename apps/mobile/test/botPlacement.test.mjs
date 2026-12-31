@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { archiveCard, botDestination, botTimeline } from '../botPlacement.ts';
+import { applicationMode, archiveCard, botDestination, botTimeline, privateUpdates } from '../botPlacement.ts';
 
 test('private receipts stay anchored to one window, archived cards require their original sender and row', () => {
   const messages = [{ id: 'a', sender: 'bot', createdAt: 2000 }, { id: 'b', sender: 'me', createdAt: 4000 }];
@@ -33,4 +33,25 @@ test('temporary visits bypass the saved tab until an explicit choice, and do not
   assert.equal(show(explicit, '1', 'saved'), feeds);
   assert.equal(show(explicit, '2'), undefined);
   assert.equal(show(explicit, '2', 'saved'), saved);
+});
+
+test('active apps supersede transcript routes and remain available offline', () => {
+  const online = { connection: 'online', botUI: {} };
+  const cached = { loading: true, appOnly: { id: 'app' } };
+  assert.equal(applicationMode({ connection: 'connecting' }), true);
+  assert.equal(applicationMode(online, { loading: true }), true);
+  assert.equal(applicationMode(online, { loading: false, tabs: [{ supportsAppOnly: true }] }), false);
+  assert.equal(applicationMode(online), false);
+  assert.equal(applicationMode({ connection: 'offline' }, cached), true);
+  assert.equal(applicationMode({ connection: 'offline' }, { loading: true }), false);
+  assert.equal(applicationMode({ connection: 'revoked' }, cached), false);
+});
+
+test('Updates prioritizes a private notification without including public or archived messages', () => {
+  const item = { surface: 'message', private: true };
+  const messages = [{ ...item, id: 'old', created: 1 }, { ...item, id: 'new', created: 2 },
+    { ...item, id: 'public', private: false }, { ...item, id: 'archive', archive: true }];
+  assert.deepEqual(privateUpdates(messages).map(v => v.id), ['new', 'old']);
+  assert.deepEqual(privateUpdates(messages, 'old').map(v => v.id), ['old', 'new']);
+  assert.deepEqual(privateUpdates(messages, 'public').map(v => v.id), ['new', 'old']);
 });

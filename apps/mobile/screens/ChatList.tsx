@@ -11,7 +11,7 @@ import { isLightPalette } from '../appearance';
 import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
 import { draftPreview, messagePreview } from '../chatPreview';
-import { chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
+import { appInbox, chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
@@ -175,8 +175,8 @@ export function ChatsFrame({ selected, children }: {
   const close = () => setCompose(undefined);
 
   const { latest, rows } = useMemo(() => chatRecents(contacts, messages, account.id), [contacts, account.id, messages]);
-  const { composerDrafts } = chat;
-  const chats = useMemo(() => listChats(rows, messages, pinned, composerDrafts), [rows, messages, pinned, composerDrafts]);
+  const { composerDrafts, botUI } = chat;
+  const chats = useMemo(() => listChats(rows, messages, pinned, composerDrafts, botUI), [rows, messages, pinned, composerDrafts, botUI]);
   const { favorites, remaining } = useMemo(() => splitPinned(chats, pinned), [chats, pinned]);
   const news = usePepperNews();
   const publishedAt = news.subscribed && news.latest?.publishedAt;
@@ -186,12 +186,12 @@ export function ChatsFrame({ selected, children }: {
     if (!publishedAt && !requestCount) return people;
     const result: ListRow[] = [...people];
     if (publishedAt) {
-      const index = people.findIndex(person => inboxActivityAt(person, latest) < publishedAt);
+      const index = people.findIndex(person => (appInbox({ botUI }, person.id)?.createdAt ?? inboxActivityAt(person, latest)) < publishedAt);
       result.splice(index < 0 ? result.length : index, 0, newsChannel);
     }
     if (requestCount) result.unshift('requests');
     return result;
-  }, [publishedAt, latest, requestCount]);
+  }, [publishedAt, latest, requestCount, botUI]);
   const recents = useMemo(() => unpinnedRows(remaining), [unpinnedRows, remaining]);
   const pinsAsRows = !!chat.pinsAsRows;
   const motion = usePinMotion(pinned, setPinned, pinsAsRows ? 0 : Math.ceil(favorites.length / columns));
@@ -283,10 +283,11 @@ export function ChatsFrame({ selected, children }: {
     const favorite = previewPinned ?? !!pinned?.includes(person.id);
     const rowPin = pinsAsRows && favorite && !global.open;
     const background = rowPin ? color.panel : color.background;
-    const last = latest.get(person.id);
-    const unread = unreadByPeer?.[person.id] ?? 0;
-    const composing = contactTyping(person, chat);
-    const draft = !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
+    const app = appInbox(chat, person.id);
+    const last = app ? undefined : latest.get(person.id);
+    const unread = app?.unread ?? unreadByPeer?.[person.id] ?? 0;
+    const composing = !app && contactTyping(person, chat);
+    const draft = !app && !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
     const receipt = !draft && inboxReceipt(person, last, account.id);
     const active = selected === person.id;
     const present = contactOnline(person, chat);
@@ -310,10 +311,12 @@ export function ChatsFrame({ selected, children }: {
           <DrawerDetails style={s.details}>
             <View style={s.line}>
               <Text numberOfLines={1} style={[base.title, s.name]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
-              {last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
+              {app ? <Text numberOfLines={1} style={base.note}>{timestamp(app.createdAt)}</Text> :
+                last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
             </View>
             <View style={s.line}>
-              <Preview person={person} last={last} draft={draft} typing={composing} reduced={reduced} />
+              {app ? <Text style={[s.previewSlot, s.preview]} numberOfLines={2}>{app.preview}</Text> :
+                <Preview person={person} last={last} draft={draft} typing={composing} reduced={reduced} />}
               {receipt && <Delivery {...receipt} background={pressed || active ? color.surface : background} />}
               {rowPin && !unread && <View style={s.rowPin} aria-hidden>
                 <SymbolView name="pin.fill" size={14} tintColor={color.muted} />
@@ -331,12 +334,15 @@ export function ChatsFrame({ selected, children }: {
   function avatarButton(person: Person, compact: boolean, ghost = false, lifted = false) {
     const active = selected === person.id;
     const favorite = ghost ? !pinned?.includes(person.id) : !!pinned?.includes(person.id);
-    const unread = unreadByPeer?.[person.id] ?? 0;
+    const app = appInbox(chat, person.id);
+    const unread = app?.unread ?? unreadByPeer?.[person.id] ?? 0;
     const label = person.group ? person.name : person.name.trim().split(/\s+/, 1)[0];
     const present = contactOnline(person, chat);
     const size = compact ? 44 : diameter;
-    const pin = favorite && !ghost && (pinnedPreview(person, latest.get(person.id), unread, account.id, contactTyping(person, chat))
-      ?? (!unread && !person.deleted && draftPreview(composerDrafts?.[person.id]) ? { kind: 'text' as const, text: 'Draft' } : undefined));
+    const pin = favorite && !ghost && (app
+      ? unread > 0 && { kind: 'text' as const, text: app.preview }
+      : pinnedPreview(person, latest.get(person.id), unread, account.id, contactTyping(person, chat))
+        ?? (!unread && !person.deleted && draftPreview(composerDrafts?.[person.id]) ? { kind: 'text' as const, text: 'Draft' } : undefined));
     const unreadDot = unread > 0 && <View style={[s.unreadDot, compact && s.railDot]} />;
     return (
       <PinMenu person={person} pinned={favorite} setPinned={ghost || lifted ? undefined : motion.toggle}

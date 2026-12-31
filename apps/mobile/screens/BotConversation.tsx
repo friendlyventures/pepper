@@ -116,7 +116,7 @@ function Identity({ view }: { view: BotView }) {
 type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean };
 
 export function BotContent({ bot, view, scope, disabled }: Content) {
-  return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.revision])}
+  return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.contentVersion ?? view.revision])}
     blocks={view.blocks} pending={bot.pending === view.id} disabled={disabled || (!!bot.pending && bot.pending !== view.id)}
     onAction={(action, fields) => bot.invoke(view, action, fields)} onLink={url => {
       const host = linkHost(url);
@@ -125,7 +125,7 @@ export function BotContent({ bot, view, scope, disabled }: Content) {
 }
 
 export function BotPage({ active, close, group, positions, ...content }: Content & {
-  active: boolean; close: () => void; group: boolean; positions: Map<string, number>;
+  active: boolean; close?: () => void; group: boolean; positions: Map<string, number>;
 }) {
   const { color, s, base } = useStyles();
   const { bot, view } = content;
@@ -146,7 +146,7 @@ export function BotPage({ active, close, group, positions, ...content }: Content
     scrollEventThrottle={50} contentContainerStyle={s.page} testID="bot-page" keyboardDismissMode="on-drag">
     {(group || message || view.private) && <View style={s.row}>
       <Identity view={view} />
-      {message && <Pressable onPress={close} style={base.action} accessibilityRole="button" accessibilityLabel="Back to chat">
+      {message && close && <Pressable onPress={close} style={base.action} accessibilityRole="button" accessibilityLabel="Back to chat">
         <SymbolView name="xmark" size={18} tintColor={color.muted} />
       </Pressable>}
     </View>}

@@ -50,13 +50,14 @@ type Props = {
   peer: string;
   contact?: Person;
   beforeProfile: () => void;
-  search: () => void;
+  search?: () => void;
+  actions?: React.ReactNode;
   split: boolean;
   vertical: boolean;
   progress: SharedValue<number>;
 };
 
-export function ConversationHeader({ ref, peer, contact, beforeProfile, search, split, vertical, progress }: Props) {
+export function ConversationHeader({ ref, peer, contact, beforeProfile, search, actions, split, vertical, progress }: Props) {
   const { base, color, s } = useStyles();
   const [hidden, setHidden] = useState(false);
   const glass = useLiquidGlass();
@@ -70,7 +71,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const margins = useChatHeaderMargins();
   const inlineBack = !split && !vertical;
   const menuBack = useMenuBackLabel();
-  const observe = chat.calls?.observe;
+  const observe = search ? chat.calls?.observe : undefined;
   useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
 
   // All controls track the same finger position, including reversals.
@@ -138,7 +139,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       </Animated.View>
       {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {action('magnifyingglass', 'search-conversation', 'Search messages', search)}
+        {search ? action('magnifyingglass', 'search-conversation', 'Search messages', search) : actions}
       </Animated.View>}
     </View>
   );

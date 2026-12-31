@@ -38,9 +38,10 @@ import { callTimeline } from '../../callTimeline';
 import { CallEvents } from '../../screens/CallEvents';
 import { CallCover } from '../../screens/CallMenu';
 import { ConversationHeader, conversationHeaderInset, useChatHeaderMargins } from '../../screens/ConversationHeader';
+import { BotApplication } from '../../screens/BotApplication';
 import { BotCards, BotPage, BotTabs, useBotDestination, useBotExposure } from '../../screens/BotConversation';
 import { BotKeyboard, useBotKeyboard } from '../../screens/BotKeyboard';
-import { archiveCard, botTimeline } from '../../botPlacement';
+import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
@@ -1037,9 +1038,15 @@ const MessageHistory = memo(function MessageHistory({
 
 export default function Conversation() {
   const { peer } = useLocalSearchParams<{ peer: string }>();
+  const chat = useChat();
+  const person = chat.contacts.find(contact => contact.id === peer);
+  const bot = chat.botUI?.forPeer(peer);
+  const application = person && !person.deleted && (person.bot || person.group) && applicationMode(chat, bot);
   return (
     <ChatsFrame selected={peer}>
-      {(split, vertical) => <Thread key={peer} peer={peer} split={split} vertical={vertical} />}
+      {(split, vertical) => application
+        ? <BotApplication key={peer} contact={person} bot={bot} split={split} vertical={vertical} />
+        : <Thread key={peer} peer={peer} split={split} vertical={vertical} />}
     </ChatsFrame>
   );
 }
