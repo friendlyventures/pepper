@@ -6,6 +6,9 @@ import { searchFilters, searchLabel, type SearchResult } from '../../../mobile/u
 import type { ConversationSearchSession } from '../../../mobile/useConversationSearch';
 import { chatSearchBar, railWidth, rowHeight, splitSidebar } from '../../shared/inboxLayout';
 import { botSearchHit } from '../../shared/botContacts';
+import { copyLinkTarget } from '../../shared/messageCopy';
+import { staticLocationBody } from '../../../mobile/location';
+import { searchMenu } from './shell';
 import { Avatar } from './Avatar';
 import { Glass } from './Glass';
 import { OverlayScrollbar } from './OverlayScrollbar';
@@ -18,10 +21,31 @@ export function ClearSearch({ size = 14 }: { size?: number }) {
   </svg>;
 }
 
-export function SearchRow({ hit, active, select }: { hit: SearchResult; active: boolean; select?: () => void }) {
+export function SearchRow({ hit, active, select, scoped }: { scoped?: boolean; hit: SearchResult; active: boolean; select?: () => void }) {
   const timestamp = useChatTimestamp();
   const { person, message, title, snippet, match } = hit;
-  return <button className="win-chat-row win-result" style={{ height: rowHeight }} aria-label={[title, botSearchHit(person, message) && 'Bot', message && timestamp(message.createdAt), snippet].filter(Boolean).join(', ')}
+  const copy = scoped && !!message?.body && !message.notificationPreview;
+  async function menu(row: HTMLButtonElement, x?: number, y?: number) {
+    if (!copy) return;
+    const rect = row.getBoundingClientRect();
+    const link = copyLinkTarget(message);
+    const choice = await searchMenu(Math.round(x ?? rect.left + rect.width / 2),
+      Math.round(y ?? rect.top + rect.height / 2), !!link);
+    if (!row.isConnected || !choice) return;
+    const text = choice === 'copyLink' ? link : staticLocationBody(message.body);
+    if (text) await navigator.clipboard.writeText(text);
+  }
+  return <button className="win-chat-row win-result"
+    onContextMenu={copy ? event => {
+      event.preventDefault();
+      void menu(event.currentTarget, event.clientX, event.clientY).catch(() => {});
+    } : undefined}
+    onKeyDown={copy ? event => {
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+        event.preventDefault();
+        void menu(event.currentTarget).catch(() => {});
+      }
+    } : undefined} style={{ height: rowHeight }} aria-label={[title, botSearchHit(person, message) && 'Bot', message && timestamp(message.createdAt), snippet].filter(Boolean).join(', ')}
     aria-current={active} aria-disabled={!select} onClick={select}>
     <Avatar person={person} size={40} />
     <span className="win-row-main">
@@ -120,7 +144,7 @@ export function ChatSearch({ session, peer, input, split, rail, menu, compose, f
     }}>
       <OverlayScrollbar/>
       <div className="win-list-content">
-        {results.map(hit => <SearchRow key={hit.key} hit={hit} active={session.selectedKey === hit.key}
+        {results.map(hit => <SearchRow scoped key={hit.key} hit={hit} active={session.selectedKey === hit.key}
           select={() => jump(() => choose(hit))}/>)}
         {more && !loading && <button className="win-more" onClick={loadMore}>Show more</button>}
       </div>

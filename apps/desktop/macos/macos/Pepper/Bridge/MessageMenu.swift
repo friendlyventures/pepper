@@ -786,6 +786,7 @@ private struct Actions: View {
                     if let media = options["copyMedia"] as? String {
                         row("copyMedia", "Copy \(media)", media == "photo" ? "photo" : "video")
                     }
+                    if options["copyLink"] as? Bool == true { row("copyLink", "Copy link", "link") }
                     if options["copy"] as? Bool == true { row("copy", "Copy text", "doc.on.doc") }
                     if options["remove"] as? Bool == true { row("remove", "Remove preview", "rectangle.slash") }
                     if options["deleteScope"] is String { row("delete", "Delete…", "trash") }
@@ -795,12 +796,14 @@ private struct Actions: View {
                             row("selectAlbum", "Select All \(count) Items", "checkmark.circle.fill")
                         }
                     }
-                    Divider().padding(.horizontal, 9).padding(.vertical, 4)
-                    if options["inlineTimes"] as? Bool != true {
-                        let showing = options["showingTimes"] as? Bool == true
-                        row(showing ? "hideTimes" : "showTimes", showing ? "Hide Times" : "Show Times", "clock")
+                    if options["searchResult"] as? Bool != true {
+                        Divider().padding(.horizontal, 9).padding(.vertical, 4)
+                        if options["inlineTimes"] as? Bool != true {
+                            let showing = options["showingTimes"] as? Bool == true
+                            row(showing ? "hideTimes" : "showTimes", showing ? "Hide Times" : "Show Times", "clock")
+                        }
+                        footer
                     }
-                    footer
                 }
                 .padding(6).frame(width: 210).surface(radius: 16)
             }

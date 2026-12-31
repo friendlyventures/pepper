@@ -52,6 +52,7 @@ import { startsNewDay } from '../../../mobile/transcriptDates';
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { ChatBackBadge } from '../../../mobile/ChatBackBadge';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
+import { copyLinkTarget } from '../../shared/messageCopy';
 import { messageLocation, staticLocationBody } from '../../../mobile/location';
 import { LocationCard, MapPreviewsEnabled } from './Location';
 import { useConversationHistory } from '../../../mobile/useConversationHistory';
@@ -567,8 +568,9 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     bubbleIDs.set(rowKey, menuId);
     return () => { bubbleIDs.delete(rowKey); };
   }, [bubbleIDs, rowKey, menuId]);
+  const copyLink = copyLinkTarget(caption, content.links);
   const menuOptions = {
-    messageLift,
+    messageLift, copyLink: !!copyLink,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
     reply: !botSendError(peer) && stored && !!canReply && !!reply, forward: forwardable, edit: editable, react: reactOnMessage, remove: !!remove,
     // The wire format for both regular videos and looping GIFs is MP4.
@@ -606,6 +608,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     } else if (action === 'edit') {
       if (target ? captionMenu.edit : editable) edit?.(target ? caption : item);
     } else if (action === 'copy') { if (caption.body) Clipboard.setString(staticLocationBody(caption.body)); }
+    else if (action === 'copyLink') { if (copyLink) Clipboard.setString(copyLink); }
     else if (action === 'copyMedia') {
       if (!item.image || !loadImage) return;
       const available = () => !stored || !history || !!history.locate(peer.id, item);

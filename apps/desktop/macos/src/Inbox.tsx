@@ -14,7 +14,9 @@ import { useSidebarStatus } from '../../shared/sidebarStatus';
 import { ConnectionHint } from './ConnectionHint';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { copyLinkTarget } from '../../shared/messageCopy';
+import { staticLocationBody } from '../../../mobile/location';
+import { AccessibilityInfo, ActivityIndicator, Clipboard, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { NodeUpdateControls } from '../../../mobile/screens/NodeUpdateControls';
 import { AnimationVisible } from '../../../mobile/animationVisibility';
@@ -243,17 +245,33 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   </MacPressable>;
 }
 
-function SearchRow({ hit, active, select }: { hit: SearchResult; active: boolean; select: () => void }) {
+function SearchRow({ hit, active, select, scoped }: { scoped: boolean; hit: SearchResult; active: boolean; select: () => void }) {
   const c = useColors();
   const timestamp = useChatTimestamp();
   const { person, title, message, snippet, match } = hit;
   const bot = botSearchHit(person, message);
   const date = message && timestamp(message.createdAt);
+  const menuId = 'chat-menu:search:' + React.useId();
+  const copy = scoped && !!message?.body && !message.notificationPreview;
+  const link = copy && copyLinkTarget(message);
+  const menuOptions = { menuId, copy, copyLink: !!link, searchResult: true };
+  function apply(action?: string) {
+    if (copy && action === 'copy') Clipboard.setString(staticLocationBody(message.body));
+    if (link && action === 'copyLink') Clipboard.setString(link);
+  }
   return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }}
+    {...(copy && {
+      testID: menuId, focusable: true, keyDownEvents: [{ key: 'F10', shiftKey: true }],
+      onKeyDown: ({ nativeEvent }) => {
+        if (nativeEvent.shiftKey && nativeEvent.key === 'F10') void NativeModules.MessageMenu.show(menuOptions).then(apply);
+      },
+    })}
     accessibilityLabel={[title, bot && 'Bot', date, snippet].filter(Boolean).join(', ')}
     onPress={select} highlight={active ? undefined : c.surface}
     style={[s.row, { height: rowHeight, borderRadius: 10, paddingHorizontal: 6, gap: 10,
       cursor: 'pointer', backgroundColor: active ? c.selection : 'transparent' }]}>
+    {copy && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
+      menuOptions={menuOptions} onMessageAction={({ nativeEvent }) => apply(nativeEvent.action)} />}
     <Avatar person={person} size={40} />
     <View style={[s.fill, { gap: 2 }]}>
       <View style={[s.row, { gap: 4 }]}>
@@ -1099,7 +1117,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           : showResults ? <>
           {hasHeading && index === heading && <Text style={[s.note, { height: headingHeight, paddingLeft: 8,
             paddingTop: 5, fontWeight: '600', color: c.muted }]}>Messages</Text>}
-          <SearchRow hit={item} active={active === item.key} select={() => choose(item)} />
+          <SearchRow scoped={!!scope} hit={item} active={active === item.key} select={() => choose(item)} />
         </> : <ChatRow person={item.person} rail={rail} last={latest.get(item.person.id)} reduced={reduced} searching={showFilters}
           onFocus={visible && browse ? () => focusRow(item.key) : undefined}
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}

@@ -336,13 +336,14 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       throw new Error('Could not open the link');
     }
   });
-  function actionMenu(value, label, icon) {
+  function actionMenu(value, label, icon, copyLink = false) {
     const { x, y } = value ?? {};
     const [width, height] = win.getContentSize();
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         x < 0 || x > width || y < 0 || y > height) return false;
     return new Promise(resolve => {
       Menu.buildFromTemplate([
+        ...(copyLink ? [{ label: 'Copy link', click: () => resolve('copyLink') }] : []),
         { label, icon: icon && menuIcon(nativeImage, icon), click: () => resolve(true) },
       ]).popup({ window: win, x, y, callback: () => resolve(false) });
     });
@@ -352,6 +353,7 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
   handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
+  handle('shell:search-menu', value => actionMenu(value, 'Copy text', 'copy', value?.copyLink === true));
   handle('shell:news-menu', value => actionMenu(value, 'Unsubscribe'));
   // Only return a fixed choice. Copy and Save As validate the photo separately.
   handle('shell:photo-menu', value => {

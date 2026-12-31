@@ -1,9 +1,10 @@
 import { Dialog } from './Dialog';
+import { copyLinkTarget } from '../../shared/messageCopy';
 import { staticLocationBody } from '../../../mobile/location';
 import { Glass } from './Glass';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Car, Flag, Hand, Heart, Leaf, Lightbulb, Smile, Utensils, Volleyball } from 'lucide-react';
-import { CheckCheck, ChevronDown, ChevronUp, CircleCheck, Clock, Copy, Forward, Link2Off, Pencil, Reply, Search, Trash2 } from 'lucide-react';
+import { CheckCheck, ChevronDown, ChevronUp, CircleCheck, Clock, Copy, Forward, Link2, Link2Off, Pencil, Reply, Search, Trash2 } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import { canReactToMessage } from '../../../mobile/bots';
 import { defaultQuickReactions, deletionMode, type ChatsProps, type Message, type Person } from '../../../mobile/model';
@@ -85,6 +86,7 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
   const chat = useChat();
   const { account, react, loadImage, quickReactions = defaultQuickReactions } = chat;
   const { x, y, bubble, message, removable, reactionTarget } = target;
+  const copyLink = copyLinkTarget(message);
   const allowReaction = stored && canReactToMessage(peer, message, chat, reactionTarget);
   // A sync should never move a reaction under the pointer while the menu is open.
   const [quick] = useState(quickReactions);
@@ -278,6 +280,10 @@ export function MessageMenu({ target, peer, stored, dismiss, reply, forward, edi
           }
         }}><Copy size={16}/>{copy === 'loading' ? 'Copying…' :
           copy === 'failed' ? `Couldn’t copy ${media}. Retry` : `Copy ${media}`}</button>}
+        {copyLink && <button onClick={() => {
+          dismiss();
+          void navigator.clipboard.writeText(copyLink).catch(() => failed('Couldn’t copy link.'));
+        }}><Link2 size={16}/> Copy link</button>}
         {!!message.body && <button onClick={() => {
           dismiss();
           void navigator.clipboard.writeText(staticLocationBody(message.body))
