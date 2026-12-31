@@ -162,6 +162,20 @@ test('pending tabs are never selected or invoked and only acknowledged views cle
   assert.deepEqual(a.writes.at(-1), { action: 'seen', peer: group.id, id: tab.id, revision: 1 });
 });
 
+test('blocking direct messages keeps shared group tabs but retires private views and pending keyboards', async () => {
+  const keyboard = { ...tab, id: 'kb', surface: 'keyboard', private: true };
+  const page = { ok: true, ack: 0, revision: 1, views: [tab, keyboard], selected: tab.id };
+  const a = client('phone', () => page, group);
+  await a.wake(1);
+  const before = a.app();
+  assert.equal(before.keyboards.length, 1);
+  await a.wake(1, [group, { ...bot, bot: { ...bot.bot, blocked: true } }]);
+  assert.equal(a.app().selected.id, tab.id);
+  assert.equal(a.app().keyboards.length, 0);
+  assert.equal(a.disk.get(group.id).includes('"kb"'), false);
+  await assert.rejects(before.invoke(keyboard, 'add'));
+});
+
 test('withdrawal while invoking suppresses a late result and old renderer callbacks', async () => {
   const pending = Promise.withResolvers();
   const page = { ok: true, ack: 0, revision: 1, views: [tab], selected: null };

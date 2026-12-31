@@ -6,7 +6,8 @@ type Snapshot = { ok: true; revision: number; ack: number; selected: string | nu
 type Local = { page?: Snapshot; edits: BotPreference[] };
 type Peer = Local & {
   id: string;
-  bots: Set<string>;
+  /** Eligible bots in this chat, and whether they may address this member privately. */
+  bots: Map<string, boolean>;
   fresh: boolean;
   seen: Map<string, number>;
   pending?: string;
@@ -69,16 +70,25 @@ function restore(raw?: string): Local {
 }
 
 function targets(directory: Person[]) {
-  const result = new Map<string, Set<string>>();
+  const result = new Map<string, Map<string, boolean>>();
   const blocked = new Set(directory.filter(p => p.bot?.blocked).map(p => p.id));
   for (const person of directory) {
-    if (person.deleted) continue;
+    if (person.deleted || blocked.has(person.id)) continue;
     const members = person.group?.members ?? (person.bot?.assigned ? [person] : []);
-    const bots = members.filter(p => p.bot && !p.deleted && !p.bot.blocked && !blocked.has(p.id) &&
-      (p.bot.status === 'connected' || p.bot.status === 'offline'));
-    if (bots.length) result.set(person.id, new Set(bots.map(bot => bot.id)));
+    const bots = members.filter(p => p.bot && !p.deleted && (p.bot.status === 'connected' || p.bot.status === 'offline'));
+    if (bots.length) result.set(person.id, new Map(bots.map(p => [p.id, !p.bot?.blocked && !blocked.has(p.id)])));
   }
   return result;
+}
+
+// A DM block removes private replies but leaves the bot in the group.
+// Apply to restored data as well as network responses before caching either.
+function restrict(p: Peer, page: Snapshot) {
+  page.views = page.views.filter(v => p.bots.has(v.botId) && (!v.private || p.bots.get(v.botId)) &&
+    (!v.archive || p.id === v.botId));
+  p.edits = p.edits.filter(e => e.seq > page.ack && (e.id === null ||
+    page.views.some(v => v.approved && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
+  p.page = page;
 }
 
 function valid(peer: Peer, view: BotView, admin = false) {
@@ -124,17 +134,25 @@ export function createBotUI(options: Options) {
   function updateDirectory(directory: Person[], cached?: Map<string, string>) {
     const allowed = targets(directory);
     let changed = false;
-    for (const [id, previous] of peers) {
-      const next = allowed.get(id);
-      if (!next || previous.bots.size !== next.size || [...next].some(bot => !previous.bots.has(bot))) {
+    for (const id of peers.keys()) {
+      if (!allowed.has(id)) {
         peers.delete(id);
         options.store.save(id);
         changed = true;
       }
     }
     for (const [id, bots] of allowed) {
-      if (peers.has(id)) continue;
-      peers.set(id, { ...restore(cached?.get(id)), id, bots, fresh: false, seen: new Map(), retryAt: 0 });
+      const old = peers.get(id);
+      if (old && old.bots.size === bots.size && [...bots].every(([key, enabled]) => old.bots.get(key) === enabled)) continue;
+      // Replace the session object to fence late responses under the old policy.
+      const local = old ? { page: old.page, edits: old.edits } : restore(cached?.get(id));
+      const p: Peer = { ...local, id, bots, fresh: false, seen: new Map(), retryAt: 0 };
+      if (local.page) {
+        const size = local.page.views.length;
+        restrict(p, { ...local.page });
+        if (p.page?.views.length !== size) save(p);
+      }
+      peers.set(id, p);
       changed = true;
     }
     if (cached) for (const id of cached.keys()) if (!allowed.has(id)) options.store.save(id);
@@ -142,7 +160,7 @@ export function createBotUI(options: Options) {
   }
 
   function conversation(p: Peer): BotConversation {
-    const visible = p.page?.views.filter(v => p.bots.has(v.botId) && (!v.archive || p.id === v.botId)) ?? [];
+    const visible = p.page?.views ?? [];
     const views = visible.filter(v => v.approved).map(v => {
       const alert = p.edits.find(e => e.action === 'alerts' && e.id === v.id);
       return { ...v, alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
@@ -214,14 +232,12 @@ export function createBotUI(options: Options) {
         p.keyboard = undefined;
       }
     }
-    p.page = page;
+    restrict(p, page);
     // Do not release the transcript read gate on a first response that
     // predates a preference change already advertised on the mailbox.
     p.fresh = p.fresh || page.revision >= (revision ?? 0);
     p.retryAt = 0;
     p.error = undefined;
-    p.edits = p.edits.filter(e => e.seq > page.ack && (e.id === null ||
-      page.views.some(v => v.approved && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
     for (const [id, rev] of p.seen) {
       if (!page.views.some(v => v.id === id && v.revision === rev && v.approved && v.unread)) p.seen.delete(id);
     }
