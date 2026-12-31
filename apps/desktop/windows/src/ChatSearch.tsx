@@ -36,6 +36,7 @@ export function SearchRow({ hit, active, select, scoped }: { scoped?: boolean; h
     if (text) await navigator.clipboard.writeText(text);
   }
   return <button className="win-chat-row win-result"
+    onMouseDown={copy ? event => { if (event.button === 2) event.preventDefault(); } : undefined}
     onContextMenu={copy ? event => {
       event.preventDefault();
       void menu(event.currentTarget, event.clientX, event.clientY).catch(() => {});

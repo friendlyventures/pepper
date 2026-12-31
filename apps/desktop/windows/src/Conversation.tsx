@@ -1222,6 +1222,10 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     <CodeCopy write={writeCode} notice={message => <div role="status" className="chat-copied">{message}</div>}>
     <div className="chat-scroll" role="log" inert={details} data-group={peer.group ? '' : undefined} ref={timeline.list} onScroll={timeline.scroll}
       onWheel={event => { if (event.deltaY) timeline.tookControl(); }}
+      onMouseDownCapture={closeSearch ? event => {
+        // Let the dialog restore the search field, not the underlying link.
+        if (event.button === 2 && (event.target as Element).closest('.chat-bubble')) event.preventDefault();
+      } : undefined}
       data-times={showTimes && !inlineTimes ? '' : undefined}
       onContextMenu={async e => {
         if (selecting) return e.preventDefault();
