@@ -253,8 +253,14 @@ RCT_EXPORT_METHOD(removeRows:(NSArray<NSString *> *)identifiers scene:(NSString 
     [center addObserver:self selector:@selector(interrupted:) name:NSWindowWillStartLiveResizeNotification object:window];
     [center addObserver:self selector:@selector(interrupted:) name:NSWindowDidResignKeyNotification object:window];
     NSString *token = _token;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        if (self->_layout && [self->_token isEqual:token]) [self clear];
+    // Start the stale-capture timeout once the main queue has had a chance
+    // to drain. A slow frame can otherwise expire it before Fabric mounts
+    // the removal. The layout observer still animates at the first commit.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->_layout || ![self->_token isEqual:token]) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (self->_layout && [self->_token isEqual:token]) [self clear];
+        });
     });
 }
 
