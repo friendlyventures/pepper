@@ -1077,10 +1077,16 @@ pub(super) fn queue_refresh(db: &Connection, time: i64) -> Result<()> {
 }
 
 fn refresh_routes(db: &Connection, time: i64, badge_changed: bool) -> Result<()> {
+    // Give a new snapshot its own event so a lost reply cannot hide it.
+    // Repeated reads must not restart the provider's retry timer.
     db.execute(
-        "INSERT OR REPLACE INTO push_jobs(event,device,expires,due,badge_only)
+        "INSERT INTO push_jobs(event,device,expires,due,badge_only)
          SELECT lower(hex(randomblob(32))),device,?1+60000,?1,1 FROM push_routes
-         WHERE (badge=1 AND ?2) OR inbox_key IS NOT NULL",
+         WHERE (badge=1 AND ?2) OR inbox_key IS NOT NULL
+         ON CONFLICT(device) WHERE badge_only=1 DO UPDATE SET
+           event=excluded.event, expires=excluded.expires,
+           due=CASE WHEN push_jobs.expires<=?1 THEN ?1 ELSE max(push_jobs.due,?1) END,
+           attempt=CASE WHEN push_jobs.expires<=?1 THEN 0 ELSE push_jobs.attempt END",
         params![time, badge_changed],
     )?;
     Ok(())
@@ -1183,10 +1189,22 @@ fn finish(db: &Connection, job: Job, status: u16, time: i64) -> Result<()> {
             } else {
                 delay
             };
-            db.execute(
+            let updated = db.execute(
                 "UPDATE push_jobs SET attempt=attempt+1,due=? WHERE event=?",
                 params![time + delay, job.event],
             )?;
+            // A read can replace the refresh while the provider is replying.
+            // Carry only backoff across that replacement, never success or
+            // revocation. A new subscription has its own independent budget.
+            if updated == 0 && job.badge_only {
+                db.execute(
+                    "UPDATE push_jobs SET attempt=attempt+1,due=max(due,?1)
+                     WHERE badge_only=1 AND device=?2 AND EXISTS (
+                       SELECT 1 FROM push_routes WHERE device=?2 AND route=?3 AND credential=?4
+                     )",
+                    params![time + delay, job.device, job.route, job.credential],
+                )?;
+            }
         }
         _ => {
             db.execute("DELETE FROM push_jobs WHERE event=?", [job.event])?;
@@ -2294,6 +2312,35 @@ pub(super) mod tests {
             _ = worker => unreachable!(),
             result = tokio::time::timeout(Duration::from_secs(2), check) => result?,
         }
+        Ok(())
+    }
+
+    #[test]
+    fn new_reads_keep_silent_backoff_without_delaying_alerts() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = pending_messages(root.path(), 1)?;
+        let db = &store.db;
+        let start: i64 = db.query_row("SELECT min(due) FROM push_jobs", [], |row| row.get(0))?;
+        queue_refresh(db, start)?;
+        let update = next(db, start)?.unwrap();
+        assert!(update.badge_only);
+        let stale_event = update.event.clone();
+        // One read replaces the update in flight, another follows the 429.
+        queue_refresh(db, start + 50)?;
+        finish(db, update, 429, start + 100)?;
+        queue_refresh(db, start + 1000)?;
+        let alert = next(db, start + 1000)?.unwrap();
+        assert!(!alert.badge_only);
+        finish(db, alert, 429, start + 1100)?;
+        assert!(next(db, start + 3000)?.is_none());
+        let latest = next(db, start + 3100)?.unwrap();
+        assert!(latest.badge_only);
+        assert_ne!(latest.event, stale_event);
+        assert_eq!(latest.attempt, 1);
+        let event = latest.event.clone();
+        queue_refresh(db, start + 3200)?;
+        finish(db, latest, 204, start + 3300)?;
+        assert_ne!(next(db, start + 3400)?.unwrap().event, event);
         Ok(())
     }
 
