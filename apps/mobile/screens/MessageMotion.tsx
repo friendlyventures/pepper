@@ -494,10 +494,15 @@ function SendOverlay({ id, flight, layout, stage, target, caption, quote, footer
     return captionFlight(height, dest.height, dest.captionHeight, progress.value, captionAfter);
   });
   const cardBody = useAnimatedStyle(() => body.value ? { height: body.value.height } : {});
-  const alignCard = useAnimatedStyle(() => ({ transform: [{ translateY: body.value?.shift ?? 0 }] }));
+  // Fabric may present the overlay one frame before measuring the target.
+  // The trailing caption must not push the host off a compact card then.
+  const alignCard = useAnimatedStyle(() => ({
+    transform: [{ translateY: captionAfter && !destination.value.row ? 8 : body.value?.shift ?? 0 }],
+  }));
   const revealCaption = useAnimatedStyle(() => {
     const portion = body.value?.portion ?? 0;
-    return { opacity: Math.max(0, Math.min(1, (portion - 0.55) / 0.4)), transform: [{ scale: portion }] };
+    return { display: captionAfter && !destination.value.row ? 'none' : 'flex',
+      opacity: Math.max(0, Math.min(1, (portion - 0.55) / 0.4)), transform: [{ scale: portion }] };
   });
   if (emoji) return <>
     {flight.quote && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
