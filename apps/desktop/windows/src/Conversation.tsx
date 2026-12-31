@@ -1288,7 +1288,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}>
         <Glass/><span className="win-chat-photo">
           <Avatar person={peer} size={28}/>
-          <OnlineDot online={contactOnline(peer, chat)} />
+          <OnlineDot online={contactOnline(peer, chat)} portraitSize={28} />
         </span>
         <strong>{peer.name}</strong><ChevronRight size={14}/>
       </button>

@@ -378,7 +378,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
           <Avatar person={peer} size={size}/>
         </button> : <Avatar person={draft === undefined ? peer : { ...peer, photo: draft ?? undefined }}
           size={size}/>}
-        {!kind && !peer.group && <span aria-hidden><OnlineDot online={presence.online}/></span>}
+        {!kind && !peer.group && <span aria-hidden><OnlineDot online={presence.online} portraitSize={size}/></span>}
       </span>
       <div className="win-profile-title">
         <h2 id={titleId} style={{ WebkitLineClamp: page.titleLines }} title={page.title}>{page.title}</h2>

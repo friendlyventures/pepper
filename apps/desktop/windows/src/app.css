@@ -438,6 +438,14 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   pointer-events: none;
 }
 .win-online-dot[aria-hidden=true] { scale: 0; }
+:is(.chat-person, .win-peer-profile > header) .win-online-dot,
+::view-transition-group(profile-presence) {
+  box-sizing: border-box;
+  border: 2px solid var(--background);
+  border-radius: 50%;
+  background: var(--online) padding-box;
+  box-shadow: none;
+}
 /* The rail reserves the right edge for both unread and pin badges. */
 .rail .win-chat-row .win-online-dot { right: auto; left: 2%; }
 @media (prefers-reduced-motion: no-preference) {
@@ -548,20 +556,27 @@ button.win-pending:hover { color: var(--primary); }
   :root:active-view-transition-type(chat-push)::view-transition-new(inbox) { animation-name: chat-enter; }
   :root:active-view-transition-type(chat-pop)::view-transition-new(inbox) { animation-name: list-return; }
   :root:active-view-transition-type(chat-pop)::view-transition-old(inbox) { animation-name: chat-exit; z-index: 1; }
-  /* Lift just the visible header pair out of the pane snapshots. Retained
+  /* Lift just the visible header out of the pane snapshots. Retained
      transcripts and member profiles must never claim the same names. */
   :root:active-view-transition-type(chat-profile) {
     .chat-pane:not([inert]) > :not([inert]) > :is(.chat-person, .win-overview) > .win-chat-photo {
       view-transition-name: profile-photo;
+      /* The profile badge is capped at 12px. Scaling it with the photo
+         shrinks it below the chat badge before the header takes over. */
+      .win-online-dot[aria-hidden=false] { view-transition-name: profile-presence; }
     }
     .chat-pane:not([inert]) > :not([inert]) :is(.chat-person > strong, .win-overview h2) {
       view-transition-name: profile-name;
     }
-    &::view-transition-group(profile-photo), &::view-transition-group(profile-name) {
+    &::view-transition-group(profile-photo), &::view-transition-group(profile-presence), &::view-transition-group(profile-name) {
       animation-duration: var(--chat-slide-duration);
       animation-timing-function: var(--chat-slide-curve);
       z-index: 2;
     }
+    /* Paint the ring at its interpolated bounds instead of stretching
+       and blending two rasterized borders with different diameters. */
+    &::view-transition-group(profile-presence) { z-index: 3; }
+    &::view-transition-image-pair(profile-presence) { opacity: 0; }
     &::view-transition-old(inbox) { animation-name: profile-out; }
     &::view-transition-new(inbox) { animation-name: profile-in; z-index: 1; }
     &::view-transition-image-pair(profile-name) {
