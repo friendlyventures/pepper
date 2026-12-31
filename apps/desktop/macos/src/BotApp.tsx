@@ -1,3 +1,9 @@
+import { useChat } from '../../../mobile/chatContext';
+import type { Person } from '../../../mobile/model';
+import { useAppPage, useAppSettings } from '../../shared/useBotApp';
+import type { ConversationProps } from './Conversation';
+import { ToolbarActions, toolbarCircle } from './ChatToolbar';
+import { GlassButton } from './Glass';
 import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { BotView } from '../../../mobile/botUi';
@@ -6,7 +12,7 @@ import { openLink } from '../../../mobile/links/MessageText';
 import { BotBlocks } from '../../../mobile/screens/BotBlocks';
 import { tabHeight, viewTitle } from '../../shared/botSurfaces';
 import type { BotApp, BotKeyboard } from '../../shared/useBotApp';
-import { Button, Glyph, MacPressable, useColors } from './ui';
+import { Avatar, Button, Glyph, MacPressable, useColors } from './ui';
 
 type Props = { bot: BotApp };
 
@@ -23,7 +29,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
         const host = linkHost(href);
         if (host) openLink({ text: href, href, host, destination: href });
       }}
-      pending={app.pending === view.id} disabled={!!app.pending}
+      pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
       onAction={(id, fields) => app.invoke(view, id, fields)} />}
   </>;
 }
@@ -101,7 +107,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
     <View style={[s.content, { maxWidth: 660, alignSelf: 'center', width: '100%' }]}>
       {!view.approved && <Text style={{ color: c.text }}>Allow {view.botName} to add “{view.title}” to this conversation?</Text>}
       <Surface bot={bot} view={view}/>
-      {view.canApprove && <View style={[s.line, { justifyContent: 'flex-end' }]}>
+      {!app.appOnly && view.canApprove && <View style={[s.line, { justifyContent: 'flex-end' }]}>
         {confirm && <Button label="Cancel" onPress={() => setConfirm(false)} />}
         <Button label={!view.approved ? 'Allow tab' : confirm ? 'Confirm removal' : 'Remove tab'}
           disabled={!!app.pending} danger={view.approved} onPress={() => {
@@ -165,3 +171,80 @@ const s = StyleSheet.create({
   trigger: { position: 'absolute', bottom: 1, right: 2, width: 36, minHeight: 32, paddingHorizontal: 0 },
   keys: { alignSelf: 'center', width: '100%', borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
 });
+
+export function AppSettings({ peer }: { peer: Person }) {
+  const c = useColors();
+  const choices = useAppSettings(useChat(), peer);
+  return <>{choices.map(choice => <View key={choice.key} style={{ gap: 8, padding: 12,
+    backgroundColor: c.surface, borderRadius: 14, marginBottom: 10 }}>
+    <Text style={{ color: c.text, fontWeight: '600' }}>{choice.title}</Text>
+    {choice.review && <Text style={{ color: c.text }}>{choice.message}</Text>}
+    <View style={s.line}>
+      {choice.review && <Button label="Cancel" onPress={choice.cancel}/>}
+      <Button label={choice.label} disabled={choice.disabled} onPress={choice.submit}/>
+    </View>
+    {!!choice.error && <Text accessibilityRole="alert" style={{ color: c.error }}>{choice.error}</Text>}
+  </View>)}</>;
+}
+
+export function AppPage({ peer, destination, active, focused, obscured, forwarding, ref, details, sidebar, back,
+  backLabel, initialPosition, jump, onJump }: ConversationProps) {
+  const c = useColors();
+  const chat = useChat();
+  const { bot, view, updates, unread, update, index, show, toggle, bell, label, title } =
+    useAppPage(chat, peer, destination, active && focused && !obscured && !forwarding);
+  const app = bot.app;
+  React.useEffect(() => { if (jump && view) onJump(true); }, [jump, view, onJump]);
+  React.useImperativeHandle(ref, () => ({
+    position: () => initialPosition, selecting: false, switchBlocked: !!app?.pending,
+    focus() {}, dismissSelection: () => false, finishQuality() {},
+    dismissAction() {
+      if (!update) return false;
+      if (!app?.pending) show();
+      return true;
+    },
+  }));
+  return <View style={{ flex: 1, backgroundColor: c.background }}>
+    <View style={[s.line, { paddingHorizontal: 10, height: 49, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line }]}>
+      {(update || back) && <GlassButton toolbarButton label={update ? 'Back to app' : backLabel || 'Back'}
+        style={toolbarCircle} onPress={update ? () => show() : back} disabled={!!app?.pending}>
+        <Glyph name="chevron.left" color={c.primary}/>
+      </GlassButton>}
+      <GlassButton toolbarButton label={peer.name + (peer.group ? ', group details' : ', profile')} onPress={details}
+        style={[s.line, { flexShrink: 1, height: 36, paddingLeft: 4, paddingRight: 10 }]}>
+        <Avatar person={peer} size={28}/>
+        <View pointerEvents="none" style={{ flexShrink: 1 }}>
+          <Text numberOfLines={1} style={{ color: c.text, fontSize: 13, fontWeight: '600' }}>{peer.name}</Text>
+          {!!title && title !== peer.name && <Text numberOfLines={1} style={{ color: c.muted, fontSize: 11 }}>{title}</Text>}
+        </View>
+        <Glyph name="chevron.right" color={c.muted} size={11}/>
+      </GlassButton>
+      <View style={{ flex: 1 }}/>
+      {!update && !!updates.length && <GlassButton toolbarButton label={label} style={toolbarCircle}
+        onPress={toggle} disabled={!!app?.pending}>
+        <Glyph name="tray" color={c.primary}/>
+        {!!unread && <View pointerEvents="none" style={{ position: 'absolute', right: 4, top: 4,
+          height: 8, width: 8, borderRadius: 4, backgroundColor: c.primary }}/>}
+      </GlassButton>}
+      {view && app && <GlassButton toolbarButton label={bell} style={toolbarCircle} disabled={!!app.pending}
+        onPress={() => app.alerts(view, !view.alerts)}>
+        <Glyph name={view.alerts ? 'bell' : 'bell.slash'} color={c.primary}/>
+      </GlassButton>}
+      <ToolbarActions sidebar={sidebar}/>
+    </View>
+    {!view ? <Text accessibilityRole="progressbar" style={{ color: c.muted, padding: 16 }}>Loading…</Text> : <>
+      <View style={{ flex: 1, display: update ? 'none' : 'flex' }}>
+        <Page bot={bot} view={view}/>
+      </View>
+      {update && <ScrollView key={update.id} style={{ flex: 1 }} contentContainerStyle={[s.content, { alignItems: 'center' }]}>
+        {updates.length > 1 && <View style={s.line}>
+          <Button label="Newer" disabled={!index || !!app?.pending} onPress={() => show(updates[index - 1])}/>
+          <Text style={{ color: c.muted }}>{index + 1} of {updates.length}</Text>
+          <Button label="Older" disabled={index === updates.length - 1 || !!app?.pending} onPress={() => show(updates[index + 1])}/>
+        </View>}
+        <View style={{ width: '100%', maxWidth: 410 }}><BotCard bot={bot} view={update}/></View>
+      </ScrollView>}
+      {!!app?.error && <Text accessibilityRole="alert" style={{ color: c.error, padding: 8 }}>{app.error}</Text>}
+    </>}
+  </View>;
+}

@@ -4,7 +4,7 @@ import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
 import { LocationCard, LocationViewer, MapPreviewsEnabled } from './Location';
 import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
+import { Bell, BellOff, Inbox, ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
@@ -51,8 +51,8 @@ import { OverlayScrollbar } from './OverlayScrollbar';
 import { Avatar, OnlineDot } from './Avatar';
 import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
-import { tabHeight, withBotCards, type ChatEvent, type BotDestination } from '../../shared/botSurfaces';
-import { useBotApp } from '../../shared/useBotApp';
+import { appRoute, tabHeight, withBotCards, type ChatEvent, type BotDestination } from '../../shared/botSurfaces';
+import { useAppPage, useBotApp } from '../../shared/useBotApp';
 import { BotPanel, BotCard, Surface } from './BotApp';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
@@ -982,7 +982,82 @@ type Props = {
 };
 
 export function Conversation(props: Props) {
+  const route = appRoute(useChat(), props.peer);
+  if (route) return <AppPage key={route === 'loading' ? 'waiting' : route.id} {...props}/>;
   return <Thread key={props.peer.id} {...props} />;
+}
+
+function AppPage({ peer, destination, back, sidebar, covered, focused, obscured, target, handled, visit,
+  messageMember }: Props) {
+  const chat = useChat();
+  const [details, setDetails] = useState(false);
+  const { bot, view, updates, unread, update, index, show, toggle, bell, label, title } =
+    useAppPage(chat, peer, destination, focused && !details && !covered && !obscured);
+  const app = bot.app;
+  useLayoutEffect(() => setDetails(false), [visit, destination]);
+  useEffect(() => { if (target && view) handled(); }, [target, view, handled]);
+  useLayoutEffect(() => {
+    if (details || !update || covered || obscured) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') ||
+          (event.target instanceof Element && event.target.closest('.win-sidebar'))) return;
+      if (event.key === 'Escape' || event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
+        event.preventDefault();
+        if (!app?.pending) show();
+      }
+    }
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [details, update, covered, obscured, app, show]);
+
+  return <section className="chat-pane" aria-label={peer.name} inert={covered} style={desktopChatStyle}
+    data-switch-blocked={!!app?.pending || undefined}>
+    <header className="chat-head" inert={details}>
+      {(back || update) && <button className="chat-back chat-round chat-glass" disabled={!!app?.pending}
+        aria-label={update ? 'Back to app' : back?.label} onClick={update ? () => show() : back?.onClick}>
+        <Glass/><ChevronLeft size={18}/>
+        {!update && back?.badge && <span className="win-badge" aria-hidden>{back.badge}</span>}
+      </button>}
+      <button className="chat-person chat-glass" title={peer.group ? 'Group details' : 'View profile'}
+        onClick={() => navigatePane('detail', true, () => setDetails(true), true)}>
+        <Glass/><span className="win-chat-photo"><Avatar person={peer} size={28}/></span>
+        <span className="chat-identity"><strong>{peer.name}</strong>
+          {title && title !== peer.name && <small className="win-truncate">{title}</small>}
+        </span>
+        <ChevronRight size={14}/>
+      </button>
+      {!update && !!updates.length && <button className="chat-round chat-glass bot-updates"
+        aria-label={label} title={label} disabled={!!app?.pending} onClick={toggle}>
+        <Glass/><Inbox size={17}/>{!!unread && <i/>}
+      </button>}
+      {view && app && <button className="chat-round chat-glass" aria-label={bell} title={bell}
+        disabled={!!app.pending} onClick={() => app.alerts(view, !view.alerts)}>
+        <Glass/>{view.alerts ? <Bell size={17}/> : <BellOff size={17}/>}
+      </button>}
+      <ToolbarActions sidebar={sidebar}/>
+    </header>
+    <div className="bot-app" inert={details}>
+      {!view ? <div role="status" className="bot-content">Loading…</div> : <>
+        <div className="bot-page" role="region" aria-label={view.title} tabIndex={0} inert={!!update}
+          style={update ? { visibility: 'hidden' } : undefined}>
+          <div className="bot-content"><Surface bot={bot} view={view}/></div>
+        </div>
+        {update && <section className="bot-page bot-reader" key={update.id} aria-label="Updates" tabIndex={0}>
+          <div className="bot-content">
+            {updates.length > 1 && <div className="bot-heading">
+              <button disabled={!index || !!app?.pending} onClick={() => show(updates[index - 1])}>Newer</button>
+              {index + 1} of {updates.length}
+              <button disabled={index === updates.length - 1 || !!app?.pending} onClick={() => show(updates[index + 1])}>Older</button>
+            </div>}
+            <BotCard bot={bot} view={update} visible={!details && !covered}/>
+          </div>
+        </section>}
+      </>}
+      {app?.error && <div role="alert" className="bot-alert">{app.error}</div>}
+    </div>
+    {details && <PeerProfile peer={peer} sidebar={sidebar} messageMember={messageMember}
+      close={() => navigatePane('detail', false, () => setDetails(false), true)}/>}
+  </section>;
 }
 
 function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, publishSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {

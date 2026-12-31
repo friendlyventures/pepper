@@ -111,3 +111,12 @@
   animation: chat-pop .16s ease-out;
 }
 .bot-keys > * { flex-shrink: 0; }
+
+.bot-setting { padding: 12px; margin-bottom: 10px; background: var(--surface); border-radius: 14px; }
+.bot-setting .win-buttons { margin-top: 8px; }
+.bot-updates { position: relative; }
+.bot-updates i { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; background: var(--primary); border-radius: 50%; }
+.bot-reader { position: absolute; inset: 0; }
+.bot-reader .bot-content { max-width: 438px; }
+.bot-reader button:disabled { opacity: .55; }
+.bot-app .bot-alert { position: relative; }

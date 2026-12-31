@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { archiveLookup, selectedTab, withBotCards } from './botSurfaces.ts';
+import { appRoute, archiveLookup, botKey, managedApps, selectedTab, withBotCards } from './botSurfaces.ts';
 
 test('targeted opens do not replace the last chosen tab and a revoked target falls back to Chat', () => {
   const tabs = [{ id: 'feeds' }, { id: 'sales' }];
@@ -33,4 +33,32 @@ test('independent cards stay in chronological order beside call events without b
   assert.deepEqual(tail, []);
   assert.deepEqual(source.before.get(rows[1]), [call]);
   assert.deepEqual(withBotCards(source, cards, { rows }).tail, [cards[3]]);
+});
+
+test('an advertised app stays optional until authorized, then overrides navigation even offline', () => {
+  const peer = { id: 'group', group: { creator: 'me', members: [{ id: 'sales', bot: {} }] } };
+  const view = { id: 'page', supportsAppOnly: true, approved: true, canApprove: true };
+  const app = { tabs: [view], loading: true };
+  const chat = { account: { id: 'me' }, connection: 'online', botUI: { forPeer: () => app } };
+  assert.equal(appRoute(chat, peer), 'loading');
+  app.loading = false;
+  assert.equal(appRoute(chat, peer), undefined);
+  assert.deepEqual(managedApps(chat, peer), [view]);
+  assert.deepEqual(managedApps({ ...chat, account: { id: 'other' } }, peer), []);
+  app.appOnly = view;
+  chat.connection = 'offline';
+  app.loading = true;
+  assert.equal(appRoute(chat, peer), view);
+  assert.equal(selectedTab(app, { peer: peer.id, view: 'private' }), view);
+  delete app.appOnly;
+  assert.equal(appRoute(chat, peer), undefined);
+});
+
+test('unchanged form updates keep their identity, while another audience or new content resets it', () => {
+  const key = (peer, contentVersion, revision) => botKey('me', peer, {
+    id: 'feed', surface: 'tab', botId: 'rss', contentVersion, revision,
+  });
+  assert.equal(key('group', 1, 1), key('group', 1, 2));
+  assert.notEqual(key('group', 1, 2), key('group', 3, 3));
+  assert.notEqual(key('group', 1, 2), key('other', 1, 2));
 });

@@ -5,9 +5,9 @@ import { splitPinned } from '../../mobile/pins';
 // Keyboard shortcuts, search recents, the rail and the full list all use
 // the same order. A pin stays in its slot as new messages arrive.
 export function inboxChats(contacts: Person[], messages: Message[], pinned: readonly string[] | undefined, local: string,
-  drafts?: ChatsProps['composerDrafts']) {
+  drafts?: ChatsProps['composerDrafts'], botUI?: ChatsProps['botUI']) {
   const { latest, rows } = chatRecents(contacts, messages, local);
-  const visible = listChats(rows, messages, pinned, drafts);
+  const visible = listChats(rows, messages, pinned, drafts, botUI);
   const { favorites, remaining } = splitPinned(visible, pinned);
   return { latest, favorites, remaining, sorted: [...favorites, ...remaining] };
 }

@@ -1,16 +1,34 @@
 import type { BotConversation, BotView } from '../../mobile/botUi';
-import type { Message } from '../../mobile/model';
+import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { CallRecord } from '../../mobile/calling';
 
 export const tabHeight = 40;
 export type BotDestination = { peer: string; view?: string };
 
+// Resolve the route before mounting transcript effects (read, drop, shortcuts).
+export function appRoute(chat: ChatsProps, peer: Person) {
+  if (peer.deleted || !(peer.bot || peer.group) || chat.connection === 'revoked') return;
+  const app = chat.botUI?.forPeer(peer.id);
+  if (app?.appOnly) return app.appOnly;
+  if (!peer.bot && !peer.group?.members.some(person => !!person.bot)) return;
+  if ((chat.connection === 'online' || chat.connection === 'connecting') &&
+      (!chat.botUI || (app?.loading && !app.error))) return 'loading';
+}
+
+export function managedApps(chat: ChatsProps, peer: Person) {
+  if (!peer.group || peer.deleted || peer.group.creator !== chat.account.id) return [];
+  const app = chat.botUI?.forPeer(peer.id);
+  return (app?.tabs ?? []).filter(view => view.canApprove && view.approved && view.supportsAppOnly &&
+    (!app?.appOnly || app.appOnly.id === view.id));
+}
+
 export function selectedTab(app?: BotConversation, destination?: BotDestination) {
+  if (app?.appOnly) return app.appOnly;
   return destination ? app?.tabs.find(tab => tab.id === destination.view) : app?.selected;
 }
 
 export function botKey(account: string, peer: string, view: BotView) {
-  return JSON.stringify([account, peer, view.botId, view.surface, view.id, view.revision]);
+  return JSON.stringify([account, peer, view.botId, view.surface, view.id, view.contentVersion ?? view.revision]);
 }
 
 export function viewTitle(view: BotView, group: boolean) {

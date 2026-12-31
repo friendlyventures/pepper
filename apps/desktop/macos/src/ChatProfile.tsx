@@ -1,3 +1,4 @@
+import { AppSettings } from './BotApp';
 import { BotProfile, useBotBack } from '../../shared/native/Bots';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, FlatList, Image, NativeModules, ScrollView, StyleSheet, Text, View, type ViewToken } from 'react-native';
@@ -239,6 +240,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
 }) {
   const c = useColors();
   const chat = useChat();
+  const appOnly = chat.botUI?.forPeer(peer.id)?.appOnly;
   const { groups } = chat;
   const action = useAction();
   const photo = usePhotoEditor(peer, groups && peer.group?.photoVersion !== undefined
@@ -253,11 +255,12 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
   if (member) page.back = 'Back to group';
   const categories = profileCategories(counts);
   return <View style={s.fill}>
-    <Header overview={!member && !peer.saved && !peer.deleted} mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={direct ? undefined : search} presence={presence} reduceMotion={reduceMotion} photoControls={photo.controls} />
+    <Header overview={!member && !peer.saved && !peer.deleted} mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={appOnly || direct ? undefined : search} presence={presence} reduceMotion={reduceMotion} photoControls={photo.controls} />
     {action.feedback && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{action.feedback}</View>}
     <ScrollView style={styles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
-      {!limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
+      {!member && peer.group && <AppSettings peer={peer}/>}
+      {!appOnly && !limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
       {!!page.bio && <View style={{ padding: 12, gap: 4 }}>
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>
@@ -265,7 +268,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
       {peer.bot && <BotProfile chat={chat} person={peer} groupId={groupId} c={c} Button={Button} edit={editor?.start} />}
       {member && groupId && message && !peer.bot &&
         <GroupConnection key={groupId + ':' + peer.id} peer={peer} groupId={groupId} message={message} />}
-      {limited ? null : loading ? <ActivityIndicator color={c.muted} /> : categories.map(({ kind, label }) => {
+      {appOnly || limited ? null : loading ? <ActivityIndicator color={c.muted} /> : categories.map(({ kind, label }) => {
         return <MacPressable key={kind} accessibilityRole="button" accessibilityLabel={label}
           onPress={() => open(kind)} highlight={c.surface} style={[s.row, styles.category]}>
           <Glyph name={icons[kind]} size={19} color={c.text} />
@@ -273,7 +276,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
           <Glyph name="chevron.right" size={11} color={c.muted} />
         </MacPressable>;
       })}
-      {!peer.bot && !limited && !loading && !categories.length && <View style={{ padding: 12 }}>
+      {!appOnly && !peer.bot && !limited && !loading && !categories.length && <View style={{ padding: 12 }}>
         <Note>{page.empty}</Note>
       </View>}
       {children}

@@ -1,3 +1,5 @@
+import { appInbox } from '../../../mobile/groups';
+import { appRoute } from '../../shared/botSurfaces';
 import type { SearchActions } from '../../shared/searchActions';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
@@ -167,7 +169,8 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   const chat = useChat();
   const { setPinned } = chat;
   const timestamp = useChatTimestamp();
-  const time = last && timestamp(chatActivityAt(last));
+  const app = appInbox(chat, person.id);
+  const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const menuId = 'chat-menu:' + React.useId();
@@ -503,8 +506,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const visit = useMemo(() => Symbol(), [panel, selected, invitation]);
   const navigation = useRef(visit);
   useLayoutEffect(() => { navigation.current = visit; }, [visit]);
-  const { latest, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts),
-    [contacts, messages, chat.pinned, account.id, chat.composerDrafts]);
+  const { latest, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
+    [contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI]);
   const recent = useMemo(() => sorted.map(person => ({
     key: person.id, person, title: person.name, snippet: '',
   })), [sorted]);
@@ -710,7 +713,12 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (layout === 'split') search.current?.focus();
     else search.current?.blur();
   }
+  const appRouteActive = !!current && !!chat.botUI?.forPeer(current.id)?.appOnly;
+  useLayoutEffect(() => {
+    if (scope && appRouteActive) stopSearch();
+  }, [appRouteActive, scope]);
   function find(peer?: string) {
+    if (peer && current && appRoute(chat, current)) return;
     if (conversation.current?.selecting) return;
     // Global search replaces the transcript in narrow windows. Restore its
     // reading anchor when Escape returns to the same chat.

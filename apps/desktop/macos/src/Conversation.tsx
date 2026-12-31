@@ -38,9 +38,9 @@ import { linkTextFrame, linkTransform, emojiFrame, EmojiGlyph, EmojiQuoteBackgro
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
-import { tabHeight, withBotCards, type BotDestination, type ChatEvent, type Timeline } from '../../shared/botSurfaces';
+import { appRoute, tabHeight, withBotCards, type BotDestination, type ChatEvent, type Timeline } from '../../shared/botSurfaces';
 import { useBotApp, useBotKeyboard } from '../../shared/useBotApp';
-import { BotPanel, BotKeys, BotCard, KeyboardButton, Surface } from './BotApp';
+import { AppPage, BotPanel, BotKeys, BotCard, KeyboardButton, Surface } from './BotApp';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
@@ -1053,8 +1053,14 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   return { Cell, waiting, metrics, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
 }
 
-export function Conversation({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, backLabel, underMenu, details, sidebar, ref,
-  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: {
+export function Conversation(props: ConversationProps) {
+  const chat = useChat();
+  const route = appRoute(chat, props.peer);
+  if (route) return <AppPage key={route === 'loading' ? 'waiting' : route.id} {...props}/>;
+  return <Transcript {...props}/>;
+}
+
+export type ConversationProps = {
   openQuality: (request: QualityRequest) => void;
   preview: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions; closeSearch: () => void;
   searchMatch?: { message: Message; term: string };
@@ -1067,7 +1073,10 @@ export function Conversation({ peer, destination, active: visible, focused: wind
   notificationVisit: number;
   find: () => void; searchActive: boolean; jump?: { message: Message; media?: boolean }; onJump: (found: boolean) => void;
   narrow: boolean; initialWidth: number; back?: () => void; details: () => void; sidebar?: SidebarAction; ref: React.Ref<ConversationHandle>;
-}) {
+};
+
+function Transcript({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, backLabel, underMenu, details, sidebar, ref,
+  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: ConversationProps) {
   const c = useColors();
   const chat = useChat();
   const dark = isDarkTheme(useAppearance().active);

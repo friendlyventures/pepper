@@ -1,3 +1,6 @@
+import { useChat } from '../../../mobile/chatContext';
+import type { Person } from '../../../mobile/model';
+import { useAppSettings } from '../../shared/useBotApp';
 import { Bell, BellOff, ChevronDown, Keyboard, LockKeyhole } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BotView } from '../../../mobile/botUi';
@@ -16,7 +19,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
     {view.private && <span className="bot-private"><LockKeyhole size={12}/>Only you</span>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
       onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
-      pending={app.pending === view.id} disabled={!!app.pending}
+      pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
       onAction={(id, fields) => app.invoke(view, id, fields)} />}
     {error && <span role="alert">{error}</span>}
   </>;
@@ -26,7 +29,7 @@ export function BotCard({ bot, view, visible }: Props & { view: BotView; visible
   const ref = useRef<HTMLElement>(null);
   const [inside, setInside] = useState(false);
   useLayoutEffect(() => {
-    if (!view.unread || !visible) return;
+    if (bot.app?.appOnly || !view.unread || !visible) return;
     const node = ref.current!;
     const root = node.closest<HTMLElement>('.chat-scroll')!;
     let observer: IntersectionObserver;
@@ -45,7 +48,7 @@ export function BotCard({ bot, view, visible }: Props & { view: BotView; visible
     const footer = root.parentElement?.querySelector('.chat-foot');
     if (footer) size.observe(footer);
     return () => { observer?.disconnect(); size.disconnect(); setInside(false); };
-  }, [visible, view.unread]);
+  }, [bot.app?.appOnly, visible, view.unread]);
   useMarkView(bot.app, view, visible && inside);
   return <article className="bot-card" ref={ref} inert={!visible}>
     <div className="bot-heading"><strong>{view.botName}</strong>
@@ -136,4 +139,19 @@ export function BotKeys({ bot, keys, close, focused }: Props & { keys: BotKeyboa
     {view ? <Surface bot={bot} view={view}/> : bot.app!.keyboards.map(item =>
       <button className="bot-choice" key={item.id} onClick={() => keys.pick(item.id)}>{viewTitle(item, true)}</button>)}
   </section>;
+}
+
+export function AppSettings({ peer }: { peer: Person }) {
+  const choices = useAppSettings(useChat(), peer);
+  return <>{choices.map(choice => <section key={choice.key} className="bot-setting">
+    <strong>{choice.title}</strong>
+    {choice.review && <p>{choice.message}</p>}
+    <div className="win-buttons">
+      {choice.review && <button className="win-action" onClick={choice.cancel}>Cancel</button>}
+      <button className="win-action" disabled={choice.disabled} onClick={choice.submit}>
+        {choice.label}
+      </button>
+    </div>
+    {choice.error && <p role="alert">{choice.error}</p>}
+  </section>)}</>;
 }

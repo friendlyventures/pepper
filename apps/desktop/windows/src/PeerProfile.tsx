@@ -1,3 +1,4 @@
+import { AppSettings } from './BotApp';
 import { navigatePane } from './navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Camera, ChevronLeft, ChevronRight, File, Headphones, Image, Link2, Mic, PanelLeft, Phone, Search, Video, X } from 'lucide-react';
@@ -197,16 +198,17 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   messageMember?: (id: string) => void;
   groupId?: string;
   find?: () => void; member?: 'contact' | 'member';
-  peer: Person; open: (selection: PhotoSelection & { profilePeer: string }) => void; close: () => void;
+  peer: Person; open?: (selection: PhotoSelection & { profilePeer: string }) => void; close: () => void;
 }) {
   const chat = useChat();
+  const appOnly = chat.botUI?.forPeer(peer.id)?.appOnly;
   const { working, perform, feedback, clearFeedback } = useAction();
   const editor = useBotProfileEditor(chat, peer);
   const editing = editor?.editing;
   const wasEditing = useRef(false);
   const groups = chat.groups;
   const direct = member !== 'member' && isCallContact(chat, peer);
-  const profileFind = direct || peer.deleted ? undefined : find;
+  const profileFind = appOnly || direct || peer.deleted ? undefined : find;
   const presence = useProfilePresence(peer, chat);
   const profile = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -229,7 +231,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const size = overview ? chatToolbar.profilePhoto : 42;
   const [linkError, setLinkError] = useState(false);
   const { counts, items, more, loadMore, loading } = useSharedMedia(member === 'member' ? '' : peer.id, chat, kind);
-  const rows = profileCategories(counts);
+  const rows = appOnly || !open ? [] : profileCategories(counts);
   const currentJump = useRef(showInChat);
   useLayoutEffect(() => { currentJump.current = showInChat; }, [showInChat]);
   function menu(message: Message): MediaMenu | undefined {
@@ -396,7 +398,8 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
     <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
       <OverlayScrollbar/>
       <div className="win-profile-body" data-overview={!kind || undefined}>
-        {!kind && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile" search={find}/>}
+        {!kind && !member && peer.group && <AppSettings peer={peer}/>}
+        {!kind && !appOnly && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile" search={find}/>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&
           <GroupConnection key={groupId + ':' + peer.id} groupId={groupId} peer={peer} message={messageMember}/>}
@@ -414,7 +417,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
               <Icon size={19} strokeWidth={1.7}/>{label}<ChevronRight size={14}/>
             </button>;
           })}
-          {!rows.length && !peer.bot && <p>{page.empty}</p>}
+          {!appOnly && !rows.length && !peer.bot && <p>{page.empty}</p>}
           {peer.group && chat.groups && <GroupMembers peer={{ ...peer, group: peer.group }}
             actions={chat.groups} close={close} openMember={(id, button) => {
               row.current = button;
@@ -437,7 +440,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
                   <span>{author && <bdi className="win-truncate">{author}</bdi>}<time>{posted.format(message.createdAt)}</time></span>
                 </div>;
               }
-              return message.image && <BubblePhoto key={key} message={message} menu={menu(message)}
+              return open && message.image && <BubblePhoto key={key} message={message} menu={menu(message)}
                 open={selection => open({ ...selection, profilePeer: peer.id })}/>;
             })}
           </div>
