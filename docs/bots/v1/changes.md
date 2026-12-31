@@ -2,6 +2,10 @@
 
 This page tracks changes to the bot protocol. For any connection, use [`ready.capabilities`](https://docs.peppermessenger.com/bots/v1/protocol.md#capabilities) to decide which operations your worker can call.
 
+## December 31, 2026
+
+Workers can negotiate [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) to publish persistent tabs, interactive messages and keyboards, receive form submissions and send private results inside a group.
+
 ## December 26, 2026
 
 Workers can send a [transparent PNG](https://docs.peppermessenger.com/bots/v1/protocol.md#owner-photos) in private replies and alerts to the node owner when the node advertises `photoPng`. The upload and receipt format is the same as for JPEG.

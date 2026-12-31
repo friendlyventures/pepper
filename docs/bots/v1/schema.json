@@ -52,6 +52,157 @@
       "pattern": "\\S",
       "maxLength": 4000,
       "description": "Enforce 4,000 UTF-8 bytes separately."
+    },
+    "uiKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
+      "not": {"enum": ["__proto__", "constructor", "prototype"]}
+    },
+    "uiLabel": {"type": "string", "maxLength": 256, "pattern": "\\S"},
+    "uiTarget": {
+      "oneOf": [
+        {"const": "owner"},
+        {"$ref": "#/$defs/destinationId"},
+        {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"}
+      ]
+    },
+    "uiRequest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "uiSurface": {"enum": ["message", "tab", "keyboard"]},
+    "uiBlock": {
+      "description": "Up to 128 blocks across the whole view, four levels deep. Byte limits and field uniqueness are checked separately.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "text"},
+            "text": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
+            "style": {"enum": ["title", "body", "caption", "success", "error"]}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "blocks"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["row", "stack", "grid"]},
+            "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {"type": {"const": "divider"}}
+        },
+        {
+          "type": "object",
+          "required": ["type", "label", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "metric"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "value": {"$ref": "#/$defs/uiLabel"},
+            "detail": {"$ref": "#/$defs/uiLabel"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "label", "values"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "chart"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "values": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "number"}},
+            "labels": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/uiLabel"}}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "label", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "progress"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "value": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "label", "actionId"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "button"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "actionId": {"$ref": "#/$defs/uiKey"},
+            "style": {"enum": ["primary", "secondary", "destructive"]},
+            "confirm": {"$ref": "#/$defs/uiLabel"},
+            "disabled": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "label", "url"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "link"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "url": {
+              "type": "string",
+              "maxLength": 2048,
+              "format": "uri",
+              "pattern": "^https://[^/?#@]+(?:[/?#]|$)"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "id", "label"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "input"},
+            "id": {"$ref": "#/$defs/uiKey"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "placeholder": {"$ref": "#/$defs/uiLabel"},
+            "value": {"type": "string", "maxLength": 4096},
+            "required": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "id", "label", "options"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "choice"},
+            "id": {"$ref": "#/$defs/uiKey"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "required": ["id", "label"],
+                "additionalProperties": false,
+                "properties": {"id": {"$ref": "#/$defs/uiKey"}, "label": {"$ref": "#/$defs/uiLabel"}}
+              }
+            },
+            "value": {"$ref": "#/$defs/uiKey"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "id", "label"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "toggle"},
+            "id": {"$ref": "#/$defs/uiKey"},
+            "label": {"$ref": "#/$defs/uiLabel"},
+            "value": {"type": "boolean"}
+          }
+        }
+      ]
     }
   },
   "oneOf": [
@@ -79,7 +230,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1, reactions, edit or delete independently on each connection. Check ready before use."
         }
       }
     },
@@ -444,6 +595,86 @@
             "unavailable"
           ]
         }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "target", "surface", "viewId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "withdraw"},
+        "requestId": {"$ref": "#/$defs/uiRequest"},
+        "target": {"$ref": "#/$defs/uiTarget"},
+        "surface": {"$ref": "#/$defs/uiSurface"},
+        "viewId": {"$ref": "#/$defs/uiKey"}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "target", "view"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "ui"},
+        "requestId": {"$ref": "#/$defs/uiRequest"},
+        "target": {"$ref": "#/$defs/uiTarget"},
+        "view": {
+          "type": "object",
+          "required": ["id", "surface", "title", "fallback", "blocks"],
+          "additionalProperties": false,
+          "properties": {
+            "id": {"$ref": "#/$defs/uiKey"},
+            "surface": {"$ref": "#/$defs/uiSurface"},
+            "title": {"$ref": "#/$defs/uiLabel"},
+            "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
+            "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}},
+            "open": {"type": "boolean"}
+          }
+        },
+        "notify": {"type": "boolean"}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "revision"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "published"},
+        "requestId": {"$ref": "#/$defs/uiRequest"},
+        "revision": {"type": "integer", "minimum": 1}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "requestId", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "rejected"},
+        "requestId": {"$ref": "#/$defs/uiRequest"},
+        "code": {"enum": ["invalid", "forbidden"]}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "kind", "eventId", "owner", "senderId", "chatId", "viewId", "surface", "revision", "actionId", "fields", "actorGrant"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "event"},
+        "kind": {"const": "action"},
+        "eventId": {"$ref": "#/$defs/eventId"},
+        "owner": {"type": "boolean"},
+        "senderId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
+        "chatId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
+        "viewId": {"$ref": "#/$defs/uiKey"},
+        "surface": {"$ref": "#/$defs/uiSurface"},
+        "revision": {"type": "integer", "minimum": 1},
+        "actionId": {"$ref": "#/$defs/uiKey"},
+        "fields": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/uiKey"},
+          "additionalProperties": {"type": "string", "maxLength": 4096}
+        },
+        "actorGrant": {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"},
+        "destinationId": {"$ref": "#/$defs/destinationId"}
       }
     }
   ]
