@@ -73,6 +73,7 @@ struct State {
     phase: Phase,
     id: Option<String>,
     peer: Option<String>,
+    video: bool,
     decision: Decision,
     voice: Option<(u64, Arc<Call>)>,
 }
@@ -185,6 +186,7 @@ fn start(owner: Owner, expires: u64) -> Option<u64> {
             phase: Phase::Resolving,
             id: None,
             peer: None,
+            video: false,
             decision: Decision::Wait,
             voice: None,
         }),
@@ -217,7 +219,16 @@ pub fn status(handle: u64) -> Option<String> {
         s.finish();
     }
     let state = s.state.lock().ok()?;
-    Some(serde_json::json!({"state":state.phase,"callId":state.id,"peer":state.peer,"expiresAt":s.gate.expires.load(SeqCst)}).to_string())
+    Some(
+        serde_json::json!({
+            "state": state.phase,
+            "callId": state.id,
+            "peer": state.peer,
+            "video": state.video,
+            "expiresAt": s.gate.expires.load(SeqCst)
+        })
+        .to_string(),
+    )
 }
 
 // Platform proof means CallKit accepted this incoming call or Android

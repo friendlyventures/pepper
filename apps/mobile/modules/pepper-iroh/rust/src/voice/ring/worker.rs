@@ -348,6 +348,7 @@ impl Owner {
             let mut state = s.state.lock().ok()?;
             state.id = Some(id.clone());
             state.peer = Some(active.peer);
+            state.video = active.mode == OfferMode::Video;
             if state.decision == Decision::Wait {
                 state.phase = Phase::Ringing;
             }
