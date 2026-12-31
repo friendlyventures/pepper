@@ -1470,6 +1470,8 @@ export function Conversation({ peer, destination, active: visible, focused: wind
     const text = editing?.body ?? drafts.get(peer.id)?.text ?? '';
     if (!text) return;
     const range = editing ? { start: text.length, end: text.length } : restoredSelection(drafts, peer.id, text);
+    // AppKit need not echo a programmatic selection before the next Back.
+    if (!editing) selection.current = range;
     field.current?.setSelection(range.start, range.end);
   }, [editing, drafts, peer.id]);
   function endEdit() {
