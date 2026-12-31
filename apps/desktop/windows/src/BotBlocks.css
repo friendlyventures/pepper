@@ -34,11 +34,46 @@
   border-radius: 14px;
 }
 .bot-blocks .bb-value { font-size: 21px; letter-spacing: -.45px; font-variant-numeric: tabular-nums; line-height: 1.25; }
-.bot-blocks .bb-plot { height: 90px; margin: 6px 0; position: relative; display: flex; justify-content: space-around; }
+.bot-blocks .bb-chart-title { flex-wrap: wrap; }
+.bot-blocks .bb-chart-title > span:last-child { color: var(--primary); font-weight: 600; }
+.bot-blocks .bb-plot { margin-top: 6px; position: relative; display: flex; }
 .bot-blocks .bb-baseline { position: absolute; width: 100%; height: 1px; background: var(--line); }
-.bot-blocks .bb-column { flex: 1; position: relative; max-width: 36px; }
-.bot-blocks .bb-column > span { position: absolute; width: 100%; border-radius: 4px; left: 0; }
-.bot-blocks .bb-column:not(:last-child):not(:hover) > span { opacity: .7; }
+.bot-blocks .bb-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.bot-blocks .bb-column[aria-pressed=true] { color: var(--primary); }
+.bot-blocks .bb-bar { width: 100%; position: relative; max-width: 36px; height: 90px; }
+.bot-blocks .bb-bar > span { position: absolute; width: 100%; border-radius: 4px; left: 0; }
+.bot-blocks .bb-column[aria-pressed=false]:not(:hover) .bb-bar > span { opacity: .6; }
+.bot-blocks .bb-section {
+  min-height: 32px;
+  text-align: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.bot-blocks .bb-section:hover { color: var(--primary); }
+.bot-blocks .bb-section::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-top: 2px solid var(--muted);
+  border-right: 2px solid var(--muted);
+  transform: rotate(45deg);
+}
+.bot-blocks .bb-section[aria-expanded=true]::after { transform: rotate(135deg); }
+.bot-blocks .bb-field > .bb-control:only-child { flex-grow: 1; }
 .bot-blocks .bb-track, .bot-blocks .bb-track > div { height: 7px; border-radius: 4px; background: var(--line); }
 .bot-blocks .bb-track > div { background: var(--primary); }
 .bot-blocks .bb-control {

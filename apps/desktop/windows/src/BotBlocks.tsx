@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { linkHost, type BotBlock } from '../../../mobile/botBlock';
-import { chartBars, useBotBlocks, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { useBotChart, useBotBlocks, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import './BotBlocks.css';
 
 export function BotBlocks(props: BotBlocksProps) {
@@ -11,6 +12,8 @@ export function BotBlocks(props: BotBlocksProps) {
 
 function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
   switch (block.type) {
+    case 'section':
+      return <Section block={block} path={path} form={form} />;
     case 'stack': case 'row': case 'grid':
       return <div className={'bb-' + block.type}>
         {block.blocks.map((child, i) => <Block key={i} block={child} path={path + '.' + i} form={form} />)}
@@ -26,23 +29,8 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
         <strong className="bb-value">{block.value}</strong>
         {block.detail && <span className="bb-caption">{block.detail}</span>}
       </div>;
-    case 'chart': {
-      const { bars, baseline, description } = chartBars(block);
-      return <div className="bb-panel" role="img" aria-label={description}>
-        <span className="bb-caption">{block.label}</span>
-        <div className="bb-plot" style={{ gap: bars.length <= 20 ? 3 : 0 }}>
-          <span className="bb-baseline" style={{ bottom: baseline + '%' }} />
-          {bars.map(({ height, bottom, title }, i) => <span key={i} title={title} className="bb-column">
-            <span style={{ bottom: bottom + '%', height: height + '%',
-              background: block.values[i] < 0 ? 'var(--muted)' : 'var(--primary)' }} />
-          </span>)}
-        </div>
-        <div className="bb-axis bb-caption">
-          <span>{bars[0].title}</span>
-          {bars.length > 1 && <span>{bars[bars.length - 1].title}</span>}
-        </div>
-      </div>;
-    }
+    case 'chart':
+      return <Chart block={block} />;
     case 'progress': {
       const percent = Math.round(block.value * 100);
       return <div className="bb-field" role="progressbar" aria-label={block.label} aria-valuenow={percent}>
@@ -85,4 +73,47 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
       </div>;
     }
   }
+}
+
+function Section({ block, path, form }: { block: Extract<BotBlock, { type: 'section' }>; path: string; form: BotForm }) {
+  const [open, setOpen] = useState(!block.collapsed);
+  return <div className="bb-field">
+    <button type="button" className="bb-section" aria-expanded={open} onClick={() => { form.cancel(); setOpen(!open); }}>
+      {block.label}
+    </button>
+    {open && <div className="bb-stack">
+      {block.blocks.map((child, i) => <Block key={i} block={child} path={path + '.' + i} form={form} />)}
+    </div>}
+  </div>;
+}
+
+function Chart({ block }: { block: Extract<BotBlock, { type: 'chart' }> }) {
+  const { bars, baseline, captions, selected, select, setWidth, gap } = useBotChart(block);
+  const plot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const resize = new ResizeObserver(entries => setWidth(entries[0].contentRect.width));
+    resize.observe(plot.current!);
+    return () => resize.disconnect();
+  }, [setWidth]);
+
+  return <div className="bb-panel" role="group" aria-label={block.label}>
+    <div className="bb-axis bb-caption bb-chart-title">
+      <span>{block.label}</span>
+      <span>{bars[selected].title}</span>
+    </div>
+    <div ref={plot} className="bb-plot" style={{ gap }}>
+      <span className="bb-baseline" style={{ top: 90 * (1 - baseline / 100) }} />
+      {bars.map(({ height, bottom, title, caption }, i) => <button key={i} type="button" className="bb-column"
+        title={title} aria-label={title} aria-pressed={i === selected} onClick={() => select(i)}>
+        <span className="bb-bar">
+          <span style={{ bottom: bottom + '%', height: height + '%',
+            background: block.values[i] < 0 ? 'var(--muted)' : 'var(--primary)' }} />
+        </span>
+        {captions && caption}
+      </button>)}
+    </div>
+    {!captions && !!block.labels && bars.length > 1 && <div className="bb-axis bb-caption">
+      <span>{bars[0].caption}</span><span>{bars[bars.length - 1].caption}</span>
+    </div>}
+  </div>;
 }

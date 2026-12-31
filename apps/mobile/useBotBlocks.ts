@@ -80,7 +80,9 @@ export type BotForm = ReturnType<typeof useBotBlocks>;
 
 // A common zero line preserves comparisons for mixed gains and losses.
 // Normalize before subtraction, even for data near Number.MAX_VALUE.
-export function chartBars({ values, labels, label }: Extract<BotBlock, { type: 'chart' }>) {
+export function useBotChart({ values, labels }: Extract<BotBlock, { type: 'chart' }>) {
+  const [width, setWidth] = useState(0);
+  const [selected, select] = useState(values.length - 1);
   const max = Math.max(0, ...values);
   const min = Math.min(0, ...values);
   const scale = Math.max(max, -min) || 1;
@@ -88,10 +90,15 @@ export function chartBars({ values, labels, label }: Extract<BotBlock, { type: '
   const baseline = -min / scale / span * 100;
   const bars = values.map((value, index) => {
     const height = Math.abs(value) / scale / span * 100;
+    const caption = labels?.[index] || String(index + 1);
+    const amount = Math.abs(value) >= 1e9 || (value !== 0 && Math.abs(value) < 0.001)
+      ? value.toExponential(2) : value.toLocaleString();
     return {
-      height, bottom: value >= 0 ? baseline : Math.max(0, baseline - height),
-      title: [labels?.[index], value.toLocaleString()].filter(Boolean).join(' · '),
+      caption, height, bottom: value >= 0 ? baseline : Math.max(0, baseline - height),
+      title: caption + ' · ' + amount,
     };
   });
-  return { bars, baseline, description: [label, ...bars.map(bar => bar.title)].join(', ') };
+  const room = width / bars.length;
+  const captions = !!labels && bars.every(bar => room >= bar.caption.length * 8 + 6);
+  return { bars, baseline, captions, selected, select, setWidth, gap: room > 14 ? 3 : room > 5 ? 1 : 0 };
 }

@@ -1,9 +1,9 @@
 import React from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { linkHost, type BotBlock } from '../botBlock';
-import { chartBars, useBotBlocks, type BotBlocksProps, type BotForm } from '../useBotBlocks';
+import { useBotChart, useBotBlocks, type BotBlocksProps, type BotForm } from '../useBotBlocks';
 
 const desktop = String(Platform.OS) === 'macos';
 type Context = { form: BotForm; c: (typeof colorsById)[keyof typeof colorsById] };
@@ -21,6 +21,8 @@ function Block({ block, path, form, c }: Item & Context) {
   const label = [s.label, { color: c.muted }];
   const body = [s.body, { color: c.text }];
   switch (block.type) {
+    case 'section':
+      return <Section block={block} path={path} form={form} c={c} />;
     case 'stack': case 'row': case 'grid': {
       const wrap = block.type !== 'stack';
       return <View style={wrap ? s.wrap : s.stack}>
@@ -42,24 +44,8 @@ function Block({ block, path, form, c }: Item & Context) {
         <Text style={[s.number, { color: c.text }]}>{block.value}</Text>
         {block.detail && <Text style={label}>{block.detail}</Text>}
       </View>;
-    case 'chart': {
-      const { bars, baseline, description } = chartBars(block);
-      return <View accessible accessibilityRole="image" accessibilityLabel={description}
-        style={[s.panel, { backgroundColor: c.panel, borderColor: c.line }]}>
-        <Text style={label}>{block.label}</Text>
-        <View style={[s.plot, { gap: bars.length <= 20 ? 3 : 0 }]}>
-          <View style={{ position: 'absolute', bottom: `${baseline}%`, width: '100%', height: 1, backgroundColor: c.line }} />
-          {bars.map(({ height, bottom }, i) => <View key={i} style={s.column}>
-            <View style={{ height: `${height}%`, bottom: `${bottom}%`, width: '100%', position: 'absolute', borderRadius: 4,
-              backgroundColor: block.values[i] < 0 ? c.muted : c.primary, opacity: i === bars.length - 1 ? 1 : 0.7 }} />
-          </View>)}
-        </View>
-        <View style={s.axis}>
-          <Text style={[s.shrink, label]}>{bars[0].title}</Text>
-          {bars.length > 1 && <Text style={[s.shrink, label, { textAlign: 'right' }]}>{bars[bars.length - 1].title}</Text>}
-        </View>
-      </View>;
-    }
+    case 'chart':
+      return <Chart block={block} c={c} />;
     case 'progress': {
       const percent = Math.round(block.value * 100);
       return <View accessible accessibilityRole="progressbar" accessibilityLabel={block.label}
@@ -109,11 +95,11 @@ function Block({ block, path, form, c }: Item & Context) {
       const danger = block.type === 'button' && block.style === 'destructive';
       const ink = primary ? c.onPrimary : danger ? c.error : c.primary;
       const busy = form.busy === path;
-      return <View style={s.field}>
+      return <View style={[s.field, s.grow]}>
         {confirming && <Text accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Text>}
         <Pressable accessibilityRole={block.type === 'button' ? 'button' : 'link'} accessibilityState={{ disabled, busy }}
           disabled={disabled} focusable={!disabled} onPress={() => void form.press(path, block)}
-          style={({ pressed }) => [s.control, { backgroundColor: primary ? c.primary : c.surface, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
+          style={({ pressed }) => [s.control, s.grow, { backgroundColor: primary ? c.primary : c.surface, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
           <Text style={[s.action, { color: ink, opacity: busy ? 0 : 1 }]}>{block.label}{block.type === 'link' && ' ↗'}</Text>
           {busy && <ActivityIndicator style={StyleSheet.absoluteFill} color={ink} />}
           {block.type === 'link' && <Text style={[label, { textAlign: 'center' }]}>{linkHost(block.url)}</Text>}
@@ -126,7 +112,51 @@ function Block({ block, path, form, c }: Item & Context) {
   }
 }
 
+function Section({ block, path, form, c }: Context & { block: Extract<BotBlock, { type: 'section' }>; path: string }) {
+  const [open, setOpen] = React.useState(!block.collapsed);
+  return <View style={s.field}>
+    <Pressable focusable accessibilityRole="button" accessibilityLabel={block.label} accessibilityState={{ expanded: open }}
+      onPress={() => { form.cancel(); setOpen(!open); }}
+      style={({ pressed }) => [s.axis, s.section, { opacity: pressed ? 0.7 : 1 }]}>
+      <Text style={[s.body, s.shrink, { fontWeight: '600', color: c.text }]}>{block.label}</Text>
+      <View style={[s.chevron, { borderColor: c.muted, transform: [{ rotate: open ? '135deg' : '45deg' }] }]} />
+    </Pressable>
+    {open && <View style={s.stack}>{block.blocks.map((child, i) =>
+      <Block key={i} block={child} path={path + '.' + i} form={form} c={c} />)}</View>}
+  </View>;
+}
+
+function Chart({ block, c }: { block: Extract<BotBlock, { type: 'chart' }>; c: Context['c'] }) {
+  const { bars, baseline, captions, selected, select, setWidth, gap } = useBotChart(block);
+  const { fontScale } = useWindowDimensions();
+  return <View style={[s.panel, { backgroundColor: c.panel, borderColor: c.line }]}>
+    <View style={[s.axis, { flexWrap: 'wrap' }]}>
+      <Text style={[s.label, { color: c.muted }]}>{block.label}</Text>
+      <Text style={[s.label, { color: c.primary, fontWeight: '600' }]}>{bars[selected].title}</Text>
+    </View>
+    <View style={[s.plot, { gap }]} onLayout={e => setWidth(e.nativeEvent.layout.width / (fontScale || 1))}>
+      <View style={{ position: 'absolute', top: 90 * (1 - baseline / 100), width: '100%', height: 1, backgroundColor: c.line }} />
+      {bars.map(({ height, bottom, title, caption }, i) => <Pressable key={i} style={s.column}
+        accessibilityRole="button" accessibilityState={{ selected: i === selected }} accessibilityLabel={title}
+        onPress={() => select(i)} focusable>
+        <View style={s.bar}>
+          <View style={{ height: `${height}%`, bottom: `${bottom}%`, width: '100%', position: 'absolute', borderRadius: 4,
+            backgroundColor: block.values[i] < 0 ? c.muted : c.primary, opacity: i === selected ? 1 : 0.6 }} />
+        </View>
+        {captions && <Text style={[s.tick, { color: i === selected ? c.primary : c.muted }]}>{caption}</Text>}
+      </Pressable>)}
+    </View>
+    {!captions && !!block.labels && bars.length > 1 && <View style={s.axis}>
+      <Text style={[s.shrink, s.label, { color: c.muted }]}>{bars[0].caption}</Text>
+      <Text style={[s.shrink, s.label, { textAlign: 'right', color: c.muted }]}>{bars[bars.length - 1].caption}</Text>
+    </View>}
+  </View>;
+}
+
 const s = StyleSheet.create({
+  grow: { flexGrow: 1 },
+  section: { minHeight: desktop ? 32 : 44, paddingRight: 6 },
+  chevron: { width: 8, height: 8, borderRightWidth: 2, borderTopWidth: 2 },
   stack: { gap: 12, minWidth: 0 },
   field: { gap: 6 },
   axis: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -139,8 +169,10 @@ const s = StyleSheet.create({
   body: { fontSize: desktop ? 14 : 16, lineHeight: desktop ? 19 : 21 },
   title: { fontSize: desktop ? 18 : 20, lineHeight: desktop ? 23 : 25, fontWeight: '700', letterSpacing: -0.35 },
   number: { fontSize: desktop ? 21 : 23, fontWeight: '700', letterSpacing: -0.45, fontVariant: ['tabular-nums'] },
-  plot: { height: 90, marginVertical: 6, flexDirection: 'row', justifyContent: 'space-around' },
-  column: { flex: 1, maxWidth: 36 },
+  plot: { marginTop: 6, flexDirection: 'row' },
+  column: { flex: 1, gap: 6, alignItems: 'center' },
+  bar: { width: '100%', maxWidth: 36, height: 90 },
+  tick: { fontSize: 11, fontWeight: '500' },
   track: { height: 7, borderRadius: 4 },
   input: { borderRadius: desktop ? 8 : 12, minHeight: desktop ? 32 : 44, borderWidth: 1,
     fontSize: desktop ? 14 : 16, paddingHorizontal: 11, paddingVertical: desktop ? 5 : 9 },
