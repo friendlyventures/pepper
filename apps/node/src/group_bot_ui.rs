@@ -48,7 +48,8 @@ impl Store {
 
     fn ui_bot_grant(&self, g: &str, view: &Value) -> Result<Uuid> {
         let grant: String = self.db.query_row(
-            "SELECT grant FROM group_bots WHERE group_id=? AND id=? AND active",
+            "SELECT grant FROM group_bots WHERE group_id=? AND id=? AND active
+             AND status IN ('connected','offline')",
             params![g, view["botId"].as_str().ok_or(Denied::Invalid)?],
             |r| r.get(0),
         )?;
@@ -325,6 +326,7 @@ impl Store {
                     && self.ui_bot_grant(g, view)? == item.grant
                     && view["botName"].as_str().is_some_and(valid_name)
                     && view["created"].as_i64().is_some_and(|n| n > 0)
+                    && view.get("archive").is_none()
                     && view["private"].is_boolean()
                     && (view["private"] == false || view["surface"] != "tab")
                     && view["open"].is_boolean()

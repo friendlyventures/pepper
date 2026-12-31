@@ -39,6 +39,8 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     host.confirm_group_bot(g, bot, Uuid::new_v4())?;
     let (grant, _) = host.posting_seat(g, bot)?.unwrap();
     let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    transfer(&host, &member, g)?;
+    let history = count(&member, g)?;
     let tab = json!({"surface":"tab","title":"Status","fallback":"View status","id":"dashboard",
         "blocks":[{"type":"button","actionId":"vote","label":"Vote"}]});
     host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
@@ -97,7 +99,18 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     transfer(&host, &other, g)?;
     assert_eq!(other.ui_device_views(g)?.len(), 1);
     assert_eq!(other.ui_device_views(g)?[0]["unread"], false);
-    assert_eq!(count(&member, g)?, 0);
+    let keyboard = json!({"id":"options","surface":"keyboard","title":"Actions","fallback":"Vote again","open":true,"blocks":[{"type":"button","label":"Vote","actionId":"vote"}]});
+    host.publish_ui(&session, &"f".repeat(64), target, &keyboard, false)?;
+    transfer(&host, &member, g)?;
+    let keyboard_page = member.ui_device_views(g)?;
+    let keys = keyboard_page
+        .iter()
+        .find(|v| v["surface"] == "keyboard")
+        .unwrap();
+    assert_eq!(keys["openRequestId"], json!(req));
+    transfer(&host, &other, g)?;
+    assert_eq!(other.ui_device_views(g)?.len(), 1);
+    assert_eq!(count(&member, g)?, history);
     let mut pending = tap;
     pending.request_id = Uuid::new_v4();
     member.ui_remote_invoke(g, pending)?;

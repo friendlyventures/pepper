@@ -221,8 +221,8 @@ CREATE TRIGGER IF NOT EXISTS forget_ui_membership AFTER UPDATE OF state,grant ON
  DELETE FROM group_ui_actions WHERE group_id=OLD.id;
  DELETE FROM group_ui_notifications WHERE group_id=OLD.id;
 END;
-CREATE TRIGGER IF NOT EXISTS forget_ui_bot AFTER UPDATE OF active ON group_bots
- WHEN NOT NEW.active BEGIN
+CREATE TRIGGER IF NOT EXISTS forget_ui_bot AFTER UPDATE OF active,epoch,status ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
  DELETE FROM group_ui_views WHERE group_id=NEW.group_id AND grant=NEW.grant;
  DELETE FROM group_ui_actions WHERE group_id=NEW.group_id AND grant=NEW.grant;
 END;
