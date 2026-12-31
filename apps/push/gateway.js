@@ -164,7 +164,7 @@ export async function handle(storage, env, request, hooks = {}) {
   // Silent refreshes and alerts have independent budgets. A 204 retires the
   // job at the node, so even a legacy unbadged alert needs a retry on throttle.
   const throttle = request.badgeOnly ? 'nextBadge' : 'next';
-  if (current[throttle] > now) return 429;
+  if (current[throttle] > now || current.providerRetryAt > now) return 429;
   // Cover both FCM authorization (3s) and delivery (4s). A late response
   // must not release a newer request's slot.
   const busyUntil = now + 10_000;
@@ -176,13 +176,15 @@ export async function handle(storage, env, request, hooks = {}) {
     if (latest?.sender !== credential || latest.until <= Date.now()) return 410;
     if (latest.busyUntil !== busyUntil) return 503;
   };
-  const result = await (notify ?? provider(active.platform))(
+  const response = await (notify ?? provider(active.platform))(
     env, decrypted, expires, undefined, { ...request, checkRoute },
   ).catch(() => 503);
+  const result = response.status ?? response;
   const latest = kv.get('active');
   if (latest?.sender === credential && latest.busyUntil === busyUntil) {
     if (result === 410) kv.delete('active');
     else {
+      if (response.retryAt) latest.providerRetryAt = Math.min(latest.until, response.retryAt);
       if (result === 204) {
         if (inbox) {
           latest.scope = inbox.scope;

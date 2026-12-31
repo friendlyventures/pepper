@@ -70,7 +70,17 @@ export async function deliver(env, fid, expires, challenge, { preview, badge, ba
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ message }),
   });
-  return status(response);
+  const result = await status(response);
+  if (!challenge && result === 503 && (response.status === 429 || response.status === 503)) {
+    // FCM asks senders to honor Retry-After and wait at least a minute on
+    // quota errors without a usable header. The node still owns job expiry.
+    const value = response.headers.get('retry-after');
+    const now = Date.now();
+    const retryAt = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+    if (Number.isSafeInteger(retryAt) && retryAt >= now) return { status: 429, retryAt };
+    if (response.status === 429) return { status: 429, retryAt: now + 60_000 };
+  }
+  return result;
 }
 
 async function status(response) {
