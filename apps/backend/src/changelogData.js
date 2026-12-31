@@ -1,6 +1,31 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'lock-screen-video', builds: { ios: '1.1.15 · Internal TestFlight build 34' },
+    changes: [
+      'Pepper tells iOS when a verified incoming call includes video, so the Lock Screen can show it as a video call.',
+      'Your camera stays off when you answer on the Lock Screen until you open Pepper and turn it on.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'android-call-sound', builds: { android: '1.1.15 · Google Play internal build 24' },
+    changes: [
+      'Improved audio buffering helps reduce clicks and gaps during video calls.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'apple-call-pictures', builds: { android: '1.1.15 · Google Play internal build 24', windows: '1.1.36', linux: '1.1.12' },
+    changes: [
+      'Video and shared screens from Apple devices can now appear in calls that previously stayed on “Waiting for video” or “Waiting for screen”.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'screen-share-recovery', builds: { ios: '1.1.15 · Internal TestFlight build 34', mac: '1.1.40' },
+    changes: [
+      'When your shared screen gets stuck on a slow connection, Pepper reduces picture detail to help the other person see it again.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'desktop-drawer-return', builds: { mac: '1.1.39', windows: '1.1.35', linux: '1.1.11' },
     changes: [
       'Calls slides in over the main menu, and Back returns you to the menu.',
