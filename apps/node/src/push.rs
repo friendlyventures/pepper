@@ -1306,7 +1306,7 @@ async fn dispatch_with<F: Future<Output = (Job, u16)>>(db: Shared, send: impl Fn
                 if let Ok(Some(job)) = db.run(move |s| {
                     let time = now();
                     s.reconcile_bot_ui_alerts(time)?;
-                    next_available(&s.db, time, &busy)
+                    s.next_app_push(time, &busy)
                 }).await {
                     pending.insert(job.device.clone(), Box::pin(tokio_stream::once(job).then(&send)));
                 } else {
@@ -1380,6 +1380,51 @@ pub(super) mod tests {
         for value in private {
             assert!(!metadata.contains(value), "private value in push metadata");
         }
+    }
+
+    #[test]
+    fn app_only_reroutes_queued_posts_without_reply_or_badge() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        store.notify_bot_owner(&session, "sale.1", "New sale")?;
+        let app = json!({"id":"sales","title":"Sales","surface":"tab","appOnly":true,
+            "fallback":"Sales","blocks":[{"type":"text","text":"Summary"}]});
+        store.publish_ui(&session, &"c".repeat(64), "owner", &app, false)?;
+        let time = now() + 100;
+        let mut job = store.next_app_push(time, &[])?.unwrap();
+        if job.badge_only {
+            finish(&store.db, job, 204, time)?;
+            job = store.next_app_push(time, &[])?.unwrap();
+        }
+        let body = job.body();
+        assert_eq!(body["badge"], 0);
+        let preview = open_preview(&body)?;
+        assert!(preview.get("senderId").is_none() && preview.get("groupId").is_none());
+        let tag = preview["botTag"].as_str().unwrap();
+        let peer = session.id.to_string();
+        let tab = store
+            .ui_device_views(&peer)?
+            .into_iter()
+            .find(|v| v["appOnly"] == true)
+            .unwrap();
+        assert_eq!(
+            store.open_bot_alert(&phone, tag)?,
+            Some((peer, tab["id"].as_str().unwrap().to_owned()))
+        );
+        assert_eq!(store.sync_device(&phone, 0)?.unread_count, 1);
+        store.block_bot(session.id, true)?;
+        assert!(store.open_bot_alert(&phone, tag)?.is_none());
+        Ok(())
     }
 
     #[test]

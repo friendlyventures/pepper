@@ -26,6 +26,13 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+fn visible(views: &[Value]) -> impl Iterator<Item = &Value> {
+    let locked = views.iter().any(|v| v["appOnly"] == true);
+    views.iter().filter(move |v| {
+        !locked || v["appOnly"] == true || (v["surface"] == "message" && v["private"] == true)
+    })
+}
+
 fn eligible(view: &Value, id: &str, revision: i64) -> bool {
     view["id"] == id
         && view["revision"].as_i64().is_some_and(|r| r >= revision)
@@ -48,7 +55,8 @@ impl Store {
     }
 
     pub(crate) fn ui_alert(&self, peer: &str, id: &str, revision: i64) -> Result<()> {
-        let Some(view) = self.ui_device_views(peer)?.into_iter().find(|v| {
+        let views = self.ui_device_views(peer)?;
+        let Some(view) = visible(&views).find(|v| {
             eligible(v, id, revision) && v["revision"] == revision && v["notify"] == true
         }) else {
             return Ok(());
@@ -87,7 +95,7 @@ impl Store {
         for (entry, peer, id, revision, clock) in pending {
             if self
                 .ui_device_views(&peer)
-                .is_ok_and(|views| views.iter().any(|v| eligible(v, &id, revision)))
+                .is_ok_and(|views| visible(&views).any(|v| eligible(v, &id, revision)))
             {
                 self.db.execute(
                     "UPDATE bot_ui_alerts SET checked=? WHERE entry=? AND checked<>?",
@@ -137,12 +145,103 @@ impl Store {
             );
             if self
                 .ui_device_views(&peer)
-                .is_ok_and(|views| views.iter().any(|v| eligible(v, &id, revision)))
+                .is_ok_and(|views| visible(&views).any(|v| eligible(v, &id, revision)))
             {
                 return Ok(Some((peer, id)));
             }
         }
+        // Ordinary sales posts still alert in app mode. Only resolve a
+        // current inbox entry, and only to the active authorized tab.
+        let inbox = Inbox::snapshot(&self.db, &secret, None)?;
+        if inbox.active.iter().any(|id| id == &tag[32..]) {
+            let mut recent = self.db.prepare(
+                "SELECT entry,sender FROM unread UNION ALL
+                 SELECT a.entry,m.group_id FROM group_alerts a JOIN group_messages m ON m.id=a.message
+                 UNION ALL SELECT entry,peer FROM reaction_alerts ORDER BY entry DESC LIMIT 16")?;
+            let mut rows = recent.query([])?;
+            while let Some(row) = rows.next()? {
+                if tags.message(row.get(0)?) == tag[32..] {
+                    let peer: String = row.get(1)?;
+                    if self.ui_app_only(&peer)? {
+                        let views = self.ui_device_views(&peer)?;
+                        if let Some(id) = views
+                            .iter()
+                            .find(|v| v["appOnly"] == true && v["alerts"] == true)
+                            .and_then(|v| v["id"].as_str())
+                        {
+                            return Ok(Some((peer, id.to_owned())));
+                        }
+                    }
+                }
+            }
+        }
         Ok(None)
+    }
+
+    // Re-evaluate at dispatch, including retries of alerts originally
+    // queued in chat mode. Never mark the archived transcript as read.
+    pub(super) fn next_app_push(&self, time: i64, busy: &[String]) -> Result<Option<Job>> {
+        let Some(mut job) = next_available(&self.db, time, busy)? else {
+            return Ok(None);
+        };
+        let mut candidates = self.db.prepare_cached(
+            "SELECT peer FROM bot_ui_group_app
+             UNION SELECT group_id FROM group_ui_views WHERE json_extract(projection,'$.view.appOnly') IS 1
+             UNION SELECT peer FROM bot_ui_views WHERE destination='owner' AND actor='' AND surface='tab'
+                 AND json_extract(body,'$.appOnly') IS 1")?;
+        let mut hidden = std::collections::HashMap::new();
+        for peer in candidates.query_map([], |r| r.get::<_, String>(0))? {
+            let peer = peer?;
+            if let Some(view) = self
+                .ui_device_views(&peer)?
+                .into_iter()
+                .find(|v| v["appOnly"] == true)
+            {
+                hidden.insert(
+                    peer,
+                    (
+                        view["alerts"] == true,
+                        view["botName"].as_str().unwrap_or("Pepper").to_owned(),
+                    ),
+                );
+            }
+        }
+        if hidden.is_empty() {
+            return Ok(Some(job));
+        }
+        let peers = serde_json::to_string(&hidden.keys().collect::<Vec<_>>())?;
+        if let Some(count) = &mut job.badge {
+            *count -= self.db.query_row(
+                "SELECT (SELECT count(*) FROM unread WHERE sender IN (SELECT value FROM json_each(?1)))
+                     + (SELECT count(*) FROM group_alerts a JOIN group_messages m ON m.id=a.message
+                     WHERE m.group_id IN (SELECT value FROM json_each(?1)))",
+                [&peers], |r| r.get::<_,i64>(0))?;
+        }
+        if !job.badge_only {
+            let key = self.db.query_row(
+                "SELECT p.preview_key,coalesce(u.sender,m.group_id,r.peer) FROM push_jobs j JOIN push_routes p USING(device)
+                 LEFT JOIN unread u ON u.entry=j.unread_entry
+                 LEFT JOIN group_alerts a ON a.entry=j.group_entry
+                 LEFT JOIN group_messages m ON m.id=a.message
+                 LEFT JOIN reaction_alerts r ON r.entry=j.reaction_entry
+                 WHERE j.event=? AND coalesce(u.sender,m.group_id,r.peer) IN (SELECT value FROM json_each(?))",
+                params![job.event,peers], |r| Ok((r.get::<_,Option<[u8;32]>>(0)?,r.get::<_,String>(1)?))).optional()?;
+            if let Some((key, peer)) = key {
+                let (enabled, title) = &hidden[&peer];
+                if !enabled {
+                    self.db
+                        .execute("DELETE FROM push_jobs WHERE event=?", [&job.event])?;
+                    return Ok(None);
+                }
+                job.preview = key.and_then(|key| {
+                    let inbox = job.inbox.as_ref()?;
+                    let payload = json!({"sender":title,"body":"New update",
+                        "botTag":inbox.scope.clone()+inbox.id.as_ref()?});
+                    encrypt(&key, serde_json::to_vec(&payload).ok()?)
+                });
+            }
+        }
+        Ok(Some(job))
     }
 }
 
