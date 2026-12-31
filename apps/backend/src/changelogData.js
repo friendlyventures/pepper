@@ -6,7 +6,7 @@ export const releases = [
       'Contacts slides in over the main menu.',
       'When you open a conversation, profile or Settings from the menu, Back returns you to the menu.',
       'When you open Saved Messages from Settings, Back takes you to Settings.',
-      'On tablets, Calls stays in the sidebar when you open a conversation.',
+      'On tablets, go back from a conversation to return to the same spot in Calls.',
     ],
   },
   {
