@@ -71,6 +71,12 @@ async function verify(page, screenshots, nextViewport) {
   await cdp('Runtime.enable');
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
   await wait(query('[data-testid="demo"]:enabled'));
+  // The smoke window stays offscreen. CDP emulates Chromium focus but
+  // the preload also needs the same host visibility event as a real show.
+  const hidden = "document.documentElement.hasAttribute('data-window-hidden')";
+  await wait(hidden);
+  page.send('shell:visibility', true);
+  await wait(`!${hidden} && !document.hidden && document.hasFocus()`);
   await evaluate(query('[data-testid="demo"]') + '.click()');
   for (const [index, [width, height]] of viewports.entries()) {
     // Refresh only after all assertions at the previous size passed.
