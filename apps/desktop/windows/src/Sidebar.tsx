@@ -431,7 +431,11 @@ export function Inbox({ focused, invitation, dismiss }: {
     open(destination);
   }
   useLayoutEffect(() => {
-    if (calls?.historyOpen) returnToMenu.current = false;
+    if (!calls?.historyOpen) return;
+    // A direct launch can race an already completed Back (notably with
+    // reduced motion). A modal drawer must not strand Calls underneath.
+    menu.current?.close();
+    returnToMenu.current = false;
   }, [calls?.historyOpen]);
 
   function backFromHistory() {
