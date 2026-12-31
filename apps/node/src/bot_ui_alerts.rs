@@ -5,8 +5,8 @@ use super::*;
 pub(super) fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS bot_ui_alerts(
-            entry INTEGER PRIMARY KEY, peer TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
-            revision INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT -1
+            entry INTEGER PRIMARY KEY, peer TEXT NOT NULL, id TEXT NOT NULL,
+            revision INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT -1, UNIQUE(peer,id)
          ) STRICT;
          CREATE TRIGGER IF NOT EXISTS bot_ui_alert_added AFTER INSERT ON bot_ui_alerts BEGIN
             UPDATE unread_clock SET revision=revision+1;
@@ -36,11 +36,11 @@ fn eligible(view: &Value, id: &str, revision: i64) -> bool {
 }
 
 impl Store {
-    pub(crate) fn ui_clear_alert(&self, id: &str) -> Result<()> {
-        if self
-            .db
-            .execute("DELETE FROM bot_ui_alerts WHERE id=?", [id])?
-            != 0
+    pub(crate) fn ui_clear_alert(&self, peer: &str, id: &str) -> Result<()> {
+        if self.db.execute(
+            "DELETE FROM bot_ui_alerts WHERE peer=? AND id=?",
+            [peer, id],
+        )? != 0
         {
             refresh_routes(&self.db, now(), false)?;
         }
@@ -94,7 +94,7 @@ impl Store {
                     params![clock, entry, clock],
                 )?;
             } else {
-                self.ui_clear_alert(&id)?;
+                self.ui_clear_alert(&peer, &id)?;
             }
         }
         if let Some(tx) = tx {
@@ -156,8 +156,8 @@ fn queue(
     time: i64,
 ) -> Result<()> {
     db.execute(
-        "DELETE FROM bot_ui_alerts WHERE id=? AND revision<?",
-        params![id, revision],
+        "DELETE FROM bot_ui_alerts WHERE peer=? AND id=? AND revision<?",
+        params![peer, id, revision],
     )?;
     let Some(entry) = db.query_row(
         "INSERT OR IGNORE INTO bot_ui_alerts(entry,peer,id,revision)
