@@ -37,7 +37,7 @@ export function CallCoverProvider({ children }: { children: ReactNode }) {
 }
 
 // The inline drawer also guards the focused composer and read receipts.
-export function useCover(close: Dismiss) {
+export function useCover(close: Dismiss, active = true) {
   const setCovers = useContext(SetCovers);
   const top = useContext(TopCover);
   const id = useId();
@@ -45,12 +45,13 @@ export function useCover(close: Dismiss) {
   const covered = !!top && top !== id;
   useLayoutEffect(() => { latest.current = close; }, [close]);
   useLayoutEffect(() => {
+    if (!active) return;
     const dismiss = () => latest.current();
     setCovers?.(layers => [...layers, { id, dismiss }]);
     return () => {
       setCovers?.(layers => layers.filter(layer => layer.id !== id));
     };
-  }, [setCovers, id]);
+  }, [setCovers, id, active]);
   return covered;
 }
 
@@ -154,7 +155,7 @@ export function useCallChooser(person?: Person, split?: boolean, openChat?: () =
 
 type ChoiceProps = { person: Person; close: Dismiss; openChat?: () => void };
 
-function CallChooser({ split, ...choice }: ChoiceProps & { split?: boolean }) {
+export function CallChooser({ split, ...choice }: ChoiceProps & { split?: boolean }) {
   const { close } = choice;
   const { s } = useStyles();
   const { paddingTop, bottom, fold, paddingLeft, paddingRight } = useScreen();

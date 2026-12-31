@@ -1,5 +1,5 @@
 import { type NativeStackHeaderItem, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
@@ -398,8 +398,25 @@ export function ChatsFrame({ selected, children }: {
     if (widget === 'contacts') setContactsVisit(value => value + 1);
     setDrawer(widget === 'contacts');
     if (widget === 'compose') setCompose('message');
-  }, [selected, widget, router, mainMenu, compose]));
-  useFocusEffect(useCallback(() => () => setDrawer(false), [setDrawer]));
+  }, [selected, widget, router, mainMenu, compose, setDrawer]));
+  // Calls is a child of this menu. Keep the actual drawer and its scroll
+  // position underneath the native push, including an interrupted pop.
+  const visitingCalls = useRef(false);
+  useFocusEffect(useCallback(() => {
+    visitingCalls.current = false;
+    return () => { if (!visitingCalls.current) setDrawer(false); };
+  }, [setDrawer]));
+  // Keep the presentation that owns this visit if a fold or resize
+  // changes the number of panes. Don't leave a hidden history marked seen.
+  const [historyInPane, setHistoryInPane] = useState(false);
+  function showHistory() {
+    setHistoryInPane(!!width);
+    if (width) chat.calls?.openHistory();
+    else {
+      visitingCalls.current = true;
+      router.push('/calls');
+    }
+  }
   if (drawer && (!showList || !mainMenu || chat.calls?.current && !chat.calls.current.minimized)) setDrawer(false);
   const openMenu = () => {
     if (!mainMenu) return router.navigate('/settings');
@@ -481,7 +498,7 @@ export function ChatsFrame({ selected, children }: {
           return items;
         } : undefined,
       }} />
-      <MainDrawer visible={drawer} contactsVisit={contactsVisit} close={() => setDrawer(false)} open={open}
+      <MainDrawer history={showHistory} visible={drawer} contactsVisit={contactsVisit} close={() => setDrawer(false)} open={open}
         share={share} newGroup={() => setCompose('group')} listWidth={width}
         style={selected ? { marginLeft: -rail.left, marginRight: -rail.right } : undefined}
         detail={children(width > 0, screen.vertical)}>
@@ -590,8 +607,8 @@ export function ChatsFrame({ selected, children }: {
         <Modal transparent visible onRequestClose={closeCode} animationType="none">
           <SignInMessage color={color} message={signIn} close={closeCode} insets={screen} />
         </Modal>)}
-      {mainMenu && chat.calls?.historyOpen && (!chat.calls.current || chat.calls.current.minimized) &&
-        <CallHistory open={open} width={width ? pane : undefined} />}
+      {historyInPane && mainMenu && chat.calls?.historyOpen && (!chat.calls.current || chat.calls.current.minimized) &&
+        <CallHistory open={person => { setDrawer(false); open(person); }} width={width ? pane : headerWidth} />}
       {compose && <NewMessage start={compose} open={open} close={close} share={share} sharing={sharing}>
         {progress}
         {linkCreated && <ContactLinkNotice dismiss={dismissNotice} beforeManage={close} />}
