@@ -338,6 +338,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [callPrompt, present] = useState<CallPrompt>();
   const drawer = useMenuVisit(account.id);
   const [selected, setSelected] = useState<string | null>(() => demo ? contacts[0]?.id : null);
+  const [destination, setDestination] = useState<import('../../shared/botSurfaces').BotDestination>();
   const [notificationVisit, setNotificationVisit] = useState<{ peer: string; at: number }>();
   const [compose, setCompose] = useState<'message' | 'group' | 'nestedGroup'>();
   const composing = !!compose || !!invitation;
@@ -497,6 +498,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const scoped = useConversationSearch(chat, scope, hit => {
     if (hit.person.id === scope && hit.message) {
       setStale(false);
+      setDestination({ peer: scope });
       setJump({ peer: scope, message: hit.message });
     }
   });
@@ -637,9 +639,11 @@ export function Inbox({ focused, invitation, dismiss }: {
     // Keep the current reading position, even for calls from another contact’s history.
     if (selected !== id) rememberPosition();
     open(null);
+    setDestination({ peer: id });
     setSelected(id);
   }
-  function select(id: string, source?: 'notification' | 'row') {
+  function select(id: string, source?: 'notification' | 'row', botView?: string) {
+    setDestination(source === 'notification' ? { peer: id, view: botView } : undefined);
     drawer.reset();
     open(null);
     setRevealChat(source === 'row' ? undefined : id);
@@ -659,6 +663,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function showInChat(peer: string, message: Message) {
     open(null);
+    setDestination({ peer });
     setSelected(peer);
     setJump({ peer, message, media: true });
   }
@@ -680,6 +685,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     dismiss();
     setPanel(null);
     setHighlight(row.key);
+    setDestination({ peer: person.id });
     setSelected(person.id);
     // A fresh request also re-centers repeated selections of the same hit.
     setJump(message ? { peer: person.id, message } : undefined);
@@ -857,9 +863,9 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
 
   useLayoutEffect(() => {
-    const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string) => {
+    const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string, botView?: string) => {
       if (!composing && contacts.some(p => p.id === id && !p.deleted)) {
-        select(id, 'notification');
+        select(id, 'notification', botView);
       }
     });
     const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
@@ -1230,6 +1236,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           {title && <PanelHeader title={title} back={nested} close={closePanel} />}
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
+          destination={destination?.peer === current.id ? destination : undefined}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
           peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && (!menu || (split && !!calls?.historyOpen)) && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}

@@ -1,3 +1,4 @@
+import type { BotDestination } from '../../shared/botSurfaces';
 import type { SearchActions } from '../../shared/searchActions';
 import { LocationWindowContext, useLocationWindow } from '../../shared/useLocationViewer';
 import { DetachedLocation } from './Location';
@@ -240,6 +241,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [page, news.subscribed]);
   // Reopening the same peer (e.g. via a notification) should return from
   // profile details without remounting the transcript or its draft.
+  const [destination, setDestination] = useState<BotDestination>();
   const [visit, setVisit] = useState(0);
   const [callVisit, setCallVisit] = useState(0);
   const [query, setQuery] = useState('');
@@ -321,7 +323,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   }, [page, parent, drawer.parent]);
   const scoped = !page && current && !current.deleted && current.id === scope ? current : undefined;
   const scopedInput = useRef<HTMLInputElement>(null);
-  const session = useConversationSearch(chat, scoped?.id, hit => setTarget(hit.message));
+  const session = useConversationSearch(chat, scoped?.id, hit => {
+    if (scoped) setDestination({ peer: scoped.id });
+    setTarget(hit.message);
+  });
   const browsing = searching && !page && (!resultOpen || !current);
   const layout = inboxLayout(mode, hidden, !!(current || page), browsing);
   const { calls, display, historyPosition, covered, audio, dismiss: minimize } = useCallShell(layout === 'split', releasePlayback);
@@ -390,6 +395,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (fullList && list.current) listTop.current = list.current.scrollTop;
     if (!next && !id) returnRow.current = page === 'news' ? newsRowKey : page === 'requests' ? requestRowKey : current?.id;
     const update = () => {
+      if (!next) setDestination(id && (hit || media) ? { peer: id } : undefined);
       if (route) route();
       else if (!next && !media) drawer.reset();
       if (hit) {
@@ -501,6 +507,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     stopSearch();
     setPanel(null);
     setSelected(id);
+    setDestination({ peer: id });
     setCallVisit(previous => previous + 1);
   }
   function openChild(parent: 'contacts' | 'settings', id: string) {
@@ -565,7 +572,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     else setComposeSheet('message');
   }
 
-  useNotificationOpen(chat, id => {
+  useNotificationOpen(chat, (id, botView?: string) => {
     drawer.reset();
     setComposeSheet(undefined);
     if (id === undefined) {
@@ -580,6 +587,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     setSwitcher(undefined);
     stopSearch();
     setPanel(null);
+    setDestination({ peer: id, view: botView });
     setSelected(id);
     setVisit(previous => previous + 1);
   });
@@ -893,7 +901,8 @@ export function Inbox({ focused, invitation, dismiss }: {
         {page !== 'contacts' && page !== 'requests' && !sheet && toast}
       </InvitationCreated.Provider>}
       {current && (!page || retainChat) && <GifPosterContext.Provider value={posters}>
-        <Conversation key={current.id} peer={current} visit={visit} callVisit={callVisit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
+        <Conversation key={current.id} peer={current} destination={destination?.peer === current.id ? destination : undefined}
+          visit={visit} callVisit={callVisit} covered={retainChat} obscured={covered || !!sheet} focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
           match={scoped && session.current?.message} needle={scoped && session.query}

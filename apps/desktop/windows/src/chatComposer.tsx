@@ -3,6 +3,8 @@ import { ArrowUp, Check, FileText, Images, LoaderCircle, Mic, Pencil, Plus, X } 
 import { useComposerPreview } from '../../../mobile/links/useComposerPreview';
 import { DraftLink } from './DraftLink';
 import { Glass } from './Glass';
+import { useBotKeyboard, type BotApp } from '../../shared/useBotApp';
+import { KeyboardButton, BotKeys } from './BotApp';
 import { canSendBotPhoto } from '../../../mobile/bots';
 import { botAudience, botMediaError } from '../../shared/botContacts';
 import { isDocumentDrop } from '../../shared/documentDrop';
@@ -73,10 +75,11 @@ export function Quote({ message, peer }: { message?: Message; peer: Person }) {
   </span>;
 }
 
-export function Composer({ drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest, openQuote }: {
+export function Composer({ bot, drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest, openQuote }: {
   openQuote: (message: Message) => void;
   editLatest?: () => void;
   present: (message: Message) => boolean;
+  bot: BotApp;
   drafts: Map<string, Draft>; peer: Person; focused: boolean; pending?: Action; launch: (motion: Launch) => void;
   end: () => void; fileDrop: Ref<(files: File[]) => void>; error: string; report: (reason: string) => void;
   setPickerOpen: (active: boolean) => void;
@@ -124,6 +127,13 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
   const attachLabel = peer.bot ? 'Attach photo' : chooseAttachment ? 'Attach' : canSendVideos ? 'Attach photos and videos' : 'Attach photos';
   const suggestions = useComposerSuggestions(input, peer, value, mentions, focused && !command && !saving && !preparing && !recording,
     allowGif, change, editing?.id);
+  const keys = useBotKeyboard(bot, !value && !pending && !draft.reply && !attachment && !images?.length &&
+    !recording && !preparing && !suggestions.composing && !picking && !quality, focused);
+  function closeKeys() {
+    if (keys.pending) return;
+    keys.pick(undefined);
+    input.current?.focus({ preventScroll: true });
+  }
   const panelOpen = gifs.active || suggestions.visible || !!quality;
   useLayoutEffect(() => { setPickerOpen(panelOpen); }, [panelOpen, setPickerOpen]);
   const changed = !!editing && canSaveRevision(editing, value, mentions);
@@ -385,7 +395,9 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
     }
   }
 
-  return <div className="chat-compose" data-switch-blocked={!!(editing || saving || preparing || recording || gifs.sending) || undefined}
+  return <>
+  <BotKeys bot={bot} keys={keys} close={closeKeys} focused={focused}/>
+  <div className="chat-compose" data-switch-blocked={!!(editing || saving || preparing || recording || gifs.sending) || undefined}
     data-attachments={attachments ? '' : undefined}>
     {suggestions.panel}
     {gifs.active && <GifPanel search={gifs} select={selectGif}/>}
@@ -394,6 +406,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
         aria-haspopup={chooseAttachment ? 'dialog' : undefined}
         disabled={command || preparing || recording || !!attachment || images?.length === (peer.bot ? 1 : maxPhotos)}
         onClick={event => {
+          keys.pick(undefined);
           if (!chooseAttachment) return picker.current?.click();
           options.current?.showModal();
           if (event.detail) options.current?.focus({ preventScroll: true });
@@ -463,7 +476,8 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
       <div className={'chat-entry' + (images?.length ? ' chat-caption' : '')} data-stack={photoStack(images) || undefined}>
         {suggestions.mirror}
         {gifs.active && value.length === 5 && <div aria-hidden className="chat-gif-hint"><span>{value}</span>Search GIFs</div>}
-        <textarea ref={input} rows={1} autoFocus aria-label={editing ? editLabel : 'Message'} data-media-paste=""
+        <textarea ref={input} rows={1} autoFocus={!bot.panel}
+          onPointerDown={() => keys.pick(undefined)} aria-label={editing ? editLabel : 'Message'} data-media-paste=""
           readOnly={saving || media.preparing || gifs.sending} value={value} placeholder={caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
           {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
           onInput={e => {
@@ -506,6 +520,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
             e.preventDefault();
             if (!e.repeat) void submit();
           }} />
+        <KeyboardButton keys={keys} close={closeKeys}/>
       </div>
     </div>
     {preview && images && <DraftQuality images={images} media={media} item={preview}
@@ -518,5 +533,6 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
     : command ? <button className="chat-round chat-glass" aria-label="Close GIF search" onClick={closeGifs}><Glass/><X size={18}/></button>
     : <button className="chat-round chat-send" data-glass="primary" aria-label={editing ? 'Save changes' : 'Send'} disabled={!enabled}
       onMouseDown={e => e.preventDefault()} onClick={submit}><Glass/>{editing ? <Check size={18}/> : <ArrowUp size={20} strokeWidth={2.6}/>}</button>}
-  </div>;
+  </div>
+  </>;
 }
