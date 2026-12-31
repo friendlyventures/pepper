@@ -90,6 +90,17 @@ static NSView *FindBubble(NSView *root, NSString *identifier) {
     return nil;
 }
 
+// AVPlayerLayer omits video from software snapshots. Its cached poster
+// is already sized and clipped for the bubble, even while playing.
+static CALayer *HiddenClipPoster(CALayer *layer) {
+    if (layer.hidden && layer.contents && [layer.name isEqualToString:@"PepperClipPoster"]) return layer;
+    for (CALayer *child in layer.sublayers) {
+        CALayer *poster = HiddenClipPoster(child);
+        if (poster) return poster;
+    }
+    return nil;
+}
+
 // AppKit can report the entire clip view for a non-clipping React view.
 static NSRect VisiblePart(NSView *view) {
     return NSIntersectionRect(view.bounds, view.visibleRect);
@@ -187,7 +198,17 @@ RCT_EXPORT_METHOD(removeRows:(NSArray<NSString *> *)identifiers scene:(NSString 
         CGContextTranslateCTM(ctx, 0, height);
         CGContextScaleCTM(ctx, width/visible.size.width, -(CGFloat)height/visible.size.height);
         CGContextTranslateCTM(ctx, -visible.origin.x, -visible.origin.y);
-        [item.layer renderInContext:ctx];
+        CALayer *poster = HiddenClipPoster(item.layer);
+        if (poster) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            poster.hidden = NO;
+            [item.layer renderInContext:ctx];
+            poster.hidden = YES;
+            [CATransaction commit];
+        } else {
+            [item.layer renderInContext:ctx];
+        }
         CGContextRelease(ctx);
         [cloud addSublayer:MakeParticles(bitmap, width, height, [stage convertRect:visible fromView:item])];
     }
