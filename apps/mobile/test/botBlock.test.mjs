@@ -22,3 +22,11 @@ test('nested forms have one field namespace and a bounded render tree', () => {
   assert.equal(isBotBlock({ ...field, value: '📬'.repeat(1025) }), false);
   assert.equal(isBotBlock({ ...field, script: 'no' }), false);
 });
+
+test('a collapsed section cannot include hidden fields under any layout', () => {
+  const section = block => ({ type: 'section', label: 'Details', collapsed: true, blocks: [block] });
+  const nest = block => section({ type: 'row', blocks: [section(block)] });
+  assert.ok(isBotBlock(nest({ type: 'button', label: 'Load more', actionId: 'more' })));
+  assert.equal(isBotBlock(nest({ type: 'input', label: 'Name', id: 'name' })), false);
+  assert.equal(isBotBlock(nest({ type: 'toggle', label: 'Opt in', id: 'optIn', value: true })), false);
+});

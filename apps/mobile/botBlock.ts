@@ -2,6 +2,7 @@
 export type BotBlock =
   | { type: 'text'; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
   | { type: 'row' | 'stack' | 'grid'; blocks: BotBlock[] }
+  | { type: 'section'; label: string; blocks: BotBlock[]; collapsed?: boolean }
   | { type: 'divider' }
   | { type: 'metric'; label: string; value: string; detail?: string }
   | { type: 'chart'; label: string; values: number[]; labels?: string[] }
@@ -40,16 +41,16 @@ export function isBotBlock(value: unknown): value is BotBlock {
 export function isBotBlocks(value: unknown): value is BotBlock[] {
   const fields = new Set<string>();
   let count = 0;
-  function list(items: unknown, depth: number): boolean {
+  function list(items: unknown, depth: number, section = false): boolean {
     return depth <= 4 && Array.isArray(items) && items.length > 0 && items.length <= 128 &&
-      items.every(item => valid(item, depth));
+      items.every(item => valid(item, depth, section));
   }
-  function valid(item: unknown, depth: number): boolean {
+  function valid(item: unknown, depth: number, section: boolean): boolean {
     if (++count > 128 || !object(item)) return false;
     const only = (...keys: string[]) => Object.keys(item).every(key => key === 'type' || keys.includes(key));
     const label = text(item.label);
     if (item.type === 'input' || item.type === 'choice' || item.type === 'toggle') {
-      if (!label || !id(item.id) || fields.has(item.id)) return false;
+      if (section || !label || !id(item.id) || fields.has(item.id)) return false;
       fields.add(item.id);
     }
     switch (item.type) {
@@ -57,7 +58,10 @@ export function isBotBlocks(value: unknown): value is BotBlock[] {
         return only('text', 'style') && text(item.text, 4096) && (item.style === undefined ||
           (typeof item.style === 'string' && ['title', 'body', 'caption', 'success', 'error'].includes(item.style)));
       case 'row': case 'stack': case 'grid':
-        return only('blocks') && list(item.blocks, depth + 1);
+        return only('blocks') && list(item.blocks, depth + 1, section);
+      case 'section':
+        return only('blocks', 'label', 'collapsed') && label &&
+          (item.collapsed === undefined || typeof item.collapsed === 'boolean') && list(item.blocks, depth + 1, true);
       case 'divider':
         return only();
       case 'metric':
