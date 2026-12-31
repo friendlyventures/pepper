@@ -110,12 +110,14 @@ Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and
 
 ## Use a bot inside a conversation
 
-Some bots offer a page beside **Chat**. For example, a feed reader might have a **Feeds** tab where you can save articles or manage subscriptions. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+Some bots open directly into an app. A feed reader, for example, can show recent stories, saved articles and subscription controls without a message field. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
 
 - **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
 - **Find shortcuts.** When the bot offers a keyboard, use the keyboard button inside the empty message field. Start typing and it gets out of the way. The **+** button still opens attachments.
 - **Check the audience.** A group bot can send a personal result marked **Only you**. The bot and the nodes processing it can read it. Other group members do not receive it. An ordinary message you type in the group still goes to the group.
 - **Manage tabs.** A group creator can approve a tab from a bot with permission to post updates. Choose whether to receive alerts for a tab. Looking at the page leaves unread chat messages alone.
+
+If a bot offers **App only**, the group creator can approve its tab and choose that mode in group info. Everyone on updated nodes opens the app directly. Personal results remain available under **Updates**. To bring back the conversation and its existing history, open group info and choose **Restore chat**. People on older home nodes may still send messages while the app is open.
 
 These controls require an updated bot, Pepper app and Pepper Node. Bot operators can see what you submit. Avoid entering passwords, recovery codes or payment details.
 
