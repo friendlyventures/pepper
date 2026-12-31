@@ -1675,7 +1675,6 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     try {
       const result = sendDraft(chat, peer.id, { ...prepared, text }, linkPreview.submission(text));
       if (result.error) return setError(result.error);
-      linkPreview.clear();
       const { sent, stack, image } = result;
       if (!pinned.current) resetToLatest();
       else {
@@ -1686,6 +1685,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
         if (!image || uri) motion.launch(field.current, sent, { footerHeight, typingHeight, uri, stack,
           singlePhoto: prepared.images?.length === 1 && !prepared.images[0].kind && !sent.replyTo });
       }
+      // A synchronous preview-store invalidation must not expose the new
+      // row before the measured origin has been installed.
+      linkPreview.clear();
       setResumedVisit(notificationVisit);
       setTarget(null);
       setFooterHeight(composerHeight + inset);
@@ -1714,7 +1716,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     <DateHeaders ref={read.dates} rows={thread} before={before} frames={read.frames} top={transcriptTop}
       colors={c} Glass={Glass} reduce={motion.reduce}>
     {latest || events.tail.length > 0 || typingSlot > 0 ? <Animated.View testID={active && !forwarding && !picked.active && !times.inline ? times.id : undefined}
-      style={[s.fill, flight && { transform: [{ translateY: flight.lift }] }]}>
+      style={[s.fill, flight && { transform: [{ translateY: flight.atOrigin ? flight.to!.lift : flight.lift }] }]}>
       {!times.inline && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
         menuOptions={{ menuId: times.id, showingTimes: times.shown }}
         onMessageAction={({ nativeEvent }) => times.show(nativeEvent.action === 'showTimes')} />}

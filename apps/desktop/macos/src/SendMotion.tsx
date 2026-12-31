@@ -50,7 +50,7 @@ type Destination = { row: React.RefObject<View | null>; bubble: React.RefObject<
 export type SendDateMotion = { opacity: Animated.Value; translateY: Animated.AnimatedInterpolation<number> };
 type Flight = {
   date?: SendDateMotion;
-  link?: Box;
+  link?: Box; atOrigin?: boolean;
   glass?: ReturnType<typeof makeGlassFlight>; stack: boolean; singlePhoto: boolean;
   emoji?: { value: string; receipt: Animated.AnimatedInterpolation<number>; quote?: React.RefObject<View | null> };
   message: Message; stage: Box; from: Box; reply?: Box; thumbnail?: Box; uri?: string;
@@ -82,6 +82,14 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
   useLayoutEffect(() => {
     if (pending && !flight) setFlight(undefined);
   }, [pending, flight]);
+  // AppKit may mount an animated transform one commit after making the
+  // row visible. Commit plain numbers at the origin before the first tick.
+  useLayoutEffect(() => {
+    if (!flight?.atOrigin) return;
+    const frame = requestAnimationFrame(() => setFlight(current => current === flight
+      ? { ...current, atOrigin: false } : current));
+    return () => cancelAnimationFrame(frame);
+  }, [flight]);
   useEffect(() => {
     let live = true;
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
@@ -140,7 +148,7 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
         // The list carries the old messages up, but the new date belongs
         // at its final position from the first visible frame.
         const date = next.date && to ? { ...next.date, translateY: lift(-to.lift) } : undefined;
-        const measured = to && { ...next, to, lift: lift(to.lift), date };
+        const measured = to && { ...next, to, lift: lift(to.lift), date, atOrigin: !!next.link };
         setFlight(current => current === next ? measured : current);
       },
     };
@@ -152,15 +160,18 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
 
 // The list already owns the card, including decoded artwork. Animate that
 // exact row from the measured draft, compensating for the list's own rise.
-export function linkTransform({ link, to, stage, progress }: Flight) {
+export function linkTransform({ link, to, stage, progress, atOrigin }: Flight) {
   if (!link || !to) return;
-  const settle = (a: number, b = 0) => progress.interpolate({ inputRange: [0, 1], outputRange: [a, b] });
-  return { transform: [
-    { translateX: settle(link.left - stage.left - to.left + (link.width - to.width) / 2) },
-    { translateY: settle(link.top - stage.top - to.top - to.lift + (link.height - to.height) / 2) },
-    { scaleX: settle(link.width / to.width, 1) },
-    { scaleY: settle(link.height / to.height, 1) },
-  ] };
+  const settle = (a: number, b = 0) => atOrigin ? a : progress.interpolate({ inputRange: [0, 1], outputRange: [a, b] });
+  return {
+    // Outgoing bubbles live in a row-reverse Yoga container.
+    left: settle(to.left + stage.left - link.left + (to.width - link.width) / 2),
+    top: settle(link.top - stage.top - to.top - to.lift + (link.height - to.height) / 2),
+    transform: [
+      { scaleX: settle(link.width / to.width, 1) },
+      { scaleY: settle(link.height / to.height, 1) },
+    ],
+  };
 }
 
 export function SendRow({ moving, reserveHeight, tail, children }: {
