@@ -1,6 +1,19 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'calls-navigation', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
+    changes: [
+      'When you open Calls from the main menu, Back returns to that menu. All and Missed remember where you scrolled during this session.',
+      'On Android, photos stay visible as the full-screen viewer opens.',
+    ],
+  },
+  {
+    date: '2026-12-31', id: 'photo-return', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
+    changes: [
+      'When you drag a photo back to the chat, its corners round smoothly as it settles into the message.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'media-search-desktop', builds: { mac: '1.1.37', windows: '1.1.33', linux: '1.1.9' },
     changes: [
       'Right-click a search result to copy the message. For a link with a caption, choose Copy link or Copy text.',
