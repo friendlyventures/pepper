@@ -20,6 +20,8 @@ struct ScreenRepair {
   private var large = 0
   private var until = DispatchTime(uptimeNanoseconds: 0)
   private var bytes = 0
+  private var probing = false
+  private var cooldown = 6
 
   var shortEdge: Int? {
     switch large {
@@ -35,18 +37,33 @@ struct ScreenRepair {
   var retryInterval: UInt64 { large >= 4 ? 300_000_000 : 100_000_000 }
 
   mutating func input(at now: DispatchTime) {
-    if large > 0 && now >= until { large = 0 }
+    guard large > 0, now >= until else { return }
+    // Try one step on a new capture, even after a long idle period. Going
+    // straight back to full size can stall a constrained link for seconds.
+    large -= 1
+    probing = large > 0
+    cooldown = 6
+    until = now + .seconds(cooldown)
+    bytes = 0
   }
 
   mutating func encoded(_ count: Int) { bytes = count }
 
   mutating func request(at now: DispatchTime) {
-    input(at: now)
-    // Consume an IDR only once even when several polls see one request.
-    let thresholds = [64, 64, 40, 24, 12]
-    if large < thresholds.count, bytes > thresholds[large] * 1024 { large += 1 }
+    if probing && now < until {
+      // The larger picture needed a repair. Return to the last working
+      // size immediately and give the link longer before trying again.
+      large += 1
+      cooldown = 18
+    } else {
+      if large == 1 && now >= until { large = 0 }
+      // Consume an IDR only once even when several polls see one request.
+      let thresholds = [64, 64, 40, 24, 12]
+      if large < thresholds.count, bytes > thresholds[large] * 1024 { large += 1 }
+    }
+    probing = false
     bytes = 0
-    until = now + .seconds(6)
+    until = now + .seconds(cooldown)
   }
 }
 

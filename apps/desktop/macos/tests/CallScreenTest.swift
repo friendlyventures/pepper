@@ -57,8 +57,18 @@ private func picture(_ value: Int32) -> CVPixelBuffer {
     repair.encoded(35_000)
     repair.request(at: now + .seconds(6))
     precondition(repairedSize() == CGSize(width: 144, height: 256))
-    repair.input(at: now + .seconds(13))
-    precondition(repairedSize() == portrait)
+    // Even a long idle only promotes one step. If that probe fails, the
+    // previous size holds for 18 seconds, then fresh input climbs gradually.
+    repair.input(at: now + .seconds(60))
+    precondition(repairedSize()?.width == 240)
+    repair.encoded(35_000)
+    repair.request(at: now + .seconds(61))
+    repair.input(at: now + .seconds(78))
+    precondition(repairedSize()?.width == 144)
+    for (index, width) in [240, 360, 480, 720].enumerated() {
+      repair.input(at: now + .seconds(79 + 6 * index))
+      precondition(repairedSize()?.width == CGFloat(width))
+    }
 
     let cfg = CallScreen.configuration(points: CGSize(width: 1080, height: 1920), scale: 2)!
     precondition(cfg.width == 1080 && cfg.height == 1920 && !cfg.capturesAudio && cfg.preservesAspectRatio)
