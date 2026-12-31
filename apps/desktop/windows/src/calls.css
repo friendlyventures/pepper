@@ -39,9 +39,25 @@
   border-right: 1px solid var(--line);
 }
 .call-history header, .call-record, .call-contact, .call-line { display: flex; align-items: center; gap: 6px; }
-.call-history header { padding: 8px 10px; }
-.call-history h2 { margin: 0; font-size: 18px; }
-.call-history .win-segments { margin: 0 12px 8px; padding: 3px; background: var(--surface); border-radius: 17px; flex-direction: row; }
+.call-history header { padding: 10px; display: grid; grid-template-columns: 36px 1fr 36px; }
+.call-history h2 { margin: 0; font-size: 17px; text-align: center; }
+.call-history .win-icon { width: 36px; height: 36px; }
+.call-history .win-segments {
+  position: relative; gap: 0; margin: 0 12px 8px; padding: 3px;
+  background: var(--surface); border-radius: 17px; flex-direction: row;
+}
+.call-history .win-segments::before {
+  content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px;
+  width: calc(50% - 3px); border-radius: 15px; background: var(--background);
+}
+.call-history .win-segments[data-missed=true]::before { transform: translateX(100%); }
+.call-history .win-segments button { position: relative; }
+.call-history .win-segments button[aria-pressed=true] { background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .call-history, .call-records { animation: call-history-in 145ms ease-out; }
+  .call-history .win-segments::before { transition: transform 190ms ease-out; }
+}
+@keyframes call-history-in { from { opacity: 0; } }
 .call-records { overflow-y: auto; padding: 0 6px; }
 .call-records p { text-align: center; color: var(--muted); }
 .call-record { min-height: 60px; padding-right: 4px; }

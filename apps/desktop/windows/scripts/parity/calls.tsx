@@ -59,6 +59,26 @@ async function exercise(update: (value: CallActions) => void) {
   update({ ...calls, historyOpen: true });
   await settle();
   if (!get('.call-record').textContent?.includes('1:12')) throw Error('Expected most recent call first');
+  const longHistory = { ...calls, historyOpen: true, history: Array.from({ length: 48 }, (_, i) =>
+    ({ ...calls.history[i % 2], id: 'call' + i, startedAt: 1000 + i })) };
+  update(longHistory);
+  await settle();
+  const recordsList = () => get('.call-records');
+  recordsList().scrollTop = 230;
+  click('.call-history', 'Missed');
+  await settle();
+  recordsList().scrollTop = 120;
+  update(calls);
+  await settle();
+  update(longHistory);
+  await settle();
+  if (document.querySelectorAll('.call-contact').length !== 24 || recordsList().scrollTop !== 120)
+    throw Error('Reopening Calls lost the missed filter or scroll position');
+  click('.call-history', 'All');
+  await settle();
+  if (recordsList().scrollTop !== 230) throw Error('Switching call filters lost the all calls position');
+  update({ ...calls, historyOpen: true });
+  await settle();
   click('.call-history', 'Missed');
   await settle();
   if (document.querySelectorAll('.call-contact').length !== 1) throw Error('Expected only missed calls');
