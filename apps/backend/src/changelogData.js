@@ -1,6 +1,14 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'desktop-drawer-return', builds: { mac: '1.1.39', windows: '1.1.35', linux: '1.1.11' },
+    changes: [
+      'Calls slides in over the main menu, and Back returns you to the menu.',
+      'When you open a chat from Contacts or Saved Messages from Settings, Back returns you to the same spot in the list.',
+      'You return to the main menu when you close My Profile or Settings or cancel a new group you started there.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'mobile-drawer-return', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14' },
     changes: [
       'Contacts slides in over the main menu.',
