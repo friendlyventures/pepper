@@ -42,5 +42,5 @@ export function botDestination(override: Override | undefined, visit: string | u
   selected: BotView | undefined, tabs: readonly BotView[], messages: readonly BotView[]) {
   if (override && override.visit === visit) return override.mode === 'chat' ? undefined : selected;
   if (!visit) return selected;
-  return target ? tabs.find(view => view.id === target) ?? messages.find(view => view.id === target) : undefined;
+  return target ? tabs.find(view => view.id === target) ?? messages.find(view => !view.archive && view.id === target) : undefined;
 }

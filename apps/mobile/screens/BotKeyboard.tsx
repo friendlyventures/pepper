@@ -1,7 +1,7 @@
-import { type RefObject, useCallback, useEffect, useEffectEvent, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, Text, type TextInput, useWindowDimensions, View } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
-import Animated, { type DerivedValue, Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { type DerivedValue, Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { BotConversation, BotView } from '../botUi';
@@ -27,6 +27,7 @@ export function useBotKeyboard(bot: BotConversation | undefined, available: bool
   const visible = !!panel && allowed && (!panel.id || !!selected);
   const active = visible && !closing;
   const progress = useSharedValue(0);
+  const transferring = useSharedValue(false);
   const { regular } = attachmentHeights(height, layout, panel);
   const keyHeight = useDerivedValue(() => {
     // Forms inside a panel may themselves focus a text input.
@@ -35,10 +36,13 @@ export function useBotKeyboard(bot: BotConversation | undefined, available: bool
   });
   const inset = useDerivedValue(() => {
     if (!visible) return ime.value;
+    // During a handoff the panel and IME occupy the same space. Only a
+    // text field inside a bot form needs space for both at once.
+    if (transferring.value) return Math.min(ime.value, -regular * progress.value);
     const panelHeight = keyHeight.value * progress.value;
     return ime.value - panelHeight;
   });
-  const frame = useAnimatedStyle(() => ({ height: keyHeight.value }));
+  const frame = useAnimatedStyle(() => ({ height: transferring.value ? regular : keyHeight.value }));
   const finish = useCallback(() => { show(undefined); setClosing(false); }, []);
   if (panel && !visible) finish();
   const close = useCallback(() => {
@@ -52,22 +56,26 @@ export function useBotKeyboard(bot: BotConversation | undefined, available: bool
     if (!allowed || !bot) return;
     const size = Math.max(0, -ime.get());
     // Replace the outgoing software keyboard without a second lift.
-    if (size > 0 || input.current?.isFocused()) void KeyboardController.dismiss({ animated: false });
+    const swap = size > 0 || !!input.current?.isFocused();
+    transferring.set(swap);
+    if (swap) void KeyboardController.dismiss({ animated: false }).then(() => transferring.set(false));
     const id = view?.id ?? (bot.keyboards.length === 1 ? bot.keyboards[0].id : undefined);
     show({ id, size, layout });
     setClosing(false);
     progress.set(size >= 180 || active ? 1 : 0);
     if (size < 180 && !active) progress.set(withTiming(1, slide));
-  }, [allowed, bot, ime, layout, input, active, progress]);
+  }, [allowed, bot, ime, layout, input, active, progress, transferring]);
 
   const requested = useEffectEvent((view: BotView) => {
-    if (allowed && empty && !closing && !active) open(view);
+    if (allowed && empty && !closing && !active && bot?.keyboards.some(next => next.id === view.id && next.revision === view.revision)) open(view);
   });
+  const deferred = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (deferred.current !== undefined) cancelAnimationFrame(deferred.current); }, []);
   useEffect(() => {
     if (!bot) return;
     for (const view of bot.keyboards) {
       if (!view.open) continue;
-      if (bot.consume(view)) requestAnimationFrame(() => requested(view));
+      if (bot.consume(view)) deferred.current = requestAnimationFrame(() => requested(view));
     }
   }, [bot]);
   useEffect(() => {
@@ -75,16 +83,17 @@ export function useBotKeyboard(bot: BotConversation | undefined, available: bool
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => sub.remove();
   }, [active, close]);
-  const resume = () => {
-    input.current?.focus();
-    if (active) {
-      setClosing(true);
-      progress.set(withTiming(0, slide, done => { if (done) scheduleOnRN(finish); }));
-    }
+  const typing = () => {
+    if (!active) return;
+    transferring.set(true);
+    setClosing(true);
+    // Keep the composer pinned while UIKit / Android swaps in the IME.
+    // If a hardware keyboard is attached, gracefully collapse instead.
+    progress.set(withDelay(260, withTiming(0, slide, done => { if (done) scheduleOnRN(finish); })));
   };
   return {
-    inset, active, visible, finish, frame, bottom, selected, open, close,
-    shortcut: allowed && empty && !closing ? <Shortcut active={active} press={active ? resume : () => open()} /> : null,
+    inset, active, visible, finish, frame, bottom, selected, open, close, typing,
+    shortcut: allowed && empty && !closing ? <Shortcut active={active} press={active ? () => input.current?.focus() : () => open()} /> : null,
   };
 }
 

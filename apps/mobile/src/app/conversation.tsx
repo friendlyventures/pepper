@@ -1528,7 +1528,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     ? emojiMenu(text, { start: caret, end: caret }, chat.quickReactions)
     : undefined, [suggest, caret, text, chat.quickReactions]);
   const { change: typingChanged, stop: stopTyping } = useComposerTyping(contact,
-    focused && writable && !contact.bot && !picks && !editing && !searching && !viewingPhoto && !draft.previewing && !forwarding && !pickingLocation && !point, setTyping);
+    focused && !page && writable && !contact.bot && !picks && !editing && !searching && !viewingPhoto && !draft.previewing && !forwarding && !pickingLocation && !point, setTyping);
+  useLayoutEffect(() => {
+    // A different paired client can change the preferred tab during typing.
+    // Do not leave a hidden composer accepting keystrokes behind that page.
+    if (page?.id && input.current?.isFocused()) input.current.blur();
+  }, [page?.id]);
   const openSearch = useCallback(() => {
     if (file.pending || pendingMedia) {
       showAlert('Finish preparing your attachment before searching.');
@@ -2031,7 +2036,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                             }
                             firstFocus.current = false;
                             setInputFocused(true);
-                            if (showPanel) botPanel.finish();
+                            if (showPanel) botPanel.typing();
                             draft.focus();
                           }}
                           onSelectionChange={covered ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}

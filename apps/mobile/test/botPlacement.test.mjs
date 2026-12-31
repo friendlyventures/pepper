@@ -28,6 +28,7 @@ test('temporary visits bypass the saved tab until an explicit choice, and do not
   assert.equal(show(undefined, '1', 'saved'), saved);
   assert.equal(show(undefined, '1', 'vote'), vote);
   assert.equal(show(undefined, '1', 'removed'), undefined);
+  assert.equal(botDestination(undefined, '2', vote.id, feeds, [feeds], [{ ...vote, archive: true }]), undefined);
   const explicit = { mode: 'preference', visit: '1' };
   assert.equal(show(explicit, '1', 'saved'), feeds);
   assert.equal(show(explicit, '2'), undefined);
