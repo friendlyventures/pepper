@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[path = "bot_ui_alerts.rs"]
+mod bot_ui_alerts;
+
 pub(super) const GATEWAY: &str = "https://push.peppermessenger.com/v1";
 const SCHEMA: &str = "
 PRAGMA foreign_keys=ON;
@@ -158,6 +161,7 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    bot_ui_alerts::initialize(db)?;
     Ok(())
 }
 
@@ -224,6 +228,7 @@ impl Inbox {
              ), alerts AS (
                  SELECT entry,0 AS priority FROM messages
                  UNION ALL SELECT entry,1 FROM reaction_alerts
+                 UNION ALL SELECT entry,1 FROM bot_ui_alerts
                  UNION ALL SELECT entry,CASE WHEN entry=(SELECT max(entry) FROM request_alerts)
                      THEN -1 ELSE 1 END FROM request_alerts
                  ORDER BY priority,entry DESC LIMIT 16
@@ -273,12 +278,16 @@ pub enum Action {
     SeenReactions {
         entries: Vec<i64>,
     },
+    OpenBot {
+        tag: String,
+    },
     Disable,
 }
 
 pub enum Reply {
     Ticket(TicketRequest),
     Updated(Option<Inbox>),
+    BotTarget(Option<(String, String)>),
 }
 
 pub(super) fn valid(value: &str) -> bool {
@@ -443,6 +452,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         if let Some(key) = secret {
+            self.reconcile_bot_ui_alerts(now())?;
             page.inbox = Some(Inbox::snapshot(&self.db, &key, None)?);
         }
         if page.cursor > issued {
@@ -457,6 +467,9 @@ impl Store {
     // Issue a request only after authenticating. The caller performs network
     // I/O after Shared::run has released the account lock.
     pub fn push(&mut self, token: &str, action: Action) -> Result<Reply> {
+        if let Action::OpenBot { tag } = action {
+            return self.open_bot_alert(token, &tag).map(Reply::BotTarget);
+        }
         let tx = self.db.transaction()?;
         let device: String = tx
             .query_row(
@@ -467,6 +480,7 @@ impl Store {
             .optional()?
             .ok_or(Denied::Auth)?;
         let snapshot = match action {
+            Action::OpenBot { .. } => unreachable!(),
             Action::Ticket { claim } => {
                 ensure!(valid(&claim), Denied::Invalid);
                 return Ok(Reply::Ticket(TicketRequest { claim }));
@@ -1064,7 +1078,7 @@ fn trim_jobs(db: &Connection) -> Result<()> {
              CASE WHEN inbox_key IS NULL THEN 8 ELSE 16 END AS capacity,
              row_number() OVER (PARTITION BY device ORDER BY
                CASE WHEN request_entry=(SELECT max(entry) FROM request_alerts) THEN -1
-                    WHEN reaction_entry IS NOT NULL OR request_entry IS NOT NULL THEN 1 ELSE 0 END,
+                    WHEN reaction_entry IS NOT NULL OR request_entry IS NOT NULL OR bot_entry IS NOT NULL THEN 1 ELSE 0 END,
                j.rowid DESC) AS rank
              FROM push_jobs j JOIN push_routes USING(device) WHERE badge_only=0) WHERE rank>capacity)",
         [],
@@ -1123,7 +1137,7 @@ fn next_available(db: &Connection, time: i64, busy: &[String]) -> Result<Option<
     let mut select = db.prepare_cached(
             "SELECT event,route,credential,expires,attempt,preview,
                     CASE WHEN badge=1 THEN (SELECT count(*) FROM unread)+(SELECT count(*) FROM group_alerts) END,badge_only,
-                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry),
+                    inbox_key,COALESCE(unread_entry,group_entry,reaction_entry,request_entry,bot_entry),
                     request_entry IS NOT NULL,j.device
              FROM push_jobs j JOIN push_routes USING(device)
              WHERE due<=? AND j.device NOT IN (SELECT value FROM json_each(?))
@@ -1289,7 +1303,11 @@ async fn dispatch_with<F: Future<Output = (Job, u16)>>(db: Shared, send: impl Fn
             }
             _ = tokio::time::sleep_until(poll_at), if pending.len() < MAX_IN_FLIGHT => {
                 let busy = pending.keys().cloned().collect::<Vec<String>>();
-                if let Ok(Some(job)) = db.run(move |s| next_available(&s.db, now(), &busy)).await {
+                if let Ok(Some(job)) = db.run(move |s| {
+                    let time = now();
+                    s.reconcile_bot_ui_alerts(time)?;
+                    next_available(&s.db, time, &busy)
+                }).await {
                     pending.insert(job.device.clone(), Box::pin(tokio_stream::once(job).then(&send)));
                 } else {
                     poll_at = tokio::time::Instant::now() + Duration::from_millis(500);

@@ -182,6 +182,9 @@ async fn account_request(
             let token = bearer(&headers)?;
             let action = account_body(body)?;
             match db.run(move |s| s.push(&token, action)).await? {
+                Reply::BotTarget(target) => {
+                    json!({"ok":true,"target":target.map(|(peer,id)| json!({"peer":peer,"id":id}))})
+                }
                 Reply::Ticket(ticket) => ticket.fetch().await.map_err(|_| {
                     Failure(
                         StatusCode::BAD_GATEWAY,
