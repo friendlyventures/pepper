@@ -1,6 +1,7 @@
 import { Initials } from './Initials';
 import { avatarUri } from '../../../mobile/avatarUri';
 import { avatarSwatch } from '../../shared/avatar';
+import { profileDot } from '../../shared/chatSlide';
 import { groupAvatarInitials, groupAvatarTiles } from '../../../mobile/groups';
 import type { Person } from '../../../mobile/model';
 import { isDarkTheme, useAppearance } from '../../../mobile/appearance';
@@ -8,8 +9,9 @@ import cayenne from '../../../mobile/assets/splash-icon.png';
 import ember from '../../../mobile/assets/splash-icon-dark.png';
 import newsIcon from '../../../mobile/assets/icon.png';
 
-export function OnlineDot({ online }: { online: boolean }) {
-  return <span className="win-online-dot" role="img" aria-hidden={!online} aria-label="Online" />;
+export function OnlineDot({ online, portraitSize }: { online: boolean; portraitSize?: number }) {
+  return <span className="win-online-dot" role="img" aria-hidden={!online} aria-label="Online"
+    style={portraitSize ? profileDot(portraitSize) : undefined} />;
 }
 
 export function Mark({ size = 64 }: { size?: number }) {

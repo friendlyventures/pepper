@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'link-captions', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14', mac: '1.1.35', windows: '1.1.31', linux: '1.1.7' },
+    changes: [
+      'Put a link on its own line above or below a short caption. The preview stays on the same side of the caption when you send.',
+      'Links inside a sentence stay in the text, with the preview below.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'link-preview-motion', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14', mac: '1.1.34', windows: '1.1.30', linux: '1.1.6' },
     changes: [
       'When you paste a link and send it, the preview moves into the conversation without flashing back to a plain URL.',
