@@ -1,1 +1,3 @@
-Try answering a video call from the Lock Screen. Check that your camera stays off until you turn it on. Then answer a voice call, open Pepper and turn on both cameras. Share your screen, stop sharing and check that the camera picture keeps moving on both phones.
+Send a few messages while offline, then reconnect. Check that your draft stays put, each queued message arrives once and your chat shows when Pepper is reconnecting. Try switching between Wi-Fi and cellular while downloading a large file.
+
+With notifications enabled on two devices, receive two messages. Read only the first on one device and check that the newer alert stays on the other.

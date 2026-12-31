@@ -8,6 +8,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react'
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
+import { useConversationTitle } from '../../../mobile/useConnectionTitle';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
 import { useTypingHeads } from '../../../mobile/useTypingHeads';
 import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
@@ -33,7 +34,7 @@ import { useConversationHistory, useGallery } from '../../../mobile/useConversat
 import { jumpToLatestLabel } from '../../../mobile/jumpToLatest';
 import { canAnimateToLatest } from '../../shared/layout';
 import { checkDiameter, checkGutter, selectionEnterMs, selectionExitMs } from '../../shared/selectionMotion';
-import { avatarSize, bubbleInsets, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
+import { avatarSize, bubbleInsets, emptyNotice, jumpThreshold, receiptPlacement, replyOrigin } from '../../shared/transcript';
 import { portraitRange } from '../../../mobile/portraitMotion';
 import { contactOnline, contactTyping, type Message, type MessageRef, type Person } from '../../../mobile/model';
 import { localTime } from '../../../mobile/localClock';
@@ -982,6 +983,8 @@ export function Conversation(props: Props) {
 
 function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, publishSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
   const chat = useChat();
+  const connectionTitle = useConversationTitle(chat);
+  const empty = emptyNotice(chat, 'messages', connectionTitle);
   const selection = useMessageSelection(chat, peer);
   const selecting = selection.active;
   const { account, editMessage, canReply, removeLinkPreview } = chat;
@@ -1260,7 +1263,10 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
           {peer.bot ? <BotIntro person={peer}/> : peer.saved ? <>
             <strong>{peer.name}</strong>
             <p>Keep notes, links and files here across your devices.</p>
-          </> : 'No messages yet'}
+          </> : empty && <>
+            {empty.label}
+            {empty.reconnect && <button className="win-action" onClick={empty.reconnect}>Reconnect</button>}
+          </>}
         </div>}
         <MapPreviewsEnabled value={!covered && !details}>
           <OpenLocation.Provider value={location.open}>{rows}</OpenLocation.Provider>
@@ -1282,7 +1288,8 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         {back.badge && <span className="win-badge" aria-hidden="true">{back.badge}</span>}
       </button>}
       <button className="chat-person chat-glass" title={peer.saved ? 'Saved media' : peer.group ? 'Group details' : 'View profile'}
-        aria-label={peer.bot ? peer.name + ', Bot' : undefined}
+        aria-label={peer.bot || connectionTitle ? peer.name + (peer.bot ? ', Bot' : '') +
+          (connectionTitle ? ', Pepper ' + connectionTitle : '') : undefined}
         ref={profileButton} aria-haspopup="dialog" aria-keyshortcuts="Shift+F10 ContextMenu"
         onClick={() => { if (!preview) openProfile(); }}
         onContextMenu={e => { e.preventDefault(); cancelHold(); setPreview('open'); }}
@@ -1299,9 +1306,13 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
         onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}>
         <Glass/><span className="win-chat-photo">
           <Avatar person={peer} size={28}/>
-          <OnlineDot online={contactOnline(peer, chat)} portraitSize={28} />
+          <OnlineDot online={!connectionTitle && contactOnline(peer, chat)} portraitSize={28} />
         </span>
-        <strong>{peer.name}</strong><ChevronRight size={14}/>
+        <span className="chat-identity">
+          <strong>{peer.name}</strong>
+          {connectionTitle && <small key={connectionTitle} className="win-truncate">{connectionTitle}</small>}
+        </span>
+        <ChevronRight size={14}/>
       </button>
       <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar}/>
     </header>}

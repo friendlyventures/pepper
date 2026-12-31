@@ -20,8 +20,10 @@ internal const val CHANNEL = "messages"
 // generic notifications are displayed by FCM in the background.
 class MessageService : FirebaseMessagingService() {
   companion object {
-    @Volatile var foreground = false
     @Volatile var listener = WeakReference<PepperPushModule>(null)
+    // The service can outlive React. Only a live, resumed bridge should
+    // suppress banners, checked at display time after processing the push.
+    val foreground get() = listener.get()?.foreground == true
 
     // A closing React instance can miss the wake. The next activation pulls
     // the same snapshot without passing private content through a launch intent.
@@ -29,6 +31,8 @@ class MessageService : FirebaseMessagingService() {
       runCatching { listener.get()?.sendEvent("messages", emptyMap<String, Any>()) }
     }
   }
+
+  override fun onDeletedMessages() = MessagePreview.dropped(this)
 
   override fun onMessageReceived(message: RemoteMessage) {
     val badge = message.data["badge"]?.toIntOrNull()?.takeIf { it >= 0 }
@@ -41,7 +45,7 @@ class MessageService : FirebaseMessagingService() {
         }
       }
       "message", "request" -> MessagePreview.display(this, message.data["preview"], message.data["inbox"],
-        foreground, badge, request = message.data["kind"] == "request")
+        badge, request = message.data["kind"] == "request")
       "badge" -> {
         val inbox = message.data["inbox"]
         if (inbox != null) MessagePreview.reconcile(this, inbox, authenticated = false)
@@ -85,6 +89,9 @@ class MessageService : FirebaseMessagingService() {
 }
 
 class PepperPushModule : Module() {
+  @Volatile internal var foreground = false
+    private set
+
   private val context get() = requireNotNull(appContext.reactContext)
   private val manager get() = requireNotNull(context.getSystemService(NotificationManager::class.java))
 
@@ -126,15 +133,16 @@ class PepperPushModule : Module() {
 
     OnCreate { MessageService.listener = WeakReference(this@PepperPushModule) }
     OnDestroy {
-      if (MessageService.listener.get() === this@PepperPushModule) MessageService.listener.clear()
+      val current = MessageService.listener
+      if (current.get() === this@PepperPushModule) current.clear()
     }
     OnActivityEntersForeground {
-      MessageService.foreground = true
+      foreground = true
       // A headless reply can start the bridge before an Activity exists.
       if (capture(appContext.currentActivity?.intent, launch = true)) sendEvent("opened", emptyMap<String, Any>())
     }
-    OnActivityEntersBackground { MessageService.foreground = false }
-    OnActivityDestroys { MessageService.foreground = false }
+    OnActivityEntersBackground { foreground = false }
+    OnActivityDestroys { foreground = false }
     OnNewIntent { intent ->
       if (capture(intent)) sendEvent("opened", emptyMap<String, Any>())
     }

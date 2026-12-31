@@ -14,6 +14,13 @@ internal data class AlertInbox(
 ) {
   fun tag(id: String) = "messages:$scope:$id"
 
+  // A generic alert or reaction has no cached transcript hint. Still wake
+  // the open app on a new delivery or a remote read, never on a replay or
+  // on the active set returned by that wake's own authenticated sync.
+  fun wakesMailbox(previous: AlertInbox?, fromPush: Boolean): Boolean =
+    previous?.pending.orEmpty() != pending ||
+      (fromPush && previous?.scope == scope && (previous.active != active || previous.delivered != delivered))
+
   // Node snapshots are newest first. MessagingStyle wants oldest first and
   // uses the final message for the collapsed card and the reply action.
   fun conversation(ids: Set<String>) = active.filter { it in ids }.asReversed()

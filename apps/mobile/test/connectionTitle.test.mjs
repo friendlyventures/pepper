@@ -10,13 +10,28 @@ test('Settings names a known live path and does not infer one on an older client
   assert.equal(nodeConnectionLabel('connecting', 'relay'), 'Connecting…');
 });
 
-function setup(t) {
+function setup(t, disconnected) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   t.mock.method(performance, 'now', () => Date.now());
   const shown = [];
-  const controller = createConnectionTitle(title => shown.push(title));
+  const controller = createConnectionTitle(title => shown.push(title), disconnected);
   return { ...controller, shown, tick: ms => t.mock.timers.tick(ms) };
 }
+
+test('a chat handoff keeps the status visible through catch-up without implying the contact is offline', t => {
+  const { update, shown, tick } = setup(t, 'Reconnecting…');
+  update({ connection: 'offline' });
+  tick(390);
+  update({ connection: 'online' });
+  tick(1000);
+  assert.deepEqual(shown, []);
+  update({ connection: 'offline' });
+  tick(900);
+  update({ connection: 'online', catchingUp: true });
+  tick(1600);
+  update({ connection: 'online' });
+  assert.deepEqual(shown, ['Reconnecting…', 'Updating…', undefined]);
+});
 
 test('a 500 ms launch and a quick offline retry stay silent', t => {
   const { update, shown, tick } = setup(t);

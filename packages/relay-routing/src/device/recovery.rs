@@ -67,6 +67,22 @@ impl Network {
         active
     }
 
+    // Subscribe before opening the stream. A hint that predates this read
+    // must not shorten its deadline. Allow two RTTs for a healthy migration.
+    pub(super) fn handoff_grace(&self, conn: &Connection) -> impl Future<Output = ()> {
+        let mut changes = self.changed.subscribe();
+        async move {
+            let _ = changes.changed().await;
+            let rtt = conn
+                .paths()
+                .iter()
+                .find(|p| p.is_selected())
+                .map(|p| p.rtt())
+                .unwrap_or_default();
+            sleep((rtt * 2).max(Duration::from_millis(800))).await;
+        }
+    }
+
     pub(super) async fn refresh(&self, endpoint: &Mutex<Option<Endpoint>>) {
         if self
             .changed

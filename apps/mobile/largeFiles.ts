@@ -67,13 +67,20 @@ export function checkChunk(data: string, size: number) {
 function progress(size: number, observe?: ObserveTransfer, cancelable = false) {
   let completed = 0;
   let cancelled = false;
-  let read: (() => Promise<number>) | undefined;
+  let retrying = false;
+  let read: Parameters<ObserveTransfer>[0];
   let cancel: (() => Promise<void>) | undefined;
   let route: (() => Promise<number>) | undefined;
   observe?.(async () => {
     const sample = read;
     const fraction = await sample?.();
-    if (!fraction || sample !== read || fraction < 0 || fraction > 1) return completed / size;
+    // Opening another connection is not progress. Hold the retry label until
+    // bytes arrive, or until a verified write on bridges without byte counts.
+    if (sample === read && fraction === 'retrying') retrying = true;
+    if (sample !== read || typeof fraction !== 'number' || !(fraction > 0 && fraction <= 1)) {
+      return retrying ? 'retrying' : completed / size;
+    }
+    retrying = false;
     // Only the acknowledgement or successful local write finishes a piece.
     return (completed + Math.min(fraction, 0.99) * Math.min(size - completed, chunkBytes)) / size;
   }, cancelable ? async () => {
@@ -88,7 +95,7 @@ function progress(size: number, observe?: ObserveTransfer, cancelable = false) {
   };
   return {
     track,
-    advance(offset: number) { completed = offset; read = cancel = undefined; },
+    advance(offset: number) { completed = offset; retrying = false; read = cancel = undefined; },
     check() { if (cancelled) throw new UploadCancelled(); },
   };
 }
@@ -205,7 +212,7 @@ export async function readBoundedFile(size: number, limit: number, active: () =>
 }
 
 export async function saveFile(name: string, size: number, check: () => void,
-  fetch: (offset: number, observe: ObserveTransfer) => Promise<{ data: string }>, observe: ObserveTransfer,
+  fetch: (offset: number, observe: ObserveTransfer, verify: () => void) => Promise<{ data: string }>, observe: ObserveTransfer,
   sink?: DownloadSink) {
   if (!Number.isSafeInteger(size) || size <= 4 * chunkBytes || size > MAX_LARGE_FILE_BYTES) {
     throw new Error('Unsupported file size.');
@@ -218,7 +225,7 @@ export async function saveFile(name: string, size: number, check: () => void,
     const transfer = progress(size, observe);
     for (let offset = 0; offset < size; offset += chunkBytes) {
       verify();
-      const { data } = await fetch(offset, transfer.track);
+      const { data } = await fetch(offset, transfer.track, verify);
       verify();
       const length = Math.min(chunkBytes, size - offset);
       checkChunk(data, length);

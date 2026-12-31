@@ -377,17 +377,28 @@ impl Client {
             .await
     }
 
-    async fn cached_sync(conn: &Connection, json: &[u8]) -> Result<Vec<u8>> {
+    async fn cached_sync(
+        network: &Network,
+        conn: &Connection,
+        json: &[u8],
+        kind: SyncKind,
+    ) -> Result<Vec<u8>> {
         // Only this stream's first bytes prove the sync is making progress.
         // Retransmits for an earlier request also count toward connection stats.
-        let (mut recv, first) = tokio::time::timeout(Duration::from_secs(3), async {
+        let start = timeout(Duration::from_secs(3), async {
             let (mut send, mut recv) = conn.open_bi().await?;
             send.write_all(json).await?;
             send.finish()?;
             let first = recv.read_chunk(CHUNK).await?.ok_or("empty sync reply")?;
             Result::Ok((recv, first))
-        })
-        .await??;
+        });
+        let (mut recv, first) = tokio::select! {
+            biased;
+            reply = start => reply??,
+            _ = network.handoff_grace(conn), if matches!(kind, SyncKind::Mailbox) => {
+                return Err("stalled sync after network change".into());
+            }
+        };
         let mut reply = first.to_vec();
         while let Some(chunk) = recv.read_chunk(CHUNK).await? {
             if reply.len() + chunk.len() > MAX_REPLY {
@@ -448,9 +459,9 @@ impl Client {
             if track {
                 self.unconfirmed = Some(local.id());
             }
-            let retryable = track && is_sync(json);
-            let result = if retryable {
-                Self::cached_sync(&conn, json).await
+            let sync = if track { sync_kind(json) } else { None };
+            let result = if let Some(kind) = sync {
+                Self::cached_sync(&self.network, &conn, json, kind).await
             } else {
                 Self::transfer(&conn, json, progress).await
             };
@@ -463,7 +474,7 @@ impl Client {
                     self.connection = Some((local, conn, monitor));
                     return Ok(reply);
                 }
-                Err(error) if !retryable => return Err(error),
+                Err(error) if sync.is_none() => return Err(error),
                 Err(_) => {
                     conn.close(0u32.into(), b"reconnect");
                 }
@@ -643,16 +654,47 @@ mod loopback {
     #[tokio::test]
     async fn cached_sync_keeps_reading_a_started_response() -> Result<()> {
         let (_node, _phone, server, client) = pair().await?;
+        let sessions = DeviceSessions::new(Relays(Arc::from([])));
         let serve = async {
             let mut send = request(&server, b"sync").await?;
             send.write_all(b"first").await?;
+            sessions.network_change().await;
             sleep(Duration::from_millis(3200)).await;
             send.write_all(b"last").await?;
             send.finish()?;
             Result::Ok(())
         };
-        let (reply, ()) = tokio::try_join!(Client::cached_sync(&client, b"sync"), serve)?;
+        let (reply, ()) = tokio::try_join!(
+            Client::cached_sync(&sessions.network, &client, b"sync", SyncKind::Mailbox),
+            serve
+        )?;
         assert_eq!(reply, b"firstlast");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn handoff_shortens_only_an_outstanding_sync_waiting_for_first_bytes() -> Result<()> {
+        let (_node, _phone, server, client) = pair().await?;
+        let sessions = DeviceSessions::new(Relays(Arc::from([])));
+        let serve = async {
+            let send = request(&server, b"sync").await?;
+            sessions.network_change().await;
+            // Keep the stream open so only the client can give up.
+            Result::Ok(send)
+        };
+        let read = async {
+            let result =
+                Client::cached_sync(&sessions.network, &client, b"sync", SyncKind::Mailbox).await;
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "stalled sync after network change"
+            );
+            Result::Ok(())
+        };
+        timeout(Duration::from_secs(2), async {
+            tokio::try_join!(serve, read)
+        })
+        .await??;
         Ok(())
     }
 
@@ -969,29 +1011,35 @@ mod loopback {
     }
 }
 
-fn is_sync(json: &[u8]) -> bool {
+#[derive(Clone, Copy)]
+enum SyncKind {
+    Mailbox,
+    Groups,
+}
+
+fn sync_kind(json: &[u8]) -> Option<SyncKind> {
     // Larger requests can only be media uploads. Avoid decoding those twice.
     if json.len() > 32 * 1024 {
-        return false;
+        return None;
     }
-    serde_json::from_slice::<serde_json::Value>(json).is_ok_and(|frame| {
-        (frame["body"].is_null()
-            && frame["path"]
-                .as_str()
-                .is_some_and(|path| path.starts_with("/v1/sync?after=")))
-            || (frame["path"] == "/v1/groups" && frame["body"]["action"] == "sync")
-    })
+    let frame = serde_json::from_slice::<serde_json::Value>(json).ok()?;
+    match frame["path"].as_str()? {
+        path if frame["body"].is_null() && path.starts_with("/v1/sync?after=") => {
+            Some(SyncKind::Mailbox)
+        }
+        "/v1/groups" if frame["body"]["action"] == "sync" => Some(SyncKind::Groups),
+        _ => None,
+    }
 }
 
 #[test]
 fn only_group_sync_can_be_retried_on_another_connection() {
-    assert!(is_sync(
-        br#"{"path":"/v1/groups","body":{"action":"sync","after":3}}"#
+    assert!(matches!(
+        sync_kind(br#"{"path":"/v1/groups","body":{"action":"sync","after":3}}"#),
+        Some(SyncKind::Groups)
     ));
-    assert!(!is_sync(
-        br#"{"path":"/v1/groups","body":{"action":"send","body":"sync"}}"#
-    ));
-    assert!(!is_sync(
-        br#"{"path":"/v1/groups","body":{"action":"create"}}"#
-    ));
+    assert!(
+        sync_kind(br#"{"path":"/v1/groups","body":{"action":"send","body":"sync"}}"#).is_none()
+    );
+    assert!(sync_kind(br#"{"path":"/v1/groups","body":{"action":"create"}}"#).is_none());
 }

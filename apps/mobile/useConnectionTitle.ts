@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ChatsProps } from './model';
 
 type Status = Pick<ChatsProps, 'connection' | 'checkingConnection' | 'catchingUp'>;
-type Title = 'Connecting…' | 'Updating…' | 'Offline' | undefined;
+type Disconnected = 'Offline' | 'Reconnecting…';
+type Title = 'Connecting…' | 'Updating…' | Disconnected | undefined;
 export const relayTitle = 'Online via relay';
 export const relayDetail = 'Messages still work through a relay. We’ll keep trying to connect directly.';
 
@@ -24,7 +25,7 @@ const graceMs = 750;
 const minimumVisibleMs = 700;
 const phaseDelayMs = 200;
 
-export function createConnectionTitle(show: (title: Title) => void) {
+export function createConnectionTitle(show: (title: Title) => void, disconnected: Disconnected = 'Offline') {
   let visible: Title;
   let requested: Title;
   let holdUntil = 0;
@@ -57,7 +58,7 @@ export function createConnectionTitle(show: (title: Title) => void) {
       return;
     }
     const next = catchingUp ? 'Updating…'
-      : connection === 'offline' ? 'Offline'
+      : connection === 'offline' ? disconnected
       : connection === 'connecting' || checkingConnection ? 'Connecting…'
       : undefined;
     if (requested === next) return;
@@ -86,15 +87,26 @@ export function createConnectionTitle(show: (title: Title) => void) {
   return { update, dispose };
 }
 
-export function useConnectionTitle({ connection, checkingConnection, catchingUp, relayed }: Status & Pick<ChatsProps, 'relayed'>) {
+function useSyncTitle({ connection, checkingConnection, catchingUp }: Status, disconnected: Disconnected) {
   const [title, setTitle] = useState<Title>();
-  const [controller] = useState(() => createConnectionTitle(setTitle));
+  const [controller] = useState(() => createConnectionTitle(setTitle, disconnected));
   useEffect(() => controller.dispose, [controller]);
   useEffect(() => {
     controller.update({ connection, checkingConnection, catchingUp });
   }, [controller, connection, checkingConnection, catchingUp]);
   if (connection === 'revoked' || connection === 'demo') return;
+  return title;
+}
+
+// Under a contact's name “Offline” would read as their presence. Keep
+// reconnect → sync on one line until recovered, and leave healthy routes alone.
+export function useConversationTitle(chat: Status) {
+  return useSyncTitle(chat, 'Reconnecting…');
+}
+
+export function useConnectionTitle(chat: Status & Pick<ChatsProps, 'relayed'>) {
+  const title = useSyncTitle(chat, 'Offline');
   // The transport already applies a grace period. Never hold a relay label
   // after the next sync has confirmed a direct path.
-  return title ?? (connection === 'online' && relayed ? relayTitle : undefined);
+  return title ?? (chat.connection === 'online' && chat.relayed ? relayTitle : undefined);
 }

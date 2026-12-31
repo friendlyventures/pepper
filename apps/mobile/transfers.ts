@@ -2,7 +2,7 @@ import { galleryKey } from './mediaGallery';
 import type { Message } from './model';
 
 type Read = () => Promise<number>;
-export type ObserveTransfer = (read?: Read, cancel?: () => Promise<void>, readRoute?: Read) => void;
+export type ObserveTransfer = (read?: () => Promise<number | 'retrying'>, cancel?: () => Promise<void>, readRoute?: Read) => void;
 export type Progress = number | 'retrying' | 'canceling';
 export type TransferSample = { progress: Progress; route?: string };
 type Attempt = {
@@ -111,7 +111,7 @@ export function createTransfers(debugMode: () => boolean) {
           notify(key);
         }
         async function tick() {
-          let value = -1;
+          let value: number | 'retrying' = -1;
           // Older app builds only have request(). Give them one delayed,
           // indeterminate update, with no polling or synthetic percentage.
           try { value = read ? await read() : -2; } catch { /* Progress is best effort. */ }
@@ -123,7 +123,7 @@ export function createTransfers(debugMode: () => boolean) {
             void stop(attempt);
           } else {
             const debug = readRoute && debugMode();
-            const progress = value === -2 || (value >= 0 && value <= 1) ? value : sample?.progress;
+            const progress = value === 'retrying' || value === -2 || (value >= 0 && value <= 1) ? value : sample?.progress;
             const route = debug ? sample?.route : undefined;
             if (progress !== undefined && (progress !== sample?.progress || route !== sample?.route)) {
               attempt.sample = { progress, route };

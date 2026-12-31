@@ -122,7 +122,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
   const bitmap = (pixels, size) => nativeImage.createFromBitmap(Buffer.from(pixels), { width: size, height: size });
   handle('notifications:sync', snapshot => {
     if (snapshot === null) return reset();
-    const { counts, preference, badge, replaced = [], reactions: entries = {} } = snapshot;
+    const { counts, preference, badge, replaced = [], retained = [], reactions: entries = {} } = snapshot;
     if (!['off', 'preview', 'generic'].includes(preference) ||
         !entries || typeof entries !== 'object' || Array.isArray(entries) ||
         !counts || typeof counts !== 'object' || Array.isArray(counts)) throw new Error('Invalid inbox');
@@ -135,6 +135,9 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     if (!Array.isArray(replaced) || replaced.length > next.size ||
         !replaced.every(peer => next.has(peer))) throw new Error('Invalid replacements');
     const changed = new Set(replaced);
+    if (!Array.isArray(retained) || retained.length > next.size ||
+        !retained.every(peer => next.get(peer) < unread.get(peer))) throw new Error('Invalid retained alerts');
+    const kept = new Set(retained);
     let total = 0;
     for (const [peer, count] of next) {
       if (!validPeer(peer) || !validCount(count)) throw new Error('Invalid unread count');
@@ -142,7 +145,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     }
     if (total && (!validCount(total) || !validBitmap(badge, 32))) throw new Error('Invalid badge');
     for (const peer of messages.keys()) {
-      if (preference !== mode || next.get(peer) !== unread.get(peer) || changed.has(peer)) clear(messages, peer);
+      if (preference !== mode || changed.has(peer) ||
+          (next.get(peer) !== unread.get(peer) && !kept.has(peer))) clear(messages, peer);
     }
     for (const peer of reactionToasts.keys()) {
       if (preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);

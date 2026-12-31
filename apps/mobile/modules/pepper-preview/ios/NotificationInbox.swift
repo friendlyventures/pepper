@@ -188,6 +188,13 @@ struct InboxSnapshot: Codable, Equatable {
     return !active.contains(tag)
   }
 
+  // Only present a scoped push if the committed inbox still includes this
+  // exact alert. Another unread message may have advanced the revision.
+  func canPresent(in latest: Self?) -> Bool {
+    guard let id, let latest, latest.scope == scope, latest.revision >= revision else { return false }
+    return latest.active.contains(id)
+  }
+
   // A badge-only APNs update bypasses the notification service extension.
   // Use the newer sync/APNs total. A nonempty window alone cannot tell
   // us how many messages were unread, even when it has fewer than 16 tags.
@@ -382,7 +389,9 @@ enum NotificationInbox {
         return note.request.identifier
       }
       if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
-      return update.id != nil && !current.removes(update)
+      // A read, logout or subscription replacement can commit while the
+      // notification center enumerates delivered alerts in another process.
+      return update.id != nil && update.canPresent(in: Self.current())
     }
     throw CocoaError(.fileWriteUnknown)
   }

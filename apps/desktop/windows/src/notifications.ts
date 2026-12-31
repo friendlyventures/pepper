@@ -16,6 +16,7 @@ type Snapshot = {
   reactions: Record<string, number>;
   badge?: Uint8Array;
   replaced: string[];
+  retained: string[];
 };
 type Destination = string | { requestSession: string };
 type Bridge = {
@@ -217,6 +218,7 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   const reactionAlerts = snapshot?.device === device ? snapshot.reactionAlerts : undefined;
   const unreadRevision = snapshot?.device === device ? snapshot.unreadRevision : undefined;
   const unreadEdits = snapshot?.device === device ? snapshot.unreadEdits : undefined;
+  const recent = snapshot?.device === device ? snapshot.unreadIds : undefined;
   const currentBook = useEffectEvent(() => book);
   // A live toast belongs to one pairing. Never send device credentials to
   // the toast process or let a delayed IPC delivery cross a login boundary.
@@ -235,13 +237,13 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
     if (total === undefined || !counts || data?.account.id !== device.account.id ||
         Object.values(counts).reduce((sum, n) => sum + n, 0) !== total) return;
     const before = previous.current;
-    const { latest, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits);
+    const { latest, unreadIds, retained, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits, recent);
     const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, reactionAlerts, data.account.id);
-    previous.current = { counts, preference: mode, latest, lastReaction, reactions, unreadRevision };
-    void bridge().sync({ counts, preference: mode, badge: total ? badge(total) : undefined, replaced, reactions });
+    previous.current = { counts, preference: mode, latest, unreadIds, lastReaction, reactions, unreadRevision };
+    void bridge().sync({ counts, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
     for (const key of pending.keys()) {
       if (before?.preference !== mode || (typeof key === 'number' ? !Object.values(reactions).includes(key)
-        : before.counts[key] !== counts[key] || replaced.includes(key))) pending.delete(key);
+        : (before.counts[key] !== counts[key] && !retained.includes(key)) || replaced.includes(key))) pending.delete(key);
     }
     // First sync establishes a baseline. Older unread messages count toward
     // the badge but shouldn't generate a burst of alerts on launch.
@@ -256,19 +258,24 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
       const source = mode === 'preview' && !reaction ? reports.get(peer) ?? (current && data.messages.find(m =>
         m.sender === current.sender && m.id === current.id && m.status === 'received' &&
         m.recipient === (peer === current.sender ? data.account.id : peer))) : undefined;
-      const content = mode === 'preview'
+      // A delayed message can sort outside the summary. Fall back to a
+      // generic alert rather than previewing a different, already read row.
+      const first = unreadIds[peer]?.[0];
+      const content = mode === 'preview' && (reaction || !first || source?.id === first)
         ? preview(data, peer, reaction, source, readers.get(device), active).catch(() => undefined)
         : Promise.resolve(undefined);
       void content.then(result => {
-        if (!active()) return;
+        if (!active() || !previous.current) return;
         pending.delete(key);
-        const identity = reaction ? { reaction: reaction.entry } : { count: counts[peer] };
+        // A read on another device may have changed the count while this
+        // exact alert was waiting on its photo.
+        const identity = reaction ? { reaction: reaction.entry } : { count: previous.current.counts[peer] };
         return bridge().show({ peer, ...identity, preview: result, replySession: result && reply ? session : undefined });
       });
     };
     for (const peer of arrivals.slice(-16)) notify(peer);
     for (const reaction of reacted) notify(reaction.peer, reaction);
-  }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits]);
+  }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
   return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false,
     change, offer, dismiss: () => change('later') };
 }

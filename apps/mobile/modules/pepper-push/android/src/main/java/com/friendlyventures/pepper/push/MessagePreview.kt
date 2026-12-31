@@ -87,10 +87,16 @@ internal object MessagePreview {
   private fun state(context: Context) = context.getSharedPreferences("notification-inbox", Context.MODE_PRIVATE)
   private fun inbox(context: Context) = AlertInbox.restore(state(context).getString("snapshot", null))
 
-  private fun save(context: Context, previous: AlertInbox?, next: AlertInbox) {
+  private fun save(context: Context, previous: AlertInbox?, next: AlertInbox, fromPush: Boolean = false) {
     if (previous == next) return
     state(context).edit().putString("snapshot", next.encode()).commit()
-    if (previous?.pending.orEmpty() != next.pending) MessageService.messagesChanged()
+    if (next.wakesMailbox(previous, fromPush)) MessageService.messagesChanged()
+  }
+
+  // FCM dropped queued packets. A mounted foreground client can catch up
+  // through its authenticated mailbox. Cold clients already sync on open.
+  @Synchronized fun dropped(context: Context) {
+    if (MessageService.foreground && inbox(context) != null) MessageService.messagesChanged()
   }
 
   @Synchronized fun pendingMessages(context: Context, scope: String): List<Map<String, Any>> {
@@ -210,7 +216,7 @@ internal object MessagePreview {
       if (previous?.scope != update.inbox.scope || posted.any { it.tag == CHANNEL && it.id == 0 }) manager.cancel(CHANNEL, 0)
       update.inbox.retired(previous, posted).forEach { manager.cancel(it.tag, it.id) }
     }
-    save(context, previous, update.inbox)
+    save(context, previous, update.inbox, fromPush = !authenticated)
     return update
   }
 
@@ -227,7 +233,7 @@ internal object MessagePreview {
     }
   }
 
-  @Synchronized fun display(context: Context, value: String?, snapshot: String?, foreground: Boolean, badge: Int?, request: Boolean) {
+  @Synchronized fun display(context: Context, value: String?, snapshot: String?, badge: Int?, request: Boolean) {
     // Save before suppressing foreground banners. When the app is offline,
     // the push may arrive before its connection to the node recovers.
     if (request && snapshot == null) return
@@ -242,8 +248,7 @@ internal object MessagePreview {
       null
     }
     val tag = if (update == null) CHANNEL else update.alertTag ?: return
-    if (request) MessageService.messagesChanged()
-    if (foreground && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false) return
+    if (MessageService.foreground && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (!manager.areNotificationsEnabled()) return
     val target = update?.let { preview?.target(it.inbox.scope) }

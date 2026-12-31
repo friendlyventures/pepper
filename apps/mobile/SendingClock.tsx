@@ -6,10 +6,10 @@ import { pendingReceipt } from './receipt';
 
 // Both hands run from one timeline. Keep the face still and reserve the
 // same line as the final receipt, even while a connection is being restored.
-export function SendingClock({ color, reduced, size = 14, receipt = false, compact = false }: {
-  color: string; reduced: boolean; size?: number; receipt?: boolean; compact?: boolean;
+export function SendingClock({ color, actionColor, reduced, size = 14, receipt = false, compact = false }: {
+  color: string; actionColor?: string; reduced: boolean; size?: number; receipt?: boolean; compact?: boolean;
 }) {
-  const { caption, label, wake } = pendingReceipt(useChat());
+  const { caption, action, label, wake } = pendingReceipt(useChat());
   const [phase] = useState(() => new Animated.Value(0));
   const visible = React.useContext(AnimationVisible);
   useEffect(() => {
@@ -37,7 +37,9 @@ export function SendingClock({ color, reduced, size = 14, receipt = false, compa
       {hand(-90, 1, size * 0.21)}
       {hand(0, 6, size * 0.32)}
     </View>
-    {receipt && !compact && !!caption && <Text numberOfLines={1} style={{ color, fontSize: size - 2, marginLeft: 4 }}>{caption}</Text>}
+    {receipt && !compact && !!caption && <Text numberOfLines={1} style={{ color, fontSize: size - 2, marginLeft: 4, flexShrink: 1 }}>
+      {caption}{action && <> · <Text style={{ color: actionColor ?? color, fontWeight: '600' }}>{action}</Text></>}
+    </Text>}
   </>;
   const mobileTarget = compact && (Platform.OS === 'ios' || Platform.OS === 'android');
   const style = { flexDirection: 'row', alignItems: 'center',

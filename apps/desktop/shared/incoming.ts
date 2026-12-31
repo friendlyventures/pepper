@@ -85,6 +85,7 @@ export type Baseline = {
   preference: NotificationMode;
   reactions: Record<string, number>;
   latest: Map<string, Latest>;
+  unreadIds?: Record<string, string[]>;
   lastReaction?: number;
   unreadRevision?: number;
 };
@@ -109,7 +110,7 @@ export function reconcileReactions(before: Baseline | null, alerts: ReactionAler
 // Compare identities only at the end of a sync, never while paging through
 // history. A new message can arrive in the same interval as several reads.
 export function reconcile(before: Baseline | null, counts: Baseline['counts'], messages: AddressBook['messages'],
-  edits?: AddressBook['messages']) {
+  edits?: AddressBook['messages'], recent?: Record<string, string[]>) {
   // Read and removal can expose an older report. Only a newly issued entry
   // can alert again, including when the same message was already unread.
   const reports = new Map<string, AddressBook['messages'][number]>();
@@ -126,19 +127,45 @@ export function reconcile(before: Baseline | null, counts: Baseline['counts'], m
       latest.set(peer, { sender, id, createdAt });
     }
   }
-  const replaced = before ? peers.filter(peer => {
-    if (reports.has(peer)) return true;
+  // The node orders unread IDs by alert entry, independently of transcript
+  // timestamps. Only use complete windows matching projected counts. A local
+  // read may have decreased them before the node has acknowledged it.
+  const unreadIds: Record<string, string[]> = {};
+  const retained: string[] = [];
+  const replaced: string[] = [];
+  const arrivals: string[] = [];
+  for (const peer of peers) {
+    const ids = recent?.[peer];
+    if (Array.isArray(ids) && ids.length === counts[peer] && ids.length <= 128 &&
+        ids.every(id => typeof id === 'string' && !!id) && new Set(ids).size === ids.length) {
+      unreadIds[peer] = ids;
+    }
+    if (!before) continue;
+    const previous = before.unreadIds?.[peer];
+    const first = unreadIds[peer]?.[0];
+    if (reports.has(peer)) {
+      replaced.push(peer);
+      arrivals.push(peer);
+      continue;
+    }
+    if (first && previous) {
+      if (first === previous[0]) {
+        if (counts[peer] < before.counts[peer]) retained.push(peer);
+      } else {
+        replaced.push(peer);
+        if (!previous.includes(first)) arrivals.push(peer);
+      }
+      continue;
+    }
+    // Older or truncated snapshots still retire a deleted message without
+    // announcing the older row exposed by the deletion.
     const prior = before.latest.get(peer);
     const current = latest.get(peer);
-    return prior && current ? prior.sender !== current.sender || prior.id !== current.id :
+    const changed = prior && current ? prior.sender !== current.sender || prior.id !== current.id :
       !!prior || counts[peer] > (before.counts[peer] ?? 0);
-  }) : [];
-  // Deleting the newest unread message can expose an older one. Retire
-  // the deleted notification without announcing that older message again.
-  const arrivals = before ? replaced.filter(peer => {
-    const prior = before.latest.get(peer);
-    const current = latest.get(peer);
-    return reports.has(peer) || !prior || (current && current.createdAt >= prior.createdAt);
-  }) : [];
-  return { latest, replaced, arrivals, reports };
+    if (!changed) continue;
+    replaced.push(peer);
+    if (!prior || (current && current.createdAt >= prior.createdAt)) arrivals.push(peer);
+  }
+  return { latest, unreadIds, retained, replaced, arrivals, reports };
 }

@@ -16,6 +16,29 @@ class AlertInboxTest {
   private val message = "b2be5950-54e1-49f9-8c01-1d99d96ba1ab"
   private val sealed = "A".repeat(120)
   private val now = 1700000000000L
+
+  @Test fun genericDeliveryAndReadsWakeTheMailboxOnceWithoutAStoredPreview() {
+    // A push may be the first sign of a change, or sync may have learned
+    // the same active set first. Two real alerts can share one revision.
+    val active = listOf(second, first)
+    val pinned = AlertInbox(scope, 1, emptySet())
+    val firstPush = AlertInbox.update(pinned, payload(2, active, first), false, true)!!.inbox
+    assertTrue(firstPush.pending.isEmpty())
+    assertTrue(firstPush.wakesMailbox(pinned, fromPush = true))
+    val secondPush = AlertInbox.update(firstPush, payload(2, active, second), false, true)!!.inbox
+    assertTrue(secondPush.wakesMailbox(firstPush, fromPush = true))
+    val restored = AlertInbox.restore(secondPush.encode())!!
+    val duplicate = AlertInbox.update(restored, payload(2, active, first), false, true)!!.inbox
+    assertFalse(duplicate.wakesMailbox(restored, fromPush = true))
+    val read = AlertInbox.update(restored, payload(3, listOf(second)), false, false)!!.inbox
+    assertTrue(read.wakesMailbox(restored, fromPush = true))
+    assertFalse(read.wakesMailbox(restored, fromPush = false))
+    val late = AlertInbox.update(read, payload(2, active, first), false, true)!!.inbox
+    assertFalse(late.wakesMailbox(read, fromPush = true))
+    assertNull(AlertInbox.update(null, payload(2, active, first), false, true))
+    assertNull(AlertInbox.update(read, payload(4, active, first, "2".repeat(32)), false, true))
+  }
+
   private fun opened(tag: String = first, device: String = scope) =
     JSONObject().put("senderId", sender).put("body", "Hello world").put("message",
       JSONObject().put("scope", device).put("tag", tag).put("entry", 99)

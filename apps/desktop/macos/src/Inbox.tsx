@@ -55,6 +55,7 @@ import { Conversation, PortraitProfile, type ConversationHandle, type Draft, typ
 import { ForwardSheet } from './ForwardSheet';
 import { Glass, GlassButton } from './Glass';
 import { GroupDetails, GroupPicker } from './GroupPanels';
+import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { useMenuVisit } from '../../shared/useMenuVisit';
@@ -986,7 +987,8 @@ export function Inbox({ focused, invitation, dismiss }: {
     const gridHeight = showFilters ? 0 : rail ? favorites.length * rowHeight : Math.ceil(favorites.length / columns) * tileHeight;
     const requestIndex = !showFilters && incoming ? (gridHeight ? 1 : 0) : -1;
     const hasHeading = showResults && heading > 0;
-    const emptyLabel = !showResults ? (connection === 'connecting' || chat.catchingUp ? null : 'No chats yet') :
+    const empty = !showResults && !data.length ? emptyNotice(chat, 'chats', status?.title) : undefined;
+    const emptyLabel = !showResults ? empty?.label :
       showProgress ? 'Searching…' : loading && !refreshing ? null : prompt ? 'Search messages' : 'No results';
     const size = rail ? 36 : 32;
     const compose = <GlassButton radius={size / 2} label="New message" onPress={newChat}
@@ -1161,6 +1163,7 @@ export function Inbox({ focused, invitation, dismiss }: {
             more && !loading && <Button label="Show more" onPress={loadMore} />)}</>}
         ListEmptyComponent={rail || !emptyLabel ? null : <View style={{ padding: 12 }}>
           <Note>{emptyLabel}</Note>
+          {empty?.reconnect && <Button label="Reconnect" onPress={empty.reconnect} />}
         </View>} />
       </View>
       {floating ? null : rail ? compose : demo ? <View style={[s.row, { padding: 9 }]}>
