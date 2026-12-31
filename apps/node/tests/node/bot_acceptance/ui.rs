@@ -224,6 +224,12 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     let first = snapshot(&owner, &group).await?;
     let poll = view(&first, "poll")?;
     ensure!(view(&replicated(&guest, &group, "poll").await?, "poll")?["id"] == poll["id"]);
+    // Joining a group creates ordinary activity notices. Record the
+    // transcript once all participants have the poll, then compare below.
+    let mut history = Vec::new();
+    for device in [&owner, &other, &guest] {
+        history.push((device, sync(device, true, 0).await?["messages"].take()));
+    }
     let invoke = json!({"action":"invoke","peer":group,"id":poll["id"],"revision":poll["revision"],
         "actionId":"vote","fields":{"time":"am"},"requestId":Uuid::new_v4()});
     let mut invalid = invoke.clone();
@@ -254,6 +260,7 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
             view(&private, "receipt")?["private"] == true
                 && view(&private, "edit")?["private"] == true
         );
+        ensure!(view(&private, "edit")?["openRequestId"] == invoke["requestId"]);
         ensure!(!private.to_string().contains(grant));
     }
     let others = snapshot(&guest, &group).await?;
@@ -273,8 +280,8 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     guessed["requestId"] = json!(Uuid::new_v4());
     guessed["id"] = vote["id"].clone();
     api(&guest, UI, guessed, 409).await?;
-    for device in [&owner, &other, &guest] {
-        ensure!(rows(&sync(device, true, 0).await?, "messages")?.is_empty());
+    for (device, before) in history {
+        ensure!(sync(device, true, 0).await?["messages"] == before);
     }
     let mut change = publish(&target, "message", "poll");
     change["view"]["title"] = json!("Choose another time");
