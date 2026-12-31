@@ -1,6 +1,13 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2026-12-31', id: 'link-preview-motion', builds: { ios: 'App update · 1.1.14', android: 'App update · 1.1.14', mac: '1.1.34', windows: '1.1.30', linux: '1.1.6' },
+    changes: [
+      'When you paste a link and send it, the preview moves into the conversation without flashing back to a plain URL.',
+      'If you send while the page is loading, the preview fills in where the message landed.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'mac-signed-out-launch', builds: { mac: '1.1.33' },
     changes: [
       'Fixed a crash that could prevent Pepper from opening on a Mac when you were signed out.',
