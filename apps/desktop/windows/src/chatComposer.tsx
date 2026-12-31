@@ -357,7 +357,9 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
       const link = card?.getBoundingClientRect();
       if (link && card?.parentElement) {
         // Return may arrive while the slot is still expanding.
-        link.height = Math.max(0, Math.min(link.height, card.parentElement.getBoundingClientRect().bottom - link.top));
+        const bottom = link.bottom;
+        link.y = Math.max(link.top, card.parentElement.getBoundingClientRect().top);
+        link.height = Math.max(0, bottom - link.y);
       }
       const result = sendDraft(chat, peer.id, { ...outgoing, text }, preview);
       if (result.error) return report(result.error);

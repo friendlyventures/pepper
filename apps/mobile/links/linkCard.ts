@@ -2,6 +2,7 @@ import type { messageContent } from './preview';
 
 export const loadingLinkWidth = 264;
 export const loadingLinkAspect = 1.9;
+export const pendingArtDelay = 170;
 
 // Reserve the final image frame before decoding. A tall product photo gets
 // a narrower card, with room for its title even at extreme aspect ratios.

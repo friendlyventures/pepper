@@ -2,6 +2,8 @@ import { loadingLinkAspect } from '../../mobile/links/linkCard';
 import type { ComposerCard } from '../../mobile/links/composerPreview';
 import { isMapLink } from '../../mobile/links/mapsPreview';
 
+export { pendingArtDelay } from '../../mobile/links/linkCard';
+
 // Reserve space for the editor and recent messages. Use a thumbnail in a short
 // window or when the reply strip is already using part of the composer.
 export function draftLink(card: ComposerCard, paneHeight: number, fieldWidth: number, reply: boolean) {

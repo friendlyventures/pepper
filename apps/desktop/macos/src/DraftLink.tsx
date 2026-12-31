@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Text, View } from 'react-native';
 import type { ComposerCard } from '../../../mobile/links/composerPreview';
-import { draftLink } from '../../shared/draftLink';
+import { draftLink, pendingArtDelay } from '../../shared/draftLink';
 import { Glyph, MacPressable, useColors } from './ui';
 
 // A failure can arrive either before or after Send. Keep the previous
@@ -30,7 +30,7 @@ export function LinkSlot({ holding, reduce, children }: {
     return () => animation.stop();
   }, [holding, resizing, motion]);
   return <Animated.View style={resizing && { height: motion.height, opacity: motion.alpha }}>
-    {/* Include the bleed around full-bleed artwork, keeping the bottom
+    {/* Include the artwork margins, keeping the bottom
         clipped clear of the receipt until the row finishes growing. */}
     <View style={resizing && { flex: 1, overflow: 'hidden', marginHorizontal: -12, paddingHorizontal: 12,
         marginTop: -7, paddingTop: 7 }}>
@@ -47,7 +47,17 @@ export function DraftLink({ cardRef, card, height, reply, reduce, dismiss }: {
   const c = useColors();
   const [fieldWidth, setFieldWidth] = useState(324);
   const { title, host, address, compact, label, image, loading, width, artwork } = draftLink(card, height, fieldWidth, reply);
-  const placeholder = draftLink({ href: card.href, host, loading: true }, height, fieldWidth, reply);
+  const artHeight = useRef(new Animated.Value(loading && !reduce ? 0 : artwork)).current;
+  useLayoutEffect(() => {
+    if (reduce) { artHeight.setValue(artwork); return; }
+    // Most text-only results arrive before we need the reserved image slot.
+    const resize = Animated.timing(artHeight, {
+      toValue: artwork, delay: loading ? pendingArtDelay : 0, duration: 220,
+      easing: Easing.out(Easing.cubic), useNativeDriver: false,
+    });
+    resize.start();
+    return () => resize.stop();
+  }, [artHeight, loading, artwork, reduce]);
   const progress = useRef(new Animated.Value(loading ? 0 : 1)).current;
   useLayoutEffect(() => {
     if (reduce) { progress.setValue(loading ? 0 : 1); return; }
@@ -57,19 +67,18 @@ export function DraftLink({ cardRef, card, height, reply, reduce, dismiss }: {
     animation.start();
     return () => animation.stop();
   }, [progress, loading, reduce]);
-  const expand = (from: number, to: number) => progress.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
   return <View onLayout={e => setFieldWidth(e.nativeEvent.layout.width)} style={{ paddingHorizontal: 8, paddingTop: 8 }}>
     <View ref={cardRef} collapsable={false} style={{ width, maxWidth: '100%', backgroundColor: c.surface,
       borderRadius: 14, overflow: 'hidden' }}>
       <View accessible accessibilityLabel={label}>
-        {placeholder.artwork > 0 && <Animated.View style={{ height: expand(placeholder.artwork, artwork),
+        <Animated.View style={{ height: artHeight,
           backgroundColor: c.panel, overflow: 'hidden' }}>
-          {loading && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          {loading && !compact && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <Glyph name="link" size={24} color={c.muted} />
           </View>}
           {image && <Animated.Image source={{ uri: image }} resizeMode="contain" style={{ width, height: artwork, opacity: progress }} />}
-        </Animated.View>}
-        <View style={{ minHeight: 60, flexDirection: 'row', alignItems: 'center', paddingLeft: 10, paddingRight: artwork ? 10 : 38 }}>
+        </Animated.View>
+        <View style={{ minHeight: 60, flexDirection: 'row', alignItems: 'center', paddingLeft: 10, paddingRight: image && artwork ? 10 : 38 }}>
           {compact && image && <Image source={{ uri: image }} resizeMode="contain" style={{ width: 44, height: 44, marginRight: 8 }} />}
           <View style={{ flex: 1, paddingVertical: 6 }}>
             <Text numberOfLines={1} ellipsizeMode="head" style={{ color: c.primaryHover, fontWeight: '600', fontSize: 11, lineHeight: 15 }}>{host}</Text>

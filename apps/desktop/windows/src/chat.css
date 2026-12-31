@@ -82,8 +82,9 @@ button.chat-person:hover { background: var(--surface); }
   gap: calc(var(--action-slot) - var(--composer-height));
 }
 .chat-compose > .chat-round { width: var(--composer-height); height: var(--composer-height); }
-.draft-link-slot { display: flow-root; height: 0; overflow: clip; }
+.draft-link-slot { display: flex; flex-direction: column; justify-content: flex-end; height: 0; overflow: clip; }
 .draft-link {
+  flex: none;
   position: relative;
   overflow: hidden;
   max-width: calc(100% - 16px);

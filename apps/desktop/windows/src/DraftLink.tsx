@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { ComposerCard } from '../../../mobile/links/composerPreview';
-import { draftLink } from '../../shared/draftLink';
+import { draftLink, pendingArtDelay } from '../../shared/draftLink';
 
 type Props = { card?: ComposerCard; reply: boolean; dismiss: () => void };
 
@@ -42,7 +42,15 @@ function Preview({ card, reply, dismiss }: Required<Props>) {
       window.removeEventListener('resize', resize);
     };
   }, []);
-  const { title, host, address, compact, label, image, loading, width, artwork } = draftLink(card, height, widthAvailable, reply);
+  const { title, host, address, compact, label, image, loading, width, artwork: reserved } = draftLink(card, height, widthAvailable, reply);
+  // Fast metadata-only lookups never need a blank picture frame.
+  const [waiting, setWaiting] = useState(loading);
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setWaiting(false), pendingArtDelay);
+    return () => clearTimeout(timer);
+  }, [loading]);
+  const artwork = loading && waiting ? 0 : reserved;
   return <div ref={root} className="draft-link" style={{ width }} data-loading={loading || undefined}>
     <div role="status" aria-label={label}>
       <div className="draft-link-art" style={{ height: artwork }}>

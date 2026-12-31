@@ -1,10 +1,10 @@
-import { type ComponentRef, type ReactNode, type Ref, useLayoutEffect } from 'react';
+import { type ComponentRef, type ReactNode, type Ref, useEffect, useLayoutEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import type { Colors } from '../../../packages/brand/themes';
 import type { ComposerCard } from '../links/composerPreview';
-import { loadingLinkAspect, loadingLinkWidth } from '../links/linkCard';
+import { loadingLinkAspect, loadingLinkWidth, pendingArtDelay } from '../links/linkCard';
 import { isMapLink } from '../links/mapsPreview';
 import { SymbolView } from './symbols';
 
@@ -40,14 +40,24 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
   const { height, width, fontScale } = useWindowDimensions();
   const extent = useSharedValue(0);
   const viewport = useAnimatedStyle(() => ({ height: extent.value, marginTop: Math.min(6, extent.value) }));
+  const [reserveArt, setReserveArt] = useState(false);
+  const place = !!card && isMapLink(card.href);
+  const wide = !place && !compact && height >= 730 && width < height && fontScale < 1.35;
+  // Fast metadata-only responses should never open and immediately retract
+  // an empty artwork pane. A real result never waits for this timer.
+  const waiting = wide && card?.loading;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setReserveArt(true), pendingArtDelay);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   useLayoutEffect(() => {
     if (!card) extent.set(reduceMotion ? 0 : withTiming(0, reveal));
   }, [card, extent, reduceMotion]);
   if (!card) return <Animated.View pointerEvents="none" style={viewport} />;
   const { page, host, loading } = card;
   const image = page?.image;
-  const place = isMapLink(card.href);
-  const wide = !place && (loading || !!image) && !compact && height >= 730 && width < height && fontScale < 1.35;
+  const artwork = !place && (image || (loading && (!wide || reserveArt)));
   return (
     <Animated.View ref={ref} collapsable={false} style={[styles.frame, { backgroundColor: color.panel }, viewport]}>
       <View style={styles.content} onLayout={({ nativeEvent: { layout } }) => {
@@ -56,14 +66,14 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
         <View accessible accessibilityLiveRegion="polite"
           accessibilityLabel={[loading && 'Loading preview', page?.title, place && page?.description, host].filter(Boolean).join(', ')}
           style={!wide && styles.row}>
-          {(image || loading) && !place ? <View style={[wide ? { width: '100%', aspectRatio: image
+          {artwork ? <View style={[wide ? { width: '100%', aspectRatio: image
             ? Math.max(loadingLinkAspect, image.width / image.height) : loadingLinkAspect } : styles.thumb,
             { backgroundColor: color.line, overflow: 'hidden' }]}>
             {image && <Animated.Image entering={reduceMotion ? undefined : dissolve} accessible={false} source={{ uri: 'data:image/jpeg;base64,' + image.jpeg }}
               fadeDuration={0} style={StyleSheet.absoluteFill} />}
           </View>
-            : <SymbolView name={place ? 'mappin.and.ellipse' : 'link'} size={20} tintColor={color.primary} />}
-          <View style={wide ? styles.caption : styles.details}>
+            : !wide && <SymbolView name={place ? 'mappin.and.ellipse' : 'link'} size={20} tintColor={color.primary} />}
+          <View style={wide ? [styles.caption, !artwork && styles.clearClose] : styles.details}>
             {!place && <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.6}
               style={[styles.note, { color: color.primaryHover }]}>{host}</Text>}
             {loading && <View style={[styles.placeholder, { backgroundColor: color.line }]} />}
@@ -75,14 +85,14 @@ export function ComposerLinkPreview({ card, dismiss, color, compact, reduceMotio
               style={[styles.note, { color: color.muted }]}>{host}</Text>}
           </View>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Remove link preview"
-          accessibilityHint="Keeps the link in your message" testID="dismiss-link-preview"
-          onPress={dismiss} style={styles.close}>
-          {({ pressed }) => <View style={[styles.circle, wide && styles.corner, { backgroundColor: pressed ? color.line : color.surface }]}>
-            <SymbolView name="xmark" weight="bold" size={12} tintColor={color.text} />
-          </View>}
-        </Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Remove link preview"
+        accessibilityHint="Keeps the link in your message" testID="dismiss-link-preview"
+        onPress={dismiss} style={styles.close}>
+        {({ pressed }) => <View style={[styles.circle, wide && styles.corner, { backgroundColor: pressed ? color.line : color.surface }]}>
+          <SymbolView name="xmark" weight="bold" size={12} tintColor={color.text} />
+        </View>}
+      </Pressable>
     </Animated.View>
   );
 }
@@ -91,7 +101,8 @@ const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
   frame: { marginHorizontal: 6, maxWidth: loadingLinkWidth + 26, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden' },
   placeholder: { width: '72%', height: 10, borderRadius: 5, marginVertical: 4 },
-  content: { position: 'absolute', top: 0, left: 0, right: 0 },
+  content: { position: 'absolute', bottom: 0, left: 0, right: 0 },
+  clearClose: { paddingRight: 46 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingLeft: 10, paddingRight: 46, paddingVertical: 8 },
   thumb: { width: 44, height: 44, borderRadius: 8 },
   details: { flex: 1, gap: 2 },

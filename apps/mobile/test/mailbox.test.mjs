@@ -5233,6 +5233,26 @@ test('paste results follow their own submission across acknowledgement without r
   }
 });
 
+test('failed paste clears the local placeholder without a second request before or after ACK', () => {
+  mail.applyPage(device, { ...page, canLinkPreview: true, messages: [] });
+  for (const ackFirst of [false, true]) {
+    const draft = mail.enqueue(device, peer.id, href, undefined, undefined, undefined, undefined, undefined,
+      { pending: Promise.resolve(null) });
+    const sent = { ...draft, id: 'wire-' + ackFirst, status: 'sent' };
+    const displayed = () => thread().find(m => m.submissionId === draft.id);
+    if (ackFirst) mail.accepted(device, sent);
+    assert.equal(displayed().previewPending, true);
+    assert.ok(mail.finishPaste(draft, null));
+    assert.equal(displayed().previewPending, undefined);
+    if (!ackFirst) mail.accepted(device, sent);
+    assert.equal(displayed().previewPending, undefined);
+    assert.equal(displayed().body, href);
+    assert.equal(mail.nextPreviewFetch(), null);
+    assert.equal(mail.nextPreviewUpdate(), null);
+    assert.equal(mail.finishPaste(draft, preview), false);
+  }
+});
+
 test('a quick Maps share sends the text first and queues one card after confirmation', () => {
   const href = 'https://maps.app.goo.gl/Example123?g_st=ic';
   const text = 'Lunch\n' + href;
