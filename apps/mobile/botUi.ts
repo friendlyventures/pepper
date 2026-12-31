@@ -16,6 +16,8 @@ export type BotView = {
   /** Unix seconds, anchored to first publication. */
   created: number;
   private: boolean;
+  /** Decorates a durable direct message matching both id and sender. */
+  archive?: boolean;
   open: boolean;
   openRequestId?: string;
   notify: boolean;
