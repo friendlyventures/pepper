@@ -13,6 +13,8 @@ const material = {
   'arrowshape.turn.up.right.fill': 'forward',
   'arrow.up': 'arrow_upward',
   bell: 'notifications',
+  'bell.slash': 'notifications_off',
+  keyboard: 'keyboard',
   'book.closed': 'menu_book',
   'bookmark.fill': 'bookmark',
   'bubble.left.and.bubble.right': 'forum',

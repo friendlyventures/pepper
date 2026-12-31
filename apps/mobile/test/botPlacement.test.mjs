@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { archiveCard, botDestination, botTimeline } from '../botPlacement.ts';
+
+test('private receipts stay anchored to one window, archived cards require their original sender and row', () => {
+  const messages = [{ id: 'a', sender: 'bot', createdAt: 2000 }, { id: 'b', sender: 'me', createdAt: 4000 }];
+  const story = { id: 'a', botId: 'bot', archive: true, created: 2 };
+  const vote = { id: 'vote', private: true, created: 3 };
+  const alert = { id: 'alert', created: 5 };
+  const rows = [story, vote, alert];
+  const page = botTimeline(rows, messages, true, true);
+  assert.deepEqual(page.before, new Map([[messages[1], [vote]]]));
+  assert.deepEqual(page.tail, []);
+  assert.equal(archiveCard(page.archived, messages[0]), story);
+  assert.equal(archiveCard(page.archived, { ...messages[0], sender: 'someone' }), undefined);
+  assert.equal(archiveCard(page.archived, messages[1]), undefined);
+  assert.deepEqual(botTimeline(rows, [], false, false).tail, [vote, alert]);
+  assert.deepEqual(botTimeline(rows, messages, false, false).tail, [alert]);
+  assert.equal(botTimeline(rows, messages.slice(1), true, false).before.size, 0);
+});
+
+test('temporary visits bypass the saved tab until an explicit choice, and do not leak to the next visit', () => {
+  const feeds = { id: 'feeds' }, saved = { id: 'saved' }, vote = { id: 'vote' };
+  const show = (override, visit, id) => botDestination(override, visit, id, feeds, [feeds, saved], [vote]);
+  assert.equal(show(), feeds);
+  assert.equal(show({ mode: 'chat' }), undefined);
+  assert.equal(show(undefined, '1', 'saved'), saved);
+  assert.equal(show(undefined, '1', 'vote'), vote);
+  assert.equal(show(undefined, '1', 'removed'), undefined);
+  const explicit = { mode: 'preference', visit: '1' };
+  assert.equal(show(explicit, '1', 'saved'), feeds);
+  assert.equal(show(explicit, '2'), undefined);
+  assert.equal(show(explicit, '2', 'saved'), saved);
+});

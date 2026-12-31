@@ -54,7 +54,7 @@ export function ShareSheet({ book, device, children }: {
     deferAutomaticUpdate();
     const route = routeShare(item, device, book.contacts, Platform.OS);
     if (route.action === 'open') {
-      router.navigate({ pathname: '/conversation', params: { peer: route.peer } });
+      router.navigate({ pathname: '/conversation', params: { peer: route.peer, shareVisit: item.id } });
       return false;
     }
     if (route.action === 'send') {

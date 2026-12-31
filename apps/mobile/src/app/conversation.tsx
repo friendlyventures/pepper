@@ -37,7 +37,11 @@ import type { CallRecord } from '../../calling';
 import { callTimeline } from '../../callTimeline';
 import { CallEvents } from '../../screens/CallEvents';
 import { CallCover } from '../../screens/CallMenu';
-import { ConversationHeader, conversationHeaderInset } from '../../screens/ConversationHeader';
+import { ConversationHeader, conversationHeaderInset, useChatHeaderMargins } from '../../screens/ConversationHeader';
+import { BotCards, BotPage, BotTabs, useBotDestination, useBotExposure } from '../../screens/BotConversation';
+import { BotKeyboard, useBotKeyboard } from '../../screens/BotKeyboard';
+import { archiveCard, botTimeline } from '../../botPlacement';
+import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
@@ -171,6 +175,7 @@ function MediaReactions({ item, children }: { item: Message; children: ReactNode
 // Crossing the jump-button threshold or changing which clips are playing
 // shouldn't rebuild every mounted bubble (including its image and gestures).
 type BubbleProps = BubbleActions & {
+  botCard?: ReactNode;
   locationSender?: Person;
   locationPreview?: 'visible' | 'held';
   searchNeedle?: string;
@@ -215,7 +220,7 @@ function QuickReaction({ react, children }: { react: () => void; children: React
   return <GestureDetector gesture={tap}>{children}</GestureDetector>;
 }
 
-const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, gap, accountId, sequence, groupIndex, outgoing, rail, date, retry, motion, target, opening, measure, receipt, previous, contact, original, jump, landing, onHighlightEnd, unreadStart, unreadLanding, onAuthor, onLocation, locationSender, locationPreview, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, availableWidth, outgoingInset }: BubbleProps & { stack?: Stack }) {
+const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing, stack, gap, accountId, sequence, groupIndex, outgoing, rail, date, retry, motion, target, opening, measure, receipt, previous, contact, original, jump, landing, onHighlightEnd, unreadStart, unreadLanding, onAuthor, onLocation, locationSender, locationPreview, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, availableWidth, outgoingInset }: BubbleProps & { stack?: Stack }) {
   const { base, color, s } = useStyles();
   const { s: message } = useMessageStyles();
   const item = stack?.photos[stack.index] ?? row;
@@ -291,6 +296,19 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
     <Text accessibilityRole="header" style={s.unreadLabel}>Unread messages</Text>
     <View style={s.unreadLine} />
   </View>;
+  if (botCard && !selection && !browsing) return <BubbleFrame opening={opening} previous={previous}>
+    {date !== undefined && <DaySeparator stamp={date} />}
+    {divider}
+    <View ref={incoming} collapsable={false}>
+      <MessageActions {...actions} region="result" item={item} selecting={false} label={label}>
+        {reactions => <View ref={landing} collapsable={false}>
+          {botCard}{reactions()}
+          {onHighlightEnd && <ReplyHighlight outgoing={false} finish={onHighlightEnd} />}
+        </View>}
+      </MessageActions>
+    </View>
+    {gap?.map(space => <ClosingGap key={space.key} height={space.height} />)}
+  </BubbleFrame>;
   if (item.botNotice) {
     const member = contact?.group?.members.find(p => p.id === item.botNoticeId && !!p.bot);
     // Keep the date and notice in one child of the inverted list cell.
@@ -551,12 +569,14 @@ function LatestControl({ offset, bottom, railRight, enabled, hasNewer, onPress, 
 
 // Draft edits shouldn't rerender the message history.
 const MessageHistory = memo(function MessageHistory({
-  calls, split,
+  calls, split, bot, separateHeader,
   searching, matchKey, needle, typingMembers, onLocation, mapOpen, pendingReadIds, initialUnread, firstUnread, arrivingUnread, focused, syncing,
   ref, offset, headerMotion, rows: messages, active, animateDeletes, unread, account, contact, typing, insertions, receipt, retry, onRead, header, bottom, cancel, onAuthor, onMention, onReply, onEdit, onForward, selection, mode, onSelect, onSelectAlbum, rail, outgoingInset, showTimestamps,
   before: preceding, after: following, hasOlder, hasNewer, loadOlder, loadNewer, latest, resolve, jumpTo, setReadingBack, setRailJump,
 }: BubbleActions & ReturnType<typeof useConversationHistory> & {
   calls?: CallRecord[];
+  bot?: BotConversation;
+  separateHeader: boolean;
   mapOpen: boolean;
   split: boolean;
   active: boolean;
@@ -596,7 +616,7 @@ const MessageHistory = memo(function MessageHistory({
   const motion = useMemo(() => ({ gutter, sent, clock, showTimestamps }), [gutter, sent, clock, showTimestamps]);
   const thread = useMemo(() => messages.slice().reverse(), [messages]);
   const grouped = !!contact?.group;
-  const dates = useTranscriptDates(thread, preceding?.createdAt, offset, headerMotion.progress, vertical, !!selection || searching, insertions);
+  const dates = useTranscriptDates(thread, preceding?.createdAt, offset, headerMotion.progress, vertical, !!selection || searching, insertions, separateHeader);
   const portraitLimit = useDerivedValue(() => grouped ? offset.value + bottom + 8 : 0);
   // Include the adjacent rows across page boundaries so scrolling between
   // windows cannot turn the middle of an author's run into a new header.
@@ -628,6 +648,12 @@ const MessageHistory = memo(function MessageHistory({
   const positioning = explicit || (!!highlighted && landed !== highlighted) || (awaitingUnread && !!arrivingUnread);
   const { viewport, check, scroll, skipJump, measure, visible } = useReadWindow(thread, header, bottom, peer, pendingReadIds,
     positioning ? undefined : onRead);
+  const cards = useMemo(() => botTimeline(bot?.messages, messages, !!hasOlder, !!hasNewer),
+    [bot?.messages, messages, hasOlder, hasNewer]);
+  const exposure = useBotExposure(bot, active && !!onRead && !positioning, viewport, header, bottom);
+  const botRows = (views?: BotConversation['messages']) => views?.length
+    ? <BotCards views={views} scope={account.id + '/' + peer} bot={bot} disabled={!active || !!selection || searching}
+        register={exposure.register} /> : null;
   const [visibleMedia, setVisibleMedia] = useState(() => new Set<string>());
   // Only anchor when browsing older messages. At the inverted list's origin
   // native offset correction would replay the insertion after the flight.
@@ -905,6 +931,7 @@ const MessageHistory = memo(function MessageHistory({
             const y = event.nativeEvent.contentOffset.y;
             if ((scrollY.current > 1) !== (y > 1)) setPastOrigin(y > 1);
             scrollY.current = y;
+            exposure.check();
             scroll();
           }}
           onEndReachedThreshold={1.5}
@@ -914,13 +941,14 @@ const MessageHistory = memo(function MessageHistory({
           {...noScrollIndicators}
           maintainVisibleContentPosition={readingBack && !sending && (!highlighted || landed === highlighted) ? { minIndexForVisible: 0 } : undefined}
           keyExtractor={albumKey}
-          contentContainerStyle={[s.history, { paddingHorizontal },
+          contentContainerStyle={[separateHeader ? { paddingBottom: 12 } : s.history, { paddingHorizontal },
             (!thread.length || !!selection || searching || !!boundary) && s.headerClearance]}
           ListHeaderComponentStyle={{ paddingBottom: (sending ? 0 : bottom) + 6 }}
           ListHeaderComponent={
             // Put the composer clearance inside the inverted header so that
             // its origin stays at zero as the composer changes height.
             <>
+              {botRows(cards.tail)}
               {callRows(events.tail)}
               <View pointerEvents="none" onLayout={check}>
                 <TypingSpace key={thread[0]?.submissionId ?? thread[0]?.id}
@@ -939,7 +967,9 @@ const MessageHistory = memo(function MessageHistory({
             const opening = insertions.find(i => i.key === albumKey(item));
             const original = item.replyTo && resolve(item.replyTo);
             const location = messageLocation(item);
+            const card = contact?.bot && !outgoing && !item.notificationPreview ? archiveCard(cards.archived, item) : undefined;
             const props: BubbleProps = {
+              botCard: card && botRows([card]),
               locationSender: location?.expiresAt ? (outgoing ? account : contact) : undefined,
               locationPreview: location && visibleMedia.has(albumKey(item))
                 ? active ? 'visible' : mapOpen ? 'held' : undefined
@@ -965,9 +995,9 @@ const MessageHistory = memo(function MessageHistory({
             const bubble = item.album ? <AlbumBubble {...props} photos={item.album} timestamps={pan}
               destination={props.searchNeedle !== undefined ? matchKey : index === destination ? highlighted?.key : undefined} /> : <Bubble {...props} />;
             // Inverted FlatList cells lay out their children in reverse column order.
-            return <>{bubble}{callRows(events.before.get(item))}</>;
+            return <>{bubble}{botRows(cards.before.get(item))}{callRows(events.before.get(item))}</>;
           }}
-          ListEmptyComponent={events.tail.length ? undefined :
+          ListEmptyComponent={events.tail.length || cards.tail.length ? undefined :
             <View style={[base.center, s.empty]}>
               {contact && <Avatar person={contact} size={72} />}
               <Text style={s.greeting} numberOfLines={2}>{contact?.saved || contact?.group || contact?.bot
@@ -988,7 +1018,7 @@ const MessageHistory = memo(function MessageHistory({
         {deletion.overlay}
         {/* Soften the join to the status area, never the floating controls.
             On Duo the status rail sits beside the list, leaving no join. */}
-        {!vertical && <View pointerEvents="none" style={{
+        {!vertical && !separateHeader && <View pointerEvents="none" style={{
           position: 'absolute', top: 0, left: 0, right: 0,
           height: chatBar ? paddingTop + 32 : 32,
           backgroundImage: `linear-gradient(to bottom, ${color.background}, ${color.background}A3 25%, ${color.background}40 55%, ${color.background}0C 80%, ${color.background}00)`,
@@ -1377,7 +1407,16 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   // without marking anything read through the dialog or notification shade.
   const [foreground, setForeground] = useState(false);
   const [focused, setFocused] = useState(false);
-  const interactive = focused && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
+  const botPeer = available && !!(contact.bot || contact.group);
+  const bot = botPeer ? chat.botUI?.forPeer(peer) : undefined;
+  const { destination, chatOnly, choose, positions } = useBotDestination(bot, search.target?.peer === peer);
+  const page = !searching && !picks ? destination : undefined;
+  const tabs = !searching && !picks && !!bot && !!(bot.tabs.length || bot.approvals.length || page);
+  const resting = useSharedValue(0);
+  const botFocus = chat.botUI?.focus;
+  useEffect(() => botPeer && focused && !covered ? botFocus?.(peer) : undefined, [botPeer, focused, covered, botFocus, peer]);
+  const margins = useChatHeaderMargins();
+  const interactive = focused && !page && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
   const { list, offset, headerMotion, keyboardInset } = useTranscriptList(interactive, profile.keyboard);
   const { beforeProfile } = profile;
   const router = useRouter();
@@ -1385,7 +1424,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     beforeProfile();
     router.push({ pathname: '/chat-info', params: { peer: id, groupId: peer } });
   }, [peer, beforeProfile, router]);
-  const draft = usePhotoDraft(input, allowPhotos && !searching && !picks && !editing && !gifMode && !file.active, bottom, keyboardInset,
+  const botPanel = useBotKeyboard(bot, interactive && writable && !covered && !editing && !gifMode && !file.active,
+    !text && !reply, input, keyboardInset, bottom);
+  const draft = usePhotoDraft(input, allowPhotos && !page && !searching && !picks && !editing && !gifMode && !file.active, bottom, botPanel.inset,
     allowMedia && chat.sendAttachment ? kind => {
       if (kind === 'gif') {
         if (!text && chat.canSendVideos && !editing) applyCompletion(gifCompletion());
@@ -1429,6 +1470,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     height: surfaceProgress ? extraHeight * surfaceProgress.value : 0,
   }));
   const activeTray = draft.active;
+  const showShortcut = !hasMedia && !activeTray && !flight;
+  const showPanel = botPanel.visible && !hasMedia && !activeTray;
+  if (botPanel.visible && !showPanel) botPanel.finish();
   const addStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: withSpring(activeTray ? '45deg' : '0deg', { duration: 400, dampingRatio: 0.68 }) }],
   }));
@@ -1491,8 +1535,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       return;
     }
     stopTyping();
+    chatOnly();
     setSearching(true);
-  }, [file.pending, pendingMedia, stopTyping]);
+  }, [file.pending, pendingMedia, stopTyping, chatOnly]);
   const { profilePeer, setProfilePeer } = search;
   // Only the returning chat can consume a profile request. A covered screen
   // must not change first responder while the profile still owns the stack.
@@ -1547,8 +1592,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       writer.flush(); stopTyping(); setInChat(false); setFocused(false); setForeground(false);
     };
   }, [stopTyping, writer]));
-  const showingTranscript = !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation;
-  const reading = available && !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !covered && !draft.active && !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
+  const showingTranscript = !page && !viewingPhoto && !session.list && !forwarding && !point && !pickingLocation;
+  const reading = available && !page && !(botPeer && (!chat.botUI || bot?.loading)) &&
+    !contact?.saved && !searching && focused && !picks && !member && !menu && !emojis && !covered && !draft.active &&
+    !draft.previewing && !gif.active && !forwarding && !pickingLocation && !point;
   useReactionReceipts(peer, reading);
   const onRead = useCallback((ids: string[]) => markRead?.(peer, ids), [markRead, peer]);
 
@@ -1830,7 +1877,16 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const expandEditor = !!linkPreview.card && !!action;
   return (
     <View testID="chat-detail" style={base.screen}>
-      <View style={s.viewport} ref={stage} collapsable={false} onLayout={cancel}>
+      {tabs && bot && <View style={[protectedArea, { paddingTop: margins.marginTop + actionSize + 6 }]}>
+        <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
+          split={split} vertical={vertical} progress={resting} />
+        <BotTabs bot={bot} selected={page?.surface === 'tab' ? page : undefined} choose={choose}
+          chatUnread={!!chat.unreadByPeer?.[peer] || bot.messages.some(view => view.unread)} />
+      </View>}
+      <View style={s.viewport}>
+      <View style={[s.viewport, !!page && s.hidden]} ref={stage} collapsable={false} onLayout={cancel}
+        pointerEvents={page ? 'none' : 'auto'} accessibilityElementsHidden={!!page}
+        importantForAccessibility={page ? 'no-hide-descendants' : 'auto'}>
         {/* While typing, a normal-flow dock tracks resizing before onLayout.
             During a send, let the inverted header alone release that space
             so clearing the draft can't shift history on the first commit. */}
@@ -1840,7 +1896,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
-          <MessageHistory {...history} calls={connection === 'revoked' ? undefined : chat.calls?.history} split={split} headerMotion={headerMotion} active={focused && showingTranscript}
+          <MessageHistory {...history} bot={bot} separateHeader={tabs} calls={connection === 'revoked' ? undefined : chat.calls?.history}
+            split={split} headerMotion={headerMotion} active={focused && showingTranscript}
             animateDeletes={foreground && !dismissCall && showingTranscript}
             focused={focused} initialUnread={initialUnread} firstUnread={chat.history?.firstUnread} arrivingUnread={chat.arrivingUnread?.[peer]}
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
@@ -1866,7 +1923,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             single host can show the new title at the previous opacity for a frame. */}
         <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left, right }, searching && { bottom: dockHeight }, mode.restore]}>
           {searching ? <SearchPanel scoped session={session} close={closeSearch} messageActions={messageActions} />
-          : !picks && <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
+          : !picks && !tabs && <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
             split={split} vertical={vertical} progress={headerMotion.progress} />}
         </Animated.View>
         </CodeClipboard>
@@ -1916,7 +1973,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                       : allowPhotos && <IconButton compact testID="attach-photo" label={allowMedia && (chat.canSendVideos || chat.sendAttachment)
                         ? activeTray ? 'Close attachments' : 'Add attachment'
                         : activeTray ? 'Close photos' : 'Add photo'}
-                      name="plus" disabled={gifMode || (!activeTray && (exporting || draft.original || (!!contact.bot && slots.length > 0)))} iconStyle={addStyle} onPress={draft.toggle} />}
+                      name="plus" disabled={gifMode || (!activeTray && (exporting || draft.original || (!!contact.bot && slots.length > 0)))}
+                      iconStyle={addStyle} onPress={() => { if (showPanel) botPanel.finish(); draft.toggle(); }} />}
                     <View style={s.field}>
                       <View pointerEvents="none" style={[s.fieldSurface, { top: -extraHeight }, action && !expandEditor && (leading ? { left: -capsuleSpace } : { right: -capsuleSpace })]}>
                         {/* The launch height must be correct on the React commit,
@@ -1973,6 +2031,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                             }
                             firstFocus.current = false;
                             setInputFocused(true);
+                            if (showPanel) botPanel.finish();
                             draft.focus();
                           }}
                           onSelectionChange={covered ? undefined : ({ nativeEvent }) => updateSelection(nativeEvent.selection)}
@@ -1992,6 +2051,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           textBreakStrategy="simple" style={[message.type, message.input, !text && { maxHeight: idleHeight }]}
                           placeholder={editCaption || (!editing && (file.ready || slots.length > 0)) ? 'Caption' : 'Message'}
                           placeholderTextColor={flight ? 'transparent' : systemPlaceholder ?? color.text + '66'}>{attributed}</TextInput>
+                        {showShortcut && botPanel.shortcut}
                       </View>
                     </View>
                   </View>
@@ -2016,8 +2076,15 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         {insertions.map((item, index) => <FlyingMessage key={item.key} item={item}
           newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />)}
       </View>
-      <Animated.View pointerEvents={draft.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>
-        {draft.tray}
+      {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
+        <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer}
+          active={focused && !covered} close={chatOnly} group={!!contact?.group} positions={positions} />
+      </View>}
+      </View>
+      <Animated.View pointerEvents={draft.active || botPanel.active ? 'auto' : 'none'} style={[s.tray, draft.inset]}>
+        {showPanel && bot ? <View style={protectedArea}>
+          <BotKeyboard panel={botPanel} bot={bot} scope={account.id + '/' + peer} />
+        </View> : draft.tray}
       </Animated.View>
       {member && <MentionProfile person={member} groupId={contact?.group ? peer : undefined}
         close={() => setProfileId(undefined)} beforeProfile={beforeProfile} />}
