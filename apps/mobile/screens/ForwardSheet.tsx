@@ -102,8 +102,8 @@ export function ForwardSheet({ messages, close: finish }: {
     }));
   }
   const prepareHaptic = useDeferredSendHaptic();
-  const { contacts, account, messages: recent } = chat;
-  const targets = useMemo(() => forwardTargets({ contacts, account, messages: recent }, ''), [contacts, account, recent]);
+  const { contacts, account, messages: recent, botUI } = chat;
+  const targets = useMemo(() => forwardTargets({ contacts, account, messages: recent, botUI }, ''), [contacts, account, recent, botUI]);
   const term = query.trim().toLocaleLowerCase();
   const visible = term ? targets.filter(p => p.name.toLocaleLowerCase().includes(term)) : targets;
   const chosen = targets.filter(p => selection.includes(p.id));

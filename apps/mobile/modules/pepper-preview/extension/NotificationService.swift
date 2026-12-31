@@ -59,6 +59,13 @@ final class NotificationService: UNNotificationServiceExtension {
         contentHandler(content) // Previous node versions have no inbox.
         return
       }
+      if preview.botTag != nil {
+        if let tag = preview.botTarget(inbox) {
+          content.userInfo["body"] = ["kind": "message", "groupTag": tag]
+        }
+        contentHandler(content)
+        return
+      }
       if let tag = preview.groupTag(scope: inbox.scope) {
         content.threadIdentifier = tag
       }

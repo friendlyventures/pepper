@@ -15,6 +15,15 @@ struct Preview: Decodable {
 
   var reaction: Bool?
   var message: MessageHint?
+  var botTag: String?
+
+  // A bot card has no chat reply address. In particular an "Only you"
+  // update in a group must never donate the group to Siri or quick reply.
+  func botTarget(_ inbox: InboxSnapshot) -> String? {
+    guard let botTag, let id = inbox.id, botTag == inbox.scope + id,
+          senderId == nil, groupId == nil, message == nil, reaction != true else { return nil }
+    return botTag
+  }
 
   struct MessageHint: Decodable {
     let scope: String

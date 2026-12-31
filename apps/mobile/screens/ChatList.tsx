@@ -1,4 +1,4 @@
-import { type NativeStackHeaderItem, Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { type NativeStackHeaderItem, Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
@@ -10,9 +10,8 @@ import { useSignInMessage } from '../useSignInMessage';
 import { isLightPalette } from '../appearance';
 import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
-import { botSendError } from '../bots';
 import { draftPreview, messagePreview } from '../chatPreview';
-import { chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
+import { appInbox, chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
@@ -32,18 +31,17 @@ import { ChatsTitle, RailConnection } from './ChatsTitle';
 import { LiveLocationBanner } from './LocationSharing';
 import { PositionedList, SearchableContacts, useContactSearch } from './ContactSearch';
 import { contactShareHint } from '../invitationLink';
-import { chatListPosition } from '../chatPanes';
-import { newChatContacts } from './recipients';
+import { RecipientList, useRecipientList } from './RecipientList';
 import { ContactForm, ContactLinkNotice, ContactMenu, OutgoingRequests, useContactShare } from './contacts';
 import { GroupEditor } from './Groups';
 import { DrawerDetails, MainDrawer } from './MainDrawer';
-import { CallHistory } from './CallHistory';
+import { useMenuBackLabel } from './MenuPage';
 import { PinMenu } from './PinMenu';
 import { usePinMotion } from './PinMotion';
 import { PinListDrop, usePinDrag } from './PinDrag';
 import { PinActions, PinShade } from './PinSpotlight';
 import { Screen, useScreen } from './Screen';
-import { type SFSymbol, SymbolView } from './symbols';
+import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { WelcomeArt } from './WelcomeArt';
 import { UpdateButton } from './UpdateButton';
@@ -137,7 +135,11 @@ export function ChatsFrame({ selected, children }: {
   selected?: string; children: (split: boolean, vertical: boolean) => ReactNode;
 }) {
   const screen = useScreen();
-  const panes = useChatPanes();
+  const menuBack = useMenuBackLabel();
+  const layout = useChatPanes();
+  // A menu drill-down owns a stack entry even when two panes would fit.
+  // Keep the original split view beneath it, with its selection intact.
+  const panes = selected && menuBack ? undefined : layout;
   const width = panes?.preferred ?? 0;
   const window = useWindowDimensions();
   const android = Platform.OS === 'android';
@@ -173,8 +175,8 @@ export function ChatsFrame({ selected, children }: {
   const close = () => setCompose(undefined);
 
   const { latest, rows } = useMemo(() => chatRecents(contacts, messages, account.id), [contacts, account.id, messages]);
-  const { composerDrafts } = chat;
-  const chats = useMemo(() => listChats(rows, messages, pinned, composerDrafts), [rows, messages, pinned, composerDrafts]);
+  const { composerDrafts, botUI } = chat;
+  const chats = useMemo(() => listChats(rows, messages, pinned, composerDrafts, botUI), [rows, messages, pinned, composerDrafts, botUI]);
   const { favorites, remaining } = useMemo(() => splitPinned(chats, pinned), [chats, pinned]);
   const news = usePepperNews();
   const publishedAt = news.subscribed && news.latest?.publishedAt;
@@ -184,12 +186,12 @@ export function ChatsFrame({ selected, children }: {
     if (!publishedAt && !requestCount) return people;
     const result: ListRow[] = [...people];
     if (publishedAt) {
-      const index = people.findIndex(person => inboxActivityAt(person, latest) < publishedAt);
+      const index = people.findIndex(person => (appInbox({ botUI }, person.id)?.createdAt ?? inboxActivityAt(person, latest)) < publishedAt);
       result.splice(index < 0 ? result.length : index, 0, newsChannel);
     }
     if (requestCount) result.unshift('requests');
     return result;
-  }, [publishedAt, latest, requestCount]);
+  }, [publishedAt, latest, requestCount, botUI]);
   const recents = useMemo(() => unpinnedRows(remaining), [unpinnedRows, remaining]);
   const pinsAsRows = !!chat.pinsAsRows;
   const motion = usePinMotion(pinned, setPinned, pinsAsRows ? 0 : Math.ceil(favorites.length / columns));
@@ -281,10 +283,11 @@ export function ChatsFrame({ selected, children }: {
     const favorite = previewPinned ?? !!pinned?.includes(person.id);
     const rowPin = pinsAsRows && favorite && !global.open;
     const background = rowPin ? color.panel : color.background;
-    const last = latest.get(person.id);
-    const unread = unreadByPeer?.[person.id] ?? 0;
-    const composing = contactTyping(person, chat);
-    const draft = !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
+    const app = appInbox(chat, person.id);
+    const last = app ? undefined : latest.get(person.id);
+    const unread = app?.unread ?? unreadByPeer?.[person.id] ?? 0;
+    const composing = !app && contactTyping(person, chat);
+    const draft = !app && !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
     const receipt = !draft && inboxReceipt(person, last, account.id);
     const active = selected === person.id;
     const present = contactOnline(person, chat);
@@ -308,10 +311,12 @@ export function ChatsFrame({ selected, children }: {
           <DrawerDetails style={s.details}>
             <View style={s.line}>
               <Text numberOfLines={1} style={[base.title, s.name]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
-              {last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
+              {app ? <Text numberOfLines={1} style={base.note}>{timestamp(app.createdAt)}</Text> :
+                last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
             </View>
             <View style={s.line}>
-              <Preview person={person} last={last} draft={draft} typing={composing} reduced={reduced} />
+              {app ? <Text style={[s.previewSlot, s.preview]} numberOfLines={2}>{app.preview}</Text> :
+                <Preview person={person} last={last} draft={draft} typing={composing} reduced={reduced} />}
               {receipt && <Delivery {...receipt} background={pressed || active ? color.surface : background} />}
               {rowPin && !unread && <View style={s.rowPin} aria-hidden>
                 <SymbolView name="pin.fill" size={14} tintColor={color.muted} />
@@ -329,12 +334,15 @@ export function ChatsFrame({ selected, children }: {
   function avatarButton(person: Person, compact: boolean, ghost = false, lifted = false) {
     const active = selected === person.id;
     const favorite = ghost ? !pinned?.includes(person.id) : !!pinned?.includes(person.id);
-    const unread = unreadByPeer?.[person.id] ?? 0;
+    const app = appInbox(chat, person.id);
+    const unread = app?.unread ?? unreadByPeer?.[person.id] ?? 0;
     const label = person.group ? person.name : person.name.trim().split(/\s+/, 1)[0];
     const present = contactOnline(person, chat);
     const size = compact ? 44 : diameter;
-    const pin = favorite && !ghost && (pinnedPreview(person, latest.get(person.id), unread, account.id, contactTyping(person, chat))
-      ?? (!unread && !person.deleted && draftPreview(composerDrafts?.[person.id]) ? { kind: 'text' as const, text: 'Draft' } : undefined));
+    const pin = favorite && !ghost && (app
+      ? unread > 0 && { kind: 'text' as const, text: app.preview }
+      : pinnedPreview(person, latest.get(person.id), unread, account.id, contactTyping(person, chat))
+        ?? (!unread && !person.deleted && draftPreview(composerDrafts?.[person.id]) ? { kind: 'text' as const, text: 'Draft' } : undefined));
     const unreadDot = unread > 0 && <View style={[s.unreadDot, compact && s.railDot]} />;
     return (
       <PinMenu person={person} pinned={favorite} setPinned={ghost || lifted ? undefined : motion.toggle}
@@ -388,51 +396,43 @@ export function ChatsFrame({ selected, children }: {
   // A capability refresh must never move Settings or replace a button
   // under a finger. Only the Calls destination depends on a working engine.
   const mainMenu = connection !== 'demo' && connection !== 'revoked';
-  const [drawer, setDrawer] = useState(false);
-  const [contactsVisit, setContactsVisit] = useState(0);
-  const { widget } = useLocalSearchParams<{ widget?: string }>();
+  const focused = useIsFocused();
+  type Visit = { notificationVisit?: string; shareVisit?: string };
+  const { widget, notificationVisit, shareVisit } = useLocalSearchParams<Visit & { widget?: string }>();
+  const [origin, setOrigin] = useState<Visit & { selected?: string }>();
+  const drawer = !!origin;
   useFocusEffect(useCallback(() => {
     if (selected || !widget) return;
     router.setParams({ widget: undefined });
     if (!mainMenu || compose) return;
-    if (widget === 'contacts') setContactsVisit(value => value + 1);
-    setDrawer(widget === 'contacts');
+    setOrigin(undefined);
     if (widget === 'compose') setCompose('message');
-  }, [selected, widget, router, mainMenu, compose, setDrawer]));
+  }, [selected, widget, router, mainMenu, compose, setOrigin]));
   // Only a destination opened from the drawer should return to it. Unrelated
   // navigation (like a notification) still closes an unattended drawer.
   const visiting = useRef(false);
   useFocusEffect(useCallback(() => {
     visiting.current = false;
-    return () => { if (!visiting.current) setDrawer(false); };
-  }, [setDrawer]));
+    return () => { if (!visiting.current) setOrigin(undefined); };
+  }, [setOrigin]));
   function visit(action: () => void) {
     if (visiting.current) return;
     visiting.current = true;
     action();
   }
-  function openFromMenu(person: Person) {
-    if (person.id === selected) return setDrawer(false);
-    visit(() => router.push({ pathname: '/conversation', params: { peer: person.id, fromMenu: '1' } }));
-  }
-  // Keep the presentation that owns this visit if a fold or resize
-  // changes the number of panes. Don't leave a hidden history marked seen.
-  const [historyInPane, setHistoryInPane] = useState(false);
-  function showHistory() {
-    setHistoryInPane(!!width);
-    if (!width) visit(() => router.push('/calls'));
-  }
-  if (historyInPane && !drawer) setHistoryInPane(false);
-  if (drawer && (!showList || !mainMenu || chat.calls?.current && !chat.calls.current.minimized)) setDrawer(false);
+  // Expanding a call over a child page must not erase the return path.
+  // A notification or share can retarget this same route without blurring it.
+  const call = chat.calls?.current;
+  if (origin && (!mainMenu || (focused && call && !call.minimized) || origin.selected !== selected ||
+    origin.notificationVisit !== notificationVisit || origin.shareVisit !== shareVisit)) setOrigin(undefined);
   const openMenu = () => {
     if (!mainMenu) return router.navigate('/settings');
-    if (!drawer) setContactsVisit(0);
-    setDrawer(!drawer);
+    setOrigin(drawer ? undefined : { selected, notificationVisit, shareVisit });
   };
   const menuIcon = mainMenu ? 'line.3.horizontal' : 'gearshape';
   const menuLabel = mainMenu ? 'Main menu' : 'Settings';
   const menuID = mainMenu ? 'open-main-menu' : 'open-settings';
-  const composeMessage = () => { setDrawer(false); setCompose('message'); };
+  const composeMessage = () => { setOrigin(undefined); setCompose('message'); };
   const settings = <IconButton name={menuIcon} label={menuLabel} testID={menuID} onPress={openMenu} />;
   const newMessage = <IconButton name="square.and.pencil" label="New message" onPress={composeMessage} filled />;
   const { sharing, share, progress, notice: linkCreated, dismissNotice } = useContactShare(requests);
@@ -485,9 +485,9 @@ export function ChatsFrame({ selected, children }: {
           type: 'button', label: menuLabel, accessibilityLabel: menuLabel, identifier: menuID,
           icon: { type: 'sfSymbol', name: menuIcon }, onPress: openMenu,
         }] : detailBar ? () => [{
-          type: 'button', label: back.label, accessibilityLabel: back.label, identifier: 'chat-back',
+          type: 'button', label: menuBack ?? back.label, accessibilityLabel: menuBack ?? back.label, identifier: 'chat-back',
           icon: { type: 'sfSymbol', name: 'chevron.backward' },
-          badge: back.badge ? {
+          badge: !menuBack && back.badge ? {
             value: back.badge, style: { backgroundColor: color.primary, color: color.onPrimary },
           } : undefined,
           onPress: () => router.canGoBack() ? router.back() : router.replace('/'),
@@ -508,9 +508,8 @@ export function ChatsFrame({ selected, children }: {
           return items;
         } : undefined,
       }} />
-      <MainDrawer history={showHistory} visible={drawer} contactsVisit={contactsVisit} close={() => setDrawer(false)}
-        open={openFromMenu} visit={visit}
-        share={share} newGroup={() => setCompose('group')} listWidth={width}
+      <MainDrawer visible={drawer} close={() => setOrigin(undefined)} visit={visit}
+        newGroup={() => setCompose('group')} listWidth={width}
         style={selected ? { marginLeft: -rail.left, marginRight: -rail.right } : undefined}
         detail={children(width > 0, screen.vertical)}>
         {showList && <ChatSidebar panes={panes} compact={avatars}>
@@ -625,10 +624,7 @@ export function ChatsFrame({ selected, children }: {
         <Modal transparent visible onRequestClose={closeCode} animationType="none">
           <SignInMessage color={color} message={signIn} close={closeCode} insets={screen} />
         </Modal>)}
-      {historyInPane && mainMenu && chat.calls && (!chat.calls.current || chat.calls.current.minimized) &&
-        <CallHistory open={openFromMenu} dismiss={() => setHistoryInPane(false)}
-          width={width ? (pane < 240 ? width : pane) : headerWidth} />}
-      {compose && <NewMessage start={compose} open={person => { setDrawer(false); open(person); }} close={close} share={share} sharing={sharing}>
+      {compose && <NewMessage start={compose} open={person => { setOrigin(undefined); open(person); }} close={close} share={share} sharing={sharing}>
         {progress}
         {linkCreated && <ContactLinkNotice dismiss={dismissNotice} beforeManage={close} />}
       </NewMessage>}
@@ -640,56 +636,22 @@ function NewMessage({ start, open, close, share, sharing, children }: {
   start: 'message' | 'group'; open: (person: Person) => void; close: () => void;
   share: () => void; sharing: boolean; children: ReactNode;
 }) {
-  const { base, s, color } = useStyles();
-  const { groups, requests, connection, contacts } = useChat();
+  const { groups, requests } = useChat();
+  const list = useRecipientList();
   const [page, setPage] = useState<'message' | 'group' | 'contact'>(start);
   const [link, change] = useState('');
   const [saving, setSaving] = useState(false);
-  const [position] = useState(chatListPosition);
-  const search = useContactSearch(contacts);
-  const filtering = !!search.query.trim();
-  const available = requests && connection !== 'revoked';
   function back() {
     change('');
     setPage('message');
   }
-  function action(icon: SFSymbol, title: string, id: string, press: () => void) {
-    return <Pressable accessibilityRole="button" testID={id} onPress={() => { Keyboard.dismiss(); press(); }}
-      disabled={sharing} style={({ pressed }) => [s.contact, pressed && s.highlight]}>
-      <View style={base.action}>{sharing && press === share ? <ActivityIndicator color={color.primary} /> :
-        <SymbolView name={icon} size={22} tintColor={color.primary} />}</View>
-      <View style={s.row}><Text style={[base.title, { color: color.primary }]}>{title}</Text></View>
-    </Pressable>;
-  }
-
   return <GroupEditor creating={page === 'group'} open={open} close={close}
     back={page !== start ? back : undefined}
     page={{ title: page === 'contact' ? 'Add contact' : 'New message', pending: saving || sharing }}>
     {page === 'contact' && requests ?
       <ContactForm link={link} change={change} requests={requests} close={back} pending={saving} setPending={setSaving} /> :
-      <SearchableContacts persistent position={position} search={search}
-        data={newChatContacts(contacts, search.query)} keyExtractor={item => item.id}
-        automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        header={!filtering && <>
-          {groups && action('person.2.fill', 'New group', 'new-group', () => setPage('group'))}
-          {available && action('person.badge.plus', 'Add contact', 'add-contact', () => setPage('contact'))}
-          {available && action('square.and.arrow.up', 'Share my contact', 'share-my-contact', share)}
-        </>}
-        ListEmptyComponent={<Text style={[base.copy, s.hint, { marginTop: 18 }]}>
-          {filtering ? 'No matching chats' : 'Open a contact invitation to get started.'}
-        </Text>}
-        renderItem={({ item }) => (
-          <Pressable style={({ pressed }) => [s.contact, pressed && s.highlight]}
-            accessibilityRole="button" onPress={() => open(item)}>
-            <Avatar person={item} size={44} />
-            <View style={s.row}>
-              <Text style={base.title} accessibilityLabel={item.bot ? item.name + ', bot' : undefined}>{item.name}</Text>
-              {item.bot ? <Text style={base.note}>{botSendError(item) ?? 'Run by ' + item.bot.operator}</Text>
-                : !item.group && !item.saved && <Text style={base.note} numberOfLines={1}>{item.id.slice(0, 12)}…{item.id.slice(-8)}</Text>}
-            </View>
-          </Pressable>
-        )}
-      />}
+      <RecipientList {...list} open={open} share={share} sharing={sharing}
+        newGroup={groups && (() => setPage('group'))} add={() => setPage('contact')} />}
     {children}
   </GroupEditor>;
 }
@@ -725,9 +687,6 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   invite: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 17,
     backgroundColor: color.surface, borderRadius: 18, marginHorizontal: 20, marginTop: 12 },
   detail: { flex: 1, gap: 3 },
-  contact: { paddingLeft: 20, gap: 14, flexDirection: 'row', alignItems: 'center' },
-  row: { flex: 1, paddingVertical: 18, paddingRight: 20, gap: 5,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   chat: { flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingVertical: 11 },
   requests: { alignItems: 'center', paddingVertical: 6 },
   requestDetails: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },

@@ -1,0 +1,222 @@
+import { useLocalSearchParams } from 'expo-router';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { linkHost } from '../botBlock';
+import { botDestination, type Override } from '../botPlacement';
+import type { BotConversation, BotView } from '../botUi';
+import { maxColumn } from '../conversationLayout';
+import { openLink } from '../links/MessageText';
+import { showAlert } from '../showAlert';
+import { BotBlocks } from './BotBlocks';
+import { Sheet } from './Screen';
+import { SymbolView } from './symbols';
+import { themedStyles } from './theme';
+import { noScrollIndicators } from './ui';
+
+export function useBotDestination(bot: BotConversation | undefined, jump: boolean) {
+  const { notificationVisit, botView, shareVisit } = useLocalSearchParams<{
+    notificationVisit?: string; botView?: string; shareVisit?: string;
+  }>();
+  const visit = shareVisit ? 'share-' + shareVisit : notificationVisit;
+  const [positions] = useState(() => new Map<string, number>());
+  const [override, setOverride] = useState<Override>();
+  const chatOnly = useCallback(() => setOverride({ visit, mode: 'chat' }), [visit]);
+  if (jump && (override?.mode !== 'chat' || override.visit !== visit)) chatOnly();
+  const destination = bot && !jump ? botDestination(override, visit, shareVisit ? undefined : botView,
+    bot.selected, bot.tabs, bot.messages) : undefined;
+  return {
+    destination, chatOnly, positions,
+    choose(tab?: BotView) {
+      Keyboard.dismiss();
+      setOverride({ visit, mode: 'preference' });
+      bot?.select(tab);
+    },
+  };
+}
+
+export function BotTabs({ bot, selected, choose, chatUnread }: {
+  bot: BotConversation; selected?: BotView; choose: (tab?: BotView) => void; chatUnread: boolean;
+}) {
+  const { base, color, s } = useStyles();
+  const [choosing, setChoosing] = useState(false);
+  const current = selected?.id ?? '';
+  const pinned = selected ?? bot.tabs[0];
+  const extras = bot.tabs.length > 1 || !!bot.approvals.length;
+  function tab(view?: BotView) {
+    const id = view?.id ?? '';
+    const active = current === id;
+    const badge = view ? view.unread : chatUnread;
+    const label = view?.title ?? 'Chat';
+    return <Pressable key={id} testID={view ? 'bot-tab-' + view.id : 'bot-chat-tab'} accessibilityRole="tab"
+      accessibilityState={{ selected: active }} accessibilityLabel={view ? label + ', ' + view.botName : label}
+      accessibilityValue={badge ? { text: 'Unread' } : undefined}
+      onPress={() => choose(view)} style={({ pressed }) => [s.tab, view && s.shrink, pressed && base.pressed]}>
+      <Text style={[s.tabLabel, active && s.active]} numberOfLines={1}>{label}</Text>
+      {badge && <View style={s.dot} />}
+      {active && <View style={s.underline} />}
+    </Pressable>;
+  }
+  return <View style={s.strip}>
+    {tab()}
+    {pinned && tab(pinned)}
+    {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"
+      onPress={() => { Keyboard.dismiss(); setChoosing(true); }} style={base.action}>
+      <SymbolView name={pinned ? 'chevron.down' : 'plus'} tintColor={color.primary} size={17} />
+      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== pinned?.id && view.unread)) &&
+        <View style={[s.dot, s.moreDot]} />}
+    </Pressable>}
+    {extras && choosing && <Sheet title="Tabs" close={() => setChoosing(false)}>
+      <ScrollView {...noScrollIndicators} contentContainerStyle={s.page}>
+        {bot.tabs.map(view => <Pressable key={view.id} accessibilityRole="button"
+          accessibilityState={{ selected: current === view.id }} style={s.option}
+          onPress={() => { setChoosing(false); choose(view); }}>
+          <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
+          {view.unread && <View style={s.dot} />}
+          {current === view.id && <SymbolView name="checkmark" size={18} tintColor={color.primary} />}
+        </Pressable>)}
+        {bot.approvals.map(view => <Pressable key={view.id} accessibilityRole="button" style={s.option}
+          disabled={!!bot.pending} onPress={() => showAlert('Add “' + view.title + '”?', view.botName + ' wants to add a tab to this conversation.', [
+            { text: 'Cancel', style: 'cancel' }, { text: 'Add tab', onPress: () => { setChoosing(false); approve(bot, view, true); } },
+          ])}>
+          <SymbolView name="plus" size={18} tintColor={color.primary} />
+          <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
+        </Pressable>)}
+      </ScrollView>
+    </Sheet>}
+    <View style={{ flex: 1 }} />
+    {selected && <View style={s.row}>
+      <Pressable accessibilityLabel={selected.alerts ? 'Mute tab notifications' : 'Enable tab notifications'}
+        accessibilityRole="button" style={base.action} onPress={() => bot.alerts(selected, !selected.alerts)}>
+        <SymbolView name={selected.alerts ? 'bell' : 'bell.slash'} size={19} tintColor={selected.alerts ? color.primary : color.muted} />
+      </Pressable>
+      {selected.canApprove && <Pressable accessibilityRole="button" style={base.action} accessibilityLabel="Tab options"
+        onPress={() => showAlert(selected.title, selected.botName, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Remove tab', style: 'destructive', onPress: () => approve(bot, selected, false) },
+        ])}>
+        <SymbolView name="ellipsis" size={20} tintColor={color.muted} />
+      </Pressable>}
+    </View>}
+  </View>;
+}
+
+function approve(bot: BotConversation, view: BotView, enabled: boolean) {
+  void bot.approve(view, enabled).catch(() => showAlert('Couldn’t update this tab. Please try again.'));
+}
+
+function Identity({ view }: { view: BotView }) {
+  const { s, base } = useStyles();
+  return <View style={s.identity}>
+    <Text style={s.publisher} numberOfLines={1}>{view.botName}</Text>
+    {view.private && <Text style={base.note}>Only you</Text>}
+  </View>;
+}
+
+type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean };
+
+export function BotContent({ bot, view, scope, disabled }: Content) {
+  return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.contentVersion ?? view.revision])}
+    blocks={view.blocks} pending={bot.pending === view.id} disabled={disabled || (!!bot.pending && bot.pending !== view.id)}
+    onAction={(action, fields) => bot.invoke(view, action, fields)} onLink={url => {
+      const host = linkHost(url);
+      if (host) openLink({ href: url, host, text: url, destination: host });
+    }} />;
+}
+
+export function BotPage({ active, close, group, positions, ...content }: Content & {
+  active: boolean; close?: () => void; group: boolean; positions: Map<string, number>;
+}) {
+  const { color, s, base } = useStyles();
+  const { bot, view } = content;
+  const message = view.surface === 'message';
+  const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (active && view.unread && AppState.currentState === 'active') bot.seen(view);
+  }, [active, bot, view]);
+  return <ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
+    onContentSizeChange={() => {
+      if (restored.current) return;
+      restored.current = true;
+      const y = positions.get(view.id);
+      if (y) list.current?.scrollTo({ y, animated: false });
+    }}
+    onScroll={({ nativeEvent }) => { if (restored.current) positions.set(view.id, Math.max(0, nativeEvent.contentOffset.y)); }}
+    scrollEventThrottle={50} contentContainerStyle={s.page} testID="bot-page" keyboardDismissMode="on-drag">
+    {(group || message || view.private) && <View style={s.row}>
+      <Identity view={view} />
+      {message && close && <Pressable onPress={close} style={base.action} accessibilityRole="button" accessibilityLabel="Back to chat">
+        <SymbolView name="xmark" size={18} tintColor={color.muted} />
+      </Pressable>}
+    </View>}
+    {message && <Text style={base.title}>{view.title}</Text>}
+    {!!bot.error && <Text style={base.note} accessibilityRole="alert">{bot.error}</Text>}
+    <BotContent {...content} />
+  </ScrollView>;
+}
+
+const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+type Host = React.ComponentRef<typeof View>;
+
+export function BotCards({ views, scope, bot, register, disabled }: {
+  views?: BotView[]; scope: string; bot?: BotConversation; disabled: boolean;
+  register: (id: string, node: Host | null) => void;
+}) {
+  const { s, base } = useStyles();
+  if (!views?.length || !bot) return null;
+  return <View style={s.cards}>
+    {views.map(view => <View key={view.id} style={s.card} ref={view.unread ? node => register(view.id, node) : undefined} collapsable={false}>
+      <View style={s.row}><Identity view={view} /><Text style={base.note}>{stamp.format(view.created * 1000)}</Text></View>
+      <Text style={base.title}>{view.title}</Text>
+      <BotContent {...{ bot, view, scope, disabled }} />
+    </View>)}
+  </View>;
+}
+
+// Only acknowledge exposed cards. Inverted list overscan can mount a card
+// long before it reaches the area between header and composer.
+export function useBotExposure(bot: BotConversation | undefined, visible: boolean,
+  viewport: RefObject<Host | null>, header: RefObject<Host | null>, bottom: number) {
+  const nodes = useRef(new Map<string, Host>());
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const check = useCallback(() => {
+    clearTimeout(timer.current);
+    if (!visible || !bot || !nodes.current.size) return;
+    timer.current = setTimeout(() => {
+      const box = viewport.current?.getBoundingClientRect();
+      if (!box?.height || AppState.currentState !== 'active') return;
+      const top = Math.max(box.top, header.current?.getBoundingClientRect().bottom ?? box.top);
+      for (const item of bot.messages) {
+        if (!item.unread) continue;
+        const rect = nodes.current.get(item.id)?.getBoundingClientRect();
+        if (rect?.height && Math.min(box.bottom - bottom, rect.bottom) - Math.max(top, rect.top) >= 40) bot.seen(item);
+      }
+    }, 180);
+  }, [bot, bottom, header, viewport, visible]);
+  useLayoutEffect(() => { check(); return () => clearTimeout(timer.current); }, [check]);
+  function register(id: string, node: Host | null) {
+    if (node) { nodes.current.set(id, node); check(); }
+    else nodes.current.delete(id);
+  }
+  return { check, register };
+}
+
+const useStyles = themedStyles(({ color }) => StyleSheet.create({
+  strip: { flexDirection: 'row', paddingStart: 10, paddingEnd: 6, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line },
+  shrink: { flexShrink: 1 },
+  moreDot: { position: 'absolute', right: 7, top: 8 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: color.surface, borderRadius: 15 },
+  tab: { minHeight: 44, maxWidth: 186, paddingHorizontal: 14, gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  tabLabel: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.muted },
+  active: { color: color.primary },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: color.primary },
+  underline: { position: 'absolute', bottom: 0, height: 3, left: 10, right: 10, backgroundColor: color.primary, borderRadius: 3 },
+  identity: { flex: 1, gap: 6, alignItems: 'center', flexDirection: 'row' },
+  publisher: { color: color.primary, flexShrink: 1, fontWeight: '600', fontSize: 14 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  page: { paddingTop: 15, paddingHorizontal: 16, paddingBottom: 44, gap: 10, width: '100%', alignSelf: 'center', maxWidth: maxColumn },
+  cards: { gap: 6, paddingVertical: 5, paddingHorizontal: 4 },
+  card: { paddingHorizontal: 15, paddingVertical: 12, borderRadius: 20, borderBottomLeftRadius: 6,
+    gap: 9, backgroundColor: color.surface, maxWidth: 480 },
+}));

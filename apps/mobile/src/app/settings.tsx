@@ -226,7 +226,7 @@ export default function Settings() {
         {saved && <>
           {divider}
           <Pressable accessibilityRole="button" testID="open-saved-messages"
-            onPress={() => router.push({ pathname: '/conversation', params: { peer: saved.id, fromMenu: '1' } })} style={row}>
+            onPress={() => router.push({ pathname: '/conversation', params: { peer: saved.id, fromMenu: 'settings' } })} style={row}>
             <SettingContent icon={icon('bookmark.fill')} title={saved.name} color={color} />
             {chevron}
           </Pressable>

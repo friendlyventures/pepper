@@ -1,10 +1,12 @@
+import { appInbox } from '../../../mobile/groups';
+import { appRoute } from '../../shared/botSurfaces';
 import type { SearchActions } from '../../shared/searchActions';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
 import { botSearchHit } from '../../shared/botContacts';
 import { CallChooser, PresentCall } from './CallChooser';
 import { type CallPrompt, CallAudio, CallTranscript, useCalls, useCallShell } from '../../shared/useCalls';
 import { callStripHeight } from '../../shared/callDisplay';
-import { CallHistory, VoiceCall } from './Calls';
+import { CallHistory, HistoryList, VoiceCall } from './Calls';
 import { stopVoicePreview } from './AttachmentRow';
 import { stopPlayback } from './attachmentIO';
 import { usePepperNews, type NewsPost } from '../../../mobile/usePepperNews';
@@ -58,7 +60,7 @@ import { GroupDetails, GroupPicker } from './GroupPanels';
 import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
-import { useMenuVisit } from '../../shared/useMenuVisit';
+import { type MenuDestination, useMenuVisit } from '../../shared/useMenuVisit';
 import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { ComposeSheet, PanelHeader } from './PanelHeader';
@@ -74,11 +76,11 @@ import { LocationViewer } from './Location';
 import { visitChat } from '../../shared/quickSwitcher';
 import { useQuickFade } from '../../shared/useQuickFade';
 import { Avatar, Button, Field, focusMacControl, Glyph, MacPressable, Mark, MenuAnchor, Note, OverlayScroller, s, TitleBarHeight, useColors } from './ui';
-import { MenuButton, SidebarMenu, type MenuDestination, type MenuPanel } from './SidebarMenu';
+import { MenuButton, SidebarMenu } from './SidebarMenu';
 
 type MemberPanel = { member: string; parent: 'details' | null; kind?: SharedKind };
 const isMember = (panel: Panel): panel is MemberPanel => panel !== null && typeof panel === 'object';
-type Panel = 'requests' | 'news' | MemberPanel | Exclude<MenuPanel, 'newGroup'> | AccountPanel | 'details' | 'addMembers' | SharedKind | null;
+type Panel = 'requests' | 'news' | MemberPanel | 'contacts' | AccountPanel | 'details' | 'addMembers' | SharedKind | null;
 function isCategory(panel: Panel): panel is SharedKind {
   return sharedKinds.some(kind => kind === panel);
 }
@@ -167,7 +169,8 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   const chat = useChat();
   const { setPinned } = chat;
   const timestamp = useChatTimestamp();
-  const time = last && timestamp(chatActivityAt(last));
+  const app = appInbox(chat, person.id);
+  const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const menuId = 'chat-menu:' + React.useId();
@@ -333,13 +336,15 @@ export function Inbox({ focused, invitation, dismiss }: {
   const measuredWidth = useRef<number>(undefined);
   const mode = windowWidth == null ? 'wide' : windowMode(windowWidth);
   const [hidden, setHidden] = useState(false);
-  const [menu, setMenu] = useState<{ restoreFocus: () => void; afterClose?: () => void } | null>(null);
+  const [menu, setMenu] = useState<{ returning?: MenuDestination; restoreFocus: () => void; afterClose?: () => void } | null>(null);
   const { openHistory } = useCalls();
   const [callPrompt, present] = useState<CallPrompt>();
   const drawer = useMenuVisit(account.id);
   const [selected, setSelected] = useState<string | null>(() => demo ? contacts[0]?.id : null);
+  const [destination, setDestination] = useState<import('../../shared/botSurfaces').BotDestination>();
   const [notificationVisit, setNotificationVisit] = useState<{ peer: string; at: number }>();
   const [compose, setCompose] = useState<'message' | 'group' | 'nestedGroup'>();
+  const [closingGroup, setClosingGroup] = useState(false);
   const composing = !!compose || !!invitation;
   const dismissCompose = useRef<(() => void) | null>(null);
   const panelBack = useRef<(() => void) | null>(null);
@@ -465,31 +470,44 @@ export function Inbox({ focused, invitation, dismiss }: {
   const inProfile = (panel === 'details' || panel === 'addMembers' || isMember(panel) || isCategory(panel));
   // A portrait opens the member directly, without a group details pane underneath.
   const retainDetails = inProfile && (isMember(panel) ? panel.parent === 'details' : page !== 'details');
-  const pageDepth = (retainDetails || accountNav.parent ? 3 : 2) + (drawer.parent ? 2 : 0);
+  const historyChild = !!calls && !!drawer.history;
+  const chatDepth = drawer.parent || historyChild ? 3 : drawer.root === 'saved' ? 2 : 1;
+  const pageDepth = (retainDetails || accountNav.parent ? 3 : 2) + (inProfile ? chatDepth - 1 : 0);
   const depth = inProfile && isMember(panel) && panel.kind ? pageDepth + 1 : pageDepth;
-  const route = {
+  // In a single window the drawer stays in place between the originating
+  // list and the pushed pages, including throughout an interrupted pop.
+  const historyInPane = layout !== 'split' && !!calls?.historyOpen;
+  const fromMenu = !!drawer.root || drawer.history === 'menu';
+  const aboveMenu = historyInPane || (!menu && fromMenu && drawer.root !== 'newGroup');
+  const base = {
+    aboveMenu, history: false, fromMenu: !!drawer.root, backLabel: drawer.backLabel,
     id: layout === 'list' ? 'list' : page ?? current?.id ?? 'empty',
-    depth: layout === 'list' ? 0 : page ? depth : current ? drawer.parent ? 3 : 1 : 0,
+    depth: layout === 'list' ? 0 : page ? depth : current ? chatDepth : 0,
     current, panel, layout,
   };
+  const historyPane = { ...base, id: 'callHistory', depth: 2, history: true, aboveMenu: true,
+    fromMenu: !!menu || drawer.history === 'menu' };
+  const route = historyInPane ? historyPane : base;
   const retained: (typeof route)[] = [];
+  if (historyInPane) retained.push(base);
+  if (historyChild && !historyInPane && layout !== 'split') retained.push(historyPane);
   if (drawer.parent && panel !== drawer.parent) {
-    retained.push({ ...route, id: drawer.parent, panel: drawer.parent, depth: 2 });
+    retained.push({ ...base, id: drawer.parent, panel: drawer.parent, depth: 2 });
   }
   if ((inProfile || accountNav.retainChat) && current) {
-    retained.push({ ...route, id: current.id, depth: drawer.parent ? 3 : 1, panel: null });
-    if (retainDetails) retained.push({ ...route, id: 'details', depth: 2, panel: 'details' });
+    retained.push({ ...base, id: current.id, depth: chatDepth, panel: null });
+    if (retainDetails) retained.push({ ...base, id: 'details', depth: chatDepth + 1, panel: 'details' });
     if (isMember(panel) && panel.kind) {
-      retained.push({ ...route, id: 'member', depth: pageDepth, panel: { ...panel, kind: undefined } });
+      retained.push({ ...base, id: 'member', depth: pageDepth, panel: { ...panel, kind: undefined } });
     }
   }
-  if (accountNav.parent) retained.push({ ...route, id: accountNav.parent, depth: 2, panel: accountNav.parent });
+  if (accountNav.parent) retained.push({ ...base, id: accountNav.parent, depth: 2, panel: accountNav.parent });
   // A slow membership request must not take over a different chat after Escape.
   const visit = useMemo(() => Symbol(), [panel, selected, invitation]);
   const navigation = useRef(visit);
   useLayoutEffect(() => { navigation.current = visit; }, [visit]);
-  const { latest, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts),
-    [contacts, messages, chat.pinned, account.id, chat.composerDrafts]);
+  const { latest, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
+    [contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI]);
   const recent = useMemo(() => sorted.map(person => ({
     key: person.id, person, title: person.name, snippet: '',
   })), [sorted]);
@@ -497,6 +515,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const scoped = useConversationSearch(chat, scope, hit => {
     if (hit.person.id === scope && hit.message) {
       setStale(false);
+      setDestination({ peer: scope });
       setJump({ peer: scope, message: hit.message });
     }
   });
@@ -569,35 +588,31 @@ export function Inbox({ focused, invitation, dismiss }: {
     }
     focusSearch();
   }
-  function showMenu() {
+  function showMenu(returning?: MenuDestination) {
+    if (!returning) rememberPosition();
     const editor = TextInput.State.currentlyFocusedInput();
     editor?.blur();
-    setMenu({ restoreFocus: () => editor?.focus() });
+    setMenu({ returning, restoreFocus: () => editor?.focus() });
   }
   function closeMenu(target?: MenuDestination) {
     if (!menu || menu.afterClose) return;
-    if (target === 'calls') return openHistory();
-    setMenu(current => !current || current.afterClose ? current : {
-      ...current,
-      afterClose: () => {
-        if (target === 'saved') {
-          rememberPosition();
-          select(account.id);
-          drawer.enter('saved', selected);
-          return;
-        }
-        if (target) drawer.enter(target, selected);
-        if (target === 'newGroup') {
-          setMenu(null);
-          restoreCompose.current = current.restoreFocus;
-          setCompose('group');
-          return;
-        }
-        if (target) return open(target);
+    if (!target) {
+      setMenu({ ...menu, afterClose: () => {
         setMenu(null);
-        current.restoreFocus();
-      },
-    });
+        menu.restoreFocus();
+      } });
+      return;
+    }
+    if (target === 'calls' || target === 'newGroup') setMenu({ ...menu, returning: target });
+    if (target === 'calls') return openHistory();
+    if (target === 'newGroup') {
+      drawer.enter(target, selected);
+      setCompose('group');
+      return;
+    }
+    if (target === 'saved') select(account.id);
+    else open(target);
+    drawer.enter(target, selected);
   }
   function rememberPosition() {
     if (!current || !conversation.current) return;
@@ -619,6 +634,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     stopSearch();
     dismiss();
     restoreCompose.current = undefined;
+    setClosingGroup(false);
     setCompose(undefined);
     setPanel(next);
   }
@@ -632,14 +648,21 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (panel === 'news' && !current) setHighlight(newsRowKey);
     if (panel === 'requests' && !current) setHighlight(incoming ? requestRowKey : null);
   }
+  function openHistoryChat(id: string) {
+    if (layout === 'split') rememberPosition();
+    select(id, 'row');
+    drawer.followHistory(selected, !!menu);
+  }
   function callTranscript(id: string) {
     drawer.reset();
     // Keep the current reading position, even for calls from another contact’s history.
     if (selected !== id) rememberPosition();
     open(null);
+    setDestination({ peer: id });
     setSelected(id);
   }
-  function select(id: string, source?: 'notification' | 'row') {
+  function select(id: string, source?: 'notification' | 'row', botView?: string) {
+    setDestination(source === 'notification' ? { peer: id, view: botView } : undefined);
     drawer.reset();
     open(null);
     setRevealChat(source === 'row' ? undefined : id);
@@ -659,6 +682,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function showInChat(peer: string, message: Message) {
     open(null);
+    setDestination({ peer });
     setSelected(peer);
     setJump({ peer, message, media: true });
   }
@@ -680,6 +704,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     dismiss();
     setPanel(null);
     setHighlight(row.key);
+    setDestination({ peer: person.id });
     setSelected(person.id);
     // A fresh request also re-centers repeated selections of the same hit.
     setJump(message ? { peer: person.id, message } : undefined);
@@ -688,7 +713,12 @@ export function Inbox({ focused, invitation, dismiss }: {
     if (layout === 'split') search.current?.focus();
     else search.current?.blur();
   }
+  const appRouteActive = !!current && !!chat.botUI?.forPeer(current.id)?.appOnly;
+  useLayoutEffect(() => {
+    if (scope && appRouteActive) stopSearch();
+  }, [appRouteActive, scope]);
   function find(peer?: string) {
+    if (peer && current && appRoute(chat, current)) return;
     if (conversation.current?.selecting) return;
     // Global search replaces the transcript in narrow windows. Restore its
     // reading anchor when Escape returns to the same chat.
@@ -707,7 +737,18 @@ export function Inbox({ focused, invitation, dismiss }: {
     focusSearch();
   }
   function back() {
+    // App-only pages have a nested Updates reader even without a transcript.
+    if (appRouteActive && conversation.current?.dismissAction()) return;
     if (hasSearch) return focusSearch();
+    if (historyChild) {
+      rememberPosition();
+      open(null);
+      setSelected(drawer.previous);
+      if (drawer.history === 'menu') showMenu('calls');
+      drawer.reset();
+      openHistory();
+      return;
+    }
     if (drawer.parent || drawer.root === 'saved') {
       rememberPosition();
       open(drawer.parent ?? null);
@@ -715,6 +756,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       drawer.back();
       return;
     }
+    rememberPosition();
     setSelected(null);
     stopSearch();
     setHighlight(selected);
@@ -735,6 +777,14 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
   function closeCompose() {
     if (!invitation && compose === 'nestedGroup') return setCompose('message');
+    if (!invitation && compose === 'group' && drawer.root === 'newGroup' && !reduced) {
+      setClosingGroup(true);
+      return;
+    }
+    finishCompose();
+  }
+  function finishCompose() {
+    setClosingGroup(false);
     setCompose(undefined);
     dismiss();
     if (compose === 'group' && drawer.root === 'newGroup') drawer.back();
@@ -828,10 +878,13 @@ export function Inbox({ focused, invitation, dismiss }: {
     lastPinOrder.current = pinOrder;
     if (previous === pinOrder) revealSelection();
   }, [revealSelection, pinOrder]);
-  useEffect(() => { setMenu(null); setPreview(false); }, [layout, focused, invitation]);
   useEffect(() => {
+    if (invitation || (!focused && !calls?.historyOpen && !composing)) setMenu(null);
+  }, [focused, invitation, calls?.historyOpen, composing]);
+  useEffect(() => { setPreview(false); }, [layout, focused, invitation]);
+  useLayoutEffect(() => {
     if (!drawer.returning) return;
-    if (!invitation && focused) showMenu();
+    if (!invitation && focused && !menu) showMenu(drawer.returning);
     drawer.reset();
   }, [drawer.returning]);
 
@@ -857,9 +910,9 @@ export function Inbox({ focused, invitation, dismiss }: {
   }
 
   useLayoutEffect(() => {
-    const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string) => {
+    const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string, botView?: string) => {
       if (!composing && contacts.some(p => p.id === id && !p.deleted)) {
-        select(id, 'notification');
+        select(id, 'notification', botView);
       }
     });
     const sub = DeviceEventEmitter.addListener('PepperCommand', command => {
@@ -967,7 +1020,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         if (panelBack.current) panelBack.current();
         else if (panel) closePanel();
         else if (searching || (hasSearch && layout === 'split')) clearSearch();
-        else if (current && !conversation.current?.dismissAction()) back();
+        else if (current && (appRouteActive || !conversation.current?.dismissAction())) back();
         else cursor.clear();
       }
     });
@@ -1179,9 +1232,9 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   const sidebarAction = mode === 'single' ? undefined : { hidden, toggle: toggleSidebar };
 
-  function panelContent({ current, panel }: typeof route, visible: boolean, reduceMotion: boolean) {
+  function panelContent({ current, panel, fromMenu }: typeof route, visible: boolean, reduceMotion: boolean) {
     if (panel === 'contacts' || panel === 'requests') return <Contacts
-      ref={visible ? panelBack : null} requestsOnly={panel === 'requests'} directory={panel === 'contacts'}
+      ref={visible ? panelBack : null} fromMenu={fromMenu && panel === 'contacts'} requestsOnly={panel === 'requests'} directory={panel === 'contacts'}
       select={panel === 'contacts' ? id => openChild('contacts', id) : select} close={closePanel} />;
     if (panel === 'profile' || panel === 'settingsProfile') return <Profile ref={visible ? profile : null} />;
     if (panel === 'settings' || isSettingsSection(panel)) return <Settings ref={visible ? settingsBack : null}
@@ -1214,6 +1267,9 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   function content(pane: typeof route, visible: boolean, width: number, transitioning: boolean) {
     const { layout, current, panel } = pane;
+    // A pop commits before the menu restoration effect. The conversation
+    // stays covered for that render too, including bot read acknowledgements.
+    const underMenu = !!drawer.returning || (!!menu && !(split && calls?.historyOpen));
     const nested = pane.depth >= 3;
     const member = isMember(panel) && groupMemberProfile(current, panel.member, chat);
     const title = panel === 'settings' ? 'Settings' : isSettingsSection(panel) ? settingsTitles[panel] :
@@ -1221,17 +1277,21 @@ export function Inbox({ focused, invitation, dismiss }: {
       (member && member.kind === 'self') ? 'My Profile' :
       isMember(panel) && !member ? 'Member' : (panel === 'details' || isCategory(panel)) && !current ? 'Chat' :
       panel === 'addMembers' && (!groups || !current?.group) ? 'Add members' : null;
+    if (pane.history && calls) return <View style={[s.fill, { paddingTop: titleBar }]}>
+      <HistoryList position={historyPosition} calls={calls} reduced={reduced} fromMenu={pane.fromMenu} select={openHistoryChat}/>
+    </View>;
     if (layout === 'list') return sidebar(layout, visible);
     return <>
       {layout === 'rail' && sidebar(layout, visible && !inline)}
       <View style={[s.fill, { paddingTop: titleBar }]}>
         {panel === 'news' ? <News news={news} close={closePanel} reduced={reduced} transitioning={transitioning}
           active={visible && !composing && focused && !covered && !menu && !signIn.message && !chat.nodeUpdates?.visible} /> : panel ? <>
-          {title && <PanelHeader title={title} back={nested} close={closePanel} />}
+          {title && <PanelHeader title={title} back={nested} fromMenu={pane.fromMenu && !nested} close={closePanel} />}
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
+          destination={destination?.peer === current.id ? destination : undefined}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
-          peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && (!menu || (split && !!calls?.historyOpen)) && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
+          peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && !underMenu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
           publishSearch={visible && scope === current.id ? setResultActions : undefined}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
@@ -1248,7 +1308,8 @@ export function Inbox({ focused, invitation, dismiss }: {
           details={() => open('details')}
           drafts={drafts.current} initialPosition={positions.current.get(current.id)}
           narrow={mode !== 'wide'} initialWidth={layout === 'rail' ? width - railWidth : width}
-          back={drawer.parent || drawer.root === 'saved' || layout === 'detail' || (layout === 'rail' && hasSearch) ? back : undefined}
+          underMenu={underMenu} backLabel={pane.backLabel}
+          back={pane.backLabel || layout === 'detail' || (layout === 'rail' && hasSearch) ? back : undefined}
           backToSearch={hasSearch}
           sidebar={sidebarAction} />
           : <View style={[s.page, { gap: 12 }]}>
@@ -1269,6 +1330,10 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Text style={{ color: c.background, fontSize: 13 }}>{inviteToast.label}    <Text style={{ fontWeight: '700' }}>Manage</Text></Text>
       </MacPressable>
     </View>;
+  const menuLayer = (menu || fromMenu || drawer.returning) && <SidebarMenu close={closeMenu}
+    afterClose={menu?.afterClose} covered={!menu || composing || !!calls?.historyOpen}
+    returning={menu?.returning ?? drawer.returning} hidden={split && !menu}
+    split={split} available={width} reduced={reduced} />;
   return <CallAudio.Provider value={audio}><View style={s.fill}>
   <CallTranscript.Provider value={callTranscript}><PresentCall.Provider value={present}>
   <View accessibilityElementsHidden={!!callPrompt || composing} pointerEvents={composing ? 'none' : 'auto'}
@@ -1287,7 +1352,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       <PortraitProfile.Provider value={openPortrait}>
         <InvitationCreated.Provider value={inviteToast.show}>
         <OpenLocation.Provider value={location.open}>
-          <PaneStack profile={!current?.deleted && !current?.saved && !inline ? current : undefined}
+          <PaneStack menu={!split && menuLayer} menuOpen={!!menu && !calls?.historyOpen}
+            profile={!current?.deleted && !current?.saved && !inline ? current : undefined}
             reduce={reduced} route={route} retained={retained} shell={layout === 'split' ? 'split' : mode + (hidden ? '-hidden' : '')}
             overlayWidth={menu || calls?.historyOpen ? windowWidth : undefined} railWidth={layout === 'rail' ? railWidth : 0}>{content}</PaneStack>
         </OpenLocation.Provider>
@@ -1302,9 +1368,9 @@ export function Inbox({ focused, invitation, dismiss }: {
     {layout === 'detail' && signIn.notice && !location.point && !menu && !forwarding && !switching && !preview &&
       <SignInEntry {...signInEntry} top={titleBar + 62} />}
     {signIn.message && <SignInMessage color={c} message={signIn.message} close={signIn.close} />}
-    {menu && <SidebarMenu close={closeMenu} afterClose={menu.afterClose} covered={!!calls?.historyOpen} split={split} available={width} />}
-    {calls && <CallHistory key={historyPosition.account} position={historyPosition} reduced={reduced} calls={calls}
-      split={split} width={width} fromMenu={!!menu} select={id => select(id, 'row')}/>}
+    {split && menuLayer}
+    {split && calls && <CallHistory key={historyPosition.account} position={historyPosition} reduced={reduced} calls={calls}
+      split={split} width={width} fromMenu={!!menu} select={openHistoryChat}/>}
     {fade.mounted && <QuickSwitcher key={switchID} input={switchInput} current={current?.id} recent={visits.current}
       sorted={sorted} open={switching} opacity={fade.opacity} reduced={reduced} close={closeSwitcher} />}
     {mentioned && <MentionCard person={mentioned} close={closePreview}
@@ -1341,7 +1407,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       </Text>
     </View>}
   </View>
-  {composing && <ComposeSheet close={() => dismissCompose.current?.()}>
+  {composing && <ComposeSheet animate={compose === 'group' && !reduced} closing={closingGroup}
+    onClosed={finishCompose} close={() => dismissCompose.current?.()}>
     <InvitationCreated.Provider value={inviteToast.show}>
       {invitation || compose === 'message' || !groups ?
         <Contacts key={invitation?.id ?? 'message'} ref={dismissCompose} invitation={invitation}

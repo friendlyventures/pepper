@@ -41,8 +41,9 @@ function session(platform = 'win32') {
   return {
     win, toasts, activate, incoming,
     requests: snapshot => handlers['notifications:requests'](event, snapshot),
-    sync: (counts, preference, replaced, reactions, retained) => handlers['notifications:sync'](event, counts && {
-      counts, preference, replaced, reactions, retained, badge: new Uint8Array(32 * 32 * 4),
+    updates: snapshot => handlers['notifications:updates'](event, snapshot),
+    sync: (counts, preference, replaced, reactions, retained, apps) => handlers['notifications:sync'](event, counts && {
+      counts, preference, replaced, reactions, retained, ...apps, badge: new Uint8Array(32 * 32 * 4),
     }),
     result: (id, queued) => handlers['notifications:reply-result'](event, { id, queued }),
     arrive: (peer, replySession, reaction, count = 1) => handlers['notifications:show'](event, {
@@ -54,6 +55,71 @@ function session(platform = 'win32') {
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
 const pairing = '58274e25-73d3-4eb2-82d0-7f20dced05b7';
+
+test('switching to an app retires chat replies, keeps sales alerts and honors mute', () => {
+  for (const platform of ['win32', 'linux']) {
+    const { win, sync, arrive, toasts } = session(platform);
+    const enter = (count, mutedApps = []) => sync({ [a]: count }, 'preview', [], {}, [], { appOnly: [a], mutedApps });
+    sync({ [a]: 1 }, 'preview');
+    arrive(a, pairing);
+    toasts[0].emit('show');
+    enter(1);
+    assert.equal(toasts[0].closed, true);
+    if (platform === 'linux') assert.equal(win.count, 0);
+    enter(2);
+    arrive(a, pairing, undefined, 2);
+    assert.equal(toasts[1].options.hasReply, undefined);
+    assert.equal(toasts[1].options.body, 'New update');
+    enter(3, [a]);
+    arrive(a, pairing, undefined, 3);
+    assert.equal(toasts.length, 2);
+  }
+});
+
+test('Windows and Linux retire bot receipts without revealing private fields or allowing chat replies', async () => {
+  const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const { randomUUID } = require('node:crypto');
+  for (const platform of ['linux', 'win32']) {
+    const { win, sync, updates, toasts } = session(platform);
+    const view = { id: 'local', botName: 'Poll', revision: 1, surface: 'message', private: true,
+      notify: true, unread: true, approved: true, alerts: true, fallback: 'Confidential' };
+    const chat = { contacts: [{ id: a }], botUI: { forPeer: () => ({ tabs: [], messages: [view] }) } };
+    let state;
+    const deliver = () => {
+      const { next, arrivals } = reconcileUpdates(chat, 'preview', state, randomUUID);
+      state = next;
+      updates({ session: pairing, preference: 'preview', arrivals, active: next.live.map(t => t.handle) });
+    };
+    sync({}, 'preview');
+    deliver();
+    assert.equal(toasts.length, 0);
+    view.revision++;
+    deliver();
+    deliver();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].options.body, 'Private update');
+    assert.ok(!toasts[0].options.hasReply);
+    toasts[0].emit('show');
+    const { handle } = state.live[0];
+    assert.equal(resolveUpdate(chat, state, handle).peer, a);
+    assert.equal(authorizedUpdate({ ok: true, views: [view] }, 'local'), true);
+    const dashboard = { id: 'sales', surface: 'tab', appOnly: true };
+    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, view] }, 'local'), true);
+    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, { ...view, private: false }] }, 'local'), false);
+    assert.equal(authorizedUpdate({ ok: true, views: [] }, 'local'), false);
+    assert.equal(authorizedUpdate({ ok: true, views: [{ ...view, approved: false }] }, 'local'), false);
+    view.notify = false;
+    view.revision++;
+    deliver();
+    assert.equal(state.live[0].handle, handle);
+    win.webContents.on('notifications:open', () => assert.fail('Stale notification'));
+    view.alerts = false;
+    assert.equal(resolveUpdate(chat, state, handle), undefined);
+    deliver();
+    toasts[0].emit('click');
+    assert.equal(toasts[0].closed, true);
+  }
+});
 
 test('Linux uses launcher badges, does not trap Close and opens the chat from the notification', () => {
   const { win, sync, arrive, toasts } = session('linux');

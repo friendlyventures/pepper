@@ -16,7 +16,9 @@ Keep access to both the node and your passkey. A passkey alone can’t restore a
 
 ## Find Settings and contacts
 
-On a signed-in phone or tablet, tap the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to find someone, add a contact or share your own link. The same menu opens Saved Messages on mobile and desktop.
+Open the menu at the top of Chats. Choose **Settings** to manage your account or **Contacts** to search for someone, add a contact or share your own link. You can also open **My Profile**, **Saved Messages** and **Calls** from this menu.
+
+If you open a conversation from **Calls** or **Contacts**, use Back to return to that list. Use Back again to return to the menu. On desktop you can also press Escape. **New group** opens a form you can cancel to return to the menu.
 
 ## Open Pepper from a widget
 
@@ -105,6 +107,19 @@ Choose **New group** in New message and select up to nine contacts. Give the gro
 Select the group title to rename it, change its photo or see members. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
 
 Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and fellow group members](../apps/node/README.md#who-sees-your-profile) can see them. Changing your name leaves your account ID intact.
+
+## Use a bot inside a conversation
+
+Some bots open directly into an app. A feed reader, for example, can show recent stories, saved articles and subscription controls without a message field. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+
+- **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
+- **Find shortcuts.** When the bot offers a keyboard, use the keyboard button inside the empty message field. Start typing and it gets out of the way. The **+** button still opens attachments.
+- **Check the audience.** A group bot can send a personal result marked **Only you**. The bot and the nodes processing it can read it. Other group members do not receive it. An ordinary message you type in the group still goes to the group.
+- **Manage tabs.** A group creator can approve a tab from a bot with permission to post updates. Choose whether to receive alerts for a tab. Looking at the page leaves unread chat messages alone.
+
+If a bot offers **App only**, the group creator can approve its tab and choose that mode in group info. Everyone on updated nodes opens the app directly. Personal results remain available under **Updates**. To bring back the conversation and its existing history, open group info and choose **Restore chat**. People on older home nodes may still send messages while the app is open.
+
+These controls require an updated bot, Pepper app and Pepper Node. Bot operators can see what you submit. Avoid entering passwords, recovery codes or payment details.
 
 ## Write and share messages
 

@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useChat } from '../chatContext';
 import { headerTravel } from '../headerMotion';
+import { useMenuBackLabel } from './MenuPage';
 import { ChatBackBadge } from '../ChatBackBadge';
 import { useGlobalSearch } from './ChatSearch';
 import { contactOnline, type Person } from '../model';
@@ -49,13 +50,14 @@ type Props = {
   peer: string;
   contact?: Person;
   beforeProfile: () => void;
-  search: () => void;
+  search?: () => void;
+  actions?: React.ReactNode;
   split: boolean;
   vertical: boolean;
   progress: SharedValue<number>;
 };
 
-export function ConversationHeader({ ref, peer, contact, beforeProfile, search, split, vertical, progress }: Props) {
+export function ConversationHeader({ ref, peer, contact, beforeProfile, search, actions, split, vertical, progress }: Props) {
   const { base, color, s } = useStyles();
   const [hidden, setHidden] = useState(false);
   const glass = useLiquidGlass();
@@ -68,7 +70,8 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   const present = !status && contactOnline(contact, chat);
   const margins = useChatHeaderMargins();
   const inlineBack = !split && !vertical;
-  const observe = chat.calls?.observe;
+  const menuBack = useMenuBackLabel();
+  const observe = search ? chat.calls?.observe : undefined;
   useFocusEffect(useCallback(() => observe?.(peer), [observe, peer]));
 
   // All controls track the same finger position, including reversals.
@@ -123,9 +126,10 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
     // Report the lowest control that can overlap incoming messages. The
     // inline back button stays fixed even when the contact scrolls away.
     <View ref={inlineBack ? ref : undefined} pointerEvents="box-none" style={[s.overlay, margins]}>
-      {inlineBack && <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
-        {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
-      </ChatBackBadge>}
+      {inlineBack && (menuBack ? <BackButton label={menuBack} iconColor={iconColor} /> :
+        <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
+          {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
+        </ChatBackBadge>)}
       <Animated.View ref={inlineBack || hidden ? undefined : ref}
         pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden}
         importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[s.capsule, lift]}>
@@ -135,7 +139,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
       </Animated.View>
       {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {action('magnifyingglass', 'search-conversation', 'Search messages', search)}
+        {search ? action('magnifyingglass', 'search-conversation', 'Search messages', search) : actions}
       </Animated.View>}
     </View>
   );

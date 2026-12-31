@@ -17,7 +17,7 @@ Object.assign(window, {
       shareBridge: null, largeFiles: null, onActivity: subscribe, onOpenURL: subscribe,
       pastedClip: () => null, setDark: async () => {}, openExternal: unavailable,
     },
-    notifications: { onOpen: subscribe, onReply: subscribe, requests: async () => {} },
+    notifications: { onOpen: subscribe, onReply: subscribe, updates: async () => {}, requests: async () => {} },
     updater: {
       getVersion: async () => version, setUpdateBusy: async () => {},
       checkForUpdates: async () => {}, onUpdate: subscribe, releases: async () => [],

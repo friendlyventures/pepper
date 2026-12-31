@@ -71,6 +71,7 @@ export function callRequest(device: Device, command: import('./callSession').Cal
 }
 
 export type Page = {
+  botUiRevision?: number;
   callsVersion?: number;
   callsMedia?: number;
   callsContinuation?: number;
@@ -302,6 +303,11 @@ export function disablePush(device: Device) {
   return request(device.url, '/v1/push', device.token, { action: 'disable' });
 }
 
+export function resolveBotAlert(device: Device, tag: string) {
+  return request<{ target: { peer: string; id: string } | null }>(
+    device.url, '/v1/push', device.token, { action: 'openBot', tag });
+}
+
 export function acknowledgeReactions(device: Device, entries: number[]) {
   return request(device.url, '/v1/push', device.token, { action: 'seenReactions', entries });
 }
@@ -309,6 +315,10 @@ export function acknowledgeReactions(device: Device, entries: number[]) {
 export function sync(device: Device, after: number, unreadRevision?: number) {
   const revision = unreadRevision === undefined ? '' : '&unreadRevision=' + unreadRevision;
   return request<Page>(device.url, '/v1/sync?after=' + after + revision, device.token);
+}
+
+export function requestBotUI(device: Device, command: import('./botUi').BotCommand) {
+  return request<unknown>(device.url, '/v1/bots/ui', device.token, command);
 }
 
 export function syncDrafts(device: Device, requestBody: DraftRequest) {

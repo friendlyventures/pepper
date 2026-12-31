@@ -97,11 +97,14 @@ function ChatStack({ value, invitations }: { value: ChatsProps; invitations?: In
                 contentStyle: { backgroundColor: color.background },
               }}>
                 <Stack.Screen name="index" />
-                <Stack.Screen name="calls" options={{ animation: reduced ? 'fade' : 'default' }} />
+                {['profile', 'calls', 'contacts', 'settings'].map(name =>
+                  <Stack.Screen key={name} name={name} options={{ animation: reduced ? 'fade' : 'default' }} />)}
                 <Stack.Screen name="conversation" options={({ route }) => ({
                   // Selecting another chat in place preserves the sidebar.
                   // Opening one from a menu replaces the visible surface.
-                  animation: !sidebar ? 'default' : route.params && 'fromMenu' in route.params ? 'fade' : 'none',
+                  animation: route.params && 'fromMenu' in route.params
+                    ? reduced ? 'fade' : 'default'
+                    : sidebar ? 'none' : 'default',
                 })} />
                 <Stack.Screen name="chat-info" options={({ route }) =>
                   Platform.OS === 'android' && route.params && 'fromHeader' in route.params ? { animation: 'none' } : {}} />

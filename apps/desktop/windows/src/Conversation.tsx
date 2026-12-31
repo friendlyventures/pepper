@@ -4,7 +4,7 @@ import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
 import { LocationCard, LocationViewer, MapPreviewsEnabled } from './Location';
 import { Component, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
+import { Bell, BellOff, Inbox, ChevronDown, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
@@ -51,7 +51,9 @@ import { OverlayScrollbar } from './OverlayScrollbar';
 import { Avatar, OnlineDot } from './Avatar';
 import { ProfilePreview } from './ProfilePreview';
 import type { SidebarAction } from '../../shared/transcript';
-import type { CallRecord } from '../../../mobile/calling';
+import { appRoute, tabHeight, withBotCards, type ChatEvent, type BotDestination } from '../../shared/botSurfaces';
+import { useAppPage, useBotApp } from '../../shared/useBotApp';
+import { BotPanel, BotCard, Surface } from './BotApp';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, PeerProfile, ToolbarActions } from './PeerProfile';
@@ -799,7 +801,8 @@ function Reactions({ message, peer, report, target, inactive, timestamp }: {
   return <>{strip}{!pills.length && timestamp}</>;
 }
 
-const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote, locate, peer, last, end, run, menu, open, report, inlineTimes, selection, match }: {
+const Bubble = memo(function Bubble({ cardBody, row, slide, showMember, selectPhoto, quote, locate, peer, last, end, run, menu, open, report, inlineTimes, selection, match }: {
+  cardBody?: React.ReactNode;
   match?: string;
   showMember: (id: string) => void;
   selection?: MessageSelection;
@@ -903,13 +906,13 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
           {progress}
         </BubblePhoto>}
         {message.attachment && <AttachmentRow message={message} loadAttachment={loadAttachment}/>}
-        {point ? <LocationCard point={point} message={message} /> : glyph ? (
+        {cardBody ? <div className="bot-archive">{cardBody}</div> : point ? <LocationCard point={point} message={message} /> : glyph ? (
           message.replyTo ? <div className="chat-emoji-reply">
             {reference}
             {glyph}
           </div> : glyph
         ) : !description?.after && text}
-        {link && <div className="chat-card" inert={!!selection}
+        {!cardBody && link && <div className="chat-card" inert={!!selection}
           style={{ width: card?.place ? card.width + 2 * bubbleInsets.paddingHorizontal : card?.width ?? loadingLinkWidth }}>
           <button onClick={() => openLink(link)} title={link.href} data-place={card?.place && true}
             aria-label={card ? card.place && card.label : 'Loading preview for ' + link.host}>
@@ -934,7 +937,7 @@ const Bubble = memo(function Bubble({ row, slide, showMember, selectPhoto, quote
             try { removeLinkPreview(caption); } catch { report('Couldn’t remove preview.'); }
           }}><X size={13}/></button>}
         </div>}
-        {description?.after && text}
+        {!cardBody && description?.after && text}
         {!overlay &&
           <Reactions inactive={!!selection} key={galleryKey(caption)} message={caption} peer={peer} report={report} timestamp={timestamp}
             target={separateCaption ? 'caption' : undefined}/>}
@@ -967,6 +970,7 @@ function TypingIndicator({ peer, accountId, ids }: { peer: Person; accountId: st
 }
 
 type Props = {
+  destination?: BotDestination;
   messageMember?: (id: string) => void;
   showInChat?: (peer: string, message: Message) => void;
   peer: Person; drafts: Map<string, Draft>; positions: Map<string, ReadingPosition>; focused: boolean; covered: boolean; obscured?: boolean;
@@ -978,10 +982,88 @@ type Props = {
 };
 
 export function Conversation(props: Props) {
+  const route = appRoute(useChat(), props.peer);
+  if (route) return <AppPage key={route === 'loading' ? 'waiting' : route.id} {...props}/>;
   return <Thread key={props.peer.id} {...props} />;
 }
 
-function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, publishSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
+function AppPage({ peer, destination, back, sidebar, covered, focused, obscured, target, handled, visit,
+  messageMember }: Props) {
+  const chat = useChat();
+  const [details, setDetails] = useState(false);
+  const { bot, view, updates, unread, update, index, show, toggle, bell, label, title } =
+    useAppPage(chat, peer, destination, focused && !details && !covered && !obscured);
+  const app = bot.app;
+  useLayoutEffect(() => setDetails(false), [visit, destination]);
+  useEffect(() => { if (target && view) handled(); }, [target, view, handled]);
+  useLayoutEffect(() => {
+    if (details || (!update && !app?.pending) || covered || obscured) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      // Closing the drawer restores focus to its trigger. Back still belongs
+      // to the reader there, while sidebar search keeps its own shortcuts.
+      if (event.target instanceof Element && event.target.closest('.win-sidebar') &&
+          !event.target.closest('.win-menu-trigger')) return;
+      if (event.key === 'Escape' || event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
+        event.preventDefault();
+        if (!app?.pending) show();
+      }
+    }
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [details, update, covered, obscured, app, show]);
+
+  return <section className="chat-pane" aria-label={peer.name} inert={covered} style={desktopChatStyle}
+    data-switch-blocked={!!app?.pending || undefined}>
+    <header className="chat-head" inert={details}>
+      {(back || update) && <button className="chat-back chat-round chat-glass" disabled={!!app?.pending}
+        aria-label={update ? 'Back to app' : back?.label} onClick={update ? () => show() : back?.onClick}>
+        <Glass/><ChevronLeft size={18}/>
+        {!update && back?.badge && <span className="win-badge" aria-hidden>{back.badge}</span>}
+      </button>}
+      <button className="chat-person chat-glass" title={peer.group ? 'Group details' : 'View profile'}
+        onClick={() => navigatePane('detail', true, () => setDetails(true), true)}>
+        <Glass/><span className="win-chat-photo"><Avatar person={peer} size={28}/></span>
+        <span className="chat-identity"><strong>{peer.name}</strong>
+          {title && title !== peer.name && <small className="win-truncate">{title}</small>}
+        </span>
+        <ChevronRight size={14}/>
+      </button>
+      {!update && !!updates.length && <button className="chat-round chat-glass bot-updates"
+        aria-label={label} title={label} disabled={!!app?.pending} onClick={toggle}>
+        <Glass/><Inbox size={17}/>{!!unread && <i/>}
+      </button>}
+      {view && app && <button className="chat-round chat-glass" aria-label={bell} title={bell}
+        disabled={!!app.pending} onClick={() => app.alerts(view, !view.alerts)}>
+        <Glass/>{view.alerts ? <Bell size={17}/> : <BellOff size={17}/>}
+      </button>}
+      <ToolbarActions sidebar={sidebar}/>
+    </header>
+    <div className="bot-app" inert={details}>
+      {!view ? <div role="status" className="bot-content">Loading…</div> : <>
+        <div className="bot-page" role="region" aria-label={view.title} tabIndex={0} inert={!!update}
+          style={update ? { visibility: 'hidden' } : undefined}>
+          <div className="bot-content"><Surface bot={bot} view={view}/></div>
+        </div>
+        {update && <section className="bot-page bot-reader" key={update.id} aria-label="Updates" tabIndex={0}>
+          <div className="bot-content">
+            {updates.length > 1 && <div className="bot-heading">
+              <button disabled={!index || !!app?.pending} onClick={() => show(updates[index - 1])}>Newer</button>
+              {index + 1} of {updates.length}
+              <button disabled={index === updates.length - 1 || !!app?.pending} onClick={() => show(updates[index + 1])}>Older</button>
+            </div>}
+            <BotCard bot={bot} view={update} visible={!details && !covered}/>
+          </div>
+        </section>}
+      </>}
+      {app?.error && <div role="alert" className="bot-alert">{app.error}</div>}
+    </div>
+    {details && <PeerProfile peer={peer} sidebar={sidebar} messageMember={messageMember}
+      close={() => navigatePane('detail', false, () => setDetails(false), true)}/>}
+  </section>;
+}
+
+function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, covered, obscured, drafts, positions, find, messageMember, showInChat, match, needle, closeSearch, publishSearch, inlineSearch, target, handled, visit = 0, callVisit }: Props) {
   const chat = useChat();
   const connectionTitle = useConversationTitle(chat);
   const empty = emptyNotice(chat, 'messages', connectionTitle);
@@ -1041,8 +1123,10 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
   const media = useMemo(() => gallery && loadGallery(), [gallery, loadGallery]);
   const location = useLocationViewer(chat, peer.id);
   const active = focused && !location.point && !preview && !member && !menu && !forwarding && !deleting && !gallery && !details && !peer.deleted;
+  const bot = useBotApp(chat, peer, destination, !!target || !!closeSearch || selecting, active && !covered && !obscured);
+  const showChat = !bot.panel;
   // Don't mark messages as read behind the inline results panel.
-  const timeline = useTimeline(peer.id, active && !covered && !obscured && !pickerOpen && !peer.saved && !closeSearch, page, selecting,
+  const timeline = useTimeline(peer.id, bot.readable && active && !covered && !obscured && !pickerOpen && !peer.saved && !closeSearch, page, selecting,
     positions, { initial, first, visit, explicit: !!target || !!closeSearch });
   useLayoutEffect(() => {
     if (!selecting || covered) return;
@@ -1060,12 +1144,12 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
   }, [selecting, covered, timeline.list]);
   const composerHidden = useRef(false);
   useLayoutEffect(() => {
-    if (!details && !selecting && !closeSearch && composerHidden.current) {
+    if (showChat && !details && !selecting && !closeSearch && composerHidden.current) {
       const field = timeline.foot.current?.querySelector('textarea');
       (field ?? profileButton.current)?.focus({ preventScroll: true });
     }
-    composerHidden.current = details || selecting || !!closeSearch;
-  }, [details, selecting, closeSearch, timeline.foot]);
+    composerHidden.current = !showChat || details || selecting || !!closeSearch;
+  }, [showChat, details, selecting, closeSearch, timeline.foot]);
   const { inlineTimes, showTimes, setShowTimes } = timeline;
   const jump = jumpToLatestLabel(chat.unreadByPeer?.[peer.id]);
   useLayoutEffect(() => {
@@ -1138,14 +1222,19 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
   }, [gallery, reader]);
 
   useCallProbe(peer);
-  const events = useCallTimeline(peer.id, page);
+  const calls = useCallTimeline(peer.id, page);
+  const cards = bot.app?.messages;
+  const events = useMemo(() => withBotCards(calls, cards, page), [calls, cards, page]);
   const rows = useMemo(() => {
     const neighbors = [...(predecessor ? [predecessor] : []), ...thread, ...(successor ? [successor] : [])];
     const cells = [];
     // Keep messages keyed independently, even when paging adds a new start
     // to a sender's run. Only its avatar spans multiple rows of the grid.
     let line = 1, runStart = 1;
-    const eventRow = (record: CallRecord) => <div key={'call:' + record.id} className="chat-call-event"
+    const eventRow = (record: ChatEvent) => 'surface' in record ?
+      <div key={'card:' + record.id} style={{ gridRow: line++, minWidth: 0 }}>
+        <BotCard bot={bot} view={record} visible={active && showChat && !covered && !obscured && !selecting}/>
+      </div> : <div key={'call:' + record.id} className="chat-call-event"
       style={{ gridRow: line++, height: callEventHeight }}>
       <CallButton peer={peer} record={record} selecting={selecting}/>
     </div>;
@@ -1184,8 +1273,9 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
           </div>);
         }
       }
+      const archive = bot.archive(message);
       cells.push(<div key={key} style={{ gridRow: line }}>
-        <Bubble showMember={showMember} row={message} inlineTimes={inlineTimes} slide={timeline.slides.get(key)} selectPhoto={timeline.selectPhoto}
+        <Bubble cardBody={archive && <Surface bot={bot} view={archive} />} showMember={showMember} row={message} inlineTimes={inlineTimes} slide={timeline.slides.get(key)} selectPhoto={timeline.selectPhoto}
           match={match && albumKey(match) === key ? needle : undefined}
           selection={selecting ? selection : undefined}
           peer={peer} quote={message.replyTo && resolve(message.replyTo)} locate={openQuote}
@@ -1195,13 +1285,13 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     }
     cells.push(...events.tail.map(eventRow));
     return cells;
-  }, [events, thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
+  }, [events, bot, active, showChat, covered, obscured, thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
 
   const allowed = menu && stored(menu.message, peer, account.id);
   const sources = menu && (menu.album ?? [menu.message]);
   const selectable = menu?.album?.filter(canForward);
   const editing = pending && 'edit' in pending;
-  const acceptsDrop = !botError && (!peer.bot || canSendBotPhoto(peer)) && !selecting && !details && !peer.deleted && !editing;
+  const acceptsDrop = showChat && !botError && (!peer.bot || canSendBotPhoto(peer)) && !selecting && !details && !peer.deleted && !editing;
   function editAction(message?: Message) {
     if (!message || peer.bot || message.botNotice || message.forwardedFrom || messageLocation(message) ||
         editing || !editMessage || message.sender !== account.id || !stored(message, peer, account.id)) return;
@@ -1214,8 +1304,9 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     select: message => { if (timeline.locate(message, false)) selection.start(message); },
   } : {});
   return <section ref={pane} inert={covered} className="chat-pane" aria-label={peer.name}
+    data-app={!!bot.panel || undefined} data-tabs={bot.tabs || undefined}
     data-switch-blocked={!!(selecting || editing || menu || preview || forwarding || gallery || deleting || member || location.point) || undefined} data-selecting={selecting || undefined}
-    style={{ ...desktopChatStyle, ...dateStyle, ...selectionStyle, ...portraitStyle, ...emojiReplyStyle, maxWidth: reader?.view.width, maxHeight: reader?.view.height }}
+    style={{ ...desktopChatStyle, ...dateStyle, ...{ '--tabs-height': tabHeight + 'px' }, ...selectionStyle, ...portraitStyle, ...emojiReplyStyle, maxWidth: reader?.view.width, maxHeight: reader?.view.height }}
     onDragOver={e => {
       if (!e.dataTransfer.types.includes('Files')) return;
       e.preventDefault();
@@ -1230,7 +1321,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
     {/* Keep the same laid-out scroller and composer behind the profile.
         Inert removes them from keyboard, pointer and accessibility navigation. */}
     <CodeCopy write={writeCode} notice={message => <div role="status" className="chat-copied">{message}</div>}>
-    <div className="chat-scroll" role="log" inert={details} data-group={peer.group ? '' : undefined} ref={timeline.list} onScroll={timeline.scroll}
+    <div className="chat-scroll" role="log" inert={details || !showChat} data-group={peer.group ? '' : undefined} ref={timeline.list} onScroll={timeline.scroll}
       onWheel={event => { if (event.deltaY) timeline.tookControl(); }}
       onMouseDownCapture={closeSearch ? event => {
         // Let the dialog restore the search field, not the underlying link.
@@ -1268,7 +1359,7 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
             {empty.reconnect && <button className="win-action" onClick={empty.reconnect}>Reconnect</button>}
           </>}
         </div>}
-        <MapPreviewsEnabled value={!covered && !details}>
+        <MapPreviewsEnabled value={showChat && !covered && !details}>
           <OpenLocation.Provider value={location.open}>{rows}</OpenLocation.Provider>
         </MapPreviewsEnabled>
         <div key={thread.length ? galleryKey(thread.at(-1)!) : 'start'} className="chat-typing-space" data-typing={composing}>
@@ -1316,13 +1407,14 @@ function Thread({ peer, back, sidebar, onGalleryOpen, focused, covered, obscured
       </button>
       <ToolbarActions find={peer.deleted ? undefined : find} sidebar={sidebar}/>
     </header>}
-    <footer className="chat-foot" ref={timeline.foot} inert={details}>
+    <BotPanel bot={bot} hidden={details} />
+    <footer className="chat-foot" ref={timeline.foot} inert={details || !showChat}>
       {timeline.jump && <button aria-label={jump.label} onClick={timeline.latest} className="chat-jump chat-round chat-glass">
         <Glass/><ChevronDown size={20}/>
         {jump.badge && <span className="win-badge" aria-hidden="true">{jump.badge}</span>}
       </button>}
       {botError || peer.deleted ? <div className="chat-deleted chat-glass"><Glass/>{botError || 'This account has been deleted.'}</div> :
-        <Composer drafts={drafts} peer={peer} focused={active && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
+        <Composer bot={bot} drafts={drafts} peer={peer} focused={showChat && active && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
           openQuote={openQuote} editLatest={hasNewer ? undefined : editAction(page.messages.at(-1))}
           end={end} fileDrop={drop} error={error} report={report} setPickerOpen={setPickerOpen}/>}
       {selecting && <SelectionActions peer={peer} selection={selection} forward={messages => setForwarding({ messages, selected: true })}/>}

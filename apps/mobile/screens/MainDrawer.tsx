@@ -1,24 +1,21 @@
 import { useIsFocused, useRouter } from 'expo-router';
 import { createContext, type ReactNode, use, useLayoutEffect, useState } from 'react';
-import { BackHandler, FlatList, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { BackHandler, I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { clamp, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { avatarRail } from '../chatPanes';
 import { useChat } from '../chatContext';
-import type { Person } from '../model';
 import { useCover } from './CallMenu';
-import { newChatContacts } from './recipients';
 import { useScreen } from './Screen';
 import { type SFSymbol, SymbolView } from './symbols';
 import { cameraControl, themedStyles } from './theme';
-import { Avatar, IconButton, noScrollIndicators } from './ui';
+import { Avatar, noScrollIndicators } from './ui';
 
 type Props = {
-  contactsVisit?: number;
   visit: (action: () => void) => void;
-  history: () => void; close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
+  close: () => void; newGroup: () => void;
 };
 
 const corner = 34;
@@ -51,8 +48,10 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   const reduced = useReducedMotion();
   // A narrow sidebar doesn't have room for the menu plus a complete
   // pinned portrait. Translate the detail too, as on the avatar rail.
-  const compact = !!listWidth && (width === avatarRail || (!fold && width < 340));
-  const pane = compact || (listWidth && fold) ? listWidth : width;
+  // A resize can remove the sidebar while a child route owns the screen.
+  // Keep this menu mounted and shift the selected chat instead of the list.
+  const compact = !children || (!!listWidth && (width === avatarRail || (!fold && width < 340)));
+  const pane = listWidth && (compact || fold) ? listWidth : width;
   // In a full row of wide pin slots, the first pin sits 121pt before
   // center. Leave its 44pt radius and 8pt of breathing room in view.
   const reveal = compact ? 300 : clamp(Math.floor(pane / 2) + 121 - 44 - 8, 240, 300);
@@ -104,9 +103,10 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
     },
   });
   const raised = shown && [s.raised, { paddingTop: inset }, corners];
-  return <View style={[base.screen, style, shown && [s.clip, { marginTop: -inset }]]}>
+  return <View style={[base.screen, style, shown && [s.clip, { marginTop: -inset }]]}
+    onLayout={!children && shown ? event => setWidth(event.nativeEvent.layout.width) : undefined}>
     {shown && dark && <View pointerEvents="none" style={[s.depth, { width: distance + corner }]} />}
-    {shown && <DrawerPanel key={actions.contactsVisit} {...actions} width={distance} inset={inset} />}
+    {shown && <DrawerPanel {...actions} width={distance} inset={inset} />}
     {shown && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.shadow, motion, shadow, corners]} />}
     <Animated.View style={[s.rowFrame, rowMotion, compact ? raised : shown && { paddingTop: inset }]} pointerEvents={shown ? 'none' : 'box-none'}
       accessibilityElementsHidden={shown} importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}>
@@ -126,28 +126,12 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   </View>;
 }
 
-function DrawerPanel({ close, history, visit, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
-  // Keep the menu under Contacts, including its native scroll offset. The
-  // directory lives only for this drawer visit. Closing the menu resets it.
-  const [directory, setDirectory] = useState<boolean | undefined>(contactsVisit ? true : undefined);
-  const reduced = useReducedMotion();
-  const progress = useSharedValue(directory ? 1 : 0);
-  useLayoutEffect(() => {
-    progress.set(withTiming(directory ? 1 : 0, { duration: reduced ? 0 : 200 }));
-  }, [directory, progress, reduced]);
-  const menuMotion = useAnimatedStyle(() => ({
-    transform: [{ translateX: -direction * width * 0.23 * progress.get() }],
-  }));
-  const directoryMotion = useAnimatedStyle(() => ({
-    transform: [{ translateX: direction * width * (1 - progress.get()) }],
-  }));
+function DrawerPanel({ close, visit, newGroup, width, inset }: Props & { width: number; inset: number }) {
   const router = useRouter();
-  const { account, calls, requests, groups, contacts } = useChat();
+  const { account, calls, groups, contacts } = useChat();
   const { topBar, bottom } = useScreen();
   const { s, color, base } = useStyles();
   const saved = contacts.find(person => person.saved && !person.deleted);
-  const people = directory === undefined ? [] : newChatContacts(contacts, '', true);
-  const back = () => setDirectory(false);
   function item(icon: SFSymbol, title: string, action: () => void, id: string, detail?: string) {
     return <Pressable accessibilityRole="button" testID={id} onPress={action}
       accessibilityLabel={title} accessibilityValue={detail ? { text: detail } : undefined}
@@ -160,60 +144,34 @@ function DrawerPanel({ close, history, visit, open, share, newGroup, width, inse
   // Don't insert an extra row while someone is reaching for Contacts.
   // Opening the drawer again picks up capabilities learned since then.
   const [showCalls] = useState(!!calls);
-  const dismiss = directory ? back : close;
   const focused = useIsFocused();
-  const covered = useCover(dismiss, focused) || !focused;
+  const covered = useCover(close, focused) || !focused;
   useLayoutEffect(() => {
     if (covered) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { dismiss(); return true; });
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => subscription.remove();
-  }, [covered, dismiss]);
-  return <View testID="main-drawer" accessibilityViewIsModal={!covered} onAccessibilityEscape={dismiss}
+  }, [covered, close]);
+  return <View testID="main-drawer" accessibilityViewIsModal={!covered} onAccessibilityEscape={close}
     style={[s.drawer, { width, paddingTop: inset + (topBar?.marginTop ?? 0), paddingBottom: bottom }]}>
-    <View style={[s.flex, s.clip]}>
-      <Animated.View style={[s.flex, menuMotion]} pointerEvents={directory ? 'none' : 'auto'}
-        accessibilityElementsHidden={!!directory} importantForAccessibility={directory ? 'no-hide-descendants' : 'auto'}>
-        <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
-          <Pressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
-            testID="open-profile" onPress={() => visit(() => router.push({ pathname: '/profile', params: { fromMenu: '1' } }))}
-            style={({ pressed }) => [s.row, s.identity, pressed && s.pressed]}>
-            <Avatar person={account} size={48} />
-            <View style={s.flex}>
-              <Text style={base.title} numberOfLines={2}>{account.name}</Text>
-              <Text style={base.copy}>My Profile</Text>
-            </View>
-            <SymbolView name="chevron.right" size={15} tintColor={color.muted} />
-          </Pressable>
-          {saved && item('bookmark.fill', 'Saved Messages', () => open(saved), 'open-saved-messages')}
-          {showCalls && calls && item('phone', 'Calls', history, 'open-calls',
-            calls.missed > 0 ? `${calls.missed} missed` : undefined)}
-          {item('person.2.fill', 'Contacts', () => setDirectory(true), 'open-contacts')}
-          {groups && item('person.badge.plus', 'New group', newGroup, 'new-group')}
-          {item('gearshape', 'Settings', () => visit(() => router.push({ pathname: '/settings', params: { fromMenu: '1' } })), 'open-settings')}
-        </ScrollView>
-      </Animated.View>
-      {directory !== undefined && <Animated.View style={[StyleSheet.absoluteFill, base.screen, directoryMotion]}
-        pointerEvents={directory ? 'auto' : 'none'} accessibilityElementsHidden={!directory}
-        importantForAccessibility={directory ? 'auto' : 'no-hide-descendants'}>
-        <View style={s.bar}>
-          <IconButton name="chevron.left" label="Back to main menu" onPress={back} />
-          <Text accessibilityRole="header" style={[base.title, s.flex]}>Contacts</Text>
-          <IconButton name="xmark" label="Close" onPress={close} />
+    <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
+      <Pressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
+        testID="open-profile" onPress={() => visit(() => router.push({ pathname: '/profile', params: { fromMenu: '1' } }))}
+        style={({ pressed }) => [s.row, s.identity, pressed && s.pressed]}>
+        <Avatar person={account} size={48} />
+        <View style={s.flex}>
+          <Text style={base.title} numberOfLines={2}>{account.name}</Text>
+          <Text style={base.copy}>My Profile</Text>
         </View>
-        <FlatList {...noScrollIndicators} data={people} keyboardShouldPersistTaps="always"
-          contentInsetAdjustmentBehavior="never" keyExtractor={person => person.id}
-          ListHeaderComponent={requests ? <View style={s.links}>
-            {item('person.badge.plus', 'Add contact', requests.add, 'add-contact')}
-            {item('square.and.arrow.up', 'Share my contact', share, 'share-my-contact')}
-          </View> : undefined}
-          ListEmptyComponent={<Text style={[base.copy, s.empty]}>No contacts yet</Text>}
-          renderItem={({ item: person }) => <Pressable accessibilityRole="button"
-            onPress={() => open(person)} style={({ pressed }) => [s.row, pressed && s.pressed]}>
-            <Avatar person={person} size={36} />
-            <Text style={s.label}>{person.name}</Text>
-          </Pressable>} />
-      </Animated.View>}
-    </View>
+        <SymbolView name="chevron.right" size={15} tintColor={color.muted} />
+      </Pressable>
+      {saved && item('bookmark.fill', 'Saved Messages', () => visit(() =>
+        router.push({ pathname: '/conversation', params: { peer: saved.id, fromMenu: 'menu' } })), 'open-saved-messages')}
+      {showCalls && calls && item('phone', 'Calls', () => visit(() => router.push('/calls')), 'open-calls',
+        calls.missed > 0 ? `${calls.missed} missed` : undefined)}
+      {item('person.2.fill', 'Contacts', () => visit(() => router.push('/contacts')), 'open-contacts')}
+      {groups && item('person.badge.plus', 'New group', newGroup, 'new-group')}
+      {item('gearshape', 'Settings', () => visit(() => router.push({ pathname: '/settings', params: { fromMenu: '1' } })), 'open-settings')}
+    </ScrollView>
   </View>;
 }
 
@@ -227,12 +185,9 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   shadow: { borderCurve: 'continuous',
     boxShadow: [{ offsetX: -3 * direction, offsetY: 0, blurRadius: 24, color: cameraControl.backdrop }] },
   flex: { flex: 1 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingVertical: 8, paddingHorizontal: 18 },
   identity: { minHeight: 86, gap: 12, marginBottom: 6 },
-  links: { paddingBottom: 8, marginBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line },
   label: { flex: 1, fontSize: 17, fontWeight: '500', color: color.text },
   count: { color: color.primary, fontSize: 14, maxWidth: '50%' },
-  empty: { padding: 18 },
   pressed: { backgroundColor: color.selection },
 }));

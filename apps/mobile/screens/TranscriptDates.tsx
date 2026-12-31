@@ -64,7 +64,7 @@ function dateRegistry(geometry: SharedValue<Geometry>) {
 }
 
 export function useTranscriptDates(rows: AlbumRow[], preceding: number | undefined, offset: SharedValue<number>,
-  headerProgress: SharedValue<number>, vertical: boolean, fixed: boolean, insertions: Insertion[]) {
+  headerProgress: SharedValue<number>, vertical: boolean, fixed: boolean, insertions: Insertion[], separateHeader = false) {
   const alpha = useSharedValue(0);
   const height = useSharedValue(0);
   const geometry = useSharedValue<Geometry>({ days: [], tops: {} });
@@ -85,7 +85,7 @@ export function useTranscriptDates(rows: AlbumRow[], preceding: number | undefin
     return registry.dispose;
   }, [registry, rows, starts]);
   const { chatBar } = useScreen();
-  const expanded = conversationHeaderTop(vertical) + (chatBar?.marginTop ?? 0) + actionSize + 8;
+  const expanded = separateHeader ? 8 : conversationHeaderTop(vertical) + (chatBar?.marginTop ?? 0) + actionSize + 8;
   const pin = useDerivedValue(() => fixed ? expanded : expanded - (expanded - 8) * headerProgress.value);
   const line = useDerivedValue(() => pin.value - height.value - offset.value);
   const context = useMemo(() => ({ geometry, line, registry, landing }), [geometry, line, registry, landing]);

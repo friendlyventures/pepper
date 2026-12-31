@@ -26,6 +26,7 @@ import { useTranscriptTimes } from '../../shared/native/TranscriptTimes';
 import { useMentionPicker } from '../../shared/useMentionPicker';
 import { useEmojiPicker } from '../../shared/useEmojiPicker';
 import { emojiStripHeight, emoticonSend, insertEmoji } from '../../shared/emoji';
+import { rememberSelection, restoredSelection } from '../../shared/draftSelection';
 import { selectionChanged, textChanged, type ComposerInput } from './composerEmoticons';
 import { EmojiStrip } from './EmojiStrip';
 import { editorText, mentionKeys, MentionProfile } from './Mentions';
@@ -37,7 +38,9 @@ import { linkTextFrame, linkTransform, emojiFrame, EmojiGlyph, EmojiQuoteBackgro
   useSendMotion, type SendDateMotion } from './SendMotion';
 import { emojiReplyLayout, largeEmoji } from '../../../mobile/largeEmoji';
 import { DateHeaders, DaySeparator, type DateHandle } from '../../shared/native/DateHeaders';
-import type { CallRecord } from '../../../mobile/calling';
+import { appRoute, tabHeight, withBotCards, type BotDestination, type ChatEvent, type Timeline } from '../../shared/botSurfaces';
+import { useBotApp, useBotKeyboard } from '../../shared/useBotApp';
+import { AppPage, BotPanel, BotKeys, BotCard, KeyboardButton, Surface } from './BotApp';
 import { callEventHeight } from '../../shared/callDisplay';
 import { useCallProbe, useCallTimeline } from '../../shared/useCalls';
 import { CallButton, ToolbarActions, toolbarCircle } from './ChatToolbar';
@@ -97,8 +100,9 @@ export type ConversationHandle = {
 type PendingPage = readonly AlbumRow[];
 type CellProps = { item: AlbumRow; children: React.ReactNode };
 
-function TranscriptList({ data, events, renderEvent, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
-  events: ReturnType<typeof useCallTimeline<AlbumRow>>; renderEvent: (record: CallRecord) => React.ReactNode;
+function TranscriptList({ data, cards, bottom, events, renderEvent, metrics, Cell, renderItem, acceptsScroll, paging, destination, top, paneHeight, ref, footer, onScroll, ...props }: ScrollViewProps & {
+  cards?: import('../../../mobile/botUi').BotConversation; bottom: number;
+  events: Timeline<AlbumRow>; renderEvent: (record: ChatEvent) => React.ReactNode;
   data: readonly AlbumRow[]; metrics: ReturnType<typeof transcriptMetrics<Message>>;
   Cell: React.ComponentType<CellProps>; renderItem: (props: { item: AlbumRow; index: number }) => React.ReactNode;
   destination: string | MessageRef | null; paneHeight: number; paging: React.RefObject<PendingPage | null>;
@@ -112,12 +116,36 @@ function TranscriptList({ data, events, renderEvent, metrics, Cell, renderItem, 
     const end = index < 0 ? data.length : Math.min(data.length, index + count + 1);
     return { data, first: Math.max(0, (index < 0 ? end : index) - count), end };
   });
+  const cardFrames = useRef(new Map<string, { y: number; height: number }>());
+  const reported = useRef(new Map<string, number>());
+  const scrollTop = useRef(0);
+  const inspectCards = useCallback(() => {
+    if (!cards || destination) return;
+    for (const card of cards.messages) {
+      if (card.archive || !card.unread || reported.current.get(card.id) === card.revision) continue;
+      const frame = cardFrames.current.get(card.id);
+      if (frame && readableRow(frame.y, frame.height, scrollTop.current + top, scrollTop.current + paneHeight - bottom)) {
+        reported.current.set(card.id, card.revision);
+        cards.seen(card);
+      }
+    }
+  }, [cards, destination, top, paneHeight, bottom]);
+  useEffect(inspectCards, [inspectCards]);
+  const [cardHeights, setCardHeights] = useState(() => new Map<string, number>());
+  const eventRow = (record: ChatEvent) => 'surface' in record ?
+    <View key={'card:' + record.id} onLayout={({ nativeEvent: { layout } }) => {
+      cardFrames.current.set(record.id, layout);
+      inspectCards();
+      setCardHeights(previous => previous.get(record.id) === layout.height ? previous :
+        new Map(previous).set(record.id, layout.height));
+    }}>{renderEvent(record)}</View> : renderEvent(record);
   const prefixes = useMemo(() => {
     if (!events.before.size) return;
     const heights = new Map<Message, number>();
-    for (const [item, rows] of events.before) heights.set(item, rows.length * callEventHeight);
+    for (const [item, rows] of events.before) heights.set(item,
+      rows.reduce((sum, event) => sum + ('surface' in event ? cardHeights.get(event.id) ?? 128 : callEventHeight), 0));
     return heights;
-  }, [events.before]);
+  }, [events.before, cardHeights]);
   const pinned = !props.maintainVisibleContentPosition;
   const { first, end } = window;
   // A cold launch or window resize may not emit a scroll. If the mounted
@@ -167,6 +195,8 @@ function TranscriptList({ data, events, renderEvent, metrics, Cell, renderItem, 
     if (pending && (pending === data || (first && y + height < top + offsets[first]) ||
         (end < data.length && y > top + offsets[end]))) return;
     paging.current = null;
+    scrollTop.current = y;
+    inspectCards();
     if (height > 0) {
       const next = transcriptRange(metrics.offsets(data, prefixes), window, y - top, height);
       if (next !== window) setWindow({ data, ...next });
@@ -177,11 +207,11 @@ function TranscriptList({ data, events, renderEvent, metrics, Cell, renderItem, 
   }}>
     <View collapsable={false} style={{ height: top + offsets[first] }} />
     {data.slice(first, end).map((item, i) => <React.Fragment key={albumKey(item)}>
-      {events.before.get(item)?.map(renderEvent)}
+      {events.before.get(item)?.map(eventRow)}
       <Cell item={item}>{renderItem({ item, index: first + i })}</Cell>
     </React.Fragment>)}
     <View style={{ height: offsets[data.length] - offsets[end] }} />
-    {events.tail.map(renderEvent)}
+    {events.tail.map(eventRow)}
     {footer}
   </ScrollView>;
 }
@@ -460,7 +490,8 @@ function ReactionSize({ available, caption, initial, exiting, onExit, trailing, 
 type Slide = { key: string; direction: number };
 const BubbleIDs = React.createContext<Map<string, string> | null>(null);
 
-function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote, locate, reply, forward, edit, beginSelection, narrow, photoWidth, gallery, slots, moving, dateMotion, reserveHeight, tail, receiptRef, retiringHeight, times, reduceMotion, visible, highlight, searchTerm, unreadStart }: {
+function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, run, quote, locate, reply, forward, edit, beginSelection, narrow, photoWidth, gallery, slots, moving, dateMotion, reserveHeight, tail, receiptRef, retiringHeight, times, reduceMotion, visible, highlight, searchTerm, unreadStart }: {
+  cardBody?: React.ReactNode;
   unreadStart: boolean;
   searchTerm?: string;
   item: AlbumRow; slide?: Slide; selectPhoto: (item: Message, direction: number) => void;
@@ -520,7 +551,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
   const pills = useMemo(() => reactionPills(item, account, peer), [item, account, peer]);
   const captionPills = useMemo(() => separateCaption ? reactionPills(caption, account, peer, 'caption') : [],
     [separateCaption, caption, account, peer]);
-  const plainText = !point && !item.image && !item.attachment && !row.replyTo && !content.links.length && !content.codes.length && !caption.mentions?.length;
+  const plainText = !cardBody && !point && !item.image && !item.attachment && !row.replyTo && !content.links.length && !content.codes.length && !caption.mentions?.length;
   const hasHeader = !!row.replyTo || showAuthor || !!item.forwardedFrom;
   const expandPhoto = !!item.body || hasHeader;
   const size = album ? stackSize(row, photoWidth) : item.image && photoSize(item.image, photoWidth, expandPhoto);
@@ -685,14 +716,14 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
     <View ref={moving?.target.caption} accessible={plainText}
       accessibilityLabel={run && plainText ? run.author.name + ', ' + content.text : undefined}
       {...(!picked && plainText && messageActions)}>
-      {emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
+      {cardBody ?? (emoji ? <EmojiGlyph value={emoji} highlighted={!!searchTerm && !!matchRange(content.text, searchTerm)} /> :
       point ? <LocationCard point={point} message={item} color={mine ? c.onOutgoing : c.text} disabled={!!picked} hasHeader={hasHeader} end={end} mine={mine} hasFooter={times.inline || !!pills.length} /> :
       <MessageText wrapText={moving?.link ? text => linkTextFrame(moving, text) : undefined}
         content={content} onMention={onMention} colors={c} desktop outgoing={mine}
         mapPin={content.card?.map && <Glyph name="mappin.and.ellipse" color={c.primaryHover} size={13} />}
         flushArtwork={!hasHeader && !item.image && !item.attachment} moving={!!moving} pressable={MacPressable} hover={hover} remove={remove}
         match={searchTerm ? matchRange(content.text, searchTerm) : undefined}
-        style={[textMetrics, { color: mine ? c.onOutgoing : c.text }]} />}
+        style={[textMetrics, { color: mine ? c.onOutgoing : c.text }]} />)}
     </View>
     {timedCaption && tray}
   </View>;
@@ -737,7 +768,7 @@ function Bubble({ item: row, slide, selectPhoto, before, after, peer, run, quote
           accessible={preview} {...(!picked && !plainText && messageActions)}
           style={[{ maxWidth: item.image ? photoWidth : mine ? maxTextBubble : '79%', borderRadius: 15,
             borderBottomLeftRadius: !mine && end ? 5 : 15, borderBottomRightRadius: mine && end ? 5 : 15 },
-            shift,
+            shift, !!cardBody && { width: 396, maxWidth: '94%' },
             emoji ? { alignItems: align, gap: bubbleInsets.gap } :
               size ? { overflow: album ? 'visible' : 'hidden', width: size.width } : textSurface, mine && times.sent,
             expandPhoto && item.image && !item.image.kind && !album && { backgroundColor: textSurface.backgroundColor },
@@ -1022,27 +1053,41 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   return { Cell, waiting, metrics, viewport, sizes, schedule, target, setTarget, center, frames, dates, highlight, restoring, skipJump: () => reads.current?.jump() };
 }
 
-export function Conversation({ peer, active, focused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, details, sidebar, ref,
-  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: {
+export function Conversation(props: ConversationProps) {
+  const chat = useChat();
+  const route = appRoute(chat, props.peer);
+  if (route) return <AppPage key={route === 'loading' ? 'waiting' : route.id} {...props}/>;
+  return <Transcript {...props}/>;
+}
+
+export type ConversationProps = {
   openQuality: (request: QualityRequest) => void;
   preview: () => void; inlineSearch: boolean; publishSearch?: PublishSearchActions; closeSearch: () => void;
   searchMatch?: { message: Message; term: string };
   forward?: (messages: readonly Message[]) => void;
   forwarding: boolean;
-  backToSearch: boolean;
+  backToSearch: boolean; backLabel?: string; underMenu: boolean;
   peer: Person; active: boolean; focused: boolean; obscured?: boolean; drafts: Map<string, Draft>;
   initialPosition?: ReadingPosition;
+  destination?: BotDestination;
   notificationVisit: number;
   find: () => void; searchActive: boolean; jump?: { message: Message; media?: boolean }; onJump: (found: boolean) => void;
   narrow: boolean; initialWidth: number; back?: () => void; details: () => void; sidebar?: SidebarAction; ref: React.Ref<ConversationHandle>;
-}) {
+};
+
+function Transcript({ peer, destination, active: visible, focused: windowFocused, obscured, drafts, initialPosition, notificationVisit, narrow, initialWidth, back, backToSearch, backLabel, underMenu, details, sidebar, ref,
+  find, searchActive, jump, onJump, forward, forwarding, preview, openQuality, searchMatch, inlineSearch, publishSearch, closeSearch }: ConversationProps) {
   const c = useColors();
   const chat = useChat();
   const dark = isDarkTheme(useAppearance().active);
   const connectionTitle = useConversationTitle(chat);
   const empty = emptyNotice(chat, 'messages', connectionTitle);
-  const controls = useChatSelection(peer, active && !forwarding);
+  const controls = useChatSelection(peer, visible && !forwarding);
   const picked = controls.selection;
+  const bot = useBotApp(chat, peer, destination, !!jump || searchActive || picked.active,
+    windowFocused && visible && !obscured && !forwarding);
+  const active = visible && !bot.panel;
+  const focused = windowFocused && !bot.panel;
   const transition = React.useContext(ProfileTransition);
   const hiddenIdentity = transition?.moving === peer.id && { opacity: 0 };
   const previewId = 'profile-preview:' + React.useId();
@@ -1095,19 +1140,26 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   }, []);
   // Returning from a profile reuses the existing editor, so autoFocus
   // alone would leave keyboard input without a destination.
-  const wasActive = useRef(active);
+  const wasActive = useRef(active && !underMenu);
   const wasPreparing = useRef(media.preparing);
   useLayoutEffect(() => {
     if (!active) {
       animatingToLatest.current = false;
       media.cancel();
     }
-    if (active && !searchActive && (!wasActive.current || (focused && wasPreparing.current && !media.preparing))) {
+    if (active && !underMenu && !searchActive && (!wasActive.current || (focused && wasPreparing.current && !media.preparing))) {
       field.current?.focus();
+      if (!wasActive.current && !editing) {
+        const saved = drafts.get(peer.id)?.text;
+        if (saved) {
+          const range = restoredSelection(drafts, peer.id, saved);
+          field.current?.setSelection(range.start, range.end);
+        }
+      }
     }
     wasPreparing.current = media.preparing;
-    wasActive.current = active;
-  }, [active, focused, searchActive, media.cancel, media.preparing]);
+    wasActive.current = active && !underMenu;
+  }, [active, focused, searchActive, media.cancel, media.preparing, underMenu, drafts, peer.id, editing]);
   const selection = useRef<{ start: number; end: number } | undefined>(undefined);
   const emoticon = useRef<ComposerInput>({});
   const { inset, editorHeight } = narrow ? compactChat : wideChat;
@@ -1117,7 +1169,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     if (anchor?.id === peer.id) anchor.left = photoLeft;
   }, [transition, peer.id, photoLeft]);
   useCallProbe(peer);
-  const events = useCallTimeline(peer.id, history);
+  const calls = useCallTimeline(peer.id, history);
+  const events = useMemo(() => withBotCards(calls, bot.app?.messages, history), [calls, bot.app?.messages, history]);
   const latest = thread.at(-1);
   const latestOutgoing = receiptRow(thread, account.id, hasNewer);
   const motion = useSendMotion(inset, latest, active && !detached && !hasNewer, latestOutgoing);
@@ -1169,13 +1222,13 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const limitCaption = !editing && !!draft.images?.length && width > captionWidth;
   const [measuredFooter, setFooterHeight] = useState(composerHeight + inset);
   const footerHeight = flight && !flight.to ? flight.footerHeight : measuredFooter;
-  const transcriptTop = headerHeight + (inlineSearch ? 30 : 0);
+  const transcriptTop = headerHeight + (inlineSearch ? 30 : 0) + (bot.tabs ? tabHeight : 0);
   const suggestions = focused && active && !picked.active && !saving && !gifs.active && !peer.deleted &&
     !attachment.phase && !media.preparing;
   const picker = useMentionPicker(value, mentions, peer, account, suggestions, allowGif);
   const emoji = useEmojiPicker(value, peer.id, suggestions && !command && !picker.menu &&
     paneHeight - footerHeight >= emojiStripHeight + 6, chat.quickReactions);
-  const reading = focused && !obscured && !peer.saved && !peer.deleted && !gifs.active && !picker.menu && !emoji.menu;
+  const reading = bot.readable && focused && !obscured && !peer.saved && !peer.deleted && !gifs.active && !picker.menu && !emoji.menu;
   const arriving = chat.arrivingUnread?.[peer.id];
   // Focusing while the delivery ACK is in flight must not clear the
   // pending landing by reading the temporary tail.
@@ -1370,6 +1423,13 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   const canAddFile = active && !picked.active && supportsAttachments && !command && !draft.attachment && !attachment.phase &&
     !draft.images?.length && !preparing;
   const busy = preparing || !!attachment.phase || media.preparing;
+  const keys = useBotKeyboard(bot, !botError && !editing && !draft.reply && !draft.images?.length &&
+    !draft.attachment && !value && !busy && !picked.active && !searchActive, focused && active && !obscured);
+  function closeKeys() {
+    if (keys.pending) return;
+    keys.pick(undefined);
+    field.current?.focus();
+  }
   const previewEnabled = active && !forwarding && !picked.active && !peer.bot && !peer.deleted && !command &&
     !editing && !busy && !draft.attachment && !draft.images?.length;
   const linkPreview = useComposerPreview(chat, peer.id, value, previewEnabled);
@@ -1416,9 +1476,12 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   useLayoutEffect(() => {
     selection.current = undefined;
     emoticon.current = {};
-    const end = (editing?.body ?? drafts.get(peer.id)?.text ?? '').length;
-    if (!end) return;
-    field.current?.setSelection(end, end);
+    const text = editing?.body ?? drafts.get(peer.id)?.text ?? '';
+    if (!text) return;
+    const range = editing ? { start: text.length, end: text.length } : restoredSelection(drafts, peer.id, text);
+    // AppKit need not echo a programmatic selection before the next Back.
+    if (!editing) selection.current = range;
+    field.current?.setSelection(range.start, range.end);
   }, [editing, drafts, peer.id]);
   function endEdit() {
     setEditing(undefined);
@@ -1454,6 +1517,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
   useImperativeHandle(ref, () => ({
     switchBlocked: picked.active || !!editing || saving || busy || gifs.active,
     position() {
+      if (!editing) rememberSelection(drafts, peer.id, draft.text, selection.current);
       // The first wheel event can be the only scroll sample before ⌘K.
       // Pinning needs two samples to distinguish scrolling from a resize,
       // but for restoration we can use the visible viewport directly.
@@ -1467,7 +1531,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       }
     },
     selecting: picked.active,
-    focus: () => field.current?.focus(),
+    focus: () => { if (active) field.current?.focus(); },
     async finishQuality(request, choice) {
       if (request.peer !== peer.id || request.images !== drafts.get(peer.id)?.images ||
           !media.items.some(item => item.id === request.item.id && item.index === request.item.index)) return;
@@ -1490,6 +1554,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       return true;
     },
     dismissAction() {
+      if (keys.open) { closeKeys(); return true; }
+      if (bot.panel) return false;
       if (media.preparing) { media.cancel(); return true; }
       if (picker.key('Escape') === 'dismiss' || emoji.key('Escape') === 'dismiss') return true;
       if (command) { cancelGif(); return true; }
@@ -1563,7 +1629,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       {boundary && albumContains(item, boundary) && <UnreadDivider color={c.primary} />}
       <BotNotice peer={peer} row={item} c={c} />
     </> :
-    <TranscriptBubble item={item} slide={slides.get(albumKey(item))} selectPhoto={selectPhoto}
+    <TranscriptBubble cardBody={bot.archive(item) && <Surface bot={bot} view={bot.archive(item)!}/>} item={item} slide={slides.get(albumKey(item))} selectPhoto={selectPhoto}
       unreadStart={!!boundary && albumContains(item, boundary)}
       beginSelection={beginSelection}
       peer={peer} before={thread[index - 1] ?? before} after={thread[index + 1] ?? after}
@@ -1582,7 +1648,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       reserveHeight={flight && !flight.to && flight.previous?.key === albumKey(item) ? flight.previous.height : undefined}
       quote={item.replyTo ? resolve(item.replyTo) : undefined} locate={openQuote}
       reply={editing || media.preparing ? undefined : beginReply} />,
-    [c, account.id, active, boundary, slides, selectPhoto, gifs.active, highlight, searchMatch, motion.reduce, runs, after, before, beginEdit, beginReply, forward, editing, media.preparing, beginSelection,
+    [bot, c, account.id, active, boundary, slides, selectPhoto, gifs.active, highlight, searchMatch, motion.reduce, runs, after, before, beginEdit, beginReply, forward, editing, media.preparing, beginSelection,
       flight, latest, latestOutgoing, hasNewer, motion.tail, motion.receipt, openQuote, resolve, narrow, gallery, peer, photoWidth, sentPhotoWidth, thread, times, slots]);
 
   const completionCaret = useRef<number | undefined>(undefined);
@@ -1721,6 +1787,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     if (layout.height > 0) setPaneHeight(layout.height);
     if (flight && (layout.width !== flight.stage.width || layout.height !== flight.stage.height)) motion.stop();
   }}>
+    <View style={[s.fill, !!bot.panel && { opacity: 0 }]} pointerEvents={bot.panel ? 'none' : 'box-none'}
+      accessibilityElementsHidden={!!bot.panel}>
     <CodeClipboard colors={c} bottom={footerHeight + 10}>
     <BubbleIDs.Provider value={bubbleIDs}>
     <DeletionMotion chat={chat} peer={peer.id} rows={thread}
@@ -1741,7 +1809,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       <Selection.Provider value={selecting}>
       <MapPreviewsEnabled.Provider value={focused && !gifs.active && !read.restoring}>
       <TranscriptList key={windowId} ref={list} data={thread} metrics={read.metrics} top={transcriptTop} acceptsScroll={acceptsScroll}
-      events={events} renderEvent={record => <View key={'call:' + record.id} style={[s.center, { height: callEventHeight }]}>
+      cards={reading && !picked.active && !searchActive ? bot.app : undefined} bottom={footerHeight}
+      events={events} renderEvent={record => 'surface' in record ?
+        <BotCard bot={bot} view={record}/> : <View key={'call:' + record.id} style={[s.center, { height: callEventHeight }]}>
         <CallButton peer={peer} record={record} selecting={picked.active}/>
       </View>}
       paging={paging} destination={read.target.current} paneHeight={paneHeight}
@@ -1844,11 +1914,15 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     {/* Toolbar glass provides contrast locally. Only fade beneath the composer. */}
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: footerHeight,
       experimental_backgroundImage: `linear-gradient(to top, ${c.background}, ${c.background}DA 54%, ${c.background}00)` }} />
+    </View>
+    {bot.tabs && <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0,
+      height: headerHeight, backgroundColor: c.background }}/>}
+    <BotPanel bot={bot} top={headerHeight}/>
     <Animated.View testID="conversation-toolbar" pointerEvents="box-none"
       style={[s.row, { position: 'absolute', top: chatToolbar.top, gap: chatToolbar.gap, left: inset, right: inset, opacity: toolbarOpacity }]}>
       {picked.active ? <SelectionTitle controls={controls} /> : inlineSearch ? null : <>
-      {back && <ChatBackBadge counts={chat.unreadByPeer} peer={peer.id} colors={c} desktop toSearch={backToSearch}>
-        {label => <GlassButton toolbarButton label={label} onPress={back} style={toolbarCircle}>
+      {back && <ChatBackBadge counts={backLabel ? undefined : chat.unreadByPeer} peer={peer.id} colors={c} desktop toSearch={backToSearch}>
+        {label => <GlassButton toolbarButton label={(!backToSearch && backLabel) || label} onPress={back} style={toolbarCircle}>
           <Glyph name="chevron.left" size={16} color={c.primary} />
         </GlassButton>}
       </ChatBackBadge>}
@@ -1884,6 +1958,8 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
       <ToolbarActions search={peer.deleted ? undefined : find} sidebar={sidebar} />
       </>}
     </Animated.View>
+    <View style={[StyleSheet.absoluteFill, !!bot.panel && { opacity: 0 }]} pointerEvents={bot.panel ? 'none' : 'box-none'}
+      accessibilityElementsHidden={!!bot.panel}>
     <JumpToLatest visible={showJump || (detached && hasNewer)} unread={chat.unreadByPeer?.[peer.id]}
       reduce={motion.reduce} bottom={footerHeight + 8} right={inset} jump={jumpToLatest} />
     {picker.menu && <MentionPanel menu={picker.menu} index={picker.selected} onHoverIndex={picker.setIndex} choose={chooseMention} colors={c}
@@ -1907,12 +1983,14 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
     {!picked.active && <Animated.View pointerEvents="box-none" style={{ position: 'absolute', zIndex: 2, left: inset, right: inset,
       bottom: 0, paddingBottom: inset, gap: 6, opacity: toolbarOpacity }}
       onLayout={e => setFooterHeight(e.nativeEvent.layout.height)}>
+      <BotKeys bot={bot} keys={keys} close={closeKeys} height={paneHeight} width={maxTextBubble + slots}/>
       {botError || peer.deleted ? <Glass style={[s.center, { padding: 10 }]}><Note>{botError || 'This account has been deleted.'}</Note></Glass>
         : <View pointerEvents="box-none" style={[s.row, { alignItems: 'flex-end', width: '100%',
           maxWidth: maxTextBubble + slots, alignSelf: 'center' }]}>
           {!editing && (supportsPhotos || supportsAttachments) && <View ref={attachment.anchor} collapsable={false}>
             <GlassButton label={peer.bot ? 'Attach photo' : canAddFile ? 'Add attachment' : 'Attach photos or videos'}
               disabled={!canAttach && !canAddFile} style={circle} onPress={() => {
+                keys.pick(undefined);
                 const photos = () => {
                   field.current?.focus();
                   NativeModules.MacWindow.pickPhotos(composerID);
@@ -1969,15 +2047,16 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
               <Text style={{ ...textMetrics, color: c.muted }}> Search GIFs</Text>
             </GifHint>}
             {/* NSTextView skips JS key handling during IME composition. */}
-            <TextInput testID="composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && (!searchActive || !!editing)} multiline
+            <TextInput testID="composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && !underMenu && (!searchActive || !!editing)} multiline
               onLayout={prepareEditor} caretHidden={!!emptyGlass}
-              {...editorText(value, mentions, peer, account)} editable={!saving && !media.preparing} placeholder={flight ? '' : editing?.image || editing?.attachment ||
+              {...editorText(value, mentions, peer, account)} editable={active && !saving && !media.preparing} placeholder={flight ? '' : editing?.image || editing?.attachment ||
                 (!editing && (draft.attachment || (peer.bot && draft.images?.length))) ? 'Caption' : 'Message'}
               accessibilityLabel={editing ? editTitle(editing) : 'Message'}
               accessibilityHint={emoji.menu ? 'Arrow keys to choose an emoji, Return or Tab to insert, Escape to dismiss' :
                 command ? 'Choose a GIF to send, Escape to cancel' :
                 editing ? 'Return to save, Escape to cancel' : 'Return to send, Shift-Return for a new line'}
               placeholderTextColor={c.muted}
+              onPressIn={() => keys.pick(undefined)}
               onChangeText={changeText}
               onBlur={() => {
                 // Clicking Send can blur the editor before onPress runs.
@@ -2027,7 +2106,9 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
               style={{ ...textMetrics, color: c.text, backgroundColor: 'transparent',
                 minHeight: composerHeight, maxHeight: !value ? composerHeight : draftLimit,
                 maxWidth: limitCaption ? captionWidth : undefined,
-                paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal - 1 }} />
+                paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal - 1,
+                ...(keys.available && { paddingRight: 40 }) }} />
+            <KeyboardButton keys={keys} close={closeKeys}/>
           </Glass>
           <Animated.View style={emptyGlass && { opacity: emptyGlass.sendOpacity }}>
             {/* Keep the thumbnail and caption at their launch coordinates throughout export. */}
@@ -2042,6 +2123,7 @@ export function Conversation({ peer, active, focused, obscured, drafts, initialP
           </Animated.View>
         </View>}
     </Animated.View>}
+    </View>
     {hovering && <PhotoDropFeedback />}
     {flight && <SendingBubble key={galleryKey(flight.message)} flight={flight} photoWidth={sentPhotoWidth} finish={motion.stop}
       draftGrowth={flight.glass && !emptyGlass ? Math.max(0, footerHeight - composerHeight - inset) : undefined}

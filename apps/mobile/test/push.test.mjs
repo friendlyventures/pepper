@@ -59,6 +59,8 @@ export class NodeError extends Error {
 }
 export const setPushBadge = async (_, badge, upgrade) => { calls.push('badge'); return probe(badge, upgrade); };
 export const disablePush = async () => calls.push('disable');
+let botAlert;
+export const resolveBotAlert = async () => ({ target: botAlert });
 export const pushTicket = async () => ({ signature: hash('signed'), expires: Date.now() + 60_000 });
 export const subscribePush = async (_, id, trigger, previewKey, badge, upgrade) => {
   calls.push({ id, trigger, previewKey, badge });
@@ -794,6 +796,33 @@ test('Android taps open only current chats and keep a group distinct from its au
   contacts.pop();
   await tap(hash(scope + id));
   assert.equal(navigate.mock.callCount(), 3);
+});
+
+test('bot taps open only the authorized card in the current pairing', async t => {
+  const navigate = t.mock.method(router, 'navigate');
+  const peer = 'group:' + '2'.repeat(64) + ':40646e25-112a-42dc-b862-6d08c259701c';
+  const contacts = [{ id: peer, group: { members: [] } }];
+  for (const [platform, mount] of [['ios', useIosPush], ['android', usePush], ['macos', useMacPush]]) {
+    save(true, scope);
+    const subscription = { ...JSON.parse(getItem(key)), route: platform === 'android' ? route : hash('ios:fid') };
+    const update = change => setItem('pepper.push.' + platform, JSON.stringify({ ...subscription, ...change }));
+    update({});
+    mount(device, () => {}, true, undefined, { device, inbox }, { ...book, contacts });
+    const tag = scope + inbox.active[0];
+    botAlert = { peer, id: 'receipt' };
+    await tap(tag);
+    await tap('0'.repeat(64));
+    const stale = tap(tag);
+    update({ pairing: hash('replacement') });
+    await stale;
+    update({});
+    botAlert = null;
+    await tap(tag);
+    assert.deepEqual(navigate.mock.calls.map(c => c.arguments[0]), [
+      { pathname: '/conversation', params: { peer, notificationVisit: '1', botView: 'receipt' } },
+    ]);
+    navigate.mock.resetCalls();
+  }
 });
 
 test('request alerts open the live review list without a chat target, even with previews off', async t => {

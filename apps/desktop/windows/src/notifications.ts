@@ -7,19 +7,26 @@ import type { NotificationReply, ReplyHandler } from '../../../mobile/notificati
 import type { AddressBook, PushSnapshot, ReactionAlert } from '../../../mobile/pushInbox';
 import { notificationContent, reconcile, reconcileReactions, reconcileRequests, type RequestBaseline, type Baseline } from '../../shared/incoming.ts';
 import { notificationChoice, notificationPolicy } from './notificationChoice.ts';
+import { authorizedUpdate, reconcileUpdates, resolveUpdate, type UpdateState } from '../../shared/botAlerts.ts';
 export { reconcile, reconcileReactions };
 
 type Preview = { title: string; body: string; icon: Uint8Array };
 type Snapshot = {
   preference: NotificationMode;
+  appOnly?: string[];
+  mutedApps?: string[];
   counts: Record<string, number>;
   reactions: Record<string, number>;
   badge?: Uint8Array;
   replaced: string[];
   retained: string[];
 };
-type Destination = string | { requestSession: string };
+type Destination = string | { requestSession: string } | { updateSession: string; id: string };
 type Bridge = {
+  updates: (snapshot: {
+    session: string; preference: NotificationMode; active: string[];
+    arrivals: { id: string; title?: string; body?: string }[];
+  } | null) => Promise<void>;
   requests: (snapshot: {
     session: string; preference: NotificationMode; active: string[];
     arrivals: { id: string; title?: string; body?: string }[];
@@ -33,25 +40,60 @@ type Bridge = {
 const bridge = () => (window as unknown as { pepper: { notifications: Bridge } }).pepper.notifications;
 // A new pairing mounts a new inbox, including when the account is the same.
 // Only this inbox can act on its requests. No contact or group ID is routed.
-export function useNotificationOpen(chat: ChatsProps, open: (peer?: string) => void) {
+export function useNotificationOpen(chat: ChatsProps, open: (peer?: string, botView?: string) => void) {
   const { account, connection, checkingConnection, catchingUp, requests, groups, notifications } = chat;
   const session = useMemo(() => crypto.randomUUID(), [account.id]);
   const previous = useRef<RequestBaseline | undefined>(undefined);
+  const updates = useRef<UpdateState | undefined>(undefined);
   const preference = !notifications?.enabled ? 'off' : notifications.previews ? 'preview' : 'generic';
+  const visit = useRef(0);
+  const checked = useEffectEvent((id: string, attempt: number, expires: number) => {
+    if (attempt !== visit.current || Date.now() >= expires || preference === 'off' ||
+        updates.current?.preference !== preference || connection === 'revoked' || connection === 'offline') return;
+    const current = resolveUpdate(chat, updates.current, id);
+    if (current) open(current.peer, current.view);
+  });
   const receive = useEffectEvent((destination: Destination) => {
+    const attempt = ++visit.current;
     if (typeof destination === 'string') open(destination);
-    else if (destination.requestSession === session && preference !== 'off' && connection !== 'revoked') open();
+    else if ('updateSession' in destination) {
+      if (destination.updateSession !== session || preference === 'off' || connection === 'revoked' ||
+          updates.current?.preference !== preference) return;
+      const target = resolveUpdate(chat, updates.current, destination.id);
+      if (!target || !notifications?.verifyBotAlert) return;
+      const expires = Date.now() + 15_000;
+      void notifications.verifyBotAlert(target.peer, target.view).then(active => {
+        if (active) checked(destination.id, attempt, expires);
+      }).catch(() => {});
+    } else if (destination.requestSession === session && preference !== 'off' && connection !== 'revoked') open();
   });
   const demo = connection === 'demo';
   useEffect(() => {
     if (demo) return;
     previous.current = undefined;
+    updates.current = undefined;
     const unsubscribe = bridge().onOpen(destination => receive(destination));
     return () => {
+      visit.current++;
       unsubscribe();
       void bridge().requests(null);
+      void bridge().updates(null);
     };
   }, [session, demo]);
+  useEffect(() => {
+    if (demo) return;
+    if (connection === 'revoked' || preference === 'off' || updates.current?.preference !== preference) {
+      updates.current = undefined;
+      void bridge().updates(null);
+    }
+    if (connection !== 'online' || checkingConnection || catchingUp || preference === 'off') return;
+    const previous = updates.current;
+    const { next, arrivals } = reconcileUpdates(chat, preference, previous, () => crypto.randomUUID());
+    updates.current = next;
+    if (arrivals.length || next.live.length !== (previous?.live.length ?? 0)) {
+      void bridge().updates({ session, preference, active: next.live.map(t => t.handle), arrivals });
+    }
+  }, [session, demo, connection, checkingConnection, catchingUp, preference, chat.botUI, chat.contacts]);
   useEffect(() => {
     if (demo) return;
     if (previous.current && preference !== previous.current.preference) {
@@ -219,12 +261,14 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   const unreadRevision = snapshot?.device === device ? snapshot.unreadRevision : undefined;
   const unreadEdits = snapshot?.device === device ? snapshot.unreadEdits : undefined;
   const recent = snapshot?.device === device ? snapshot.unreadIds : undefined;
+  const appOnly = book?.appOnly;
+  const mutedApps = book?.mutedApps;
   const currentBook = useEffectEvent(() => book);
   // A live toast belongs to one pairing. Never send device credentials to
   // the toast process or let a delayed IPC delivery cross a login boundary.
   const session = useMemo(() => crypto.randomUUID(), [device.account.id, device.url, device.token]);
   const answer = useEffectEvent(async ({ session: source, ...response }: NotificationReply & { session: string }) => {
-    if (source !== session || choice.read() !== 'preview' || !reply) return false;
+    if (currentBook()?.appOnly?.includes(response.peer) || source !== session || choice.read() !== 'preview' || !reply) return false;
     return reply(response);
   });
   useEffect(() => bridge().onReply(response => answer(response)), []);
@@ -234,13 +278,14 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   }, [session]);
   useEffect(() => {
     const data = currentBook();
+    const hidden = new Set(appOnly);
     if (total === undefined || !counts || data?.account.id !== device.account.id ||
-        Object.values(counts).reduce((sum, n) => sum + n, 0) !== total) return;
+        Object.entries(counts).reduce((sum, [peer, n]) => hidden.has(peer) ? sum : sum + n, 0) !== total) return;
     const before = previous.current;
     const { latest, unreadIds, retained, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits, recent);
     const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, reactionAlerts, data.account.id);
     previous.current = { counts, preference: mode, latest, unreadIds, lastReaction, reactions, unreadRevision };
-    void bridge().sync({ counts, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
+    void bridge().sync({ counts, appOnly, mutedApps, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
     for (const key of pending.keys()) {
       if (before?.preference !== mode || (typeof key === 'number' ? !Object.values(reactions).includes(key)
         : (before.counts[key] !== counts[key] && !retained.includes(key)) || replaced.includes(key))) pending.delete(key);
@@ -270,12 +315,16 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
         // A read on another device may have changed the count while this
         // exact alert was waiting on its photo.
         const identity = reaction ? { reaction: reaction.entry } : { count: previous.current.counts[peer] };
-        return bridge().show({ peer, ...identity, preview: result, replySession: result && reply ? session : undefined });
+        return bridge().show({ peer, ...identity, preview: result, replySession: result && reply && !currentBook()?.appOnly?.includes(peer) ? session : undefined });
       });
     };
     for (const peer of arrivals.slice(-16)) notify(peer);
     for (const reaction of reacted) notify(reaction.peer, reaction);
-  }, [session, total, counts, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
-  return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false,
+  }, [session, total, counts, appOnly, mutedApps, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
+  async function verifyBotAlert(peer: string, id: string) {
+    const { requestBotUI } = await import('../../../mobile/nodeApi.ts');
+    return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id);
+  }
+  return { enabled: mode !== 'off', previews: mode === 'preview', supported: true, busy: false, verifyBotAlert,
     change, offer, dismiss: () => change('later') };
 }

@@ -8,6 +8,8 @@ import { groupContactState } from '../../groupContact';
 import { groupAuthor, groupMemberProfile } from '../../groups';
 import { MemberPresence } from '../../MemberPresence';
 import { OnlineDot } from '../../OnlineDot';
+import { applicationMode } from '../../botPlacement';
+import { AppOnlySetting } from '../../screens/BotApplication';
 import { BotProfileForm } from '../../screens/BotProfileForm';
 import { BotProfile } from '../../screens/Bots';
 import { ProfileCalls, useCallChooser } from '../../screens/CallMenu';
@@ -108,13 +110,15 @@ export default function ChatInfo() {
     group: source, member: member.person, self: chat.account.id, contacts: chat.contacts, requests: chat.requests,
   });
   const contact = groupId ? member?.person : chat.contacts.find(person => person.id === peer);
+  const bot = !groupId ? chat.botUI?.forPeer(peer) : undefined;
+  const application = !!(contact?.group || contact?.bot) && !groupId && applicationMode(chat, bot);
   const limited = member && member.kind !== 'contact';
-  const observe = chat.calls?.observe;
+  const observe = application ? undefined : chat.calls?.observe;
   useFocusEffect(useCallback(() => !limited ? observe?.(peer) : undefined, [limited, observe, peer]));
   const editor = useBotProfileEditor(chat, contact);
   const presence = useProfilePresence(contact, chat);
   const reduceMotion = useReducedMotion();
-  const { counts, loading } = useSharedMedia(limited ? '' : contact?.id ?? '', chat);
+  const { counts, loading } = useSharedMedia(limited || application ? '' : contact?.id ?? '', chat);
   const { base, color, s } = useStyles();
   const { vertical, bottom } = useScreen();
   const margins = useChatHeaderMargins();
@@ -126,7 +130,7 @@ export default function ChatInfo() {
     if (!groupId && (!fromPins || selected === peer) && router.canGoBack()) router.back();
     else router.replace({ pathname: '/conversation', params: { peer } });
   }
-  const chooser = useCallChooser(group && !limited ? contact : undefined, false, openConversation);
+  const chooser = useCallChooser(group && !limited && !application ? contact : undefined, false, openConversation);
   const { height, width } = useWindowDimensions();
   const portraitSize = height >= 640 && width >= 320 ? 112 : 72;
   const groupPhoto = useGroupPhoto(contact, portraitSize);
@@ -152,7 +156,7 @@ export default function ChatInfo() {
           </View>
         </Link.AppleZoomTarget>}
         <ToolbarSlot fade={fade}>
-          {contact && !groupId && !contact.deleted && <IconButton name="magnifyingglass" label="Search this chat" testID="profile-search"
+          {contact && !groupId && !application && !contact.deleted && <IconButton name="magnifyingglass" label="Search this chat" testID="profile-search"
             onPress={() => {
               search.setProfilePeer(peer);
               openConversation();
@@ -165,7 +169,8 @@ export default function ChatInfo() {
           {presence.label && <Text style={[base.copy, s.centered, presence.online && s.online]}>{presence.label}</Text>}
           {group && <Text style={[base.copy, s.centered]}>{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</Text>}
         </View>
-        {!limited && !group && <ProfileCalls person={contact} openChat={openConversation} />}
+        {bot && group?.creator === chat.account.id && !contact.deleted && <AppOnlySetting bot={bot} />}
+        {!limited && !application && !group && <ProfileCalls person={contact} openChat={openConversation} />}
         {chooser && <Pressable accessibilityRole="button" accessibilityLabel={'Call ' + contact.name}
           testID="profile-call" onPress={chooser.show} style={({ pressed }) => [s.call, pressed && base.pressed]}>
           <SymbolView name="phone" size={21} tintColor={color.primary} />
@@ -177,7 +182,7 @@ export default function ChatInfo() {
         {groupId && connection && connection !== 'unavailable' &&
           <GroupMemberAction key={groupId + peer + connection} groupId={groupId} person={contact}
             state={connection} requests={chat.requests} />}
-        {limited ? null : loading ? <ActivityIndicator color={color.primary} accessibilityLabel="Loading shared media" /> :
+        {limited || application ? null : loading ? <ActivityIndicator color={color.primary} accessibilityLabel="Loading shared media" /> :
           kinds.length ? kinds.map(kind => {
             const label = sharedLabel(kind, counts[kind]);
             return (

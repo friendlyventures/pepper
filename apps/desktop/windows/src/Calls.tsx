@@ -51,10 +51,13 @@ type HistoryProps = {
   calls: CallActions; select: (peer: string) => void;
 };
 
-export function CallHistory({ split, onClosed, ...props }: HistoryProps & { split: boolean; onClosed: () => void }) {
+export function CallHistory({ split, visitingPeer, onClosed, ...props }: HistoryProps & {
+  split: boolean; visitingPeer: boolean; onClosed: () => void;
+}) {
   const { calls } = props;
   const reduced = useSyncExternalStore(watchMotion, () => reducedMotion.matches);
-  const { open, moving, id, settle } = useHistorySlide(!!calls.historyOpen, reduced);
+  // A transcript pushes over the history. Don't also slide the list back.
+  const { open, moving, id, settle } = useHistorySlide(!!calls.historyOpen, reduced || visitingPeer);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     if (open) wasOpen.current = true;
@@ -118,7 +121,6 @@ function HistoryList({ calls, select, fromMenu, onBack, position: session }: His
       {rows.map(({ row, peer }) => <div className="call-record" key={row.id}>
         <button className="call-contact" disabled={!peer} onClick={() => {
           if (!peer) return;
-          calls.closeHistory();
           select(peer.id);
         }}>
           {peer ? <Avatar person={peer} size={38}/> : <Phone size={22}/>}

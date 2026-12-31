@@ -27,7 +27,9 @@ export function useWidgets(device: Device, book: ChatsProps, tap: WidgetTap | un
     if (!destination || request !== tap || interrupted.current === request || handled.current !== request || request.device !== device ||
         request.expires < Date.now() || AppState.currentState !== 'active' || blocked ||
         book.account.id !== device.account.id) return;
-    if (typeof destination === 'string') {
+    if (destination === 'contacts') {
+      router.navigate({ pathname: '/contacts', params: { widget: 'contacts' } });
+    } else if (typeof destination === 'string') {
       router.navigate({ pathname: '/', params: { widget: destination } });
     } else if (stillVisible(request.target, destination.peer, book)) {
       router.navigate({ pathname: '/conversation', params: destination });

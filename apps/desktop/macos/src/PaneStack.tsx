@@ -14,7 +14,7 @@ export const PaneSlide = requireNativeComponent<ViewProps & {
   onSettled: (event: Settled) => void;
 }>('PepperPaneSlide');
 
-type Route = { id: string; depth: number };
+type Route = { id: string; depth: number; aboveMenu: boolean };
 type Stack<T> = {
   route: T;
   shell: string;
@@ -25,8 +25,8 @@ type Stack<T> = {
 
 // A pane is always laid out at its final size. Only move the layers after
 // layout, so the transcript never rewraps during navigation.
-export function PaneStack<T extends Route>({ route, profile, retained = [], shell, railWidth, overlayWidth, children, reduce }: {
-  profile?: Person; route: T; retained?: T[]; shell: string; railWidth: number; overlayWidth?: number;
+export function PaneStack<T extends Route>({ route, profile, retained = [], shell, railWidth, overlayWidth, menu, menuOpen, children, reduce }: {
+  profile?: Person; menu?: React.ReactNode; menuOpen: boolean; route: T; retained?: T[]; shell: string; railWidth: number; overlayWidth?: number;
   reduce: boolean;
   children: (pane: T, active: boolean, width: number, transitioning: boolean) => React.ReactNode;
 }) {
@@ -111,10 +111,12 @@ export function PaneStack<T extends Route>({ route, profile, retained = [], shel
     <ProfileTransition.Provider value={transition}>
     {[...hidden, ...panes].map((pane, index) => {
       const active = pane === route;
+      // AppKit can otherwise route a press to the editor beneath a menu row.
+      const interactive = active && !menuOpen;
       const covered = index < hidden.length;
       const front = index === hidden.length + 1;
-      return <Animated.View key={pane.id} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
-        style={[StyleSheet.absoluteFill, covered && { opacity: 0 }, !!moving && front && { opacity: progress }]}>
+      return <Animated.View key={pane.id} pointerEvents={interactive ? 'auto' : 'none'} accessibilityElementsHidden={!interactive}
+        style={[StyleSheet.absoluteFill, pane.aboveMenu && { zIndex: 1 }, covered && { opacity: 0 }, !!moving && front && { opacity: progress }]}>
         <PaneSlide motion={!motion || covered ? idle : front ? motion.front : motion.back} onSettled={onSettled} style={s.fill}>
           <View style={[s.fill, { backgroundColor: c.background, flexDirection: 'row' }]}>
             {children(pane, active, width, !!slide && !covered)}
@@ -125,6 +127,7 @@ export function PaneStack<T extends Route>({ route, profile, retained = [], shel
         </PaneSlide>
       </Animated.View>;
     })}
+    {menu}
     </ProfileTransition.Provider>
     {!reduce && profile && (route.id === profile.id || route.id === 'details') &&
       <MovingProfile key={profile.id} peer={profile} anchor={anchor} progress={progress} width={width} rail={railWidth} />}

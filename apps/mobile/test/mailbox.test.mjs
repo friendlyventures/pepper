@@ -2942,6 +2942,55 @@ test('a restored draft keeps its local preview dismissal through reply changes h
   } finally { hooks.deregister(); }
 });
 
+test('bot UI wakes on a revision-only page, persists an offline selection and cannot cross pairings', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  mail.ackReceipts(mail.nextReceipts());
+  const bot = { ...peer, bot: { status: 'connected', assigned: true } };
+  const tab = { id: 'view', viewId: 'sales', title: 'Sales', fallback: 'Overview', surface: 'tab',
+    botId: peer.id, botName: peer.name, revision: 1, created: 1, approved: true, canApprove: true,
+    unread: false, alerts: false, notify: false, private: false, open: false, blocks: [{ type: 'divider' }] };
+  let revision, conversation;
+  const calls = [];
+  respond = ({ path, body }) => {
+    if (path === '/v1/bots/ui') {
+      calls.push(body);
+      if (body.action === 'select') return { status: 503 };
+      return { status: 200, body: { ok: true, revision, views: [tab], selected: revision === 1 ? tab.id : null, ack: 0 } };
+    }
+    return { status: 200, body: { ...page, contacts: [bot], messages: [], botUiRevision: revision } };
+  };
+  observeSync = value => { if (value?.ui?.forPeer) conversation = value.ui.forPeer(peer.id); };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.deepEqual(calls, []);
+  revision = 0;
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(conversation.selected, undefined);
+  revision = 1;
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(conversation.selected.id, tab.id);
+  conversation.select();
+  await setImmediate();
+  const store = mail.botUIStore(device);
+  const cached = store.read().get(peer.id);
+  assert.deepEqual(JSON.parse(cached).edits, [{ action: 'select', id: null, seq: 1 }]);
+  assert.deepEqual(calls.map(c => c.action), ['sync', 'sync', 'select']);
+  const active = JSON.parse(cached);
+  Object.assign(active.page.views[0], { supportsAppOnly: true, appOnly: true });
+  store.save(peer.id, JSON.stringify(active));
+  assert.throws(() => mail.enqueueNotificationReply(device, {
+    id: '1'.repeat(32), peer: peer.id, text: 'Stale notification',
+  }), /Conversation unavailable/);
+  unmount();
+  unmount = undefined;
+  await mail.forget();
+  await mail.remember(device);
+  store.save(peer.id, cached);
+  assert.equal(mail.botUIStore(device).read().size, 0);
+});
+
 test('a draft from another device appears without a message and a concurrent edit survives refresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());
@@ -4409,6 +4458,21 @@ test('sharing ranks recent conversations without exporting message contents or g
     { id: group.id, name: group.name, group: true, recent: true, photo: undefined },
     { id: peer.id, name: peer.name, group: false, recent: false, photo: undefined },
   ]);
+});
+
+test('app-only shortcuts preserve shared content for review and still open the app without a payload', () => {
+  const group = { id: 'group:trip', name: 'Trip', group: { members: [peer, account] } };
+  const contacts = [peer, group];
+  const botUI = { forPeer: id => id === group.id ? { appOnly: { id: 'map' } } : undefined };
+  const item = { id: 'share-app-123456', accountId: shareScope(device), peer: group.id, confirmed: true, text: href };
+  assert.deepEqual(shareTargets({ account, contacts, messages: [], botUI }, Date.now()).map(p => p.id), [peer.id]);
+  for (const os of ['ios', 'android']) {
+    assert.deepEqual(routeShare(item, device, contacts, os, botUI), { action: 'review', peer: undefined });
+    assert.equal(item.text, href);
+    assert.throws(() => routeShare({ ...item, accountId: 'other' }, device, contacts, os, botUI));
+  }
+  assert.equal(routeShare({ ...item, text: '' }, device, contacts, 'android', botUI).action, 'open');
+  assert.equal(routeShare(item, device, contacts, 'ios').action, 'send');
 });
 
 test('Saved Messages leads sharing even when empty, stays private and requires the current account and node capability', () => {

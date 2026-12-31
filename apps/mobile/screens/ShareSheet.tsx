@@ -41,9 +41,9 @@ export function ShareSheet({ book, device, children }: {
   book: Mailbox; device: Device; children?: (reviewing: boolean) => ReactNode;
 }) {
   const [review, setReview] = useState<SharedItem>();
-  const { setBusy, contacts, messages } = book;
+  const { setBusy, contacts, messages, botUI } = book;
   const publish = useEffectEvent(() => syncShareTargets(device, book));
-  useEffect(() => { publish(); }, [device, contacts, messages]);
+  useEffect(() => { publish(); }, [device, contacts, messages, botUI]);
   useEffect(() => {
     if (!review) return;
     setBusy(true);
@@ -52,9 +52,9 @@ export function ShareSheet({ book, device, children }: {
 
   const receive = useEffectEvent((item: SharedItem) => {
     deferAutomaticUpdate();
-    const route = routeShare(item, device, book.contacts, Platform.OS);
+    const route = routeShare(item, device, book.contacts, Platform.OS, book.botUI);
     if (route.action === 'open') {
-      router.navigate({ pathname: '/conversation', params: { peer: route.peer } });
+      router.navigate({ pathname: '/conversation', params: { peer: route.peer, shareVisit: item.id } });
       return false;
     }
     if (route.action === 'send') {
@@ -67,7 +67,7 @@ export function ShareSheet({ book, device, children }: {
       }
     }
     // A general Android share need not have a shortcut's account binding.
-    setReview({ ...item, accountId: shareScope(device), file: route.file });
+    setReview({ ...item, peer: route.peer, accountId: shareScope(device), file: route.file });
     return true;
   });
 
@@ -137,12 +137,12 @@ function Review({ item, book, onClose }: { item: SharedItem; book: Mailbox; onCl
   const [text, edit] = useState(item.text ?? '');
   const [done, finish] = useState(false);
   const [closing, setClosing] = useState(false);
-  const { contacts, messages, account, canSendVideos } = book;
+  const { contacts, messages, account, canSendVideos, botUI } = book;
   const [openedAt] = useState(Date.now);
   const peers = useMemo(() => {
     const byId = new Map(contacts.map(person => [person.id, person]));
-    return shareTargets({ contacts, messages, account }, openedAt).map(target => byId.get(target.id)!);
-  }, [contacts, messages, account, openedAt]);
+    return shareTargets({ contacts, messages, account, botUI }, openedAt).map(target => byId.get(target.id)!);
+  }, [contacts, messages, account, botUI, openedAt]);
   const selected = peers.find(p => p.id === peer);
   const { added, warning } = useMemo(() => prepareAttachments(item.media ?? [], !!canSendVideos, 0), [item, canSendVideos]);
   const error = warning || (item.file && !book.sendAttachment ? 'Update your node to send files.'

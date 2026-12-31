@@ -106,6 +106,7 @@ export function useComposerSuggestions(input: RefObject<Input | null>, peer: Per
 
   return {
     key,
+    composing,
     sendText: () => emoticonSend(text, undo.current),
     visible: !!active.menu,
     field: {

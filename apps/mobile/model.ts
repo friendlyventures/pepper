@@ -281,6 +281,7 @@ export type IncomingCalls = {
 
 export type NotificationControl = {
   incomingCalls?: IncomingCalls;
+  verifyBotAlert?(peer: string, id: string): Promise<boolean>;
   missingRing?(requestedAt: number): void;
   pendingMessages?: readonly import('./pushInbox').PendingPush[];
   enabled: boolean;
@@ -296,6 +297,7 @@ export type NotificationControl = {
 export const defaultQuickReactions = ['❤️', '👍', '😁', '🎉', '🤯', '👎', '💯'];
 
 export type ChatsProps = {
+  botUI?: import('./botUi').BotUI;
   composerPreviews?: import('./links/composerPreview').ComposerPreviews;
   calls?: import('./calling').CallActions;
   incomingCalls?: IncomingCalls;

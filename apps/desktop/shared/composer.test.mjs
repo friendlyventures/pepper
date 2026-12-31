@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canSaveRevision, composerDraft, createUpdateGuard, gifShortcut, hasUpdateDraft, saveDraft, sendDraft } from './composer.ts';
+import { rememberSelection, restoredSelection } from './draftSelection.ts';
+
+test('returning from the menu restores only this window’s unchanged draft selection', () => {
+  const drafts = new Map();
+  const phrase = 'Meet at noon';
+  const range = { start: 8, end: 12 };
+  const end = { start: 12, end: 12 };
+  rememberSelection(drafts, 'maya', phrase, range);
+  assert.deepEqual(restoredSelection(drafts, 'saved', phrase), end);
+  assert.deepEqual(restoredSelection(new Map(), 'maya', phrase), end);
+  assert.deepEqual(restoredSelection(drafts, 'maya', phrase), range);
+  // A paired device replaced the draft with another of the same length.
+  assert.deepEqual(restoredSelection(drafts, 'maya', 'Meet at five'), end);
+  assert.deepEqual(restoredSelection(drafts, 'maya', phrase), end);
+});
 
 test('GIF search starts after the space, preserves reply context and leaves existing drafts alone', () => {
   const reply = { sender: 'them', id: '42' };

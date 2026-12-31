@@ -17,7 +17,7 @@ type Props = {
   online: boolean;
   status?: string;
   beforeProfile: () => void;
-  search: () => void;
+  search?: () => void;
   children: ReactNode;
 };
 
@@ -75,8 +75,8 @@ export function ProfileShortcut({ contact, online, status, beforeProfile, search
     accessibilityValue: status ? { text: status } : online ? { text: 'Online' } : undefined,
     accessibilityLiveRegion: 'polite',
     accessibilityHint: contact.saved ? 'View saved media' : contact.group ? 'Group details' : 'View contact',
-    accessibilityActions: contact.deleted ? [] : [{ name: 'search', label: 'Search this chat' }],
-    onAccessibilityAction: ({ nativeEvent }) => { if (nativeEvent.actionName === 'search') search(); },
+    accessibilityActions: !search || contact.deleted ? [] : [{ name: 'search', label: 'Search this chat' }],
+    onAccessibilityAction: ({ nativeEvent }) => { if (nativeEvent.actionName === 'search') search?.(); },
     children,
   };
   if (contact.deleted) return <Pill button={button} onPress={open} />;
@@ -91,7 +91,7 @@ export function ProfileShortcut({ contact, online, status, beforeProfile, search
       </Link.Preview>
       <Link.Menu>
         <Link.MenuAction icon="info.circle" onPress={open}>Open Profile</Link.MenuAction>
-        <Link.MenuAction icon="magnifyingglass" onPress={search}>Search</Link.MenuAction>
+        {search && <Link.MenuAction icon="magnifyingglass" onPress={search}>Search</Link.MenuAction>}
       </Link.Menu>
     </Link>
   );
@@ -118,11 +118,11 @@ export function ProfileShortcut({ contact, online, status, beforeProfile, search
             <SymbolView name="person.crop.circle" tintColor={color.text} size={22} />
             <Text style={s.action}>Open Profile</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" style={s.row} android_ripple={{ foreground: true }}
+          {search && <Pressable accessibilityRole="button" style={s.row} android_ripple={{ foreground: true }}
             onPress={() => choose(search)}>
             <SymbolView name="magnifyingglass" tintColor={color.text} size={22} />
             <Text style={s.action}>Search</Text>
-          </Pressable>
+          </Pressable>}
         </View>
       </View>
     </Modal>}

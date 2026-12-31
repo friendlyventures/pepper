@@ -1,0 +1,73 @@
+import type { BotBlock } from './botBlock';
+
+export type { BotBlock } from './botBlock';
+
+export type BotView = {
+  /** Opaque, scoped node key. A worker's viewId alone is not unique. */
+  id: string;
+  viewId: string;
+  botId: string;
+  botName: string;
+  surface: 'tab' | 'message' | 'keyboard';
+  title: string;
+  fallback: string;
+  blocks: BotBlock[];
+  revision: number;
+  /** Client key for form state only. Callbacks always use the current revision. */
+  contentVersion?: number;
+  /** Unix seconds, anchored to first publication. */
+  created: number;
+  private: boolean;
+  /** Decorates a durable direct message matching both id and sender. */
+  archive?: boolean;
+  open: boolean;
+  openRequestId?: string;
+  notify: boolean;
+  unread: boolean;
+  alerts: boolean;
+  approved: boolean;
+  canApprove: boolean;
+  /** May be offered to a group creator. This flag alone never hides Chat. */
+  supportsAppOnly?: boolean;
+  /** Confirmed by the authenticated home node for this conversation. */
+  appOnly?: boolean;
+};
+
+export type BotConversation = {
+  tabs: BotView[];
+  selected?: BotView;
+  /** Takes precedence over temporary Chat navigation and the saved selection. */
+  appOnly?: BotView;
+  keyboards: BotView[];
+  messages: BotView[];
+  approvals: BotView[];
+  loading: boolean;
+  pending?: string;
+  error?: string;
+  /** Only explicit tab choices persist. Jumps to messages temporarily show Chat. */
+  select: (tab?: BotView) => void;
+  seen: (view: BotView) => void;
+  /** Take a live keyboard request once, including requests we suppress. */
+  consume: (view: BotView) => boolean;
+  alerts: (view: BotView, enabled: boolean) => void;
+  approve: (view: BotView, enabled: boolean) => Promise<void>;
+  setAppOnly: (view: BotView, enabled: boolean) => Promise<void>;
+  invoke: (view: BotView, actionId: string, fields?: Record<string, string>) => Promise<void>;
+};
+
+export type BotUI = {
+  focus: (peer: string) => () => void;
+  forPeer: (peer: string) => BotConversation | undefined;
+};
+
+export type BotPreference =
+  | { action: 'select'; id: string | null; seq: number }
+  | { action: 'alerts'; id: string; enabled: boolean; seq: number };
+
+export type BotCommand = { peer: string } & (
+  | BotPreference
+  | { action: 'sync' }
+  | { action: 'seen'; id: string; revision: number }
+  | { action: 'approve' | 'appOnly'; id: string; enabled: boolean }
+  | { action: 'invoke'; id: string; revision: number; requestId: string; actionId: string; fields: Record<string, string> }
+);
