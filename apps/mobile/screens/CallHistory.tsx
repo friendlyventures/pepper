@@ -1,7 +1,8 @@
-import { useIsFocused } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useFocusEffect, useIsFocused } from 'expo-router';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { isCallContact } from '../calling';
 import { callEventLabel } from '../callTimeline';
@@ -21,30 +22,47 @@ type Open = (person: Person) => void;
 
 // Split layouts keep the conversation beside the call history. A compact
 // phone presents the same list inside its native navigation stack.
-export function CallHistory({ open, width }: { open: Open; width: number }) {
+export function CallHistory({ open, dismiss, width }: { open: Open; dismiss: () => void; width: number }) {
   const chat = useChat();
   const { calls } = chat;
   const { paddingTop, paddingLeft, paddingRight, bottom, fold } = useScreen();
   const { s, base } = useStyles();
   const focused = useIsFocused();
   const reduced = useReducedMotion();
+  const progress = useSharedValue(0);
+  const [closing, setClosing] = useState(false);
+  const finish = useRef(dismiss);
+  useLayoutEffect(() => { finish.current = dismiss; }, [dismiss]);
+  const complete = useCallback(() => finish.current(), []);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    progress.set(withTiming(closing ? 0 : 1, {
+      duration: reduced ? 130 : closing ? 170 : 210, easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.Never, // Opacity only when motion is reduced.
+    }, done => { if (done && closing) scheduleOnRN(complete); }));
+  }, [closing, complete, focused, progress, reduced]);
+  const fade = useAnimatedStyle(() => ({ opacity: progress.get() }));
+  const slide = useAnimatedStyle(() => ({
+    transform: [{ translateX: reduced ? 0 : (I18nManager.isRTL ? -1 : 1) * 36 * (1 - progress.get()) }],
+  }));
   const [target, setTarget] = useState<string>();
   const person = target && chat.contacts.find(contact => contact.id === target);
   if (target && (!focused || !person || !isCallContact(chat, person) || calls?.current)) setTarget(undefined);
-  if (!focused || !calls?.historyOpen) return null;
-  const close = () => calls.closeHistory();
-  return <CallLayer close={target ? () => setTarget(undefined) : close}>
-    <View pointerEvents="box-none" style={[s.flex, { paddingLeft, paddingRight }]}>
-      <Animated.View entering={reduced ? undefined : FadeIn.duration(155)} style={[s.panel,
+  if (!focused) return null;
+  const close = target ? () => setTarget(undefined) : () => setClosing(true);
+  return <CallLayer sheet close={close}>
+    <Animated.View pointerEvents={closing ? 'none' : 'box-none'} style={[s.flex, fade, { paddingLeft, paddingRight }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={close} style={s.shade} />
+      <Animated.View style={[s.panel, slide,
         { width: fold?.start ?? width, paddingTop, paddingBottom: bottom }]}>
         <View style={base.bar}>
           <IconButton name="chevron.left" label="Back to main menu" onPress={close} />
           <Text accessibilityRole="header" style={[base.title, s.center]}>Calls</Text>
           <View style={s.spacer} />
         </View>
-        <HistoryList open={person => { close(); open(person); }} split={{ target, setTarget }} />
+        <HistoryList open={open} split={{ target, setTarget }} />
       </Animated.View>
-    </View>
+    </Animated.View>
   </CallLayer>;
 }
 
@@ -53,6 +71,17 @@ export function HistoryList({ open, split }: {
 }) {
   const chat = useChat();
   const { calls, contacts } = chat;
+  // Only mark history seen while this destination is actually visible.
+  // Call actions refresh frequently as the underlying engine synchronizes.
+  const current = useRef(calls);
+  useLayoutEffect(() => { current.current = calls; }, [calls]);
+  const enabled = !!calls;
+  useFocusEffect(useCallback(() => {
+    const actions = current.current;
+    if (!enabled || !actions) return;
+    actions.openHistory();
+    return actions.closeHistory;
+  }, [enabled]));
   const { calls: session } = useGlobalSearch();
   const { s, base, color } = useStyles();
   const { height } = useWindowDimensions();
@@ -151,6 +180,7 @@ export function HistoryList({ open, split }: {
 
 const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   flex: { flex: 1 },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: mediaControl.fill },
   panel: { flex: 1, maxWidth: '100%', backgroundColor: color.background },
   center: { flex: 1, textAlign: 'center' },
   spacer: { width: actionSize },

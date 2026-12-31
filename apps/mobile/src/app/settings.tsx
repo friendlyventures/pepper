@@ -50,7 +50,7 @@ export default function Settings() {
   const { fontScale, width } = useWindowDimensions();
   const demo = connection === 'demo';
   const incoming = !demo && connection !== 'revoked' ? chat.incomingCalls : undefined;
-  const { section } = useLocalSearchParams<{ section?: string }>();
+  const { section, fromMenu } = useLocalSearchParams<{ section?: string; fromMenu?: string }>();
   const chats = !!chat.setPinsAsRows || news.supported;
   const privacy = !demo || !!setHideSenderByDefault;
   const page = section === 'appearance' || (section === 'chats' && chats)
@@ -226,7 +226,7 @@ export default function Settings() {
         {saved && <>
           {divider}
           <Pressable accessibilityRole="button" testID="open-saved-messages"
-            onPress={() => router.replace({ pathname: '/conversation', params: { peer: saved.id } })} style={row}>
+            onPress={() => router.push({ pathname: '/conversation', params: { peer: saved.id, fromMenu: '1' } })} style={row}>
             <SettingContent icon={icon('bookmark.fill')} title={saved.name} color={color} />
             {chevron}
           </Pressable>
@@ -290,7 +290,7 @@ export default function Settings() {
 
   return (
     <Screen title={page ? settingsTitles[page] : 'Settings'} extendBottom
-      navigation={!vertical && <BackButton label={page ? 'Back to settings' : undefined} />}>
+      navigation={!vertical && <BackButton label={page ? 'Back to settings' : fromMenu ? 'Back to main menu' : undefined} />}>
       <ScrollView {...noScrollIndicators} testID="settings-scroll" contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[s.content, { paddingBottom: bottom + 24 }]}>
         {content}

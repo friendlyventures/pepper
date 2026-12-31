@@ -88,7 +88,7 @@ function ProfileEditor({ field, close }: { field: Field; close: () => void }) {
 }
 
 export default function Profile() {
-  const { fromGroup, fromPins } = useLocalSearchParams<{ fromGroup?: string; fromPins?: string }>();
+  const { fromGroup, fromPins, fromMenu } = useLocalSearchParams<{ fromGroup?: string; fromPins?: string; fromMenu?: string }>();
   const { base, color, s } = useStyles();
   const { account, connection, requests, updateName, updatePhoto, canEditBio, setBio, setBusy: pauseUpdates } = useChat();
   const [busy, setBusy] = useState(false);
@@ -106,7 +106,7 @@ export default function Profile() {
   }
 
   return (
-    <Screen title="My Profile" extendBottom navigation={!vertical && <BackButton label={fromGroup ? 'Back to group' : fromPins ? 'Back to chats' : 'Back to settings'} />}>
+    <Screen title="My Profile" extendBottom navigation={!vertical && <BackButton label={fromMenu ? 'Back to main menu' : fromGroup ? 'Back to group' : fromPins ? 'Back to chats' : 'Back to settings'} />}>
       {progress}
       {notice && <ContactLinkNotice dismiss={dismissNotice} />}
       <ScrollView {...noScrollIndicators} testID="profile-scroll" contentInsetAdjustmentBehavior="never"

@@ -17,6 +17,7 @@ import { Avatar, IconButton, noScrollIndicators } from './ui';
 
 type Props = {
   contactsVisit?: number;
+  visit: (action: () => void) => void;
   history: () => void; close: () => void; open: (person: Person) => void; share: () => void; newGroup: () => void;
 };
 
@@ -48,7 +49,9 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   if (visible && !retained) setRetained(true);
   const progress = useSharedValue(0);
   const reduced = useReducedMotion();
-  const compact = !!listWidth && width === avatarRail;
+  // A narrow sidebar doesn't have room for the menu plus a complete
+  // pinned portrait. Translate the detail too, as on the avatar rail.
+  const compact = !!listWidth && (width === avatarRail || (!fold && width < 340));
   const pane = compact || (listWidth && fold) ? listWidth : width;
   // In a full row of wide pin slots, the first pin sits 121pt before
   // center. Leave its 44pt radius and 8pt of breathing room in view.
@@ -123,19 +126,28 @@ export function MainDrawer({ visible, listWidth, children, detail, style, ...act
   </View>;
 }
 
-function DrawerPanel({ close, history, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
-  const [directory, setDirectory] = useState(!!contactsVisit);
+function DrawerPanel({ close, history, visit, open, share, newGroup, width, inset, contactsVisit }: Props & { width: number; inset: number }) {
+  // Keep the menu under Contacts, including its native scroll offset. The
+  // directory lives only for this drawer visit. Closing the menu resets it.
+  const [directory, setDirectory] = useState<boolean | undefined>(contactsVisit ? true : undefined);
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(directory ? 1 : 0);
+  useLayoutEffect(() => {
+    progress.set(withTiming(directory ? 1 : 0, { duration: reduced ? 0 : 200 }));
+  }, [directory, progress, reduced]);
+  const menuMotion = useAnimatedStyle(() => ({
+    transform: [{ translateX: -direction * width * 0.23 * progress.get() }],
+  }));
+  const directoryMotion = useAnimatedStyle(() => ({
+    transform: [{ translateX: direction * width * (1 - progress.get()) }],
+  }));
   const router = useRouter();
   const { account, calls, requests, groups, contacts } = useChat();
   const { topBar, bottom } = useScreen();
   const { s, color, base } = useStyles();
   const saved = contacts.find(person => person.saved && !person.deleted);
-  const people = directory ? newChatContacts(contacts, '', true) : [];
+  const people = directory === undefined ? [] : newChatContacts(contacts, '', true);
   const back = () => setDirectory(false);
-  function visit(action: () => void) {
-    close();
-    action();
-  }
   function item(icon: SFSymbol, title: string, action: () => void, id: string, detail?: string) {
     return <Pressable accessibilityRole="button" testID={id} onPress={action}
       accessibilityLabel={title} accessibilityValue={detail ? { text: detail } : undefined}
@@ -158,42 +170,50 @@ function DrawerPanel({ close, history, open, share, newGroup, width, inset, cont
   }, [covered, dismiss]);
   return <View testID="main-drawer" accessibilityViewIsModal={!covered} onAccessibilityEscape={dismiss}
     style={[s.drawer, { width, paddingTop: inset + (topBar?.marginTop ?? 0), paddingBottom: bottom }]}>
-    {directory ? <>
-      <View style={s.bar}>
-        <IconButton name="chevron.left" label="Back to main menu" onPress={back} />
-        <Text accessibilityRole="header" style={[base.title, s.flex]}>Contacts</Text>
-        <IconButton name="xmark" label="Close" onPress={close} />
-      </View>
-      <FlatList {...noScrollIndicators} data={people} keyboardShouldPersistTaps="always"
-        contentInsetAdjustmentBehavior="never" keyExtractor={person => person.id}
-        ListHeaderComponent={requests ? <View style={s.links}>
-          {item('person.badge.plus', 'Add contact', () => visit(requests.add), 'add-contact')}
-          {item('square.and.arrow.up', 'Share my contact', () => visit(share), 'share-my-contact')}
-        </View> : undefined}
-        ListEmptyComponent={<Text style={[base.copy, s.empty]}>No contacts yet</Text>}
-        renderItem={({ item: person }) => <Pressable accessibilityRole="button"
-          onPress={() => visit(() => open(person))} style={({ pressed }) => [s.row, pressed && s.pressed]}>
-          <Avatar person={person} size={36} />
-          <Text style={s.label}>{person.name}</Text>
-        </Pressable>} />
-    </> : <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
-      <Pressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
-        testID="open-profile" onPress={() => visit(() => router.push({ pathname: '/profile', params: { fromPins: '1' } }))}
-        style={({ pressed }) => [s.row, s.identity, pressed && s.pressed]}>
-        <Avatar person={account} size={48} />
-        <View style={s.flex}>
-          <Text style={base.title} numberOfLines={2}>{account.name}</Text>
-          <Text style={base.copy}>My Profile</Text>
+    <View style={[s.flex, s.clip]}>
+      <Animated.View style={[s.flex, menuMotion]} pointerEvents={directory ? 'none' : 'auto'}
+        accessibilityElementsHidden={!!directory} importantForAccessibility={directory ? 'no-hide-descendants' : 'auto'}>
+        <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" contentInsetAdjustmentBehavior="never">
+          <Pressable accessibilityRole="button" accessibilityLabel="My Profile" accessibilityValue={{ text: account.name }}
+            testID="open-profile" onPress={() => visit(() => router.push({ pathname: '/profile', params: { fromMenu: '1' } }))}
+            style={({ pressed }) => [s.row, s.identity, pressed && s.pressed]}>
+            <Avatar person={account} size={48} />
+            <View style={s.flex}>
+              <Text style={base.title} numberOfLines={2}>{account.name}</Text>
+              <Text style={base.copy}>My Profile</Text>
+            </View>
+            <SymbolView name="chevron.right" size={15} tintColor={color.muted} />
+          </Pressable>
+          {saved && item('bookmark.fill', 'Saved Messages', () => open(saved), 'open-saved-messages')}
+          {showCalls && calls && item('phone', 'Calls', history, 'open-calls',
+            calls.missed > 0 ? `${calls.missed} missed` : undefined)}
+          {item('person.2.fill', 'Contacts', () => setDirectory(true), 'open-contacts')}
+          {groups && item('person.badge.plus', 'New group', newGroup, 'new-group')}
+          {item('gearshape', 'Settings', () => visit(() => router.push({ pathname: '/settings', params: { fromMenu: '1' } })), 'open-settings')}
+        </ScrollView>
+      </Animated.View>
+      {directory !== undefined && <Animated.View style={[StyleSheet.absoluteFill, base.screen, directoryMotion]}
+        pointerEvents={directory ? 'auto' : 'none'} accessibilityElementsHidden={!directory}
+        importantForAccessibility={directory ? 'auto' : 'no-hide-descendants'}>
+        <View style={s.bar}>
+          <IconButton name="chevron.left" label="Back to main menu" onPress={back} />
+          <Text accessibilityRole="header" style={[base.title, s.flex]}>Contacts</Text>
+          <IconButton name="xmark" label="Close" onPress={close} />
         </View>
-        <SymbolView name="chevron.right" size={15} tintColor={color.muted} />
-      </Pressable>
-      {saved && item('bookmark.fill', 'Saved Messages', () => visit(() => open(saved)), 'open-saved-messages')}
-      {showCalls && calls && item('phone', 'Calls', history, 'open-calls',
-        calls.missed > 0 ? `${calls.missed} missed` : undefined)}
-      {item('person.2.fill', 'Contacts', () => setDirectory(true), 'open-contacts')}
-      {groups && item('person.badge.plus', 'New group', () => visit(newGroup), 'new-group')}
-      {item('gearshape', 'Settings', () => visit(() => router.navigate('/settings')), 'open-settings')}
-    </ScrollView>}
+        <FlatList {...noScrollIndicators} data={people} keyboardShouldPersistTaps="always"
+          contentInsetAdjustmentBehavior="never" keyExtractor={person => person.id}
+          ListHeaderComponent={requests ? <View style={s.links}>
+            {item('person.badge.plus', 'Add contact', requests.add, 'add-contact')}
+            {item('square.and.arrow.up', 'Share my contact', share, 'share-my-contact')}
+          </View> : undefined}
+          ListEmptyComponent={<Text style={[base.copy, s.empty]}>No contacts yet</Text>}
+          renderItem={({ item: person }) => <Pressable accessibilityRole="button"
+            onPress={() => open(person)} style={({ pressed }) => [s.row, pressed && s.pressed]}>
+            <Avatar person={person} size={36} />
+            <Text style={s.label}>{person.name}</Text>
+          </Pressable>} />
+      </Animated.View>}
+    </View>
   </View>;
 }
 
