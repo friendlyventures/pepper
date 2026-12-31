@@ -127,7 +127,8 @@ export function BotKeyboard({ panel, bot, scope }: {
         bot.keyboards.map(item => <Pressable key={item.id} accessibilityRole="button" style={s.choice}
           onPress={() => panel.open(item)}>
           <View style={s.title}>
-            <Text style={base.title}>{item.title}</Text><Text style={base.note}>{item.botName}</Text>
+            <Text style={base.title}>{item.title}</Text>
+            {item.botName !== item.title && <Text style={base.note}>{item.botName}</Text>}
           </View>
           <SymbolView name="chevron.right" size={16} tintColor={color.muted} />
         </Pressable>)}

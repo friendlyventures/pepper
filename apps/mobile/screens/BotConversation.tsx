@@ -9,6 +9,7 @@ import { maxColumn } from '../conversationLayout';
 import { openLink } from '../links/MessageText';
 import { showAlert } from '../showAlert';
 import { BotBlocks } from './BotBlocks';
+import { Sheet } from './Screen';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { noScrollIndicators } from './ui';
@@ -38,14 +39,10 @@ export function BotTabs({ bot, selected, choose, chatUnread }: {
   bot: BotConversation; selected?: BotView; choose: (tab?: BotView) => void; chatUnread: boolean;
 }) {
   const { base, color, s } = useStyles();
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const positions = useRef(new Map<string, number>());
+  const [choosing, setChoosing] = useState(false);
   const current = selected?.id ?? '';
-  const reveal = useCallback(() => {
-    const x = positions.current.get(current);
-    if (x !== undefined) scroll.current?.scrollTo({ x: Math.max(0, x - 36), animated: false });
-  }, [current]);
-  useLayoutEffect(reveal, [reveal]);
+  const pinned = selected ?? bot.tabs[0];
+  const extras = bot.tabs.length > 1 || !!bot.approvals.length;
   function tab(view?: BotView) {
     const id = view?.id ?? '';
     const active = current === id;
@@ -54,26 +51,40 @@ export function BotTabs({ bot, selected, choose, chatUnread }: {
     return <Pressable key={id} testID={view ? 'bot-tab-' + view.id : 'bot-chat-tab'} accessibilityRole="tab"
       accessibilityState={{ selected: active }} accessibilityLabel={view ? label + ', ' + view.botName : label}
       accessibilityValue={badge ? { text: 'Unread' } : undefined}
-      onLayout={({ nativeEvent }) => { positions.current.set(id, nativeEvent.layout.x); if (active) reveal(); }}
-      onPress={() => choose(view)} style={({ pressed }) => [s.tab, pressed && base.pressed]}>
+      onPress={() => choose(view)} style={({ pressed }) => [s.tab, view && s.shrink, pressed && base.pressed]}>
       <Text style={[s.tabLabel, active && s.active]} numberOfLines={1}>{label}</Text>
       {badge && <View style={s.dot} />}
       {active && <View style={s.underline} />}
     </Pressable>;
   }
   return <View style={s.strip}>
-    <ScrollView horizontal ref={scroll} {...noScrollIndicators} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={s.tabs}>
-      {tab()}
-      {bot.tabs.map(tab)}
-      {bot.approvals.map(view => <Pressable key={view.id} accessibilityRole="button" style={s.tab}
-        disabled={!!bot.pending} onPress={() => showAlert('Add “' + view.title + '”?', view.botName + ' wants to add a tab to this conversation.', [
-          { text: 'Cancel', style: 'cancel' }, { text: 'Add tab', onPress: () => approve(bot, view, true) },
-        ])}>
-        <SymbolView name="plus" size={15} tintColor={color.primary} />
-        <Text style={[s.tabLabel, s.active]} numberOfLines={1}>{view.title}</Text>
-      </Pressable>)}
-    </ScrollView>
+    {tab()}
+    {pinned && tab(pinned)}
+    {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"
+      onPress={() => { Keyboard.dismiss(); setChoosing(true); }} style={base.action}>
+      <SymbolView name={pinned ? 'chevron.down' : 'plus'} tintColor={color.primary} size={17} />
+      {(bot.approvals.length > 0 || bot.tabs.some(view => view.id !== pinned?.id && view.unread)) &&
+        <View style={[s.dot, s.moreDot]} />}
+    </Pressable>}
+    {extras && choosing && <Sheet title="Tabs" close={() => setChoosing(false)}>
+      <ScrollView {...noScrollIndicators} contentContainerStyle={s.page}>
+        {bot.tabs.map(view => <Pressable key={view.id} accessibilityRole="button"
+          accessibilityState={{ selected: current === view.id }} style={s.option}
+          onPress={() => { setChoosing(false); choose(view); }}>
+          <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
+          {view.unread && <View style={s.dot} />}
+          {current === view.id && <SymbolView name="checkmark" size={18} tintColor={color.primary} />}
+        </Pressable>)}
+        {bot.approvals.map(view => <Pressable key={view.id} accessibilityRole="button" style={s.option}
+          disabled={!!bot.pending} onPress={() => showAlert('Add “' + view.title + '”?', view.botName + ' wants to add a tab to this conversation.', [
+            { text: 'Cancel', style: 'cancel' }, { text: 'Add tab', onPress: () => { setChoosing(false); approve(bot, view, true); } },
+          ])}>
+          <SymbolView name="plus" size={18} tintColor={color.primary} />
+          <View style={s.shrink}><Text style={base.title}>{view.title}</Text><Text style={base.note}>{view.botName}</Text></View>
+        </Pressable>)}
+      </ScrollView>
+    </Sheet>}
+    <View style={{ flex: 1 }} />
     {selected && <View style={s.row}>
       <Pressable accessibilityLabel={selected.alerts ? 'Mute tab notifications' : 'Enable tab notifications'}
         accessibilityRole="button" style={base.action} onPress={() => bot.alerts(selected, !selected.alerts)}>
@@ -192,8 +203,10 @@ export function useBotExposure(bot: BotConversation | undefined, visible: boolea
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
-  strip: { flexDirection: 'row', paddingEnd: 6, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line },
-  tabs: { flexGrow: 1, paddingHorizontal: 10 },
+  strip: { flexDirection: 'row', paddingStart: 10, paddingEnd: 6, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.line },
+  shrink: { flexShrink: 1 },
+  moreDot: { position: 'absolute', right: 7, top: 8 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: color.surface, borderRadius: 15 },
   tab: { minHeight: 44, maxWidth: 186, paddingHorizontal: 14, gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   tabLabel: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.muted },
   active: { color: color.primary },
