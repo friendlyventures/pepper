@@ -11,20 +11,17 @@ test('the lightbox keeps the image undistorted from a cropped thumbnail to full 
       for (let step = 0; step <= 20; step++) {
         const p = step / 20;
         const pose = lightboxPose(from, p, width, height, w, h, 1, 0, drag);
-        const { tx, ty, sx, sy, imageX, imageY } = pose;
-        // Composite the outer mask and inner photo exactly as the viewer does.
-        near(sx * imageX, sy * imageY);
+        const { tx, ty, scale } = pose;
         near(width / 2 + tx, from.x + (width / 2 - from.x) * p);
         near(height / 2 + ty, from.y + (height / 2 + drag - from.y) * p);
         if (step === 20) {
-          near(sx * imageX, 1);
-          near(sy * imageY, 1);
+          near(scale * pose.zoom, 1);
         } else {
-          near(width * sx, from.w + (w - from.w) * p);
-          near(height * sy, from.h + (h - from.h) * p);
-          near(pose.left, width / 2 + tx - width * sx / 2);
-          near(pose.bottom, height / 2 + ty + height * sy / 2);
-          near(Math.min(imageX * w / width, imageY * h / height), 1);
+          near(pose.width * scale, from.w + (w - from.w) * p);
+          near(pose.height * scale, from.h + (h - from.h) * p);
+          near(pose.left, width / 2 + tx - pose.width * scale / 2);
+          near(pose.bottom, height / 2 + ty + pose.height * scale / 2);
+          near(Math.min(w / pose.width, h / pose.height), 1);
         }
       }
     }
@@ -34,9 +31,29 @@ test('the lightbox keeps the image undistorted from a cropped thumbnail to full 
 test('zoom keeps its pan when settled or fading back without an available thumbnail', () => {
   for (const from of [null, { x: 120, y: 140, w: 160, h: 180 }]) {
     const pose = lightboxPose(from, from ? 1 : 0.3, 393, 852, 393, 500, 2.5, -64, 75);
-    assert.equal(pose.imageX, 2.5);
-    assert.equal(pose.imageY, 2.5);
+    assert.equal(pose.zoom * pose.scale, 2.5);
     assert.equal(pose.panX, -64);
     assert.equal(pose.panY, 75);
+  }
+});
+
+test('dragging and returning keep circular corners, including the join above a caption', () => {
+  const from = { x: 160, y: 402, w: 292, h: 193 };
+  const radius = (y, p, target) => {
+    const pose = lightboxPose(from, p, 466, 678, 466, 308, 1, 0, y);
+    return pose.round * target * pose.scale;
+  };
+  for (const target of [18, 4, 6, 0]) {
+    for (const drag of [-140, 0, 140]) {
+      near(radius(0, 1, target), 0);
+      const release = radius(drag, 1, target);
+      if (target && drag) {
+        assert.ok(radius(drag / 2, 1, target) > 0);
+        assert.ok(radius(drag / 2, 1, target) < release && release < target);
+      }
+      near(radius(drag, 1 - 1e-8, target), release);
+      near(radius(drag, 0.5, target), (target + release) / 2);
+      near(radius(drag, 0, target), target);
+    }
   }
 });
