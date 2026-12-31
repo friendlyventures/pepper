@@ -8,7 +8,7 @@ import { s, useColors } from './ui';
 
 const idle = { id: 0 } as const;
 type Settled = { nativeEvent: { id: number } };
-const PaneSlide = requireNativeComponent<ViewProps & {
+export const PaneSlide = requireNativeComponent<ViewProps & {
   motion: typeof idle | { id: number; front: boolean; pop: boolean; compact: boolean; reverse: boolean;
     travel: number; duration: number; curve: readonly number[] };
   onSettled: (event: Settled) => void;

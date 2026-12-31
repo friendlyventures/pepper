@@ -52,12 +52,21 @@ async function exercise(update: (value: CallActions) => void) {
   get('.win-menu-trigger').click();
   update(calls);
   await settle();
-  click('.win-menu', 'Calls · 2 missed');
-  await Promise.allSettled(get('.win-menu').getAnimations({ subtree: true }).map(a => a.finished));
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const waitSlide = async () => {
+    await Promise.allSettled((get('.call-history')?.getAnimations() ?? []).map(a => a.finished));
+    await settle();
+  };
+  const fromMenu = () => {
+    click('.win-menu', 'Calls · 2 missed');
+    update({ ...calls, historyOpen: true });
+  };
+  fromMenu();
   await settle();
-  if (log.join() !== 'history' || get('dialog[open]')) throw Error('History must open after the menu closes');
-  update({ ...calls, historyOpen: true });
-  await settle();
+  if (log.join() !== 'history' || get('dialog[open]')) throw Error('Calls should cover the menu');
+  if (motion && !get('.call-history').getAnimations().length) throw Error('Missing Calls push');
+  await waitSlide();
+  if (!document.activeElement?.matches('[aria-label="Back to menu"]')) throw Error('Calls did not take keyboard focus');
   if (!get('.call-record').textContent?.includes('1:12')) throw Error('Expected most recent call first');
   const longHistory = { ...calls, historyOpen: true, history: Array.from({ length: 78 }, (_, i) =>
     ({ ...calls.history[i % 2], id: 'call' + i, startedAt: 1000 + i })) };
@@ -68,10 +77,24 @@ async function exercise(update: (value: CallActions) => void) {
   click('.call-history', 'Missed');
   await settle();
   recordsList().scrollTop = 1079;
-  update(calls);
+  click('.call-history', 'Back to menu');
+  if (log.pop() !== 'close') throw Error('Back did not leave history');
+  update({ ...longHistory, historyOpen: false });
   await settle();
+  if (motion && !get('.call-history')?.getAnimations().length) throw Error('Missing Calls pop');
+  await waitSlide();
+  if (!get('.win-menu[open]') || !document.activeElement?.matches('[data-calls]')) throw Error('Back lost the menu');
+  click('.win-menu', 'Calls · 2 missed');
+  log.pop();
   update(longHistory);
   await settle();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+  if (log.pop() !== 'close') throw Error('Escape did not interrupt history');
+  update({ ...longHistory, historyOpen: false });
+  await settle();
+  update(longHistory);
+  await waitSlide();
+  if (get('dialog[open]') || !get('.call-history')) throw Error('Interrupted pop reactivated the drawer');
   if (document.querySelectorAll('.call-contact').length !== 39 || recordsList().scrollTop !== 1079)
     throw Error('Reopening Calls lost the missed filter or scroll position');
   click('.call-history', 'All');
@@ -85,7 +108,8 @@ async function exercise(update: (value: CallActions) => void) {
   get('.call-contact').click();
   if (log.pop() !== 'close') throw Error('History must close on navigation');
   update(calls);
-  await settle();
+  await waitSlide();
+  if (get('.win-menu[open]')) throw Error('Choosing a conversation returned to the menu');
   if (get('.chat-head [aria-label="Call River Park"]') || !get('.chat-head .chat-find')) throw Error('Expected profile entry, no handset');
   const editor = get('textarea[aria-label="Message"]') as HTMLTextAreaElement;
   editor.focus();

@@ -569,15 +569,12 @@ export function Inbox({ focused, invitation, dismiss }: {
     setMenu({ restoreFocus: () => editor?.focus() });
   }
   function closeMenu(target?: MenuDestination) {
+    if (!menu || menu.afterClose) return;
+    if (target === 'calls') return openHistory();
     setMenu(current => !current || current.afterClose ? current : {
       ...current,
       afterClose: () => {
         if (target === 'saved') return select(account.id);
-        if (target === 'calls') {
-          setMenu(null);
-          current.restoreFocus();
-          return openHistory();
-        }
         if (target === 'newGroup') {
           setMenu(null);
           restoreCompose.current = current.restoreFocus;
@@ -1200,7 +1197,7 @@ export function Inbox({ focused, invitation, dismiss }: {
           <BotBack.Provider value={visible ? botBack : null}>{panelContent(pane, visible, reduced)}</BotBack.Provider>
         </> : current ? <Conversation key={current.id} ref={visible ? conversation : null}
           notificationVisit={notificationVisit?.peer === current.id ? notificationVisit.at : 0}
-          peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && !menu && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
+          peer={current} active={visible} obscured={covered || !!callPrompt || composing} focused={!composing && visible && focused && (!menu || (split && !!calls?.historyOpen)) && !quality && !location.point && !signIn.message && !chat.nodeUpdates?.visible && !switching && !forwarding && !preview && !(inline && scoped.list)}
           preview={() => { TextInput.State.currentlyFocusedInput()?.blur(); setPreview(true); }}
           publishSearch={visible && scope === current.id ? setResultActions : undefined}
           searchMatch={visible ? searchMatch : undefined} inlineSearch={visible && inline} closeSearch={stopSearch}
@@ -1258,7 +1255,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         <OpenLocation.Provider value={location.open}>
           <PaneStack profile={!current?.deleted && !current?.saved && !inline ? current : undefined}
             reduce={reduced} route={route} retained={retained} shell={layout === 'split' ? 'split' : mode + (hidden ? '-hidden' : '')}
-            overlayWidth={menu ? windowWidth : undefined} railWidth={layout === 'rail' ? railWidth : 0}>{content}</PaneStack>
+            overlayWidth={menu || calls?.historyOpen ? windowWidth : undefined} railWidth={layout === 'rail' ? railWidth : 0}>{content}</PaneStack>
         </OpenLocation.Provider>
         </InvitationCreated.Provider>
       </PortraitProfile.Provider>
@@ -1271,7 +1268,9 @@ export function Inbox({ focused, invitation, dismiss }: {
     {layout === 'detail' && signIn.notice && !location.point && !menu && !forwarding && !switching && !preview &&
       <SignInEntry {...signInEntry} top={titleBar + 62} />}
     {signIn.message && <SignInMessage color={c} message={signIn.message} close={signIn.close} />}
-    {menu && <SidebarMenu close={closeMenu} afterClose={menu.afterClose} />}
+    {menu && <SidebarMenu close={closeMenu} afterClose={menu.afterClose} covered={!!calls?.historyOpen} split={split} available={width} />}
+    {calls && <CallHistory key={historyPosition.account} position={historyPosition} reduced={reduced} calls={calls}
+      split={split} width={width} fromMenu={!!menu} select={id => select(id, 'row')}/>}
     {fade.mounted && <QuickSwitcher key={switchID} input={switchInput} current={current?.id} recent={visits.current}
       sorted={sorted} open={switching} opacity={fade.opacity} reduced={reduced} close={closeSwitcher} />}
     {mentioned && <MentionCard person={mentioned} close={closePreview}
@@ -1301,7 +1300,6 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Button label={desktopNodeUpdate(chat.nodeUpdates).dismiss} onPress={chat.nodeUpdates.close} />
       </View>
     </View>}
-    {calls?.historyOpen && <CallHistory key={historyPosition.account} position={historyPosition} reduced={reduced} calls={calls} split={split} select={id => select(id, 'row')}/>}
     {!!confirmation && <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.center, { padding: 20 }]}>
       <Text numberOfLines={2} accessibilityRole="alert" style={[s.name, { backgroundColor: c.text,
         color: c.background, borderRadius: 12, overflow: 'hidden', paddingVertical: 10, paddingHorizontal: 16 }]}>

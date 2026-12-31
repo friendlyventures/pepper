@@ -258,6 +258,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const search = useRef<HTMLInputElement>(null);
   const searchKey = useRef<string | null>(null);
   const menu = useRef<HTMLDialogElement>(null);
+  const [historyMenu, setHistoryMenu] = useState(false);
+  const returnToMenu = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const listTop = useRef(0);
   const anchor = useRef<string | undefined>(undefined);
@@ -414,12 +416,40 @@ export function Inbox({ focused, invitation, dismiss }: {
     settingsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open(destination);
   }
+  useLayoutEffect(() => {
+    if (calls?.historyOpen) returnToMenu.current = false;
+  }, [calls?.historyOpen]);
+
+  function backFromHistory() {
+    returnToMenu.current = historyMenu;
+    calls?.closeHistory();
+  }
+  function historyClosed() {
+    if (historyMenu && returnToMenu.current) {
+      const dialog = menu.current;
+      if (dialog) {
+        dialog.inert = false;
+        dialog.showModal();
+        dialog.querySelector<HTMLElement>('[data-calls]')?.focus({ preventScroll: true });
+      }
+    }
+    returnToMenu.current = false;
+    setHistoryMenu(false);
+  }
   function showMenu() {
     menu.current?.showModal();
   }
   async function hideMenu(next?: Panel | 'saved' | 'calls' | 'newGroup') {
     const dialog = menu.current;
     if (!dialog?.open || dialog.hasAttribute('data-closing')) return;
+    if (next === 'calls') {
+      // Retain the drawer visually but free the native top layer so the
+      // split conversation stays interactive. Back restores its focus trap.
+      dialog.close();
+      setHistoryMenu(true);
+      openHistory();
+      return;
+    }
     // Keep the native focus trap until both the drawer and backdrop finish.
     // CSS transitions can reverse from a partially open position.
     dialog.setAttribute('data-closing', '');
@@ -428,10 +458,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     dialog.removeAttribute('data-closing');
     if (!dialog.open || !dialog.isConnected) return;
     if (next === 'saved') select(account.id);
-    else if (next === 'calls') {
-      dialog.close();
-      openHistory();
-    } else if (next === 'newGroup') {
+    else if (next === 'newGroup') {
       dialog.close();
       setComposeSheet(next);
     } else if (next) open(next);
@@ -588,7 +615,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (calls?.historyOpen) {
         if (key === 'escape' || (e.altKey && key === 'arrowleft')) {
           e.preventDefault();
-          calls.closeHistory();
+          backFromHistory();
         }
         return;
       }
@@ -678,6 +705,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </svg>
     </button>
     <dialog className="win-menu" ref={menu} closedby="any" aria-label="Main menu"
+      inert={historyMenu} data-covered={historyMenu ? layout : undefined} data-away={historyMenu && calls?.historyOpen || undefined}
       onCancel={event => { event.preventDefault(); void hideMenu(); }}
       onKeyDown={event => {
         if (event.key === 'BrowserBack' || (event.altKey && event.key === 'ArrowLeft')) {
@@ -691,7 +719,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         <ChevronRight size={16} />
       </button>
       {saved && <button onClick={() => hideMenu('saved')}><Bookmark size={20}/> {saved.name}</button>}
-      {calls && <button onClick={() => hideMenu('calls')}><Phone size={20}/> {historyLabel(calls.missed)}</button>}
+      {calls && <button data-calls onClick={() => hideMenu('calls')}><Phone size={20}/> {historyLabel(calls.missed)}</button>}
       {requests && <button onClick={() => hideMenu('contacts')}><UsersRound size={20}/> Contacts</button>}
       {groups && <button onClick={() => hideMenu('newGroup')}><UserRoundPlus size={20}/> New group</button>}
       <button onClick={() => hideMenu('settings')} aria-keyshortcuts="Control+,">
@@ -847,7 +875,8 @@ export function Inbox({ focused, invitation, dismiss }: {
       <Contacts key={invitation?.id ?? sheet} mode="message" invitation={invitation} select={select} toast={toast}
         close={() => { if (invitation) dismiss(); else setComposeSheet(undefined); }} />}
   </InvitationCreated.Provider>}
-  {calls?.historyOpen && <CallHistory key={historyPosition.account} position={historyPosition} calls={calls} split={layout === 'split'} select={select}/>}
+  {calls && <CallHistory key={historyPosition.account} position={historyPosition} calls={calls} split={layout === 'split'}
+    fromMenu={historyMenu} onBack={backFromHistory} onClosed={historyClosed} select={select}/>}
   </CallTranscript.Provider></CallAudio.Provider>
   </LocationWindowContext.Provider>;
 }

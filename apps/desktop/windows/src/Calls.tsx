@@ -3,8 +3,9 @@ import { ChevronDown, ChevronLeft, Headphones, House, Link2, Mic, MicOff, Monito
 import { avatarUri } from '../../../mobile/avatarUri';
 import type { CallActions } from '../../../mobile/calling';
 import { callDate, callStripHeight, connectedCallBar, recordLabel } from '../../shared/callDisplay';
+import { chatSlideCurve, chatSlideDuration } from '../../shared/chatSlide';
 import { splitSidebar } from '../../shared/inboxLayout';
-import { type CallDisplay, type HistoryPosition, useCallHistory, useCallPresentation, useCallStatus } from '../../shared/useCalls';
+import { type CallDisplay, type HistoryPosition, useCallHistory, useHistorySlide, useCallPresentation, useCallStatus } from '../../shared/useCalls';
 import { Avatar } from './Avatar';
 import { CallButton } from './PeerProfile';
 import { Dialog } from './Dialog';
@@ -39,10 +40,44 @@ export function useCallVideoFocus(audio: boolean) {
   }, [audio]);
 }
 
-export function CallHistory({ calls, split, select, position: session }: {
-  position: HistoryPosition;
-  calls: CallActions; split: boolean; select: (peer: string) => void;
-}) {
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function watchMotion(listener: () => void) {
+  reducedMotion.addEventListener('change', listener);
+  return () => reducedMotion.removeEventListener('change', listener);
+}
+
+type HistoryProps = {
+  position: HistoryPosition; fromMenu: boolean; onBack: () => void;
+  calls: CallActions; select: (peer: string) => void;
+};
+
+export function CallHistory({ split, onClosed, ...props }: HistoryProps & { split: boolean; onClosed: () => void }) {
+  const { calls } = props;
+  const reduced = useSyncExternalStore(watchMotion, () => reducedMotion.matches);
+  const { open, moving, id, settle } = useHistorySlide(!!calls.historyOpen, reduced);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (open) wasOpen.current = true;
+    else if (!moving && wasOpen.current) {
+      wasOpen.current = false;
+      onClosed();
+    }
+  }, [open, moving, onClosed]);
+  if (!open && !moving) return null;
+  return <div className="call-history-frame" inert={!open} style={{
+    ...(split && splitSidebar), marginTop: calls.current?.minimized ? callStripHeight : 0,
+  }}>
+    <section aria-label="Calls" className="call-history" style={{
+      transition: reduced ? 'none' : 'transform ' + chatSlideDuration + 'ms cubic-bezier(' + chatSlideCurve.join(',') + ')',
+    }} onTransitionEnd={event => {
+      if (event.target === event.currentTarget && event.propertyName === 'transform') settle(id);
+    }}>
+      <HistoryList {...props}/>
+    </section>
+  </div>;
+}
+
+function HistoryList({ calls, select, fromMenu, onBack, position: session }: HistoryProps) {
   const { rows, missed, filter, position } = useCallHistory(calls, session);
   // The ref cleanup reads the offset while the old filter is still attached.
   const records = useCallback((list: HTMLDivElement | null) => {
@@ -52,10 +87,15 @@ export function CallHistory({ calls, split, select, position: session }: {
   }, [position]);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    const prior = document.activeElement === document.body
+    if (!calls.historyOpen) return;
+    const menu = document.querySelector<HTMLDialogElement>('.win-menu[open]');
+    const prior = menu || document.activeElement === document.body
       ? document.querySelector('.win-menu-trigger') : document.activeElement;
-    back.current?.focus({ preventScroll: true });
+    const focus = () => back.current?.focus({ preventScroll: true });
+    if (menu) menu.addEventListener('close', focus, { once: true });
+    else focus();
     return () => {
+      menu?.removeEventListener('close', focus);
       // The main pane may still be inert until this commit finishes.
       queueMicrotask(() => {
         if (document.activeElement === document.body && prior instanceof HTMLElement && prior.isConnected) {
@@ -63,12 +103,10 @@ export function CallHistory({ calls, split, select, position: session }: {
         }
       });
     };
-  }, []);
-  return <section aria-label="Calls" className="call-history" style={{
-    ...(split && splitSidebar), marginTop: calls.current?.minimized ? callStripHeight : 0,
-  }}>
+  }, [calls.historyOpen]);
+  return <>
     <header>
-      <button ref={back} className="win-icon" aria-label="Back to chats" onClick={() => calls.closeHistory()}><ChevronLeft/></button>
+      <button ref={back} className="win-icon" aria-label={fromMenu ? 'Back to menu' : 'Back to chats'} onClick={onBack}><ChevronLeft/></button>
       <h2>Calls</h2>
     </header>
     <div className="win-segments" data-missed={missed} role="group" aria-label="Call filter">
@@ -95,7 +133,7 @@ export function CallHistory({ calls, split, select, position: session }: {
         {peer && <CallButton peer={peer}/>}
       </div>)}
     </div>
-  </section>;
+  </>;
 }
 
 // Chromium stays unthrottled in the tray. The shell also tracks session
