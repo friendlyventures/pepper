@@ -192,6 +192,35 @@ impl Store {
         Ok((dest, actor, live))
     }
 
+    fn declared_app_tab(&self, bot: EndpointId, live: &Destination) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT id FROM bot_ui_views WHERE peer=? AND actor='' AND bot=? AND scope=?
+             AND surface='tab' AND json_extract(body,'$.appOnly')=1",
+                params![live.peer, bot.to_string(), live.scope],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    // A group declaration advertises capability only. The creator's choice
+    // governs that group independently of this bot's owner conversation.
+    pub(crate) fn app_only_tab(&self, bot: EndpointId) -> Result<Option<String>> {
+        if self
+            .bots
+            .as_ref()
+            .is_none_or(|h| h.owner() != self.account.id)
+        {
+            return Ok(None);
+        }
+        match self.ui_destination(bot, "owner", None) {
+            Ok(live) => self.declared_app_tab(bot, &live),
+            Err(err) if err.is::<Denied>() => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     pub(crate) fn publish_ui(
         &self,
         session: &Session,
@@ -280,6 +309,16 @@ impl Store {
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
         let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        if !withdraw && surface == "tab" {
+            let current = self.declared_app_tab(bot, &live)?;
+            if view["appOnly"] == true {
+                ensure!(current.is_none_or(|tab| tab == id), Denied::Conflict);
+            } else {
+                // Replacing a page must not silently drop an active mode.
+                // Withdraw and republish to change the destination.
+                ensure!(current.as_ref() != Some(&id), Denied::Conflict);
+            }
+        }
         if !withdraw && target == "owner" && surface == "message" {
             if revision > 0 {
                 let old_view: Value = serde_json::from_str(&old)?;
@@ -419,6 +458,13 @@ impl Store {
                 continue;
             }
             let mut v: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            if v["appOnly"] == true {
+                v["supportsAppOnly"] = json!(true);
+                if dest != "owner" {
+                    // A worker has no authority to turn off a group's chat.
+                    v.as_object_mut().ok_or(Denied::Invalid)?.remove("appOnly");
+                }
+            }
             v["viewId"] = v["id"].take();
             v["id"] = json!(row.get::<_, String>(0)?);
             v["botId"] = json!(bot);

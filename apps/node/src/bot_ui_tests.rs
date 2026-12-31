@@ -52,6 +52,72 @@ fn view_and_action_validation_rejects_unsafe_or_ambiguous_inputs() {
 }
 
 #[test]
+fn app_only_owner_tab_blocks_new_messages_and_keeps_history_until_withdrawal() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let me = store.account.id;
+    let peer = bot.to_string();
+    let submit = Uuid::new_v4();
+    let prior = store.submit(bot, submit, "Original".into(), None)?;
+    let mut app = sample();
+    app["appOnly"] = json!(true);
+    assert!(!valid_ui_view(&app));
+    app["surface"] = json!("keyboard");
+    assert!(!valid_ui_view(&app));
+    app["surface"] = json!("tab");
+    assert_eq!(
+        store.publish_ui(&session, &"a".repeat(64), "owner", &app, false)?,
+        1
+    );
+    let v = store.ui_views(&peer, me)?.remove(0);
+    assert_eq!(v["supportsAppOnly"], true);
+    assert_eq!(v["appOnly"], true);
+    assert_eq!(
+        store.submit(bot, submit, "Original".into(), None)?.id,
+        prior.id
+    );
+    let denied = store
+        .submit(bot, Uuid::new_v4(), "New".into(), None)
+        .err()
+        .unwrap();
+    assert!(matches!(
+        denied.downcast_ref::<Denied>(),
+        Some(Denied::BotAppOnly)
+    ));
+    assert_eq!(store.sync(0)?.messages.len(), 1);
+    let mut other = app.clone();
+    other["id"] = json!("other");
+    assert!(
+        store
+            .publish_ui(&session, &"b".repeat(64), "owner", &other, false)
+            .is_err()
+    );
+    app.as_object_mut().unwrap().remove("appOnly");
+    assert!(
+        store
+            .publish_ui(&session, &"c".repeat(64), "owner", &app, false)
+            .is_err()
+    );
+    store.ui_invoke(&peer, me, vote(&v))?;
+    let action = store.next_ui_action(bot)?.unwrap();
+    assert!(
+        store
+            .publish_ui(
+                &session,
+                &"d".repeat(64),
+                action["actorGrant"].as_str().unwrap(),
+                &other,
+                false
+            )
+            .is_err()
+    );
+    store.withdraw_ui(&session, &"e".repeat(64), "owner", "tab", "poll")?;
+    store.submit(bot, Uuid::new_v4(), "Chat again".into(), None)?;
+    assert_eq!(store.sync(0)?.messages.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn owner_actions_replay_until_ack_and_do_not_write_chat_messages() -> Result<()> {
     let (_root, mut store, _hub, session) = fixture()?;
     let bot = session.id;
@@ -172,6 +238,14 @@ async fn private_grants_do_not_cross_group_members_or_renewed_memberships() -> R
     );
     assert!(store.ui_invoke(&group, actor, vote(&private)).is_err());
     assert!(store.next_ui_action(bot)?.is_none());
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    tab["appOnly"] = json!(true);
+    store.publish_ui(&session, &"0".repeat(64), &dest, &tab, false)?;
+    let raw = store.ui_views(&group, me)?.pop().unwrap();
+    assert_eq!(raw["supportsAppOnly"], true);
+    assert!(raw.get("appOnly").is_none());
+    assert!(store.app_only_tab(bot)?.is_none());
     store.set_group_posting(&group, bot, seat, false, Some(&dest))?;
     assert!(store.ui_views(&group, me)?.is_empty());
     assert!(store.ui_invoke(&group, me, vote(&card)).is_err());

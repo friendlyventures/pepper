@@ -462,6 +462,9 @@ impl Store {
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
         let (epoch, assignment) = self.validate_bot_access(bot, revision)?;
         ensure!(hub.access(bot)?.direct_messages, Denied::BotUnavailable);
+        // Only new submissions reach this point. A retry of an accepted
+        // message remains idempotent after the bot switches to app mode.
+        ensure!(self.app_only_tab(bot)?.is_none(), Denied::BotAppOnly);
         ensure!(
             hub.profile(bot)?
                 .is_some_and(|p| matches!(p.status.as_str(), "connected" | "offline")),

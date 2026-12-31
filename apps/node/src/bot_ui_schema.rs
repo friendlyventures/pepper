@@ -172,12 +172,14 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
     only(
         v,
         &[
-            "id", "surface", "title", "fallback", "blocks", "open", "archive",
+            "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly",
         ],
     ) && id(&v["id"])
         && matches!(v["surface"].as_str(), Some("tab" | "message" | "keyboard"))
         && label(&v["title"])
         && text(&v["fallback"], 4096)
+        && v.get("appOnly")
+            .is_none_or(|a| a == true && v["surface"] == "tab")
         && v.get("archive")
             .is_none_or(|a| a == true && v["surface"] == "message" && text(&v["fallback"], 4000))
         && v.get("open")
