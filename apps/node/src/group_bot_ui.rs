@@ -20,6 +20,8 @@ pub(super) enum Page {
     Snapshot {
         member: Uuid,
         base: Hash,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<Uuid>,
         views: Vec<Projection>,
     },
     Action {
@@ -187,7 +189,28 @@ impl Store {
         Ok(v["surface"] != "tab" || self.ui_approved(g, view_id(v)?)?)
     }
 
-    pub(super) fn ui_page(&self, g: &str, peer: EndpointId, base: Hash) -> Result<Option<Page>> {
+    pub(super) fn ui_version(&self, g: &str) -> Result<Uuid> {
+        let version: Option<String> = self
+            .db
+            .query_row(
+                "SELECT version FROM group_ui_versions WHERE group_id=?",
+                [g],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(version
+            .map(|v| Uuid::parse_str(&v))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub(super) fn ui_page(
+        &self,
+        g: &str,
+        peer: EndpointId,
+        base: Hash,
+        version: Option<Uuid>,
+    ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
             let member = self.ui_member(g, peer)?;
@@ -197,6 +220,17 @@ impl Store {
             for mut view in self.ui_views(g, peer)? {
                 if !self.view_allowed(g, &view)? {
                     continue;
+                }
+                // Only creator preferences can activate an approved tab.
+                // Old homes reject unknown view keys, so give them a regular tab.
+                let fields = view.as_object_mut().ok_or(Denied::Invalid)?;
+                fields.remove("appOnly");
+                if version.is_none() {
+                    fields.remove("supportsAppOnly");
+                } else if view["supportsAppOnly"] == true
+                    && self.ui_group_app_only(g, view_id(&view)?)?
+                {
+                    view["appOnly"] = json!(true);
                 }
                 let grant = self.ui_bot_grant(g, &view)?;
                 let alert = alerts
@@ -212,6 +246,7 @@ impl Store {
                 return Ok(Some(Page::Snapshot {
                     member,
                     base,
+                    version,
                     views,
                 }));
             }
@@ -281,6 +316,7 @@ impl Store {
         peer: EndpointId,
         grant: Uuid,
         base: Hash,
+        version: Option<Uuid>,
         views: Vec<Projection>,
     ) -> Result<()> {
         ensure!(
@@ -290,7 +326,7 @@ impl Store {
         );
         ensure!(views.len() <= 128 && serde_json::to_vec(&views)?.len() <= 600 * 1024);
         let prior = self.ui_cached(g)?;
-        if stamp(&prior)? != base {
+        if stamp(&prior)? != base || (version.is_some() && version != Some(self.ui_version(g)?)) {
             return Ok(());
         }
         let mut old = BTreeMap::new();
@@ -300,6 +336,7 @@ impl Store {
         self.db
             .execute("DELETE FROM group_ui_views WHERE group_id=?", [g])?;
         let mut changes = vec![];
+        let mut active = false;
         for item in &views {
             let view = &item.view;
             let id = view_id(view)?;
@@ -312,6 +349,21 @@ impl Store {
                 "botId", "botName", "revision", "created", "private", "notify",
             ] {
                 fields.remove(key);
+            }
+            // Reconstruct the declaration for schema validation. Activation
+            // is distinct, belongs to the creator, and is unique per group.
+            if let Some(flag) = fields.remove("appOnly") {
+                ensure!(flag == true && !active && view["supportsAppOnly"] == true);
+                active = true;
+            }
+            if let Some(support) = fields.remove("supportsAppOnly") {
+                ensure!(
+                    support == true
+                        && version.is_some()
+                        && view["surface"] == "tab"
+                        && view["private"] == false
+                );
+                fields.insert("appOnly".into(), support);
             }
             if view["open"] == true {
                 let request = fields.remove("openRequestId").ok_or(Denied::Invalid)?;
@@ -354,6 +406,11 @@ impl Store {
                 false,
             ));
         }
+        self.db.execute(
+            "INSERT INTO group_ui_versions VALUES(?,?)
+             ON CONFLICT(group_id) DO UPDATE SET version=excluded.version",
+            params![g, Uuid::new_v4().to_string()],
+        )?;
         // Publish only after the whole snapshot is visible to alert routing.
         for (id, revision, notify) in changes {
             self.ui_received(g, id, revision, notify)?;

@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::{from_value, json, to_value};
 
-fn exchange(from: &Store, to: &Store, g: &str) -> Result<replication::Batch> {
-    let hello = Hello {
+fn hello(g: &str) -> Hello {
+    Hello {
         group: g.to_owned(),
         signal: None,
         attachments: true,
@@ -15,8 +15,11 @@ fn exchange(from: &Store, to: &Store, g: &str) -> Result<replication::Batch> {
         bots: true,
         bot_posts: true,
         bot_edits: true,
-    };
-    let summary = to.group_summary(from.account.id, &hello)?;
+    }
+}
+
+fn exchange(from: &Store, to: &Store, g: &str) -> Result<replication::Batch> {
+    let summary = to.group_summary(from.account.id, &hello(g))?;
     let (page, _) = from.group_batch(g, to.account.id, from_value(to_value(summary)?)?)?;
     Ok(from_value(to_value(page)?)?)
 }
@@ -41,17 +44,24 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
     transfer(&host, &member, g)?;
     let history = count(&member, g)?;
-    let tab = json!({"surface":"tab","title":"Status","fallback":"View status","id":"dashboard",
+    let tab = json!({"surface":"tab","appOnly":true,"title":"Status","fallback":"View status","id":"dashboard",
         "blocks":[{"type":"button","actionId":"vote","label":"Vote"}]});
     host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
     transfer(&host, &member, g)?;
     let id = host.ui_device_views(g)?[0]["id"].clone();
     assert!(member.ui_replicas(g)?.is_empty());
     let approval = from_value(json!({"action":"approve","peer":g,"id":id,"enabled":true}))?;
-    host.bot_ui_request(&host.test_device()?, approval)?;
+    let device = host.test_device()?;
+    host.bot_ui_request(&device, approval)?;
+    assert!(!host.ui_app_only(g)?);
+    host.bot_ui_request(
+        &device,
+        from_value(json!({"action":"appOnly","peer":g,"id":id,"enabled":true}))?,
+    )?;
     transfer(&host, &member, g)?;
     transfer(&host, &other, g)?;
     assert_eq!(member.ui_replicas(g)?[0]["id"], id);
+    assert!(member.ui_app_only(g)?);
     let req = Uuid::new_v4();
     let tap = from_value::<crate::store::bot_ui::Invoke>(
         json!({"id":id,"actionId":"vote","requestId":req,
@@ -132,5 +142,112 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     host.withdraw_ui(&session, &"e".repeat(64), &dest, "tab", "dashboard")?;
     transfer(&host, &member, g)?;
     assert!(member.ui_device_views(g)?.is_empty());
+    assert!(!member.ui_app_only(g)?);
+    Ok(())
+}
+
+#[test]
+fn group_ui_app_mode_binds_new_sends_and_preserves_legacy_history() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("owner"), Some("Creator"))?;
+    let mut member = Store::open(&root.path().join("remote"), Some("Member"))?;
+    let (_, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let creator = host.account.id;
+    let g = &host.create_group(Some("Sales"), &[member.account.id])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    let view = json!({"id":"status","surface":"tab","appOnly":true,"title":"Sales","fallback":"Sales today","blocks":[{"type":"text","text":"No orders"}]});
+    host.publish_ui(&session, &"a".repeat(64), &dest, &view, false)?;
+    let id = host.ui_device_views(g)?[0]["id"].clone();
+    let admin = host.test_device()?;
+    let toggle =
+        |enabled| from_value(json!({"action":"appOnly","peer":g,"id":id,"enabled":enabled}));
+    host.bot_ui_request(
+        &admin,
+        from_value(json!({"action":"approve","peer":g,"id":id,"enabled":true}))?,
+    )?;
+    transfer(&host, &member, g)?;
+    assert!(!member.ui_app_only(g)?);
+    assert!(
+        member
+            .bot_ui_request(&member.test_device()?, toggle(true)?)
+            .is_err()
+    );
+    let prior = Uuid::new_v4();
+    member.send_group(g, prior, "History", None, None)?;
+    host.bot_ui_request(&admin, toggle(true)?)?;
+    transfer(&member, &host, g)?; // Late signature from before activation.
+    let snapshot = exchange(&host, &member, g)?;
+    // The legacy parser rejects unknown view keys. An old home must still
+    // receive a regular usable tab without the new presentation metadata.
+    let mut legacy = to_value(member.group_summary(creator, &hello(g))?)?;
+    assert!(
+        legacy["Progress"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ui_app_only")
+            .is_some()
+    );
+    let (page, _) = host.group_batch(g, member.account.id, from_value(legacy)?)?;
+    let wire = to_value(page)?.to_string();
+    assert!(
+        wire.contains("Sales today")
+            && !wire.contains("supportsAppOnly")
+            && !wire.contains("appOnly")
+    );
+    let mut bad = to_value(&snapshot)?;
+    bad["ui"]["Snapshot"]["views"][0]["view"]
+        .as_object_mut()
+        .unwrap()
+        .remove("supportsAppOnly");
+    assert!(
+        member
+            .apply_group_batch(g, creator, from_value(bad)?)
+            .is_err()
+    );
+    member.apply_group_batch(g, creator, snapshot.clone())?;
+    for store in [&mut host, &mut member] {
+        assert!(store.ui_app_only(g)?);
+        let error = store
+            .send_group(g, Uuid::new_v4(), "New", None, None)
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<Denied>(),
+            Some(Denied::BotAppOnly)
+        ));
+        assert!(
+            store
+                .submit_post(
+                    g,
+                    Uuid::new_v4(),
+                    "Forward",
+                    None,
+                    None,
+                    Kind::Forward { from: "Pat".into() }
+                )
+                .is_err()
+        );
+    }
+    member.send_group(g, prior, "History", None, None)?;
+    let history = count(&member, g)?;
+    host.post_group_bot(&session, &dest, "order.1", "New order")?;
+    transfer(&host, &member, g)?;
+    assert_eq!(count(&member, g)?, history + 1);
+    host.bot_ui_request(&admin, toggle(false)?)?;
+    transfer(&host, &member, g)?;
+    member.apply_group_batch(g, creator, snapshot)?;
+    assert!(!member.ui_app_only(g)?);
+    assert_eq!(member.ui_replicas(g)?[0]["id"], id);
+    member.send_group(g, Uuid::new_v4(), "Restored", None, None)?;
+    host.bot_ui_request(&admin, toggle(true)?)?;
+    transfer(&host, &member, g)?;
+    assert!(member.ui_app_only(g)?);
+    host.remove_group(g, bot)?;
+    transfer(&host, &member, g)?;
+    assert!(!member.ui_app_only(g)? && !host.ui_app_only(g)?);
     Ok(())
 }

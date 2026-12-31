@@ -969,6 +969,12 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        // A mode change blocks only new local submissions. Existing operations
+        // still compare against their receipts, and already signed peer history
+        // (including messages from older homes) remains replayable.
+        if prior.is_none() && matches!(kind, Kind::Message | Kind::Forward { .. }) {
+            ensure!(!self.ui_app_only(g)?, Denied::BotAppOnly);
+        }
         let photo = upload
             .map(|image| image.decode_for_send(tx, g, author, operation, prior.is_some()))
             .transpose()?

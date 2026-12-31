@@ -200,6 +200,12 @@ END;
 
 -- UI never joins the transferable post log. One projection per current seat,
 -- with callbacks addressed exclusively to the creator on the reverse route.
+-- A projection can repeat exactly when the creator toggles a mode off.
+-- A per-group revision prevents a delayed earlier activation from replaying.
+CREATE TABLE IF NOT EXISTS group_ui_versions(
+ group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE,
+ version TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS group_ui_views(
  group_id TEXT NOT NULL, grant TEXT NOT NULL, id TEXT NOT NULL,
  projection TEXT NOT NULL, PRIMARY KEY(group_id,id),

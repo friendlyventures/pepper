@@ -79,6 +79,9 @@ pub(crate) enum Summary {
         bot_edit_clock: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ui_stamp: Option<Hash>,
+        // A version sent only to the creator advertises app-only support.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ui_app_only: Option<Uuid>,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -405,6 +408,11 @@ impl Store {
             ),
             bot_posts: true,
             bot_edit_alerts: true,
+            ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
+                Some(self.ui_version(g)?)
+            } else {
+                None
+            },
             ui_stamp: if state == "joined" && !profiles.is_empty() {
                 self.ui_progress(g, peer)?
             } else {
@@ -447,6 +455,7 @@ impl Store {
             bot_posts,
             bot_edit_clock,
             ui_stamp,
+            ui_app_only,
             bot_edit_alerts,
             avatar,
             revision,
@@ -686,7 +695,7 @@ impl Store {
         // Optional, addressed pages remain separate from signed history,
         // including transfers to peers from before bot UI support.
         if let Some(base) = ui_stamp
-            && let Some(page) = self.ui_page(g, peer, base)?
+            && let Some(page) = self.ui_page(g, peer, base, ui_app_only)?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
                 batch.ui = Some(page);
@@ -757,9 +766,10 @@ impl Store {
                 ui::Page::Snapshot {
                     member,
                     base,
+                    version,
                     views,
                 } => {
-                    self.ui_accept_snapshot(g, peer, member, base, views)?;
+                    self.ui_accept_snapshot(g, peer, member, base, version, views)?;
                     tx.commit()?;
                 }
                 ui::Page::Action { member, invoke } => {
