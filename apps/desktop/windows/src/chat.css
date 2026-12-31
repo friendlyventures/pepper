@@ -82,7 +82,9 @@ button.chat-person:hover { background: var(--surface); }
   gap: calc(var(--action-slot) - var(--composer-height));
 }
 .chat-compose > .chat-round { width: var(--composer-height); height: var(--composer-height); }
+.draft-link-slot { display: flex; flex-direction: column; justify-content: flex-end; height: 0; overflow: clip; }
 .draft-link {
+  flex: none;
   position: relative;
   overflow: hidden;
   max-width: calc(100% - 16px);
@@ -90,8 +92,15 @@ button.chat-person:hover { background: var(--surface); }
   background: var(--surface);
   border-radius: 14px;
 }
-.draft-link-art { overflow: hidden; }
+.draft-link-art { overflow: hidden; background: var(--panel); }
 .draft-link-art img { object-fit: contain; }
+.draft-link[data-loading] .draft-link-art, .link-placeholder {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.draft-link .link-placeholder { border-radius: 8px; flex: none; }
+.link-placeholder-title { width: 65%; height: 9px; margin-block: 4px; border-radius: 5px; background: color-mix(in srgb, currentColor 16%, transparent); }
+.chat-card .link-placeholder-title { margin-inline: var(--bubble-x); }
+.chat-card .link-placeholder { margin-bottom: 5px; }
 .draft-link-title {
   display: flex;
   align-items: center;
@@ -103,7 +112,7 @@ button.chat-person:hover { background: var(--surface); }
   line-height: 15px;
 }
 .draft-link-title img { flex: none; object-fit: contain; }
-.draft-link-title > div { min-width: 0; }
+.draft-link-title > div:last-child { min-width: 0; flex: 1; }
 .draft-link-title :is(strong, [dir]) {
   display: -webkit-box;
   overflow: hidden;
@@ -132,9 +141,12 @@ button.chat-person:hover { background: var(--surface); }
 }
 .draft-link button:hover { color: var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
-  .draft-link { transition: width 220ms ease-out; }
-  .draft-link-art { transition: height 220ms ease-out; }
+  .draft-link-slot { transition: height 200ms ease-out; }
+  .draft-link { animation: chat-controls-in 160ms ease-out; }
+  .draft-link img, .draft-link strong, .draft-link div[dir] { animation: chat-controls-in 180ms ease-out; }
+  .link-placeholder-title { animation: link-pulse 900ms ease-in-out alternate infinite var(--loop-play-state, running); }
 }
+@keyframes link-pulse { to { opacity: .4; } }
 .chat-field { flex: 1; min-width: 0; overflow: hidden; cursor: text; }
 .chat-field textarea, .chat-text, .chat-gif-hint, .chat-token-layer {
   display: block;
@@ -425,7 +437,7 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
 .chat-row[data-sending] { z-index: 1; pointer-events: none; }
 /* The translated bubble's full layout box can extend below its moving
    clip. Keep that invisible overflow out of scrollHeight during a send. */
-.chat-history:has(.chat-row[data-sending="photo"]) { overflow: clip; }
+.chat-history:has(.chat-row:is([data-sending="photo"], [data-sending="link"])) { overflow: clip; }
 .chat-row[data-sending] .chat-status { visibility: hidden; }
 .chat-pane:has(.chat-row[data-sending]) .chat-field textarea::placeholder { color: transparent; }
 .chat-row[data-end="true"] { --row-gap: 8px; }
@@ -780,7 +792,7 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
   overflow-wrap: anywhere;
 }
 .chat-card img { width: 100%; object-fit: contain; background: white; margin-bottom: 5px; }
-.chat-card:not(:first-child) img {
+.chat-card:not(:first-child) :is(img, .link-placeholder) {
   margin-inline: var(--bubble-x);
   width: calc(100% - 2 * var(--bubble-x));
   border-radius: 10px;

@@ -61,7 +61,7 @@ export const desktopChatStyle = {
   '--gif-height': gifPanel.height + 'px',
 };
 export type Action = { edit: Message } | { reply: Message };
-export type Launch = { sent: Message; source: DOMRect; reply?: DOMRect; image: boolean; singlePhoto?: boolean; poster?: string; offset: number };
+export type Launch = { sent: Message; source: DOMRect; reply?: DOMRect; link?: DOMRect; image: boolean; singlePhoto?: boolean; poster?: string; offset: number };
 
 export function Quote({ message, peer }: { message?: Message; peer: Person }) {
   const { account } = useChat();
@@ -351,7 +351,17 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
       if (mediaError) return report(mediaError);
       const outgoing = media.items.length ? await media.prepare(draft) : draft;
       if (!outgoing) return;
-      const result = sendDraft(chat, peer.id, { ...outgoing, text }, linkPreview.submission(text));
+      const preview = linkPreview.submission(text);
+      const card = preview && linkPreview.card?.href === preview.href
+        ? field.closest('.chat-field')?.querySelector('.draft-link') : undefined;
+      const link = card?.getBoundingClientRect();
+      if (link && card?.parentElement) {
+        // Return may arrive while the slot is still expanding.
+        const bottom = link.bottom;
+        link.y = Math.max(link.top, card.parentElement.getBoundingClientRect().top);
+        link.height = Math.max(0, bottom - link.y);
+      }
+      const result = sendDraft(chat, peer.id, { ...outgoing, text }, preview);
       if (result.error) return report(result.error);
       linkPreview.clear();
       const { sent, stack } = result;
@@ -366,7 +376,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
         ? first : stripView?.lastElementChild ?? field;
       const reply = sent.replyTo && field.closest('.chat-field')?.querySelector('.chat-intent .chat-quote')?.getBoundingClientRect();
       const singlePhoto = images?.length === 1 && !images[0].kind && !sent.replyTo && !!stripView;
-      launch({ sent, source: origin.getBoundingClientRect(), reply, image: !!images?.length, singlePhoto, poster,
+      launch({ sent, source: origin.getBoundingClientRect(), reply, link, image: !!images?.length, singlePhoto, poster,
         offset: attachment ? 0 : field.scrollTop });
       update({ text: '', mentions: undefined, reply: undefined, images: undefined, botPhotoRevision: undefined, attachment: undefined });
       stop();
@@ -428,7 +438,7 @@ export function Composer({ drafts, peer, focused, pending, present, launch, end,
           <Quote message={draft.reply} peer={peer}/>}
         <button aria-label={editing ? 'Cancel edit' : 'Cancel reply'} onClick={cancel} disabled={saving || preparing || gifs.sending}><X size={14} strokeWidth={3}/></button>
       </div>}
-      {linkPreview.card && <DraftLink key={linkPreview.card.href} card={linkPreview.card} reply={!!draft.reply}
+      {linkPreview.href && <DraftLink key={linkPreview.href} card={linkPreview.card} reply={!!draft.reply}
         dismiss={() => { linkPreview.dismiss(); input.current?.focus({ preventScroll: true }); }} />}
       {!!images?.length && <DraftStrip images={images} strip={strip} media={media} disabled={preparing}
         open={id => setQuality({ id, images })}

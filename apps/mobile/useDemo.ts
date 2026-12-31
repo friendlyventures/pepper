@@ -83,7 +83,7 @@ export function useDemoEcho(
   function preview(id: string, value: LinkPreview | null) {
     setMessages(previous => previous.map(message =>
       (message.id === id || message.id === 'echo-' + id) && !message.linkPreviewRemoved
-        ? { ...message, linkPreview: value ?? undefined, linkPreviewRemoved: value ? undefined : true }
+        ? { ...message, previewPending: undefined, linkPreview: value ?? undefined, linkPreviewRemoved: value ? undefined : true }
         : message));
   }
 
@@ -104,6 +104,8 @@ export function useDemoEcho(
       else message.image = mediaInfo(file);
       media.current.set(id, file.jpeg);
     }
+    if (!file && prepared?.pending) message.previewPending = true;
+    else if (!file && prepared?.page) message.linkPreview = prepared.page;
     setMessages(previous => [...previous, message]);
     // Simulate the destination storing the message, then Echo reading it
     // before replying. A deleted message stays gone when these timers fire.
@@ -116,7 +118,7 @@ export function useDemoEcho(
     schedule(800, () => advance('read'));
     if (!file) void (prepared ? prepared.pending ?? Promise.resolve(prepared.page)
       : createLinkPreview(body, true, true, true)).then(value => {
-      if (value) preview(id, value);
+      if (value || prepared?.pending) preview(id, value ?? null);
     }).catch(() => {});
     // One continuous typing indicator per peer, even for a burst of photos.
     if (!lastPending.current.has(peer)) {

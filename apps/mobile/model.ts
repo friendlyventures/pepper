@@ -239,6 +239,8 @@ export type Message = MessageRef & {
   // Group actor IDs parallel others. Older snapshots may only have emoji.
   captionReactions?: Message['reactions'];
   reactions?: { mine?: string; theirs?: string; others?: string[]; reactors?: string[] };
+  /** Local rendering only. A paste request is still resolving across send. */
+  previewPending?: true;
   linkPreview?: LinkPreview;
   linkPreviewRemoved?: true;
   status: 'queued' | 'saved' | 'sent' | 'delivered' | 'read' | 'received' | 'failed';

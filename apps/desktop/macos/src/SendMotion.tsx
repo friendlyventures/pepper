@@ -8,7 +8,7 @@ import { photoJoinRadius, photoSize } from '../../../mobile/MessagePhoto';
 import type { Message } from '../../../mobile/model';
 import { glassDuration } from '../../../mobile/screens/glassFlight';
 import { startsNewDay } from '../../../mobile/transcriptDates';
-import { photoFlightDuration, photoFlightFrames, sendDateOpacity } from '../../shared/sendMotion';
+import { linkFlightDuration, photoFlightDuration, photoFlightFrames, sendDateOpacity } from '../../shared/sendMotion';
 import { GlassText, makeGlassFlight } from './GlassText';
 import { useColors } from './ui';
 import { BubbleTime, fitsClock } from './BubbleTime';
@@ -50,6 +50,7 @@ type Destination = { row: React.RefObject<View | null>; bubble: React.RefObject<
 export type SendDateMotion = { opacity: Animated.Value; translateY: Animated.AnimatedInterpolation<number> };
 type Flight = {
   date?: SendDateMotion;
+  link?: Box; atOrigin?: boolean;
   glass?: ReturnType<typeof makeGlassFlight>; stack: boolean; singlePhoto: boolean;
   emoji?: { value: string; receipt: Animated.AnimatedInterpolation<number>; quote?: React.RefObject<View | null> };
   message: Message; stage: Box; from: Box; reply?: Box; thumbnail?: Box; uri?: string;
@@ -66,6 +67,7 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
   const stage = useRef<View>(null);
   const tail = useRef<View>(null);
   const receipt = useRef<View>(null);
+  const link = useRef<View>(null);
   const thumbnail = useRef<View>(null);
   const reply = useRef<View>(null);
   const scroll = useRef(0);
@@ -80,6 +82,14 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
   useLayoutEffect(() => {
     if (pending && !flight) setFlight(undefined);
   }, [pending, flight]);
+  // AppKit may mount an animated transform one commit after making the
+  // row visible. Commit plain numbers at the origin before the first tick.
+  useLayoutEffect(() => {
+    if (!flight?.atOrigin) return;
+    const frame = requestAnimationFrame(() => setFlight(current => current === flight
+      ? { ...current, atOrigin: false } : current));
+    return () => cancelAnimationFrame(frame);
+  }, [flight]);
   useEffect(() => {
     let live = true;
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
@@ -108,12 +118,15 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
     const emoji = largeEmoji(message);
     const origin = message.replyTo && reply.current?.getBoundingClientRect();
     if (emoji && message.replyTo && !origin?.width) return;
+    const card = (message.linkPreview || message.previewPending) && link.current?.getBoundingClientRect();
+    if ((message.linkPreview || message.previewPending) && !card?.height) return;
     const next: Flight = {
+      link: card,
       emoji: emoji ? {
         value: emoji, quote: message.replyTo ? React.createRef<View>() : undefined,
         receipt: progress.interpolate({ inputRange: [0.75, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
       } : undefined,
-      glass: liquid && !emoji &&
+      glass: liquid && !emoji && !card &&
         !message.image && !message.attachment && !message.replyTo && message.body
         ? makeGlassFlight(progress, from.height) : undefined,
       message, stage: bounds, from, offset: scroll.current, typingHeight, stack, singlePhoto,
@@ -135,14 +148,30 @@ export function useSendMotion(inset: number, latest: Message | undefined, live: 
         // The list carries the old messages up, but the new date belongs
         // at its final position from the first visible frame.
         const date = next.date && to ? { ...next.date, translateY: lift(-to.lift) } : undefined;
-        const measured = to && { ...next, to, lift: lift(to.lift), date };
+        const measured = to && { ...next, to, lift: lift(to.lift), date, atOrigin: !!next.link };
         setFlight(current => current === next ? measured : current);
       },
     };
     setFlight(next);
   }
 
-  return { stage, tail, receipt, thumbnail, reply, scroll, flight, reduce, liquid, launch, stop: () => setFlight(undefined) };
+  return { stage, link, tail, receipt, thumbnail, reply, scroll, flight, reduce, liquid, launch, stop: () => setFlight(undefined) };
+}
+
+// The list already owns the card, including decoded artwork. Animate that
+// exact row from the measured draft, compensating for the list's own rise.
+export function linkTransform({ link, to, stage, progress, atOrigin }: Flight) {
+  if (!link || !to) return;
+  const settle = (a: number, b = 0) => atOrigin ? a : progress.interpolate({ inputRange: [0, 1], outputRange: [a, b] });
+  return {
+    // Outgoing bubbles live in a row-reverse Yoga container.
+    left: settle(to.left + stage.left - link.left + (to.width - link.width) / 2),
+    top: settle(link.top - stage.top - to.top - to.lift + (link.height - to.height) / 2),
+    transform: [
+      { scaleX: settle(link.width / to.width, 1) },
+      { scaleY: settle(link.height / to.height, 1) },
+    ],
+  };
 }
 
 export function SendRow({ moving, reserveHeight, tail, children }: {
@@ -163,7 +192,7 @@ export function SendRow({ moving, reserveHeight, tail, children }: {
 function destination({ target, stage, typingHeight, previous, footerHeight, emoji }: Flight, inset: number, carry: number) {
   const row = target.row.current?.getBoundingClientRect();
   const bubble = target.bubble.current?.getBoundingClientRect();
-  if (!row?.height || !bubble?.width) return;
+  if (!row?.height || !bubble?.width || !bubble.height) return;
   // All distances are local to the bottom of the list. AppKit may still
   // be pinning the viewport, so avoid absolute screen-space row positions.
   const footer = inset + composerHeight;
@@ -204,7 +233,7 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
     // composer. A slow list commit must not consume the first part of the flight.
     const text = !message.image && !message.attachment;
     const easing = text ? Easing.bezier(0.28, 0, 0.18, 1) : Easing.bezier(0.24, 0.47, 0.23, 1);
-    const travel = singlePhoto ? photoFlightDuration : 290;
+    const travel = singlePhoto ? photoFlightDuration : flight.link ? linkFlightDuration : 290;
     const duration = glass ? glassDuration : travel;
     const distance = to.lift;
     let previous: number | undefined;
@@ -226,6 +255,7 @@ export function SendingBubble({ flight, photoWidth, finish, children, quote, dra
     return () => cancelAnimationFrame(frame);
   }, [to, progress, remaining, message, glass, date, singlePhoto]);
 
+  if (flight.link) return null;
   const x = from.left - stage.left;
   const y = from.top - stage.top;
   const { paddingHorizontal: dx, paddingVertical: dy } = bubbleInsets;

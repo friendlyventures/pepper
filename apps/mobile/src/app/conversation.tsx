@@ -65,7 +65,7 @@ import { InlineGifPanel } from '../../screens/InlineGifPanel';
 import { gifQuery, useInlineGif, type GifItem } from '../../inlineGif';
 import { TypingIndicator, typingBubbleHeight } from '../../TypingBubble';
 import { useComposerPreview } from '../../links/useComposerPreview';
-import { ComposerLinkPreview } from '../../screens/ComposerLinkPreview';
+import { ComposerLinkPreview, ResolvingLink } from '../../screens/ComposerLinkPreview';
 import { useTextPaste } from '../../screens/useImagePaste';
 import { usePhotoDraft } from '../../screens/PhotoDraft';
 import { discardDraftExports, prepareDraftSend, prepareOriginalFile } from '../../mobileMediaExport';
@@ -230,7 +230,12 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
   const caption = albumCaption(item, stack?.photos);
   const point = messageLocation(item);
   const split = !!caption.body && isAlbumPhoto(item);
-  const content = useMessageContent(caption);
+  // A paste can finish during the flight. Keep its measured contents until
+  // touchdown, then let the actual row expand or collapse around the result.
+  const display = opening?.flight?.preview && !item.linkPreviewRemoved && !item.editedAt
+    ? opening.flight.message : caption;
+  const content = useMessageContent(display);
+  const [resolving] = useState(!!display.previewPending);
   const emoji = largeEmoji(item);
   const card = linkCard(content);
   const match = searchNeedle && !card?.standalone ? matchRange(content.text, searchNeedle) : undefined;
@@ -319,15 +324,16 @@ const Bubble = memo(function Bubble({ item: row, searchNeedle, browsing, stack, 
               const photo = stack && media ? <PhotoStack stack={stack} corners={corners} size={media} reactions={reactions} /> :
                 item.image && <TranscriptMedia message={item} corners={corners} width={photoWidth} fillWidth={fillsBubble}
                   joinTop={joinTop} joinBottom={joinBottom} />;
-              const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
-                point ? <LocationCard point={point} sender={locationSender} preview={locationPreview} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
-                time={motion.showTimestamps ? time : undefined} onOpen={() => onLocation({ id: item.id, sender: item.sender })} /> : !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
+              const text = !!caption.body && <View pointerEvents={grid ? 'none' : 'auto'}
                 style={[message.bubble, (showAuthor || !!attribution) && !item.image && !item.attachment && !item.replyTo && s.groupBody]}>
-                {/* A fast preview must not change the measured flight destination. */}
                 <MessageText content={content} onMention={onMention} colors={color} style={textStyle} moving={!!target} match={match}
                   mapPin={content.card?.map && <SymbolView name="mappin.and.ellipse" size={14} tintColor={color.primaryHover} />}
                   outgoing={outgoing} flushArtwork={!joinTop && !item.image && !item.attachment && !stack} />
               </View>;
+              const body = emoji ? <EmojiGlyph emoji={emoji} highlighted={!!match} /> :
+                point ? <LocationCard point={point} sender={locationSender} preview={locationPreview} outgoing={outgoing} width={photoWidth} joinTop={joinTop}
+                time={motion.showTimestamps ? time : undefined} onOpen={() => onLocation({ id: item.id, sender: item.sender })} />
+                : resolving ? <ResolvingLink pending={!!display.previewPending}>{text}</ResolvingLink> : text;
               const contents = <>
                 {cover.replyTo && <View ref={opening?.quote} collapsable={!opening?.quote} pointerEvents={grid ? 'none' : 'auto'}
                   style={pair ? { width: pair.width } : item.image && s.photoQuote}>
@@ -1229,6 +1235,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const header = useRef<HostView>(null);
   const stage = useRef<React.ComponentRef<typeof View>>(null);
   const field = useRef<React.ComponentRef<typeof View>>(null);
+  const linkFrame = useRef<HostView>(null);
   const thumbnail = useRef<HostView>(null);
   const replyBar = useRef<HostView>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -1720,6 +1727,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       }
       // Capture the narrower text area before afterSend removes the action.
       const from = field.current?.getBoundingClientRect();
+      const card = linkFrame.current?.getBoundingClientRect();
       const thumb = thumbnail.current?.getBoundingClientRect();
       const bar = replyBar.current?.getBoundingClientRect();
       const bounds = stage.current?.getBoundingClientRect();
@@ -1741,6 +1749,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
         launch({
           message: saved,
           firstKey: albumKey(batch[0]),
+          preview: (saved.linkPreview || saved.previewPending) && card?.width ? {
+            x: card.left - bounds.left, y: card.top - bounds.top, width: card.width, height: card.height,
+          } : undefined,
           quote: reply && bar && saved.replyTo ? {
             content: <QuotedMessage item={reply} name={replyName} outgoing floating={!!largeEmoji(saved)} />,
             frame: { x: bar.left - bounds.left, y: bar.top - bounds.top, width: bar.width },
@@ -1889,7 +1900,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           <ControlSurface radius={20} fallback={color.surface} />
                         </View>
                       </View>
-                      {linkPreview.card && <ComposerLinkPreview key={linkPreview.card.href}
+                      {linkPreview.href && <ComposerLinkPreview ref={linkFrame} key={linkPreview.href}
                         card={linkPreview.card} dismiss={linkPreview.dismiss} color={color}
                         compact={!!reply || scrollDraft || activeTray} reduceMotion={reduceMotion} />}
                       {editing && <View style={s.editHeader}>

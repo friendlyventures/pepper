@@ -1,5 +1,9 @@
 import type { messageContent } from './preview';
 
+export const loadingLinkWidth = 264;
+export const loadingLinkAspect = 1.9;
+export const pendingArtDelay = 170;
+
 // Reserve the final image frame before decoding. A tall product photo gets
 // a narrower card, with room for its title even at extreme aspect ratios.
 export function linkCard({ card, text }: ReturnType<typeof messageContent>) {
@@ -23,7 +27,7 @@ export function linkCard({ card, text }: ReturnType<typeof messageContent>) {
     place,
     label: place ? [place.name, place.address, place.details, link.host].filter(Boolean).join(', ') : link.host + ' · ' + page.title,
     standalone,
-    width: Math.round(264 * Math.min(1, aspectRatio)),
+    width: Math.round(loadingLinkWidth * Math.min(1, aspectRatio)),
     artwork: image && { uri: 'data:image/jpeg;base64,' + image.jpeg, aspectRatio },
   };
 }

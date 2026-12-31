@@ -5,8 +5,8 @@ import { showAlert } from '../showAlert';
 import type { Message } from '../model';
 import { isLink, type MessagePart, type WebLink } from './messageLinks';
 import { CodeCopy, CopyCode } from './CodeCopy';
-import { messageContent } from './preview';
-import { linkCard } from './linkCard';
+import { messageContent, pendingLink } from './preview';
+import { linkCard, loadingLinkAspect, loadingLinkWidth } from './linkCard';
 import { runStyle } from './runStyle';
 
 type OpenMention = (id: string) => void;
@@ -96,13 +96,17 @@ export function openLink(link: WebLink) {
   ]);
 }
 
-export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemoved }: Message) {
+export function useMessageContent({ body, mentions, linkPreview, linkPreviewRemoved, previewPending, editedAt }: Message) {
   const preview = linkPreviewRemoved ? undefined : linkPreview;
-  return useMemo(() => messageContent(body, preview, mentions), [body, preview, mentions]);
+  const loading = previewPending && !preview && !linkPreviewRemoved && !editedAt;
+  return useMemo(() => {
+    const result = messageContent(body, preview, mentions);
+    return { ...result, pending: loading ? pendingLink(result.links) : undefined };
+  }, [body, preview, mentions, loading]);
 }
 
 export function MessageText({ content, colors: c, style, outgoing, flushArtwork, desktop = false, pressable: Pressable = NativePressable, remove, hover, moving, match, onMention, mapPin }: {
-  content: ReturnType<typeof messageContent>;
+  content: ReturnType<typeof messageContent> & { pending?: WebLink };
   colors: Colors & Record<'onOutgoing' | 'outgoingNote', string>;
   outgoing?: boolean;
   flushArtwork?: boolean;
@@ -118,24 +122,37 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
 }) {
   const copy = useContext(CopyCode);
   const { parts } = content;
-  const card = moving ? null : linkCard(content);
+  const card = linkCard(content);
+  const pending = !card && content.pending;
+  const bare = pending && !pending.destination && content.text.trim() === pending.text;
   // A bare link owns the top edge. Keep artwork below any preceding text,
   // author, reply or caption, and reserve its final bounds before decode.
   const flush = flushArtwork && card?.standalone && card.artwork;
   const inset = desktop ? 12 : 13;
   const radius = desktop ? 15 : 18;
   // The hover button spans the domain and the first line of a long title.
-  const removeSpace = remove && !card?.artwork ? 28 : 0;
+  const removeSpace = (remove || (desktop && outgoing)) && !card?.artwork ? 28 : 0;
   const nativeID = Platform.OS === 'android' && !desktop && !moving ? 'pepper-message-body' : undefined;
   const testID = Platform.OS === 'ios' && !desktop && !moving ? 'message-body' : undefined;
   if (!match && parts.length === 1 && typeof parts[0] === 'string') {
     return <Text nativeID={nativeID} testID={testID} selectable={desktop} style={style}>{parts[0]}</Text>;
   }
   return <>
-    {!card?.standalone && <Text nativeID={nativeID} selectable={desktop} style={style}
+    {!bare && !card?.standalone && <Text nativeID={nativeID} selectable={desktop} style={style}
       testID={desktop && !moving && (content.codes.length || content.links.length || parts.some(part => typeof part !== 'string' && part.mentionId)) ? 'message-inline' : testID}>
       {messageRuns(parts, c, moving ? undefined : copy, desktop, match, onMention)}
     </Text>}
+    {pending && <Pressable accessibilityRole="link" accessibilityLabel={'Loading preview for ' + pending.host}
+      onPress={() => openLink(pending)} style={{ width: loadingLinkWidth, maxWidth: '100%', marginTop: bare ? 0 : 8 }}>
+      <View style={{ marginBottom: 8, aspectRatio: loadingLinkAspect, backgroundColor: outgoing ? c.onOutgoing : c.text,
+        opacity: 0.07, ...(flushArtwork && bare ? { marginHorizontal: -inset, marginTop: -7,
+          borderTopLeftRadius: radius, borderTopRightRadius: radius } : { borderRadius: 10 }) }} />
+      <View style={{ minHeight: 36, gap: 6 }}>
+        <Text style={{ color: c.primaryHover, fontSize: desktop ? 11 : 13, fontWeight: '600' }}
+          numberOfLines={1} ellipsizeMode="head">{pending.host}</Text>
+        <View style={{ width: '65%', height: 9, borderRadius: 5, backgroundColor: outgoing ? c.onOutgoing : c.text, opacity: 0.14 }} />
+      </View>
+    </Pressable>}
     {card && <View style={{ width: card.width, maxWidth: '100%', marginTop: card.standalone ? 0 : 8 }}>
       <Pressable testID="link-preview" accessibilityRole="link"
         accessibilityLabel={card.label}
@@ -146,7 +163,7 @@ export function MessageText({ content, colors: c, style, outgoing, flushArtwork,
         {/* Clip the view. AppKit rounds all four corners on Image itself. */}
         {card.artwork && <View style={{ width: '100%', overflow: 'hidden', marginBottom: 8,
           ...(flush ? { borderTopLeftRadius: radius, borderTopRightRadius: radius } : { borderRadius: 10 }) }}>
-          <Image accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
+          <Image fadeDuration={0} accessible={false} source={{ uri: card.artwork.uri }} resizeMode="contain"
             style={{ width: '100%', aspectRatio: card.artwork.aspectRatio, backgroundColor: '#fff' }} />
         </View>}
         {card.place ? <View style={{ gap: 3 }}>

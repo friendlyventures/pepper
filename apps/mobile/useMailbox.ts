@@ -1631,6 +1631,11 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         wake.current();
       }
     }).catch(() => {});
+    // The return value is the local flight, never the submission payload.
+    if (paste && sent.body === body.trim()) {
+      if (paste.page) return { ...sent, linkPreview: paste.page };
+      if ('pending' in paste && paste.pending) return { ...sent, previewPending: true as const };
+    }
     return sent;
   }, [device, checkContact, data.canReply, queueSend, composerPreviews]);
 

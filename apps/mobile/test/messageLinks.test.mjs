@@ -28,7 +28,7 @@ export function requireNativeModule(name) {
     },
   };
 }
-let createComposerPreviews, createLinkPreview, messageContent, messageLinks, sharedLinkDetails;
+let createComposerPreviews, createLinkPreview, pendingLink, messageContent, messageLinks, sharedLinkDetails;
 before(async () => {
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -40,7 +40,7 @@ before(async () => {
   try {
     ({ createComposerPreviews } = await import('../links/composerPreview.ts'));
     ({ messageLinks } = await import('../links/messageLinks.ts'));
-    ({ createLinkPreview, messageContent } = await import('../links/preview.ts'));
+    ({ createLinkPreview, pendingLink, messageContent } = await import('../links/preview.ts'));
     ({ sharedLinkDetails } = await import('../sharedMedia.ts'));
   }
   finally { hooks.deregister(); }
@@ -300,6 +300,8 @@ test('social cards keep the original link and wait for node support without chan
     assert.equal(page.href, href);
     assert.equal(messageContent(body, page).card.link.href, href);
     assert.equal(messageContent(body, { ...page, href: href + '1' }).card, null);
+    assert.equal(pendingLink(messageContent(body).links)?.href, href);
+    assert.equal(pendingLink(messageContent(body + ' ' + product).links), undefined);
     const oldCard = { href: product, title: 'Old card' };
     assert.equal(messageContent(body + ' ' + product, oldCard).card.link.href, product);
     assert.deepEqual(requests.slice(start), [href]);

@@ -1,5 +1,7 @@
 import { photoFlight } from '../../mobile/photoGeometry';
 
+export const linkFlightDuration = 290;
+
 export { photoFlightDuration } from '../../mobile/photoGeometry';
 
 // Use elapsed time, since the different send curves reach the same

@@ -532,14 +532,22 @@ db.execSync(`
     WHERE json_extract(message,'$.botAuthorName') IS NOT NULL;
   -- Group receipts identify the conversation and message, but not the sender.
   CREATE INDEX IF NOT EXISTS history_group_id ON history(id) WHERE id GLOB 'group:*';
+  -- Use the same local paste in the list and transcript without changing the wire message.
+  DROP VIEW IF EXISTS temp.queued_messages;
+  CREATE TEMP VIEW queued_messages AS
+    SELECT peer, stamp, rowid AS sequence, message,
+      CASE WHEN pastePreview=submissionId THEN 2
+        WHEN pastePreview<>'' THEN 1 ELSE 0 END AS pendingPreview, pastePreview AS preview
+    FROM queue;
   DROP VIEW IF EXISTS temp.saved_messages;
   CREATE TEMP VIEW saved_messages AS
     SELECT h.conversation AS peer, h.stamp, h.rowid AS sequence, h.sender, h.id, h.message,
       p.peer IS NOT NULL AS pending, p.emoji, c.peer IS NOT NULL AS pendingCaption, c.emoji AS captionEmoji,
-      l.peer IS NOT NULL AS pendingPreview, l.preview
+      CASE WHEN l.body IS NULL THEN l.peer IS NOT NULL
+        WHEN l.preview IS NOT NULL THEN 2 ELSE 0 END AS pendingPreview, l.preview
     FROM history h LEFT JOIN pending_reactions p USING(sender,id)
     LEFT JOIN pending_caption_reactions c USING(sender,id)
-    LEFT JOIN pending_previews l ON l.sender=h.sender AND l.id=h.id AND l.body IS NULL;
+    LEFT JOIN pending_previews l ON l.sender=h.sender AND l.id=h.id;
 `);
 
 type Position = { stamp: number; sequence: number };
@@ -553,7 +561,10 @@ function decode({ message, pending, emoji, pendingCaption, captionEmoji, pending
   if (pending) setMine(item, emoji);
   if (!item.body) delete item.captionReactions;
   else if (pendingCaption) setMine(item, captionEmoji, 'caption');
-  if (pendingPreview) setPreview(item, preview);
+  // 2 is an in-flight local paste, never a removal or a new fetch job.
+  delete item.previewPending;
+  if (pendingPreview === 2 && !item.linkPreview && !item.linkPreviewRemoved && !item.editedAt) item.previewPending = true;
+  else if (pendingPreview === 1) setPreview(item, preview);
   return item;
 }
 
@@ -636,15 +647,15 @@ export function messageWindow(peer: string, { anchor = end, before, after }: Win
   const left = db.getAllSync<Stored>(`
     SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)<(?,?)
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,0,NULL
-      FROM queue WHERE peer=? AND (stamp,rowid)<(?,?)
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+      FROM queued_messages WHERE peer=? AND (stamp,sequence)<(?,?)
     ORDER BY stamp DESC,sequence DESC LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, before + 6);
   const right = anchor === end ? [] : db.getAllSync<Stored>(`
     SELECT stamp,sequence,message,pending,emoji,pendingCaption,captionEmoji,pendingPreview,preview
       FROM saved_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,0,NULL
-      FROM queue WHERE peer=? AND (stamp,rowid)>=(?,?)
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview
+      FROM queued_messages WHERE peer=? AND (stamp,sequence)>=(?,?)
     ORDER BY stamp,sequence LIMIT ?
   `, peer, stamp, sequence, peer, stamp, sequence, after + 6);
   before = includeAlbum(left, before);
@@ -1162,7 +1173,7 @@ export function snapshot() {
         CROSS JOIN history h ON h.sender=a.sender AND h.id=a.peer||':'||a.id
         WHERE a.peer=person ORDER BY a.entry DESC LIMIT 1) FROM contacts WHERE person GLOB 'group:*'
     )
-    UNION ALL SELECT stamp,rowid,message,0,NULL,0,NULL,0,NULL FROM queue WHERE rowid IN (
+    UNION ALL SELECT stamp,sequence,message,0,NULL,0,NULL,pendingPreview,preview FROM queued_messages WHERE sequence IN (
       SELECT (SELECT rowid FROM queue WHERE peer=person ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM contacts
     )
     ORDER BY stamp,sequence
@@ -2237,10 +2248,10 @@ export function finishPaste({ id, sender, recipient, body }: Message, page: Link
   const json = page && JSON.stringify(page);
   if (db.runSync(`UPDATE queue SET pastePreview=? WHERE submissionId=? AND pastePreview=submissionId
     AND peer=? AND json_extract(message,'$.sender')=? AND json_extract(message,'$.body')=?`,
-  json ?? '', id, recipient, sender, body).changes) return false;
+  json ?? '', id, recipient, sender, body).changes) return true;
   if (!json) {
-    db.runSync('DELETE FROM pending_previews WHERE sender=? AND peer=? AND body=? AND preview=?', sender, recipient, body, id);
-    return false;
+    return !!db.runSync('DELETE FROM pending_previews WHERE sender=? AND peer=? AND body=? AND preview=?',
+      sender, recipient, body, id).changes;
   }
   const updated = db.runSync('UPDATE pending_previews SET body=NULL,preview=? WHERE sender=? AND peer=? AND body=? AND preview=?',
     json, sender, recipient, body, id).changes;
