@@ -1415,7 +1415,8 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
         {jump.badge && <span className="win-badge" aria-hidden="true">{jump.badge}</span>}
       </button>}
       {botError || peer.deleted ? <div className="chat-deleted chat-glass"><Glass/>{botError || 'This account has been deleted.'}</div> :
-        <Composer bot={bot} drafts={drafts} peer={peer} focused={showChat && active && !covered && !obscured && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
+        <Composer bot={bot} drafts={drafts} peer={peer} focused={showChat && active && !selecting && !closeSearch}
+          obscured={covered || !!obscured} pending={pending} present={present} launch={timeline.launch}
           openQuote={openQuote} editLatest={hasNewer ? undefined : editAction(page.messages.at(-1))}
           end={end} fileDrop={drop} error={error} report={report} setPickerOpen={setPickerOpen}/>}
       {selecting && <SelectionActions peer={peer} selection={selection} forward={messages => setForwarding({ messages, selected: true })}/>}
