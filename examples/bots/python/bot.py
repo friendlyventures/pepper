@@ -1,4 +1,4 @@
-"""Scout, a standalone Pepper bot using only Python and the Iroh binding."""
+"""Basket, a standalone Pepper bot using only Python and the Iroh binding."""
 
 import argparse
 import asyncio
@@ -150,18 +150,18 @@ async def command(inbox, send, command_type, confirmation, **fields):
 
 
 def answer(text):
-    # Fictional trail guide. Never execute or log user-supplied content.
-    if re.search(r"\bpark(?:ing)?\b", text, re.IGNORECASE):
-        return "For the Pine Loop, try the small lot beside the trailhead."
-    return "Try the Pine Loop. It's a 3 km walk from the trailhead."
+    # Fictional shop. Never execute or log user-supplied content.
+    if re.search(r"\bbread\b", text, re.IGNORECASE):
+        return "Find bread in aisle one, next to the bakery."
+    return "Milk is in aisle three, next to the yogurt."
 
 
 async def post_once(inbox, send, destination):
     # This demo represents one logical update, even across process restarts.
     # A real queue must persist all three fields together before the first send.
-    ids = dict(destinationId=destination, requestId="pine-loop-reopening-1")
+    ids = dict(destinationId=destination, requestId="market-reopening-1")
     async with asyncio.timeout(20):
-        await send.write_all(encode(type="post", text="Pine Loop reopens Saturday.", **ids))
+        await send.write_all(encode(type="post", text="The market reopens Saturday.", **ids))
         response = await anext(inbox)
         if response.get("type") == "event":
             # Leave the single outstanding event unacknowledged for the reply worker.

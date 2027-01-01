@@ -179,7 +179,7 @@ footer { flex-wrap:wrap; gap:.6rem 1.5rem; border-top:1px solid var(--line); pad
   <article id="guide">${article}</article>
 </main>
 <footer>
-  <a href="${base}trail-guide.zip">Sample bot</a>
+  <a href="${base}examples.html#download-the-chat-examples">Sample bots</a>
   <a href="${base}schema.json">JSON Schema</a>
   <a href="${base}fixtures/exchange.json">Test fixtures</a>
   <a href="${site}llms.txt">llms.txt</a>

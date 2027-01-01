@@ -129,6 +129,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "basket-chat"
+version = "1.0.0"
+dependencies = [
+ "iroh",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3000,16 +3010,6 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "trail-guide"
-version = "1.0.0"
-dependencies = [
- "iroh",
- "serde_json",
- "sha2",
- "tokio",
 ]
 
 [[package]]

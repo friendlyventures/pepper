@@ -20,7 +20,7 @@ unreachable = "https://127.0.0.1:1/"
 debug = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
 programs = {
     "python": [sys.executable, "examples/bots/python/bot.py"],
-    "rust": [str(debug / "trail-guide")],
+    "rust": [str(debug / "basket-chat")],
 }
 spec = json.loads(Path("docs/bots/v1/fixtures/exchange.json").read_text())
 sessions = {s["name"]: s["sessions"] for s in spec["scenarios"]}
