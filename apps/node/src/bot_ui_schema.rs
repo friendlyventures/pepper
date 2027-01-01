@@ -105,6 +105,9 @@ impl Budget {
 #[derive(Default)]
 struct Form<'a> {
     budget: Budget,
+    cursor: i64,
+    segments: HashSet<&'a str>,
+    inside_segment: bool,
     declared: HashSet<&'a str>,
     fields: BTreeMap<&'a str, &'a Value>,
     actions: HashSet<&'a str>,
@@ -126,6 +129,11 @@ impl<'a> Form<'a> {
         let Some(kind) = b["type"].as_str() else {
             return false;
         };
+        if self.inside_segment
+            && matches!(kind, "choice" | "input" | "toggle" | "button" | "segments")
+        {
+            return false;
+        }
         if matches!(kind, "choice" | "input" | "toggle") {
             let Some(key) = b["id"].as_str() else {
                 return false;
@@ -135,6 +143,26 @@ impl<'a> Form<'a> {
             }
         }
         match kind {
+            "segments" => {
+                let (Some(key), Some(options)) = (b["id"].as_str(), b["options"].as_array()) else {
+                    return false;
+                };
+                let mut keys = HashSet::new();
+                self.inside_segment = true;
+                let valid = only(b, &["type", "id", "options"])
+                    && id(&b["id"])
+                    && self.segments.insert(key)
+                    && (2..=5).contains(&options.len())
+                    && options.iter().all(|option| {
+                        only(option, &["id", "label", "blocks"])
+                            && id(&option["id"])
+                            && keys.insert(&option["id"])
+                            && label(&option["label"])
+                            && self.blocks(&option["blocks"], depth + 1)
+                    });
+                self.inside_segment = false;
+                valid
+            }
             "article" => {
                 only(
                     b,
@@ -146,11 +174,14 @@ impl<'a> Form<'a> {
                         "description",
                         "image",
                         "featured",
+                        "newSince",
                     ],
                 ) && text(&b["title"], 4096)
                     && label(&b["source"])
                     && b.get("url").is_none_or(https)
                     && b.get("description").is_none_or(|s| text(s, 4096))
+                    && b.get("newSince")
+                        .is_none_or(|v| v.as_i64().is_some_and(|n| (1..=self.cursor).contains(&n)))
                     && b.get("featured").is_none_or(Value::is_boolean)
                     && b.get("image").is_none_or(|i| self.budget.image(i))
             }
@@ -160,7 +191,9 @@ impl<'a> Form<'a> {
                     && self.budget.image(&b["image"])
             }
             "text" => {
-                only(b, &["type", "text", "style"])
+                only(b, &["type", "text", "style", "newSince"])
+                    && b.get("newSince")
+                        .is_none_or(|v| v.as_i64().is_some_and(|n| (1..=self.cursor).contains(&n)))
                     && text(&b["text"], 4096)
                     && b.get("style").is_none_or(|s| {
                         matches!(
@@ -262,14 +295,50 @@ impl<'a> Form<'a> {
     }
 }
 
+fn notice_key(v: &Value) -> bool {
+    v.as_str()
+        .and_then(|s| s.strip_prefix("notice:"))
+        .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+}
+
+pub(super) fn view_key(v: &Value) -> bool {
+    id(v) && !notice_key(v)
+}
+
+pub(crate) fn valid_ui_notice(v: &Value) -> bool {
+    only(
+        v,
+        &[
+            "id",
+            "surface",
+            "title",
+            "fallback",
+            "blocks",
+            "feedback",
+            "noticeFor",
+        ],
+    ) && notice_key(&v["id"])
+        && view_key(&v["noticeFor"])
+        && v["surface"] == "message"
+        && label(&v["title"])
+        && label(&v["fallback"])
+        && v["blocks"] == serde_json::json!([{"type":"text","text":v["fallback"]}])
+        && v.get("feedback").is_none_or(valid_feedback)
+}
+
 pub(crate) fn valid_ui_view(v: &Value) -> bool {
     only(
         v,
         &[
             "id", "surface", "title", "fallback", "blocks", "open", "archive", "appOnly", "menu",
-            "feedback",
+            "feedback", "cursor",
         ],
-    ) && id(&v["id"])
+    ) && view_key(&v["id"])
+        && v.get("cursor").is_none_or(|c| {
+            v["surface"] == "tab"
+                && c.as_i64()
+                    .is_some_and(|n| (1..=9_007_199_254_740_991).contains(&n))
+        })
         && matches!(v["surface"].as_str(), Some("tab" | "message" | "keyboard"))
         && label(&v["title"])
         && text(&v["fallback"], 4096)
@@ -280,15 +349,33 @@ pub(crate) fn valid_ui_view(v: &Value) -> bool {
         && v.get("open")
             .is_none_or(|o| o.is_boolean() && v["surface"] == "keyboard")
         && serde_json::to_vec(v).is_ok_and(|b| b.len() <= 48 * 1024)
-        && v.get("feedback").is_none_or(|f| {
-            only(f, &["kind", "requestId", "text"])
-                && matches!(f["kind"].as_str(), Some("toast" | "error" | "alert"))
-                && label(&f["text"])
-                && f["requestId"]
-                    .as_str()
-                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
-        })
+        && v.get("feedback").is_none_or(valid_feedback)
         && scopes(v, None)
+}
+
+fn valid_feedback(f: &Value) -> bool {
+    only(f, &["kind", "requestId", "text"])
+        && matches!(f["kind"].as_str(), Some("toast" | "error" | "alert"))
+        && label(&f["text"])
+        && f["requestId"]
+            .as_str()
+            .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+}
+
+pub(crate) fn requires_activity(v: &Value) -> bool {
+    fn segments(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|items| {
+            items.iter().any(|b| {
+                b["type"] == "segments" || b.get("newSince").is_some() || segments(&b["blocks"])
+            })
+        })
+    }
+    v.get("cursor").is_some()
+        || v.get("noticeFor").is_some()
+        || segments(&v["blocks"])
+        || v["menu"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| segments(&item["blocks"])))
 }
 
 pub(super) fn allowed(v: &Value, a: &super::Invoke) -> bool {
@@ -309,6 +396,7 @@ pub(crate) fn requires_apps(v: &Value) -> bool {
 fn scopes(v: &Value, invoke: Option<&super::Invoke>) -> bool {
     let mut form = Form::default();
     form.budget.stored = invoke.is_some();
+    form.cursor = v["cursor"].as_i64().unwrap_or_default();
     if !form.blocks(&v["blocks"], 1) {
         return false;
     }

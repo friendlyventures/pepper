@@ -66,6 +66,11 @@
         {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"}
       ]
     },
+    "uiCursor": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "uiViewId": {
+      "$ref": "#/$defs/uiKey",
+      "not": {"pattern": "^notice:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+    },
     "uiRequest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "uiSurface": {"enum": ["message", "tab", "keyboard"]},
     "uiActionRequest": {
@@ -120,15 +125,47 @@
       "contentMediaType": "image/jpeg",
       "description": "Padded standard base64. Validate baseline JPEG, dimensions, pixel budget and bytes separately."
     },
+    "readOnlyTree": {
+      "type": "object",
+      "not": {"properties": {"type": {"enum": ["button", "input", "toggle", "choice", "segments"]}}},
+      "properties": {"blocks": {"type": "array", "items": {"$ref": "#/$defs/readOnlyTree"}}}
+    },
     "uiBlock": {
       "description": "Up to 128 blocks across the whole view, four levels deep. Byte limits and field uniqueness are checked separately.",
       "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "id", "options"],
+          "additionalProperties": false,
+          "description": "Local read-only views. The first option is the default.",
+          "properties": {
+            "type": {"const": "segments"},
+            "id": {"$ref": "#/$defs/uiKey"},
+            "options": {
+              "type": "array", "minItems": 2, "maxItems": 5,
+              "items": {
+                "type": "object",
+                "required": ["id", "label", "blocks"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {"$ref": "#/$defs/uiKey"},
+                  "label": {"$ref": "#/$defs/uiLabel"},
+                  "blocks": {
+                    "type": "array", "minItems": 1, "maxItems": 128,
+                    "items": {"allOf": [{"$ref": "#/$defs/uiBlock"}, {"$ref": "#/$defs/readOnlyTree"}]}
+                  }
+                }
+              }
+            }
+          }
+        },
         {
           "type": "object",
           "required": ["type", "title", "source"],
           "additionalProperties": false,
           "properties": {
             "type": {"const": "article"},
+            "newSince": {"$ref": "#/$defs/uiCursor"},
             "title": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
             "source": {"$ref": "#/$defs/uiLabel"},
             "url": {"type": "string", "maxLength": 2048, "format": "uri", "pattern": "^https://[^/?#@]+(?:[/?#]|$)"},
@@ -165,6 +202,7 @@
           "additionalProperties": false,
           "properties": {
             "type": {"const": "text"},
+            "newSince": {"$ref": "#/$defs/uiCursor"},
             "text": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
             "style": {"enum": ["title", "body", "caption", "success", "error"]}
           }
@@ -318,7 +356,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Request reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Request reactions, edit or delete independently on each connection. Check ready before use."
         }
       }
     },
@@ -687,6 +725,23 @@
     },
     {
       "type": "object",
+      "required": ["type", "requestId", "target", "viewId", "text", "notify"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "appNotice"},
+        "requestId": {"$ref": "#/$defs/uiRequest"},
+        "target": {"$ref": "#/$defs/uiTarget"},
+        "viewId": {"$ref": "#/$defs/uiViewId"},
+        "text": {"$ref": "#/$defs/uiLabel"},
+        "notify": {"type": "boolean"},
+        "feedback": {"$ref": "#/$defs/uiFeedback"}
+      },
+      "if": {"required": ["feedback"]},
+      "then": {"properties": {"target": {"not": {"$ref": "#/$defs/destinationId"}}}},
+      "else": {"properties": {"notify": {"const": true}}}
+    },
+    {
+      "type": "object",
       "required": ["type", "requestId", "target", "surface", "viewId"],
       "additionalProperties": false,
       "properties": {
@@ -694,7 +749,7 @@
         "requestId": {"$ref": "#/$defs/uiRequest"},
         "target": {"$ref": "#/$defs/uiTarget"},
         "surface": {"$ref": "#/$defs/uiSurface"},
-        "viewId": {"$ref": "#/$defs/uiKey"}
+        "viewId": {"$ref": "#/$defs/uiViewId"}
       }
     },
     {
@@ -710,7 +765,8 @@
           "required": ["id", "surface", "title", "fallback", "blocks"],
           "additionalProperties": false,
           "properties": {
-            "id": {"$ref": "#/$defs/uiKey"},
+            "id": {"$ref": "#/$defs/uiViewId"},
+            "cursor": {"$ref": "#/$defs/uiCursor"},
             "surface": {"$ref": "#/$defs/uiSurface"},
             "title": {"$ref": "#/$defs/uiLabel"},
             "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
@@ -726,7 +782,7 @@
       },
       "allOf": [
         {
-          "if": {"properties": {"view": {"required": ["menu"]}}},
+          "if": {"properties": {"view": {"anyOf": [{"required": ["menu"]}, {"required": ["cursor"]}]}}},
           "then": {"properties": {"view": {"properties": {"surface": {"const": "tab"}}}}}
         },
         {
@@ -767,17 +823,32 @@
     },
     {
       "type": "object",
+      "required": ["type", "kind", "eventId", "owner", "viewId", "revision", "seenCursor"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "event"},
+        "kind": {"const": "seen"},
+        "eventId": {"$ref": "#/$defs/eventId"},
+        "owner": {"const": true},
+        "viewId": {"$ref": "#/$defs/uiViewId"},
+        "revision": {"type": "integer", "minimum": 1},
+        "seenCursor": {"$ref": "#/$defs/uiCursor"}
+      }
+    },
+    {
+      "type": "object",
       "required": ["type", "kind", "eventId", "owner", "senderId", "chatId", "viewId", "surface", "revision", "actionId", "fields", "actorGrant"],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "event"},
         "kind": {"const": "action"},
+        "seenCursor": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
         "requestId": {"$ref": "#/$defs/uiActionRequest"},
         "eventId": {"$ref": "#/$defs/eventId"},
         "owner": {"type": "boolean"},
         "senderId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
         "chatId": {"type": "string", "maxLength": 256, "pattern": "\\S"},
-        "viewId": {"$ref": "#/$defs/uiKey"},
+        "viewId": {"$ref": "#/$defs/uiViewId"},
         "surface": {"$ref": "#/$defs/uiSurface"},
         "revision": {"type": "integer", "minimum": 1},
         "actionId": {"$ref": "#/$defs/uiKey"},

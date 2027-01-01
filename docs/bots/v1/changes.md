@@ -6,6 +6,8 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 Workers can request [`ui.apps.v1` alongside `ui.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#menus-prompts-and-feedback) for tab menus, forms in sheets, single-field prompts, illustrated articles and inline JPEGs. Actions include a request ID so a worker can confirm a change or report a problem on the device that asked.
 
+Workers can also request [`ui.activity.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#tab-activity) to mark new items, switch between local views and notify a tab without writing a chat message. Only the owner’s direct tab can send a passive read event.
+
 ## December 31, 2026
 
 Workers can negotiate [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) to publish persistent tabs, interactive messages and keyboards, receive form submissions and send private results inside a group. Bots can also open directly into an app. In a group the creator decides whether to hide Chat.

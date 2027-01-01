@@ -470,3 +470,123 @@ fn app_images_require_a_bounded_baseline_jpeg_across_the_entire_view() -> Result
     assert!(!valid_ui_view(&view));
     Ok(())
 }
+
+#[test]
+fn segments_cannot_hide_submissions_or_escape_a_tab_cursor() {
+    let mut view = sample();
+    view["surface"] = json!("tab");
+    view["cursor"] = json!(2);
+    view["blocks"] = json!([{"type":"segments","id":"period","options":[
+        {"id":"day","label":"Today","blocks":[{"type":"text","text":"Current","newSince":2}]},
+        {"id":"prior","label":"Yesterday","blocks":[{"type":"article","title":"Walk","source":"Local","newSince":1}]}
+    ]}]);
+    assert!(valid_ui_view(&view) && requires_activity(&view));
+    let nested = view["blocks"][0].clone();
+    for invalid in [
+        nested,
+        json!({"type":"button","label":"Join","actionId":"join"}),
+        json!({"type":"input","label":"Name","id":"name"}),
+        json!({"type":"article","title":"Too soon","source":"Local","newSince":3}),
+        json!({"type":"text","text":"Too soon","newSince":3}),
+    ] {
+        view["blocks"][0]["options"][1]["blocks"] = json!([{"type":"stack","blocks":[invalid]}]);
+        assert!(!valid_ui_view(&view));
+    }
+}
+
+#[test]
+fn seen_events_coalesce_without_acknowledging_a_newer_visit() -> Result<()> {
+    let (_root, store, _hub, session) = fixture()?;
+    let bot = session.id;
+    let peer = bot.to_string();
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    tab["cursor"] = json!(2);
+    let publish = |k: &str, v: &Value| store.publish_ui(&session, &k.repeat(64), "owner", v, false);
+    publish("a", &tab)?;
+    let id = store.ui_views(&peer, store.account.id)?[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    store.ui_queue_seen(&peer, &id, 1, 2)?;
+    let prior = store.next_ui_seen(bot)?.unwrap();
+    assert_eq!(prior["kind"], "seen");
+    tab["cursor"] = json!(1);
+    assert!(publish("b", &tab).is_err());
+    tab["cursor"] = json!(3);
+    publish("b", &tab)?;
+    store.ui_queue_seen(&peer, &id, 2, 3)?;
+    store.ack_ui_action(&session, serde_json::from_value(prior["eventId"].clone())?)?;
+    let current = store.next_ui_seen(bot)?.unwrap();
+    assert_eq!(current["seenCursor"], 3);
+    assert_ne!(current["eventId"], prior["eventId"]);
+    let mut action = vote(&store.ui_views(&peer, store.account.id)?[0]);
+    assert!(
+        store
+            .ui_invoke_seen(&peer, store.account.id, action.clone(), Some(4))
+            .is_err()
+    );
+    action.request_id = Uuid::new_v4();
+    store.ui_invoke_seen(&peer, store.account.id, action, Some(3))?;
+    assert_eq!(store.next_ui_action(bot)?.unwrap()["seenCursor"], 3);
+    store.withdraw_ui(&session, &"c".repeat(64), "owner", "tab", "poll")?;
+    assert!(store.next_ui_seen(bot)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn notices_are_scoped_to_a_live_tab_and_never_replace_its_revision() -> Result<()> {
+    let (_root, store, _hub, session) = fixture()?;
+    let peer = session.id.to_string();
+    let me = store.account.id;
+    let mut tab = sample();
+    tab["surface"] = json!("tab");
+    let publish = |k: &str, v: &Value| store.publish_ui(&session, &k.repeat(64), "owner", v, false);
+    let send = |k: &str, text: &str, notify| {
+        store.publish_app_notice(
+            &session,
+            &k.repeat(64),
+            "owner",
+            &json!({"noticeFor":"poll","text":text}),
+            notify,
+        )
+    };
+    assert!(send("b", "New", true).is_err());
+    publish("a", &tab)?;
+    assert!(send("b", "New", false).is_err());
+    assert_eq!(send("b", "New", true)?, 1);
+    assert_eq!(send("b", "New", true)?, 1);
+    assert!(send("b", "Different", true).is_err());
+    assert_eq!(send("c", "More", true)?, 2);
+    let views = store.ui_views(&peer, me)?;
+    assert_eq!(views.len(), 2);
+    let notice = views.iter().find(|v| v["noticeFor"] == "poll").unwrap();
+    assert_eq!(notice["fallback"], "More");
+    assert_eq!(
+        views.iter().find(|v| v["surface"] == "tab").unwrap()["revision"],
+        1
+    );
+    assert!(store.sync(0)?.messages.is_empty());
+    let mut spoof = sample();
+    spoof["id"] = notice["viewId"].clone();
+    assert!(publish("d", &spoof).is_err());
+    assert!(
+        store
+            .withdraw_ui(
+                &session,
+                &"d".repeat(64),
+                "owner",
+                "message",
+                spoof["id"].as_str().unwrap()
+            )
+            .is_err()
+    );
+    let mut exclusive = tab.clone();
+    exclusive["id"] = json!("different");
+    exclusive["appOnly"] = json!(true);
+    publish("d", &exclusive)?;
+    assert!(send("e", "Hidden", true).is_err());
+    store.withdraw_ui(&session, &"e".repeat(64), "owner", "tab", "poll")?;
+    assert_eq!(store.ui_views(&peer, me)?.len(), 1);
+    Ok(())
+}

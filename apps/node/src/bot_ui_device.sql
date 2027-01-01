@@ -33,6 +33,16 @@ CREATE TABLE IF NOT EXISTS bot_ui_preferences(
  event INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(peer,id)
 ) STRICT, WITHOUT ROWID;
+-- A content position is independent of both alert revision and Chat's read
+-- receipts. Older archives start at zero without rewriting preferences.
+CREATE TABLE IF NOT EXISTS bot_ui_seen_cursors(
+ peer TEXT NOT NULL, id TEXT NOT NULL, bot TEXT NOT NULL, cursor INTEGER NOT NULL,
+ PRIMARY KEY(peer,id), FOREIGN KEY(peer,id) REFERENCES bot_ui_preferences(peer,id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS bot_ui_forget_cursor_seat AFTER UPDATE OF active,status,epoch ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
+ DELETE FROM bot_ui_seen_cursors WHERE peer=OLD.group_id AND bot=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS bot_ui_retire AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_ui_selected;
  DELETE FROM bot_ui_preferences;

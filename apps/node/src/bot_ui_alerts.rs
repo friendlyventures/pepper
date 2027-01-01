@@ -26,20 +26,63 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn visible(views: &[Value]) -> impl Iterator<Item = &Value> {
-    let locked = views.iter().any(|v| v["appOnly"] == true);
-    views.iter().filter(move |v| {
-        !locked || v["appOnly"] == true || (v["surface"] == "message" && v["private"] == true)
-    })
+// Notice IDs identify an audience-specific event. The only destination
+// they can open is the same live, approved tab in this account's projection.
+fn destination<'a>(views: &'a [Value], view: &'a Value, revision: i64) -> Option<&'a str> {
+    if view["approved"] != true
+        || view["alerts"] != true
+        || view["unread"] != true
+        || view["revision"].as_i64()? < revision
+    {
+        return None;
+    }
+    let target = if let Some(key) = view.get("noticeFor") {
+        // Unlike a quiet tab repaint, replacing a notice invalidates its
+        // old text and locator even if the new revision requests no alert.
+        if view["surface"] != "message" || view["revision"] != revision {
+            return None;
+        }
+        let id = view["viewId"].as_str()?.strip_prefix("notice:")?;
+        views.iter().find(|tab| {
+            tab["id"] == id
+                && tab["viewId"] == *key
+                && tab["botId"] == view["botId"]
+                && tab["surface"] == "tab"
+                && tab["private"] == false
+                && tab["approved"] == true
+                && tab["alerts"] == true
+        })?
+    } else if view["surface"] == "message" || view["surface"] == "tab" {
+        view
+    } else {
+        return None;
+    };
+    if target["appOnly"] != true && views.iter().any(|v| v["appOnly"] == true) {
+        return None;
+    }
+    target["id"].as_str()
 }
 
-fn eligible(view: &Value, id: &str, revision: i64) -> bool {
-    view["id"] == id
-        && view["revision"].as_i64().is_some_and(|r| r >= revision)
-        && view["approved"] == true
-        && view["alerts"] == true
-        && view["unread"] == true
-        && (view["surface"] == "tab" || view["surface"] == "message")
+fn resolve<'a>(views: &'a [Value], id: &str, revision: i64) -> Option<&'a str> {
+    destination(views, views.iter().find(|v| v["id"] == id)?, revision)
+}
+
+// iOS treats a leading location marker as a pin instead of a bot
+// notification. Never send it to the extension as a location payload.
+fn notice_text(view: &Value) -> String {
+    let raw = view["fallback"].as_str().unwrap_or("");
+    let line = raw.replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+        " ",
+    );
+    let text = line.trim();
+    if text.is_empty() || text.len() > 256 {
+        "New update".to_owned()
+    } else if text.starts_with("📍 Location") {
+        "Location".to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 impl Store {
@@ -56,15 +99,22 @@ impl Store {
 
     pub(crate) fn ui_alert(&self, peer: &str, id: &str, revision: i64) -> Result<()> {
         let views = self.ui_device_views(peer)?;
-        let Some(view) = visible(&views).find(|v| {
-            eligible(v, id, revision) && v["revision"] == revision && v["notify"] == true
+        let Some(view) = views.iter().find(|v| {
+            v["id"] == id
+                && v["revision"] == revision
+                && v["notify"] == true
+                && destination(&views, v, revision).is_some()
         }) else {
             return Ok(());
         };
         // The home already checked the audience. Only this account's inbox
         // subscriptions are eligible, never any of the other group members.
         let title = view["botName"].as_str().unwrap_or("Pepper");
-        let body = if view["private"] == true {
+        let text;
+        let body = if view.get("noticeFor").is_some() {
+            text = notice_text(view);
+            text.as_str()
+        } else if view["private"] == true {
             "Private update"
         } else if view["surface"] == "tab" {
             "Updated a tab"
@@ -95,7 +145,7 @@ impl Store {
         for (entry, peer, id, revision, clock) in pending {
             if self
                 .ui_device_views(&peer)
-                .is_ok_and(|views| visible(&views).any(|v| eligible(v, &id, revision)))
+                .is_ok_and(|views| resolve(&views, &id, revision).is_some())
             {
                 self.db.execute(
                     "UPDATE bot_ui_alerts SET checked=? WHERE entry=? AND checked<>?",
@@ -143,12 +193,8 @@ impl Store {
                 row.get::<_, String>(2)?,
                 row.get(3)?,
             );
-            if self
-                .ui_device_views(&peer)
-                .is_ok_and(|views| visible(&views).any(|v| eligible(v, &id, revision)))
-            {
-                return Ok(Some((peer, id)));
-            }
+            let views = self.ui_device_views(&peer)?;
+            return Ok(resolve(&views, &id, revision).map(|tab| (peer, tab.to_owned())));
         }
         // Ordinary sales posts still alert in app mode. Only resolve a
         // current inbox entry, and only to the active authorized tab.

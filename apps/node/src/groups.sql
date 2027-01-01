@@ -216,6 +216,13 @@ CREATE TABLE IF NOT EXISTS group_ui_actions(
  body TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(group_id,request),
  FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
 ) STRICT;
+-- Capture progress only at an explicit tap. Existing queued actions remain
+-- byte-for-byte valid and a later read cannot change that tap on retry.
+CREATE TABLE IF NOT EXISTS group_ui_action_cursors(
+ group_id TEXT NOT NULL, request TEXT NOT NULL, cursor INTEGER NOT NULL CHECK(cursor>=0),
+ PRIMARY KEY(group_id,request),
+ FOREIGN KEY(group_id,request) REFERENCES group_ui_actions(group_id,request) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS group_ui_notifications(
  group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
  member TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,

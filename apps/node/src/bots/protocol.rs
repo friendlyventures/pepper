@@ -52,9 +52,16 @@ fn action_error(error: anyhow::Error) -> End {
 struct Options {
     ui: bool,
     apps: bool,
+    activity: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
+}
+
+fn feedback<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -78,6 +85,16 @@ enum Request {
         view: Value,
         #[serde(default)]
         notify: bool,
+    },
+    #[serde(rename = "appNotice")]
+    AppNotice {
+        request_id: String,
+        target: String,
+        view_id: String,
+        text: String,
+        notify: bool,
+        #[serde(default, deserialize_with = "feedback")]
+        feedback: Option<Value>,
     },
     Withdraw {
         request_id: String,
@@ -332,10 +349,12 @@ pub(crate) async fn serve(
                     "unavailable" => End::Unavailable,
                     _ => End::Unauthorized,
                 })?;
+            let ui = capabilities.iter().any(|s| s == "ui.v1");
+            let apps = ui && capabilities.iter().any(|s| s == "ui.apps.v1");
             let options = Options {
-                ui: capabilities.iter().any(|s| s == "ui.v1"),
-                apps: capabilities.iter().any(|s| s == "ui.v1")
-                    && capabilities.iter().any(|s| s == "ui.apps.v1"),
+                ui,
+                apps,
+                activity: apps && capabilities.iter().any(|s| s == "ui.activity.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
@@ -407,6 +426,9 @@ async fn next(
     if options.ui
         && let Some(owner) = hub.store(hub.owner())
     {
+        if options.activity {
+            stores.push(owner.clone());
+        }
         stores.push(owner);
     }
     let bot = session.id;
@@ -421,6 +443,9 @@ async fn next(
                 .run(move |s| {
                     if index == actions {
                         return s.next_ui_action(bot);
+                    }
+                    if index == actions + 1 {
+                        return s.next_ui_seen(bot);
                     }
                     if let Some(frame) = s.next_worker_event(bot)? {
                         return Ok(Some(frame));
@@ -447,7 +472,13 @@ async fn next(
             .as_str()
             .and_then(|s| s.parse().ok())
             .ok_or(End::Unavailable)?;
-        let action = frame["kind"] == "action";
+        let action = frame["kind"] == "action" || frame["kind"] == "seen";
+        if action && !options.activity {
+            frame
+                .as_object_mut()
+                .ok_or(End::Invalid)?
+                .remove("seenCursor");
+        }
         if action && !options.apps {
             frame
                 .as_object_mut()
@@ -580,6 +611,9 @@ async fn run(
         capabilities.push("ui.v1");
         if options.apps {
             capabilities.push("ui.apps.v1");
+            if options.activity {
+                capabilities.push("ui.activity.v1");
+            }
         }
     }
     if options.edit {
@@ -681,6 +715,7 @@ async fn run(
                 .await?;
             }
             Request::Ui { .. }
+            | Request::AppNotice { .. }
             | Request::Withdraw { .. }
             | Request::Post { .. }
             | Request::Edit { .. }
@@ -690,7 +725,9 @@ async fn run(
             {
                 return Err(End::Invalid);
             }
-            command @ (Request::Ui { .. } | Request::Withdraw { .. }) => {
+            command @ (Request::Ui { .. }
+            | Request::AppNotice { .. }
+            | Request::Withdraw { .. }) => {
                 if !options.ui {
                     return Err(End::Forbidden);
                 }
@@ -698,10 +735,21 @@ async fn run(
                 let response=owner_db.run(move |s|{
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify}=>{
-                            let result=if !options.apps && crate::store::bot_ui::requires_apps(&view){
+                            let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
+                                 || (!options.activity && crate::store::bot_ui::requires_activity(&view)) {
                                 Err(Denied::Invalid.into())
                             } else {
                                 s.publish_ui(&lease,&request_id,&target,&view,notify)
+                            };
+                            (request_id,result)
+                        }
+                        Request::AppNotice{request_id,target,view_id,text,notify,feedback}=>{
+                            let result=if options.activity {
+                                let mut body=json!({"noticeFor":view_id,"text":text});
+                                if let Some(f)=feedback { body["feedback"]=f; }
+                                s.publish_app_notice(&lease,&request_id,&target,&body,notify)
+                            } else {
+                                Err(Denied::Invalid.into())
                             };
                             (request_id,result)
                         }
