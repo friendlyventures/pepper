@@ -541,6 +541,11 @@ async fn personal_tabs_follow_accounts_and_reject_old_targets() -> Result<()> {
     let update = worker.expect("accounts").await?;
     let accounts = rows(&update, "accounts")?;
     ensure!(accounts.len() == 2);
+    for account in accounts {
+        ensure!(account.as_object().is_some_and(|obj| obj.len() == 3));
+        ensure!(field(account, "senderId")?.len() == 43);
+        ensure!(field(account, "target")?.starts_with("cnp_"));
+    }
     let recipient = accounts
         .iter()
         .find(|a| a["owner"] == false)
@@ -591,10 +596,12 @@ async fn personal_tabs_follow_accounts_and_reject_old_targets() -> Result<()> {
             && event["owner"] == false
             && event.get("actorGrant").is_none()
     );
-    worker.ack(&event).await?;
+    // Account revocation must reach even a busy worker. It still needs to
+    // finish acknowledging the last event without renewing the grant.
     admin.call("assign", assign(false)).await?;
     let removed = worker.expect("accounts").await?;
     ensure!(rows(&removed, "accounts")? == [host.clone()]);
+    worker.ack(&event).await?;
     worker.write(tab.clone()).await?;
     ensure!(worker.expect("rejected").await?["code"] == "forbidden");
     admin.call("assign", assign(true)).await?;
