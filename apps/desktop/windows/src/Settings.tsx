@@ -229,7 +229,7 @@ export function Settings({ section, ...props }: PaneProps) {
 
 function Preferences({ visible, section, onSection, onProfile, onSaved, onInvitations, ref }: PaneProps) {
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, camera, appearanceSummary, notificationSummary, channel,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
@@ -287,7 +287,7 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
           </button>}
         </div>
         <div className="win-card">
-          {(pinLayout || channel.supported) && destination('chats', MessagesSquare)}
+          {destination('chats', MessagesSquare)}
           {destination('appearance', Palette, appearanceSummary)}
           {!demo && notificationSummary && destination('notifications', Bell, notificationSummary)}
           {media && destination('media', Images, media.summary)}
@@ -315,6 +315,14 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
           </div>
           {pinLayout.detail && <p>{pinLayout.detail}</p>}
         </section>}
+        <div className="win-card">
+          <label className="win-setting-row">
+            <Link />
+            <span className="win-setting-detail">{browser.title}<small id="browser-detail">{browser.detail}</small></span>
+            <input type="checkbox" role="switch" data-testid="in-app-browser" aria-label={browser.title}
+              aria-describedby="browser-detail" checked={browser.value} onChange={event => browser.onValueChange(event.target.checked)} />
+          </label>
+        </div>
         {channel.supported && <div className="win-card">
           <label className="win-setting-row">
             <Megaphone />

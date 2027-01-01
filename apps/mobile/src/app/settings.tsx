@@ -11,6 +11,7 @@ import { themeShortNames, useAppearance } from '../../appearance';
 import { settingsTitles } from '../../settingsSections';
 import { nodeConnectionLabel, relayDetail } from '../../useConnectionTitle';
 import { setDebugMode, useDebugMode } from '../../debugMode';
+import { useBrowserPreference } from '../../browserPreference';
 import { setNodeIndicator, useNodeIndicator } from '../../nodeIndicator';
 import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
@@ -51,9 +52,9 @@ export default function Settings() {
   const demo = connection === 'demo';
   const incoming = !demo && connection !== 'revoked' ? chat.incomingCalls : undefined;
   const { section, fromMenu } = useLocalSearchParams<{ section?: string; fromMenu?: string }>();
-  const chats = !!chat.setPinsAsRows || news.supported;
+  const browser = useBrowserPreference();
   const privacy = !demo || !!setHideSenderByDefault;
-  const page = section === 'appearance' || (section === 'chats' && chats)
+  const page = section === 'appearance' || section === 'chats'
     || (section === 'notifications' && !demo && (notifications || incoming))
     || (section === 'account' && privacy) || (section === 'node' && !demo) ? section : undefined;
   const { active, mode: appearanceMode, endPreview } = useAppearance();
@@ -112,6 +113,9 @@ export default function Settings() {
         note={chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined}>
         <PinLayoutPicker value={!!chat.pinsAsRows} onValueChange={chat.setPinsAsRows} />
       </MobileSettingsGroup>}
+      <View style={s.panel}>
+        <SettingSwitchRow testID="in-app-browser" icon={icon('link')} {...browser} />
+      </View>
       {news.supported && <View style={s.panel}>
         <SettingSwitchRow testID="pepper-news-switch" title="Pepper News" detail="Show new features and release notes in Chats."
           icon={icon('megaphone.fill')} value={news.subscribed} onValueChange={news.setSubscribed} />
@@ -248,7 +252,8 @@ export default function Settings() {
         </>}
       </View>
       <View style={s.panel}>
-        {chats && <>{destination('chats', 'bubble.left.and.bubble.right')}{divider}</>}
+        {destination('chats', 'bubble.left.and.bubble.right')}
+        {divider}
         {destination('appearance', 'paintpalette', appearanceMode === 'system' ? 'System' : themeShortNames[active])}
         {!demo && (notifications || incoming) && <>
           {divider}

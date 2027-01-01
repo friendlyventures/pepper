@@ -171,6 +171,16 @@ export function writeCameraQuality(mode: CameraQuality) {
   });
 }
 
+// Only store the opt-out so upgrades and new installations behave alike.
+export function readInAppBrowser() {
+  return !db.getFirstSync("SELECT 1 FROM device_flags WHERE name='system_browser'");
+}
+
+export function writeInAppBrowser(enabled: boolean) {
+  if (enabled) db.runSync("DELETE FROM device_flags WHERE name='system_browser'");
+  else db.runSync("INSERT OR IGNORE INTO device_flags (name) VALUES ('system_browser')");
+}
+
 export function readNodeIndicator() {
   return !!db.getFirstSync("SELECT 1 FROM device_flags WHERE name='node_indicator'");
 }

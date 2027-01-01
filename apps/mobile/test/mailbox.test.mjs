@@ -191,6 +191,24 @@ test('conserving mobile data is opt-in and stays with the device across accounts
   assert.equal(mail.readConserveMobileData(), false);
 });
 
+test('web links default to Pepper and respect a device opt-out before sign-in and after restart', async t => {
+  const hooks = installMocks();
+  t.after(() => { hooks.deregister(); mail.writeInAppBrowser(true); });
+  await mail.forget();
+  const before = await import('../browserPreference.ts');
+  assert.equal(before.inAppBrowserEnabled(), true);
+  before.useBrowserPreference().onValueChange(false);
+  assert.equal(before.inAppBrowserEnabled(), false);
+  await mail.remember(device);
+  await mail.forget();
+  const after = await import('../browserPreference.ts?restart');
+  assert.equal(after.inAppBrowserEnabled(), false);
+  assert.equal(after.useBrowserPreference().value, false);
+  after.useBrowserPreference().onValueChange(true);
+  assert.equal(after.inAppBrowserEnabled(), true);
+  assert.equal(mail.readInAppBrowser(), true);
+});
+
 test('the device route indicator is opt-in, independent of transfer debug and only shows a current route', async t => {
   const { useNodeIndicator, setNodeIndicator, nodeIndicatorState: state } = indicator;
   t.after(() => { setDebugMode(false); setNodeIndicator(false); });

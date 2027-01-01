@@ -305,7 +305,7 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
   SettingsProps & { ref?: React.Ref<() => boolean> }) {
   const c = useColors();
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, camera, appearanceSummary, notificationSummary, channel,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
@@ -349,10 +349,8 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
           </>}
         </SettingGroup>
         <SettingGroup>
-          {(pinLayout || channel.supported) && <>
-            {destination('chats', 'bubble.left.and.bubble.right.fill')}
-            <SettingDivider />
-          </>}
+          {destination('chats', 'bubble.left.and.bubble.right.fill')}
+          <SettingDivider />
           {destination('appearance', 'paintpalette', appearanceSummary)}
           {!demo && notificationSummary && <>
             <SettingDivider />
@@ -374,6 +372,11 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
           <PinLayoutPicker desktop pressable={MacPressable} value={pinLayout.value} onValueChange={pinLayout.onValueChange} />
           {pinLayout.detail && <Note>{pinLayout.detail}</Note>}
         </SettingGroup>}
+        <SettingGroup>
+          <View style={{ paddingVertical: 8 }}>
+            <SettingSwitchRow desktop testID="in-app-browser" icon={<SettingIcon name="link" />} {...browser} />
+          </View>
+        </SettingGroup>
         {channel.supported && <SettingGroup>
           <View style={{ paddingVertical: 8 }}>
             <SettingSwitchRow desktop testID="pepper-news" title={newsTitle} detail={newsDetail}
