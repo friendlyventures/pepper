@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { showAlert } from '../showAlert';
 
 import { botStatus, canAddBot, canSelectGroupBot, groupBotAccess } from '../bots';
@@ -181,6 +181,8 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
     .sort((a, b) => a.name.localeCompare(b.name));
   const section = picks.section(available, query);
   const sections = creating && available.some(person => person.bot);
+  const { width, fontScale } = useWindowDimensions();
+  const compact = sections && width / fontScale < 300;
   const searchLabel = sections ? 'Search contacts, bots and apps' : 'Search contacts';
   const capacity = 10 - (group ? roster.length : 1);
   const picking = creating || adding;
@@ -293,14 +295,16 @@ export function GroupEditor({ children, creating, existing, close, open, back, p
               </Pressable>}
           </View>
           {picking && available.length > 0 && <TextInput accessibilityLabel={searchLabel} style={s.field}
-            value={query} onChangeText={search} placeholder={searchLabel} placeholderTextColor={color.muted}
+            value={query} onChangeText={search} placeholder={compact ? 'Search' : searchLabel} placeholderTextColor={color.muted}
             autoCorrect={false} autoCapitalize="none" returnKeyType="search" />}
           {section.visible && <Pressable accessibilityRole="button" testID="group-bots"
             accessibilityState={{ expanded: section.expanded, disabled: pending }}
             style={({ pressed }) => [s.row, s.disclosure, pressed && base.pressed]} disabled={pending}
             onPress={() => { Keyboard.dismiss(); section.toggle(); }}>
             <Text style={[base.title, s.flex]}>{section.label}</Text>
-            {section.count ? <Text style={base.note}>{section.count} selected</Text> :
+            {section.count ? <Text style={base.note} accessibilityLabel={section.count + ' selected'}>
+              {compact ? section.count : section.count + ' selected'}
+            </Text> :
               !section.expanded && <View style={s.peeks} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 {section.bots.slice(0, 3).map(person => <View key={person.id} style={s.peek}>
                   <Avatar person={person} size={24} />
