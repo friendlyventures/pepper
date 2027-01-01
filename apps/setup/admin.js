@@ -612,8 +612,8 @@ function contacts(data, bot) {
   return el('div', 'box', accessHeading('Contacts', assigned),
     el('p', '', assigned.length ? assigned.map(person => person.name).join(', ')
       : 'Choose whose contacts include this bot. Its access settings still apply.'),
-    !bot.external && assigned.some(person => person.owner)
-      ? el('small', '', 'The owner can receive private alerts when enabled. Blocking the bot or removing it from contacts also stops alerts.') : '',
+    !bot.external && assigned.length
+      ? el('small', '', 'Blocking the bot or removing it from contacts stops personal app access and private alerts.') : '',
     el('div', 'line between',
       available.length ? button('Add to contacts', () => picker(bot, available, false, true), 'secondary') : '',
       assigned.length ? button('Remove from contacts', () => picker(bot, assigned, false, false)) : ''));
@@ -657,12 +657,11 @@ function picker(subject, choices, choosingBot, adding) {
   const title = choosingBot
     ? (adding ? 'Add a bot for ' + subject.name : 'Remove ' + choices[0].name + ' for ' + subject.name + '?')
     : (adding ? 'Add ' : 'Remove ') + subject.name + (adding ? ' to contacts' : ' from contacts');
-  const canAlertOwner = choosingBot
-    ? subject.owner && choices.some(bot => !bot.external)
-    : !subject.external && choices.some(person => person.owner);
-  const note = adding ? 'Adding this contact keeps the bot’s existing access limits on direct messages and groups.'
-    + (canAlertOwner ? ' Adding a hosted bot to the node owner’s contacts lets it send the owner private alerts if enabled.' : '')
-    : 'This only removes the contact added by your node. Existing conversations and group memberships stay in place.';
+  const hosted = choosingBot ? choices.some(bot => !bot.external) : !subject.external;
+  const note = adding ? 'The bot’s existing access limits still apply.'
+    + (hosted ? ' If enabled, a bot hosted here can provide a personal app, see app activity and send private alerts.' : '')
+    : 'This removes the contact added by your node.' + (hosted ? ' Personal app access stops.' : '')
+      + ' Existing conversations and group memberships stay in place.';
   const { options, submit } = modal(title, note, adding ? 'Add' : 'Remove', async () => {
     const selected = Array.from(options.querySelectorAll('input:checked'), input => input.value);
     await request('assign', {
@@ -747,6 +746,7 @@ function editAccess(policy, groups, save) {
       revision: policy.revision,
       directMessages: direct.checked,
       ownerAlerts: alerts.checked,
+      personalApps: personal.checked,
       groupMode: mode(),
       groups: selectedIds(),
     }));
@@ -760,7 +760,12 @@ function editAccess(policy, groups, save) {
     return input;
   }
   const direct = choice(options, 'Direct messages', 'Receive and reply to private messages.', policy.directMessages);
-  const alerts = choice(options, 'Owner alerts', 'Get alerts if this bot is in your contacts, even with direct messages off.', policy.ownerAlerts);
+  const alerts = choice(options, 'Owner alerts',
+    'Get private alerts if this bot is in your contacts. Turn on direct messages to use its app too.', policy.ownerAlerts);
+  let otherAccounts = policy.personalApps;
+  const personal = choice(options, 'Personal apps',
+    'Let other contacts on this node use the app and get private alerts. The bot sees their app activity. Requires direct messages.', otherAccounts);
+  personal.onchange = () => { otherAccounts = personal.checked; };
   const modes = el('fieldset', '', el('legend', '', 'Group access'));
   const hints = {
     all: 'Include groups owned by others.',
@@ -780,9 +785,12 @@ function editAccess(policy, groups, save) {
   const selectedIds = () => mode() === 'selected'
     ? Array.from(list.querySelectorAll('input:checked'), input => input.value) : [];
   options.onchange = () => {
+    personal.disabled = !direct.checked;
+    personal.checked = direct.checked && otherAccounts;
     list.hidden = mode() !== 'selected';
     const ids = selectedIds();
     const unchanged = direct.checked === policy.directMessages && alerts.checked === policy.ownerAlerts &&
+      personal.checked === policy.personalApps &&
       mode() === policy.groupMode && ids.length === policy.groups.length && ids.every(id => policy.groups.includes(id));
     submit.disabled = unchanged || (!list.hidden && !ids.length);
   };
@@ -937,18 +945,22 @@ function botAccess(data, bot, nodeId, relays) {
     const labels = groups.filter(row => policy.groups.includes(row.group)).map(row => row.name);
     const scope = policy.groupMode === 'selected' ? labels.join(', ') || 'No selected groups' : groupModes[policy.groupMode];
     const remoteGroups = policy.groupMode === 'all';
+    let apps = policy.directMessages && policy.ownerAlerts ? 'Owner only' : 'Off';
+    if (policy.directMessages && policy.personalApps) apps = policy.ownerAlerts ? 'All contacts' : 'Other contacts';
     shareNote.textContent = policy.directMessages
       ? remoteGroups ? 'People can ask their node owner to import this profile. Group membership still requires a separate invitation.'
         : 'On other nodes, this bot is available for direct messages only.'
       : remoteGroups ? 'Direct messages are off. Other nodes can use this bot only in groups it joins.'
         : 'Current access settings block direct messages and groups on other nodes. Sharing this link only shares the profile.';
+    if (policy.personalApps) shareNote.textContent += ' Personal apps are only available on this node.';
     access.replaceChildren(
       el('div', 'line between', el('h2', '', 'Access'), button('Edit access', edit, 'secondary')),
       el('dl', 'access-summary',
         el('dt', '', 'Direct messages'), el('dd', '', policy.directMessages ? 'On' : 'Off'),
         el('dt', '', 'Owner alerts'), el('dd', '', policy.ownerAlerts ? 'On' : 'Off'),
+        el('dt', '', 'Personal apps'), el('dd', '', apps),
         el('dt', '', 'Group access'), el('dd', '', scope)),
-      el('small', '', 'Access limits what the bot can do. Contacts, group membership and permission to post updates are managed separately.'));
+      el('small', '', 'Only people on this node with the bot in their contacts can use its app. Group membership and posting are separate.'));
     const heading = el('div', 'line between', accessHeading('Groups', members));
     panel.replaceChildren(heading);
     if (policy.groupMode === 'none') {
@@ -1033,10 +1045,10 @@ function botPage(data, { bot, token, nodeId, relays }) {
   content.append(link('‹ Bots', 'bots', 'back'),
     el('div', 'line between', title, link('Edit profile', 'edit/' + id)),
     bot.description ? el('p', '', bot.description) : '',
-    setup, permissions.access,
+    setup, permissions.access, contacts(data, bot),
     credential('Node ID', nodeId, 'Copy ID'), secret,
     relays.length ? credential('Custom relays', relays.join(','), 'Copy URLs') : '',
-    details, contacts(data, bot), permissions.panel, profileLink(id, permissions.shareNote), el('hr', ''), el('div', 'line between', pause, remove));
+    details, permissions.panel, profileLink(id, permissions.shareNote), el('hr', ''), el('div', 'line between', pause, remove));
 
   // Refresh only this bot's status and group destinations.
   const signal = view.signal;
