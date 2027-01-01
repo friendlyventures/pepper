@@ -3,6 +3,7 @@ import { Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDi
 import { colorsById, useAppearance } from '../appearance';
 import type { BotBlock, BotConversation, BotView } from '../botUi';
 import { useChat } from '../chatContext';
+import { noScrollIndicators } from '../scrollIndicators';
 import { useQuickAdd } from '../useQuickAdd';
 
 const desktop = String(Platform.OS) === 'macos';
@@ -108,7 +109,7 @@ function Suggestions({ entry, send, height, size }: {
   const visible = ends.slice(0, 4).filter(end => end <= room);
   const maxHeight = visible.at(-1) ?? Math.min(room, ends[0] ?? height * 4);
   return <View ref={frame} collapsable={false} onLayout={measure}>
-    <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight }} testID="quick-add-suggestions">
+    <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" style={{ maxHeight }} testID="quick-add-suggestions">
       {entry.suggestions.map((item, index) => <Pressable key={item.value} accessibilityRole="button"
         onLayout={e => {
           const { y, height: row } = e.nativeEvent.layout;

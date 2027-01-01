@@ -78,7 +78,7 @@ export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
   }
   return <View style={[s.strip, compact && s.compactStrip]}>
     {tab()}
-    {!!bot.tabs.length && <ScrollView horizontal ref={strip} style={{ flex: 1 }} showsHorizontalScrollIndicator={false}
+    {!!bot.tabs.length && <ScrollView {...noScrollIndicators} horizontal ref={strip} style={{ flex: 1 }}
       onLayout={e => setTabWidth(Math.min(186, e.nativeEvent.layout.width))}
       keyboardShouldPersistTaps="handled">{bot.tabs.map(tab)}</ScrollView>}
     {extras && <Pressable accessibilityLabel="All bot tabs" accessibilityRole="button"

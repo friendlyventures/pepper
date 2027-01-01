@@ -16,11 +16,7 @@ import { nodeConnectionLabel } from '../useConnectionTitle';
 
 import { themedStyles } from './theme';
 
-export const noScrollIndicators = {
-  showsHorizontalScrollIndicator: false,
-  showsVerticalScrollIndicator: false,
-} as const;
-
+export { noScrollIndicators } from '../scrollIndicators';
 export { NewsAvatar } from '../NewsAvatar';
 
 export function Mark() {
