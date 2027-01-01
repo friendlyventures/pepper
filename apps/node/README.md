@@ -160,6 +160,8 @@ A worker can opt in to receiving photos with `ownerPhotos` at sign-in. The hosti
 
 ### Optional group access and updates
 
+With Pepper Node 1.1.19 or later and an updated client, you can select bots and apps from your contacts during group creation. The node owner can authorize each one for the new group without opening access to other groups. Allowing standalone updates is a separate choice. Chat stays visible.
+
 To invite a bot, upgrade all participating nodes for group bot support. A group owner can select a bot from their contacts in **Add members**. The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
 
 You can let a bot post without a mention or reply before the worker connects. Open **Manage node → Bots** and choose a bot you host. Add it to your contacts if needed, then use **Groups** to create a private group or choose one you own. Add the bot and confirm **Allow updates** separately. Every participating node, including those of pending invitees, must support group posts.
