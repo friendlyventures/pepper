@@ -123,6 +123,7 @@ ${frame({ type: 'ack', eventId })}
 <p>For a slow reply, confirm a pending DM early with its <code>eventId</code> once you’ve saved it. Replying or acknowledging also confirms delivery. Neither marks it read.</p>
 <h3 id="typing">typing</h3>
 <p>After the <code>delivered</code> echo, send the unanswered DM’s <code>eventId</code> and <code>active: true</code>. Renew every three seconds. The indicator lasts six seconds. Set <code>active</code> to false when done.</p>
+<p>For an unanswered group mention or reply, negotiate <code>typing.group.v1</code>. Skip <code>delivered</code> and use the event ID. Only the sender’s devices on the same node can see the indicator. Reactions, app actions and background updates can’t start it.</p>
 <h3 id="notify">notify</h3>
 <p>Send a private chat message to the hosting owner with Owner alerts enabled. The bot must be assigned, active and unblocked. Omit the destination and event ID. For an alert that opens an app, use <a href="#appNotice">appNotice</a>.</p>
 ${frame({ type: 'notify', requestId: 'weather.1', text: 'Flood warning at the south entrance.' })}
@@ -256,7 +257,8 @@ ${frame({
 })}
 <p>With <code>ui.personal.v1</code>, a direct action carries <code>target</code> in place of <code>actorGrant</code>. Match the sender, target and owner flag to one current account. Skip stale events and acknowledge them. Group actions keep their actor grants.</p>
 <h3 id="ballot">A private ballot in a group</h3>
-<p>If you host Tally and have it in your contacts, choose <strong>New group → Bots and apps → Tally</strong> on an updated client with Pepper Node 1.1.19 or later. Turn on <strong>Allow updates</strong> so Tally can post the poll, then confirm. Name the group if you’re starting with just Tally. Once the group is created, select <strong>@Tally</strong> from mentions, send it and choose <strong>Create poll</strong>.</p>
+<p>If you host Tally, choose <strong>New group → Bots and apps → Tally</strong>. Name the group if you’re starting with just Tally. To add Tally to a group you already own, open <strong>Add members</strong> with Pepper Node 1.1.20 or later and an updated client. You can approve access for just that group.</p>
+<p>Turn on <strong>Allow updates</strong> so Tally can post the poll. Select <strong>@Tally</strong> from mentions in the group chat, send it and choose <strong>Create poll</strong>.</p>
 <p>In <a href="/bots#tally">Tally</a>, everyone sees the same poll. When someone taps <strong>Vote</strong>, their <code>action</code> includes a group <code>destinationId</code> and a private <code>actorGrant</code>. Check the group, question, action and revision. Use that exact grant for a keyboard visible only to the voter.</p>
 ${frame({
   type: 'ui', target: 'cua_' + 'b'.repeat(43), notify: false,

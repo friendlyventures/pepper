@@ -1,6 +1,25 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'shared-group-apps',
+    builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.54', windows: '1.1.48', linux: '1.1.25' },
+    changes: [
+      'With Pepper Node 1.1.20, you can set up an app you host when you add it to a group you own.',
+      'Choose Chat only to skip setup and open the app’s group profile when you’re ready.',
+      'Apps can offer a named tab for each list, with instant search as you type.',
+      'Press and hold or right-click an item to edit it without checking it off.',
+      'Choose a bot’s photo as the group picture to keep it in sync.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'node-group-apps', builds: { node: '1.1.20' },
+    changes: [
+      'You can approve a bot you host for one existing group you own without changing access to other groups.',
+      'An app needs separate permission to post updates in chat, even after you approve its shared tabs.',
+      'When a bot answers your group mention or reply, only your devices on the same node can see its typing indicator.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'new-group-picker',
     builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.53', windows: '1.1.47', linux: '1.1.24' },
     changes: [
