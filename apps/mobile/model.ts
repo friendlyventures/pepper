@@ -388,6 +388,7 @@ export type ChatsProps = {
   // Oldest-first inbox summaries (all messages in the in-memory demo).
   messages: Message[];
   history?: Pick<typeof import('./mailbox'), 'messageWindow' | 'locate' | 'firstUnread' | 'gallery' | 'sharedCounts' | 'sharedPage' | 'searchPage'> & {
+    latestBotNotice?: typeof import('./mailbox').latestBotNotice;
     previews?: readonly Message[];
     recentRecipients?: (accountId: string) => string[];
     pendingReadIds?: (peer: string, ids: string[]) => Set<string>;

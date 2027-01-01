@@ -5,9 +5,14 @@ import { GroupCreationError, type ChatsProps, type Message } from './model';
 
 // Keep historical events readable. Only the latest event for this seat
 // carries the invitation, even when multiple events share a timestamp.
-function latestAppNotice(messages: Message[], group: string, bot: string, row: Message) {
+function latestAppNotice(chat: ChatsProps, group: string, bot: string, row: Message) {
+  if (chat.history?.latestBotNotice) {
+    const latest = chat.history.latestBotNotice(group, bot);
+    return latest?.id === row.id && latest.sender === row.sender;
+  }
+  // The in-memory client has no history service and keeps all messages.
   let last: Message | undefined;
-  for (const m of messages) {
+  for (const m of chat.messages) {
     if (m.botNotice && m.botNoticeId === bot && m.recipient === group &&
         (!last || m.createdAt >= last.createdAt)) last = m;
   }
@@ -42,7 +47,7 @@ export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId
   const name = offer?.name || tab?.title || approval?.title || '';
   const key = command && JSON.stringify([chat.account.id, command, group?.name, member?.name, member?.bot?.operator,
     offer?.name, offer?.description, offer?.viewId, offer?.instances, offer?.creation, approval?.id, command.enabled && tab?.id]);
-  const current = !notice || (!!group && !!botId && latestAppNotice(chat.messages, group.id, botId, notice));
+  const current = !notice || (!!group && !!botId && latestAppNotice(chat, group.id, botId, notice));
   const available = current && !!group && !!member?.bot && ['connected', 'offline'].includes(member.bot.status) &&
     chat.connection !== 'revoked' && !app?.appOnly;
   const canChange = available && !!key && chat.connection === 'online' && !app?.pending && (!app?.loading || waiting);

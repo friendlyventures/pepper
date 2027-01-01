@@ -264,6 +264,10 @@ test('the newest group notice owns setup once, independent of posting and other 
   const render = row => { cursor = 0; return controls(chat, room.id, contact.id, () => {}, row); };
   assert.equal(render(a), undefined);
   assert.equal(render(b).label, 'Set up app');
+  chat.messages = [{ id: 'ordinary', recipient: room.id }];
+  chat.history = { latestBotNotice: (peer, bot) => peer === room.id && bot === contact.id ? b : null };
+  assert.equal(render(a), undefined);
+  assert.equal(render(b).label, 'Set up app');
   chat.contacts = [group(true, 'active')];
   chat.botUI = { forPeer: () => ({ tabs: [{ ...tab, groupAppRevision: 'active' }] }) };
   assert.equal(render(b), undefined);
