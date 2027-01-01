@@ -16,11 +16,11 @@ export const privacy = `
 <p>When you message a bot, its worker receives your message. If you enable voice for a bot on your node, the worker can receive recordings you send it directly. This is separate from sharing transcripts in chats.</p>
 <p>Check how the bot processes messages before sending sensitive information.</p>
 <h3 id="pepper-home">Pepper Home</h3>
-<p>With conversation memory enabled, Pepper Home keeps up to six verified results from the past 24 hours. Each owner’s private chat with each bot has its own context. Results include status checks. If only part of a request succeeds, Pepper Home remembers just the changes it verified.</p>
-<p>Send <code>/reset</code> to clear this context. Buttons tied to those results stop working. Your chat history stays intact. This doesn’t change how long providers keep data they’ve already received.</p>
-<p>Pepper Home can run locally. If you enable cloud transcription, the transcription provider receives your current audio. If you use OpenAI or another model provider to interpret commands, it receives your current text or transcript. Pepper Home doesn’t resend earlier audio or transcripts.</p>
-<p>With memory enabled, the model may also receive brief summaries of recent actions, including the device type, number of devices and outcome. It can also learn whether the last set of devices was used for lighting.</p>
-<p>For targeted searches, tool results can include the number of matches, device type and supported actions. If you enable match sharing, the model may also receive up to three relevant device display names, their types and supported actions. Exact entity IDs, state readings and the full device inventory stay local.</p>
+<p>Pepper Home runs in the node owner’s private chat. The model you choose receives the current message or voice transcript, including anything you type or say. If you enable voice, the transcriber receives the current recording.</p>
+<p>Setup requires permission to share device matches and tool details. Across all lookup attempts for one request, the model can see up to three distinct matching devices. This can include names, areas, types, states, selected readings and the names, descriptions and input limits of permitted tools.</p>
+<p>Pepper Home replaces Home Assistant identifiers in tool data with temporary references. It keeps access credentials, the full inventory and earlier recordings out of model history. Identifiers you include in a message or recording can still reach the model.</p>
+<p>Conversation memory is optional. When enabled, Pepper Home can share up to six recent turns from the last 24 hours of the owner’s private chat with this bot. After checking device identities again, it can send relevant messages, transcripts, replies, tool calls and results. This context carries across paired devices and worker restarts.</p>
+<p>Send <code>/reset</code> to clear the bot’s context and disable earlier controls. This leaves Pepper chat history, records used to prevent duplicate actions, backups and provider retention unchanged.</p>
 
 <h2>Voice and video calls</h2>
 <p>Letting a call ring or declining it doesn’t turn on your microphone or camera or send the caller your IP address for the call.</p>

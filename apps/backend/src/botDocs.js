@@ -39,7 +39,7 @@ const demos = [
   { path: '/apps', id: 'rss', icon: 'rss', title: 'Pepper RSS', label: 'Reader', terms: 'reader feeds subscribe install agent' },
   { path: '/bots', id: 'parcel', icon: 'parcel', title: 'Parcel', label: 'Tracking', terms: 'packages delivery shipping tracking' },
   { path: '/bots', id: 'tally', icon: 'tally', title: 'Tally', label: 'Polls', terms: 'group polls voting vote private ballot' },
-  { path: '/bots', id: 'ha', icon: 'home', title: 'Pepper Home', label: 'Home', terms: 'assistant voice lights thermostat confirmation' },
+  { path: '/bots', id: 'ha', icon: 'home', title: 'Pepper Home', label: 'Home', terms: 'assistant voice text review approval shortcut MCP privacy' },
 ];
 const files = 'https://docs.peppermessenger.com/bots/v1';
 

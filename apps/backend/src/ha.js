@@ -13,8 +13,8 @@ const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria
       <path d="m-33 31 33-33 33 33" stroke="#361d3b" stroke-width="5"/>
       <path d="M-6 74V57a6 6 0 0 1 12 0v17" fill="#361d3b"/>
       <g fill="#ffc45b">
-        <circle cy="24" r="5"/><rect x="-20" y="40" width="7" height="12"/><rect x="13" y="40" width="7" height="12" class="ha-lamp"/>
-        <rect x="39" y="40" width="8" height="12" class="ha-lamp"/>
+        <circle cy="24" r="5"/><rect x="-20" y="40" width="7" height="12"/><rect x="13" y="40" width="7" height="12"/>
+        <rect x="39" y="40" width="8" height="12"/>
       </g>
     </g>
   </defs>
@@ -31,11 +31,11 @@ const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria
 
 export const ha = `<section id="ha" aria-labelledby="ha-title">
   <div class="ha-about">
-    <h2 id="ha-title">Warm up with <em>Pepper Home</em></h2>
-    <p>Control your lights and heat by voice or text. With instant lighting enabled, “Turn off the kitchen light” can work right away. Use the button in the reply or say “Turn it back on.”</p>
-    <p>If several lights match, you choose which one. Pepper Home asks for confirmation before changing the temperature or operating a switch that doesn’t control a light.</p>
-    <p>The simulation needs no microphone or account. For voice commands, use Pepper Node 1.1.18 or later and a compatible client.</p>
-    <p>Cloud services are optional. <a href="/privacy.html#pepper-home">What gets shared? →</a></p>
+    <h2 id="ha-title">Ask <em>Pepper Home</em></h2>
+    <p>Ask about your home by text or voice in a private chat. Pepper Home checks the current state of devices you’ve shared through Home Assistant.</p>
+    <p>Review a change before it runs. If you approve a shortcut for a specific device, clear requests for that routine, reversible action can run right away.</p>
+    <p>Try both simulations here. They use no microphone, account or real devices. To run Pepper Home, use Pepper Node 1.1.18 or later and a compatible client.</p>
+    <p><a href="/privacy.html#pepper-home">What can the model see? →</a></p>
     <a href="https://github.com/friendlyventures/pepper-home-assistant#install-it-yourself">Set up Pepper Home ↗</a><br>
     <a href="/bots/reference#voice">Handle a voice message →</a>
   </div>
@@ -55,17 +55,18 @@ export const ha = `<section id="ha" aria-labelledby="ha-title">
           </svg>
           <span>Voice memo</span>
         </div>
-        <p>Set the living room heater to 72°F.</p>
+        <p>Make the studio sound warmer.</p>
       </div>
       <div class="ha-reply">
         <div role="status" aria-atomic="true">
-          <strong>Set temperature?</strong>
-          <p>Living room heater</p>
-          <b>68°F → 72°F</b>
-          <small>Heat set point</small>
+          <strong>Review change</strong>
+          <p>Studio speaker · Adjust
+character warm</p>
         </div>
         <div class="ha-actions" hidden></div>
       </div>
+      <p class="ha-shortcut" hidden>The owner approved this shortcut in advance.</p>
+      <button class="ha-replay" type="button" hidden>Replay example</button>
     </div>
     <div class="ha-switch" role="group" aria-label="Choose an example" hidden>
       <button type="button" aria-pressed="true">Voice memo</button>
