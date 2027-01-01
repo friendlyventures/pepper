@@ -14,6 +14,15 @@ const preferences = {
 };
 const deny = event => event.preventDefault();
 
+// Electron emits this warning before did-fail-load, even with a loadURL
+// rejection handler. Remove the destination before Node prints the warning.
+function redactNavigation(warning) {
+  if (warning.name !== 'electron' || !warning.message?.startsWith('Failed to load URL: ')) return;
+  const code = warning.message.match(/ with error: (ERR_[A-Z_]+)$/)?.[1];
+  warning.message = 'Failed to load page' + (code ? ' (' + code + ')' : '');
+  warning.stack = warning.name + ': ' + warning.message;
+}
+
 function isolate(session) {
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_page, _permission, reply) => reply(false));
@@ -58,6 +67,7 @@ async function open(owner, url, electron = require('electron')) {
   source.on('did-start-navigation', navigating);
   let page;
   let isolated;
+  process.prependListener('warning', redactNavigation);
   try {
     win.setMenu(null);
     bar.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -183,6 +193,7 @@ async function open(owner, url, electron = require('electron')) {
       isolated.webRequest.onBeforeRequest((_request, reply) => reply({ cancel: true }));
       void Promise.allSettled([isolated.closeAllConnections(), isolated.clearData()]);
     }
+    process.off('warning', redactNavigation);
   }
 }
 

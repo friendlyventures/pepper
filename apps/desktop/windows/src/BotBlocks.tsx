@@ -132,12 +132,35 @@ function Segments({ block, path, form }: {
   </div>;
 }
 
+// Give native double-click word selection a short head start. Any second
+// gesture cancels this pending click, including scrolling to another story.
+function deferHeadline(open: () => void) {
+  const controller = new AbortController();
+  function cancel() {
+    clearTimeout(timer);
+    controller.abort();
+  }
+  const timer = setTimeout(() => {
+    cancel();
+    if (!window.getSelection()?.toString()) open();
+  }, 250);
+  for (const type of ['pointerdown', 'keydown', 'scroll', 'blur']) {
+    window.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+  }
+  return cancel;
+}
+
 function Article({ block, path, form }: {
   block: Extract<BotBlock, { type: 'article' }>; path: string; form: BotForm;
 }) {
   const { title, description, image, source, url, featured } = block;
   const host = linkHost(url);
-  const start = useRef<{ x: number; y: number; top: number; url?: string } | null>(null);
+  const start = useRef<{ x: number; y: number; top: number; mouse: boolean } | null>(null);
+  const cancel = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => {
+    start.current = null;
+    cancel.current?.();
+  }, [title, url, form.blocked]);
   const open = host && url ? () => void form.press(path, { type: 'link', label: title, url }) : undefined;
   const photo = image && <Picture raw={image} layout={featured ? 'lead' : 'thumb'} />;
   const picture = photo && (open ? <button type="button" role="link" className="bb-photo"
@@ -152,27 +175,30 @@ function Article({ block, path, form }: {
             <span dir="auto" className="bb-byline">{source}</span>
           </div>
           <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}
-            role={open ? 'link' : undefined} tabIndex={open && !form.blocked ? 0 : undefined}
+            role={open ? 'link' : undefined} tabIndex={open ? (form.blocked ? -1 : 0) : undefined}
             aria-description={open ? host : undefined} aria-disabled={open ? form.blocked : undefined}
             onPointerDown={event => {
               start.current = open && !form.blocked && event.button === 0
-                ? { x: event.clientX, y: event.clientY, top: event.currentTarget.getBoundingClientRect().top, url } : null;
+                ? { x: event.clientX, y: event.clientY, top: event.currentTarget.getBoundingClientRect().top,
+                  mouse: event.pointerType === 'mouse' } : null;
             }}
             onPointerCancel={() => { start.current = null; }}
             onClick={event => {
+              if (!open || form.blocked) return;
               // Preserve native range selection. Dragging, scrolling, or replacing
               // an item during the gesture must not launch an article.
               const press = start.current;
               start.current = null;
-              if (event.detail && (!press || press.url !== url || window.getSelection()?.toString() ||
+              if (event.detail && (event.detail > 1 || !press || window.getSelection()?.toString() ||
                 Math.abs(event.currentTarget.getBoundingClientRect().top - press.top) > 4 ||
                 Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5)) return;
-              open?.();
+              if (event.detail && press?.mouse) cancel.current = deferHeadline(open);
+              else open();
             }}
             onKeyDown={event => {
               if (!open || (event.key !== 'Enter' && event.key !== ' ')) return;
               event.preventDefault();
-              if (!event.repeat) open();
+              if (!event.repeat && !form.blocked) open();
             }}>{title}</strong>
           {description && <span dir="auto" className="bb-summary">{description}</span>}
           {open && <button type="button" role="link" className="bb-story-link" dir="ltr" onClick={open}
