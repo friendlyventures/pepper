@@ -44,6 +44,12 @@ pub(crate) enum Action {
         group: String,
         title: String,
     },
+    UseBotPhoto {
+        group: String,
+        id: EndpointId,
+        bot_addition_revision: String,
+        photo_revision: String,
+    },
     SetPhoto {
         group: String,
         #[serde(deserialize_with = "Option::deserialize")]
@@ -261,7 +267,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
         }
     }
     let mut bots=db.prepare_cached(
-        "SELECT b.group_id,b.id,b.name,b.operator,b.description,b.status,coalesce(p.assigned,0),coalesce(p.blocked,0)
+        "SELECT b.group_id,b.id,b.name,b.operator,b.description,b.status,coalesce(p.assigned,0),coalesce(p.blocked,0),b.photo IS NOT NULL AND b.status NOT IN ('paused','removed')
          FROM group_bots b LEFT JOIN bot_contacts p ON b.id=p.id WHERE b.active AND (?1 IS NULL OR b.group_id=?1) ORDER BY b.group_id,b.rowid")?;
     let mut rows = bots.query([only])?;
     while let Some(row) = rows.next()? {
@@ -274,10 +280,12 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
                 id,
                 name: row.get(2)?,
             });
-            result[idx].bots.push((id,json!({
+            let mut details = json!({
                 "operator":row.get_ref(3)?.as_str()?, "description":row.get_ref(4)?.as_str()?,
                 "status":row.get_ref(5)?.as_str()?, "assigned":row.get::<_,bool>(6)?, "blocked":row.get::<_,bool>(7)?
-            })));
+            });
+            details["canUseGroupPhoto"] = json!(row.get::<_, bool>(8)?);
+            result[idx].bots.push((id, details));
         }
     }
     Ok(result)
@@ -726,7 +734,13 @@ impl Store {
             }
         }
         let mut rendered = chat.group(local);
-        if chat.creator == local {
+        if !chat.bots.is_empty() {
+            rendered["group"]["photoRevision"] = json!(self.group_photo_revision(&chat.id)?);
+            if let Some(id) = self.group_photo_source(&chat.id)? {
+                rendered["group"]["photoBot"] = json!(id);
+            }
+        }
+        if chat.creator == local || !chat.bots.is_empty() {
             rendered["group"]["botAdditionRevision"] = json!(self.bot_addition_revision(&chat.id)?);
         }
         if !chat.bots.is_empty() {
@@ -777,6 +791,12 @@ impl Store {
             }
             Action::Respond { group, accept } => self.respond_group(&group, accept)?,
             Action::Rename { group, title } => self.rename_group(&group, &title)?,
+            Action::UseBotPhoto {
+                group,
+                id,
+                bot_addition_revision,
+                photo_revision,
+            } => self.use_bot_photo(&group, id, &bot_addition_revision, &photo_revision)?,
             Action::SetPhoto { group, photo } => self.set_group_photo(&group, photo)?,
             Action::Photo { group } => {
                 let (photo, version) = self.group_photo(&group)?;

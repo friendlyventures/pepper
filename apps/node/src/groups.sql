@@ -119,6 +119,19 @@ CREATE TABLE IF NOT EXISTS group_bots(
  PRIMARY KEY(group_id,grant)
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS active_group_bot ON group_bots(group_id,id) WHERE active;
+-- Follow the exact seat. Replacing the current avatar, including
+-- on a downgraded node, cascades the link away. Mark an ended grant so
+-- reopening after a downgrade also clears its last image, even on re-add.
+CREATE TABLE IF NOT EXISTS group_avatar_sources(
+ group_id TEXT PRIMARY KEY REFERENCES group_avatars(group_id) ON DELETE CASCADE,
+ grant TEXT, epoch INTEGER NOT NULL, version INTEGER NOT NULL,
+ FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS end_group_avatar_source AFTER UPDATE OF active,status,epoch ON group_bots
+ WHEN NOT NEW.active OR NEW.status IN ('paused','removed') OR NEW.epoch<>OLD.epoch BEGIN
+ UPDATE group_avatar_sources SET grant=NULL WHERE group_id=NEW.group_id AND grant=NEW.grant
+   AND (NOT NEW.active OR NEW.status IN ('paused','removed') OR epoch<NEW.epoch);
+END;
 -- Only the creator's archive maps public destinations to bot memberships.
 CREATE TABLE IF NOT EXISTS group_bot_destinations(
  group_id TEXT NOT NULL, grant TEXT NOT NULL, destination TEXT NOT NULL UNIQUE,

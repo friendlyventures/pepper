@@ -99,6 +99,10 @@ pub(crate) enum Summary {
         // immutable group stream that those peers must be able to parse.
         #[serde(default)]
         avatar: Option<avatar::Stamp>,
+        // Signed avatar bodies on earlier nodes reject unknown fields.
+        // Some(false) also requests repair after a legacy relay or upgrade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_source: Option<bool>,
     },
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -437,6 +441,7 @@ impl Store {
                 None
             },
             avatar: Some(avatar::stamp(&self.db, g)?),
+            avatar_source: Some(self.group_photo_source(g)?.is_some()),
             revision,
             head,
             tips,
@@ -475,6 +480,7 @@ impl Store {
             ui_instances,
             bot_edit_alerts,
             avatar,
+            avatar_source,
             revision,
             head,
             tips,
@@ -577,7 +583,8 @@ impl Store {
         // original author has since left. Never go beyond a signed departure.
         let mut bytes = 256;
         if let Some(remote) = avatar
-            && let Some(snapshot) = self.avatar_for(g, head, remote, png_avatars.is_some())?
+            && let Some(snapshot) =
+                self.avatar_for(g, head, remote, png_avatars.is_some(), avatar_source)?
         {
             bytes += serde_json::to_vec(&snapshot)?.len() + 10;
             batch.avatar = Some(snapshot);
@@ -835,11 +842,13 @@ impl Store {
                     && batch.profiles.is_empty()
             );
             self.install(g, &batch.rosters)?;
+            self.refresh_bot_avatars(Some(g))?;
         } else {
             self.receive_profiles(g, peer, batch.profiles)?;
             if let Some(snapshot) = batch.avatar {
                 self.accept_avatar(g, head, peer, snapshot)?;
             }
+            self.refresh_bot_avatars(Some(g))?;
             ensure!(batch.posts.len() <= PAGE_SIZE);
             ensure!(batch.proofs.len() <= batch.posts.len());
             for proof in &batch.proofs {
