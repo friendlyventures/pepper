@@ -143,6 +143,12 @@ Paste a public link to see a preview as you write. You can send right away. Sele
 
 Pasting or sending a link, including to **Saved Messages**, may request a title, description and thumbnail. The site and its image host can see your IP address even if you remove the preview or never send. Typing, opening a chat or restoring a draft won’t start a lookup.
 
+Web links in chats, **Shared links** and bot apps open inside Pepper by default. For example, select an RSS headline, picture or **Read article**, then close the browser to return to the same story. The browser’s Back button steps through pages you’ve visited.
+
+To use a website where you’re already signed in, open the page in your usual browser from the viewer. To do that every time, turn off **Settings → Chats → In-app browser**. This choice stays on this device because each device has its own browser and sign-ins.
+
+On Android, a supported browser can use its existing sign-ins inside Pepper. On iPhone and iPad, the viewer keeps website data separate from Safari. On desktop, the viewer blocks pop-up windows and downloads. Closing it ends its temporary session. Opening a page lets the site see your IP address and the address you requested.
+
 Share a place from Google Maps or paste the link in a message. Pepper can show the name and address beneath your note or in place of a long link. Select the card to open the original link. Some Apple Maps and OpenStreetMap links work too. If the place details are unavailable or a node needs an update, you’ll still see the link.
 
 Press and hold a message or right-click it on desktop to open its menu.
