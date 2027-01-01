@@ -910,6 +910,21 @@ impl Store {
         self.ui_invoke_seen(peer, actor, action, None)
     }
 
+    pub(crate) fn ui_accepted_payload(
+        &self,
+        actor: EndpointId,
+        request: Uuid,
+    ) -> Result<Option<[u8; 32]>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT payload FROM bot_ui_actions WHERE actor=? AND request=?",
+                params![actor.to_string(), request.to_string()],
+                |r| r.get::<_, [u8; 32]>(0),
+            )
+            .optional()?)
+    }
+
     pub(crate) fn ui_invoke_seen(
         &self,
         peer: &str,
@@ -920,13 +935,7 @@ impl Store {
         let tx = self.db.unchecked_transaction()?;
         let payload = digest(&serde_json::to_vec(&(peer, &action))?);
         let request = action.request_id.to_string();
-        let prior = tx
-            .query_row(
-                "SELECT payload FROM bot_ui_actions WHERE actor=? AND request=?",
-                params![actor.to_string(), request],
-                |r| r.get::<_, [u8; 32]>(0),
-            )
-            .optional()?;
+        let prior = self.ui_accepted_payload(actor, action.request_id)?;
         if let Some(expected) = prior {
             ensure!(payload == expected, Denied::Conflict);
             return Ok(());
@@ -986,6 +995,9 @@ impl Store {
         tx.execute("INSERT INTO bot_ui_actions(event,bot,peer,actor,request,payload,scope,member,destination,created,grant_digest,frame)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",params![event,bot.to_string(),peer,actor.to_string(),request,payload,scope,live.member,dest,stamp,
                 digest(token.as_bytes()),serde_json::to_string(&frame)?])?;
+        if actor == self.account.id {
+            self.ui_interacted(peer, &action.id, stamp)?;
+        }
         if dest.starts_with("cga_") && view["surface"] == "tab" {
             tx.execute(
                 "INSERT INTO group_app_change_proofs(event,id) VALUES(?,?)",

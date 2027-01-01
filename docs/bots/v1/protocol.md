@@ -337,6 +337,12 @@ A `rejected` response includes the request ID and a code of `invalid` or `forbid
 
 ### Actions and audience
 
+When someone submits a button, menu action or form, Pepper moves the conversation up in that person's Chats. For example, adding milk to a shared list moves the group up for the shopper. It adds no unread count and sends no notification. Use [shared tab alerts](#shared-tab-alerts) separately to notify other members.
+
+The person's home node records the time of an accepted action and shares it with their paired devices as `interactedAt` on that view (Unix milliseconds). The worker cannot set this time. Opening a tab, searching locally, reading, refreshing the view or retrying the same request leaves it unchanged.
+
+For a group hosted elsewhere, the shopper's node waits for the group host to confirm acceptance before using the original submission time. A refusal, an expired request or a host too old to confirm acceptance leaves the order unchanged. Acceptance means the node queued the action for the worker. Publish the result so the shopper can see whether the change succeeded.
+
 A button sends the worker an event. Here a member has asked about milk.
 
 ```json

@@ -255,6 +255,19 @@ CREATE TABLE IF NOT EXISTS group_ui_actions(
  body TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(group_id,request),
  FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
 ) STRICT;
+-- Keep the actor's original submission time until the creator confirms it.
+-- Request digests (never input fields) fence retries after the queue drains.
+CREATE TABLE IF NOT EXISTS group_ui_submissions(
+ group_id TEXT NOT NULL, request TEXT NOT NULL, grant TEXT NOT NULL, id TEXT NOT NULL,
+ payload BLOB NOT NULL, created INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(group_id,request),
+ FOREIGN KEY(group_id,grant) REFERENCES group_bots(group_id,grant) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS group_ui_submissions_created ON group_ui_submissions(created);
+CREATE TRIGGER IF NOT EXISTS retire_ui_submissions AFTER UPDATE OF state,grant ON group_chats
+ WHEN NEW.state!='joined' OR NEW.grant!=OLD.grant BEGIN
+ DELETE FROM group_ui_submissions WHERE group_id=OLD.id;
+END;
 -- Capture progress only at an explicit tap. Existing queued actions remain
 -- byte-for-byte valid and a later read cannot change that tap on retry.
 CREATE TABLE IF NOT EXISTS group_ui_action_cursors(

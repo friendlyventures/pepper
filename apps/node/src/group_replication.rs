@@ -93,6 +93,9 @@ pub(crate) enum Summary {
         ui_tiles: bool,
         #[serde(default)]
         ui_instances: bool,
+        // Only request a positive receipt from a creator that understands it.
+        #[serde(default)]
+        ui_action_receipts: bool,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -134,6 +137,10 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    pub(crate) fn expects_ui_receipt(&self) -> bool {
+        matches!(self.ui, Some(ui::Page::Action { receipt: true, .. }))
+    }
+
     pub(crate) fn ui_request(&self) -> Option<Uuid> {
         match &self.ui {
             Some(ui::Page::Action { invoke, .. }) => Some(invoke.request_id),
@@ -432,6 +439,7 @@ impl Store {
             ui_activity: true,
             ui_tiles: true,
             ui_instances: true,
+            ui_action_receipts: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
             } else {
@@ -486,6 +494,7 @@ impl Store {
             ui_activity,
             ui_tiles,
             ui_instances,
+            ui_action_receipts,
             bot_edit_alerts,
             avatar,
             avatar_source,
@@ -747,6 +756,7 @@ impl Store {
                 ui_activity && ui_apps,
                 ui_tiles,
                 ui_instances && ui_apps,
+                ui_action_receipts,
             )?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
@@ -771,18 +781,35 @@ impl Store {
         Ok((batch, confirming))
     }
 
-    pub(crate) fn receive_group(&mut self, g: &str, peer: EndpointId, batch: Batch) -> Result<()> {
-        let authors = self.apply_group_batch(g, peer, batch)?;
+    // True requests a positive action receipt. Ordinary pages, refusals and
+    // legacy peers all keep the existing transport acknowledgement.
+    pub(crate) fn receive_group(
+        &mut self,
+        g: &str,
+        peer: EndpointId,
+        batch: Batch,
+    ) -> Result<bool> {
+        let (authors, accepted) = self.apply_group_page(g, peer, batch)?;
         self.group_messages_arrived(g, &authors);
-        Ok(())
+        Ok(accepted)
     }
 
+    #[cfg(test)]
     pub(super) fn apply_group_batch(
         &self,
         g: &str,
         peer: EndpointId,
         batch: Batch,
     ) -> Result<HashSet<Uuid>> {
+        Ok(self.apply_group_page(g, peer, batch)?.0)
+    }
+
+    fn apply_group_page(
+        &self,
+        g: &str,
+        peer: EndpointId,
+        batch: Batch,
+    ) -> Result<(HashSet<Uuid>, bool)> {
         let mut authors = HashSet::new();
         let tx = self.db.unchecked_transaction()?;
         let (state, head) =
@@ -829,12 +856,14 @@ impl Store {
                     member,
                     invoke,
                     seen_cursor,
+                    receipt,
                 } => {
                     tx.commit()?;
-                    self.ui_accept_action(g, peer, member, invoke, seen_cursor)?;
+                    let accepted = self.ui_accept_action(g, peer, member, invoke, seen_cursor)?;
+                    return Ok((authors, receipt && accepted));
                 }
             }
-            return Ok(authors);
+            return Ok((authors, false));
         }
         if let Some(profile) = batch.member_profile {
             ensure!(
@@ -908,7 +937,7 @@ impl Store {
         if !authors.is_empty() {
             self.wake_bots();
         }
-        Ok(authors)
+        Ok((authors, false))
     }
 }
 impl Hello {

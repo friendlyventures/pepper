@@ -805,9 +805,10 @@ async fn serve_group_history(db: Shared, connection: Connection) -> Result<()> {
             None => true,
         };
         if complete {
-            db.run(move |s| s.receive_group(&group, peer, batch))
+            let accepted = db
+                .run(move |s| s.receive_group(&group, peer, batch))
                 .await?;
-            send.write_all(b"ok").await?;
+            send.write_all(if accepted { b"ui" } else { b"ok" }).await?;
         } else {
             send.write_all(b"+").await?;
         }
@@ -871,10 +872,13 @@ async fn exchange_group(
             connection.close(0u32.into(), b"next page");
             return Ok(true);
         }
-        ensure!(recv.read_to_end(2).await? == b"ok");
+        let reply = recv.read_to_end(2).await?;
+        let accepted = reply == b"ui";
+        ensure!(reply == b"ok" || (accepted && batch.expects_ui_receipt()));
         if let Some(request) = batch.ui_request() {
             let group = job.hello.group.clone();
-            db.with_store(move |s| s.ui_delivered(&group, request))
+            // Wake the actor's paired devices after committing an accepted tap.
+            db.run(move |s| s.ui_delivered(&group, request, accepted))
                 .await?;
             true
         } else if let Some((grant, sequence)) = authored {

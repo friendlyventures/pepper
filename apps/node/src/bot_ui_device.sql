@@ -47,6 +47,18 @@ INSERT INTO bot_ui_activity(peer,id,event,received_ms)
  WHERE p.event>0 AND v.notify
  ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,received_ms=excluded.received_ms
  WHERE bot_ui_activity.event<excluded.event;
+-- Account-local, independent of the publication and unread clocks.
+CREATE TABLE IF NOT EXISTS bot_ui_interactions(
+ peer TEXT NOT NULL, id TEXT NOT NULL, interacted_ms INTEGER NOT NULL,
+ PRIMARY KEY(peer,id), FOREIGN KEY(peer,id) REFERENCES bot_ui_preferences(peer,id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+-- Remove account-local activity before the seat's replicas disappear.
+CREATE TRIGGER IF NOT EXISTS bot_ui_forget_interactions BEFORE UPDATE OF active,status,epoch ON group_bots
+ WHEN NOT NEW.active OR NEW.epoch<>OLD.epoch OR NEW.status NOT IN ('connected','offline') BEGIN
+ DELETE FROM bot_ui_interactions WHERE peer=OLD.group_id AND id IN
+  (SELECT id FROM group_ui_views WHERE group_id=OLD.group_id AND grant=OLD.grant);
+ DELETE FROM group_ui_submissions WHERE group_id=OLD.group_id AND grant=OLD.grant;
+END;
 -- A content position is independent of both alert revision and Chat's read
 -- receipts. Older archives start at zero without rewriting preferences.
 CREATE TABLE IF NOT EXISTS bot_ui_seen_cursors(

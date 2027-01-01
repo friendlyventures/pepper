@@ -373,19 +373,21 @@ impl Store {
             });
         }
         let mut stmt = self.db.prepare_cached(
-            "SELECT p.approved,p.alerts,p.event,p.seen,p.event=p.quiet_event,a.received_ms
+            "SELECT p.approved,p.alerts,p.event,p.seen,p.event=p.quiet_event,a.received_ms,i.interacted_ms
              FROM bot_ui_preferences p
              LEFT JOIN bot_ui_activity a ON a.peer=p.peer AND a.id=p.id AND a.event=p.event
+             LEFT JOIN bot_ui_interactions i ON i.peer=p.peer AND i.id=p.id
              WHERE p.peer=? AND p.id=?",
         )?;
         for view in &mut views {
             let id = view["id"].as_str().context("Missing bot view identifier")?;
-            let (placement, alerts, event, seen, quiet, activity): (
+            let (placement, alerts, event, seen, quiet, activity, interacted): (
                 Option<bool>,
                 Option<bool>,
                 i64,
                 i64,
                 bool,
+                Option<i64>,
                 Option<i64>,
             ) = stmt
                 .query_row(params![peer, id], |r| {
@@ -396,6 +398,7 @@ impl Store {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get(6)?,
                     ))
                 })
                 .optional()?
@@ -451,11 +454,33 @@ impl Store {
             if interactive && let Some(ms) = activity {
                 view["alertAt"] = json!(ms);
             }
+            if visible && let Some(ms) = interacted {
+                view["interactedAt"] = json!(ms);
+            }
             view["unread"] = json!(interactive && event > seen);
             view["notify"] = json!(interactive && !quiet && event == device_view_revision(view)?);
         }
         link_notices(&mut views);
         Ok(views)
+    }
+
+    // Called within the accepting transaction on the actor's home only.
+    // No alert, unread state, history entry or worker publication is involved.
+    pub(crate) fn ui_interacted(&self, peer: &str, id: &str, at: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR IGNORE INTO bot_ui_preferences(peer,id) VALUES(?,?)",
+            params![peer, id],
+        )?;
+        if self.db.execute(
+            "INSERT INTO bot_ui_interactions(peer,id,interacted_ms) VALUES(?,?,?)
+             ON CONFLICT(peer,id) DO UPDATE SET interacted_ms=excluded.interacted_ms
+             WHERE interacted_ms<excluded.interacted_ms",
+            params![peer, id, at],
+        )? > 0
+        {
+            advance(&self.db)?;
+        }
+        Ok(())
     }
 
     fn ui_seen_cursor(&self, peer: &str, id: &str, bot: &str) -> Result<i64> {
@@ -473,6 +498,10 @@ impl Store {
     // only mode keeps its baseline but retires any transient notices.
     fn ui_retire_tab(&self, peer: &str, id: &str) -> Result<()> {
         self.ui_clear_alert(peer, id)?;
+        self.db.execute(
+            "DELETE FROM bot_ui_interactions WHERE peer=? AND id=?",
+            [peer, id],
+        )?;
         self.db.execute(
             "DELETE FROM bot_ui_seen_cursors WHERE peer=? AND id=?",
             [peer, id],
@@ -642,6 +671,8 @@ impl Store {
                         action,
                         view["seenCursor"].as_i64(),
                     )?;
+                    // Return the post-commit views with the new device revision.
+                    views = self.ui_device_views(&peer)?;
                 } else {
                     self.ui_remote_invoke(&peer, action)?;
                 }
@@ -763,6 +794,85 @@ mod tests {
     fn dashboard() -> Value {
         json!({"id":"dashboard","surface":"tab","title":"Sales","fallback":"View sales",
                "blocks":[{"type":"text","text":"Today"}]})
+    }
+
+    #[test]
+    fn own_app_interaction_is_immediate_paired_and_never_an_alert() -> Result<()> {
+        let (root, store, hub, session) = bot_messages::tests::fixture()?;
+        let peer = session.id.to_string();
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let mut view = json!({"id":"list","surface":"tab","title":"Groceries","fallback":"List",
+            "blocks":[{"type":"button","actionId":"add","label":"Add"}]});
+        store.publish_ui(&session, &"a".repeat(64), "owner", &view, false)?;
+        let id = store.ui_device_views(&peer)?[0]["id"].clone();
+        let select = json!({"action":"select","peer":peer,"id":id,"seq":1});
+        let open = store.bot_ui_request(&phone, serde_json::from_value(select)?)?;
+        assert!(open["views"][0].get("interactedAt").is_none());
+        let before = store.sync_device(&laptop, 0)?;
+        let tap = json!({"action":"invoke","peer":peer,"id":id,"revision":1,"actionId":"add",
+            "requestId":Uuid::new_v4(),"fields":{}});
+        let mut invalid = tap.clone();
+        invalid["actionId"] = json!("unknown");
+        assert!(
+            store
+                .bot_ui_request(&phone, serde_json::from_value(invalid)?)
+                .is_err()
+        );
+        assert!(
+            store.ui_device_views(&peer)?[0]
+                .get("interactedAt")
+                .is_none()
+        );
+        let start = now();
+        let result = store.bot_ui_request(&phone, serde_json::from_value(tap.clone())?)?;
+        let at = result["views"][0]["interactedAt"].as_i64().unwrap();
+        assert!((start..=now()).contains(&at));
+        assert_eq!(result["views"][0]["unread"], false);
+        assert_eq!(result["views"][0]["notify"], false);
+        assert!(result["views"][0].get("alertAt").is_none());
+        let after = store.sync_device(&laptop, 0)?;
+        assert_eq!(before.cursor, after.cursor);
+        assert_ne!(before.bot_ui_revision, after.bot_ui_revision);
+        assert_eq!(json!(after.bot_ui_revision), result["revision"]);
+        let sync = json!({"action":"sync","peer":peer});
+        let second = store.bot_ui_request(&laptop, serde_json::from_value(sync.clone())?)?;
+        assert_eq!(second["views"], result["views"]);
+        assert_eq!(second["revision"], result["revision"]);
+        let replay = store.bot_ui_request(&phone, serde_json::from_value(tap.clone())?)?;
+        assert_eq!(replay, result);
+        view["title"] = json!("Updated");
+        store.publish_ui(&session, &"b".repeat(64), "owner", &view, false)?;
+        let seen = json!({"action":"seen","peer":peer,"id":id,"revision":2});
+        store.bot_ui_request(&laptop, serde_json::from_value(seen)?)?;
+        drop(store);
+        let mut store = Store::open(&root.path().join("archive"), None)?;
+        store.bots = Some(hub);
+        let cold = store.bot_ui_request(&laptop, serde_json::from_value(sync)?)?;
+        assert_eq!(cold["views"][0]["interactedAt"], at);
+        assert_eq!(cold["views"][0]["unread"], false);
+        assert_eq!(
+            store.bot_ui_request(&phone, serde_json::from_value(tap.clone())?)?["revision"],
+            cold["revision"]
+        );
+        let mut next = tap;
+        next["requestId"] = json!(Uuid::new_v4());
+        assert!(
+            store
+                .bot_ui_request(&phone, serde_json::from_value(next.clone())?)
+                .is_err()
+        );
+        next["revision"] = json!(2);
+        let again = store.bot_ui_request(&phone, serde_json::from_value(next)?)?;
+        assert!(again["views"][0]["interactedAt"].as_i64().unwrap() > at);
+        store.withdraw_ui(&session, &"c".repeat(64), "owner", "tab", "list")?;
+        store.publish_ui(&session, &"d".repeat(64), "owner", &view, false)?;
+        assert!(
+            store.ui_device_views(&peer)?[0]
+                .get("interactedAt")
+                .is_none()
+        );
+        Ok(())
     }
 
     #[test]
