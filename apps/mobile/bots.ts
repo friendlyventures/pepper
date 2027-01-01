@@ -37,6 +37,15 @@ export function canSendBotPhoto(person: Person) {
     !!person.bot.accessRevision && !botSendError(person);
 }
 
+export function canSendBotVoice(person: Person) {
+  return !person.group && !person.saved && person.bot?.ownerVoice === true &&
+    !!person.bot.accessRevision && !botSendError(person);
+}
+
+export function botVoiceNotice(person: Person) {
+  return `${person.name} receives this recording. Its operator may process it outside Pepper.`;
+}
+
 // Hosting authority is explicit, independent of whether the bot can receive messages.
 export function editableBotVersion(person?: Person) {
   if (!person?.bot || person.deleted || person.saved || person.group || person.bot.status === 'removed') return;

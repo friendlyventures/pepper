@@ -3,6 +3,7 @@ export type GroupBotPosting = { grant: string; destinationId: string | null };
 export type BotProfile = {
   // Advertised only on the hosting owner's direct contact, never a group seat.
   ownerPhotos?: boolean;
+  ownerVoice?: boolean;
   profileVersion?: number;
   posting?: GroupBotPosting;
   operator: string;

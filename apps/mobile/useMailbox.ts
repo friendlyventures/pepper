@@ -32,7 +32,7 @@ import { botBadges } from './botBadges';
 import { isGroupId, peerId } from './groups';
 import { describeRequest, type PendingContact } from './groupContact';
 import { staticLocationBody } from './location';
-import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, editableBotVersion, groupBotPosting } from './bots';
+import { botProfileConflict, canAddBot, canReactToMessage, canSendBotPhoto, canSendBotVoice, editableBotVersion, groupBotPosting } from './bots';
 import { createForwarder, ForwardRejected, type ForwardRequest } from './forwarding';
 import { clearGifCache } from './inlineGif';
 import { clearShareTargets, donateShare } from './shares';
@@ -1104,9 +1104,10 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             setData(mail.snapshot());
             continue;
           }
-          if (draft.image && draft.accessRevision) {
+          if ((draft.image || draft.attachment) && draft.accessRevision) {
             const contact = mail.directContact(draft.recipient);
-            if (!contact || !canSendBotPhoto(contact) || contact.bot?.accessRevision !== draft.accessRevision) {
+            if (!contact || contact.bot?.accessRevision !== draft.accessRevision ||
+                (draft.image ? !canSendBotPhoto(contact) : draft.attachment?.kind !== 'voice' || !canSendBotVoice(contact))) {
               mail.markFailed(draft.id, true);
               setData(mail.snapshot());
               continue;

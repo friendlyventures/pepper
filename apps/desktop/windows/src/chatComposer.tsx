@@ -5,7 +5,7 @@ import { DraftLink } from './DraftLink';
 import { Glass } from './Glass';
 import { useBotKeyboard, type BotApp } from '../../shared/useBotApp';
 import { KeyboardButton, BotKeys } from './BotApp';
-import { canSendBotPhoto } from '../../../mobile/bots';
+import { canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
 import { botAudience, botMediaError } from '../../shared/botContacts';
 import { isDocumentDrop } from '../../shared/documentDrop';
 import { useChat } from '../../../mobile/chatContext';
@@ -98,6 +98,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
   useLayoutEffect(() => () => pickingMedia.current?.abort(), []);
   const preparing = picking || media.preparing;
   const [recording, setRecording] = useState(false);
+  const recordingRevision = useRef<string | undefined>(undefined);
   const callAudio = useContext(CallAudio);
   const options = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -195,7 +196,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
 
   function removeAttachment() {
     discardDraftFile(draft.attachment);
-    update({ attachment: undefined });
+    update({ attachment: undefined, botVoiceRevision: undefined });
   }
 
   function closeQuality() {
@@ -251,12 +252,18 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
     return () => window.removeEventListener('keydown', escape, true);
   });
 
-  const mic = chooseAttachment && !value && !callAudio && !attachment && !recording && !editing &&
+  const supportsVoice = !!sendAttachment && (!peer.bot || canSendBotVoice(peer));
+  const botRecording = !!peer.bot && !editing && !value && (recording || attachment?.kind === 'voice');
+  useLayoutEffect(() => {
+    if (recording && (!supportsVoice || recordingRevision.current !== peer.bot?.accessRevision)) setRecording(false);
+  }, [recording, supportsVoice, peer.bot?.accessRevision]);
+  const mic = supportsVoice && !images?.length && !value && !callAudio && !attachment && !recording && !editing &&
     !preparing && !saving && !quality && !suggestions.composing && !peer.deleted;
   function record() {
     options.current?.close();
     stop();
     report('');
+    recordingRevision.current = peer.bot?.accessRevision;
     setRecording(true);
   }
 
@@ -408,7 +415,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
       const singlePhoto = images?.length === 1 && !images[0].kind && !sent.replyTo && !!stripView;
       launch({ sent, source: origin.getBoundingClientRect(), reply, link, image: !!images?.length, singlePhoto, poster,
         offset: attachment ? 0 : field.scrollTop });
-      update({ text: '', mentions: undefined, reply: undefined, images: undefined, botPhotoRevision: undefined, attachment: undefined });
+      update({ text: '', mentions: undefined, reply: undefined, images: undefined, botPhotoRevision: undefined, botVoiceRevision: undefined, attachment: undefined });
       stop();
     } catch (cause) {
       if (input.current) report(media.items.length && cause instanceof Error ? cause.message : 'Couldn’t send this message. Your draft is still here.');
@@ -473,7 +480,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
         remove={i => update({ botPhotoRevision: undefined, images: images.filter((_, index) => i !== index) })}/>}
       {recording && <VoiceRecorder focused={focused && !obscured} finish={(clip, reason) => {
         setRecording(false);
-        if (clip) update({ attachment: clip });
+        if (clip) update({ attachment: clip, botVoiceRevision: recordingRevision.current });
         if (reason) report(reason);
         if (focused && !obscured) input.current?.focus({ preventScroll: true });
       }}/>}
@@ -493,7 +500,8 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
         {gifs.active && value.length === 5 && <div aria-hidden className="chat-gif-hint"><span>{value}</span>Search GIFs</div>}
         <textarea ref={input} rows={1} autoFocus={!bot.panel}
           onPointerDown={() => keys.pick(undefined)} aria-label={editing ? editLabel : 'Message'} data-media-paste=""
-          readOnly={saving || media.preparing || gifs.sending} value={value} placeholder={caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
+          readOnly={saving || media.preparing || gifs.sending || botRecording} value={value}
+          placeholder={botRecording ? '' : caption || attachment || recording || (peer.bot && images?.length) ? 'Caption' : 'Message'}
           {...suggestions.field} onBlur={() => { flush(); suggestions.field.onBlur(); stop(); }}
           onInput={e => {
             const event = e.nativeEvent as InputEvent;

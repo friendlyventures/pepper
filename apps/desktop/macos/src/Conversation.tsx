@@ -2,7 +2,7 @@ import { useSearchActions, type PublishSearchActions } from '../../shared/search
 import { botAudience, botMediaError, deliveryCaption } from '../../shared/botContacts';
 import { closeGap, DeletionMotion } from '../../shared/deletionMotion';
 import { BotIntro, BotNotice } from '../../shared/native/Bots';
-import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
+import { botSendError, canReactToMessage, canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Clipboard, DeviceEventEmitter, Easing, Image, NativeModules, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type NativeScrollEvent, type ScrollViewProps, type ViewProps } from 'react-native';
 
@@ -1200,6 +1200,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
   // hides the plus button, but must not rewrap the whole transcript.
   const supportsPhotos = !!canSendImages && !!sendPhotos && !peer.deleted && (!peer.bot || canSendBotPhoto(peer));
   const supportsAttachments = !!sendAttachment && !peer.deleted && !peer.bot;
+  const supportsVoice = supportsAttachments || (!!sendAttachment && canSendBotVoice(peer));
   const update = useCallback((next: Draft) => {
     setDraft(next);
     setError('');
@@ -1210,10 +1211,12 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
       discardDraft(attachment);
       return setError('Remove the existing attachment first.');
     }
-    update({ ...current, attachment });
+    update({ ...current, attachment, botVoiceRevision: peer.bot?.accessRevision });
     if (focused) field.current?.focus();
-  }, [drafts, focused, peer.id, update]);
-  const attachment = useAttachmentComposer(active && supportsAttachments && !picked.active, focused, !!chat.canSendLargeFiles, stageAttachment, setError);
+  }, [drafts, focused, peer.id, peer.bot?.accessRevision, update]);
+  const attachment = useAttachmentComposer(active && supportsVoice && !picked.active, focused, !!chat.canSendLargeFiles,
+    stageAttachment, setError, peer.bot?.accessRevision);
+  const botRecording = !!peer.bot && !editing && !value && (!!attachment.phase || draft.attachment?.kind === 'voice');
   const photosEnabled = supportsPhotos && !picked.active && !editing && !draft.attachment && !attachment.phase && !media.preparing;
   const command = !peer.bot && !editing && !draft.attachment && !attachment.phase && gifQuery(value) !== null;
   const allowGif = !peer.bot && !!chat.canSendVideos && photosEnabled && !draft.images?.length;
@@ -1427,8 +1430,9 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
   // may receive a drop, even when the previous chat is still animating out.
   const { composerID, preparing, canAttach, hovering } =
     usePhotoAttachments(peer, drafts, update, setError, active && !forwarding && photosEnabled && !command, attachment.takeDrop);
-  const canAddFile = active && !picked.active && supportsAttachments && !command && !draft.attachment && !attachment.phase &&
+  const canAddMedia = active && !picked.active && !command && !draft.attachment && !attachment.phase &&
     !draft.images?.length && !preparing;
+  const canAddFile = canAddMedia && supportsAttachments;
   const busy = preparing || !!attachment.phase || media.preparing;
   const keys = useBotKeyboard(bot, !botError && !editing && !draft.reply && !draft.images?.length &&
     !draft.attachment && !value && !busy && !picked.active && !searchActive, focused && active && !obscured);
@@ -1462,7 +1466,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
     const current = drafts.get(peer.id);
     if (!current?.attachment || current.attachment !== draft.attachment) return;
     discardDraft(current.attachment);
-    update({ ...current, attachment: undefined });
+    update({ ...current, attachment: undefined, botVoiceRevision: undefined });
     field.current?.focus();
   }
 
@@ -2056,7 +2060,8 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
             {/* NSTextView skips JS key handling during IME composition. */}
             <TextInput testID="composer" nativeID="pepper-composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && !underMenu && (!searchActive || !!editing)} multiline
               onLayout={prepareEditor} caretHidden={!!emptyGlass}
-              {...editorText(value, mentions, peer, account)} editable={active && !saving && !media.preparing} placeholder={flight ? '' : editing?.image || editing?.attachment ||
+              {...editorText(value, mentions, peer, account)} editable={active && !saving && !media.preparing && !botRecording}
+              placeholder={flight || botRecording ? '' : editing?.image || editing?.attachment ||
                 (!editing && (draft.attachment || (peer.bot && draft.images?.length))) ? 'Caption' : 'Message'}
               accessibilityLabel={editing ? editTitle(editing) : 'Message'}
               accessibilityHint={emoji.menu ? 'Arrow keys to choose an emoji, Return or Tab to insert, Escape to dismiss' :
@@ -2124,7 +2129,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               <Glyph name="xmark" size={16} color={c.primary} />
             </GlassButton> : command ? <GlassButton label="Cancel GIF search" onPress={cancelGif} style={circle}>
               <Glyph name="xmark" size={16} color={c.muted} />
-            </GlassButton> : canAddFile && attachment.canRecord && !value && !editing && !forwarding && !flight ?
+            </GlassButton> : canAddMedia && supportsVoice && attachment.canRecord && !value && !editing && !forwarding && !flight ?
               <GlassButton label="Record Voice Message" onPress={attachment.record} style={circle}>
                 <Glyph name="mic.fill" size={17} color={c.primary} />
               </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}

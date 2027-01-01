@@ -8,7 +8,7 @@ import { isGroupId, peerId } from './groups';
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
 import { cachedAppOnly } from './botUiSession';
-import { botSendError, canSendBotPhoto, editableBotVersion } from './bots';
+import { botSendError, canSendBotPhoto, canSendBotVoice, editableBotVersion } from './bots';
 import { trimMentions, validMentions } from './mentions';
 import { validDisplayName } from './pairing';
 import { bioError } from './profileBio';
@@ -1453,8 +1453,14 @@ export function enqueue(device: Device, peer: string, text: string, replyTo?: Me
     if (person?.bot) {
       const reason = botSendError(person);
       if (reason) throw new Error(reason);
-      if (media && !canSendBotPhoto(person)) throw new Error(`${person.name} only accepts text messages.`);
-      if (media?.kind !== undefined || media?.motionSize !== undefined) throw new Error(`Choose a still photo for ${person.name}.`);
+      if (media?.kind === 'voice') {
+        if (!canSendBotVoice(person)) throw new Error('Voice messages aren’t available in this chat.');
+        if (text.trim()) throw new Error('Send the recording and text separately.');
+      } else if (media) {
+        if (!canSendBotPhoto(person)) throw new Error(canSendBotVoice(person)
+          ? 'Only voice messages and text are available in this chat.' : `${person.name} only accepts text messages.`);
+        if (media.kind !== undefined || media.motionSize !== undefined) throw new Error(`Choose a still photo for ${person.name}.`);
+      }
       accessRevision = person.bot.accessRevision;
       if (!accessRevision) throw new Error('Reconnect to refresh your bot contact.');
     }

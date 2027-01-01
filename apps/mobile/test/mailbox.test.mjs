@@ -2080,7 +2080,7 @@ test('only an opted-in owner DM can queue one still photo with or without a capt
   assert.throws(() => mail.enqueuePhotos(device, scout.id, '', undefined, [photo]), /only accepts text/);
   assert.ok(mail.applyPage(device, photoBotPage));
   assert.throws(() => mail.enqueuePhotos(device, scout.id, '', undefined, [photo, photo]), /one photo/);
-  for (const kind of ['video', 'gif', 'file', 'voice']) {
+  for (const kind of ['video', 'gif', 'file']) {
     assert.throws(() => mail.enqueue(device, scout.id, '', undefined, { ...photo, kind }), /still photo/);
   }
   assert.equal(mail.nextDraft(), undefined);
@@ -2098,6 +2098,39 @@ test('only an opted-in owner DM can queue one still photo with or without a capt
     mail.accepted(device, message);
   }
   assert.equal(mail.nextDraft(), undefined);
+});
+
+test('only an opted-in bot receives voice and a later grant cannot authorize an old recording', async () => {
+  const size = 32044;
+  const voice = { kind: 'voice', durationMs: 1000, size, jpeg: Buffer.alloc(size).toString('base64') };
+  const home = { ...scout, name: 'Pepper Home', bot: { ...scout.bot, ownerVoice: true } };
+  const latest = { ...botPage, canSendAttachments: true, contacts: [peer, home] };
+  mail.applyPage(device, { ...photoBotPage, canSendAttachments: true });
+  assert.throws(() => mail.enqueue(device, home.id, '', undefined, voice), /Voice messages/);
+  mail.applyPage(device, latest);
+  assert.throws(() => mail.enqueue(device, home.id, 'Caption', undefined, voice), /separately/);
+  assert.throws(() => mail.enqueue(device, home.id, '', undefined, photo), /Only voice messages/);
+  const first = mail.enqueue(device, home.id, '', undefined, voice);
+  respond = ({ path, body }) => {
+    assert.equal(path, '/v1/messages/image');
+    assert.deepEqual(body, { peer: home.id, accessRevision: 'one', body: '', submissionId: first.id, image: voice });
+    return { status: 200, body: { message: { ...first, id: 'sent', status: 'saved' } } };
+  };
+  const { message } = await api.submit(device, mail.nextDraft());
+  mail.accepted(device, message);
+  const second = mail.enqueue(device, home.id, '', undefined, voice);
+  const rotated = { ...latest, contacts: [peer, { ...home, bot: { ...home.bot, accessRevision: 'two' } }] };
+  mail.applyPage(device, rotated);
+  const writes = [];
+  respond = ({ path }) => {
+    if (path.startsWith('/v1/messages')) writes.push(path);
+    return { status: 200, body: rotated };
+  };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.deepEqual(writes, []);
+  const history = mail.messageWindow(home.id, { before: 50, after: 0 }).messages;
+  assert.equal(history.find(m => m.id === second.id)?.status, 'failed');
 });
 
 test('withdrawing bot photo support stops queued uploads without blocking text', async () => {

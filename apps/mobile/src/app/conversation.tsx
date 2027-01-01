@@ -48,7 +48,7 @@ import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
-import { botDelivery, botSendError, botStatus, canSendBotPhoto } from '../../bots';
+import { botDelivery, botSendError, botStatus, botVoiceNotice, canSendBotPhoto, canSendBotVoice } from '../../bots';
 import { BotInfo } from '../../screens/Bots';
 import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../../screens/GroupPortrait';
 import { DateCell, DateGeometry, DaySeparator, FloatingDate, useTranscriptDates } from '../../screens/TranscriptDates';
@@ -1416,9 +1416,11 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const { bottom } = useScreen();
   const [dockHeight, setDockHeight] = useState(actionSize + 2 * composerPadding + bottom);
   const allowMedia = writable && !contact.bot;
+  const allowVoice = writable && (!contact.bot || canSendBotVoice(contact));
   const allowPhotos = writable && (!contact.bot || canSendBotPhoto(contact)) && !!canSendImages && !!sendPhotos;
   const [sendError, setError] = useState('');
-  const file = useAttachmentDraft(allowMedia, !!chat.canSendLargeFiles, setError);
+  const file = useAttachmentDraft(allowVoice, !!chat.canSendLargeFiles, setError, contact?.bot?.accessRevision);
+  const botRecording = !!contact?.bot && file.active;
   const gifMode = allowMedia && !searching && !picks && !editing && !file.active && gifQuery(text) !== null;
   const latestRow = history.rows.at(-1);
   const profile = useProfileVisit(input, peerTyping, latestRow && albumKey(latestRow));
@@ -1806,7 +1808,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   }
 
   const canSend = writable && !gifMode && !file.pending &&
-    (file.ready ? allowMedia && !!chat.sendAttachment : photos.length ? allowPhotos && !stalePhoto : text.trim().length > 0);
+    (file.ready ? (file.ready.kind === 'voice' ? allowVoice : allowMedia) && !!chat.sendAttachment : photos.length ? allowPhotos && !stalePhoto : text.trim().length > 0);
   async function submit() {
     if (exportTask.current || !canSend || !draft.canSubmit()) return;
     // Capture pending typed shortcuts before any asynchronous media export.
@@ -1919,7 +1921,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     : exporting ? <ComposerAction leading={leading} testID="cancel-media-export" label="Cancel media preparation" name="xmark"
       onPress={() => exportTask.current?.abort()} />
     : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
-    : allowMedia && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
+    : allowVoice && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
       ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="mic"
         disabled={!interactive} onPress={() => void file.attach('voice')} />
       : null;
@@ -2003,6 +2005,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             <>
               <View style={rail ? protectedArea : s.column}>
                 {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
+                {botRecording && <Text style={s.notice}>{botVoiceNotice(contact)}</Text>}
                 {stalePhoto ? <Text style={s.notice}>Bot access changed. Remove the photo and attach it again.</Text>
                 : contact.bot && (draft.active || slots.length > 0) && <Text style={s.notice}>
                   {allowPhotos ? `Photos go to ${contact.name}.` : 'Remove the photo to send a text message.'}
@@ -2060,7 +2063,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         changeQuality={(ids, choice) => { draft.changeQuality(ids, choice); setError(''); }}
                         flightIndex={flightIndex} thumbnail={thumbnail} remove={draft.remove} setPreviewing={draft.setPreviewing} />}
                       <View style={[s.inputRow, expandEditor && (leading ? { marginLeft: capsuleSpace } : { marginRight: capsuleSpace }),
-                        !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
+                        (!!file.pending || botRecording) && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
                         const height = event.nativeEvent.layout.height;
                         if (height && !text && !idleHeight) setIdleHeight(height);
                         // Only a full-height draft needs its own vertical pan.

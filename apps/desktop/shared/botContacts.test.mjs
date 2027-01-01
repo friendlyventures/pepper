@@ -72,6 +72,21 @@ test('only a current owner grant permits a single photo, with or without a capti
   assert.equal(botMediaError(bot, { text: 'hello' }), undefined);
 });
 
+test('a bot voice draft stays bound to its original owner grant', () => {
+  const home = { ...bot, name: 'Pepper Home', bot: { ...bot.bot, ownerVoice: true } };
+  const draft = { text: '', attachment: { kind: 'voice' }, botVoiceRevision: 'first' };
+  assert.equal(botMediaError(home, draft), undefined);
+  assert.match(botAudience(home, draft), /Pepper Home receives this recording/);
+  for (const change of [{ ownerVoice: false, ownerPhotos: true }, { accessRevision: 'new' }, { blocked: true }, { assigned: false }]) {
+    assert.ok(botMediaError({ ...home, bot: { ...home.bot, ...change } }, draft));
+  }
+  for (const recipient of [human, group, { ...home, saved: true }]) assert.ok(botMediaError(recipient, draft));
+  assert.ok(botMediaError(home, { ...draft, text: 'Caption' }));
+  assert.ok(botMediaError(home, { ...draft, attachment: { kind: 'file' } }));
+  assert.ok(botMediaError(home, { ...draft, botVoiceRevision: undefined }));
+  assert.equal(botMediaError(human, { attachment: { kind: 'voice' } }), undefined);
+});
+
 test('bot delivery distinguishes pending and expired sends without showing human read receipts', () => {
   assert.equal(deliveryCaption(bot, { status: 'queued' }, 'Sending'), 'Sending');
   assert.equal(deliveryCaption(bot, { status: 'saved' }, 'Sent'), 'Sent');
