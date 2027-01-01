@@ -498,3 +498,119 @@ async fn actions_and_private_replies_belong_to_the_actor_across_devices() -> Res
     api(&owner, UI, stale, 409).await?;
     Ok(())
 }
+
+// One consumer, two independent local users and a second device for the guest.
+// A grant may rotate, but the worker must still recognize the returning user.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn personal_tabs_follow_accounts_and_reject_old_targets() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("node");
+    let (_relay, addr) = launch(Command::new(BIN).arg("relay"), "--bind").await?;
+    let relay: RelayUrl = format!("http://{addr}").parse()?;
+    let relays = Relays::configured(vec![relay.clone()]).map_err(anyhow::Error::msg)?;
+    let (_node, ui) = start(&data, &relay, Some(true)).await?;
+    let grant = setup(ui, 200).await?;
+    let public = Phone::connect(&relay, field(&grant, "id")?, "").await?;
+    let (owner, _) = public.enroll(&relay, &grant, "Owner").await?;
+    let invite = owner.call(INVITE, json!({}), 200).await?;
+    let (guest, key) = public.enroll(&relay, &invite, "Guest").await?;
+    let paired = public.recover(&relay, &key, &guest).await?;
+    let id = owner.link.remote_id();
+    let admin = disposable_admin(ui, &data, id).await?;
+    let pilot = Pilot::create(&admin, id).await?;
+    let peer = pilot.bot.to_string();
+    let assign = |enabled: bool| json!({"id":pilot.bot,"people":[guest.link.remote_id()],"assigned":enabled});
+    pilot.assign(&admin, true).await?;
+    admin.call("assign", assign(true)).await?;
+    let detail = pilot.detail(&admin).await?;
+    let auth = json!({"type":"auth","token":field(&detail, "token")?,
+        "capabilities":["ui.v1","ui.apps.v1","ui.activity.v1","ui.personal.v1"]});
+    let mut worker = Bot::authenticate(&relays, id, auth.clone()).await?;
+    ensure!(
+        rows(&worker.expect("ready").await?, "capabilities")?.contains(&json!("ui.personal.v1"))
+    );
+    let initial = worker.expect("accounts").await?;
+    let accounts = rows(&initial, "accounts")?;
+    ensure!(accounts.len() == 1 && accounts[0]["owner"] == true);
+    let mut access = admin.call("bot-access", json!({"id":pilot.bot})).await?;
+    access["id"] = json!(pilot.bot);
+    access["personalApps"] = json!(true);
+    admin.call("set-bot-access", access).await?;
+    let mut worker = Bot::authenticate(&relays, id, auth).await?;
+    worker.expect("ready").await?;
+    let update = worker.expect("accounts").await?;
+    let accounts = rows(&update, "accounts")?;
+    ensure!(accounts.len() == 2);
+    let recipient = accounts
+        .iter()
+        .find(|a| a["owner"] == false)
+        .context("guest missing")?;
+    let host = accounts
+        .iter()
+        .find(|a| a["owner"] == true)
+        .context("owner missing")?;
+    ensure!(recipient["senderId"] != host["senderId"] && recipient["target"] != host["target"]);
+    let target = field(recipient, "target")?;
+    let mut tab = publish(target, "tab", "schedule");
+    tab["view"]["cursor"] = json!(7);
+    published(&mut worker, &tab).await?;
+    let mut own = publish(field(host, "target")?, "tab", "schedule");
+    own["view"]["title"] = json!("Private calendar");
+    own["requestId"] = tab["requestId"].clone();
+    published(&mut worker, &own).await?;
+    let guest_page = snapshot(&guest, &peer).await?;
+    let v = view(&guest_page, "schedule")?;
+    ensure!(
+        v["title"] == "Departures"
+            && view(&snapshot(&owner, &peer).await?, "schedule")?["title"] == "Private calendar"
+    );
+    api(
+        &paired,
+        UI,
+        json!({"action":"seen","peer":peer,"id":v["id"],"revision":v["revision"]}),
+        200,
+    )
+    .await?;
+    let seen = worker.expect("event").await?;
+    ensure!(
+        seen["kind"] == "seen"
+            && seen["seenCursor"] == 7
+            && seen["senderId"] == recipient["senderId"]
+            && seen["target"] == target
+            && seen["owner"] == false
+    );
+    worker.ack(&seen).await?;
+    ensure!(view(&snapshot(&guest, &peer).await?, "schedule")?["seenCursor"] == 7);
+    let invoke = json!({"action":"invoke","peer":peer,"id":v["id"],"revision":v["revision"],"requestId":Uuid::new_v4(),"actionId":"vote","fields":{"time":"am"}});
+    api(&guest, UI, invoke, 200).await?;
+    let event = worker.expect("event").await?;
+    ensure!(
+        event["kind"] == "action"
+            && event["senderId"] == recipient["senderId"]
+            && event["target"] == target
+            && event["owner"] == false
+            && event.get("actorGrant").is_none()
+    );
+    worker.ack(&event).await?;
+    admin.call("assign", assign(false)).await?;
+    let removed = worker.expect("accounts").await?;
+    ensure!(rows(&removed, "accounts")? == [host.clone()]);
+    worker.write(tab.clone()).await?;
+    ensure!(worker.expect("rejected").await?["code"] == "forbidden");
+    admin.call("assign", assign(true)).await?;
+    let added = worker.expect("accounts").await?;
+    let again = rows(&added, "accounts")?
+        .iter()
+        .find(|a| a["senderId"] == recipient["senderId"])
+        .context("identity changed")?;
+    ensure!(field(again, "target")? != target);
+    worker.write(publish(target, "tab", "schedule")).await?;
+    ensure!(worker.expect("rejected").await?["code"] == "forbidden");
+    ensure!(rows(&snapshot(&paired, &peer).await?, "views")?.is_empty());
+    tab["target"] = again["target"].clone();
+    tab["requestId"] = json!("b".repeat(64));
+    published(&mut worker, &tab).await?;
+    ensure!(view(&snapshot(&paired, &peer).await?, "schedule")?["id"] != v["id"]);
+    ensure!(view(&snapshot(&owner, &peer).await?, "schedule")?["title"] == "Private calendar");
+    Ok(())
+}
