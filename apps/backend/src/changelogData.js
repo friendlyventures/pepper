@@ -1,6 +1,23 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'in-app-browser',
+    builds: { ios: '1.1.19 · Internal TestFlight build 38', android: '1.1.19 · Google Play internal build 28', mac: '1.1.46', windows: '1.1.42', linux: '1.1.19' },
+    changes: [
+      'Web links in chats and bot apps now open in Pepper by default.',
+      'Close a page to return to the same spot with your draft intact.',
+      'In the RSS reader, you can open a story from its headline, picture or Read article link.',
+      'To use your usual browser instead, turn off Settings → Chats → In-app browser on this device.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'bot-app-menu-position',
+    builds: { ios: '1.1.19 · Internal TestFlight build 38' },
+    changes: [
+      'Opening a bot app menu on the iPhone Duo keeps your place in the feed.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'bot-app-edge',
     builds: { ios: 'App update · Internal TestFlight 1.1.18 (37)', android: 'App update · Google Play internal 1.1.18 (27)' },
     changes: [
