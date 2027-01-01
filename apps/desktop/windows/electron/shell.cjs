@@ -318,7 +318,7 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       throw new Error('Could not save the file');
     }
   });
-  handle('shell:open', async value => {
+  async function approvedLink(value) {
     const labeled = typeof value !== 'string';
     const url = externalURL(labeled ? value?.confirm : value);
     if (!url) throw new Error('Invalid web address');
@@ -329,6 +329,27 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       });
       if (response !== 1) return;
     }
+    return url;
+  }
+  let browsing = false;
+  handle('shell:browse', async value => {
+    if (browsing) throw new Error('Browser already open');
+    browsing = true;
+    try {
+      const url = await approvedLink(value);
+      if (url && !win.isDestroyed()) await require('./browser-window.cjs').open(win, url);
+      // Cancelling confirmation also consumes the tap. Never fall through
+      // to a second open in the system browser.
+      return true;
+    } catch {
+      throw new Error('Could not open the link');
+    } finally {
+      browsing = false;
+    }
+  });
+  handle('shell:open', async value => {
+    const url = await approvedLink(value);
+    if (!url) return;
     try {
       await shell.openExternal(url);
     } catch {

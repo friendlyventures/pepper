@@ -26,6 +26,7 @@ interface Shell {
   pastedClip(): Promise<{ type: string; bytes: Uint8Array<ArrayBuffer> } | { tooLarge: true } | null> | null;
   setDark(dark: boolean): Promise<void>;
   openExternal(url: string | { confirm: string }): Promise<void>;
+  openInAppBrowser?(url: string | { confirm: string }): Promise<boolean>;
   copyPhoto(uri: string): Promise<void>;
   copyClip(uri: string | ArrayBuffer, kind: 'gif' | 'video'): Promise<void>;
   savePhoto(uri: string): Promise<boolean>;
@@ -50,6 +51,9 @@ export const shareBridge = shell.shareBridge;
 export const largeFiles = shell.largeFiles;
 export const openDocumentWith = shell.openDocumentWith;
 export const onActivity = shell.onActivity;
+export function openInAppBrowser(url: string | { confirm: string }): Promise<boolean> {
+  return shell.openInAppBrowser?.(url) ?? Promise.resolve(false);
+}
 export const { openExternal, copyClip, saveFile, photoMenu, botMenu, searchMenu, sharedMediaMenu, pinMenu, timesMenu, newsMenu, onOpenURL, pastedClip } = shell;
 
 // Every still-image action, including the transcript context menu, must drop

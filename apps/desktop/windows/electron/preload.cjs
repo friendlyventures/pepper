@@ -115,6 +115,8 @@ contextBridge.exposeInMainWorld('pepper', {
     timesMenu: (visible, x, y) => ipcRenderer.invoke('shell:times-menu', { visible, x, y }),
     newsMenu: (x, y) => ipcRenderer.invoke('shell:news-menu', { x, y }),
     openExternal: url => ipcRenderer.invoke('shell:open', url),
+    openInAppBrowser: url => navigator.userActivation.isActive
+      ? ipcRenderer.invoke('shell:browse', url) : Promise.reject(new Error('User action required')),
     onOpenURL(listener) {
       listeners.add(listener);
       for (const url of pending.splice(0)) listener(url);
