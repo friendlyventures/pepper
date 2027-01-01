@@ -305,6 +305,41 @@ fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Resu
 }
 
 #[test]
+fn first_archived_feedback_uses_the_dm_id_and_rolls_back_invalid_results() -> Result<()> {
+    let (_root, mut store, _hub, session) = fixture()?;
+    let peer = session.id.to_string();
+    let me = store.account.id;
+    store.publish_ui(&session, &"a".repeat(64), "owner", &sample(), false)?;
+    let action = vote(&store.ui_views(&peer, me)?[0]);
+    store.ui_invoke(&peer, me, action.clone())?;
+    let mut card = sample();
+    card["id"] = json!("receipt");
+    card["archive"] = json!(true);
+    card["feedback"] = json!({"kind":"toast","text":"Recorded","requestId":Uuid::new_v4()});
+    let key = "b".repeat(64);
+    assert!(
+        store
+            .publish_ui(&session, &key, "owner", &card, true)
+            .is_err()
+    );
+    assert!(store.sync(0)?.messages.is_empty());
+    assert_eq!(store.ui_views(&peer, me)?.len(), 1);
+    card["feedback"]["requestId"] = json!(action.request_id);
+    for _ in 0..2 {
+        assert_eq!(store.publish_ui(&session, &key, "owner", &card, true)?, 1);
+    }
+    let messages = store.sync(0)?.messages;
+    assert_eq!(messages.len(), 1);
+    let views = store.ui_views(&peer, me)?;
+    let receipt = views
+        .iter()
+        .find(|v| v["id"] == messages[0].id.to_string())
+        .unwrap();
+    assert_eq!(receipt["feedback"], card["feedback"]);
+    Ok(())
+}
+
+#[test]
 fn feedback_survives_a_silent_refresh_but_cannot_be_replayed_or_renewed() -> Result<()> {
     let (_root, store, _hub, session) = fixture()?;
     let peer = session.id.to_string();

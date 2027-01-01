@@ -326,34 +326,6 @@ impl Store {
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
         let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
-        if let Some(feedback) = view.get("feedback") {
-            // The opaque actor grant and the echoed request must identify the
-            // same action. The owner target is already bound to one actor.
-            ensure!(actor.is_some() || target == "owner", Denied::Invalid);
-            let stamp = now();
-            let consumed = tx.execute(
-                "INSERT OR IGNORE INTO bot_ui_feedback
-                 SELECT event,?,?,created+60000 FROM bot_ui_actions WHERE actor=? AND request=?
-                 AND bot=? AND peer=? AND destination=? AND scope=? AND member=?
-                 AND created>? AND created<=? AND (?='owner' OR grant_digest=?)",
-                params![
-                    id,
-                    revision + 1,
-                    actor.unwrap_or(self.account.id).to_string(),
-                    feedback["requestId"].as_str().ok_or(Denied::Invalid)?,
-                    bot.to_string(),
-                    live.peer,
-                    dest,
-                    live.scope,
-                    live.member,
-                    stamp - 60_000,
-                    stamp,
-                    target,
-                    digest(target.as_bytes())
-                ],
-            )?;
-            ensure!(consumed == 1, Denied::BotUnavailable);
-        }
         if !withdraw && surface == "tab" {
             let current = self.declared_app_tab(bot, &live)?;
             if view["appOnly"] == true {
@@ -408,14 +380,40 @@ impl Store {
                body=excluded.body,revision=excluded.revision,notify=excluded.notify,updated=excluded.updated",
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
             if let Some(feedback) = view.get("feedback") {
+                // The opaque actor grant and the echoed request must identify the
+                // same action. The owner target is already bound to one actor.
+                ensure!(actor.is_some() || target == "owner", Denied::Invalid);
+                let consumed = tx.execute(
+                    "INSERT OR IGNORE INTO bot_ui_feedback
+                 SELECT event,?,?,created+60000 FROM bot_ui_actions WHERE actor=? AND request=?
+                 AND bot=? AND peer=? AND destination=? AND scope=? AND member=?
+                 AND created>? AND created<=? AND (?='owner' OR grant_digest=?)",
+                    params![
+                        id,
+                        revision,
+                        actor.unwrap_or(self.account.id).to_string(),
+                        feedback["requestId"].as_str().ok_or(Denied::Invalid)?,
+                        bot.to_string(),
+                        live.peer,
+                        dest,
+                        live.scope,
+                        live.member,
+                        stamp - 60_000,
+                        stamp,
+                        target,
+                        digest(target.as_bytes())
+                    ],
+                )?;
+                ensure!(consumed == 1, Denied::BotUnavailable);
                 // A refresh may overtake the confirmation before a paired client
                 // reads this page. Preserve just the latest until its original
                 // deadline. Withdrawal cascades without reopening the action.
-                tx.execute(
+                let attached = tx.execute(
                     "INSERT OR REPLACE INTO bot_ui_live_feedback
                      SELECT view,event,? FROM bot_ui_feedback WHERE view=? AND revision=?",
                     params![serde_json::to_string(feedback)?, id, revision],
                 )?;
+                ensure!(attached == 1, Denied::BotUnavailable);
             }
             if surface == "keyboard" {
                 tx.execute("DELETE FROM bot_ui_keyboard_requests WHERE id=?", [&id])?;
