@@ -20,6 +20,9 @@ The Liquid Glass component retains its separate MIT notice in
 
 ## Website
 
+`scripts/build-icons.mjs` generates `favicon.ico` and `apple-touch-icon.png`
+in `apps/backend/site-media/` from the Pepper mark in `packages/brand/mark.mjs`.
+
 The files in [site-media](apps/backend/site-media/) include Pepper screenshots
 (`group.webp` and `reply.webp`), a silent tour (`overview.mp4`) and its poster
 (`overview.webp`). The tour was recorded in the iPhone Simulator using

@@ -1,10 +1,34 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import worker from '../src/index.js';
 import { downloads } from '../src/publicConfig.js';
 
 const origin = 'https://peppermessenger.com';
 const page = path => worker.fetch(new Request(origin + path), {});
+
+test('site pages advertise the Pepper mark and direct favicon probes return cacheable icons', async () => {
+  const env = { SITE: { fetch(request) {
+    const path = new URL(request.url).pathname;
+    return new Response(readFileSync(new URL('../site-media' + path, import.meta.url)));
+  } } };
+  for (const path of ['/', '/get/linux', '/pair']) {
+    const html = await (await page(path)).text();
+    assert.match(html, /rel="icon" href="\/favicon\.ico"/);
+    assert.match(html, /rel="icon" href="\/mark\.svg"/);
+    assert.match(html, /rel="apple-touch-icon" href="\/apple-touch-icon\.png"/);
+  }
+  for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/apple-touch-icon.png', 'image/png'], ['/mark.svg', 'image/svg+xml']]) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(new Request(origin + path, { method }), env);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type').split(';')[0], type);
+      assert.match(response.headers.get('cache-control'), /public, max-age=[1-9]/);
+      if (method === 'HEAD') assert.equal(response.body, null);
+      else assert.ok((await response.arrayBuffer()).byteLength > 0);
+    }
+  }
+});
 
 test('Linux downloads use reviewed package and repository data only', async () => {
   const saved = downloads.linux;

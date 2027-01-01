@@ -19,7 +19,7 @@ const cayenne = artwork({ appearance: 'cayenne' });
 write('favicon.png', await raster(cayenne, 64).toBuffer());
 write('splash-icon.png', await raster(cayenne, 384).toBuffer());
 write('splash-icon-dark.png', await raster(artwork({ appearance: 'ember' }), 384).toBuffer());
-const tile = foreground => raster(artwork({ appearance: 'cayenne', masked: true, foreground }), 1024).removeAlpha();
+const tile = (foreground, size = 1024) => raster(artwork({ appearance: 'cayenne', masked: true, foreground }), size).removeAlpha();
 write('icon.png', await tile(true).toBuffer());
 write('android-icon-background.png', await tile(false).toBuffer());
 // Fit even the tip of the stem inside Android's 66/108 diameter safe circle.
@@ -56,23 +56,27 @@ const icon = {
 write('Conversation.icon/Assets/Pepper.svg', letter(ivory));
 write('Conversation.icon/icon.json', JSON.stringify(icon, null, 2) + '\n');
 
-// A multi-resolution ICO keeps the Windows taskbar, tray and installer crisp
-// at intermediate display scales. Each directory entry points to one RGBA PNG.
-const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-const header = Buffer.alloc(6 + 16 * sizes.length);
-header.writeUInt16LE(1, 2);
-header.writeUInt16LE(sizes.length, 4);
-let offset = header.length;
-const images = [];
-for (const [i, size] of sizes.entries()) {
-  const png = await raster(cayenne, size).toBuffer();
-  const entry = 6 + i * 16;
-  header[entry] = header[entry + 1] = size === 256 ? 0 : size;
-  header.writeUInt16LE(1, entry + 4);
-  header.writeUInt16LE(32, entry + 6);
-  header.writeUInt32LE(png.length, entry + 8);
-  header.writeUInt32LE(offset, entry + 12);
-  images.push(png);
-  offset += png.length;
+// Each ICO directory entry points to an RGBA PNG for that display scale.
+async function ico(sizes) {
+  const header = Buffer.alloc(6 + 16 * sizes.length);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(sizes.length, 4);
+  let offset = header.length;
+  const images = [];
+  for (const [i, size] of sizes.entries()) {
+    const png = await raster(cayenne, size).toBuffer();
+    const entry = 6 + i * 16;
+    header[entry] = header[entry + 1] = size === 256 ? 0 : size;
+    header.writeUInt16LE(1, entry + 4);
+    header.writeUInt16LE(32, entry + 6);
+    header.writeUInt32LE(png.length, entry + 8);
+    header.writeUInt32LE(offset, entry + 12);
+    images.push(png);
+    offset += png.length;
+  }
+  return Buffer.concat([header, ...images]);
 }
-write('../../desktop/windows/assets/pepper.ico', Buffer.concat([header, ...images]));
+
+write('../../desktop/windows/assets/pepper.ico', await ico([16, 20, 24, 32, 40, 48, 64, 128, 256]));
+write('../../backend/site-media/favicon.ico', await ico([16, 32, 48]));
+write('../../backend/site-media/apple-touch-icon.png', await tile(true, 180).toBuffer());

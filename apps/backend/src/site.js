@@ -122,7 +122,9 @@ function html(path, remote, downloads) {
   ${privateLink ? '<meta name="robots" content="noindex,nofollow">' : ''}
   ${path === '/release-notes' ? '<link rel="canonical" href="https://peppermessenger.com/changelog">' : ''}
   <link rel="alternate" type="application/rss+xml" title="Pepper changelog" href="/changelog.xml">
-  <link rel="icon" href="/mark.svg">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/mark.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
   ${landing ? '<link rel="stylesheet" href="/themes.css">' : ''}
   <link rel="stylesheet" href="${landing ? '/site/home.css' : '/site.css'}">
   ${!landing && !privateLink ? '<link rel="stylesheet" href="/site/pages.css">' : ''}
@@ -202,15 +204,25 @@ function sliceStream(body, { offset, length }) {
   });
 }
 
+const icons = new Map([
+  ['/favicon.ico', 'image/x-icon'],
+  ['/apple-touch-icon.png', 'image/png'],
+]);
+
 // Keep static assets behind the primary site's host, method, query and HTTPS checks.
 async function siteAsset(request, binding, pathname) {
-  const name = pathname.slice('/site/'.length);
-  if (!binding || !/^(?:[a-z0-9-]+\.(?:css|js|webp|woff2|mp4)|OFL\.txt)$/.test(name)) return new Response(null, { status: 404 });
+  const iconType = icons.get(pathname);
+  const name = pathname.slice(iconType ? 1 : '/site/'.length);
+  if (!binding || (!iconType && !/^(?:[a-z0-9-]+\.(?:css|js|webp|woff2|mp4)|OFL\.txt)$/.test(name))) return new Response(null, { status: 404 });
   const asset = await binding.fetch(new Request(new URL('/' + name, request.url), request));
   const headers = new Headers(asset.headers);
   headers.set('Content-Security-Policy', policy);
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('X-Content-Type-Options', 'nosniff');
+  if (iconType && (asset.ok || asset.status === 304)) {
+    headers.set('Content-Type', iconType);
+    headers.set('Cache-Control', 'public, max-age=3600');
+  }
   if (name === 'overview.mp4' && asset.status === 200) {
     headers.set('Accept-Ranges', 'bytes');
     const requested = request.headers.get('Range');
@@ -248,7 +260,7 @@ export async function publicSite(request, env = {}) {
   }
   // Bare domains can start on HTTP. Leave private fragments in the browser.
   if (protocol === 'http:') return Response.redirect('https://peppermessenger.com' + pathname + search, 308);
-  if (pathname.startsWith('/site/')) return siteAsset(request, env.SITE, pathname);
+  if (icons.has(pathname) || pathname.startsWith('/site/')) return siteAsset(request, env.SITE, pathname);
   const links = association(pathname, env);
   const [mime, body] = links ? ['application/json', JSON.stringify(links)]
     : assets.get(pathname) ?? ['text/html', html(pathname, !!search, await siteDownloads(pathname, env))];
@@ -256,7 +268,7 @@ export async function publicSite(request, env = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {
     headers: {
       'content-type': mime === 'application/json' ? mime : mime + '; charset=utf-8',
-      'cache-control': links ? 'public, max-age=3600' : 'private, no-store',
+      'cache-control': links || pathname === '/mark.svg' ? 'public, max-age=3600' : 'private, no-store',
       'content-security-policy': policy + (mime !== 'text/html' || appPaths.includes(pathname) || pathname === '/bot' ? ''
         : pathname === '/' ? "; font-src 'self'; media-src 'self'" : "; font-src 'self'"),
       'referrer-policy': 'no-referrer',
