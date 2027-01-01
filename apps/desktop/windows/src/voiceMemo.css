@@ -1,0 +1,73 @@
+.voice-memo {
+  width: 268px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 12px;
+}
+.voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+.voice-controls .chat-attachment-icon:enabled:hover { background: var(--primaryHover); }
+.voice-controls .chat-attachment-icon:disabled { opacity: .5; }
+.voice-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  color: var(--primary);
+}
+.voice-wave { display: block; width: 100%; height: 32px; fill: currentColor; }
+.voice-track input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+/* The hidden thumb must not steal the first and last seconds of a narrow track. */
+.voice-track input::-webkit-slider-thumb { appearance: none; width: 1px; height: 100%; }
+.voice-track input:disabled { cursor: default; }
+.voice-track:has(input:focus-visible), .voice-info select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+.voice-info {
+  display: grid;
+  flex: none;
+  width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 18px;
+}
+.voice-info select {
+  width: 100%;
+  appearance: none;
+  border: none;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  cursor: pointer;
+  text-align: center;
+  font: inherit;
+  font-weight: 600;
+  height: 20px;
+  padding: 0;
+  border-radius: 10px;
+}
+.voice-info select:hover { background: color-mix(in srgb, currentColor 17%, transparent); }
+.voice-info option { color: CanvasText; background: Canvas; }
+.voice-memo > small { display: block; margin-top: 4px; }
+.voice-memo + .chat-text { padding-top: 0; }
+.win-profile-file > .voice-memo { flex: 1; padding-inline: 0; }
+.chat-draft-file .voice-memo { flex: 1; padding: 2px 4px; }
+.chat-draft-file .voice-controls { gap: 4px; }

@@ -31,11 +31,34 @@ import kotlinx.coroutines.withContext
 
 class PepperActionsModule : Module() {
   private val downloads = DocumentDownloads()
-  private val voice = VoiceMessages()
+  private val voice = VoiceMessages {
+    (appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED
+  }
   private val shares = IncomingShare
   private val selectionShare = SelectionShare()
   private val context get() = requireNotNull(appContext.reactContext)
   private val pastes = mutableMapOf<Int, ImagePaste>()
+
+  private fun showVoiceRates(tag: Int, rate: Double, promise: Promise) {
+    val anchor = appContext.findView<android.view.View>(tag)
+    if (anchor == null || !anchor.isShown || !anchor.isAttachedToWindow) {
+      promise.resolve(0.0)
+      return
+    }
+    val popup = PopupMenu(anchor.context, anchor, Gravity.END)
+    voiceRates.forEachIndexed { index, value ->
+      popup.menu.add(0, index + 1, index, value.toString().removeSuffix(".0") + "×")
+    }
+    popup.menu.setGroupCheckable(0, true, true)
+    popup.menu.findItem(voiceRates.indexOf(rate) + 1)?.isChecked = true
+    var selected = 0.0
+    popup.setOnMenuItemClickListener { item ->
+      selected = voiceRates[item.itemId - 1]
+      true
+    }
+    popup.setOnDismissListener { promise.resolve(selected) }
+    popup.show()
+  }
 
   private fun showItemMenu(tag: Int, label: String, icon: Int, promise: Promise) {
     val anchor = appContext.findView<android.view.View>(tag)
@@ -143,18 +166,24 @@ class PepperActionsModule : Module() {
     }
     AsyncFunction("saveAttachment") Coroutine { name: String, jpeg: String -> saveAttachment(appContext, name, jpeg) }
     AsyncFunction("previewDocument") Coroutine { name: String, data: String -> previewDocument(appContext, name, data) }
-    AsyncFunction("startVoice") {
-      check((appContext.reactContext as? ReactContext)?.lifecycleState == LifecycleState.RESUMED)
-      voice.start()
-    }
+    AsyncFunction("startVoice") { voice.start() }
     AsyncFunction("stopVoice") { voice.finish() }
     AsyncFunction("cancelVoice") { voice.cancel() }
+    AsyncFunction("pauseRecording") { voice.pauseRecording() }
+    AsyncFunction("resumeRecording") { voice.resumeRecording() }
+    AsyncFunction("recordingLevel") { voice.recordingLevel() }
     AsyncFunction("playVoice") { jpeg: String, id: Int ->
       voice.play(jpeg) { sendEvent("onVoiceEnd", mapOf("id" to id)) }
     }
     AsyncFunction("stopPlayback") { voice.stopPlayback() }
     AsyncFunction("pausePlayback") { voice.pause() }
     AsyncFunction("resumePlayback") { voice.resume() }
+    AsyncFunction("playbackPosition") { voice.position() }
+    AsyncFunction("seekPlayback") { ms: Double -> voice.seek(ms) }
+    AsyncFunction("setPlaybackRate") { rate: Double -> voice.rate(rate) }
+    AsyncFunction("showVoiceRates") { tag: Int, rate: Double, promise: Promise ->
+      showVoiceRates(tag, rate, promise)
+    }.runOnQueue(Queues.MAIN)
     OnActivityEntersBackground { voice.background() }
     OnDestroy { voice.cancel(); voice.stopPlayback(); downloads.clear() }
     AsyncFunction("copyMedia") Coroutine { base64: String, kind: String -> copyMedia(appContext, base64, kind) }

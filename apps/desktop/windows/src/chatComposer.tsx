@@ -249,6 +249,15 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
     return () => window.removeEventListener('keydown', escape, true);
   });
 
+  const mic = chooseAttachment && !value && !callAudio && !attachment && !recording && !editing &&
+    !preparing && !saving && !quality && !suggestions.composing && !peer.deleted;
+  function record() {
+    options.current?.close();
+    stop();
+    report('');
+    setRecording(true);
+  }
+
   async function addFile(file?: File) {
     if (peer.bot) return report('Choose one still photo.');
     if (!sendAttachment) return report('Update your node to send files.');
@@ -407,7 +416,7 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
   return <>
   <BotKeys bot={bot} keys={keys} close={closeKeys} focused={focused}/>
   <div className="chat-compose" data-switch-blocked={!!(editing || saving || preparing || recording || gifs.sending) || undefined}
-    data-attachments={attachments ? '' : undefined}>
+    data-recording={recording || undefined} data-attachments={attachments ? '' : undefined}>
     {suggestions.panel}
     {gifs.active && <GifPanel search={gifs} select={selectGif}/>}
     {attachments && !editing && <>
@@ -433,12 +442,7 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
             </svg>Search GIFs…
           </button>}
           <button onClick={() => { options.current?.close(); void addFile(); }}><FileText size={16}/>Choose File…</button>
-          {!callAudio && <button onClick={() => {
-            options.current?.close();
-            stop();
-            report('');
-            setRecording(true);
-          }}><Mic size={16}/>Record Voice Message</button>}
+          {!callAudio && <button onClick={record}><Mic size={16}/>Record Voice Message</button>}
         </div>
       </dialog>}
       <input hidden ref={picker} type="file" multiple={!peer.bot}
@@ -469,11 +473,11 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
         setRecording(false);
         if (clip) update({ attachment: clip });
         if (reason) report(reason);
-        input.current?.focus({ preventScroll: true });
+        if (focused) input.current?.focus({ preventScroll: true });
       }}/>}
       {attachment && <div className="chat-draft-file" ref={strip}>
         <button className="chat-round" aria-label="Remove attachment" onClick={removeAttachment}><X size={16}/></button>
-        <AttachmentControl info={attachment} preview load={async () => attachment.jpeg}/>
+        <AttachmentControl info={attachment} identity={attachment.kind === 'voice' ? attachment.jpeg : undefined} preview load={async () => attachment.jpeg}/>
       </div>}
       {(picking || error) && <div className="chat-notice" role="status" data-preparing={!error || undefined}>
         {error || 'Preparing media…'}
@@ -540,6 +544,10 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
       <Glass/><X size={16}/><LoaderCircle className="chat-spinner" size={28} strokeWidth={1.5} aria-hidden/>
     </button>
     : command ? <button className="chat-round chat-glass" aria-label="Close GIF search" onClick={closeGifs}><Glass/><X size={18}/></button>
+    : mic ? <button key="record" className="chat-round chat-glass" title="Record voice message"
+      aria-label="Record voice message" onClick={event => { if (event.detail < 2) record(); }}>
+      <Glass/><Mic size={19}/>
+    </button>
     : <button className="chat-round chat-send" data-glass="primary" aria-label={editing ? 'Save changes' : 'Send'} disabled={!enabled}
       onMouseDown={e => e.preventDefault()} onClick={submit}><Glass/>{editing ? <Check size={18}/> : <ArrowUp size={20} strokeWidth={2.6}/>}</button>}
   </div>

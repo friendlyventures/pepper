@@ -6,11 +6,14 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.util.Base64
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.WeakHashMap
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 private const val SAMPLE_RATE = 16_000
 private const val BYTE_RATE = SAMPLE_RATE * 2
@@ -23,16 +26,26 @@ private fun header(size: Int) = ByteBuffer.allocate(HEADER).order(ByteOrder.LITT
   put("data".toByteArray()).putInt(size)
 }.array()
 
+internal val voiceRates = listOf(1.0, 1.25, 1.5, 2.0)
+
 // Only the reader owns and releases the microphone after capture starts.
 // A short read interval bounds shutdown even if the UI never calls stop.
 private class Recording {
   private val bytes = ByteArray(HEADER + MAX_PCM)
   private var length = 0
   @Volatile private var stopped = false
-  private val reader: Thread
+  @Volatile var level = 0.0
+    private set
+  private lateinit var reader: Thread
+  private var paused = false
+
+  init { capture() }
 
   @SuppressLint("MissingPermission") // Explicit runtime request in attachmentIO.ts
-  constructor() {
+  private fun capture() {
+    // A new recorder for each segment releases the mic while paused. All
+    // segments append to the same bounded PCM buffer, with no silence added.
+    check(length < MAX_PCM)
     val channel = AudioFormat.CHANNEL_IN_MONO
     val format = AudioFormat.ENCODING_PCM_16BIT
     val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, channel, format)
@@ -41,14 +54,22 @@ private class Recording {
     try {
       mic.startRecording()
       check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+      stopped = false
       reader = thread(name = "PepperVoice") {
         try {
           while (!stopped && length < MAX_PCM) {
             val n = mic.read(bytes, HEADER + length, minOf(1024, MAX_PCM - length))
             if (n <= 0) break
+            var peak = 0
+            for (i in HEADER + length until HEADER + length + n step 2) {
+              val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
+              peak = maxOf(peak, abs(sample))
+            }
+            level = sqrt(peak / 32768.0)
             length += n
           }
         } finally {
+          level = 0.0
           mic.release()
         }
       }
@@ -58,14 +79,27 @@ private class Recording {
     }
   }
 
-  fun cancel(): Thread {
+  fun requestStop(): Thread {
     stopped = true
+    paused = false
     return reader
   }
 
   fun stop() {
-    cancel()
-    reader.awaitRelease()
+    requestStop().awaitRelease()
+  }
+
+  fun pause() {
+    if (paused) return
+    check(!stopped) // Never resume a recording ended by an interruption.
+    stop()
+    paused = true
+  }
+
+  fun resume() {
+    check(paused)
+    capture()
+    paused = false
   }
 
   fun finish(): Map<String, Any> {
@@ -81,7 +115,7 @@ private fun Thread.awaitRelease() {
   check(!isAlive)
 }
 
-internal class VoiceMessages {
+internal class VoiceMessages(private val isForeground: () -> Boolean) {
   // Notification answers can bypass the JS composer, even with an active
   // React context. Serialize takeover and delayed note starts across reloads.
   companion object {
@@ -119,6 +153,8 @@ internal class VoiceMessages {
 
   private var recording: Recording? = null
   private var player: AudioTrack? = null
+  private var frames = 0
+  private var startFrame = 0
   private var onEnd: (() -> Unit)? = null
 
   init { synchronized(Companion) { clients[this] = Unit } }
@@ -126,27 +162,42 @@ internal class VoiceMessages {
   fun start() = synchronized(Companion) {
     check(call == null && recording == null)
     awaitCancellations()
+    // Keep this check under the same lock as background(), even if a
+    // pending start had to wait for the previous microphone to release.
+    check(isForeground())
     stopPlayback()
     recording = Recording()
   }
 
   fun background() = synchronized(Companion) {
-    // Only a winning call may have stopped this recording for a pending
-    // draft handoff. Backgrounding a normal voice note still discards it.
-    if (call == null) cancel()
+    // Leave the captured bytes for manual review. Only finish() or the next
+    // microphone owner should wait for the final read, never this UI callback.
+    recording?.requestStop()
     stopPlayback()
   }
 
   fun cancel() = synchronized(Companion) {
     // Cancelling from an activity callback must not block the UI. The next
     // microphone owner waits for any last blocking read to return.
-    recording?.let { retiring[it.cancel()] = Unit }
+    recording?.let { retiring[it.requestStop()] = Unit }
     recording = null
   }
 
   fun finish() = synchronized(Companion) {
     checkNotNull(recording).also { it.stop(); recording = null }
   }.finish()
+
+  fun pauseRecording() = synchronized(Companion) {
+    check(call == null)
+    checkNotNull(recording).pause()
+  }
+
+  fun resumeRecording() = synchronized(Companion) {
+    check(call == null && isForeground())
+    checkNotNull(recording).resume()
+  }
+
+  fun recordingLevel() = synchronized(Companion) { recording?.level ?: 0.0 }
 
   fun play(jpeg: String, onEnd: () -> Unit) = synchronized(Companion) {
     check(call == null)
@@ -165,11 +216,14 @@ internal class VoiceMessages {
       check(track.write(bytes, HEADER, size) == size)
       track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
         override fun onMarkerReached(source: AudioTrack) = synchronized(Companion) {
-          if (player === source) stopPlayback()
+          // A previous marker may already have been posted when we seek.
+          if (player === source && startFrame + source.playbackHeadPosition >= frames) stopPlayback()
         }
         override fun onPeriodicNotification(source: AudioTrack) {}
       })
-      check(track.setNotificationMarkerPosition(size / 2) == AudioTrack.SUCCESS)
+      frames = size / 2
+      startFrame = 0
+      check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
       track.play()
       player = track
       this.onEnd = onEnd
@@ -181,6 +235,38 @@ internal class VoiceMessages {
 
   fun pause() { synchronized(Companion) { player?.pause() } }
   fun resume() = synchronized(Companion) { check(call == null); checkNotNull(player).play() }
+
+  fun position() = synchronized(Companion) {
+    val track = player ?: return@synchronized -1
+    (startFrame + track.playbackHeadPosition).coerceAtMost(frames) / (SAMPLE_RATE / 1000)
+  }
+
+  fun seek(ms: Double) = synchronized(Companion) {
+    require(ms.isFinite())
+    val track = checkNotNull(player)
+    val frame = (ms * SAMPLE_RATE / 1000).toInt().coerceIn(0, frames)
+    if (frame == frames) return@synchronized stopPlayback()
+    val playing = track.playState == AudioTrack.PLAYSTATE_PLAYING
+    try {
+      if (playing) track.pause()
+      // The play head counts frames played, not the offset in the static
+      // buffer. Reset that count and arm the marker for the remaining frames.
+      check(track.reloadStaticData() == AudioTrack.SUCCESS)
+      check(track.setPlaybackHeadPosition(frame) == AudioTrack.SUCCESS)
+      startFrame = frame
+      check(track.setNotificationMarkerPosition(frames - frame) == AudioTrack.SUCCESS)
+      if (playing) track.play()
+    } catch (error: Exception) {
+      stopPlayback()
+      throw error
+    }
+  }
+
+  fun rate(speed: Double) = synchronized(Companion) {
+    require(speed in voiceRates)
+    checkNotNull(player).playbackParams = PlaybackParams().allowDefaults()
+      .setSpeed(speed.toFloat()).setPitch(1f)
+  }
 
   fun stopPlayback() = synchronized(Companion) {
     player?.release()

@@ -47,6 +47,7 @@ const material = {
   map: 'layers',
   'megaphone.fill': 'campaign',
   mic: 'mic',
+  'text.bubble': 'subtitles',
   'mic.slash': 'mic_off',
   paintpalette: 'palette',
   pencil: 'edit',

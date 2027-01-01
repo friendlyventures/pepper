@@ -2116,7 +2116,10 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               <Glyph name="xmark" size={16} color={c.primary} />
             </GlassButton> : command ? <GlassButton label="Cancel GIF search" onPress={cancelGif} style={circle}>
               <Glyph name="xmark" size={16} color={c.muted} />
-            </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
+            </GlassButton> : canAddFile && attachment.canRecord && !value && !editing && !forwarding && !flight ?
+              <GlassButton label="Record Voice Message" onPress={attachment.record} style={circle}>
+                <Glyph name="mic.fill" size={17} color={c.primary} />
+              </GlassButton> : <Button label={editing ? 'Save edit' : 'Send'} primary onPress={() => submit()} style={circle}
               disabled={editing ? !canSave : busy || !media.available || !hasContent(draft)}>
               <Glyph name={editing ? 'checkmark' : 'arrow.up'} size={18} color={c.onPrimary} />
             </Button>}

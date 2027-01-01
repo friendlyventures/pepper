@@ -1840,6 +1840,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     if (session.current !== 'open') throw new Error('Attachment unavailable.');
     return mail.loadAttachment(message, fetchBytes(message), { pending: downloads.pending });
   }, [fetchBytes, downloads]);
+  const readCachedVoice = useCallback((message: Message) =>
+    mail.readCachedVoice(message, () => session.current === 'open'), []);
 
   const previews = useMemo(() => createFilePreviewLoader((message, visible) => {
     const peer = peerId(message, device.account.id);
@@ -2246,7 +2248,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     loadVideoPreview: connection !== 'revoked' ? loadVideoPreview : undefined,
     loadVideo: connection !== 'revoked' ? loadVideo : undefined,
     prioritizeMedia,
-    loadAttachment, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,
+    loadAttachment, readCachedVoice, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,
     loadFilePreview: canPreviewFiles && connection !== 'revoked' ? loadFilePreview : undefined,
     editMessage: canEdit && connection !== 'revoked' ? editMessage : undefined,
     location: {

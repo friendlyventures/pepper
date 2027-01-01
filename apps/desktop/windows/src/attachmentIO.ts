@@ -12,7 +12,7 @@ export function discardDraftFile(file?: ChatAttachment) {
 
 export async function prepareFile(file: File, originals: boolean, active: () => boolean, dropped = false): Promise<ChatAttachment> {
   if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_LARGE_FILE_BYTES) throw new Error('Choose a nonempty file up to 4 GB.');
-  if (!file.name || /[/\\\0]/.test(file.name) || !(await isRegularFile?.(file))) {
+  if (!file.name || /[/\0]/.test(file.name) || !(await isRegularFile?.(file))) {
     throw new Error('Choose a regular file on this computer.');
   }
   if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -91,47 +91,116 @@ async function encodeVoice(data: Blob): Promise<ChatAttachment> {
   return { kind: 'voice', durationMs: Math.round(samples * 1000 / rate), size: bytes.length, jpeg: bytes.toBase64() };
 }
 
-let recording: { stop: () => Promise<Blob> } | undefined;
-let generation = 0;
+// Meter the same track as the encoder. There is deliberately no connection
+// to the speakers and no second call to getUserMedia.
+function capture(recorder: MediaRecorder, context: AudioContext) {
+  const meter = context.createAnalyser();
+  meter.fftSize = 1024;
+  const samples = new Float32Array(meter.fftSize);
+  context.createMediaStreamSource(recorder.stream).connect(meter);
+  const chunks: Blob[] = [];
+  const result = new Promise<Blob>(resolve => {
+    recorder.ondataavailable = event => chunks.push(event.data);
+    recorder.onstop = () => {
+      release();
+      resolve(new Blob(chunks, { type: recorder.mimeType }));
+    };
+  });
+  let started = performance.now();
+  let elapsed = 0;
+  let limit: number;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    window.clearTimeout(limit);
+    recorder.stream.getTracks().forEach(track => track.stop());
+    void context.close().catch(() => {});
+  };
+  const stop = () => {
+    if (recorder.state !== 'inactive') recorder.stop();
+    release();
+    return result;
+  };
+  recorder.start();
+  limit = window.setTimeout(stop, maxSeconds * 1000);
+  return {
+    stop,
+    time: () => elapsed + (recorder.state === 'recording' ? performance.now() - started : 0),
+    level() {
+      if (recorder.state !== 'recording') return 0;
+      meter.getFloatTimeDomainData(samples);
+      let peak = 0;
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+      return Math.min(1, Math.sqrt(peak));
+    },
+    pause() {
+      if (recorder.state !== 'recording') return;
+      recorder.pause();
+      recorder.stream.getTracks().forEach(track => { track.enabled = false; });
+      window.clearTimeout(limit);
+      elapsed += performance.now() - started;
+    },
+    resume() {
+      if (recorder.state !== 'paused') return;
+      const remaining = maxSeconds * 1000 - elapsed;
+      if (remaining <= 0) { void stop(); return; }
+      recorder.resume();
+      recorder.stream.getTracks().forEach(track => { track.enabled = true; });
+      started = performance.now();
+      limit = window.setTimeout(stop, remaining);
+    },
+    get ended() { return recorder.state === 'inactive'; },
+  };
+}
+
+let recording: ReturnType<typeof capture> | undefined;
+let requesting: symbol | undefined;
+
+export function voiceVisible() {
+  return document.visibilityState === 'visible' && !document.documentElement.hasAttribute('data-window-hidden');
+}
+
+function canCapture() {
+  return document.hasFocus() && voiceVisible();
+}
 
 export async function startVoice(): Promise<void> {
-  if (recording) throw new Error('Already recording.');
-  const request = ++generation;
+  if (recording || requesting) throw new Error('Already recording.');
+  if (!canCapture()) throw new Error('Return to your chat to record.');
+  // Reserve the microphone before the permission prompt. A delayed grant
+  // must not record another memo started while the prompt was open.
+  const request = requesting = Symbol();
   void stopPlayback();
   let stream: MediaStream | undefined;
+  let context: AudioContext | undefined;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
-    if (request !== generation) throw new DOMException('Recording canceled', 'AbortError');
-    const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
-    const chunks: Blob[] = [];
-    const result = new Promise<Blob>(resolve => {
-      recorder.ondataavailable = event => chunks.push(event.data);
-      recorder.onstop = () => {
-        release();
-        resolve(new Blob(chunks, { type: recorder.mimeType }));
-      };
-    });
-    const release = () => {
-      clearTimeout(limit);
-      recorder.stream.getTracks().forEach(track => track.stop());
-    };
-    const stop = () => {
-      if (recorder.state !== 'inactive') recorder.stop();
-      release();
-      return result;
-    };
-    recorder.start();
-    const limit = setTimeout(stop, maxSeconds * 1000);
-    recording = { stop };
+    if (request !== requesting || !canCapture()) throw new DOMException('Recording canceled', 'AbortError');
+    context = new AudioContext();
+    recording = capture(new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' }), context);
   } catch (error) {
     stream?.getTracks().forEach(track => track.stop());
-    if (request !== generation) throw new DOMException('Recording canceled', 'AbortError');
+    void context?.close().catch(() => {});
+    if (request !== requesting) throw new DOMException('Recording canceled', 'AbortError');
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       throw new Error(isLinux ? 'Allow microphone access for Pepper in your desktop settings.'
         : 'Allow microphone access in Windows privacy settings.');
     }
     throw new Error('Could not start recording. Check your microphone.');
+  } finally {
+    if (requesting === request) requesting = undefined;
   }
+}
+
+export async function pauseRecording() { recording?.pause(); }
+export async function resumeRecording() {
+  if (!canCapture()) throw new Error('Return to your chat to resume recording.');
+  recording?.resume();
+}
+export async function recordingLevel() { return recording?.level() ?? 0; }
+export function recordingTime() {
+  return !recording || recording.ended ? undefined : recording.time();
 }
 
 export async function stopVoice(): Promise<ChatAttachment> {
@@ -146,28 +215,32 @@ export async function stopVoice(): Promise<ChatAttachment> {
 }
 
 export async function cancelVoice(): Promise<void> {
-  generation++;
+  requesting = undefined;
   void recording?.stop();
   recording = undefined;
 }
 
-let finishPlayback: (() => void) | undefined;
+let playback: { audio: HTMLAudioElement; finish(): void } | undefined;
 
 export async function playVoice(jpeg: string, onEnd: () => void): Promise<void> {
-  if (recording) throw new Error('Finish recording first.');
-  finishPlayback?.();
+  if (recording || requesting) throw new Error('Finish recording first.');
+  if (!voiceVisible()) throw new Error('Return to your chat to play a voice message.');
+  playback?.finish();
   if (jpeg.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) throw new Error('Voice message too large.');
   const url = URL.createObjectURL(new Blob([Uint8Array.fromBase64(jpeg)], { type: 'audio/wav' }));
   const audio = new Audio(url);
   const finish = () => {
-    if (finishPlayback !== finish) return;
-    finishPlayback = undefined;
+    if (playback?.audio !== audio) return;
+    playback = undefined;
     audio.onended = audio.onerror = null;
     audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
     URL.revokeObjectURL(url);
     onEnd();
   };
-  finishPlayback = audio.onended = audio.onerror = finish;
+  playback = { audio, finish };
+  audio.onended = audio.onerror = finish;
   try {
     await audio.play();
   } catch (error) {
@@ -176,6 +249,23 @@ export async function playVoice(jpeg: string, onEnd: () => void): Promise<void> 
   }
 }
 
-export async function stopPlayback(): Promise<void> {
-  finishPlayback?.();
+export async function stopPlayback() { playback?.finish(); }
+export async function pausePlayback() { playback?.audio.pause(); }
+export async function resumePlayback() {
+  if (!voiceVisible()) return playback?.finish();
+  await playback?.audio.play();
+}
+export async function playbackPosition() { return playback ? playback.audio.currentTime * 1000 : -1; }
+export async function seekPlayback(ms: number) {
+  if (playback && Number.isFinite(ms)) playback.audio.currentTime = Math.max(0, ms / 1000);
+}
+export async function setPlaybackRate(rate: number) {
+  if (playback && [1, 1.25, 1.5, 2].includes(rate)) playback.audio.playbackRate = rate;
+}
+
+// Neither desktop target ships a supported offline file recognizer. Browser
+// dictation may send audio to a server or open a microphone instead.
+export async function canTranscribeVoice() { return false; }
+export async function transcribeVoice(_jpeg: string): Promise<string> {
+  throw new Error('On-device transcription is unavailable.');
 }

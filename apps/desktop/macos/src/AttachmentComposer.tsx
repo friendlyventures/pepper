@@ -3,16 +3,23 @@ import { ActionSheetIOS, findNodeHandle, Text, View } from 'react-native';
 import type { ChatAttachment } from '../../../mobile/model';
 import { onPrepareCallAudio } from '../../../mobile/prepareCallAudio';
 import { CallAudio } from '../../shared/useCalls';
-import { discardDraft, cancelVoice, pickFile, startVoice, stopVoice } from './attachmentIO';
-import { stopVoicePreview, voiceTime } from './AttachmentRow';
+import { memoTime, stopVoiceMemo, useVoiceMeter } from '../../../mobile/voiceMemo';
+import * as io from './attachmentIO';
+import { Waveform } from './VoiceMemo';
 import { Button, Glyph, s, useColors } from './ui';
 
-type Operation = 'file' | 'starting' | 'recording' | 'stopping';
+type Operation = 'file' | 'starting' | 'recording' | 'pausing' | 'paused' | 'resuming' | 'stopping';
+
+function capturing(phase?: Operation) {
+  return phase === 'recording' || phase === 'paused' || phase === 'pausing' || phase === 'resuming';
+}
 
 export function useAttachmentComposer(active: boolean, focused: boolean, large: boolean,
   attach: (file: ChatAttachment) => void, onError: (message: string) => void) {
   const [phase, setPhase] = useState<Operation>();
   const session = useRef<Operation | undefined>(undefined);
+  const clock = useRef({ elapsed: 0, start: 0 });
+  const elapsed = useCallback(() => clock.current.elapsed + (clock.current.start ? Date.now() - clock.current.start : 0), []);
   const generation = useRef(0);
   const anchor = useRef<View>(null);
   const callAudio = React.useContext(CallAudio);
@@ -23,13 +30,13 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
   const cancel = useCallback(() => {
     generation.current++;
     if (!session.current) return;
-    if (session.current !== 'file') void cancelVoice().catch(() => {});
+    if (session.current !== 'file') void io.cancelVoice().catch(() => {});
     change();
   }, [change]);
   useLayoutEffect(() => {
     if (active) return () => {
       cancel();
-      stopVoicePreview();
+      void stopVoiceMemo();
     };
   }, [active, cancel]);
 
@@ -40,11 +47,11 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
   }, [onError, cancel]);
 
   const finish = useCallback(async () => {
-    if (session.current !== 'recording') return;
+    if (!capturing(session.current)) return;
     const id = generation.current;
     change('stopping');
     try {
-      const file = await stopVoice();
+      const file = await io.stopVoice();
       if (id !== generation.current) return;
       change();
       attach(file);
@@ -54,22 +61,44 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
   useLayoutEffect(() => onPrepareCallAudio(async () => {
     // Invalidate a pending permission request or an open AppKit chooser.
     if (!active || session.current === 'file') return;
-    if (session.current === 'recording') await finish();
+    if (capturing(session.current)) await finish();
     else if (session.current !== 'stopping') {
       generation.current++;
       change();
     }
-    await cancelVoice();
+    await io.cancelVoice();
   }), [active, change, finish]);
 
   // A native permission sheet can take focus while the recorder is starting.
   // Once recording, losing focus always stops the mic and keeps the draft.
   useEffect(() => {
-    if (phase !== 'recording') return;
+    if (!capturing(phase)) return;
     if (!focused) { void finish(); return; }
-    const timer = setTimeout(finish, 120000);
+    if (phase !== 'recording') return;
+    const timer = setTimeout(finish, Math.max(0, 120000 - elapsed()));
     return () => clearTimeout(timer);
-  }, [phase, focused, finish]);
+  }, [phase, focused, finish, elapsed]);
+
+  async function togglePause() {
+    const current = session.current;
+    if (current !== 'recording' && current !== 'paused') return;
+    const id = generation.current;
+    const pause = current === 'recording';
+    const pending = pause ? 'pausing' : 'resuming';
+    change(pending);
+    try {
+      if (pause) await io.pauseRecording();
+      else await io.resumeRecording();
+      // A call, focus change or discard may have already taken over.
+      if (id !== generation.current || session.current !== pending) return;
+      clock.current = { elapsed: elapsed(), start: pause ? 0 : Date.now() };
+      change(pause ? 'paused' : 'recording');
+    } catch {
+      // AppKit may have already stopped the mic before the blur event reached
+      // JS. Keep the captured audio for review just as we do on normal blur.
+      if (id === generation.current && session.current === pending) await finish();
+    }
+  }
 
   async function add(voice: boolean, ticket?: string) {
     if (session.current) return;
@@ -77,14 +106,18 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
     onError('');
     try {
       if (voice) {
-        stopVoicePreview();
+        if (!active || !focused || callAudio) return;
         change('starting');
-        await startVoice();
-        if (id === generation.current) change('recording');
+        await stopVoiceMemo();
+        if (id !== generation.current) return;
+        await io.startVoice();
+        if (id !== generation.current) return;
+        clock.current = { elapsed: 0, start: Date.now() };
+        change('recording');
       } else {
         change('file');
-        const file = await pickFile(large, ticket);
-        if (id !== generation.current) return discardDraft(file);
+        const file = await io.pickFile(large, ticket);
+        if (id !== generation.current) return io.discardDraft(file);
         change();
         if (file) attach(file);
       }
@@ -108,29 +141,40 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
     });
   }
 
-  return { phase, anchor, choose, finish, cancel, takeDrop: (ticket: string) => void add(false, ticket) };
+  return { phase, anchor, choose, finish, cancel, elapsed, togglePause,
+    canRecord: !callAudio, record: () => void add(true), takeDrop: (ticket: string) => void add(false, ticket) };
 }
 
-export function VoiceRecorder({ phase, cancel, finish }: ReturnType<typeof useAttachmentComposer>) {
+const recorderButton = { width: 28, paddingHorizontal: 0 };
+
+export function VoiceRecorder({ phase, cancel, finish, elapsed, togglePause }: ReturnType<typeof useAttachmentComposer>) {
   const c = useColors();
-  const [seconds, setSeconds] = useState(0);
+  const [ms, setMs] = useState(0);
+  const paused = phase === 'paused' || phase === 'resuming';
+  const bars = useVoiceMeter(io, capturing(phase), paused);
   useEffect(() => {
+    if (!capturing(phase)) return;
+    setMs(elapsed());
     if (phase !== 'recording') return;
-    const start = Date.now();
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    const timer = setInterval(() => setMs(elapsed()), 250);
     return () => clearInterval(timer);
-  }, [phase]);
-  return <View style={[s.row, { paddingTop: 6, paddingLeft: 12, paddingRight: 5 }]}>
-    <Glyph name="mic.fill" color={c.error} size={15} />
-    <Text numberOfLines={1} style={[s.fill, s.note, { color: c.text, fontVariant: ['tabular-nums'] }]}>
-      {phase === 'recording' ? 'Recording ' + voiceTime(seconds) : phase === 'starting' ? 'Starting…' : 'Finishing…'}
-    </Text>
-    <Button label="Discard recording" onPress={cancel} style={{ width: 30, paddingHorizontal: 0 }}>
+  }, [phase, elapsed]);
+  return <View style={[s.row, { paddingTop: 6, paddingLeft: 6, paddingRight: 5, gap: 4 }]}>
+    <Button label="Discard recording" onPress={cancel} style={recorderButton}>
       <Glyph name="trash" size={14} color={c.muted} />
     </Button>
-    <Button label="Stop recording" disabled={phase !== 'recording'} onPress={finish}
-      style={{ width: 30, paddingHorizontal: 0 }}>
-      <Glyph name="stop.circle.fill" size={20} color={c.error} />
-    </Button>
+    {capturing(phase) ? <>
+      <View style={{ backgroundColor: paused ? c.muted : c.error, width: 7, height: 7, borderRadius: 4 }} />
+      <Text accessibilityLabel={(paused ? 'Recording paused, ' : 'Recording, ') + memoTime(ms)}
+        style={[s.note, { color: c.text, fontVariant: ['tabular-nums'] }]}>{memoTime(ms)}</Text>
+      <Waveform color={paused ? c.muted : c.error} bars={[...Array(48 - bars.length).fill(0), ...bars]} />
+      <Button label={paused ? 'Resume recording' : 'Pause recording'} onPress={togglePause}
+        disabled={phase !== 'recording' && phase !== 'paused'} style={recorderButton}>
+        <Glyph name={paused ? 'mic.fill' : 'pause.fill'} size={15} color={c.primary} />
+      </Button>
+      <Button label="Stop recording for review" onPress={finish} style={recorderButton}>
+        <Glyph name="stop.circle.fill" size={21} color={c.error} />
+      </Button>
+    </> : <Text style={[s.fill, s.note, { color: c.text }]}>{phase === 'starting' ? 'Starting…' : 'Finishing…'}</Text>}
   </View>;
 }

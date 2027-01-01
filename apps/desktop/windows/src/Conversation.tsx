@@ -381,7 +381,7 @@ function useTimeline(peer: string, active: boolean, page: ReturnType<typeof useC
     if (!row || !bubble) return;
     const stack = bubble.closest<HTMLElement>('[data-stack]');
     const link = motion.link?.width && motion.link.height ? bubble.querySelector('.chat-card') : null;
-    const destination = bubble.querySelector(motion.image ? '.chat-stack, .chat-photo' : motion.sent.attachment ? '.chat-attachment' : '.chat-text') ?? bubble;
+    const destination = bubble.querySelector(motion.image ? '.chat-stack, .chat-photo' : motion.sent.attachment ? '.chat-attachment, .voice-memo' : '.chat-text') ?? bubble;
     const to = destination.getBoundingClientRect();
     const emoji = destination.classList.contains('chat-large-emoji');
     const text = !motion.image && !motion.sent.attachment;
@@ -1111,9 +1111,9 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
   const [pickerOpen, setPickerOpen] = useState(false);
   const drop = useRef<((files: File[]) => void) | null>(null);
   useEffect(() => {
-    if (!focused || details || gallery) stopVoicePreview();
-    return stopVoicePreview;
-  }, [focused, details, gallery]);
+    if (details || gallery || covered || peer.deleted) void stopVoicePreview();
+    return () => { void stopVoicePreview(); };
+  }, [details, gallery, covered, peer.deleted]);
   const [first] = useState(() => target || peer.saved || peer.deleted ? undefined : chat.history?.firstUnread(peer.id));
   const [initial] = useState(() => target || first ? undefined : positions.get(peer.id));
   const page = useConversationHistory(chat, peer.id, target ?? first ?? initial);
@@ -1414,7 +1414,7 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
         {jump.badge && <span className="win-badge" aria-hidden="true">{jump.badge}</span>}
       </button>}
       {botError || peer.deleted ? <div className="chat-deleted chat-glass"><Glass/>{botError || 'This account has been deleted.'}</div> :
-        <Composer bot={bot} drafts={drafts} peer={peer} focused={showChat && active && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
+        <Composer bot={bot} drafts={drafts} peer={peer} focused={showChat && active && !covered && !obscured && !selecting && !closeSearch} pending={pending} present={present} launch={timeline.launch}
           openQuote={openQuote} editLatest={hasNewer ? undefined : editAction(page.messages.at(-1))}
           end={end} fileDrop={drop} error={error} report={report} setPickerOpen={setPickerOpen}/>}
       {selecting && <SelectionActions peer={peer} selection={selection} forward={messages => setForwarding({ messages, selected: true })}/>}

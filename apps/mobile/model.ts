@@ -397,6 +397,7 @@ export type ChatsProps = {
   };
   prioritizeMedia?: (galleryKey: string, items?: readonly Message[]) => () => void;
   loadAttachment?: (message: Message) => Promise<string>;
+  readCachedVoice?: (message: Message) => Promise<string | undefined>;
   loadFilePreview?: (message: Message, active?: () => boolean) => Promise<import('./filePreview').FilePreview>;
   prepareSend?: () => () => void;
   canSendLargeFiles?: boolean;

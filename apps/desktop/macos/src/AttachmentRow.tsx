@@ -1,40 +1,39 @@
 import { sizeLabel } from '../../shared/fileSize';
 import { documentCard as card } from '../../shared/documentCard';
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { DeviceEventEmitter, Image, Text, View } from 'react-native';
+import { Image, Text, View } from 'react-native';
 import { useAttachmentProgress } from '../../../mobile/TransferProgress';
 import { useChat } from '../../../mobile/chatContext';
-import { CallAudio } from '../../shared/useCalls';
+import { memoDuration, stopVoiceMemo } from '../../../mobile/voiceMemo';
+import { VoiceMemo, Waveform } from './VoiceMemo';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel, isAudioFile } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatAttachment, ChatsProps, Message } from '../../../mobile/model';
 import { canPreviewFile, fileKind, readPreviewFile, type FilePreview } from '../../../mobile/filePreview';
 import { useFilePreview } from '../../../mobile/useFilePreview';
-import { playVoice, previewDocument, saveAttachment, stopPlayback, supportsFilePreview } from './attachmentIO';
+import { previewDocument, saveAttachment, supportsFilePreview } from './attachmentIO';
 import { MediaInView } from './Clips';
 import { Button, Glyph, MacPressable, Note, s, useColors } from './ui';
 
-export function voiceTime(seconds: number) {
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-}
-
-// Claim playback before fetching, so a slow download cannot interrupt a
-// newer play request or start playing after the user left the conversation.
-let stopCurrent: (() => void) | undefined;
 export function stopVoicePreview() {
-  stopCurrent?.();
+  void stopVoiceMemo();
 }
 
-export function AttachmentContents({ info, outgoing, playing, busy, draft, progress }: {
-  info: AttachmentInfo; outgoing?: boolean; playing?: boolean; busy?: boolean; draft?: boolean; progress?: string;
+export function AttachmentContents({ info, outgoing, busy, draft, progress }: {
+  info: AttachmentInfo; outgoing?: boolean; busy?: boolean; draft?: boolean; progress?: string;
 }) {
   const c = useColors();
-  const voice = info.kind === 'voice';
+  if (info.kind === 'voice') return <View pointerEvents="none" style={[s.row, { gap: 7, width: 254, height: 34, maxWidth: '100%' }]}>
+    <View style={[s.center, { width: 28, height: 28, borderRadius: 14, backgroundColor: c.primary }]}>
+      <Glyph name="play.fill" color={c.onPrimary} size={13} />
+    </View>
+    <Waveform bars={[]} color={c.primary} />
+    <Text style={{ color: c.outgoingNote, width: 42, textAlign: 'center', fontSize: 12 }}>{memoDuration(info.durationMs)}</Text>
+  </View>;
   const color = outgoing ? c.onOutgoing : c.text;
-  const detail = voice ? voiceTime(Math.ceil(info.durationMs / 1000))
-    : (draft && info.size > MAX_ATTACHMENT_BYTES ? 'Original file · ' : '') + sizeLabel(info.size);
+  const detail = (draft && info.size > MAX_ATTACHMENT_BYTES ? 'Original file · ' : '') + sizeLabel(info.size);
   return <View pointerEvents="none" style={[s.row, { maxWidth: '100%' }]}>
     <View style={[s.center, { width: 32, height: 32, borderRadius: 16, backgroundColor: c.primary }]}>
-      <Glyph name={voice ? playing ? 'stop.fill' : 'play.fill' : isAudioFile(info.name) ? 'music.note' :
+      <Glyph name={isAudioFile(info.name) ? 'music.note' :
         fileKind(info.name) === 'archive' ? 'doc.zipper' : 'doc.fill'}
         color={c.onPrimary} size={15} />
     </View>
@@ -44,79 +43,46 @@ export function AttachmentContents({ info, outgoing, playing, busy, draft, progr
       </Text>
       <Text numberOfLines={progress?.includes('\n') ? 2 : 1} ellipsizeMode="head"
         adjustsFontSizeToFit={!!progress} minimumFontScale={0.8} style={[s.tiny, { color, opacity: 0.8, fontVariant: ['tabular-nums'] }]}>
-        {progress ?? (busy ? 'Loading…' : playing ? 'Playing · ' + detail : detail)}
+        {progress ?? (busy ? 'Loading…' : detail)}
       </Text>
     </View>
-    {!voice && !draft && <Glyph name="arrow.down.circle" size={17} color={color} />}
+    {!draft && <Glyph name="arrow.down.circle" size={17} color={color} />}
   </View>;
 }
 
-function AttachmentControl({ info, load, outgoing, draft, progress, download }: {
-  info: AttachmentInfo; load?: () => Promise<string>; download?: () => Promise<void>; outgoing?: boolean; draft?: boolean; progress?: string;
+function FileControl({ info, load, outgoing, progress, download }: {
+  info: AttachmentInfo; load?: () => Promise<string>; download?: () => Promise<void>; outgoing?: boolean; progress?: string;
 }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const operation = useRef<(() => void) | undefined>(undefined);
-  const voice = info.kind === 'voice';
-  useLayoutEffect(() => {
-    const listener = voice && DeviceEventEmitter.addListener('PepperWindowKey', (focused: boolean) => {
-      if (!focused) operation.current?.();
-    });
-    return () => {
-      if (listener) listener.remove();
-      operation.current?.();
-    };
-  }, [voice]);
+  const operation = useRef(false);
+  useLayoutEffect(() => () => { operation.current = false; }, []);
 
   async function activate() {
     if ((!load && !download) || operation.current) return;
-    if (voice) stopVoicePreview();
-    const finish = () => {
-      if (operation.current !== cancel) return;
-      if (stopCurrent === cancel) stopCurrent = undefined;
-      operation.current = undefined;
-      setState('idle');
-    };
-    const cancel = () => {
-      if (stopCurrent === cancel) void stopPlayback().catch(() => {});
-      finish();
-    };
-    operation.current = cancel;
-    if (voice) stopCurrent = cancel;
+    operation.current = true;
     setError('');
-    setState('loading');
+    setBusy(true);
     try {
-      if (download) {
-        await download();
-        finish();
-        return;
-      }
-      if (!load) return finish();
-      const bytes = await load();
-      if (operation.current !== cancel) return;
-      if (voice) {
-        await playVoice(bytes, finish);
-        if (operation.current === cancel) setState('playing');
-      } else {
-        await saveAttachment(info, bytes);
-        finish();
+      if (download) await download();
+      else if (load) {
+        const bytes = await load();
+        if (operation.current) await saveAttachment(info, bytes);
       }
     } catch (cause) {
-      if (operation.current !== cancel) return;
-      finish();
-      setError(cause instanceof Error ? cause.message : voice ? 'Couldn’t play recording.' : 'Couldn’t save file.');
+      if (operation.current) setError(cause instanceof Error ? cause.message : 'Couldn’t save file.');
+    } finally {
+      if (operation.current) setBusy(false);
+      operation.current = false;
     }
   }
-  const stopping = voice && state !== 'idle';
-  const callAudio = useContext(CallAudio);
-  const disabled = (!load && !download) || (voice ? callAudio : state === 'loading');
+  const disabled = (!load && !download) || busy;
   return <View style={{ maxWidth: '100%', flexShrink: 1 }}>
     <MacPressable accessibilityRole="button" focusable={!disabled} disabled={disabled}
-      accessibilityLabel={(voice ? stopping ? 'Stop ' : 'Play ' : 'Save ') + attachmentLabel(info) + (progress ? ', ' + progress : '')}
-      onPress={() => stopping ? operation.current?.() : void activate()}
+      accessibilityLabel={'Save ' + attachmentLabel(info) + (progress ? ', ' + progress : '')}
+      onPress={() => void activate()}
       style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, cursor: disabled ? 'auto' : 'pointer' })}>
-      <AttachmentContents info={info} playing={state === 'playing'} busy={state === 'loading'}
-        outgoing={outgoing} draft={draft} progress={progress} />
+      <AttachmentContents info={info} busy={busy} outgoing={outgoing} progress={progress} />
     </MacPressable>
     {!!error && <Note error>{error}</Note>}
   </View>;
@@ -215,20 +181,25 @@ export function AttachmentRow({ message, loadAttachment, outgoing, visible = tru
   message: Message; loadAttachment: ChatsProps['loadAttachment']; outgoing?: boolean; visible?: boolean;
 }) {
   const { label, cancel } = useAttachmentProgress(message);
-  const { saveLargeFile, account } = useChat();
+  const { saveLargeFile, account, readCachedVoice } = useChat();
   const inView = useContext(MediaInView);
   if (!message.attachment) return null;
+  const identity = account.id + ':' + message.sender + ':' + message.recipient + ':' + message.id;
   const large = message.attachment.kind === 'file' && message.attachment.size > MAX_ATTACHMENT_BYTES;
   const available = message.status !== 'queued' && message.status !== 'failed';
   if (supportsFilePreview && message.attachment.kind === 'file' && canPreviewFile(message.attachment) &&
     available && (large ? saveLargeFile : loadAttachment)) {
-    return <DocumentCard key={account.id + ':' + message.sender + ':' + message.recipient + ':' + message.id}
+    return <DocumentCard key={identity}
       message={message} info={message.attachment} visible={visible && inView} progress={label} outgoing={outgoing} />;
   }
   return <View style={[s.row, { maxWidth: '100%' }]}>
-    <AttachmentControl key={message.sender + ':' + message.id} info={message.attachment} progress={label} outgoing={outgoing}
-      download={large && available && saveLargeFile ? () => saveLargeFile(message) : undefined}
-      load={!large && loadAttachment ? () => loadAttachment(message) : undefined} />
+    {message.attachment.kind === 'voice' ?
+      <VoiceMemo key={identity} identity={identity} durationMs={message.attachment.durationMs} outgoing={outgoing}
+        progress={label} load={loadAttachment ? () => loadAttachment(message) : undefined}
+        peek={readCachedVoice ? () => readCachedVoice(message) : undefined} /> :
+      <FileControl key={identity} info={message.attachment} progress={label} outgoing={outgoing}
+        download={large && available && saveLargeFile ? () => saveLargeFile(message) : undefined}
+        load={!large && loadAttachment ? () => loadAttachment(message) : undefined} />}
     {cancel}
   </View>;
 }
@@ -240,7 +211,7 @@ export function DraftAttachment({ attachment, remove, ref }: {
   return <View style={[s.row, { paddingLeft: 12, paddingRight: 5, paddingTop: 8 }]}>
     <View ref={ref} collapsable={false} style={s.fill}>
       {attachment.kind === 'voice' ?
-        <AttachmentControl info={attachment} load={async () => attachment.jpeg} draft /> :
+        <VoiceMemo durationMs={attachment.durationMs} load={async () => attachment.jpeg} identity={attachment.jpeg} preview /> :
         <AttachmentContents info={attachment} draft />}
     </View>
     <Button label="Remove attachment" onPress={remove} style={{ width: 30, paddingHorizontal: 0 }}>

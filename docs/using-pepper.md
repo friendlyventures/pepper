@@ -179,7 +179,11 @@ Open a photo to zoom or choose **…** to save the image as sent. iPhone saves t
 
 **Files.** Use **+ → File** for a nonempty file up to **4 GiB**. Originals retain metadata, including location information. Select a supported PDF or text file to preview it. EPUBs can show cover art. If Pepper can’t preview a format, the file card still shows the name and size. Use the download arrow to save a copy. Only open files you trust.
 
-**Voice messages.** Use **+** to record up to two minutes. Stop to listen, add a caption or discard the recording.
+**Voice messages.** Choose the microphone in an empty message field or record from **+**. Pause and resume as you go. You can record up to two minutes of audio. Stop to review the clip, add a caption or discard it. Switching apps while recording stops the microphone and keeps the clip in the open chat for review. Press **Send** when you're ready.
+
+Play a voice message and drag across its waveform to jump to a word. You can also pause first and move to a new spot before resuming. Choose **1×** to change the playback speed. On desktop, switching to another app keeps the message playing. On a phone, keep Pepper in the foreground to listen.
+
+On iOS 26 and macOS 26 or later, choose the speech bubble beside a voice message to read a transcript. Use **Show More** to expand a longer one. The button appears only when your device has a compatible Apple speech model installed for your language. Recognition runs on your device. Pepper keeps the transcript in the open view and never sends it to the chat. Playback speed and position are also local to the player.
 
 ## Share a location
 

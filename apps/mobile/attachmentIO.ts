@@ -6,18 +6,29 @@ import { MAX_ATTACHMENT_BYTES, safeFileName, selectedFile } from './attachments'
 import { saveFile } from './largeFiles';
 import type { AttachmentInfo, ChatAttachment } from './model';
 
-declare class Actions extends NativeModule<{ onVoiceEnd: (event: { id: number }) => void }> {
+declare class Actions extends NativeModule<{
+  onVoiceEnd: (event: { id: number }) => void;
+  onRecordingInterrupted: (event: { id: string }) => void;
+}> {
   pickFile(): Promise<{ name: string; jpeg: string; size: number } | null>;
   saveAttachment(name: string, jpeg: string): Promise<void>;
   previewDocument?(name: string, data: string): Promise<boolean>;
   requestMicrophone(): Promise<boolean>;
-  startVoice(): Promise<void>;
+  startVoice(): Promise<void | string>;
   stopVoice(): Promise<{ durationMs: number; jpeg: string; size: number }>;
   cancelVoice(): Promise<void>;
+  recordingLevel(): Promise<number>;
+  pauseRecording(): Promise<void>;
+  resumeRecording(): Promise<void>;
   playVoice(jpeg: string, id: number): Promise<void>;
   stopPlayback(): Promise<void>;
   pausePlayback(): Promise<void>;
   resumePlayback(): Promise<void>;
+  playbackPosition(): Promise<number>;
+  seekPlayback(ms: number): Promise<void>;
+  setPlaybackRate(rate: number): Promise<void>;
+  canTranscribeVoice?(): Promise<boolean>;
+  transcribeVoice?(jpeg: string): Promise<string>;
 }
 
 const actions = requireNativeModule<Actions>('PepperActions');
@@ -56,8 +67,20 @@ export async function saveAttachment(info: AttachmentInfo, jpeg: string): Promis
 }
 
 let request = 0;
+let recordingID: string | undefined;
+
+// A queued headset or interruption event must not finish the next draft.
+export function onRecordingInterrupted(stop: () => void): () => void {
+  if (Platform.OS !== 'ios') return () => {};
+  const listener = actions.addListener('onRecordingInterrupted', ({ id }) => {
+    if (id === recordingID) stop();
+  });
+  return () => listener.remove();
+}
+
 export async function startVoice(): Promise<void> {
   const id = ++request;
+  recordingID = undefined;
   const allowed = Platform.OS === 'android'
     ? await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO) === 'granted'
     : await actions.requestMicrophone();
@@ -65,18 +88,33 @@ export async function startVoice(): Promise<void> {
   if (id !== request) return;
   await stopPlayback();
   if (id !== request) return;
-  await actions.startVoice().catch(() => {
+  const key = await actions.startVoice().catch(() => {
     throw new Error('Could not start recording. Check your microphone and try again.');
   });
+  if (id === request && typeof key === 'string') recordingID = key;
 }
 
 export async function cancelVoice(): Promise<void> {
   request++;
+  recordingID = undefined;
   await actions.cancelVoice();
+}
+
+export function recordingLevel() {
+  return actions.recordingLevel();
+}
+
+export function pauseRecording() {
+  return actions.pauseRecording();
+}
+
+export function resumeRecording() {
+  return actions.resumeRecording();
 }
 
 export async function stopVoice(): Promise<ChatAttachment> {
   request++;
+  recordingID = undefined;
   const recording = await actions.stopVoice().catch(() => {
     throw new Error('Could not finish recording. Try recording a longer message.');
   });
@@ -118,4 +156,28 @@ export function pausePlayback() {
 
 export function resumePlayback() {
   return actions.resumePlayback();
+}
+
+export function playbackPosition() {
+  return actions.playbackPosition();
+}
+
+export function seekPlayback(ms: number) {
+  return actions.seekPlayback(ms);
+}
+
+export function setPlaybackRate(rate: number) {
+  return actions.setPlaybackRate(rate);
+}
+
+export async function canTranscribeVoice(): Promise<boolean> {
+  if (!actions.canTranscribeVoice || !actions.transcribeVoice) return false;
+  return actions.canTranscribeVoice().catch(() => false);
+}
+
+export async function transcribeVoice(jpeg: string): Promise<string> {
+  if (!actions.transcribeVoice) throw new Error('Transcription is unavailable on this device.');
+  return actions.transcribeVoice(jpeg).catch(() => {
+    throw new Error('Couldn’t transcribe this voice message.');
+  });
 }
