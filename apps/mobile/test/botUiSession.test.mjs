@@ -888,3 +888,32 @@ test('queued additions never move to another instance or an updated field, even 
   input().discard();
   assert.equal(input().pending, 0);
 });
+
+test('a member seeing a quiet group tab advances the exact receipt on a paired app without a message', async () => {
+  const room = { ...group, group: { ...group.group, creator: 'other' } };
+  const shared = { ...tab, alerts: true, canApprove: false, cursor: 9, seenCursor: 6 };
+  const page = { ok: true, ack: 0, revision: 1, selected: shared.id, views: [shared] };
+  const request = cmd => {
+    if (cmd.action === 'seen') {
+      assert.deepEqual(cmd, { action: 'seen', peer: room.id, id: shared.id, revision: shared.revision });
+      page.views = [{ ...shared, seenCursor: shared.cursor }];
+      page.revision++;
+    }
+    return page;
+  };
+  const phone = client('phone', request, room), desktop = client('desktop', request, room);
+  await phone.wake(1);
+  await desktop.wake(1);
+  const leave = phone.focus();
+  assert.equal(phone.app().selected.unread, false);
+  phone.app().seen(phone.app().selected);
+  await setImmediate();
+  leave();
+  await desktop.wake(2);
+  assert.equal(desktop.app().selected.seenCursor, shared.cursor);
+  assert.deepEqual(desktop.app().messages, []);
+  desktop.focus();
+  desktop.app().seen(desktop.app().selected);
+  assert.deepEqual(phone.writes.map(c => c.action), ['sync', 'seen']);
+  assert.deepEqual(desktop.writes.map(c => c.action), ['sync', 'sync']);
+});

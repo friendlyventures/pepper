@@ -64,6 +64,7 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
     review?.path === path && JSON.stringify(review.button) === JSON.stringify(button);
   const [issue, setIssue] = useState<{ path: string; message: string }>();
   const [busy, setBusy] = useState<string>();
+  const [slowTile, setSlowTile] = useState<string>();
   const lock = useRef(false);
   const blocked = !!(busy || pending || disabled);
 
@@ -86,12 +87,17 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
     setConfirming(undefined);
     lock.current = true;
     setBusy(path);
+    // Lock immediately, but avoid flashing progress on a fast tile update.
+    const timer = block.type === 'button' && block.tile
+      ? setTimeout(() => setSlowTile(block.actionId), 350) : undefined;
     try {
       if (block.type === 'button') await onAction(block.actionId, Object.fromEntries(values));
       else await onLink(block.url);
     } catch {
       setIssue({ path, message: block.type === 'link' ? 'Couldn’t open the link.' : 'Couldn’t complete this action.' });
     } finally {
+      clearTimeout(timer);
+      setSlowTile(undefined);
       lock.current = false;
       setBusy(undefined);
     }
@@ -101,7 +107,8 @@ export function useBotBlocks({ blocks, onEdit, onAction, onLink, disabled, pendi
     const action = returnAction(blocks, input);
     if (action) void press(String(blocks.indexOf(action)), action);
   }
-  return { values, set, onEdit, submitInput, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy };
+  return { values, set, onEdit, submitInput, press, isNew, confirming, cancel: () => setConfirming(undefined), issue, blocked, busy,
+    updating: !!(pending || busy), slowTile };
 }
 
 export type BotForm = ReturnType<typeof useBotBlocks>;
@@ -142,6 +149,32 @@ export function useTileGrid(cells: BotBlock[], path: string) {
 
 export function isTileGrid(block: BotBlock): block is { type: 'grid'; browse?: string; blocks: Button[] } {
   return block.type === 'grid' && block.blocks.every(child => child.type === 'button' && !!child.tile);
+}
+
+// Group adjacent tile disclosures without changing their original action paths.
+// Match by label so inserting a grid above them keeps the same disclosure open.
+type Shelf = Extract<BotBlock, { type: 'section' }>;
+type BlockRow = { block: BotBlock; index: number; gridCaption: boolean }
+  | { shelves: { block: Shelf; index: number; key: string }[]; key: string };
+
+export function blockRows(blocks: BotBlock[]) {
+  const rows: BlockRow[] = [];
+  let groups = 0;
+  const names = new Map<string, number>();
+  blocks.forEach((block, index) => {
+    if (block.type === 'section' && block.blocks.length === 1 && isTileGrid(block.blocks[0])) {
+      const last = rows[rows.length - 1];
+      const occurrence = names.get(block.label) ?? 0;
+      names.set(block.label, occurrence + 1);
+      const shelf = { block, index, key: JSON.stringify([block.label, occurrence]) };
+      if (last && 'shelves' in last) last.shelves.push(shelf);
+      else rows.push({ shelves: [shelf], key: 'shelves:' + groups++ });
+    } else {
+      const next = blocks[index + 1];
+      rows.push({ block, index, gridCaption: block.type === 'text' && block.style === 'caption' && !!next && isTileGrid(next) });
+    }
+  });
+  return rows;
 }
 
 // A common zero line preserves comparisons for mixed gains and losses.

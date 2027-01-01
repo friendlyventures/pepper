@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.57 beta
+
+- Shopping tiles stay the same size when you check off an item or bring it back. Quick updates finish without a spinner.
+- On Pepper Node 1.1.21 or later, open a shared tab in a compatible app and use the bell to turn on notifications. You get one alert 45 seconds after the last edit by others.
+
 ## Pepper 1.1.56 beta
 
 - When you swipe back on the trackpad, the arrow stays at the left edge and fades as the page slides away.

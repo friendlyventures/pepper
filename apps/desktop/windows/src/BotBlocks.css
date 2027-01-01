@@ -43,7 +43,7 @@
 .bot-blocks .bb-tiles {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, max(92px, 15%)), 1fr));
 }
-.bot-blocks .bb-tiles > .bb-field:has([role=alert]) { grid-column: 1/-1; }
+.bot-blocks .bb-tiles > .bb-field:has(> [role=alert]:first-child) { grid-column: 1/-1; }
 .bot-blocks .bb-tile {
   position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
@@ -72,8 +72,9 @@
 .bot-blocks .bb-tile[data-style=destructive] { color: var(--error); }
 .bot-blocks .bb-tile[data-style=primary] { border-color: var(--primary); color: var(--primary); }
 .bot-blocks .bb-tile:enabled:hover { border-color: var(--primary); background: var(--selection); }
-.bot-blocks .bb-tile:active { opacity: .72; }
-.bot-blocks .bb-tile[aria-busy=true] { cursor: progress; border-color: var(--primary); }
+.bot-blocks .bb-tile:active { opacity: .86; }
+.bot-blocks .bb-tile[data-updating] { opacity: 1; }
+.bot-blocks .bb-tile[data-waiting] { cursor: progress; border-color: var(--primary); }
 .bot-blocks .bb-list .bb-tile {
   flex-direction: row; text-align: start; justify-content: start; min-height: 54px; padding: 8px 12px; gap: 12px;
 }
@@ -115,6 +116,13 @@
   gap: 8px;
   font-weight: 600;
 }
+.bot-blocks .bb-grid-caption {
+  margin: 0; color: var(--muted); font-size: 14px; line-height: 18px; font-weight: 600; white-space: pre-wrap;
+}
+.bot-blocks .bb-shelves { background: var(--surface); border-radius: 14px; padding-inline: 12px; }
+.bot-blocks .bb-shelves > .bb-field + .bb-field { border-top: 1px solid var(--line); }
+.bot-blocks .bb-shelves > .bb-field > .bb-section { min-height: 42px; font-size: 14px; font-weight: 500; }
+.bot-blocks .bb-shelves > .bb-field > .bb-stack { padding-bottom: 12px; }
 .bot-blocks .bb-section:hover { color: var(--primary); }
 .bot-blocks .bb-section::after {
   content: '';
@@ -299,7 +307,7 @@
 .bot-blocks .bb-edit:enabled:hover { background: var(--selection); }
 /* Keep the control discoverable on touch screens and reachable with Tab. */
 @media (hover: hover) {
-  .bot-blocks .bb-field:not(:hover, :focus-within) > .bb-edit { opacity: 0; pointer-events: none; }
+  .bot-blocks .bb-field:not(:hover, :has(:focus-visible)) > .bb-edit { opacity: 0; pointer-events: none; }
 }
 
 /* Filled action tiles and tinted secondary tiles keep the same art geometry. */

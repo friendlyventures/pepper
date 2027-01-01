@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
 import { Check, LayoutGrid, List, Pencil, Search } from 'lucide-react';
-import { isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { blockRows, isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import { tileMaskUri } from '../../../mobile/tileMask';
 import './BotBlocks.css';
 
@@ -13,7 +13,13 @@ export function BotBlocks(props: BotBlocksProps) {
 function Controls(props: BotBlocksProps) {
   const form = useBotBlocks(props);
   return <div className="bot-blocks">
-    {props.blocks.map((block, i) => <Block key={itemKey(block, i)} block={block} path={String(i)} form={form} />)}
+    {blockRows(props.blocks).map(row => {
+      if ('shelves' in row) return <div className="bb-shelves" key={row.key}>
+        {row.shelves.map(({ block, index, key }) => <Section key={key} block={block} path={String(index)} form={form} />)}
+      </div>;
+      const { block, index, gridCaption } = row;
+      return <Block key={itemKey(block, index)} block={block} path={String(index)} form={form} gridCaption={gridCaption} />;
+    })}
   </div>;
 }
 
@@ -22,7 +28,7 @@ function itemKey(block: BotBlock, index: number) {
   return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
-function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
+function Block({ block, path, form, gridCaption }: { block: BotBlock; path: string; form: BotForm; gridCaption?: boolean }) {
   switch (block.type) {
     // The tab host pins quick entry outside the scrolling block list.
     case 'quickAdd': return null;
@@ -40,7 +46,8 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
         {block.blocks.map((child, i) => <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}
       </div>;
     case 'text': {
-      const copy = block.style === 'title' ? <h3 className="bb-title">{block.text}</h3> :
+      const copy = gridCaption ? <h3 className="bb-grid-caption">{block.text}</h3> :
+        block.style === 'title' ? <h3 className="bb-title">{block.text}</h3> :
         <div className={'bb-text bb-' + (block.style ?? 'body')}>{block.text}</div>;
       return form.isNew(block.newSince) ? <div className="bb-field"><NewMark />{copy}</div> : copy;
     }
@@ -109,6 +116,8 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
             if (tile && e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
           }}
           disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
+          data-updating={tile && form.updating && block.type === 'button' && !block.disabled ? true : undefined}
+          data-waiting={tile && form.busy === path && block.type === 'button' && form.slowTile === block.actionId ? true : undefined}
           data-style={block.type === 'button' ? block.style : undefined} onClick={() => void form.press(path, block)}>
           {tile ? <>
             {tile.mask ? <TileInk mask={tile.mask} /> : tile.image ? <Picture raw={tile.image} layout="tile-art" /> :
