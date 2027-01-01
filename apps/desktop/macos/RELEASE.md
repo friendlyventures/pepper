@@ -2,6 +2,12 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.47 beta
+
+- Right-click a chat and choose Mute for an hour, eight hours, a day, a week or until you unmute it. You can also mute a conversation from its info screen.
+- Mutes sync across your devices with Pepper Node 1.1.15 or later. Messages still arrive and calls still ring.
+- When Pepper asks whether to open a web link, press Return to open it or Escape to cancel.
+
 ## Pepper 1.1.46 beta
 
 - Open web links in Pepper and choose Done to return to the same spot in a chat or bot app.

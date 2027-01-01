@@ -5,7 +5,7 @@ import { avatarUri } from '../../../mobile/avatarUri.ts';
 import { matchesMediaUri, mediaLabel, type ChatsProps, type Device, type Message, type NotificationControl, type NotificationMode, type Person } from '../../../mobile/model.ts';
 import type { NotificationReply, ReplyHandler } from '../../../mobile/notificationReply';
 import type { AddressBook, PushSnapshot, ReactionAlert } from '../../../mobile/pushInbox';
-import { notificationContent, reconcile, reconcileReactions, reconcileRequests, type RequestBaseline, type Baseline } from '../../shared/incoming.ts';
+import { notificationContent, reconcile, reconcileReactions, reconcileRequests, reconcileSnapshot, type RequestBaseline, type Baseline } from '../../shared/incoming.ts';
 import { notificationChoice, notificationPolicy } from './notificationChoice.ts';
 import { authorizedUpdate, reconcileUpdates, resolveUpdate, type UpdateState } from '../../shared/botAlerts.ts';
 export { reconcile, reconcileReactions };
@@ -15,6 +15,7 @@ type Snapshot = {
   preference: NotificationMode;
   appOnly?: string[];
   mutedApps?: string[];
+  mutedPeers?: string[];
   counts: Record<string, number>;
   reactions: Record<string, number>;
   badge?: Uint8Array;
@@ -86,14 +87,23 @@ export function useNotificationOpen(chat: ChatsProps, open: (peer?: string, botV
       updates.current = undefined;
       void bridge().updates(null);
     }
-    if (connection !== 'online' || checkingConnection || catchingUp || preference === 'off') return;
+    if (connection !== 'online' || checkingConnection || catchingUp || preference === 'off') {
+      // An offline mute can still retire a visible toast. Don't advance
+      // other conversations' revisions until the next complete sync.
+      const state = updates.current;
+      if (state && state.live.some(item => chat.mutedUntil?.[item.peer])) {
+        state.live = state.live.filter(item => !chat.mutedUntil?.[item.peer]);
+        void bridge().updates({ session, preference, active: state.live.map(t => t.handle), arrivals: [] });
+      }
+      return;
+    }
     const previous = updates.current;
     const { next, arrivals } = reconcileUpdates(chat, preference, previous, () => crypto.randomUUID());
     updates.current = next;
     if (arrivals.length || next.live.length !== (previous?.live.length ?? 0)) {
       void bridge().updates({ session, preference, active: next.live.map(t => t.handle), arrivals });
     }
-  }, [session, demo, connection, checkingConnection, catchingUp, preference, chat.botUI, chat.contacts]);
+  }, [session, demo, connection, checkingConnection, catchingUp, preference, chat.botUI, chat.contacts, chat.mutedUntil]);
   useEffect(() => {
     if (demo) return;
     if (previous.current && preference !== previous.current.preference) {
@@ -256,13 +266,10 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
     window.dispatchEvent(new Event(key));
   }
   const previous = useRef<Baseline | null>(null);
-  const revision = snapshot?.device === device ? snapshot.inbox?.revision : undefined;
-  const reactionAlerts = snapshot?.device === device ? snapshot.reactionAlerts : undefined;
-  const unreadRevision = snapshot?.device === device ? snapshot.unreadRevision : undefined;
-  const unreadEdits = snapshot?.device === device ? snapshot.unreadEdits : undefined;
-  const recent = snapshot?.device === device ? snapshot.unreadIds : undefined;
+  const inbox = snapshot?.device === device ? snapshot : undefined;
   const appOnly = book?.appOnly;
   const mutedApps = book?.mutedApps;
+  const mutedUntil = book?.mutedUntil;
   const currentBook = useEffectEvent(() => book);
   // A live toast belongs to one pairing. Never send device credentials to
   // the toast process or let a delayed IPC delivery cross a login boundary.
@@ -278,17 +285,23 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
   }, [session]);
   useEffect(() => {
     const data = currentBook();
-    const hidden = new Set(appOnly);
+    const mutedPeers = Object.keys(mutedUntil ?? {});
+    const hidden = new Set([...(appOnly ?? []), ...mutedPeers]);
     if (total === undefined || !counts || data?.account.id !== device.account.id ||
         Object.entries(counts).reduce((sum, [peer, n]) => hidden.has(peer) ? sum : sum + n, 0) !== total) return;
     const before = previous.current;
-    const { latest, unreadIds, retained, replaced, arrivals, reports } = reconcile(before, counts, data.messages, unreadEdits, recent);
-    const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, reactionAlerts, data.account.id);
+    const { latest, unreadIds, retained, replaced, arrivals, reports } = reconcileSnapshot(before, counts, data.messages, inbox);
+    const { lastReaction, reactions, arrivals: reacted } = reconcileReactions(before, inbox?.reactionAlerts, data.account.id);
+    const unreadRevision = inbox?.unreadRevision ?? (before?.counts === counts ? before.unreadRevision : undefined);
     previous.current = { counts, preference: mode, latest, unreadIds, lastReaction, reactions, unreadRevision };
-    void bridge().sync({ counts, appOnly, mutedApps, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
+    void bridge().sync({ counts, appOnly, mutedApps, mutedPeers, preference: mode, badge: total ? badge(total) : undefined, replaced, retained, reactions });
+    const muted = new Set([...mutedPeers, ...(mutedApps ?? [])]);
     for (const key of pending.keys()) {
-      if (before?.preference !== mode || (typeof key === 'number' ? !Object.values(reactions).includes(key)
-        : (before.counts[key] !== counts[key] && !retained.includes(key)) || replaced.includes(key))) pending.delete(key);
+      if (before?.preference !== mode) pending.delete(key);
+      else if (typeof key === 'number') {
+        if (!Object.entries(reactions).some(([peer, entry]) => entry === key && !muted.has(peer))) pending.delete(key);
+      } else if (muted.has(key) || inbox?.quietPeers?.includes(key) || replaced.includes(key) ||
+          (before.counts[key] !== counts[key] && !retained.includes(key))) pending.delete(key);
     }
     // First sync establishes a baseline. Older unread messages count toward
     // the badge but shouldn't generate a burst of alerts on launch.
@@ -297,7 +310,7 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
       const key = reaction?.entry ?? peer;
       const token = Symbol();
       pending.set(key, token);
-      const active = () => pending.get(key) === token && mode === choice.read();
+      const active = () => pending.get(key) === token && mode === choice.read() && !currentBook()?.mutedUntil?.[peer];
       const current = latest.get(peer);
       // Group and direct messages from the same sender can reuse an ID.
       const source = mode === 'preview' && !reaction ? reports.get(peer) ?? (current && data.messages.find(m =>
@@ -318,9 +331,9 @@ export function usePush(device: Device, _busy: ChatsProps['setBusy'], _supported
         return bridge().show({ peer, ...identity, preview: result, replySession: result && reply && !currentBook()?.appOnly?.includes(peer) ? session : undefined });
       });
     };
-    for (const peer of arrivals.slice(-16)) notify(peer);
-    for (const reaction of reacted) notify(reaction.peer, reaction);
-  }, [session, total, counts, appOnly, mutedApps, mode, revision, reactionAlerts, unreadRevision, unreadEdits, recent]);
+    for (const peer of arrivals.filter(id => !muted.has(id)).slice(-16)) notify(peer);
+    for (const reaction of reacted) if (!muted.has(reaction.peer)) notify(reaction.peer, reaction);
+  }, [session, total, counts, appOnly, mutedApps, mutedUntil, mode, inbox]);
   async function verifyBotAlert(peer: string, id: string, notice?: { id: string; revision: number }) {
     const { requestBotUI } = await import('../../../mobile/nodeApi.ts');
     return authorizedUpdate(await requestBotUI(device, { action: 'sync', peer }), id, notice);

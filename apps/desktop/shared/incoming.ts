@@ -1,5 +1,5 @@
 import type { ChatsProps, GroupInvite, NotificationMode, Person, mediaLabel } from '../../mobile/model';
-import type { AddressBook, ReactionAlert } from '../../mobile/pushInbox';
+import type { AddressBook, PushSnapshot, ReactionAlert } from '../../mobile/pushInbox';
 
 function text(value: string, max: number) {
   return value.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
@@ -90,6 +90,28 @@ export type Baseline = {
   unreadRevision?: number;
 };
 
+// History and mute state can repaint while the next page of unread IDs
+// and quiet peers is still in flight. Only consume the history once the
+// mailbox publishes its matching counts (or a new unread revision).
+export function reconcileSnapshot(before: Baseline | null, counts: Baseline['counts'],
+  messages: AddressBook['messages'], snapshot?: PushSnapshot): ReturnType<typeof reconcile> {
+  const unchanged = !snapshot || before?.unreadRevision === snapshot.unreadRevision;
+  if (before?.counts === counts && unchanged) {
+    return { latest: before.latest, unreadIds: before.unreadIds ?? {}, retained: [], replaced: [], arrivals: [],
+      reports: new Map<string, AddressBook['messages'][number]>() };
+  }
+  // A local read can also publish new counts ahead of sync. Apply the
+  // removal without consuming any incoming rows from a later revision.
+  const localRead = before?.unreadRevision !== undefined && unchanged;
+  const next = reconcile(before, counts, localRead ? undefined : messages, snapshot?.unreadEdits, snapshot?.unreadIds);
+  if (snapshot?.quietPeers?.length) {
+    // Keep the full baseline even when a desktop slept through an entire mute.
+    const quiet = new Set(snapshot.quietPeers);
+    next.arrivals = next.arrivals.filter(peer => !quiet.has(peer));
+  }
+  return next;
+}
+
 // Coalesce a batch per chat. Removing the newest reaction can expose older
 // entries in the bounded window, so diffing sets alone would replay them.
 export function reconcileReactions(before: Baseline | null, alerts: ReactionAlert[] | undefined, account: string) {
@@ -109,7 +131,7 @@ export function reconcileReactions(before: Baseline | null, alerts: ReactionAler
 
 // Compare identities only at the end of a sync, never while paging through
 // history. A new message can arrive in the same interval as several reads.
-export function reconcile(before: Baseline | null, counts: Baseline['counts'], messages: AddressBook['messages'],
+export function reconcile(before: Baseline | null, counts: Baseline['counts'], messages: AddressBook['messages'] | undefined,
   edits?: AddressBook['messages'], recent?: Record<string, string[]>) {
   // Read and removal can expose an older report. Only a newly issued entry
   // can alert again, including when the same message was already unread.
@@ -119,7 +141,12 @@ export function reconcile(before: Baseline | null, counts: Baseline['counts'], m
   }
   const latest = new Map<string, Latest>();
   const peers = Object.keys(counts);
-  for (let i = messages.length - 1; i >= 0 && latest.size < peers.length; i--) {
+  if (!messages) {
+    for (const peer of peers) {
+      const previous = before?.latest.get(peer);
+      if (previous) latest.set(peer, previous);
+    }
+  } else for (let i = messages.length - 1; i >= 0 && latest.size < peers.length; i--) {
     const message = messages[i];
     const peer = incomingPeer(message);
     if (message.status === 'received' && counts[peer] && !latest.has(peer)) {

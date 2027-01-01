@@ -22,7 +22,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     electron.powerMonitor.getSystemIdleState(30) === 'active');
   let unread = new Map();
   let appOnly = new Set();
-  let mutedApps = new Set();
+  let mutedPeers = new Set();
   let reactions = new Map();
   const messages = new Map();
   const reactionToasts = new Map();
@@ -51,7 +51,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     cancelRing?.();
     unread.clear();
     appOnly.clear();
-    mutedApps.clear();
+    mutedPeers.clear();
     reactions.clear();
     requestSession = undefined;
     updateSession = undefined;
@@ -142,8 +142,10 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     if (!Array.isArray(apps) || !apps.every(validPeer) || !Array.isArray(silent)) throw new Error('Invalid apps');
     const hidden = new Set(apps);
     if (!silent.every(peer => hidden.has(peer))) throw new Error('Invalid muted apps');
-    const muted = new Set(silent);
-    const changedApp = peer => hidden.has(peer) !== appOnly.has(peer) || muted.has(peer);
+    const { mutedPeers: conversations = [] } = snapshot;
+    if (!Array.isArray(conversations) || !conversations.every(validPeer)) throw new Error('Invalid conversation mutes');
+    const muted = new Set([...silent, ...conversations]);
+    const retire = peer => hidden.has(peer) !== appOnly.has(peer) || muted.has(peer);
     const next = new Map(Object.entries(counts));
     if (!Array.isArray(replaced) || replaced.length > next.size ||
         !replaced.every(peer => next.has(peer))) throw new Error('Invalid replacements');
@@ -154,15 +156,15 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     let total = 0;
     for (const [peer, count] of next) {
       if (!validPeer(peer) || !validCount(count)) throw new Error('Invalid unread count');
-      if (!hidden.has(peer)) total += count;
+      if (!hidden.has(peer) && !muted.has(peer)) total += count;
     }
     if (total && (!validCount(total) || !validBitmap(badge, 32))) throw new Error('Invalid badge');
     for (const peer of messages.keys()) {
-      if (changedApp(peer) || preference !== mode || changed.has(peer) ||
+      if (retire(peer) || preference !== mode || changed.has(peer) ||
           (next.get(peer) !== unread.get(peer) && !kept.has(peer))) clear(messages, peer);
     }
     for (const peer of reactionToasts.keys()) {
-      if (changedApp(peer) || preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);
+      if (retire(peer) || preference !== mode || nextReactions.get(peer) !== reactions.get(peer)) clear(reactionToasts, peer);
     }
     if (preference !== mode) {
       clearRequests();
@@ -172,7 +174,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     if (mode === 'off') cancelRing?.();
     unread = next;
     appOnly = hidden;
-    mutedApps = muted;
+    mutedPeers = muted;
     reactions = nextReactions;
     const overlay = total ? bitmap(badge, 32) : null;
     const text = total ? 'Pepper · ' + total + ' unread' : 'Pepper';
@@ -252,7 +254,7 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
     }
     const alerts = isReaction ? reactionToasts : messages;
     const active = isReaction ? reactions.get(peer) === reaction : unread.get(peer) === count;
-    if (mode === 'off' || mutedApps.has(peer) || !active || alerts.has(peer) ||
+    if (mode === 'off' || mutedPeers.has(peer) || !active || alerts.has(peer) ||
         (isReaction && foreground()) || !Notification.isSupported()) return;
     const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New message' };
     if (mode === 'preview' && preview) {

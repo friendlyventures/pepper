@@ -94,6 +94,14 @@ dialog.win-group-dialog.win-preview::backdrop { backdrop-filter: none; backgroun
 .win-shared-kind { border-radius: 9px; text-align: start; }
 .win-shared-kind > :first-child { flex: none; }
 .win-shared-kind > :last-child { margin-left: auto; color: var(--muted); }
+.win-chat-notifications { gap: 10px; margin-block: 6px; }
+.win-chat-notifications > span { flex: 1; display: flex; flex-wrap: wrap; gap: 3px 10px; }
+.win-chat-notifications small { width: 100%; color: var(--muted); font-size: 12px; }
+.win-chat-notifications span span { width: 100%; color: var(--muted); font-size: 13px; }
+@container (min-width: 410px) {
+  .win-chat-notifications span span { width: auto; margin-left: auto; }
+}
+.win-chat-notifications > :last-child { flex: none; margin-left: 0; }
 .win-shared-kind:hover, .win-shared-list > :enabled:hover, .win-shared-list > a:hover { background: var(--surface); }
 .win-profile-body > .win-form { width: 100%; margin: 0 0 12px; }
 .win-profile-body > .win-profile-members {

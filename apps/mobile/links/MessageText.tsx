@@ -1,5 +1,5 @@
 import React, { useContext, useMemo } from 'react';
-import { Clipboard, Image, Platform, Pressable as NativePressable, Text, View, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
+import { Clipboard, Image, NativeModules, Platform, Pressable as NativePressable, Text, View, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
 import { showAlert } from '../showAlert';
 
 import type { Message } from '../model';
@@ -91,7 +91,15 @@ export function messageRuns(parts: MessagePart[], c: Colors, copy?: (text: strin
 export function openLink(link: WebLink, onDismiss?: () => void) {
   const open = () => { openWebLink(link.href).catch(() => showAlert('Couldn’t open this link')); };
   if (!link.destination) return open();
-  showAlert(`Open ${link.host}?`, link.href, [
+  const title = `Open ${link.host}?`;
+  if (String(Platform.OS) === 'macos' && NativeModules.MacWindow?.confirmWebLink) {
+    NativeModules.MacWindow.confirmWebLink(title, link.href).then((confirmed: boolean) => {
+      if (confirmed) open();
+      onDismiss?.();
+    }, () => onDismiss?.());
+    return;
+  }
+  showAlert(title, link.href, [
     { text: 'Cancel', style: 'cancel', onPress: onDismiss },
     { text: 'Open', onPress: () => { open(); onDismiss?.(); } },
   ], { onDismiss });

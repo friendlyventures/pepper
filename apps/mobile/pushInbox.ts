@@ -4,9 +4,11 @@ export type Inbox = { scope: string; revision: number; active: string[] };
 export type ReactionAlert = { entry: number; peer: string; sender: string; emoji: string };
 export type PushSnapshot = {
   device: Device; inbox?: Inbox; reactionAlerts?: ReactionAlert[];
+  /** Newest unread came in while muted, even if mute expired during sleep. */
+  quietPeers?: string[];
   unreadRevision?: number; unreadEdits?: Message[]; unreadIds?: Record<string, string[]>;
 };
-export type AddressBook = Pick<ChatsProps, 'account' | 'contacts' | 'messages'> & { appOnly?: string[]; mutedApps?: string[] };
+export type AddressBook = Pick<ChatsProps, 'account' | 'contacts' | 'messages' | 'mutedUntil'> & { appOnly?: string[]; mutedApps?: string[] };
 
 const opaque = (tag: unknown): tag is string => typeof tag === 'string' && /^[0-9a-f]{32}$/.test(tag);
 

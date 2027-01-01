@@ -164,6 +164,50 @@ private enum PinMotion {
     }
 }
 
+// AppKit keeps focus on the chat row while tracking the menu and its submenu.
+@MainActor
+private final class ChatMenu: NSObject {
+    private var choice: String?
+
+    @objc private func choose(_ item: NSMenuItem) {
+        choice = item.representedObject as? String
+    }
+
+    func show(_ options: [String: Any], at point: NSPoint) -> String? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.allowsContextMenuPlugIns = false
+        @discardableResult
+        func add(_ title: String, action: String, to parent: NSMenu) -> NSMenuItem {
+            let item = parent.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action
+            return item
+        }
+        if let pinned = options["pinned"] as? Bool {
+            let pin = add(pinned ? "Unpin Chat" : "Pin Chat", action: pinned ? "unpin" : "pin", to: menu)
+            pin.image = NSImage(systemSymbolName: pinned ? "pin.slash" : "pin", accessibilityDescription: nil)
+        }
+        if let choices = options["muteChoices"] as? [String], let first = choices.first {
+            if choices.count == 1 {
+                let unmute = add(first, action: first, to: menu)
+                unmute.image = NSImage(systemSymbolName: "bell", accessibilityDescription: nil)
+                if #available(macOS 14.4, *) { unmute.subtitle = options["muteStatus"] as? String }
+            } else {
+                let mute = menu.addItem(withTitle: "Mute", action: nil, keyEquivalent: "")
+                mute.image = NSImage(systemSymbolName: "bell.slash", accessibilityDescription: nil)
+                let periods = NSMenu()
+                periods.autoenablesItems = false
+                periods.allowsContextMenuPlugIns = false
+                for title in choices { add(title, action: title, to: periods) }
+                mute.submenu = periods
+            }
+        }
+        menu.popUp(positioning: nil, at: point, in: nil)
+        return choice
+    }
+}
+
 // A child panel leaves the transcript's layout, first responder and scroll position alone.
 @objc(MessageMenu)
 final class MessageMenu: NSObject {
@@ -401,17 +445,14 @@ final class MessageMenu: NSObject {
             resolve(shared ? "showInChat" : (showing ? "hideTimes" : "showTimes"))
             return
         }
-        if let pinned = options["pinned"] as? Bool {
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            menu.allowsContextMenuPlugIns = false
-            let item = menu.addItem(withTitle: pinned ? "Unpin Chat" : "Pin Chat", action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: pinned ? "pin.slash" : "pin", accessibilityDescription: nil)
-            guard menu.popUp(positioning: nil, at: anchor, in: nil) else { resolve(nil); return }
-            if let source, let peer = options["peer"] as? String {
+        if options["pinned"] != nil || options["muteChoices"] != nil {
+            let menu = ChatMenu()
+            let choice = menu.show(options, at: anchor)
+            if choice == "pin" || choice == "unpin", let pinned = options["pinned"] as? Bool,
+               let source, let peer = options["peer"] as? String {
                 PinMotion.capture(source, peer: peer, pinned: pinned, gridShift: options["gridShift"] as? CGFloat ?? 0)
             }
-            resolve(pinned ? "unpin" : "pin")
+            resolve(choice)
             return
         }
         if Self.account != options["accountId"] as? String {

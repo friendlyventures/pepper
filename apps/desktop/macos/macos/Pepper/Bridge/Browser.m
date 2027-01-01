@@ -44,6 +44,42 @@ static NSString *BrowserSite(NSURL *url) {
     NSImageView *_warning;
 }
 
++ (void)confirm:(NSString *)title address:(NSString *)address inWindow:(NSWindow *)parent
+    completion:(void (^)(BOOL))completion {
+    if (!NSApp.isActive || !parent.isKeyWindow || parent.attachedSheet) {
+        completion(NO);
+        return;
+    }
+
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = title;
+    alert.informativeText = address;
+    NSButton *open = [alert addButtonWithTitle:@"Open"];
+    NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
+    open.keyEquivalent = @"\r";
+    cancel.keyEquivalent = @"\033";
+    alert.window.initialFirstResponder = open;
+
+    // The Return that activated a link may still be held when its sheet
+    // appears. Only a fresh press should authorize opening the address.
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+        if (event.window != alert.window) return event;
+        BOOL enter = event.keyCode == 36 || event.keyCode == 76;
+        if (event.isARepeat && (enter || event.keyCode == 49)) return nil;
+        if (enter && alert.window.firstResponder == cancel) {
+            [cancel performClick:nil];
+            return nil;
+        }
+        return event;
+    }];
+    [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse result) {
+        [NSEvent removeMonitor:monitor];
+        // AppKit detaches the sheet after calling this completion.
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(result == NSAlertFirstButtonReturn); });
+    }];
+    [alert.window makeFirstResponder:open];
+}
+
 + (BOOL)open:(NSString *)address inWindow:(NSWindow *)parent onClose:(void (^)(void))onClose {
     NSURL *url = [NSURL URLWithString:address encodingInvalidCharacters:NO];
     if (!BrowserSite(url) || !NSApp.isActive || !parent.isVisible || parent.attachedSheet) return NO;

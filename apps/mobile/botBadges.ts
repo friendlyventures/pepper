@@ -21,5 +21,12 @@ export function botBadges(book: AddressBook, botUI: BotUI | undefined,
     if (row.unread) unreadByPeer[person.id] = row.unread;
     else delete unreadByPeer[person.id];
   }
+  // Exclude active mutes from the OS badge only. App-only conversations
+  // already had their transcript counts subtracted above.
+  if (total !== undefined && book.mutedUntil) {
+    for (const peer of Object.keys(book.mutedUntil)) {
+      if (!hidden.has(peer)) total = Math.max(0, total - (counts[peer] ?? 0));
+    }
+  }
   return { unreadByPeer, total, book: hidden.size ? { ...book, appOnly: [...hidden], mutedApps } : book };
 }

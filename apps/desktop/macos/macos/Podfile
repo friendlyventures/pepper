@@ -59,6 +59,8 @@ target 'Pepper' do
       apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepperCanActivateBotSegment', 'bot-segment-press')
       # Reuse AXPress on selectable article links without activating unrelated text.
       apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepper-bot-headline-', 'bot-headline-press')
+      # Limit the VoiceOver press bridge to the two new notification menus.
+      apply_fix.call("#{views}/View/RCTViewComponentView.mm", 'pepper-chat-mute-profile', 'chat-mute-press')
       # A scroll can enable maintainVisibleContentPosition during a mount. Only
       # use an anchor measured in that mount and still attached to this list.
       apply_fix.call("#{views}/ScrollView/RCTScrollViewComponentView.mm", '_firstVisibleView.superview != _contentView', 'scroll-anchor')

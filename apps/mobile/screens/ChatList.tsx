@@ -10,6 +10,7 @@ import { useSignInMessage } from '../useSignInMessage';
 import { isLightPalette } from '../appearance';
 import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
+import { chatMuteMenu } from '../chatMuteMenu';
 import { draftPreview, messagePreview } from '../chatPreview';
 import { appInbox, chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
@@ -282,6 +283,7 @@ export function ChatsFrame({ selected, children }: {
     const ghost = previewPinned !== undefined;
     const favorite = previewPinned ?? !!pinned?.includes(person.id);
     const rowPin = pinsAsRows && favorite && !global.open;
+    const mute = chatMuteMenu(chat, person);
     const background = rowPin ? color.panel : color.background;
     const app = appInbox(chat, person.id);
     const last = app ? undefined : latest.get(person.id);
@@ -293,13 +295,15 @@ export function ChatsFrame({ selected, children }: {
     const present = contactOnline(person, chat);
     const size = width ? 44 : 56;
     return (
-      <PinMenu person={person} pinned={favorite}
+      <PinMenu person={person} pinned={favorite} mute={mute}
         drag={rowPin && !ghost ? drag : undefined}
         viewProfile={rowPin && !ghost ? () => viewPin(person) : undefined}
         setPinned={ghost ? undefined : global.open ? setPinned : motion.toggle}
         onPress={() => open(person)} testID={ghost ? undefined : 'contact-' + person.name} accessibilityRole="button"
         accessibilityState={{ selected: active }}
-        accessibilityValue={rowPin || present ? { text: [rowPin && 'Pinned', present && 'Online'].filter(Boolean).join(', ') } : undefined}
+        accessibilityValue={rowPin || present || mute?.muted ? {
+          text: [rowPin && 'Pinned', present && 'Online', mute?.muted && mute.status].filter(Boolean).join(', '),
+        } : undefined}
         style={({ pressed }) => [s.chat, !!width && s.compact, motion.restoring && s.mask, rowPin && s.pinnedRow,
           (pressed || active) && s.highlight]}>
         {({ pressed }) => <>
@@ -310,7 +314,10 @@ export function ChatsFrame({ selected, children }: {
           </Animated.View>
           <DrawerDetails style={s.details}>
             <View style={s.line}>
-              <Text numberOfLines={1} style={[base.title, s.name]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
+              <View style={s.nameLine}>
+                <Text numberOfLines={1} style={[base.title, s.chatName]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
+                {mute?.muted && <SymbolView name="bell.slash" size={14} tintColor={color.muted} />}
+              </View>
               {app ? <Text numberOfLines={1} style={base.note}>{timestamp(app.createdAt)}</Text> :
                 last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
             </View>
@@ -321,7 +328,7 @@ export function ChatsFrame({ selected, children }: {
               {rowPin && !unread && <View style={s.rowPin} aria-hidden>
                 <SymbolView name="pin.fill" size={14} tintColor={color.muted} />
               </View>}
-              {unread > 0 && <View style={s.unread}>
+              {unread > 0 && <View style={[s.unread, mute?.muted && s.quiet]}>
                 <Text style={s.count} accessibilityLabel={unread + ' unread'}>{unread > 99 ? '99+' : unread}</Text>
               </View>}
             </View>
@@ -334,6 +341,7 @@ export function ChatsFrame({ selected, children }: {
   function avatarButton(person: Person, compact: boolean, ghost = false, lifted = false) {
     const active = selected === person.id;
     const favorite = ghost ? !pinned?.includes(person.id) : !!pinned?.includes(person.id);
+    const mute = chatMuteMenu(chat, person);
     const app = appInbox(chat, person.id);
     const unread = app?.unread ?? unreadByPeer?.[person.id] ?? 0;
     const label = person.group ? person.name : person.name.trim().split(/\s+/, 1)[0];
@@ -343,14 +351,15 @@ export function ChatsFrame({ selected, children }: {
       ? unread > 0 && { kind: 'text' as const, text: app.preview }
       : pinnedPreview(person, latest.get(person.id), unread, account.id, contactTyping(person, chat))
         ?? (!unread && !person.deleted && draftPreview(composerDrafts?.[person.id]) ? { kind: 'text' as const, text: 'Draft' } : undefined));
-    const unreadDot = unread > 0 && <View style={[s.unreadDot, compact && s.railDot]} />;
+    const unreadDot = unread > 0 && <View style={[s.unreadDot, compact && s.railDot, mute?.muted && s.quiet]} />;
     return (
-      <PinMenu person={person} pinned={favorite} setPinned={ghost || lifted ? undefined : motion.toggle}
+      <PinMenu person={person} pinned={favorite} mute={mute} setPinned={ghost || lifted ? undefined : motion.toggle}
         drag={favorite && !ghost && !lifted ? (compact ? railDrag : drag) : undefined}
         liftHeight={compact ? 0 : tileInset + diameter + captionGap}
         viewProfile={favorite && !ghost && !lifted ? () => viewPin(person) : undefined}
         testID={ghost || lifted ? undefined : 'contact-' + person.name} accessibilityRole="button"
-        accessibilityLabel={[person.name, person.bot && 'Bot', favorite && 'Pinned', unread > 0 && unread + ' unread', pin && pinnedPreviewLabel(pin)].filter(Boolean).join(', ')}
+        accessibilityLabel={[person.name, person.bot && 'Bot', favorite && 'Pinned', mute?.muted && mute.status,
+          unread > 0 && unread + ' unread', pin && pinnedPreviewLabel(pin)].filter(Boolean).join(', ')}
         accessibilityValue={present ? { text: 'Online' } : undefined}
         accessibilityState={{ selected: active }} onPress={() => open(person)}
         style={({ pressed }) => compact ? [s.avatar, !lifted && (pressed || active) && s.highlight] : [s.tile, android && pressed && base.pressed]}>
@@ -362,17 +371,18 @@ export function ChatsFrame({ selected, children }: {
           {!compact && active && <View style={[s.ring, { borderRadius: diameter / 2 + 5 }]} />}
           <OnlineDot size={size} online={present} reduceMotion={reduced} colors={color}
             background={compact && active ? color.surface : color.background} />
-          {compact && favorite && <View style={s.pin}>
-            <SymbolView name="pin.fill" size={11} tintColor={color.primary} />
+          {compact && (favorite || mute?.muted) && <View style={s.pin}>
+            <SymbolView name={mute?.muted ? 'bell.slash' : 'pin.fill'} size={11} tintColor={mute?.muted ? color.muted : color.primary} />
           </View>}
           {pin && <PinnedPreview preview={pin} size={size} stride={compact ? undefined : stride} frame={color.background} reduced={reduced} />}
-          {compact && (favorite ? unreadDot : unread > 0 && <View style={[s.unread, s.railCount]}>
+          {compact && (favorite ? unreadDot : unread > 0 && <View style={[s.unread, s.railCount, mute?.muted && s.quiet]}>
             <Text style={s.count} maxFontSizeMultiplier={1}>{unread > 99 ? '99+' : unread}</Text>
           </View>)}
         </View>
         {!compact && <View style={s.caption}>
           {unreadDot}
           <Text numberOfLines={1} style={[base.note, s.label, unread > 0 && s.unreadName, active && s.selected]}>{label}</Text>
+          {mute?.muted && <SymbolView name="bell.slash" size={12} tintColor={color.muted} />}
         </View>}
       </PinMenu>
     );
@@ -613,7 +623,7 @@ export function ChatsFrame({ selected, children }: {
           ? renderRow({ item: person }, true) : avatarButton(person, compact, false, true))}
       </View>}
       {drag?.menuOpen && drag.pickup && held && <PinActions frame={drag.pickup.anchor} reduced={reduced}
-        group={!!held.group} onDismiss={drag.dismissMenu} onProfile={() => viewPin(held)}
+        group={!!held.group} mute={chatMuteMenu(chat, held)} onDismiss={drag.dismissMenu} onProfile={() => viewPin(held)}
         onUnpin={() => {
           drag.dismissMenu();
           motion.toggle?.(held.id, false);
@@ -698,7 +708,10 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   rowPin: { minWidth: 18, height: 18, opacity: 0.7, alignItems: 'center', justifyContent: 'center' },
   compact: { paddingHorizontal: 12, gap: 10, paddingVertical: 9 },
   details: { flex: 1, gap: 2 },
+  nameLine: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   name: { flex: 1, letterSpacing: -0.2 },
+  chatName: { flexShrink: 1, letterSpacing: -0.2 },
+  quiet: { backgroundColor: color.muted },
   previewSlot: { flex: 1 },
   preview: { fontSize: 15, lineHeight: 18, color: color.muted },
   maskedPreview: { opacity: 0 },

@@ -27,7 +27,8 @@ export const PinListDrop = Platform.OS === 'ios' ? requireNativeView<ViewProps &
 }>('PepperActions', 'PinListDropView') : null;
 export const PinInteraction = Platform.OS === 'ios' ? requireNativeView<ViewProps & {
   group: boolean; slot: number; liftHeight: number; onPinDrag: (event: NativeSyntheticEvent<NativeDrag>) => void;
-  onPinAction: (event: NativeSyntheticEvent<{ action: 'hold' | 'profile' | 'unpin' }>) => void;
+  muteChoices: string[];
+  onPinAction: (event: NativeSyntheticEvent<{ action: 'hold' | 'profile' | 'unpin' | 'mute'; label?: string }>) => void;
 }>('PepperActions', 'PinInteractionView') : null;
 
 type Layout = {

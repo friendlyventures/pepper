@@ -470,6 +470,16 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
   .win-online-dot { transition: scale 160ms linear; }
 }
 .win-rail-pin { position: absolute; top: 3px; right: 2px; color: var(--primary); }
+.win-muted-bell { flex: none; color: var(--muted); }
+.win-row-line > bdi:has(+ .win-muted-bell) { flex: 0 1 auto; }
+.win-row-line > .win-muted-bell { margin-right: auto; }
+.rail .win-muted-bell {
+  position: absolute;
+  left: 1px;
+  background: var(--row-bg);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--row-bg);
+}
 .win-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .win-row-line {
   display: flex;
@@ -531,6 +541,7 @@ button.win-pending:hover { color: var(--primary); }
   background: var(--primary);
   color: var(--onPrimary);
 }
+.win-chat-row:has(.win-muted-bell) :is(.win-badge, .win-pin-unread) { background: var(--muted); }
 .rail .win-chat-row .win-badge {
   position: absolute;
   bottom: 2px;

@@ -4,14 +4,14 @@ import { pinActionLayout } from '../pinActionLayout.ts';
 
 const screen = { paddingLeft: 0, paddingRight: 0, paddingTop: 48, bottom: 34, fold: null };
 
-test('phone context menu keeps both actions clear of edges and the held pin', () => {
+for (const rows of [2, 3]) test(`phone menu keeps ${rows} actions clear of edges and the held pin`, () => {
   for (const window of [{ width: 393, height: 852, fontScale: 1 }, { width: 320, height: 570, fontScale: 2 }]) {
     const scene = { left: 0, top: 24, width: window.width, height: window.height - 24 };
     for (const left of [0, window.width - 100]) {
       for (const top of [80, window.height - 160]) {
-        const menu = pinActionLayout({ left, top, width: 100, height: 116 }, scene, screen, window);
+        const menu = pinActionLayout({ left, top, width: 100, height: 116 }, scene, screen, window, rows);
         const y = menu.top + scene.top;
-        const bottom = y + 2 * menu.rowHeight + 8;
+        const bottom = y + rows * menu.rowHeight + 8;
         assert.ok(y >= screen.paddingTop && bottom <= window.height - screen.bottom);
         assert.ok(y >= top + 116 || bottom <= top);
         assert.ok(menu.left >= 0 && menu.left + menu.width <= window.width);

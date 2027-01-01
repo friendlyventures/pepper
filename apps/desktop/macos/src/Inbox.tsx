@@ -36,6 +36,7 @@ import { reportUpdateWork } from './updateGuard';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { DraftQuality, type QualityChoice, type QualityRequest } from './DraftQuality';
 import { chatActivityAt, groupMemberProfile, inboxActivityAt, isGroupId } from '../../../mobile/groups';
+import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
 import type { Message, Person } from '../../../mobile/model';
@@ -112,12 +113,12 @@ function Receipt({ status, doubleCheck, active, reduced }: ReceiptInfo & { activ
   </View>;
 }
 
-function Badge({ count, rail }: { count: number; rail?: boolean }) {
+function Badge({ count, rail, quiet }: { count: number; rail?: boolean; quiet?: boolean }) {
   const c = useColors();
   if (!count) return null;
-  return <View style={[s.center, { backgroundColor: c.primary, paddingHorizontal: 5, minWidth: 18,
+  return <View style={[s.center, { backgroundColor: quiet ? c.muted : c.primary, paddingHorizontal: 5, minWidth: 18,
     height: 18, borderRadius: 9 }, rail && { position: 'absolute', bottom: 2, right: 3 }]}>
-    <Text style={[s.tiny, { color: c.onPrimary, fontWeight: '600' }]}>{count > 99 ? '99+' : count}</Text>
+    <Text style={[s.tiny, { color: quiet ? c.background : c.onPrimary, fontWeight: '600' }]}>{count > 99 ? '99+' : count}</Text>
   </View>;
 }
 
@@ -168,35 +169,42 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
 }) {
   const c = useColors();
   const chat = useChat();
-  const { setPinned } = chat;
+  const { setPinned, mutedUntil, setMutedUntil } = chat;
   const timestamp = useChatTimestamp();
   const app = appInbox(chat, person.id);
   const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const menuId = 'chat-menu:' + React.useId();
-  const menuOptions = { menuId, peer: person.id, pinned: isPinned, gridShift };
+  const mute = useMemo(() => chatMuteMenu({ mutedUntil, setMutedUntil }, person), [mutedUntil, setMutedUntil, person]);
+  const muteChoices = useMemo(() => mute?.choices.map(choice => choice.label), [mute]);
+  const menuOptions = { menuId, peer: person.id, gridShift, ...(setPinned && { pinned: isPinned }),
+    muteChoices, muteStatus: mute?.status };
   const action = isPinned ? 'Unpin chat' : 'Pin chat';
   function apply(choice?: string) {
     if (choice === 'pin' || choice === 'unpin') setPinned?.(person.id, choice === 'pin');
+    else mute?.choices.find(item => item.label === choice)?.run();
   }
   const pinnedTile = !!tile || (rail && isPinned);
   const shadow = tile && pinShadow(tile.size, isLightPalette(c), pinTint(person, c));
   const unreadDot = pinnedTile && unread > 0 &&
-    <View style={[{ width: 11, height: 11, borderRadius: 5.5, backgroundColor: c.primary },
+    <View style={[{ width: 11, height: 11, borderRadius: 5.5, backgroundColor: mute?.muted ? c.muted : c.primary },
       rail && { position: 'absolute', bottom: 5, right: 5 }]} />;
-  const pinEnabled = !!setPinned && !person.deleted;
+  const menuEnabled = (!!setPinned || !!mute) && !person.deleted;
+  const mutedBell = mute?.muted && <Glyph name="bell.slash.fill" size={12} color={c.muted} />;
   return <MacPressable accessibilityRole="button" accessibilityState={{ selected: active }} focusable onFocus={onFocus}
-    {...(pinEnabled && {
+    {...(menuEnabled && {
       testID: menuId,
       accessibilityHint: reorder && 'Use Command-Shift and an arrow key to move this pin.',
-      accessibilityActions: [{ name: action },
+      accessibilityActions: [...(setPinned ? [{ name: action }] : []),
+        ...(muteChoices ?? []).map(name => ({ name })),
         ...(reorder && reorder.index > 0 ? [{ name: 'Move pin earlier' }] : []),
         ...(reorder && reorder.index < reorder.count - 1 ? [{ name: 'Move pin later' }] : [])],
       onAccessibilityAction: ({ nativeEvent: { actionName } }) => {
-        if (actionName === action) setPinned(person.id, !isPinned);
+        if (actionName === action) setPinned?.(person.id, !isPinned);
         else if (actionName === 'Move pin earlier') reorder?.move(reorder.index - 1);
         else if (actionName === 'Move pin later') reorder?.move(reorder.index + 1);
+        else apply(actionName);
       },
       keyDownEvents: [{ key: 'F10', shiftKey: true }, ...(reorder ? pinKeys : [])],
       onKeyDown: ({ nativeEvent }) => {
@@ -206,11 +214,11 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
         }
       },
     })}
-    accessibilityLabel={person.bot ? label + ', Bot' : label} onPress={select} highlight={active ? undefined : c.surface}
+    accessibilityLabel={[label, person.bot && 'Bot', mute?.muted && mute.status].filter(Boolean).join(', ')} onPress={select} highlight={active ? undefined : c.surface}
     style={[s.row, { backgroundColor: active ? c.selection : pinnedRow ? c.text + '09' : 'transparent',
       height: rowHeight, gap: 10, borderRadius: 10, paddingHorizontal: 6, cursor: 'pointer' }, rail && s.center,
       tile && { width: tile.stride, height: tile.height, flexDirection: 'column', gap: 5, justifyContent: 'center' }]}>
-    {pinEnabled && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
+    {menuEnabled && <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
       menuOptions={menuOptions} onMessageAction={({ nativeEvent }) => apply(nativeEvent.action)} />}
     <View>
       {tile && shadow && <>
@@ -229,15 +237,20 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
       <Text numberOfLines={1} style={[s.note, { color: active ? c.text : c.muted, fontWeight: unread > 0 ? '600' : '400', flexShrink: 1 }]}>
         {caption}
       </Text>
+      {mutedBell}
     </View> : rail ? <>
       {isPinned && <View style={[{ position: 'absolute', top: 3 }, pin ? { start: 2 } : { end: 2 }]}>
         <Glyph name="pin.fill" size={11} color={c.primary} />
       </View>}
-      {isPinned ? unreadDot : <Badge count={unread} rail />}
+      {mutedBell && <View pointerEvents="none" style={[s.center, { position: 'absolute', bottom: 3, start: 3,
+        width: 17, height: 17, borderRadius: 9, backgroundColor: active ? c.selection : c.panel }]}>{mutedBell}</View>}
+      {isPinned ? unreadDot : <Badge count={unread} rail quiet={mute?.muted} />}
     </> : <View style={[s.fill, { gap: 5 }]}>
       <View style={[s.row, { gap: 4 }]}>
         {person.group && <Glyph name="person.2.fill" size={14} color={c.muted} />}
-        <Text style={[s.fill, s.name, { color: c.text }]} numberOfLines={1}>{person.name}</Text>
+        <Text style={[s.name, { color: c.text, flexShrink: 1 }]} numberOfLines={1}>{person.name}</Text>
+        {mutedBell}
+        <View style={s.fill} />
         {time && <Text style={[s.note, { color: c.muted }]}>{time}</Text>}
       </View>
       <View style={[s.row, { height: 18 }]}>
@@ -245,7 +258,7 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
           <Text style={[s.fill, { fontSize: 13, color: c.muted }]} numberOfLines={1}>
             {draft && <Text style={{ color: c.primary, fontWeight: '600' }}>Draft: </Text>}{preview}
           </Text>}
-        {unread ? <Badge count={unread} /> : outgoing && <Receipt {...outgoing} active={active} reduced={reduced} />}
+        {unread ? <Badge count={unread} quiet={mute?.muted} /> : outgoing && <Receipt {...outgoing} active={active} reduced={reduced} />}
         {pinnedRow && !unread && <Glyph name="pin.fill" size={12} color={c.muted} />}
       </View>
     </View>}

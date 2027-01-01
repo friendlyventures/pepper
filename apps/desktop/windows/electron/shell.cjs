@@ -325,9 +325,9 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
     if (labeled) {
       const { response } = await dialog.showMessageBox(win, {
         message: `Open ${new URL(url).host}?`, detail: url,
-        buttons: ['Cancel', 'Open'], defaultId: 0, cancelId: 0,
+        buttons: ['Cancel', 'Open'], defaultId: 1, cancelId: 0,
       });
-      if (response !== 1) return;
+      if (response !== 1 || win.isDestroyed()) return;
     }
     return url;
   }
@@ -357,35 +357,45 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
       throw new Error('Could not open the link');
     }
   });
-  function actionMenu(value, label, icon) {
+  // Only display validated text. Never spread worker options (role, accelerator,
+  // submenu, icon) into a native menu.
+  function validLabels(labels) {
+    return Array.isArray(labels) && labels.length > 0 && labels.length <= 8 &&
+      Array.from(labels).every(s => typeof s === 'string' && s.trim() && Buffer.byteLength(s) <= 256 &&
+        !/[\u0000-\u001f\u007f-\u009f]/.test(s));
+  }
+  function choices(labels, resolve) {
+    return labels.map((label, index) => ({
+      label: label.replaceAll('&', '&&'), click: () => resolve(index),
+    }));
+  }
+  function actionMenu(value, label, icon, mutes) {
     const { x, y } = value ?? {};
     const [width, height] = win.getContentSize();
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         x < 0 || x > width || y < 0 || y > height) return false;
     return new Promise(resolve => {
-      Menu.buildFromTemplate([
-        { label, icon: icon && menuIcon(nativeImage, icon), click: () => resolve(true) },
-      ]).popup({ window: win, x, y, callback: () => resolve(false) });
+      const items = [{ label, icon: icon && menuIcon(nativeImage, icon), click: () => resolve(true) }];
+      if (mutes) {
+        const options = choices(mutes, resolve);
+        items.push(options.length === 1 ? options[0] : { label: 'Mute…', submenu: options });
+      }
+      Menu.buildFromTemplate(items).popup({ window: win, x, y, callback: () => resolve(false) });
     });
   }
   handle('shell:pin-menu', value => typeof value?.pinned === 'boolean' &&
-    actionMenu(value, value.pinned ? 'Unpin chat' : 'Pin chat', value.pinned ? 'pin-off' : 'pin'));
+    (value.mutes === undefined || validLabels(value.mutes)) &&
+    actionMenu(value, value.pinned ? 'Unpin chat' : 'Pin chat', value.pinned ? 'pin-off' : 'pin', value.mutes));
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
   handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
-  // Only the displayed string crosses this boundary. Never spread worker
-  // options (role, accelerator, submenu, icon) into the native menu.
-  handle('shell:bot-menu', value => {
+  handle('shell:choice-menu', value => {
     const { x, y, labels } = value ?? {};
     const [width, height] = win.getContentSize();
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x > width || y < 0 || y > height ||
-        !Array.isArray(labels) || !labels.length || labels.length > 8 ||
-        Array.from(labels).some(s => typeof s !== 'string' || !s.trim() || Buffer.byteLength(s) > 256 ||
-          /[\u0000-\u001f\u007f-\u009f]/.test(s))) return null;
+        !validLabels(labels)) return null;
     return new Promise(resolve => {
-      Menu.buildFromTemplate(labels.map((label, index) => ({
-        label: label.replaceAll('&', '&&'), click: () => resolve(index),
-      }))).popup({ window: win, x, y, callback: () => resolve(null) });
+      Menu.buildFromTemplate(choices(labels, resolve)).popup({ window: win, x, y, callback: () => resolve(null) });
     });
   });
   handle('shell:search-menu', value => {
