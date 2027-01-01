@@ -33,6 +33,20 @@ CREATE TABLE IF NOT EXISTS bot_ui_preferences(
  event INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(peer,id)
 ) STRICT, WITHOUT ROWID;
+-- One account-local receipt per current view. Match the event revision too,
+-- so a downgrade that records a newer event cannot reuse an old timestamp.
+CREATE TABLE IF NOT EXISTS bot_ui_activity(
+ peer TEXT NOT NULL, id TEXT NOT NULL, event INTEGER NOT NULL, received_ms INTEGER NOT NULL,
+ PRIMARY KEY(peer,id), FOREIGN KEY(peer,id) REFERENCES bot_ui_preferences(peer,id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+-- Recover older local events only while the exact notifying revision is
+-- available. A later quiet revision or the first sync time is not an alert.
+INSERT INTO bot_ui_activity(peer,id,event,received_ms)
+ SELECT p.peer,p.id,p.event,v.updated FROM bot_ui_preferences p
+ JOIN bot_ui_views v ON v.id=p.id AND v.peer=p.peer AND v.revision=p.event
+ WHERE p.event>0 AND v.notify
+ ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,received_ms=excluded.received_ms
+ WHERE bot_ui_activity.event<excluded.event;
 -- A content position is independent of both alert revision and Chat's read
 -- receipts. Older archives start at zero without rewriting preferences.
 CREATE TABLE IF NOT EXISTS bot_ui_seen_cursors(

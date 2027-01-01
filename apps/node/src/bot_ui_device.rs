@@ -283,13 +283,23 @@ impl Store {
     ) -> Result<()> {
         advance(&self.db)?;
         if notify {
-            let muted = mutes::is_muted(&self.db, peer, now())?;
+            let received = now();
+            let muted = mutes::is_muted(&self.db, peer, received)?;
             let changed = self.db.execute(
                 "INSERT INTO bot_ui_preferences(peer,id,event,quiet_event) VALUES(?,?,?,?)
                  ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,quiet_event=excluded.quiet_event
                  WHERE event<excluded.event AND seen<excluded.event",
                 params![peer, id, revision, if muted { revision } else { 0 }],
             )?;
+            if changed > 0 {
+                // The home node dates a new event once for all paired devices.
+                // Reading, muting, replaying and quiet repaints never re-date it.
+                self.db.execute(
+                    "INSERT INTO bot_ui_activity(peer,id,event,received_ms) VALUES(?,?,?,?)
+                     ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,received_ms=excluded.received_ms",
+                    params![peer, id, revision, received],
+                )?;
+            }
             if changed > 0 && !muted {
                 // The inbox rechecks authorization, alerts and unread state
                 // against the same device snapshot before enqueueing.
@@ -363,19 +373,30 @@ impl Store {
             });
         }
         let mut stmt = self.db.prepare_cached(
-            "SELECT approved,alerts,event,seen,event=quiet_event FROM bot_ui_preferences WHERE peer=? AND id=?",
+            "SELECT p.approved,p.alerts,p.event,p.seen,p.event=p.quiet_event,a.received_ms
+             FROM bot_ui_preferences p
+             LEFT JOIN bot_ui_activity a ON a.peer=p.peer AND a.id=p.id AND a.event=p.event
+             WHERE p.peer=? AND p.id=?",
         )?;
         for view in &mut views {
             let id = view["id"].as_str().context("Missing bot view identifier")?;
-            let (placement, alerts, event, seen, quiet): (
+            let (placement, alerts, event, seen, quiet, activity): (
                 Option<bool>,
                 Option<bool>,
                 i64,
                 i64,
                 bool,
+                Option<i64>,
             ) = stmt
                 .query_row(params![peer, id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
                 })
                 .optional()?
                 .unwrap_or_default();
@@ -427,6 +448,9 @@ impl Store {
             view["alerts"] = json!(
                 view["archive"] != true && alerts.unwrap_or(active || view["surface"] == "message")
             );
+            if interactive && let Some(ms) = activity {
+                view["alertAt"] = json!(ms);
+            }
             view["unread"] = json!(interactive && event > seen);
             view["notify"] = json!(interactive && !quiet && event == device_view_revision(view)?);
         }
@@ -795,7 +819,7 @@ mod tests {
 
     #[test]
     fn bot_ui_device_notices_follow_tab_mute_and_expire_with_placement() -> Result<()> {
-        let (_root, store, _hub, session) = bot_messages::tests::fixture()?;
+        let (root, store, hub, session) = bot_messages::tests::fixture()?;
         let peer = session.id.to_string();
         let phone = store.test_device()?;
         let laptop = store.test_device()?;
@@ -816,6 +840,51 @@ mod tests {
             .find(|v| v["noticeFor"] == "dashboard")
             .unwrap();
         assert!(notice["alerts"] == true && notice["unread"] == true);
+        let id = notice["id"].as_str().unwrap();
+        let first = notice["alertAt"].as_i64().unwrap();
+        assert!(first >= notice["created"].as_i64().unwrap() * 1000);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.publish_app_notice(&session, &"2".repeat(64), "owner", &payload, true)?;
+        assert_eq!(find(&store.ui_device_views(&peer)?, id)?["alertAt"], first);
+
+        // Same notice, new event. The paired device sees activity without a message.
+        let before = store.sync_device(&laptop, 0)?;
+        let rev = store.publish_app_notice(&session, &"6".repeat(64), "owner", &payload, true)?;
+        let after = store.sync_device(&laptop, 0)?;
+        assert_eq!(before.cursor, after.cursor);
+        assert_ne!(before.bot_ui_revision, after.bot_ui_revision);
+        let event = find(&store.ui_device_views(&peer)?, id)?.clone();
+        assert!(event["alertAt"].as_i64().unwrap() > first);
+        assert_eq!(event["created"], notice["created"]);
+        let seen = json!({"action":"seen","peer":peer,"id":id,"revision":rev});
+        store.bot_ui_request(&phone, serde_json::from_value(seen)?)?;
+        let get = json!({"action":"sync","peer":peer});
+        let page = store.bot_ui_request(&laptop, serde_json::from_value(get)?)?;
+        let read = find(page["views"].as_array().unwrap(), id)?;
+        assert_eq!(read["unread"], false);
+        assert_eq!(read["alertAt"], event["alertAt"]);
+
+        // An older archive has a publication clock but no activity table.
+        let published: i64 =
+            store
+                .db
+                .query_row("SELECT updated FROM bot_ui_views WHERE id=?", [id], |r| {
+                    r.get(0)
+                })?;
+        store.db.execute_batch("DROP TABLE bot_ui_activity;")?;
+        drop(store);
+        let mut store = Store::open(&root.path().join("archive"), None)?;
+        store.bots = Some(hub);
+        assert_eq!(
+            find(&store.ui_device_views(&peer)?, id)?["alertAt"],
+            published
+        );
+        view["title"] = json!("Quiet revision");
+        store.publish_ui(&session, &"7".repeat(64), "owner", &view, false)?;
+        assert_eq!(
+            find(&store.ui_device_views(&peer)?, id)?["alertAt"],
+            published
+        );
         store.bot_ui_request(&phone, mute(false, 2)?)?;
         let refreshed = store.ui_device_views(&peer)?;
         assert_eq!(
@@ -864,6 +933,10 @@ mod tests {
         assert_eq!(tab["approved"], true);
         assert_eq!(tab["alerts"], true);
         assert_eq!(tab["unread"], true);
+        let alert_at = tab["alertAt"].as_i64().unwrap();
+        view["title"] = json!("Quiet revision");
+        store.publish_ui(&session, &"e".repeat(64), "owner", &view, false)?;
+        assert_eq!(store.ui_device_views(&peer)?[0]["alertAt"], alert_at);
         assert!(
             store
                 .bot_ui_request(&phone, serde_json::from_value(remove)?)
