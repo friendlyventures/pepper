@@ -118,6 +118,8 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/forwarding",
     "/v1/news",
     "/v1/media-quality",
+    "/v1/messages/transcript-sharing",
+    "/v1/messages/transcript",
     "/v1/messages/edit",
     "/v1/messages/delete",
     "/v1/guests/invite",
@@ -332,6 +334,28 @@ async fn account_request(
                 .await?;
             json!({"ok":true})
         }
+        "/v1/messages/transcript-sharing" => {
+            let token = bearer(&headers)?;
+            let change = account_body(body)?;
+            let state = db
+                .run(move |s| {
+                    s.authorize(&token)?;
+                    s.set_transcript_sharing(change)
+                })
+                .await?;
+            json!(state)
+        }
+        "/v1/messages/transcript" => {
+            let token = bearer(&headers)?;
+            let request = account_body(body)?;
+            let transcript = db
+                .run(move |s| {
+                    s.authorize(&token)?;
+                    s.publish_transcript(request)
+                })
+                .await?;
+            json!({"voiceTranscript":transcript})
+        }
         "/v1/messages/edit" => {
             let token = bearer(&headers)?;
             let edit: crate::store::EditRequest = account_body(body)?;
@@ -369,11 +393,28 @@ async fn account_request(
                 sender: EndpointId,
                 id: Uuid,
                 group: Option<String>,
+                #[serde(default)]
+                voice: bool,
             }
             let token = bearer(&headers)?;
-            let ReadFile { sender, id, group } = account_body(body)?;
-            db.file_preview(token, group, MessageRef { sender, id })
-                .await?
+            let ReadFile {
+                sender,
+                id,
+                group,
+                voice,
+            } = account_body(body)?;
+            let target = MessageRef { sender, id };
+            if voice {
+                let waveform = db
+                    .with_store(move |s| {
+                        s.authorize(&token)?;
+                        s.voice_waveform(group.as_deref(), target)
+                    })
+                    .await?;
+                json!({"waveform":waveform})
+            } else {
+                db.file_preview(token, group, target).await?
+            }
         }
         "/v1/calls" => db.calls(bearer(&headers)?, account_body(body)?).await?,
         "/v1/drafts" => {
@@ -519,6 +560,7 @@ enum Submission {
         large_file: images::Transfer,
     },
     Message {
+        voice_transcript_revision: Option<i64>,
         submission_id: Uuid,
         peer: EndpointId,
         body: String,
@@ -621,6 +663,7 @@ async fn submit(
             });
         }
         Submission::Message {
+            voice_transcript_revision,
             submission_id,
             peer,
             body,
@@ -632,6 +675,7 @@ async fn submit(
             submission_id,
             peer,
             crate::store::Outgoing {
+                voice_transcript_revision,
                 body,
                 reply_to,
                 image,

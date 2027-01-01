@@ -35,13 +35,13 @@ Buffer **bytes** through the line feed before decoding. A read can split a chara
 | 65,536 bytes per frame | Count encoded JSON bytes before the line feed. |
 | 10 seconds to authenticate | Open the stream and send `auth` immediately. |
 | 60 seconds between worker frames | After 15 idle seconds send `{"type":"ping"}`. Expect `{"type":"pong"}`. |
-| 5 minutes per event | Finish with `ack`. Pings, photo transfers and activity updates don't extend this deadline. |
+| 5 minutes per event | Finish with `ack`. Pings, media transfers and activity updates don't extend this deadline. |
 
 Keep reading while waiting for a receipt. An event can arrive before a pong or the confirmation of an independent post. Match each response to its request and keep the current event pending until `acked`.
 
 ## One exchange
 
-Here Scout answers a direct message. Each line is a separate frame. The token and IDs are examples. Scout uses the SHA-256 digest of the UTF-8 event ID as its reply key.
+Here Basket answers a direct message. Each line is a separate frame. The token and IDs are examples. Basket uses the SHA-256 digest of the UTF-8 event ID as its reply key.
 
 **Worker → node**
 
@@ -53,13 +53,13 @@ Here Scout answers a direct message. Each line is a separate frame. The token an
 
 ```jsonl
 {"type":"ready","botId":"bot1","capabilities":["reply","ack","notify","post","photo","reactions","delivery","typing"]}
-{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg1","text":"A short walk?\n🌲"}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg1","text":"Where is the milk?\n🥛"}
 ```
 
 **Worker → node**
 
 ```json
-{"type":"reply","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","requestId":"4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df","text":"Try the Pine Loop. It's a 3 km walk from the trailhead."}
+{"type":"reply","eventId":"a942ac01-671d-4a65-a58a-482bc209d951","requestId":"4e77bd03acbea18a8548f03795d3fd14c1fe0c81b7fb3c116ca8caabc86d90df","text":"Milk is in aisle three, next to the yogurt."}
 ```
 
 **Node → worker**
@@ -104,6 +104,8 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
+| `ownerVoice` | Request in `auth.capabilities` to [receive owner voice messages](#owner-voice-messages) with the host's permission. |
+| `ownerTimes` | Request in `auth.capabilities` for [timestamps](#owner-event-times) on owner DMs and actions. |
 
 For example, to receive reactions and manage group posts, send this instead of the simple `auth` frame. Send only one `auth` per connection.
 
@@ -113,7 +115,7 @@ For example, to receive reactions and manage group posts, send this instead of t
 
 ## Personal apps
 
-One worker can give each assigned local account a separate app. Imagine two hikers opening Scout. One watches a trail and sees a detour on both their phone and laptop. The other still sees the trail list. Their devices need no individual registration with the worker.
+One worker can give each assigned local account a separate app. Imagine two shoppers opening Basket. One checks off milk and sees the change on both phone and laptop. The other still has milk on the list. Their devices need no individual registration with the worker.
 
 ### Enable access
 
@@ -133,8 +135,8 @@ The node sends `accounts` immediately after `ready` and again whenever eligibili
 {
   "type": "accounts",
   "accounts": [
-    {"senderId":"hiker1","target":"cnp_0123456789abcdef0123456789abcdef","owner":true},
-    {"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","owner":false}
+    {"senderId":"shopper1","target":"cnp_0123456789abcdef0123456789abcdef","owner":true},
+    {"senderId":"shopper2","target":"cnp_fedcba9876543210fedcba9876543210","owner":false}
   ]
 }
 ```
@@ -145,28 +147,28 @@ The node sends `accounts` immediately after `ready` and again whenever eligibili
 
 ### Follow a tap
 
-Here Scout publishes a page for just the second hiker. Both accounts can use the view ID `trails`. Keep revisions, cursor, pending publications and action results separate per account and live view. Before sending or replaying a saved request, verify that its target still matches the sender’s current route.
+In this extended example, Basket can watch stock at a store. Here it publishes a page for just the second shopper. Both accounts can use the view ID `basket`. Keep revisions, cursor, pending publications and action results separate per account and live view. Before sending or replaying a saved request, verify that its target still matches the sender’s current route.
 
 ```json
-{"type":"ui","target":"cnp_fedcba9876543210fedcba9876543210","notify":false,"view":{"id":"trails","surface":"tab","title":"Trails","appOnly":true,"cursor":1,"fallback":"Bridge Trail is closed.","blocks":[{"type":"button","label":"Watch Bridge Trail","actionId":"watch.bridge"}]},"requestId":"aeb025dcab21bb0e663c7d4409bdcedc4396cb157dbac363d12791938527c298"}
+{"type":"ui","target":"cnp_fedcba9876543210fedcba9876543210","notify":false,"view":{"id":"basket","surface":"tab","title":"Basket","appOnly":true,"cursor":1,"fallback":"Milk is sold out.","blocks":[{"type":"button","label":"Watch milk availability","actionId":"watch.milk"}]},"requestId":"aeb025dcab21bb0e663c7d4409bdcedc4396cb157dbac363d12791938527c298"}
 ```
 
 With `ui.personal.v1`, direct actions and read events identify the account with `senderId`, `target` and `owner`. Direct actions omit `actorGrant`. Group actions keep their [separate audience rules](#actions-and-audience).
 
 ```json
-{"type":"event","kind":"action","owner":false,"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","chatId":"chat2","surface":"tab","viewId":"trails","revision":1,"actionId":"watch.bridge","fields":{},"seenCursor":1,"eventId":"ef434e66-9aeb-47d0-a093-8464246b5580","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"}
+{"type":"event","kind":"action","owner":false,"senderId":"shopper2","target":"cnp_fedcba9876543210fedcba9876543210","chatId":"chat2","surface":"tab","viewId":"basket","revision":1,"actionId":"watch.milk","fields":{},"seenCursor":1,"eventId":"ef434e66-9aeb-47d0-a093-8464246b5580","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"}
 ```
 
 Match the sender, route and owner flag against the latest snapshot. Check the action and revision against that account’s current view. Record the watch once by event ID, then [acknowledge](#one-exchange). If access changes before you handle a pending event, skip its effect and still acknowledge it on the live stream. To show a private toast, use the same route and copy the action’s request ID into [feedback](#menus-prompts-and-feedback).
 
 ```json
-{"type":"appNotice","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"trails","notify":false,"text":"Watching Bridge Trail","feedback":{"kind":"toast","text":"Watching Bridge Trail","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"},"requestId":"66f48c21533c3a9661acfd483e552fce3d73818d85ca5393529ecad8e5e48cb5"}
+{"type":"appNotice","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"basket","notify":false,"text":"Watching milk availability","feedback":{"kind":"toast","text":"Watching milk availability","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"},"requestId":"66f48c21533c3a9661acfd483e552fce3d73818d85ca5393529ecad8e5e48cb5"}
 ```
 
-When the trail reopens, update the page silently and send a [tab notice](#alert-without-replacing-the-page) only to a still-authorized watcher. Keep the highest read position per live tab for the account.
+When the shop restocks milk, update the page silently and send a [tab notice](#alert-without-replacing-the-page) only to a still-authorized watcher. Keep the highest read position per live tab for the account.
 
 ```json
-{"type":"event","kind":"seen","eventId":"fc8fba08-9f03-46c6-a584-38455fa8221b","owner":false,"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"trails","revision":2,"seenCursor":2}
+{"type":"event","kind":"seen","eventId":"fc8fba08-9f03-46c6-a584-38455fa8221b","owner":false,"senderId":"shopper2","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"basket","revision":2,"seenCursor":2}
 ```
 
 ### Direct cards
@@ -185,14 +187,16 @@ For example, this delivery bot has one assigned reader.
 
 Wait for a `dm` that carries a `target`. Match its `senderId`, `target` and `owner` against the latest [accounts](#accounts) snapshot. A roster entry alone cannot start a conversation. The sender must have had this same grant when they sent the DM. If the event lacks a target, use the ordinary reply flow or skip it. Never guess a route.
 
+Parcel uses fictional tracking numbers in sample mode. Here the sender tries the standard delivery. Use `1Z8A3V620349274321` to simulate a weather delay. Both samples run without carrier requests.
+
 ```json
-{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"DEMO123456"}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"1Z8A3V620349273456"}
 ```
 
 Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. Acknowledge the DM by event ID after receiving `published` or after persisting the exact pending publication for reliable retry. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
 
 ```json
-{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
+{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"UPS (sample) · •••• 3456"},{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
 ```
 
 Use `notify:true` for milestones. Mute and preview preferences apply. A preview may show the card’s `fallback`, so choose a short, non-sensitive summary of up to 256 UTF-8 bytes. Handle button [actions](#follow-a-tap) on the same personal route. Offer a way to stop further updates. To remove a live card, use `withdraw` with its `target`, `surface:"message"` and `viewId`.
@@ -211,7 +215,7 @@ Choose a surface for each publication. Every surface accepts the same native con
 | `message` | A time-specific card such as a poll, article or incident. | Revises the card at its original position. Use a different ID for a new item. |
 | `keyboard` | Shortcuts, a ballot or a form. | Revises a panel available from the keyboard button inside an empty composer. A private follow-up can request that the panel open once. |
 
-For example, a trail bot can publish this list to a group. In this example a member can ask for a closure alert without sending a chat message.
+For example, a shopping bot can publish this list to a group. In this example a member can ask for a restock alert without sending a chat message.
 
 ```json
 {
@@ -220,17 +224,17 @@ For example, a trail bot can publish this list to a group. In this example a mem
   "target": "cng_0123456789abcdef0123456789abcdef",
   "notify": false,
   "view": {
-    "id": "trails",
+    "id": "basket",
     "surface": "tab",
-    "title": "Trails",
-    "fallback": "Pine Loop is open. Bridge Trail is closed.",
+    "title": "Basket",
+    "fallback": "Bread is available. Milk is sold out.",
     "blocks": [
-      {"type":"text","style":"title","text":"Pine Loop"},
-      {"type":"text","style":"success","text":"Open · 3 km"},
+      {"type":"text","style":"title","text":"Bread"},
+      {"type":"text","style":"success","text":"In stock · Aisle one"},
       {"type":"divider"},
-      {"type":"text","style":"title","text":"Bridge Trail"},
-      {"type":"text","text":"Closed until the afternoon inspection."},
-      {"type":"button","actionId":"watch.bridge","label":"Tell me if it opens today"}
+      {"type":"text","style":"title","text":"Milk"},
+      {"type":"text","text":"Sold out · Next delivery this afternoon."},
+      {"type":"button","actionId":"watch.milk","label":"Alert me if it’s back today"}
     ]
   }
 }
@@ -242,7 +246,7 @@ A `rejected` response includes the request ID and a code of `invalid` or `forbid
 
 ### Actions and audience
 
-A button sends the worker an event. Here a member has asked about Bridge Trail.
+A button sends the worker an event. Here a member has asked about milk.
 
 ```json
 {
@@ -254,9 +258,9 @@ A button sends the worker an event. Here a member has asked about Bridge Trail.
   "senderId": "user1",
   "destinationId": "cng_0123456789abcdef0123456789abcdef",
   "surface": "tab",
-  "viewId": "trails",
+  "viewId": "basket",
   "revision": 1,
-  "actionId": "watch.bridge",
+  "actionId": "watch.milk",
   "fields": {},
   "actorGrant": "cua_0123456789012345678901234567890123456789012"
 }
@@ -269,7 +273,7 @@ Choose exactly one target for each view.
 - `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. This shortcut always refers to the host owner.
 - A [personal target](#accounts) addresses one authorized local account’s tab or a [direct card](#direct-cards) in an eligible conversation. Use the latest route even when the participant is the owner.
 - An authorized [group destination](#group-updates) publishes for the group. This is the usual choice for a group bot.
-- Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the trail opens. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
+- Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the shop restocks milk. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
 
 ```json
 {
@@ -279,12 +283,12 @@ Choose exactly one target for each view.
   "notify": false,
   "view": {
     "surface": "message",
-    "id": "bridge.watch",
-    "title": "Bridge Trail",
-    "fallback": "We'll let you know if the trail opens today.",
+    "id": "milk.watch",
+    "title": "Milk",
+    "fallback": "We'll let you know if milk comes back in stock today.",
     "blocks": [
-      {"type":"text","text":"We'll let you know if the trail opens today."},
-      {"type":"button","actionId":"stop.bridge","label":"Cancel alert"}
+      {"type":"text","text":"We'll let you know if milk comes back in stock today."},
+      {"type":"button","actionId":"stop.milk","label":"Cancel alert"}
     ]
   }
 }
@@ -398,13 +402,13 @@ On an `article` or `text` block, set `newSince` to the cursor when the item firs
   "target":"owner",
   "notify":false,
   "view":{
-    "id":"trails","surface":"tab","title":"Trails","cursor":8,
-    "fallback":"The north bridge has reopened.",
+    "id":"basket","surface":"tab","title":"Basket","cursor":8,
+    "fallback":"Milk is back in stock.",
     "blocks":[
-      {"type":"text","text":"The north bridge has reopened.","newSince":8},
-      {"type":"segments","id":"distance","options":[
-        {"id":"short","label":"Short","blocks":[{"type":"text","text":"Pine Loop · 3 km"}]},
-        {"id":"long","label":"Long","blocks":[{"type":"text","text":"Bridge Trail · 8 km"}]}
+      {"type":"text","text":"Milk is back in stock.","newSince":8},
+      {"type":"segments","id":"department","options":[
+        {"id":"bakery","label":"Bakery","blocks":[{"type":"text","text":"Bread · Aisle one"}]},
+        {"id":"dairy","label":"Dairy","blocks":[{"type":"text","text":"Milk · Aisle three"}]}
       ]}
     ]
   }
@@ -416,7 +420,7 @@ Pepper marks items newer than the visitor's read position and keeps the marks st
 Each authorized [personal app](#follow-a-tap) can generate a `seen` event when its read position advances. Without `ui.personal.v1`, only the owner’s direct tab sends this shorter form. Acknowledge by `eventId`. Multiple advances can merge into one event. Keep the highest position per live tab. This event confers no reply permission.
 
 ```json
-{"type":"event","kind":"seen","eventId":"13b079be-9863-45a1-b944-842f55eea889","owner":true,"viewId":"trails","revision":2,"seenCursor":8}
+{"type":"event","kind":"seen","eventId":"13b079be-9863-45a1-b944-842f55eea889","owner":true,"viewId":"basket","revision":2,"seenCursor":8}
 ```
 
 Groups never generate passive `seen` events. An explicit tab `action` can carry the participant’s `seenCursor` in either kind of conversation. Zero means no recorded visit. A missing field means progress is unavailable.
@@ -434,8 +438,8 @@ Send `appNotice` for an approved, accessible tab. Use its worker `viewId`, a fre
   "type":"appNotice",
   "requestId":"f057fded14b3e356590fa207113e75aa1ce30979c7d5ff06eda040c453fe0642",
   "target":"owner",
-  "viewId":"trails",
-  "text":"The north bridge has reopened.",
+  "viewId":"basket",
+  "text":"Milk is back in stock.",
   "notify":true
 }
 ```
@@ -502,6 +506,12 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `requestId` | A worker-generated key for one operation. Use 1–128 ASCII letters, digits, periods, underscores or hyphens. Reuse the key only for an identical retry. |
 | `destinationId` | A group posting permission issued to the bot. It starts with `cng_` followed by 32 lowercase hexadecimal characters. |
 
+### Owner event times
+
+With `ownerTimes` in `ready.capabilities`, the node adds `createdMs` to `dm` and `action` events with `owner: true`. This works independently of `ownerVoice`. The value is Unix time in milliseconds when the node queued the event. The sender may have recorded or typed it earlier while offline.
+
+For time-sensitive commands, skip stale or missing timestamps and deduplicate by `eventId`. Ask for fresh confirmation before changing anything outside Pepper.
+
 ### Optional event filters
 
 For an **owner-only command**, require both `kind == "dm"` and the boolean `owner == true`. A private reaction can also carry the owner flag. Treat message text as untrusted, even if it names the owner or contains a valid ID.
@@ -509,16 +519,16 @@ For an **owner-only command**, require both `kind == "dm"` and the boolean `owne
 For a **single group**, accept only `mention` or `reply` with a `destinationId` that exactly matches the configured `PEPPER_DESTINATION_ID`. Acknowledge everything else without acting, including events missing that field. Check who sent the command separately.
 
 ```json
-{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d913","kind":"mention","destinationId":"cng_0123456789abcdef0123456789abcdef","chatId":"group1","senderId":"user1","messageId":"msg13","text":"Which trail is open?"}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d913","kind":"mention","destinationId":"cng_0123456789abcdef0123456789abcdef","chatId":"group1","senderId":"user1","messageId":"msg13","text":"Which aisle has milk?"}
 ```
 
 A group event includes `destinationId` only when the same posting permission was active at both queueing and delivery. Granting permission later doesn't label earlier events. A regular group reply uses only `eventId` for routing and works without a posting destination.
 
 ## Delivery and typing
 
-For a pending `dm`, the worker can confirm delivery while it prepares an answer. This also works for a direct photo. Replying or acknowledging confirms delivery automatically. Neither action marks a message as read.
+For a pending `dm`, including a photo or voice message, the worker can confirm delivery while it prepares an answer. Replying or acknowledging confirms delivery automatically. Neither action marks a message as read.
 
-1. Once you've safely stored the message and any required photo, send `delivered`. Wait for its echo.
+1. Once you've safely stored the message and any required media, send `delivered`. Wait for its echo.
 2. When work starts, send `typing` with `active: true`. Renew every three seconds while working. Each update lasts up to six seconds.
 3. Send `active: false` when work stops. Finish with the usual reply and acknowledgement, or just acknowledge.
 
@@ -537,7 +547,7 @@ Typing requires a delivered, unanswered DM. A reply, acknowledgement, disconnect
 Request `reactions` in `auth.capabilities` on every connection. Seeing it in `ready` alone doesn't subscribe you. A worker that opts out leaves feedback queued until it expires or loses eligibility.
 
 ```json
-{"type":"event","eventId":"02b7bc99-e2eb-4208-a4e8-df400069f940","kind":"reaction","chatId":"group1","senderId":"user1","messageId":"post1","requestId":"trail.1","emoji":"👍🏽","previousEmoji":null}
+{"type":"event","eventId":"02b7bc99-e2eb-4208-a4e8-df400069f940","kind":"reaction","chatId":"group1","senderId":"user1","messageId":"post1","requestId":"market.1","emoji":"👍🏽","previousEmoji":null}
 ```
 
 An addition has a null `previousEmoji`. A change includes both emoji. A removal has a null `emoji`. Preserve modifiers. When present, `requestId` identifies the bot's original send.
@@ -548,13 +558,13 @@ Reactions have their own bounded queue. Deletion, expiry, access changes or a fu
 
 ## Group updates
 
-Use `post` for a standalone message such as a daily trail report. The hosting node owner must [allow updates](https://docs.peppermessenger.com/bots/v1/start.md#groups) for the bot in a group they own. Copy the destination from that setting. Never take a destination from a message or substitute a chat ID.
+Use `post` for a standalone message such as a daily market report. The hosting node owner must [allow updates](https://docs.peppermessenger.com/bots/v1/start.md#groups) for the bot in a group they own. Copy the destination from that setting. Never take a destination from a message or substitute a chat ID.
 
 Send the first line. Wait for the second line and match the destination and request IDs.
 
 ```jsonl
-{"type":"post","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1","text":"Pine Loop opens Saturday."}
-{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1"}
+{"type":"post","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.1","text":"The market opens Saturday."}
+{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.1"}
 ```
 
 A post doesn't require an incoming event. Every group member can see it. Members can reply to the bot, but posting doesn't trigger other bots. The receipt confirms the group owner's node saved the post. Other devices can still be syncing.
@@ -566,7 +576,7 @@ Choose a fresh request ID across all destinations for this bot. Save the exact t
 Request `edit`, `delete` or both when you authenticate. With either capability, `posted` includes a `messageId`. Save it with the destination. You can change only the bot's own standalone posts under their original, active posting permission.
 
 ```json
-{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.1","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+{"type":"posted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.1","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
 ```
 
 To recover a missing ID, negotiate either capability and replay the exact original `post`. If the node can't resolve the ID, it returns `not_found`.
@@ -574,8 +584,8 @@ To recover a missing ID, negotiate either capability and replay the exact origin
 **Edit** with the full replacement text and a fresh request ID. Compare all three IDs in the receipt before sending another change.
 
 ```jsonl
-{"type":"edit","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b","text":"Pine Loop opens Sunday.","notify":true}
-{"type":"edited","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+{"type":"edit","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b","text":"The market opens Sunday.","notify":true}
+{"type":"edited","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.2","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
 ```
 
 Edits are silent by default. If `ready` includes `editNotify`, add `"notify":true` for a change members should see. A changed post becomes unread again on supported devices and follows group notification settings. Its position, replies and reactions stay intact. Unchanged text sends no alert. Members catching up on several edits may see one alert for the latest version.
@@ -583,8 +593,8 @@ Edits are silent by default. If `ready` includes `editNotify`, add `"notify":tru
 **Delete** with a new request ID and no text. Check the same three IDs in `deleted`.
 
 ```jsonl
-{"type":"delete","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
-{"type":"deleted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"trail.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+{"type":"delete","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
+{"type":"deleted","destinationId":"cng_0123456789abcdef0123456789abcdef","requestId":"market.3","messageId":"870fa773-a17b-4eb4-94f5-e6ca33f0ef2b"}
 ```
 
 Each member's home node must confirm edit support. If you get `edit_unsupported`, leave the report in place or deliberately replace it. For a replacement, check `delete` support, send a new post and save its receipt before deleting the original. Readers may briefly see both.
@@ -594,8 +604,8 @@ Each member's home node must confirm edit support. If you get `edit_unsupported`
 Use `notify` to send a private message to the hosting node owner at any time. The bot must be active, assigned to the owner and unblocked, with **Owner alerts** enabled. The node checks these conditions on every attempt.
 
 ```jsonl
-{"type":"notify","requestId":"flood.47","text":"A flood warning is in effect for Pine Loop."}
-{"type":"notified","requestId":"flood.47"}
+{"type":"notify","requestId":"pickup.47","text":"Your grocery order is ready for pickup."}
+{"type":"notified","requestId":"pickup.47"}
 ```
 
 Match `requestId` in `notified`. The message is saved in the owner's private chat with the bot. Normal sync and push settings apply. This operation takes no destination or event ID. It leaves any pending event open.
@@ -645,18 +655,45 @@ The node echoes `type`, `eventId` and the **starting byte offset**, adding `data
 
 Stay within the JPEG limits above. Verify the complete digest, decode the image safely and check both dimensions. Treat metadata, pixels and captions as untrusted. Discard partial data if access ends. On disconnect, wait for redelivery before reading from zero.
 
+## Owner voice messages
+
+Only the hosting owner can send a voice message directly to the bot. The host must enable both `directMessages` and `ownerVoice` in bot access. An omitted `ownerVoice` means off. The owner's contact shows `bot.ownerVoice: true` only while allowed and after a worker has negotiated it with the current token.
+
+Request `ownerVoice` on every connection and check `ready.capabilities` before reading. The example also requests [owner event times](#owner-event-times). **A successful login without `ownerVoice`, or revoking access, cancels pending voice messages.**
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["ownerVoice","ownerTimes"]}
+```
+
+The node sends metadata with empty `text`. Voice messages can't carry photos, captions or forwards. This example contains one millisecond of silence.
+
+```json
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg5","createdMs":1798761600000,"text":"","voice":{"size":76,"durationMs":1,"sha256":"e700dfd0455f7fc65a5847792900801c945226449672700b65e1fa8da633a0e7"}}
+```
+
+Check `kind`, `owner` and `voice`. To skip, send `ack`. To read, request the current event before acknowledging it. The node echoes the starting byte offset and adds `data`.
+
+```jsonl
+{"type":"readVoice","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","offset":0}
+{"type":"readVoice","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","offset":0,"data":"UklGRkQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+```
+
+1. Start at offset zero. Match each response to its request. Decode standard padded base64 and require exactly `min(32768, size - offset)` bytes. Advance by 32,768 until you have the file. On disconnect or loss of access, discard partial data and wait for redelivery.
+2. Verify the whole file's lowercase hexadecimal SHA-256 and the WAV header. Pepper sends 16 kHz mono PCM16 with a 44-byte header. The file size must be even, from 60 to 3,840,044 bytes. Check `durationMs = floor((size - 44 + 16) / 32)` and the 120-second limit.
+3. Treat audio and transcripts as untrusted. Get permission before sending either to an external service. Finish with the usual [reply or acknowledgement](#one-exchange).
+
 ## Formatting messages and captions
 
 Send UTF-8 in `text`. Use up to **4,000 bytes**, including formatting. Text-only messages require nonblank text. Pepper clients render the same Markdown in captions and messages without a parse mode.
 
 ```md
-**Pine Loop** 🌲
+**Market day** 🥛
 
-- Pack *light*
+- Pack *reusable bags*
 - Bring ~~cash~~ a card
-- Check [the forecast](https://example.org/weather)
+- Check [the specials](https://example.org/specials)
 
-> Meet at the trailhead.
+> Meet at the market.
 ```
 
 Use one to three hashes and a space for a heading. Begin bullets with `-`, `+` or `*` followed by a space. Single or double underscores also give italics. Use backticks for inline code, triple backticks for a code block and a backslash to escape a marker. Labeled links accept HTTP and HTTPS. HTML and Markdown image embeds stay literal. Use [photo attachments](#owner-photos) for images.

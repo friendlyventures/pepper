@@ -1,4 +1,4 @@
-//! A fixed trail recommendation, with no Pepper libraries or external actions.
+//! A fixed aisle lookup, with no Pepper libraries or external actions.
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, defaults::prod, endpoint::presets,
 };
@@ -13,8 +13,8 @@ use tokio::{
 const ALPN: &[u8] = b"pepper/bot/1";
 const MAX: usize = 65_536;
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const ANSWER: &str = "Try the Pine Loop. It's a 3 km walk from the trailhead.";
-const POST_ID: &str = "pine-loop-reopening-1";
+const ANSWER: &str = "Milk is in aisle three, next to the yogurt.";
+const POST_ID: &str = "market-reopening-1";
 
 struct Config {
     node: EndpointId,
@@ -110,7 +110,7 @@ fn config() -> Result<Config, &'static str> {
                 Mode::GroupOnly(id)
             }
         }
-        _ => return Err("Usage: trail-guide [--post | --group-only | --reactions]"),
+        _ => return Err("Usage: cargo run -- [--post | --group-only | --reactions]"),
     };
     let id = env::var("PEPPER_NODE_ID").map_err(|_| "Missing node ID")?;
     let node: EndpointId = id.parse().map_err(|_| "Invalid node ID")?;
@@ -235,7 +235,7 @@ async fn session(
                 if reactions && !caps.iter().any(|v| v == "reactions") {
                     return Err(Stop("Node lacks reaction support"));
                 }
-                eprintln!("Trail guide connected");
+                eprintln!("Basket chat connected");
                 if let Mode::Post(id) = mode {
                     if !caps.iter().any(|v| v == "post") {
                         return Err(Stop("Node lacks group posting support"));
@@ -244,7 +244,7 @@ async fn session(
                     send(
                         &mut out,
                         json!({"type":"post","destinationId":id,"requestId":POST_ID,
-                               "text":"Pine Loop reopens Saturday."}),
+                               "text":"The market reopens Saturday."}),
                     )
                     .await?;
                     expected = "posted";

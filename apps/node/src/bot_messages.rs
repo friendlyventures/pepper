@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS bot_photo_inputs(
 CREATE TRIGGER IF NOT EXISTS erase_bot_photo_inputs AFTER INSERT ON retirement BEGIN
  DELETE FROM bot_photo_inputs;
 END;
+CREATE TABLE IF NOT EXISTS bot_voice_inputs(
+ bot TEXT PRIMARY KEY, generation INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS erase_bot_voice_inputs AFTER INSERT ON retirement BEGIN
+ DELETE FROM bot_voice_inputs;
+END;
 CREATE TABLE IF NOT EXISTS bot_events(
  event TEXT PRIMARY KEY, bot TEXT NOT NULL, sender TEXT NOT NULL, message TEXT NOT NULL,
  group_id TEXT, grant TEXT, kind TEXT NOT NULL, expires INTEGER NOT NULL,
@@ -124,6 +130,8 @@ pub struct BotContact {
     access_revision: Option<String>,
     #[serde(rename = "ownerPhotos", skip_serializing_if = "std::ops::Not::not")]
     owner_photos: bool,
+    #[serde(rename = "ownerVoice", skip_serializing_if = "std::ops::Not::not")]
+    owner_voice: bool,
     #[serde(rename = "profileVersion", skip_serializing_if = "Option::is_none")]
     profile_version: Option<i64>,
 }
@@ -140,11 +148,12 @@ impl Store {
         Ok(None)
     }
 
-    pub(crate) fn set_owner_photos(
+    pub(crate) fn set_owner_inputs(
         &self,
         session: &crate::bots::Session,
-        enabled: bool,
-    ) -> Result<()> {
+        photos: bool,
+        voice: bool,
+    ) -> Result<bool> {
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
         ensure!(
             hub.owner() == self.account.id && !self.is_deleted()?,
@@ -152,7 +161,8 @@ impl Store {
         );
         let tx = self.db.unchecked_transaction()?;
         let bot = session.id.to_string();
-        if enabled {
+        let voice = voice && hub.access(session.id)?.owner_voice;
+        if photos {
             tx.execute(
                 "INSERT INTO bot_photo_inputs(bot,generation) VALUES(?,?)
                 ON CONFLICT(bot) DO UPDATE SET generation=excluded.generation
@@ -163,15 +173,37 @@ impl Store {
             // Never deliver even the caption of a queued photo to a worker
             // that opted out. bot_cancel projects unfulfilled DMs as failed.
             tx.execute("DELETE FROM bot_events WHERE bot=? AND kind='dm' AND EXISTS(
-                SELECT 1 FROM message_media m WHERE m.sender=bot_events.sender AND m.id=bot_events.message)",
+                SELECT 1 FROM messages m WHERE m.sender=bot_events.sender AND m.id=bot_events.message
+                AND json_extract(CAST(m.wire AS TEXT),'$.image.width') IS NOT NULL)",
+                [&bot])?;
+        }
+        if voice {
+            tx.execute(
+                "INSERT INTO bot_voice_inputs(bot,generation) VALUES(?,?)
+                ON CONFLICT(bot) DO UPDATE SET generation=excluded.generation
+                WHERE generation<>excluded.generation",
+                params![bot, session.generation],
+            )?;
+        } else if tx.execute("DELETE FROM bot_voice_inputs WHERE bot=?", [&bot])? > 0 {
+            tx.execute("DELETE FROM bot_events WHERE bot=? AND kind='dm' AND EXISTS(
+                SELECT 1 FROM messages m WHERE m.sender=bot_events.sender AND m.id=bot_events.message
+                AND json_extract(CAST(m.wire AS TEXT),'$.image.kind')='voice')",
                 [&bot])?;
         }
         let _lease = hub.worker_grant(session)?;
         tx.commit()?;
-        Ok(())
+        Ok(voice)
     }
 
     pub(super) fn bot_accepts_owner_photos(&self, bot: EndpointId) -> Result<bool> {
+        self.bot_accepts_owner_input(bot, false)
+    }
+
+    pub(super) fn bot_accepts_owner_voice(&self, bot: EndpointId) -> Result<bool> {
+        self.bot_accepts_owner_input(bot, true)
+    }
+
+    fn bot_accepts_owner_input(&self, bot: EndpointId, voice: bool) -> Result<bool> {
         let Some(hub) = &self.bots else {
             return Ok(false);
         };
@@ -181,7 +213,11 @@ impl Store {
         let Some(generation) = self
             .db
             .query_row(
-                "SELECT generation FROM bot_photo_inputs WHERE bot=?",
+                if voice {
+                    "SELECT generation FROM bot_voice_inputs WHERE bot=?"
+                } else {
+                    "SELECT generation FROM bot_photo_inputs WHERE bot=?"
+                },
                 [bot.to_string()],
                 |r| r.get::<_, i64>(0),
             )
@@ -189,9 +225,12 @@ impl Store {
         else {
             return Ok(false);
         };
-        Ok(hub.profile(bot)?.is_some_and(|p| {
-            p.generation == generation && matches!(p.status.as_str(), "connected" | "offline")
-        }) && hub.access(bot)?.direct_messages
+        let access = hub.access(bot)?;
+        Ok(access.direct_messages
+            && (!voice || access.owner_voice)
+            && hub.profile(bot)?.is_some_and(|p| {
+                p.generation == generation && matches!(p.status.as_str(), "connected" | "offline")
+            })
             && self.bot_contact(bot)?)
     }
 
@@ -270,6 +309,7 @@ impl Store {
                     pilot,
                     access_revision: row.get(7)?,
                     owner_photos: self.bot_accepts_owner_photos(id)?,
+                    owner_voice: self.bot_accepts_owner_voice(id)?,
                     profile_version,
                 }),
             });
@@ -666,6 +706,8 @@ struct Pending {
     kind: String,
     text: String,
     photo: Option<images::Visual>,
+    voice: Option<(usize, usize)>,
+    created_ms: i64,
     epoch: i64,
     assignment: i64,
 }
@@ -719,6 +761,8 @@ impl Store {
                 assignment,
                 text: String::new(),
                 photo: None,
+                voice: None,
+                created_ms: 0,
             };
             if expires > now()
                 && let Some(text) = pending.authorized_text(self, bot)?
@@ -776,7 +820,7 @@ impl Store {
         let Some(p) = self.pending_bot(bot, None)? else {
             return Ok(None);
         };
-        if p.photo.is_some() && !owner_stream {
+        if (p.photo.is_some() || p.voice.is_some()) && !owner_stream {
             return Ok(None);
         }
         let (chat, sender) =
@@ -808,6 +852,10 @@ impl Store {
                 }
             } else {
                 frame["owner"] = json!(true);
+                frame["createdMs"] = json!(p.created_ms);
+                if let Some((size, duration)) = p.voice {
+                    frame["voice"] = json!({"size":size, "durationMs":duration});
+                }
                 if let Some(visual) = p.photo {
                     // The transport supplies the size and digest of its JPEG rendition.
                     frame["photo"] = json!(visual);
@@ -819,6 +867,34 @@ impl Store {
 
     // Resolve the source only through the live queue. No worker-supplied
     // sender, media digest or message ID can grant access to the archive.
+    pub(crate) fn authorize_bot_voice(
+        &self,
+        session: &crate::bots::Session,
+        event: Uuid,
+    ) -> Result<MessageRef> {
+        let p = self
+            .pending_bot(session.id, Some(session.generation))?
+            .filter(|p| p.event == event && p.group.is_none() && p.voice.is_some())
+            .ok_or(Denied::Invalid)?;
+        let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
+        let _lease = hub.worker_grant(session)?;
+        Ok(MessageRef {
+            sender: p.sender,
+            id: p.message,
+        })
+    }
+
+    pub(crate) fn read_bot_voice(
+        &self,
+        session: &crate::bots::Session,
+        event: Uuid,
+    ) -> Result<Vec<u8>> {
+        let target = self.authorize_bot_voice(session, event)?;
+        let (metadata, bytes) = self.direct_media(target)?;
+        metadata.validate(&bytes)?;
+        Ok(bytes)
+    }
+
     pub(crate) fn authorize_bot_photo(
         &self,
         session: &crate::bots::Session,
@@ -1153,6 +1229,8 @@ impl Store {
         self.db.execute("DELETE FROM bot_acks WHERE bot=?", [&id])?;
         self.db
             .execute("DELETE FROM bot_photo_inputs WHERE bot=?", [&id])?;
+        self.db
+            .execute("DELETE FROM bot_voice_inputs WHERE bot=?", [&id])?;
         self.db.execute(
             "DELETE FROM receipts WHERE sender=?1 OR (sender=?2 AND id IN
             (SELECT id FROM messages WHERE sender=?2 AND recipient=?1))",
@@ -1217,18 +1295,27 @@ impl Pending {
                 .optional()?;
             let Some(wire) = wire else { return Ok(None) };
             let event: Event = serde_json::from_slice(&wire)?;
-            if let Some(image) = event.image {
-                if image.is_clip() || image.is_extended() || !store.bot_accepts_owner_photos(bot)? {
-                    return Ok(None);
+            self.created_ms = event.created_at;
+            match event.image {
+                Some(images::Dimensions::Attachment(images::Attachment::Voice {
+                    size,
+                    duration_ms,
+                })) if event.body.is_empty() && store.bot_accepts_owner_voice(bot)? => {
+                    self.voice = Some((size, duration_ms));
                 }
-                let images::Dimensions::Visual(visual) = image else {
-                    return Ok(None);
-                };
-                self.photo = Some(visual);
+                Some(image @ images::Dimensions::Visual(visual))
+                    if !image.is_clip()
+                        && !image.is_extended()
+                        && store.bot_accepts_owner_photos(bot)? =>
+                {
+                    self.photo = Some(visual);
+                }
+                Some(_) => return Ok(None),
+                None => (),
             }
             Some(event.body)
         };
-        Ok(text.filter(|s: &String| valid_body(s, self.photo.is_some())))
+        Ok(text.filter(|s: &String| valid_body(s, self.photo.is_some() || self.voice.is_some())))
     }
 
     fn mark_delivered(&self, db: &Connection, bot: EndpointId) -> Result<()> {
@@ -1346,6 +1433,84 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn owner_voice_requires_both_grants_and_a_live_dm() -> Result<()> {
+        use base64::engine::general_purpose::STANDARD;
+        let (root, mut store, hub, session) = fixture()?;
+        let bot = session.id;
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\0\0\0".to_vec();
+        wav[4..8].copy_from_slice(&64036u32.to_le_bytes());
+        wav[40..44].copy_from_slice(&64000u32.to_le_bytes());
+        wav.resize(64044, 0);
+        let send = |s: &mut Store, id, text: &str| {
+            let upload = images::Upload::Inline {
+                dimensions: images::Dimensions::Attachment(images::Attachment::Voice {
+                    size: wav.len(),
+                    duration_ms: 2000,
+                }),
+                jpeg: STANDARD.encode(&wav),
+            };
+            s.submit_message(bot, id, text.into(), None, Some(upload))
+        };
+        assert!(!store.set_owner_inputs(&session, true, true)?);
+        assert!(send(&mut store, Uuid::new_v4(), "").is_err());
+
+        let mut policy = hub.access(bot)?;
+        policy.owner_voice = true;
+        let mut policy = hub.set_access(bot, policy)?;
+        drop(session);
+        let session = connect(&hub, bot)?;
+        store.sync_bots()?;
+        assert!(send(&mut store, Uuid::new_v4(), "").is_err());
+        assert!(store.set_owner_inputs(&session, true, true)?);
+        assert!(send(&mut store, Uuid::new_v4(), "caption").is_err());
+
+        let mut guest = Store::open(&root.path().join("guest"), Some("Guest"))?;
+        hub.admin(
+            "assign",
+            json!({"id":bot,"people":[guest.account.id],"assigned":true}),
+            &[hub.owner(), guest.account.id],
+        )?;
+        guest.bots = Some(hub.clone());
+        guest.sync_bots()?;
+        assert!(!guest.bot_accepts_owner_voice(bot)?);
+        assert!(send(&mut guest, Uuid::new_v4(), "").is_err());
+
+        let id = Uuid::new_v4();
+        let first = send(&mut store, id, "")?;
+        assert_eq!(send(&mut store, id, "")?.id, first.id);
+        assert!(store.next_bot_event(bot)?.is_none());
+        let frame = store.next_worker_event(bot)?.unwrap();
+        assert_eq!(frame["createdMs"], first.created_at);
+        assert_eq!(frame["voice"], json!({"size":64044,"durationMs":2000}));
+        let event = serde_json::from_value(frame["eventId"].clone())?;
+        assert!(store.read_bot_photo(&session, event).is_err());
+        assert!(store.read_bot_voice(&session, Uuid::new_v4()).is_err());
+        assert_eq!(store.read_bot_voice(&session, event)?, wav);
+        store.ack_bot_event(bot, event, session.generation)?;
+        assert!(store.authorize_bot_voice(&session, event).is_err());
+
+        send(&mut store, Uuid::new_v4(), "")?;
+        drop(session);
+        let session = connect(&hub, bot)?;
+        assert!(!store.set_owner_inputs(&session, true, false)?);
+        assert!(store.bot_accepts_owner_photos(bot)?);
+        assert!(store.set_owner_inputs(&session, false, true)?);
+        assert!(store.next_worker_event(bot)?.is_none());
+
+        send(&mut store, Uuid::new_v4(), "")?;
+        let frame = store.next_worker_event(bot)?.unwrap();
+        let event = serde_json::from_value(frame["eventId"].clone())?;
+        let revision = store.bot_access_revision(bot)?;
+        policy.owner_voice = false;
+        hub.set_access(bot, policy)?;
+        assert!(store.authorize_bot_voice(&session, event).is_err());
+        store.sync_bots()?;
+        assert_ne!(revision, store.bot_access_revision(bot)?);
+        assert!(store.next_worker_event(bot)?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn owner_photo_opt_in_survives_offline_and_reads_only_the_current_dm() -> Result<()> {
         use base64::engine::general_purpose::STANDARD;
         let (root, mut store, hub, session) = fixture()?;
@@ -1372,7 +1537,7 @@ pub(crate) mod tests {
         };
         assert!(contact(&store, &phone)?.get("ownerPhotos").is_none());
         assert!(send(&mut store, Uuid::new_v4(), "").is_err());
-        store.set_owner_photos(&session, true)?;
+        store.set_owner_inputs(&session, true, false)?;
         for device in [&phone, &desktop] {
             assert_eq!(contact(&store, device)?["ownerPhotos"], true);
         }
@@ -1402,7 +1567,7 @@ pub(crate) mod tests {
         assert_eq!(send(&mut store, submission, "")?.id, first.id);
         let second = send(&mut store, Uuid::new_v4(), "caption")?;
         let session = connect(&hub, bot)?;
-        store.set_owner_photos(&session, true)?;
+        store.set_owner_inputs(&session, true, false)?;
         assert!(store.next_bot_event(bot)?.is_none()); // Federation sees no caption or media.
         let frame = store.next_worker_event(bot)?.unwrap();
         assert_eq!(frame["messageId"], json!(first.id));
@@ -1423,7 +1588,7 @@ pub(crate) mod tests {
         drop(session);
         let plain = store.submit(bot, Uuid::new_v4(), "ordinary".into(), None)?;
         let legacy = connect(&hub, bot)?;
-        store.set_owner_photos(&legacy, false)?;
+        store.set_owner_inputs(&legacy, false, false)?;
         assert_eq!(
             store.next_worker_event(bot)?.unwrap()["messageId"],
             json!(plain.id)
@@ -1439,13 +1604,13 @@ pub(crate) mod tests {
         );
         drop(legacy);
         let current = connect(&hub, bot)?;
-        store.set_owner_photos(&current, true)?;
+        store.set_owner_inputs(&current, true, false)?;
         hub.admin(
             "revoke",
             json!({"id":bot,"requestId":Uuid::new_v4()}),
             &[owner, guest_id],
         )?;
-        assert!(store.set_owner_photos(&current, true).is_err());
+        assert!(store.set_owner_inputs(&current, true, false).is_err());
         assert!(contact(&store, &phone)?.get("ownerPhotos").is_none());
         Ok(())
     }
@@ -1507,6 +1672,7 @@ pub(crate) mod tests {
             &group,
             Uuid::new_v4(),
             Outgoing {
+                voice_transcript_revision: None,
                 body: "Pilot hello".to_string(),
                 mentions: vec![serde_json::from_value(
                     json!({"id":id,"start":0,"length":5}),
@@ -1893,6 +2059,7 @@ pub(crate) mod tests {
                 bot,
                 Uuid::new_v4(),
                 Outgoing {
+                    voice_transcript_revision: None,
                     body: "Stale".into(),
                     image: None,
                     mentions: vec![],

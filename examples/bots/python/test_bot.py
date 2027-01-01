@@ -90,7 +90,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
     async def test_post_requires_both_ids(self):
         destination = "cng_" + "a" * 32
-        for target, key in [("cng_" + "b" * 32, "pine-loop-reopening-1"), (destination, "other")]:
+        for target, key in [("cng_" + "b" * 32, "market-reopening-1"), (destination, "other")]:
             recv = AsyncMock()
             recv.read.return_value = bot.encode(type="posted", destinationId=target, requestId=key)
             with self.assertRaises(bot.StopBot):
@@ -98,9 +98,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
     async def test_framing(self):
         recv = AsyncMock()
-        recv.read.side_effect = [b'{"text":"\xf0\x9f', b'\x8c\xb2"}\n{}\n{"n":1}', b'']
+        recv.read.side_effect = [b'{"text":"\xf0\x9f', b'\xa5\x9b"}\n{}\n{"n":1}', b'']
         frames = bot.frames(recv)
-        self.assertEqual(await anext(frames), {"text": "🌲"})
+        self.assertEqual(await anext(frames), {"text": "🥛"})
         self.assertEqual(await anext(frames), {})
         with self.assertRaises(ConnectionError):
             await anext(frames)
@@ -119,7 +119,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         stream.recv.return_value.read = AsyncMock(side_effect=[
             bot.encode(type="ready", botId="bot1", capabilities=["reply", "ack"]),
             bot.encode(type="event", eventId="one", kind="dm", chatId="c", senderId="s",
-                       messageId="m", text="Which trail?"),
+                       messageId="m", text="Which aisle?"),
             bot.encode(type="pong") + bot.encode(type="replied", eventId="two", requestId="wrong"),
         ])
         with self.assertRaises(bot.StopBot):

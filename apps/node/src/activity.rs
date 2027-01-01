@@ -103,8 +103,10 @@ SELECT m.wire, CASE WHEN r.seen=1 THEN 'read' WHEN r.seen=0 THEN 'delivered'
  AND NOT EXISTS(SELECT 1 FROM bot_events b WHERE b.bot=m.recipient AND b.message=m.id AND b.group_id IS NULL)
  THEN 'failed' ELSE m.status END, m.submission_id, m.changed, a.mine, a.theirs,
  l.href, l.title, l.description, l.id IS NOT NULL AND l.href IS NULL,
- e.body, e.edited_at, d.id, d.sender,l.thumbnail,t.read_at,c.mine,c.theirs, CASE WHEN e.id IS NULL THEN mm.spans ELSE e.mentions END
- FROM messages m LEFT JOIN message_mentions mm ON mm.sender=m.sender AND mm.id=m.id LEFT JOIN receipts r ON r.sender=m.sender AND r.id=m.id AND m.status<>'received'
+ e.body, e.edited_at, d.id, d.sender,l.thumbnail,t.read_at,c.mine,c.theirs, CASE WHEN e.id IS NULL THEN mm.spans ELSE e.mentions END,
+ v.text, v.expires
+ FROM messages m LEFT JOIN voice_transcripts v ON v.sender=m.sender AND v.id=m.id AND v.recipient=m.recipient
+ LEFT JOIN message_mentions mm ON mm.sender=m.sender AND mm.id=m.id LEFT JOIN receipts r ON r.sender=m.sender AND r.id=m.id AND m.status<>'received'
  LEFT JOIN receipt_times t ON t.sender=r.sender AND t.id=r.id AND r.seen=1
  LEFT JOIN caption_reactions c ON c.sender=m.sender AND c.id=m.id
  LEFT JOIN reactions a ON a.sender=m.sender AND a.id=m.id

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 pub(crate) const ALPN: &[u8] = b"pepper/bot/1";
 const MAX_LINE: usize = 65536;
-const PHOTO_CHUNK: usize = 32 * 1024;
+const MEDIA_CHUNK: usize = 32 * 1024;
 const AUTH: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 const PROCESSING: Duration = Duration::from_secs(300);
@@ -56,6 +56,8 @@ struct Options {
     personal: bool,
     tiles: bool,
     owner_photos: bool,
+    owner_voice: bool,
+    owner_times: bool,
     edit: bool,
     delete: bool,
 }
@@ -117,6 +119,11 @@ enum Request {
         event_id: Uuid,
         offset: usize,
     },
+    #[serde(rename = "readVoice")]
+    ReadVoice {
+        event_id: Uuid,
+        offset: usize,
+    },
     Photo {
         request_id: String,
         offset: usize,
@@ -175,7 +182,7 @@ struct Upload {
     bytes: Vec<u8>,
 }
 
-fn photo_digest(bytes: &[u8]) -> String {
+fn media_digest(bytes: &[u8]) -> String {
     crate::store::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -236,7 +243,7 @@ fn worker_photo(bytes: Vec<u8>, mut descriptor: Value) -> anyhow::Result<(Value,
         }
     };
     descriptor["size"] = json!(jpeg.len());
-    descriptor["sha256"] = json!(photo_digest(&jpeg));
+    descriptor["sha256"] = json!(media_digest(&jpeg));
     Ok((descriptor, jpeg))
 }
 
@@ -247,7 +254,7 @@ impl Upload {
             return Err(End::Invalid);
         }
         let bytes = STANDARD.decode(data).map_err(|_| End::Invalid)?;
-        if !(1..=PHOTO_CHUNK).contains(&bytes.len()) || offset + bytes.len() > MAX_JPEG {
+        if !(1..=MEDIA_CHUNK).contains(&bytes.len()) || offset + bytes.len() > MAX_JPEG {
             return Err(End::Invalid);
         }
         if offset == 0 {
@@ -275,7 +282,7 @@ impl Upload {
         }
         let upload = std::mem::take(self);
         tokio::task::spawn_blocking(move || {
-            if hash != photo_digest(&upload.bytes) {
+            if hash != media_digest(&upload.bytes) {
                 return Err(End::Invalid);
             }
             BotPhoto::decode(upload.bytes)
@@ -361,6 +368,8 @@ pub(crate) async fn serve(
                 tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
                 personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
+                owner_voice: capabilities.iter().any(|s| s == "ownerVoice"),
+                owner_times: capabilities.iter().any(|s| s == "ownerTimes"),
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
             };
@@ -406,11 +415,16 @@ pub(crate) async fn serve(
     }
 }
 
+enum OwnerMedia {
+    Photo(Vec<u8>),
+    Voice(Vec<u8>),
+}
+
 // Bind the reply right to the store and event we actually delivered. Never
 // use any sender, account or chat identifier supplied by the bot.
 struct Pending {
     store: profiles::Target,
-    photo: Option<Vec<u8>>,
+    media: Option<OwnerMedia>,
     dm: bool,
     owner_dm: bool,
     direct_target: Option<String>,
@@ -577,11 +591,17 @@ async fn next(
         }
         let dm = frame["kind"] == "dm";
         let owner_dm = frame["owner"] == true && dm;
-        let photo = if let Some(descriptor) = frame.get_mut("photo") {
+        if !options.owner_times {
+            frame
+                .as_object_mut()
+                .ok_or(End::Invalid)?
+                .remove("createdMs");
+        }
+        let media = if let Some(descriptor) = frame.get_mut("photo") {
             let profiles::Target::Local(db, _) = &store else {
                 return Err(End::Forbidden);
             };
-            if !owner_dm {
+            if !owner_dm || !options.owner_photos {
                 return Err(End::Forbidden);
             }
             let lease = Arc::clone(session);
@@ -595,7 +615,27 @@ async fn next(
                 .map_err(|_| End::Unavailable)?
                 .map_err(|_| End::Unavailable)?;
             *descriptor = metadata;
-            Some(jpeg)
+            Some(OwnerMedia::Photo(jpeg))
+        } else if let Some(descriptor) = frame.get_mut("voice") {
+            let profiles::Target::Local(db, _) = &store else {
+                return Err(End::Forbidden);
+            };
+            if !owner_dm || !options.owner_voice {
+                return Err(End::Forbidden);
+            }
+            let lease = Arc::clone(session);
+            let bytes = db
+                .run(move |s| s.read_bot_voice(&lease, event))
+                .await
+                .map_err(action_error)?;
+            let (bytes, digest) = tokio::task::spawn_blocking(move || {
+                let digest = media_digest(&bytes);
+                (bytes, digest)
+            })
+            .await
+            .map_err(|_| End::Unavailable)?;
+            descriptor["sha256"] = json!(digest);
+            Some(OwnerMedia::Voice(bytes))
         } else {
             None
         };
@@ -610,7 +650,7 @@ async fn next(
         return Ok(Some(Pending {
             direct_target,
             store,
-            photo,
+            media,
             dm,
             owner_dm,
             feedback,
@@ -671,7 +711,7 @@ async fn run(
     owner_db: &Shared,
     hub: &Hub,
     session: &Arc<Session>,
-    options: Options,
+    mut options: Options,
     input: &mut BufReader<RecvStream>,
     out: &mut SendStream,
 ) -> Result<()> {
@@ -680,8 +720,8 @@ async fn run(
     let mut updates = hub.subscribe();
     let mut cursor = 0;
     let lease = Arc::clone(session);
-    owner_db
-        .run(move |s| s.set_owner_photos(&lease, options.owner_photos))
+    options.owner_voice = owner_db
+        .run(move |s| s.set_owner_inputs(&lease, options.owner_photos, options.owner_voice))
         .await
         .map_err(action_error)?;
     let mut capabilities = vec![
@@ -697,6 +737,12 @@ async fn run(
     ];
     if options.owner_photos {
         capabilities.push("ownerPhotos");
+    }
+    if options.owner_voice {
+        capabilities.push("ownerVoice");
+    }
+    if options.owner_times {
+        capabilities.push("ownerTimes");
     }
     if options.ui {
         capabilities.push("ui.v1");
@@ -789,32 +835,45 @@ async fn run(
                 };
                 write(out, receipt).await?;
             }
-            Request::ReadPhoto { event_id, offset } => {
+            Request::ReadPhoto { event_id, offset } | Request::ReadVoice { event_id, offset } => {
+                let voice = matches!(request, Request::ReadVoice { .. });
                 let p = pending
                     .as_ref()
-                    .filter(|p| options.owner_photos && p.owner_dm && p.event == event_id)
+                    .filter(|p| p.owner_dm && p.event == event_id)
                     .ok_or(End::Forbidden)?;
                 let profiles::Target::Local(db, _) = &p.store else {
                     return Err(End::Forbidden);
                 };
-                if offset >= MAX_JPEG || !offset.is_multiple_of(PHOTO_CHUNK) {
+                let (kind, data) = match (&p.media, voice) {
+                    (Some(OwnerMedia::Photo(bytes)), false) => ("readPhoto", bytes),
+                    (Some(OwnerMedia::Voice(bytes)), true) => ("readVoice", bytes),
+                    _ => return Err(End::Forbidden),
+                };
+                if (!voice && offset >= MAX_JPEG) || !offset.is_multiple_of(MEDIA_CHUNK) {
                     return Err(End::Invalid);
                 }
                 let lease = Arc::clone(session);
-                db.run(move |s| s.authorize_bot_photo(&lease, event_id))
-                    .await
-                    .map_err(action_error)?;
-                let remaining = p
-                    .photo
-                    .as_deref()
-                    .and_then(|data| data.get(offset..))
+                db.run(move |s| {
+                    if voice {
+                        s.authorize_bot_voice(&lease, event_id)
+                    } else {
+                        s.authorize_bot_photo(&lease, event_id)
+                    }
+                })
+                .await
+                .map_err(action_error)?;
+                let remaining = data
+                    .get(offset..)
                     .filter(|data| !data.is_empty())
                     .ok_or(End::Forbidden)?;
-                let chunk = &remaining[..remaining.len().min(PHOTO_CHUNK)];
+                let chunk = &remaining[..remaining.len().min(MEDIA_CHUNK)];
                 if Instant::now() >= p.deadline {
                     return Err(End::Unavailable);
                 }
-                write(out, json!({"type":"readPhoto","eventId":event_id,"offset":offset,"data":STANDARD.encode(chunk)})).await?;
+                if !session.valid() {
+                    return Err(End::Unauthorized);
+                }
+                write(out, json!({"type":kind,"eventId":event_id,"offset":offset,"data":STANDARD.encode(chunk)})).await?;
             }
             Request::Photo {
                 request_id,
@@ -1135,21 +1194,21 @@ mod tests {
     #[tokio::test]
     async fn uploads_reject_cross_request_reuse_gaps_corruption_and_oversize() {
         let mut upload = Upload::default();
-        let chunk = STANDARD.encode(vec![0; PHOTO_CHUNK]);
-        let too_long = STANDARD.encode(vec![0; PHOTO_CHUNK + 1]);
+        let chunk = STANDARD.encode(vec![0; MEDIA_CHUNK]);
+        let too_long = STANDARD.encode(vec![0; MEDIA_CHUNK + 1]);
         assert_eq!(upload.append("a", 0, &too_long), Err(End::Invalid));
-        assert_eq!(upload.append("a", 0, &chunk), Ok(PHOTO_CHUNK));
-        assert_eq!(upload.append("b", PHOTO_CHUNK, &chunk), Err(End::Invalid));
+        assert_eq!(upload.append("a", 0, &chunk), Ok(MEDIA_CHUNK));
+        assert_eq!(upload.append("b", MEDIA_CHUNK, &chunk), Err(End::Invalid));
         assert_eq!(upload.append("a", 0, &chunk), Err(End::Invalid));
         assert_eq!(
-            upload.append("a", PHOTO_CHUNK + 1, &chunk),
+            upload.append("a", MEDIA_CHUNK + 1, &chunk),
             Err(End::Invalid)
         );
-        for offset in (PHOTO_CHUNK..MAX_JPEG).step_by(PHOTO_CHUNK) {
-            assert_eq!(upload.append("a", offset, &chunk), Ok(offset + PHOTO_CHUNK));
+        for offset in (MEDIA_CHUNK..MAX_JPEG).step_by(MEDIA_CHUNK) {
+            assert_eq!(upload.append("a", offset, &chunk), Ok(offset + MEDIA_CHUNK));
         }
         assert_eq!(upload.append("a", MAX_JPEG, "AA=="), Err(End::Invalid));
-        let hash = Some(photo_digest(&upload.bytes));
+        let hash = Some(media_digest(&upload.bytes));
         assert!(matches!(
             upload.finish("b", "", hash.clone()).await,
             Err(End::Invalid)
@@ -1278,7 +1337,7 @@ mod tests {
         } else {
             (photo(120)?, "pic", "alert")
         };
-        let hash = photo_digest(&bytes);
+        let hash = media_digest(&bytes);
         let reply = json!({"type":"reply","eventId":event["eventId"],"requestId":pic,"text":"Here","photoSha256":hash});
         let notify = json!({"type":"notify","requestId":alert,"text":"","photoSha256":hash});
         for _ in 0..2 {
@@ -1442,7 +1501,7 @@ mod tests {
             let jpeg = STANDARD.decode(chunk["data"].as_str().unwrap())?;
             assert_eq!(
                 image["photo"],
-                json!({"width":24,"height":16,"size":jpeg.len(),"sha256":photo_digest(&jpeg)})
+                json!({"width":24,"height":16,"size":jpeg.len(),"sha256":media_digest(&jpeg)})
             );
             let rgb = jpeg_decoder::Decoder::new(jpeg.as_slice()).decode()?;
             assert!(
@@ -1572,7 +1631,7 @@ mod tests {
             let other = graphic(0, false)?;
             let mut client = dial(replacement.clone()).await?;
             assert_eq!(client.receive().await?, ready);
-            let retry = json!({"type":"notify","requestId":"alert.png","text":"","photoSha256":photo_digest(&other)});
+            let retry = json!({"type":"notify","requestId":"alert.png","text":"","photoSha256":media_digest(&other)});
             let after = db.run(|s| Ok(s.sync(0)?.cursor)).await?;
             assert_eq!(
                 client.send_photo(&retry, &other).await?,
@@ -1580,7 +1639,7 @@ mod tests {
             );
             assert!(db.run(move |s| s.sync(after)).await?.messages.is_empty());
             // A PNG cannot replace a JPEG bound to a previous receipt.
-            let conflict = json!({"type":"notify","requestId":"alert","text":"","photoSha256":photo_digest(&other)});
+            let conflict = json!({"type":"notify","requestId":"alert","text":"","photoSha256":media_digest(&other)});
             assert_eq!(
                 client.send_photo(&conflict, &other).await?,
                 json!({"type":"error","code":"forbidden"})
@@ -1597,7 +1656,7 @@ mod tests {
                 .run(move |s| s.submit(bot, Uuid::new_v4(), "Photo?".into(), None))
                 .await?;
             let denied = client.receive().await?;
-            let attempt = json!({"type":"reply","eventId":denied["eventId"],"text":"","requestId":"guest","photoSha256":photo_digest(&other)});
+            let attempt = json!({"type":"reply","eventId":denied["eventId"],"text":"","requestId":"guest","photoSha256":media_digest(&other)});
             assert_eq!(
                 client.send_photo(&attempt, &other).await?,
                 json!({"type":"error","code":"forbidden"})

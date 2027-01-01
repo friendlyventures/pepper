@@ -5,7 +5,7 @@
 use super::bot_acceptance::{Pilot, disposable_admin, drain, post};
 use super::*;
 
-const TRAIL: &str = "Try the Pine Loop. It's a 3 km walk from the trailhead.";
+const ANSWER: &str = "Milk is in aisle three, next to the yogurt.";
 
 async fn reply(phone: &Phone, bot: &str, group: Option<&str>, after: &mut i64) -> Result<Value> {
     timeout(Duration::from_secs(45), async {
@@ -14,7 +14,7 @@ async fn reply(phone: &Phone, bot: &str, group: Option<&str>, after: &mut i64) -
             replies.retain(|m| m["sender"] == bot && m["botNotice"] != true);
             if let Some(message) = replies.pop() {
                 ensure!(
-                    replies.is_empty() && message["body"] == TRAIL,
+                    replies.is_empty() && message["body"] == ANSWER,
                     "duplicate or unexpected response"
                 );
                 return Ok(message);
@@ -23,7 +23,7 @@ async fn reply(phone: &Phone, bot: &str, group: Option<&str>, after: &mut i64) -
         }
     })
     .await
-    .context("no trail guide response")?
+    .context("no shopping reply")?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -57,7 +57,7 @@ async fn example_restart() -> Result<()> {
                 .spawn()?,
         ))
     };
-    let scout = spawn()?;
+    let basket = spawn()?;
     // A newly created bot cannot receive DMs until it authenticates once.
     timeout(Duration::from_secs(45), async {
         while pilot.detail(&admin).await?["bot"]["status"] != "connected" {
@@ -71,12 +71,12 @@ async fn example_restart() -> Result<()> {
     phone
         .call(
             "/v1/messages",
-            json!({"submissionId":Uuid::new_v4(),"peer":bot,"accessRevision":revision,"body":"Trail?"}),
+            json!({"submissionId":Uuid::new_v4(),"peer":bot,"accessRevision":revision,"body":"Milk?"}),
             200,
         )
         .await?;
     reply(&phone, &bot, None, &mut dm_cursor).await?;
-    drop(scout);
+    drop(basket);
     let group = phone
         .call(
             GROUP,
@@ -99,7 +99,7 @@ async fn example_restart() -> Result<()> {
     let mention = post(
         &phone,
         group,
-        "Bot trail?",
+        "Bot, milk?",
         json!({"botAccessRevision":grant,"mentions":[{"id":bot,"start":0,"length":3}]}),
     )
     .await?;
@@ -107,7 +107,7 @@ async fn example_restart() -> Result<()> {
     let (_node, ui) = start(&data, &relay, Some(true)).await?;
     let admin = disposable_admin(ui, &data, id).await?;
     let phone = Phone::connect(&relay, &id.to_string(), &phone.token).await?;
-    let mut scout = spawn()?;
+    let mut basket = spawn()?;
     let mut cursor = 0;
     let response = reply(&phone, &bot, Some(group), &mut cursor).await?;
     ensure!(
@@ -132,7 +132,7 @@ async fn example_restart() -> Result<()> {
         .await?;
     timeout(Duration::from_secs(45), async {
         loop {
-            if let Some(status) = scout.0.try_wait()? {
+            if let Some(status) = basket.0.try_wait()? {
                 ensure!(!status.success(), "expected token rejection");
                 return Ok::<_, anyhow::Error>(());
             }

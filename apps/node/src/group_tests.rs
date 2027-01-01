@@ -299,6 +299,97 @@ fn group_avatars_converge_without_requiring_a_new_post_format() -> Result<()> {
 }
 
 #[test]
+fn voice_transcript_requires_the_original_grants_even_when_history_replays() -> Result<()> {
+    use crate::store::{Outgoing, transcripts};
+    use serde_json::{from_value, json, to_value};
+
+    let root = tempfile::tempdir()?;
+    let mut owner = Store::open(&root.path().join("owner"), Some("Owner"))?;
+    let mut reader = Store::open(&root.path().join("reader"), Some("Reader"))?;
+    let mut late = Store::open(&root.path().join("late"), Some("Late"))?;
+    pair(&owner, &reader)?;
+    pair(&owner, &late)?;
+    let (a, b, c) = (owner.account.id, reader.account.id, late.account.id);
+    let g = owner.create_group(None, &[b, c])?;
+    join(&mut owner, &mut reader, &g)?;
+    owner.set_transcript_sharing(from_value(json!({"enabled":true,"revision":0}))?)?;
+    // A millisecond of silent mono PCM with the canonical voice header.
+    let mut wav =
+        b"RIFFD\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data \0\0\0"
+            .to_vec();
+    wav.resize(76, 0);
+    let memo = from_value(
+        json!({"kind":"voice","durationMs":1,"size":wav.len(),"jpeg":STANDARD.encode(wav)}),
+    )?;
+    owner.submit_content(
+        &g,
+        Uuid::new_v4(),
+        Outgoing {
+            voice_transcript_revision: Some(1),
+            body: String::new(),
+            image: Some(memo),
+            reply_to: None,
+            mentions: vec![],
+        },
+        Kind::Message,
+    )?;
+    let id: String = owner
+        .db
+        .query_row("SELECT id FROM group_messages", [], |r| r.get(0))?;
+    // A new seat receives the old signed post. It must not get the later annotation.
+    join(&mut owner, &mut late, &g)?;
+    assert_eq!(count(&late, &g)?, 1);
+    owner.publish_transcript(from_value(
+        json!({"sender":a,"recipient":g,"id":id,"text":"fixture"}),
+    )?)?;
+    assert_eq!(owner.waiting_transcripts()?, HashSet::from([b]));
+    assert!(owner.next_transcript(c)?.is_none());
+    owner.park_transcripts(b)?;
+    assert!(owner.waiting_transcripts()?.is_empty());
+    owner.observe_media(b, Some(crate::store::peer_media::MediaSupport::local()))?;
+    assert_eq!(owner.waiting_transcripts()?, HashSet::from([b]));
+    let (generation, record) = owner.next_transcript(b)?.unwrap();
+    let delayed = to_value(&record)?;
+    assert!(late.receive_transcript(a, record).is_err());
+    transfer(&owner, &reader, &g)?;
+    let mut wrong = delayed.clone();
+    wrong["original"] = json!(vec![0_u8; 32]);
+    assert!(reader.receive_transcript(a, from_value(wrong)?).is_err());
+    assert!(
+        reader
+            .receive_transcript(c, from_value(delayed.clone())?)
+            .is_err()
+    );
+    owner.transcript_ack(c, generation)?;
+    assert!(owner.next_transcript(b)?.is_some());
+    reader.receive_transcript(a, from_value(delayed.clone())?)?;
+    let cursor = reader.db.total_changes();
+    reader.receive_transcript(a, from_value(delayed.clone())?)?;
+    assert_eq!(reader.db.total_changes(), cursor);
+    assert_eq!(
+        transcripts::lookup(&reader.db, &a.to_string(), &id, &g)?,
+        Some(Some("fixture".into()))
+    );
+    // Lose the ACK, remove the reader, then invite the same account again.
+    owner.remove_group(&g, b)?;
+    assert!(
+        !owner
+            .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM transcript_outbox)", [], |r| {
+                r.get::<_, bool>(0)
+            },)?
+    );
+    transfer_signal(&mut owner, &reader, &g)?;
+    owner.add_group(&g, &[b])?;
+    join(&mut owner, &mut reader, &g)?;
+    assert!(owner.waiting_transcripts()?.is_empty());
+    assert!(owner.next_transcript(b)?.is_none());
+    assert!(reader.receive_transcript(a, from_value(delayed)?).is_err());
+    assert!(transcripts::lookup(&reader.db, &a.to_string(), &id, &g)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn prior_invite_needs_attachment_support_only_after_the_first_file() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut owner = Store::open(&root.path().join("owner"), Some("Owner"))?;
@@ -3187,6 +3278,7 @@ async fn restricted_bot_only_receives_new_signed_group_mentions_and_replies() ->
     let mention =
         |id: EndpointId| from_value::<Mention>(json!({"id":id,"start":0,"length":5})).unwrap();
     let text = |id: EndpointId| crate::store::Outgoing {
+        voice_transcript_revision: None,
         body: "Scout hello".into(),
         mentions: vec![mention(id)],
         reply_to: Some(MessageRef {
@@ -3373,6 +3465,7 @@ fn bot_access_limits_existing_seats_and_does_not_replay_after_reenable() -> Resu
         &keep,
         Uuid::new_v4(),
         crate::store::Outgoing {
+            voice_transcript_revision: None,
             body: "Scout hello".into(),
             mentions: vec![from_value(json!({"id":bot,"start":0,"length":5}))?],
             reply_to: None,
@@ -3418,6 +3511,7 @@ fn bot_event_destination_is_bound_at_enqueue_and_checked_on_redelivery() -> Resu
             g,
             Uuid::new_v4(),
             crate::store::Outgoing {
+                voice_transcript_revision: None,
                 body: "Scout hello".into(),
                 mentions: vec![from_value(json!({"id":bot,"start":0,"length":5}))?],
                 reply_to: None,
@@ -3493,6 +3587,7 @@ fn bot_delivery_and_reply_rights_never_follow_a_rejoining_human() -> Result<()> 
     owner.confirm_group_bot(&g, bot, Uuid::new_v4())?;
     transfer(&owner, &human, &g)?;
     let message = || crate::store::Outgoing {
+        voice_transcript_revision: None,
         body: "Scout hello".into(),
         mentions: vec![from_value(json!({"id":bot,"start":0,"length":5})).unwrap()],
         reply_to: None,

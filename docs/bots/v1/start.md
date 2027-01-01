@@ -6,26 +6,25 @@ You give the bot a name on your node. A program you run, called a **worker**, de
 
 ## Your first bot
 
-Meet Scout, a bot that recommends a fictional hiking trail. You’ll need a [Pepper node](https://peppermessenger.com/setup) you own and Python 3.11 or later. Prefer Rust? Use the [Rust example](https://docs.peppermessenger.com/bots/v1/examples.md#rust) with the same bot.
+Basket has two examples. [Build a private shopping list](https://peppermessenger.com/bots/apps#run) with a single Python file, or follow this guide for a chat worker that helps you find items in a fictional grocery store. Use a separate test bot for each. You’ll need a [Pepper node](https://peppermessenger.com/setup) you own and Python 3.11 or later. Prefer Rust? Use the [Rust example](https://docs.peppermessenger.com/bots/v1/examples.md#rust) with the same bot.
 
-### Create Scout
+### Create Basket
 
 1. Open **Manage node** at `/admin` on your node and sign in as the owner.
-2. Choose **Bots → New bot**, name it **Scout**, then choose **Create bot**.
-3. Under **Contacts**, choose **Add to contacts**, select your account and confirm with **Add**. Keep this page open.
+2. Choose **Bots → New bot**, name it **Basket**, then choose **Create bot**.
+3. Under **Edit access**, enable **Direct messages** and choose **No groups**. Save access.
+4. Under **Contacts**, choose **Add to contacts**, select your account and confirm with **Add**. Keep this page open.
 
 ### Run the worker
 
-[Download the example ZIP](https://docs.peppermessenger.com/bots/v1/trail-guide.zip). In a terminal, open the folder where you saved it and run these commands.
+In a new directory, download [bot.py](https://docs.peppermessenger.com/bots/v1/examples/python/bot.py) and [requirements.txt](https://docs.peppermessenger.com/bots/v1/examples/python/requirements.txt). Review the files, open a terminal there and run these commands.
 
 ```sh
-unzip trail-guide.zip -d scout
-cd scout/examples/python
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Run this block in Bash on Linux or macOS. If you use another shell, run `bash` first. Paste each value from Scout’s page when prompted. Leave the relay prompt blank unless the page lists **Custom relays**. The token stays hidden.
+Run this block in Bash on Linux or macOS. If you use another shell, run `bash` first. Paste each value from Basket’s page when prompted. Leave the relay prompt blank unless the page lists **Custom relays**. The token stays hidden.
 
 ```bash
 (
@@ -43,23 +42,23 @@ Run this block in Bash on Linux or macOS. If you use another shell, run `bash` f
 )
 ```
 
-Anyone with the token can run Scout. Keep it out of chat, source control and logs. If you expose it, choose **Revoke** on the bot page and give the worker the replacement token.
+Anyone with the token can run Basket. Keep it out of chat, source control and logs. If you expose it, choose **Revoke** on the bot page and give the worker the replacement token.
 
 ### Say hello
 
-When the bot page shows **Connected**, start a chat with Scout in Pepper.
+When the bot page shows **Connected**, start a chat with Basket in Pepper.
 
-> **You** Can you suggest a short walk?
+> **You** Where is the milk?
 >
-> **Scout** Try the Pine Loop. It's a 3 km walk from the trailhead.
+> **Basket** Milk is in aisle three, next to the yogurt.
 
-Try “Where can I park?” for a different answer. To change what Scout says, stop the worker with **Ctrl+C**, edit `answer()` in your local [bot.py](https://docs.peppermessenger.com/bots/v1/examples/python/bot.py) and start it again.
+Try “Where is the bread?” for a different answer. To change what Basket says, stop the worker with **Ctrl+C**, edit `answer()` in your local [bot.py](https://docs.peppermessenger.com/bots/v1/examples/python/bot.py) and start it again.
 
 ## Who can use your bot?
 
 Choose **Edit access** on the bot page. For a personal bot, add only your own account under **Contacts** and set **Group access** to **No groups**.
 
-- Enable **Direct messages** so people who have the bot in their contacts can chat with it. The worker can also opt in to receive JPEG photos from the node owner.
+- Enable **Direct messages** so people who have the bot in their contacts can chat with it. The worker can also opt in to receive JPEG photos from the node owner. For [owner voice messages](https://docs.peppermessenger.com/bots/v1/protocol.html#owner-voice-messages), both the host and the worker must opt in.
 - Enable **Owner alerts** to get private notifications from a bot in your contacts, even with direct messages off.
 - Choose **Selected groups** to limit the bot to specific groups you own. Even with **All groups**, someone has to invite the bot.
 
@@ -67,12 +66,12 @@ As the host, you can change the name, description or photo in Pepper. Open the b
 
 ## Personal apps
 
-A bot can serve a separate app to each local account. For example, two hikers can watch different trails. A hiker’s paired devices share their page and read progress. Only the bot’s worker and the hosting node need to know how to route those updates.
+A bot can serve a separate app to each local account. For example, two shoppers can keep separate lists. Each shopper’s paired devices share their page and read progress. Only the bot’s worker and the hosting node need to know how to route those updates.
 
 1. On Pepper Node 1.1.16 or later, open **Manage node → Bots**, choose a bot hosted here and select **Edit access**.
 2. Enable **Direct messages**. To include the hosting owner, enable **Owner alerts**. To include other assigned accounts on this node, enable **Personal apps**. This is off by default and applies to **all** eligible assignments, so review the bot’s contacts first.
 3. Choose **Save access**. Under **Contacts → Add to contacts**, select the accounts and choose **Add**. A shared contact link to another node does not grant personal app access.
-4. Run a [worker that supports personal apps](https://peppermessenger.com/bots/apps#run). The worker receives [the current routes](https://docs.peppermessenger.com/bots/v1/protocol.html#accounts) automatically. Stop the quickstart worker first.
+4. Run a [worker that supports personal apps](https://peppermessenger.com/bots/apps#run). The worker receives [the current routes](https://docs.peppermessenger.com/bots/v1/protocol.html#accounts) automatically. Use a dedicated test bot. The shopping list app replaces its chat.
 
 After saving a changed access policy, restart the example worker. Contact changes reach a connected worker automatically. To revoke one assignment, remove the bot from that account’s contacts. Turning off **Personal apps** stops access for additional accounts. Turning off **Direct messages** also clears **Personal apps** on save. Blocking a bot stops its access for that account. Revocation does not erase data the worker already saved.
 

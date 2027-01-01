@@ -745,6 +745,7 @@ function editAccess(policy, groups, save) {
     'Save access', () => save({
       revision: policy.revision,
       directMessages: direct.checked,
+      ownerVoice: voice.checked,
       ownerAlerts: alerts.checked,
       personalApps: personal.checked,
       groupMode: mode(),
@@ -760,6 +761,8 @@ function editAccess(policy, groups, save) {
     return input;
   }
   const direct = choice(options, 'Direct messages', 'Receive and reply to private messages.', policy.directMessages);
+  const voice = choice(options, 'My voice messages',
+    'Let this bot receive recordings you send in your direct chat. Its operator may process the audio outside Pepper.', policy.ownerVoice === true);
   const alerts = choice(options, 'Owner alerts',
     'Get private alerts if this bot is in your contacts. Turn on direct messages to use its app too.', policy.ownerAlerts);
   let otherAccounts = policy.personalApps;
@@ -785,12 +788,14 @@ function editAccess(policy, groups, save) {
   const selectedIds = () => mode() === 'selected'
     ? Array.from(list.querySelectorAll('input:checked'), input => input.value) : [];
   options.onchange = () => {
+    voice.disabled = !direct.checked;
+    if (voice.disabled) voice.checked = false;
     personal.disabled = !direct.checked;
     personal.checked = direct.checked && otherAccounts;
     list.hidden = mode() !== 'selected';
     const ids = selectedIds();
     const unchanged = direct.checked === policy.directMessages && alerts.checked === policy.ownerAlerts &&
-      personal.checked === policy.personalApps &&
+      voice.checked === (policy.ownerVoice === true) && personal.checked === policy.personalApps &&
       mode() === policy.groupMode && ids.length === policy.groups.length && ids.every(id => policy.groups.includes(id));
     submit.disabled = unchanged || (!list.hidden && !ids.length);
   };
@@ -957,6 +962,7 @@ function botAccess(data, bot, nodeId, relays) {
       el('div', 'line between', el('h2', '', 'Access'), button('Edit access', edit, 'secondary')),
       el('dl', 'access-summary',
         el('dt', '', 'Direct messages'), el('dd', '', policy.directMessages ? 'On' : 'Off'),
+        el('dt', '', 'My voice messages'), el('dd', '', policy.ownerVoice === true ? 'On' : 'Off'),
         el('dt', '', 'Owner alerts'), el('dd', '', policy.ownerAlerts ? 'On' : 'Off'),
         el('dt', '', 'Personal apps'), el('dd', '', apps),
         el('dt', '', 'Group access'), el('dd', '', scope)),

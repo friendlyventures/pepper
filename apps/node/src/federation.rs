@@ -70,6 +70,7 @@ const EXTENDED_MEDIA: &[u8] = b"pepper/extended-media/1";
 const PNG_PHOTOS: &[u8] = b"pepper/png-photos/1";
 const FORWARDS: &[u8] = b"pepper/forwards/1";
 const ATTACHMENTS: &[u8] = b"pepper/attachments/1";
+const VOICE_TRANSCRIPT: &[u8] = b"pepper/voice-transcript/1";
 const ACTIVITY: &[u8] = b"pepper/activity/1";
 const RICH_ACTIVITY: &[u8] = b"pepper/activity/2";
 const CAPTION_ACTIVITY: &[u8] = b"pepper/activity/4";
@@ -260,6 +261,9 @@ fn inbound_alpns(writes: MediaWrites, iroh_devices: bool, primary: bool) -> Vec<
         })
         .collect();
     let mut alpns = peer_alpns(&protocols);
+    // Prefer the dedicated transcript protocol to the capability-only
+    // attachment probe. There is no legacy alias for shared transcripts.
+    alpns.insert(0, VOICE_TRANSCRIPT.to_vec());
     // Calling first shipped under Pepper. Do not invent a legacy alias or
     // negotiate a different ALPN when the remote home lacks signaling.
     alpns.push(crate::store::calls::peer::RINGBACK_PROTOCOL.to_vec());
@@ -694,7 +698,8 @@ pub async fn listen(db: Shared, endpoint: Endpoint) {
                     }
                 }
                 ACTIVITY | MAP_ACTIVITY | SOCIAL_ACTIVITY | RICH_ACTIVITY | TIMED_ACTIVITY
-                | PNG_ACTIVITY | CAPTION_ACTIVITY | MENTION_EDIT | BIO_ACTIVITY => {
+                | PNG_ACTIVITY | CAPTION_ACTIVITY | MENTION_EDIT | BIO_ACTIVITY
+                | VOICE_TRANSCRIPT => {
                     let _ = timeout(DEADLINE, receive_activity(db, connection)).await;
                 }
                 contact::PROTOCOL | contact::GROUP_PROTOCOL => {
@@ -1273,11 +1278,25 @@ async fn send_queue(
 
 async fn receive_activity(db: Shared, connection: Connection) -> Result<()> {
     let peer = connection.remote_id();
-    ensure!(db.run(move |s| s.knows_peer(peer)).await?, "unknown peer");
+    let transcript = connection.alpn() == VOICE_TRANSCRIPT;
+    ensure!(
+        db.run(move |s| if transcript {
+            s.can_receive_transcripts(peer)
+        } else {
+            s.knows_peer(peer)
+        })
+        .await?,
+        "unknown peer"
+    );
     let (mut send, mut recv) = connection.accept_bi().await?;
     let wire = recv.read_to_end(MAX_HEADER).await?;
-    let update = serde_json::from_slice(&wire)?;
-    db.run(move |s| s.receive_activity(peer, update)).await?;
+    if transcript {
+        let record = serde_json::from_slice(&wire)?;
+        db.run(move |s| s.receive_transcript(peer, record)).await?;
+    } else {
+        let update = serde_json::from_slice(&wire)?;
+        db.run(move |s| s.receive_activity(peer, update)).await?;
+    }
     send.write_all(&digest(&wire)).await?;
     send.finish()?;
     connection.closed().await;
@@ -1295,6 +1314,7 @@ enum ActivityQueue {
     Presence,
     Previews,
     Edits,
+    Transcripts,
     Deletes,
 }
 
@@ -1308,6 +1328,7 @@ async fn send_activity(
     let addr = relay.address(peer);
     // A legacy peer must never mistake a caption vote for a photo vote.
     let protocols: &[&[u8]] = match queue {
+        ActivityQueue::Transcripts => &[VOICE_TRANSCRIPT, ATTACHMENTS],
         ActivityQueue::Edits => &[MENTION_EDIT, ACTIVITY],
         ActivityQueue::Standard => &[PNG_ACTIVITY, TIMED_ACTIVITY, ACTIVITY],
         ActivityQueue::Captions => &[CAPTION_ACTIVITY],
@@ -1318,6 +1339,18 @@ async fn send_activity(
     let connection = connect_peer(&endpoint, addr, protocols).await?;
     ensure!(connection.remote_id() == peer, "wrong peer");
     let protocol = peer_protocol(connection.alpn());
+    if matches!(queue, ActivityQueue::Transcripts) {
+        if protocol == ATTACHMENTS {
+            connection.close(0u32.into(), b"unsupported");
+            return db.run(move |s| s.park_transcripts(peer)).await;
+        }
+        ensure!(connection.alpn() == VOICE_TRANSCRIPT);
+        if let Some((generation, record)) = db.run(move |s| s.next_transcript(peer)).await? {
+            send_activity_frame(connection, serde_json::to_vec(&record)?).await?;
+            db.run(move |s| s.transcript_ack(peer, generation)).await?;
+        }
+        return Ok(());
+    }
     let png = protocol == PNG_ACTIVITY;
     let Some(mut update) = db
         .run(move |s| match queue {
@@ -1328,6 +1361,7 @@ async fn send_activity(
             ActivityQueue::Presence => s.next_presence(peer),
             ActivityQueue::Previews => s.next_previews(peer),
             ActivityQueue::Edits => s.next_edit(peer),
+            ActivityQueue::Transcripts => unreachable!(),
             ActivityQueue::Deletes => s.next_delete(peer),
         })
         .await?
@@ -1351,6 +1385,11 @@ async fn send_activity(
     } else {
         serde_json::to_vec(&update)?
     };
+    send_activity_frame(connection, wire).await?;
+    db.run(move |s| s.activity_sent(peer, update)).await
+}
+
+async fn send_activity_frame(connection: Connection, wire: Vec<u8>) -> Result<()> {
     ensure!(wire.len() <= MAX_HEADER);
     let (mut send, mut recv) = connection.open_bi().await?;
     send.write_all(&wire).await?;
@@ -1360,7 +1399,7 @@ async fn send_activity(
         "activity not acknowledged"
     );
     connection.close(0u32.into(), b"acknowledged");
-    db.run(move |s| s.activity_sent(peer, update)).await
+    Ok(())
 }
 
 const ACTIVITY_SLOTS: usize = 16;
@@ -1490,6 +1529,7 @@ async fn dispatch_activity(
                     ActivityQueue::Presence => unreachable!(),
                     ActivityQueue::Previews => s.waiting_previews(),
                     ActivityQueue::Edits => s.waiting_edits(),
+                    ActivityQueue::Transcripts => s.waiting_transcripts(),
                     ActivityQueue::Deletes => s.waiting_deletes(),
                 }).await?;
                 retries.retain(|peer, _| waiting.contains(peer));
@@ -1629,6 +1669,7 @@ pub async fn dispatch(db: Shared, endpoint: Endpoint, relay: Relays) -> Result<(
         result=dispatch_activity(db.clone(),endpoint.clone(),relay.clone(),ActivityQueue::Presence)=>result,
         result=dispatch_activity(db.clone(),endpoint.clone(),relay.clone(),ActivityQueue::Previews)=>result,
         result=dispatch_activity(db.clone(),endpoint.clone(),relay.clone(),ActivityQueue::Edits)=>result,
+        result=dispatch_activity(db.clone(),endpoint.clone(),relay.clone(),ActivityQueue::Transcripts)=>result,
         result=dispatch_activity(db.clone(),endpoint.clone(),relay.clone(),ActivityQueue::Deletes)=>result,
         result=dispatch_messages(db,endpoint.clone(),relay.clone(),recovery.clone())=>result,
     }

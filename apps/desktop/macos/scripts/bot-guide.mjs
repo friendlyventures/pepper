@@ -20,6 +20,7 @@ const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 // Keep published bookmarks working when a section gets a clearer name.
 const aliases = {
   start: {
+    'create-basket': ['create-scout'],
     'your-first-bot': ['try-a-trail-guide', 'choose-what-the-bot-does'],
     'who-can-use-your-bot': ['optional-access-limits', 'check-what-the-bot-receives', 'optional-private-alerts-and-commands'],
     groups: ['optional-group-setup'],
@@ -27,6 +28,7 @@ const aliases = {
     'building-your-own': ['connect-your-own-bot', 'implement-the-connection', 'iroh-references'],
   },
   examples: {
+    'chat-with-basket': ['chat-with-scout'],
     'receive-reactions': ['optional-example-receive-reactions'],
     'answer-in-one-group': ['optional-example-reply-in-one-group'],
     'post-an-update': ['optional-example-post-one-update-to-a-test-group'],
@@ -179,7 +181,7 @@ footer { flex-wrap:wrap; gap:.6rem 1.5rem; border-top:1px solid var(--line); pad
   <article id="guide">${article}</article>
 </main>
 <footer>
-  <a href="${base}trail-guide.zip">Sample bot</a>
+  <a href="${base}examples.html#download-the-chat-examples">Sample bots</a>
   <a href="${base}schema.json">JSON Schema</a>
   <a href="${base}fixtures/exchange.json">Test fixtures</a>
   <a href="${site}llms.txt">llms.txt</a>

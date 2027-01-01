@@ -108,6 +108,10 @@ fn connect(data: &Path) -> Result<Connection> {
             bot TEXT PRIMARY KEY REFERENCES bot_policies(bot) ON DELETE CASCADE,
             revision INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS bot_owner_voice (
+            bot TEXT PRIMARY KEY REFERENCES bot_policies(bot) ON DELETE CASCADE,
+            revision INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS pilot_bots (
             bot TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE
         );

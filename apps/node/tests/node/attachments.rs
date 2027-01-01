@@ -16,6 +16,7 @@ async fn saved_files_sync_only_to_the_owners_devices() -> Result<()> {
     let empty = page(&phone, false, 0).await?;
     assert_eq!(empty["canSaveMessages"], true);
     assert_eq!(empty["canPreviewFiles"], true);
+    assert_eq!(empty["supportsVoiceWaveforms"], true);
     assert_eq!(empty["messages"], json!([]));
     let data = STANDARD.encode(b"private");
     let file = json!({"kind":"file","name":"note.txt","size":7,"jpeg":data});
@@ -27,6 +28,9 @@ async fn saved_files_sync_only_to_the_owners_devices() -> Result<()> {
     assert_eq!(sent["message"]["status"], "delivered");
     assert_eq!(phone.call(path, upload, 200).await?["message"]["id"], *id);
     let target = json!({"sender":me,"id":id});
+    phone
+        .call(PREVIEW, json!({"sender":me,"id":id,"voice":true}), 404)
+        .await?;
     public.call(PREVIEW, target.clone(), 401).await?;
     guest.call(PREVIEW, target.clone(), 404).await?;
     assert_eq!(
@@ -57,6 +61,22 @@ async fn saved_files_sync_only_to_the_owners_devices() -> Result<()> {
         .await?;
     phone.call(PREVIEW, target.clone(), 404).await?;
     phone.call("/v1/image", target, 404).await?;
+    let mut wav = voice();
+    for sample in wav[44..32_044].chunks_exact_mut(2) {
+        sample.copy_from_slice(&i16::MIN.to_le_bytes());
+    }
+    let memo =
+        json!({"kind":"voice","durationMs":2000,"size":wav.len(),"jpeg":STANDARD.encode(wav)});
+    let upload = json!({"peer":me,"submissionId":Uuid::new_v4(),"body":"","image":memo});
+    let sent = phone.call(path, upload, 200).await?;
+    let target = json!({"sender":me,"id":sent["message"]["id"],"voice":true});
+    public.call(PREVIEW, target.clone(), 401).await?;
+    guest.call(PREVIEW, target.clone(), 404).await?;
+    let expected = [vec![255; 24], vec![0; 24]].concat();
+    assert_eq!(
+        desktop.call(PREVIEW, target, 200).await?,
+        json!({"waveform":expected})
+    );
     Ok(())
 }
 
@@ -254,8 +274,13 @@ async fn round_trip() -> Result<()> {
     let group_inbox = wait_for(&bob, true, 0, |p| has(p, "messages", &fetch)).await?;
     check_message(&group_inbox["messages"][0], &memo, "");
     assert!(bob.call(GROUP, fetch.clone(), 200).await?["jpeg"] == encoded);
-    let voice_ref = json!({"group":group,"sender":aid,"id":fetch["id"]});
-    bob.call(PREVIEW, voice_ref, 404).await?;
+    let mut voice_ref = json!({"group":group,"sender":aid,"id":fetch["id"]});
+    bob.call(PREVIEW, voice_ref.clone(), 404).await?;
+    voice_ref["voice"] = json!(true);
+    assert_eq!(
+        bob.call(PREVIEW, voice_ref.clone(), 200).await?,
+        json!({"waveform":vec![0;48]})
+    );
     // A delayed device receipt must keep its original timestamp across nodes.
     let id = fetch["id"].as_str().unwrap();
     let at = std::time::SystemTime::now()
@@ -271,6 +296,7 @@ async fn round_trip() -> Result<()> {
     alice.call(GROUP, delete, 200).await?;
     expect_removed(&bob, true, cursor(&group_inbox), &[&fetch]).await?;
     for device in [&alice, &bob] {
+        device.call(PREVIEW, voice_ref.clone(), 404).await?;
         device.call(GROUP, fetch.clone(), 404).await?;
     }
 

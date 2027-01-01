@@ -983,7 +983,7 @@ impl Store {
             let row = self
                 .db
                 .query_row(
-                    "SELECT event,frame,destination,actor,scope,member,request FROM bot_ui_actions
+                    "SELECT event,frame,destination,actor,scope,member,request,created FROM bot_ui_actions
                 WHERE bot=? AND frame IS NOT NULL AND (? OR json_extract(frame,'$.target') IS NULL)
                 ORDER BY created,rowid LIMIT 1",
                     params![bot.to_string(), direct],
@@ -996,17 +996,21 @@ impl Store {
                             r.get::<_, String>(4)?,
                             r.get::<_, String>(5)?,
                             r.get::<_, String>(6)?,
+                            r.get::<_, i64>(7)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((event, body, dest, actor, scope, member, request)) = row else {
+            let Some((event, body, dest, actor, scope, member, request, created)) = row else {
                 return Ok(None);
             };
             match self.ui_destination(bot, &dest, Some(actor.parse()?)) {
                 Ok(live) if live.scope == scope && live.member == member => {
                     let mut frame: Value = serde_json::from_str(&body)?;
                     frame["requestId"] = json!(request);
+                    if frame["owner"] == true {
+                        frame["createdMs"] = json!(created);
+                    }
                     if personal && let Some(account) = live.personal {
                         frame["target"] = json!(account.target);
                     } else {

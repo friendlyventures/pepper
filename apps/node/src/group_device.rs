@@ -61,6 +61,8 @@ pub(crate) enum Action {
         group: String,
     },
     Send {
+        voice_transcript_revision: Option<i64>,
+        voice_transcript_grant: Option<String>,
         group: String,
         bot_access_revision: Option<String>,
         submission_id: Uuid,
@@ -126,7 +128,18 @@ pub(crate) enum DeleteScope {
     Everyone,
 }
 
+// Stable for this account's current seat, including when other members
+// change. Devices can detect a missed leave/rejoin without receiving a grant.
+fn transcript_scope(local: EndpointId, group: &str, grant: &str) -> String {
+    let input = format!("voice-transcript-v1:{local}:{group}:{grant}");
+    digest(input.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 struct Summary {
+    grant: String,
     id: String,
     photo_version: i64,
     creator: EndpointId,
@@ -179,7 +192,8 @@ impl Summary {
 
     fn group(&self, local: EndpointId) -> Value {
         let mut details = json!({"creator":self.creator,"members":self.members,
-            "photoVersion":self.photo_version});
+            "photoVersion":self.photo_version,
+            "voiceTranscriptGrant":transcript_scope(local,&self.id,&self.grant)});
         for (i, member) in self.members.iter().enumerate() {
             if let Some((_, bot)) = self.bots.iter().find(|(id, _)| *id == member.id) {
                 details["members"][i]["bot"] = bot.clone();
@@ -201,7 +215,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
     let mut stmt = db.prepare_cached(
         "SELECT c.id,c.creator,c.title,c.state,m.id,
                 CASE WHEN m.id=?2 THEN (SELECT name FROM account)
-                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0)
+                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0),c.grant
          FROM group_chats c JOIN group_members m ON m.group_id=c.id
          LEFT JOIN peers p ON p.id=m.id
          LEFT JOIN member_names n ON n.id=m.id AND m.pending=0 AND c.state='joined'
@@ -217,6 +231,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
             result.push(Summary {
                 id: id.to_owned(),
                 photo_version: row.get(7)?,
+                grant: row.get(8)?,
                 creator: row.get_ref(1)?.as_str()?.parse()?,
                 title: row.get(2)?,
                 invited: row.get_ref(3)?.as_str()? == "invited",
@@ -302,7 +317,18 @@ fn message(db: &Connection, local: EndpointId, row: &rusqlite::Row<'_>) -> Resul
         let dimensions: images::Dimensions = serde_json::from_str(&image)?;
         match images::Media::from(dimensions) {
             images::Media::Image(image) => result["image"] = image.device_value(),
-            images::Media::Attachment(attachment) => result["attachment"] = json!(attachment),
+            images::Media::Attachment(attachment) => {
+                if matches!(attachment, images::Attachment::Voice { .. })
+                    && let Some(value) = super::transcripts::lookup(db, sender, id, group)?
+                {
+                    if let Some(text) = value {
+                        result["voiceTranscript"] = json!(text);
+                    } else if mine {
+                        result["needsVoiceTranscript"] = json!(true);
+                    }
+                }
+                result["attachment"] = json!(attachment);
+            }
         }
     }
     if let Some((bot, notice, name, entry, alerted)) = db
@@ -602,6 +628,7 @@ impl Store {
         let typing = self.group_typers()?;
         let mut result = json!({
             "groups":groups,"invitations":invites,"unreadByPeer":unread,
+            "voiceTranscriptSharing":super::transcripts::sharing(&self.db)?,
             "unreadRevision":self.unread_revision()?,
             "typing":typing.remaining.keys().collect::<Vec<_>>(),"typingRemainingMs":typing.remaining,
             "groupTypingRemainingMs":typing.members,
@@ -628,8 +655,11 @@ impl Store {
         let mut deletions = vec![];
         let mut cursor = after;
         let mut more = false;
+        let mut transcript_bytes = 0;
         while let Some(row) = rows.next()? {
-            if messages.len() + deletions.len() == 50 {
+            if messages.len() + deletions.len() == 50
+                || transcript_bytes >= super::transcripts::PAGE_BYTES
+            {
                 more = true;
                 break;
             }
@@ -644,7 +674,9 @@ impl Store {
                 }
                 deletions.push(deletion);
             } else {
-                messages.push(message(&self.db, local, row)?);
+                let item = message(&self.db, local, row)?;
+                transcript_bytes += item["voiceTranscript"].as_str().map_or(0, str::len);
+                messages.push(item);
             }
             cursor = row.get(0)?;
         }
@@ -713,6 +745,8 @@ impl Store {
             Action::Send {
                 group,
                 submission_id,
+                voice_transcript_revision,
+                voice_transcript_grant,
                 bot_access_revision,
                 body,
                 mentions,
@@ -727,10 +761,33 @@ impl Store {
                     reply_to,
                     bot_access_revision.as_deref(),
                 )?;
+                // A delayed draft can arrive before its device observes a
+                // rejoin. Consent from the old seat cannot cover this one.
+                let mut voice_transcript_revision = voice_transcript_revision;
+                if voice_transcript_revision.is_some() {
+                    let scope = self
+                        .db
+                        .query_row(
+                            "SELECT grant FROM group_chats WHERE id=? AND state='joined'",
+                            [&group],
+                            |r| {
+                                Ok(transcript_scope(
+                                    self.account.id,
+                                    &group,
+                                    r.get_ref(0)?.as_str()?,
+                                ))
+                            },
+                        )
+                        .optional()?;
+                    if scope.is_none() || scope != voice_transcript_grant {
+                        voice_transcript_revision = None;
+                    }
+                }
                 self.submit_content(
                     &group,
                     submission_id,
                     super::Outgoing {
+                        voice_transcript_revision,
                         body,
                         mentions,
                         reply_to,

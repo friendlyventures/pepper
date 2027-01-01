@@ -1,5 +1,5 @@
 {
-  "version": "1.1.17",
+  "version": "1.1.18",
   "minimum": "0.66.0",
-  "notes": "Bots can update a private card after you message them. Browse illustrated items and search within a bot app."
+  "notes": "Choose which bots can receive your voice messages. Enable My voice messages in bot access settings for a bot that supports audio."
 }
