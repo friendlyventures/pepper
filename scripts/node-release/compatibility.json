@@ -1,5 +1,5 @@
 {
-  "version": "1.1.16",
+  "version": "1.1.17",
   "minimum": "0.66.0",
-  "notes": "Give people on your node their own version of a bot app. Each person can follow different feeds and get private alerts across their devices."
+  "notes": "Bots can update a private card after you message them. Browse illustrated items and search within a bot app."
 }
