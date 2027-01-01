@@ -174,3 +174,29 @@ test('the movie supports player probes and seeks across multiple asset chunks', 
   assert.equal((await worker.fetch(new Request(origin + '/overview.mp4'), env)).status, 404);
   assert.equal((await worker.fetch(new Request(url.replace('://', '://updates.')), env)).status, 404);
 });
+
+test('capabilities and starter guides precede the showcase, with seekable local tours', async () => {
+  const home = await (await page('/')).text();
+  assert.ok(home.indexOf('id="tour"') < home.indexOf('id="discover"'));
+  assert.match(home, /Shared <em>apps<\/em>/);
+  assert.match(home, /Interactive <em>bots<\/em>/);
+  for (const [path, names] of [['/apps', ['bushel', 'rss']], ['/bots', ['parcel', 'tally', 'home']]]) {
+    const response = await page(path);
+    assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
+    const html = await response.text();
+    const steps = ['class="sandbox"', 'class="how"', 'id="showcase"', 'id="playground"', 'class="tour-link"'];
+    assert.ok(steps.every((step, i) => html.includes(step) && (!i || html.indexOf(step) > html.indexOf(steps[i-1]))));
+    assert.deepEqual([...html.matchAll(/data-tour="(\w+)"/g)].map(m => m[1]), names);
+    for (const name of names) {
+      const url = '/site/tour-' + name;
+      const bytes = readFileSync(new URL('../site-media/tour-' + name + '.mp4', import.meta.url));
+      const site = { SITE: { fetch: () => new Response(bytes, {headers: {'Content-Length': bytes.length}}) } };
+      const part = await worker.fetch(new Request(origin + url + '.mp4', { headers: { Range: 'bytes=4-7' } }), site);
+      assert.equal(part.status, 206);
+      assert.equal(await part.text(), 'ftyp');
+      assert.equal(part.headers.get('content-range'), 'bytes 4-7/' + bytes.length);
+      assert.equal((await worker.fetch(new Request(origin + url + '.webp'), media)).status, 200);
+    }
+  }
+  assert.doesNotMatch((await page('/bots/start')).headers.get('content-security-policy'), /media-src/);
+});

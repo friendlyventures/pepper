@@ -239,13 +239,13 @@ async function siteAsset(request, binding, pathname) {
     headers.set('Content-Type', iconType);
     headers.set('Cache-Control', 'public, max-age=3600');
   }
-  if (name === 'overview.mp4' && asset.status === 200) {
+  if (name.endsWith('.mp4') && asset.status === 200) {
     headers.set('Accept-Ranges', 'bytes');
     const requested = request.headers.get('Range');
     const validator = request.headers.get('If-Range');
     // The binding can omit Content-Length. Vite reads it from the bundled video.
-    const size = Number(headers.get('Content-Length')) || __PEPPER_TOUR_BYTES__;
-    headers.set('Content-Length', String(size));
+    const size = Number(headers.get('Content-Length')) || (typeof __PEPPER_TOUR_BYTES__ !== 'undefined' && __PEPPER_TOUR_BYTES__[name]);
+    if (size) headers.set('Content-Length', String(size));
     if (requested && size && request.method === 'GET' && (!validator || validator === headers.get('ETag'))) {
       const range = byteRange(requested, size);
       if (!range) {
@@ -289,7 +289,7 @@ export async function publicSite(request, env = {}) {
       'content-type': mime === 'application/json' ? mime : mime + '; charset=utf-8',
       'cache-control': links || pathname === '/mark.svg' ? 'public, max-age=3600' : 'private, no-store',
       'content-security-policy': policy + (mime !== 'text/html' || appPaths.includes(pathname) || pathname === '/bot' ? ''
-        : pathname === '/' ? "; font-src 'self'; media-src 'self'" : "; font-src 'self'"),
+        : ['/', '/apps', '/bots'].includes(pathname) ? "; font-src 'self'; media-src 'self'" : "; font-src 'self'"),
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
     },

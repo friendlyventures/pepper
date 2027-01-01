@@ -241,3 +241,91 @@ html:has(.finder[open]) { overflow: hidden }
 .example summary { font-size: 16px; color: var(--accent); font-weight: 550; cursor: pointer; padding: 14px 0 }
 .example .snippet { margin-top: 2px }
 .example pre { max-height: 60vh }
+
+/* Try one action before connecting a worker. */
+.sandbox {
+  margin-left: 6%;
+  padding: clamp(18px, 2.5vw, 32px);
+  border-radius: 32px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1.4px) 0 0/13px 13px,
+    color-mix(in srgb, var(--accent) 8%, var(--paper));
+  text-align: left;
+  font-size: 15px;
+}
+.sample-view, .sample-log { max-width: 390px; margin-inline: auto }
+.sample-view {
+  background: var(--paper);
+  border-radius: 18px;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 9%, transparent);
+  overflow: hidden;
+}
+.sample-heading, .sample-row, .tour-player form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 18px;
+  font-weight: 600;
+}
+.sample-heading span, .sample-row span, .sample-log span {
+  color: var(--quiet);
+  font-size: 13px;
+  display: block;
+  font-weight: 450;
+}
+.lake-scene { display: block; width: 100%; height: auto }
+.sample-row strong { font-size: 19px; letter-spacing: -.03em }
+.sample-row button {
+  background: var(--accent);
+  color: var(--p-onPrimary);
+  padding: 11px 16px;
+  border-radius: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.sample-row button:hover { background: var(--p-primaryHover) }
+.sample-log { padding: 18px 10px 0 }
+.sample-log pre { background: transparent; padding: 0; margin: 6px 0; border: 0; color: var(--ink); font: 14px/1.4 ui-monospace,monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+.sample-log b, .showcase-heading a, .showcase-heading em { color: var(--accent) }
+.sample-log output { font-size: 14px; display: block }
+.showcase-heading { border-top: 1px solid var(--line); padding: 60px 0 30px; text-align: center }
+.showcase-heading h2 { font-size: clamp(42px, 5vw, 68px) }
+.showcase-heading p { max-width: 62ch; margin: 14px auto 0; text-wrap: balance; color: var(--quiet) }
+main a.tour-link {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  margin: 8px 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.tour-link span { display: grid; place-items: center; background: var(--accent); color: var(--p-onPrimary); border-radius: 50%; width: 30px; height: 30px; font-size: 12px; padding-left: 2px }
+main a.tour-link:hover { text-decoration: underline; text-underline-offset: 4px }
+.tour-player {
+  background: var(--paper); color: var(--ink);
+  border: 0; padding: 0; border-radius: 22px;
+  width: min(94vw, 460px); max-height: 94dvh; text-align: left;
+}
+.tour-player::backdrop { background: rgb(16 9 12 / .78) }
+.tour-player form { padding-block: 6px; font-size: 17px }
+.tour-player form button { width: 44px; height: 44px; font-size: 26px; border-radius: 50% }
+.tour-player video { display: block; width: 100%; max-height: 68dvh; aspect-ratio: 9/16; background: var(--soft) }
+main dialog.tour-player p { color: var(--quiet); font-size: 14px; margin: 0; padding: 12px 18px 16px; line-height: 1.4 }
+.tour-player p a { color: var(--accent); white-space: nowrap }
+@media(max-width: 760px) {
+  .sandbox { margin: 28px auto 0; max-width: 470px }
+  .showcase-heading { padding: 36px 0 24px }
+}
+@media(max-width: 450px) {
+  .sandbox { padding: 12px; border-radius: 24px }
+  .sample-heading, .sample-row { font-size: 14px; padding: 12px }
+  .sample-row strong { font-size: 16px }
+  .sample-row button { padding-inline: 10px }
+  .sample-log pre { font-size: 12px }
+}
+
+.showcase-heading a { text-decoration: underline; text-underline-offset: 3px }

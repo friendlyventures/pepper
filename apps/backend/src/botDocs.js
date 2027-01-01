@@ -1,6 +1,6 @@
 import { start, startLinks } from './botStart.js';
 import { shopping, reader } from './showcase.js';
-import { parcelArt } from './parcelArt.js';
+import { build, preview } from './platform.js';
 import { parcel } from './parcel.js';
 import { tally } from './tally.js';
 import { ha } from './ha.js';
@@ -10,11 +10,11 @@ import { reference, referenceLinks } from './botReference.js';
 const pages = [
   {
     path: '/apps', label: 'Apps', title: 'Apps',
-    intro: 'Build full screens with Pepper’s native controls. Give each person a private view or let a group work together in real time, with or without chat.',
+    intro: 'Give a group a full-screen tool right beside Chat. Let friends claim tasks for a trip, share a list, or open a private view of their own.',
   },
   {
     path: '/bots', label: 'Bots', title: 'Bots',
-    intro: 'Build a bot that updates a message as things change. Add buttons, ask for confirmation or reply privately to one person in a group.',
+    intro: 'Turn a reply into something people can use. A bot can answer in text, add buttons to a live card, or collect votes without leaving the conversation.',
   },
   {
     path: '/bots/start', label: 'Quickstart', title: 'Your first Pepper app',
@@ -34,6 +34,7 @@ const pages = [
 ];
 export const botPaths = pages.map(p => p.path);
 const guides = pages.filter(p => p.body);
+const firstBot = 'https://docs.peppermessenger.com/bots/v1/start.html#your-first-bot';
 const demos = [
   { path: '/apps', id: 'bushel', icon: 'bushel', title: 'Bushel', label: 'Shopping', terms: 'shopping list ingredients recipes household tiles' },
   { path: '/apps', id: 'rss', icon: 'rss', title: 'Pepper RSS', label: 'Reader', terms: 'reader feeds subscribe install agent' },
@@ -126,26 +127,22 @@ const phone = landmark(`
     <rect x="48" y="52" width="26" height="10" rx="4" fill="#e34423"/>
   </g>`);
 
-const build = `<section class="how"><h2>One API for apps and bots</h2>
-  <p>Give people a full page, a conversation or both. One worker uses the same identity and permissions across all three layouts.</p>
-  <div class="route">
-    <section>${terminal}<h3>Your worker</h3><p>Run a program wherever you like. It opens one connection to your Pepper node. You don’t need a public webhook.</p><a href="/bots/start">Try the Python starter ${arrow}</a></section>
-    <section>${cabin}<h3>Pepper Node</h3><p>Your node checks who can see each view and routes taps back to your program. A private response can go to just one group member.</p><a href="/bots/reference#actions">Explore actions ${arrow}</a></section>
-    <section>${phone}<h3>On every device</h3><p>Pepper draws native controls from your JSON. Send a new view with the same ID to update a page or a message in place.</p><a href="/bots/apps">Build an app ${arrow}</a></section>
-  </div>
-</section>`;
-
 function gallery(page) {
   const isApps = page.path === '/apps';
   const examples = demos.filter(d => d.path === page.path);
-  const first = examples[0];
+
   return `<div class="hero">
     <div><h1>Pepper <em>${page.title}</em></h1>
       <p>${page.intro}</p>
-      <div class="actions"><a class="cta" href="#${first.id}">Try an example <span aria-hidden="true">↓</span></a>
-        <a href="${isApps ? '/bots/apps' : '/bots/reference#messages'}">${isApps ? 'Build an app' : 'Explore the API'} ${arrow}</a></div>
+      <div class="actions"><a class="cta" href="${isApps ? '/bots/start' : firstBot}">${isApps ? 'Build an app' : 'Build a bot'} ${arrow}</a>
+        <a href="#showcase">See examples <span aria-hidden="true">↓</span></a></div>
     </div>
-    ${isApps ? '<div class="bushel-art" role="img" aria-label="A market tote filled with tomatoes, basil, pasta and bread."></div>' : parcelArt}
+    ${preview(isApps)}
+  </div>
+  ${build(isApps, [terminal, cabin, phone], arrow)}
+  <div class="showcase-heading" id="showcase">
+    <h2>${isApps ? 'App' : 'Bot'} <em>showcase</em></h2>
+    <p>Explore what we built with the same API. Watch a walkthrough or try a demo with sample data. ${isApps ? 'Fork <a href="https://github.com/friendlyventures/pepper-rss">Pepper RSS</a> or adapt the <a href="/bots/start">Python starter</a> for your own node.' : 'Run <a href="https://github.com/friendlyventures/pepper-parcel">Parcel</a> or <a href="https://github.com/friendlyventures/pepper-home-assistant">Pepper Home</a> on your node, or fork either project.'}</p>
   </div>
   <nav id="playground" class="demo-index" aria-label="${isApps ? 'App' : 'Bot'} demos">
     ${examples.map(({id, icon, title, label}) => `<a href="#${id}" aria-label="Try ${title} · ${label}"><img src="/site/bot-${icon}.webp" width="46" height="46" alt="">
@@ -154,8 +151,7 @@ function gallery(page) {
   ${isApps ? shopping + snippets(reader) : `<noscript>
     <p id="bushel"><a href="/apps#bushel">Open Bushel in Pepper Apps →</a></p>
     <p id="rss"><a href="/apps#rss">Open Pepper RSS in Pepper Apps →</a></p>
-  </noscript>` + parcel + tally + ha}
-  ${build}`;
+  </noscript>` + parcel + tally + ha}`;
 }
 
 function article(page) {
@@ -186,7 +182,7 @@ export function botDocs(path) {
     <header><div class="wrap">
       <a class="brand" href="/" aria-label="Pepper home"><svg><use href="#pepper-cayenne"/></svg><svg><use href="#pepper-sans"/></svg></a>
       <nav class="index" aria-label="Explore">${pages.filter(p => !p.body).map(navLink).join('')}</nav>
-      <nav class="guides" aria-label="Developer guides">${guides.map(navLink).join('')}</nav>
+      <nav class="guides" aria-label="Developer guides">${guides.map(guide => navLink(path === '/bots' && guide.path === '/bots/start' ? { ...guide, path: firstBot } : guide)).join('')}</nav>
       ${search}
       <button class="pw-theme" type="button" aria-label="Use dark theme"><svg><use href="#pw-moon"/></svg></button>
     </div></header>

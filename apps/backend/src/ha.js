@@ -1,3 +1,4 @@
+import { tour } from './platform.js';
 // Fictional devices and sample commands. No connection to a real home.
 const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria-hidden="true">
   <defs>
@@ -33,6 +34,7 @@ export const ha = `<section id="ha" aria-labelledby="ha-title">
   <div class="ha-about">
     <h2 id="ha-title">Ask <em>Pepper Home</em></h2>
     <p>Ask about your home by text or voice in a private chat. Pepper Home checks the current state of devices you’ve shared through Home Assistant.</p>
+    ${tour('home', 'Pepper Home')}
     <p>Review a change before it runs. If you approve a shortcut for a specific device, clear requests for that routine, reversible action can run right away.</p>
     <p>Try both simulations here. They use no microphone, account or real devices. To run Pepper Home, use Pepper Node 1.1.18 or later and a compatible client.</p>
     <p><a href="/privacy.html#pepper-home">What can the model see? →</a></p>
@@ -60,8 +62,7 @@ export const ha = `<section id="ha" aria-labelledby="ha-title">
       <div class="ha-reply">
         <div role="status" aria-atomic="true">
           <strong>Review change</strong>
-          <p>Studio speaker · Adjust
-character warm</p>
+          <p>Studio speaker · Warmer sound</p>
         </div>
         <div class="ha-actions" hidden></div>
       </div>

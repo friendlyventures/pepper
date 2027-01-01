@@ -1,9 +1,11 @@
+import { tour } from './platform.js';
 // This starts with a posted poll. Only the local preview has a perspective switcher.
 const days = ['Friday', 'Saturday', 'Sunday'];
 export const tally = `<section id="tally" aria-labelledby="tally-title">
   <div class="tally-about">
     <h2 id="tally-title">Find a night<br> with <em>Tally</em></h2>
     <p>One poll in the group chat. A private ballot for each friend. Tally counts the votes and shows the group the totals when voting ends.</p>
+    ${tour('tally', 'Tally')}
     <p>Vote as Sam. Switch to Jo to change her vote. To reveal the results, choose Organizer, then Vote and Close poll.</p>
     <a href="/bots/reference#ballot">Build a private ballot →</a>
   </div>

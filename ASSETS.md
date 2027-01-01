@@ -52,3 +52,5 @@ The photographs use the [Unsplash License](https://unsplash.com/license).
 [Newsreader](https://github.com/productiontype/Newsreader) is copyright 2020
 The Newsreader Project Authors. The upright and italic WOFF2 files use the
 [SIL Open Font License 1.1](apps/backend/site-media/OFL.txt).
+
+The five `tour-*.mp4` videos and matching WebP posters use sample data. Bushel runs in the iPhone Simulator, Pepper RSS uses the desktop renderer with two sample readers, and the three bots run in local website simulations. The edits add headings and tap indicators.
