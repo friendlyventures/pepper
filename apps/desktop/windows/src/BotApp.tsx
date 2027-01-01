@@ -144,13 +144,17 @@ export function BotKeys({ bot, keys, close, focused }: Props & { keys: BotKeyboa
 export function AppSettings({ peer }: { peer: Person }) {
   const choices = useAppSettings(useChat(), peer);
   return <>{choices.map(choice => <section key={choice.key} className="bot-setting">
-    <strong>{choice.title}</strong>
-    {choice.review && <p>{choice.message}</p>}
-    <div className="win-buttons">
-      {choice.review && <button className="win-action" onClick={choice.cancel}>Cancel</button>}
-      <button className="win-action" disabled={choice.disabled} onClick={choice.submit}>
-        {choice.label}
-      </button>
+    <div className="bot-setting-body" data-review={choice.review || undefined}>
+      <div>
+        <strong dir="auto">{choice.title}</strong>
+        {choice.publisher && <small dir="auto">{choice.publisher}</small>}
+      </div>
+      {choice.review && <p>{choice.message}</p>}
+      <div className="win-buttons">
+        {choice.review && <button className="win-action" onClick={choice.cancel}>Cancel</button>}
+        <button className={choice.review ? 'win-action primary' : 'win-action'}
+          disabled={choice.disabled} onClick={choice.submit}>{choice.label}</button>
+      </div>
     </div>
     {choice.error && <p role="alert">{choice.error}</p>}
   </section>)}</>;

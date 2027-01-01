@@ -175,13 +175,18 @@ const s = StyleSheet.create({
 export function AppSettings({ peer }: { peer: Person }) {
   const c = useColors();
   const choices = useAppSettings(useChat(), peer);
-  return <>{choices.map(choice => <View key={choice.key} style={{ gap: 8, padding: 12,
-    backgroundColor: c.surface, borderRadius: 14, marginBottom: 10 }}>
-    <Text style={{ color: c.text, fontWeight: '600' }}>{choice.title}</Text>
-    {choice.review && <Text style={{ color: c.text }}>{choice.message}</Text>}
-    <View style={s.line}>
-      {choice.review && <Button label="Cancel" onPress={choice.cancel}/>}
-      <Button label={choice.label} disabled={choice.disabled} onPress={choice.submit}/>
+  return <>{choices.map(choice => <View key={choice.key} style={{ gap: 10, padding: 12,
+    backgroundColor: c.surface, borderRadius: 14, marginBottom: 12 }}>
+    <View style={choice.review ? { gap: 10 } : s.line}>
+      <View style={{ flexGrow: 1, flexShrink: 1, gap: 2 }}>
+        <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>{choice.title}</Text>
+        {!!choice.publisher && <Text style={{ color: c.muted, fontSize: 12 }}>{choice.publisher}</Text>}
+      </View>
+      {choice.review && <Text style={{ color: c.text, fontSize: 13, lineHeight: 18 }}>{choice.message}</Text>}
+      <View style={[s.line, { justifyContent: 'flex-end', flexWrap: 'wrap' }]}>
+        {choice.review && <Button label="Cancel" onPress={choice.cancel}/>}
+        <Button primary={choice.review} label={choice.label} disabled={choice.disabled} onPress={choice.submit}/>
+      </View>
     </View>
     {!!choice.error && <Text accessibilityRole="alert" style={{ color: c.error }}>{choice.error}</Text>}
   </View>)}</>;

@@ -112,8 +112,17 @@
 }
 .bot-keys > * { flex-shrink: 0; }
 
-.bot-setting { padding: 12px; margin-bottom: 10px; background: var(--surface); border-radius: 14px; }
-.bot-setting .win-buttons { margin-top: 8px; }
+.bot-setting {
+  padding: 12px; margin-bottom: 12px; background: var(--surface); border-radius: 14px;
+  font-size: 14px; overflow-wrap: anywhere;
+}
+.bot-setting-body { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.bot-setting-body[data-review] { flex-direction: column; align-items: stretch; gap: 10px; }
+.bot-setting small { display: block; color: var(--muted); margin-top: 2px; font-size: 12px; }
+.bot-setting p { margin: 0; font-size: 13px; line-height: 18px; }
+.bot-setting p[role=alert] { margin-top: 10px; color: var(--error); }
+.bot-setting .win-buttons { justify-content: flex-end; flex: none; }
+.bot-setting .win-buttons button { flex: none; }
 .bot-updates { position: relative; }
 .bot-updates i { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; background: var(--primary); border-radius: 50%; }
 .bot-reader { position: absolute; inset: 0; }

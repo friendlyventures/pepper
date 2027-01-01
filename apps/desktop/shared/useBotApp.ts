@@ -97,24 +97,30 @@ export function useAppPage(chat: ChatsProps, peer: Person, destination: BotDesti
 export function useAppSettings(chat: ChatsProps, peer: Person) {
   const app = chat.botUI?.forPeer(peer.id);
   const [confirm, setConfirm] = useState<string>();
+  const [failure, setFailure] = useState<{ id: string; message: string }>();
   const choices = managedApps(chat, peer);
   const restore = !!app?.appOnly;
   const disabled = !!app?.pending || chat.connection === 'offline' || !!app?.loading;
   return choices.map(view => {
-    const key = JSON.stringify([view.id, view.revision, restore]);
+    const key = JSON.stringify([peer.id, view.id, view.revision, view.approved, restore]);
     const review = confirm === key;
-    const title = view.title === peer.name ? view.botName : viewTitle(view, true);
+    const question = view.approved ? 'Show only this app for everyone?' :
+      'Allow this app for everyone in the group and show it instead of chat?';
     return {
-      key, title, review, disabled, error: app?.error,
-      label: restore ? 'Restore chat' : 'Use app only',
+      key, title: view.title, publisher: view.botName === view.title ? undefined : view.botName,
+      review, disabled, error: failure?.id === view.id ? failure.message : undefined,
+      label: restore ? 'Restore chat' : review ? 'Use app only' : 'App only',
       message: restore ? 'Show the chat and its history alongside the app for everyone?' :
-        'Show only ' + title + ' for everyone? Chat history stays intact. Members on older nodes may still be able to chat.',
+        question + ' Chat history stays intact. Members on older nodes may still be able to chat.',
       cancel: () => setConfirm(undefined),
       submit() {
         if (!app || disabled) return;
+        setFailure(undefined);
         if (!review) return setConfirm(key);
         setConfirm(undefined);
-        void app.setAppOnly(view, !restore).catch(() => {});
+        void app.setAppOnly(view, !restore).catch(error => {
+          setFailure({ id: view.id, message: error instanceof Error ? error.message : 'Couldn’t update the group.' });
+        });
       },
     };
   });
