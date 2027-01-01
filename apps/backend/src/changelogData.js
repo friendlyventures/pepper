@@ -1,6 +1,22 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'multiple-reactions',
+    builds: { ios: '1.1.22 · Internal TestFlight build 41', android: '1.1.22 · Google Play internal build 31', mac: '1.1.58', windows: '1.1.51', linux: '1.1.28' },
+    changes: [
+      'With Pepper Node 1.1.22 or later, you can add up to eight different emoji to a message or caption.',
+      'Tap one of your reactions again to remove it and keep the others.',
+      'On Mac, app text fields now show a single rounded border as you type.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'node-multiple-reactions', builds: { node: '1.1.22' },
+    changes: [
+      'Each person can leave several reactions on the same message or caption.',
+      'People on older nodes see only your latest reaction.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'shared-tab-alerts', builds: { node: '1.1.21' },
     changes: [
       "Turn on alerts for a shared tab to hear when someone else makes a change. Apps can group nearby edits into one notification that opens the tab.",
