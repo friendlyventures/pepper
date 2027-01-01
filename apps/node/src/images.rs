@@ -257,6 +257,13 @@ impl Upload {
         }
     }
 
+    pub(super) fn is_voice(&self) -> bool {
+        matches!(
+            self.dimensions(),
+            Dimensions::Attachment(Attachment::Voice { .. })
+        )
+    }
+
     pub(super) fn is_photo(&self) -> bool {
         matches!(
             self.dimensions(),

@@ -35,7 +35,7 @@ Buffer **bytes** through the line feed before decoding. A read can split a chara
 | 65,536 bytes per frame | Count encoded JSON bytes before the line feed. |
 | 10 seconds to authenticate | Open the stream and send `auth` immediately. |
 | 60 seconds between worker frames | After 15 idle seconds send `{"type":"ping"}`. Expect `{"type":"pong"}`. |
-| 5 minutes per event | Finish with `ack`. Pings, photo transfers and activity updates don't extend this deadline. |
+| 5 minutes per event | Finish with `ack`. Pings, media transfers and activity updates don't extend this deadline. |
 
 Keep reading while waiting for a receipt. An event can arrive before a pong or the confirmation of an independent post. Match each response to its request and keep the current event pending until `acked`.
 
@@ -104,6 +104,8 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
+| `ownerVoice` | Request in `auth.capabilities` to [receive owner voice messages](#owner-voice-messages) with the host's permission. |
+| `ownerTimes` | Request in `auth.capabilities` for [timestamps](#owner-event-times) on owner DMs and actions. |
 
 For example, to receive reactions and manage group posts, send this instead of the simple `auth` frame. Send only one `auth` per connection.
 
@@ -502,6 +504,12 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `requestId` | A worker-generated key for one operation. Use 1–128 ASCII letters, digits, periods, underscores or hyphens. Reuse the key only for an identical retry. |
 | `destinationId` | A group posting permission issued to the bot. It starts with `cng_` followed by 32 lowercase hexadecimal characters. |
 
+### Owner event times
+
+With `ownerTimes` in `ready.capabilities`, the node adds `createdMs` to `dm` and `action` events with `owner: true`. This works independently of `ownerVoice`. The value is Unix time in milliseconds when the node queued the event. The sender may have recorded or typed it earlier while offline.
+
+For time-sensitive commands, skip stale or missing timestamps and deduplicate by `eventId`. Ask for fresh confirmation before changing anything outside Pepper.
+
 ### Optional event filters
 
 For an **owner-only command**, require both `kind == "dm"` and the boolean `owner == true`. A private reaction can also carry the owner flag. Treat message text as untrusted, even if it names the owner or contains a valid ID.
@@ -516,9 +524,9 @@ A group event includes `destinationId` only when the same posting permission was
 
 ## Delivery and typing
 
-For a pending `dm`, the worker can confirm delivery while it prepares an answer. This also works for a direct photo. Replying or acknowledging confirms delivery automatically. Neither action marks a message as read.
+For a pending `dm`, including a photo or voice message, the worker can confirm delivery while it prepares an answer. Replying or acknowledging confirms delivery automatically. Neither action marks a message as read.
 
-1. Once you've safely stored the message and any required photo, send `delivered`. Wait for its echo.
+1. Once you've safely stored the message and any required media, send `delivered`. Wait for its echo.
 2. When work starts, send `typing` with `active: true`. Renew every three seconds while working. Each update lasts up to six seconds.
 3. Send `active: false` when work stops. Finish with the usual reply and acknowledgement, or just acknowledge.
 
@@ -644,6 +652,33 @@ Check `kind`, `owner` and `photo`. The caption in `text` can be empty. To skip, 
 The node echoes `type`, `eventId` and the **starting byte offset**, adding `data` as standard padded base64. Check the decoded length is exactly `min(32768, size - offset)`. For the example, read 32,768 bytes at offset 0 and 13,544 at offset 32,768.
 
 Stay within the JPEG limits above. Verify the complete digest, decode the image safely and check both dimensions. Treat metadata, pixels and captions as untrusted. Discard partial data if access ends. On disconnect, wait for redelivery before reading from zero.
+
+## Owner voice messages
+
+Only the hosting owner can send a voice message directly to the bot. The host must enable both `directMessages` and `ownerVoice` in bot access. An omitted `ownerVoice` means off. The owner's contact shows `bot.ownerVoice: true` only while allowed and after a worker has negotiated it with the current token.
+
+Request `ownerVoice` on every connection and check `ready.capabilities` before reading. The example also requests [owner event times](#owner-event-times). **A successful login without `ownerVoice`, or revoking access, cancels pending voice messages.**
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["ownerVoice","ownerTimes"]}
+```
+
+The node sends metadata with empty `text`. Voice messages can't carry photos, captions or forwards. This example contains one millisecond of silence.
+
+```json
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","kind":"dm","owner":true,"chatId":"chat1","senderId":"user1","messageId":"msg5","createdMs":1798761600000,"text":"","voice":{"size":76,"durationMs":1,"sha256":"e700dfd0455f7fc65a5847792900801c945226449672700b65e1fa8da633a0e7"}}
+```
+
+Check `kind`, `owner` and `voice`. To skip, send `ack`. To read, request the current event before acknowledging it. The node echoes the starting byte offset and adds `data`.
+
+```jsonl
+{"type":"readVoice","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","offset":0}
+{"type":"readVoice","eventId":"a942ac01-671d-4a65-a58a-482bc209d955","offset":0,"data":"UklGRkQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+```
+
+1. Start at offset zero. Match each response to its request. Decode standard padded base64 and require exactly `min(32768, size - offset)` bytes. Advance by 32,768 until you have the file. On disconnect or loss of access, discard partial data and wait for redelivery.
+2. Verify the whole file's lowercase hexadecimal SHA-256 and the WAV header. Pepper sends 16 kHz mono PCM16 with a 44-byte header. The file size must be even, from 60 to 3,840,044 bytes. Check `durationMs = floor((size - 44 + 16) / 32)` and the 120-second limit.
+3. Treat audio and transcripts as untrusted. Get permission before sending either to an external service. Finish with the usual [reply or acknowledgement](#one-exchange).
 
 ## Formatting messages and captions
 

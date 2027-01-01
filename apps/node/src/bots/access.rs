@@ -19,6 +19,8 @@ pub(crate) struct Access {
     pub owner_alerts: bool,
     #[serde(default)]
     pub personal_apps: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_voice: bool,
     pub group_mode: GroupMode,
     pub groups: Vec<String>,
 }
@@ -31,6 +33,7 @@ impl Default for Access {
             direct_messages: true,
             owner_alerts: true,
             personal_apps: false,
+            owner_voice: false,
             group_mode: GroupMode::All,
             groups: Vec::new(),
         }
@@ -39,18 +42,20 @@ impl Default for Access {
 
 impl Access {
     pub(super) fn read(db: &Connection, bot: EndpointId) -> Result<Self> {
-        let value: Option<(String, Option<i64>)> = db
+        let value: Option<(String, Option<i64>, Option<i64>)> = db
             .query_row(
-                "SELECT policy, revision FROM bot_policies
-                 LEFT JOIN bot_personal_apps USING(bot) WHERE bot=?",
+                "SELECT policy, a.revision, v.revision FROM bot_policies
+                 LEFT JOIN bot_personal_apps a USING(bot)
+                 LEFT JOIN bot_owner_voice v USING(bot) WHERE bot=?",
                 [bot.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         match value {
-            Some((raw, grant)) => {
+            Some((raw, grant, voice)) => {
                 let mut access: Self = serde_json::from_str(&raw)?;
                 access.personal_apps = grant == Some(access.revision);
+                access.owner_voice = access.direct_messages && voice == Some(access.revision);
                 Ok(access)
             }
             None => Ok(Self::default()),
@@ -61,10 +66,19 @@ impl Access {
         // Earlier nodes reject unknown policy fields. Keep the opt-in separate
         // and invalidate it on any policy edit made during a rollback.
         db.execute(
-            "INSERT INTO bot_policies(bot,policy) VALUES(?,json_remove(?, '$.personalApps'))
+            "INSERT INTO bot_policies(bot,policy) VALUES(?,json_remove(?, '$.personalApps', '$.ownerVoice'))
             ON CONFLICT(bot) DO UPDATE SET policy=excluded.policy WHERE policy<>excluded.policy",
             params![bot.to_string(), serde_json::to_string(self)?],
         )?;
+        if self.owner_voice {
+            db.execute(
+                "INSERT INTO bot_owner_voice(bot,revision) VALUES(?,?)
+                 ON CONFLICT(bot) DO UPDATE SET revision=excluded.revision",
+                params![bot.to_string(), self.revision],
+            )?;
+        } else {
+            db.execute("DELETE FROM bot_owner_voice WHERE bot=?", [bot.to_string()])?;
+        }
         if self.personal_apps {
             db.execute(
                 "INSERT INTO bot_personal_apps(bot,revision) VALUES(?,?)
@@ -216,6 +230,7 @@ impl Hub {
     pub(crate) fn set_access(&self, bot: EndpointId, mut next: Access) -> Result<Access> {
         if !next.direct_messages {
             next.personal_apps = false;
+            next.owner_voice = false;
         }
         ensure!(
             next.group_mode == GroupMode::Selected || next.groups.is_empty(),

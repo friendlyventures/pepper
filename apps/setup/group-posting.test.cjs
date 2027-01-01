@@ -132,7 +132,7 @@ test('access limits are independent and group setup stays out of general instruc
   await confirm('Save access');
   await page.getByText('Blocked by bot access').waitFor();
   const writes = () => calls.filter(c => c.action === 'set-bot-access').map(c => c.body);
-  assert.deepEqual(writes(), [{ id: bot.id, revision: 0, directMessages: false, ownerAlerts: true, personalApps: false,
+  assert.deepEqual(writes(), [{ id: bot.id, revision: 0, ownerVoice: false, directMessages: false, ownerAlerts: true, personalApps: false,
     groupMode: 'selected', groups: ['future'] }]);
   assert.equal(await page.getByText('Copy destination ID').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Allow updates' }).count(), 0);
@@ -147,7 +147,7 @@ test('access limits are independent and group setup stays out of general instruc
   await dialog.getByLabel(/No groups/).check();
   await confirm('Save access');
   await page.getByText(/Group access is off/).waitFor();
-  assert.deepEqual(writes()[1], { id: bot.id, revision: 1, directMessages: false, ownerAlerts: false, personalApps: false,
+  assert.deepEqual(writes()[1], { id: bot.id, revision: 1, ownerVoice: false, directMessages: false, ownerAlerts: false, personalApps: false,
     groupMode: 'none', groups: [] });
   assert.equal(calls.some(c => ['group-posting', 'add-group-bot', 'assign'].includes(c.action)), false);
 
@@ -164,6 +164,27 @@ test('access limits are independent and group setup stays out of general instruc
   assert.equal(calls.filter(c => c.action === 'detail').length, 1);
 });
 
+test('owner voice is opt-in and turning off direct messages revokes it', async t => {
+  const { page, click, confirm, bot, policy } = await admin(t);
+  await page.goto('http://localhost/admin#bots/' + bot.id);
+  const dialog = page.getByRole('dialog');
+  const voice = dialog.getByLabel(/My voice messages/);
+  await click('Edit access');
+  assert.equal(await voice.isChecked(), false);
+  await voice.check();
+  await confirm('Save access');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(policy.ownerVoice, true);
+  await click('Edit access');
+  assert.ok(await voice.isChecked());
+  await dialog.getByLabel(/Direct messages/).uncheck();
+  assert.ok(await voice.isDisabled());
+  assert.equal(await voice.isChecked(), false);
+  await confirm('Save access');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(policy.ownerVoice, false);
+});
+
 test('personal apps need explicit access and only the chosen local contacts', async t => {
   const { page, click, confirm, bot, calls, policy, people } = await admin(t);
   const guest = { name: 'Aster', owner: false, role: 'member', id: 'd'.repeat(64) };
@@ -178,7 +199,7 @@ test('personal apps need explicit access and only the chosen local contacts', as
   await confirm('Save access');
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(calls.filter(c => c.action === 'set-bot-access').map(c => c.body), [
-    { id: bot.id, revision: 0, directMessages: true, personalApps: true, ownerAlerts: false, groupMode: 'none', groups: [] },
+    { id: bot.id, revision: 0, ownerVoice: false, directMessages: true, personalApps: true, ownerAlerts: false, groupMode: 'none', groups: [] },
   ]);
   assert.equal(calls.some(c => c.action === 'assign'), false);
   await click('Add to contacts');

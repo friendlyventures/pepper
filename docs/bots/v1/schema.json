@@ -34,6 +34,22 @@
       "maxLength": 64,
       "description": "SHA-256 of the complete image file. Workers can send transparent PNGs when photoPng and photo are present. Incoming owner photos are JPEGs."
     },
+    "ownerCreatedMs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "With ownerTimes, Unix milliseconds when the node queued the owner DM or action."
+    },
+    "ownerVoice": {
+      "type": "object",
+      "description": "With ownerVoice, a 16 kHz mono PCM16 WAV. Verify the 44-byte header, duration and whole-file digest after reading.",
+      "required": ["size", "durationMs", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "size": { "type": "integer", "minimum": 60, "maximum": 3840044, "multipleOf": 2 },
+        "durationMs": { "type": "integer", "minimum": 1, "maximum": 120000 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64 }
+      }
+    },
     "photoChunk": {
       "type": "string",
       "minLength": 4,
@@ -380,7 +396,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit, delete, ownerVoice or ownerTimes independently on each connection. Check ready before use."
         }
       }
     },
@@ -534,6 +550,8 @@
           "minLength": 1
         },
         "text": { "type": "string" },
+        "voice": { "$ref": "#/$defs/ownerVoice" },
+        "createdMs": { "$ref": "#/$defs/ownerCreatedMs" },
         "photo": {
           "type": "object",
           "required": ["width", "height", "size", "sha256"],
@@ -546,7 +564,7 @@
           }
         }
       },
-      "if": { "required": ["photo"] },
+      "if": { "anyOf": [{ "required": ["photo"] }, { "required": ["voice"] }] },
       "then": { "required": ["owner"], "properties": { "owner": { "const": true } } },
       "else": { "properties": { "text": { "pattern": "\\S" } } },
       "dependentSchemas": {
@@ -558,6 +576,14 @@
         "target": {"required": ["owner"]},
         "destinationId": {
           "properties": { "kind": { "enum": ["mention", "reply"] } }
+        },
+        "voice": {
+          "not": { "required": ["photo"] },
+          "properties": { "text": { "const": "" } }
+        },
+        "createdMs": {
+          "required": ["owner"],
+          "properties": { "owner": { "const": true } }
         }
       }
     },
@@ -571,6 +597,24 @@
         "eventId": { "$ref": "#/$defs/eventId" },
         "offset": { "type": "integer", "minimum": 0, "maximum": 393215, "multipleOf": 32768 },
         "data": { "$ref": "#/$defs/photoChunk" }
+      }
+    },
+    {
+      "type": "object",
+      "description": "Read the current owner voice event before acknowledging it. Only the node includes data. Verify exactly min(32768, size - offset) decoded bytes.",
+      "required": ["type", "eventId", "offset"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "readVoice" },
+        "eventId": { "$ref": "#/$defs/eventId" },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 3840043, "multipleOf": 32768 },
+        "data": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 43692,
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+          "contentEncoding": "base64"
+        }
       }
     },
     {
@@ -908,6 +952,7 @@
       "properties": {
         "type": {"const": "event"},
         "kind": {"const": "action"},
+        "createdMs": {"$ref": "#/$defs/ownerCreatedMs"},
         "seenCursor": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
         "requestId": {"$ref": "#/$defs/uiActionRequest"},
         "eventId": {"$ref": "#/$defs/eventId"},
@@ -926,6 +971,9 @@
         },
         "actorGrant": {"type": "string", "pattern": "^cua_[a-zA-Z0-9_-]{43}$"},
         "destinationId": {"$ref": "#/$defs/destinationId"}
+      },
+      "dependentSchemas": {
+        "createdMs": {"properties": {"owner": {"const": true}}}
       },
       "if": {"required": ["target"]},
       "then": {

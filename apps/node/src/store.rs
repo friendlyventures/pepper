@@ -570,12 +570,12 @@ impl Shared {
         let (upload, capability) = self
             .with_store(move |s| {
                 s.authorize(&token)?;
-                // Saved Messages and owner-to-bot photos never leave this node.
+                // Saved Messages and owner-to-bot attachments never leave this node.
                 if peer == s.account.id {
                     return Ok((upload, None));
                 }
                 if s.has_bot_contact(peer)? {
-                    ensure!(upload.is_photo(), Denied::BotTextOnly);
+                    ensure!(upload.is_photo() || upload.is_voice(), Denied::BotTextOnly);
                     return Ok((upload, None));
                 }
                 ensure!(s.trusted(peer)?, Denied::Unknown);
@@ -1221,7 +1221,9 @@ impl Store {
         ensure!(bot || access_revision.is_none(), Denied::BotUnavailable);
         ensure!(local || bot || self.trusted(peer)?, Denied::Unknown);
         ensure!(
-            !bot || (image.as_ref().is_none_or(images::Upload::is_photo)
+            !bot || (image
+                .as_ref()
+                .is_none_or(|item| item.is_photo() || (item.is_voice() && body.is_empty()))
                 && forwarded_from.is_none()),
             Denied::BotTextOnly
         );
@@ -1347,8 +1349,15 @@ impl Store {
         tx.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(changed),0)+1 FROM messages))",
             params![event.id.to_string(), sender, recipient, sequence, wire, submission_key, status])?;
         if bot {
-            if event.image.is_some() {
-                ensure!(self.bot_accepts_owner_photos(peer)?, Denied::BotTextOnly);
+            if let Some(media) = &event.image {
+                let allowed = match media {
+                    images::Dimensions::Visual(_) => self.bot_accepts_owner_photos(peer)?,
+                    images::Dimensions::Attachment(images::Attachment::Voice { .. }) => {
+                        self.bot_accepts_owner_voice(peer)?
+                    }
+                    _ => false,
+                };
+                ensure!(allowed, Denied::BotTextOnly);
             }
             self.enqueue_bot_dm(
                 peer,
