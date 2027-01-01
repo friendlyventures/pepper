@@ -943,6 +943,11 @@ impl Store {
                 "ALTER TABLE group_chats ADD COLUMN bot_edit_clock INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
+        // Only the creator's archive knows when a group was made. Leave old
+        // groups undated so upgrading never moves them up the inbox.
+        if !db.column_exists(None, "group_chats", "created")? {
+            db.execute_batch("ALTER TABLE group_chats ADD COLUMN created INTEGER;")?;
+        }
         db.execute_batch(mentions::SCHEMA)?;
         if !db.column_exists(None, "message_edits", "mentions")? {
             db.execute_batch("ALTER TABLE message_edits ADD COLUMN mentions TEXT;")?;

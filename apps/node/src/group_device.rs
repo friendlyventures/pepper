@@ -141,6 +141,7 @@ fn transcript_scope(local: EndpointId, group: &str, grant: &str) -> String {
 struct Summary {
     grant: String,
     id: String,
+    created: Option<i64>,
     photo_version: i64,
     creator: EndpointId,
     title: Option<String>,
@@ -205,7 +206,11 @@ impl Summary {
         if local == self.creator {
             details["pending"] = json!(self.pending);
         }
-        json!({"id":self.id, "name":self.name(local), "group":details})
+        let mut group = json!({"id":self.id, "name":self.name(local), "group":details});
+        if let Some(created) = self.created {
+            group["connectedAt"] = json!(created);
+        }
+        group
     }
 }
 
@@ -215,7 +220,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
     let mut stmt = db.prepare_cached(
         "SELECT c.id,c.creator,c.title,c.state,m.id,
                 CASE WHEN m.id=?2 THEN (SELECT name FROM account)
-                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0),c.grant
+                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0),c.grant,c.created
          FROM group_chats c JOIN group_members m ON m.group_id=c.id
          LEFT JOIN peers p ON p.id=m.id
          LEFT JOIN member_names n ON n.id=m.id AND m.pending=0 AND c.state='joined'
@@ -232,6 +237,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
                 id: id.to_owned(),
                 photo_version: row.get(7)?,
                 grant: row.get(8)?,
+                created: row.get(9)?,
                 creator: row.get_ref(1)?.as_str()?.parse()?,
                 title: row.get(2)?,
                 invited: row.get_ref(3)?.as_str()? == "invited",

@@ -159,6 +159,55 @@ async fn paired_devices_reconcile_partial_reads_without_a_new_message() -> Resul
 }
 
 #[tokio::test]
+async fn group_creation_syncs_inbox_time_before_any_messages() -> Result<()> {
+    use crate::store::group_device::Action;
+    use serde_json::json;
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("owner");
+    let owner = Store::open(&path, Some("Owner"))?;
+    let peer = Store::open(&root.path().join("peer"), Some("Peer"))?;
+    pair(&owner, &peer)?;
+    let phone = owner.test_device()?;
+    let laptop = owner.test_device()?;
+    let db = Shared::new(owner);
+    let start = now();
+    let create = serde_json::from_value(json!({"action":"create","members":[peer.account.id]}))?;
+    let group = db.group_action(phone.clone(), create).await?;
+    let finish = now();
+    let first = db.group_action(phone, Action::Sync { after: 0 }).await?;
+    drop(db);
+
+    let db = Shared::new(Store::open(&path, None)?);
+    let paired = db
+        .group_action(laptop.clone(), Action::Sync { after: 0 })
+        .await?;
+    let created = group["connectedAt"].as_i64().expect("inbox creation time");
+    assert!((start..=finish).contains(&created));
+    for page in [first, paired] {
+        assert_eq!(page["groups"][0]["id"], group["id"]);
+        assert_eq!(page["groups"][0]["connectedAt"], created);
+        assert_eq!(page["messages"], json!([]));
+        assert_eq!(page["cursor"], 0);
+    }
+
+    // Simulate an archive from before we recorded group creation.
+    db.with_store(|s| {
+        s.db.execute_batch("ALTER TABLE group_chats DROP COLUMN created")?;
+        Ok(())
+    })
+    .await?;
+    drop(db);
+    let upgraded = Shared::new(Store::open(&path, None)?);
+    let page = upgraded
+        .group_action(laptop, Action::Sync { after: 0 })
+        .await?;
+    assert_eq!(page["groups"][0]["id"], group["id"]);
+    assert!(page["groups"][0].get("connectedAt").is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn group_creation_commits_avatar_and_invitations_together() -> Result<()> {
     use serde_json::{from_value, json};
 
