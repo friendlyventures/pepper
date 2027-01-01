@@ -1367,6 +1367,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   if (editing && !storedEdit) setEditing(undefined);
   const text = editing?.body ?? draftText;
   const mentions = editing ? editing.mentions : draftMentions;
+  // On iOS Fabric measures replacements using the previous native text.
+  // Size the row with the same text and styles until the next native edit.
+  // Invalidate even if Cancel will restore the exact string we typed.
+  const [nativeText, setNativeText] = useState(Platform.OS === 'ios' ? text : undefined);
+  if (nativeText !== undefined && nativeText !== text) setNativeText(undefined);
+  const measureReplacement = Platform.OS === 'ios' && !!text && text !== nativeText;
   const selectionBeforeEdit = useRef<MentionSelection | undefined>(undefined);
   const emoticon = useRef<{ undo?: EmoticonUndo; rawCaret?: number } | undefined>(undefined);
   const [caret, setCaret] = useState<number>();
@@ -1687,6 +1693,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   }
 
   function changeText(value: string, selection?: MentionSelection) {
+    if (Platform.OS === 'ios') setNativeText(value);
     const previous = selectionBeforeEdit.current;
     const undo = emoticon.current?.undo;
     emoticon.current = undefined;
@@ -2063,6 +2070,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           style={[message.type, s.gifHint, { color: systemPlaceholder ?? color.text + '66' }]}>
                           <Text style={{ color: 'transparent' }}>{text}</Text> Search GIFs
                         </Text>}
+                        {measureReplacement && <Text accessible={false} accessibilityElementsHidden pointerEvents="none"
+                          style={[message.type, message.input, s.hidden]}>{attributed ?? text}</Text>}
                         <TextInput ref={input} testID="composer" accessibilityLabel={editing ? 'Edit message' : gifMode ? 'Search GIFs' : 'Message'}
                           multiline submitBehavior={gifMode ? 'submit' : 'newline'}
                           onKeyPress={dismissCall ? event => {
@@ -2097,7 +2106,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                           }}
                           // caretHidden leaves UIKit with a zero caret rect until the next edit.
                           selectionColor={!text && flight?.from.glass ? 'transparent' : undefined}
-                          textBreakStrategy="simple" style={[message.type, message.input, !text && { maxHeight: idleHeight }]}
+                          textBreakStrategy="simple" style={[message.type, message.input,
+                            measureReplacement && StyleSheet.absoluteFill, !text && { maxHeight: idleHeight }]}
                           placeholder={editCaption || (!editing && (file.ready || slots.length > 0)) ? 'Caption' : 'Message'}
                           placeholderTextColor={flight ? 'transparent' : systemPlaceholder ?? color.text + '66'}>{attributed}</TextInput>
                         {showShortcut && botPanel.shortcut}
