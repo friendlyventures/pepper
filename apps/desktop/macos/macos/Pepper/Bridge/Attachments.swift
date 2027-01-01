@@ -100,6 +100,15 @@ final class PepperVideoBytes: NSObject {
     super.init()
     NotificationCenter.default.addObserver(self, selector: #selector(discard(_:)),
       name: NSApplication.willTerminateNotification, object: nil)
+    for name in [NSApplication.willResignActiveNotification, NSWindow.didResignKeyNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(leaveWindow(_:)), name: name, object: nil)
+    }
+    for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                 NSWorkspace.sessionDidResignActiveNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(lock(_:)), name: name, object: nil)
+    }
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(lock(_:)),
+      name: Notification.Name("com.apple.screenIsLocked"), object: nil, suspensionBehavior: .deliverImmediately)
   }
 
   private var window: NSWindow? {
@@ -339,8 +348,30 @@ final class PepperVideoBytes: NSObject {
 
   private var recorder: AVAudioRecorder?
   private var recordingRequest: UUID?
+  private var remainingOnPause: TimeInterval?
   private var player: AVAudioPlayer?
   private var completion: RCTResponseSenderBlock?
+  private var needsForeground = false
+
+  // A blurred chat can keep playing a message. The microphone, however, must
+  // stop immediately, even if JS is busy. Keep the file for stopVoice.
+  @objc private func leaveWindow(_ event: Notification) {
+    if let sender = event.object as? NSWindow, sender !== (NSApp.delegate as? AppDelegate)?.chats { return }
+    closeMicrophone()
+  }
+
+  private func closeMicrophone() {
+    if let audio = recorder, audio.isRecording || remainingOnPause != nil { audio.stop() }
+    remainingOnPause = nil
+  }
+
+  @objc private func lock(_ event: Notification) {
+    recordingRequest = nil
+    closeMicrophone()
+    // A download already in flight mustn't start playback on the lock screen.
+    needsForeground = true
+    finishPlayback()
+  }
 
   @objc func startVoice(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     guard recordingRequest == nil, recorder == nil else {
@@ -357,12 +388,13 @@ final class PepperVideoBytes: NSObject {
       guard granted else {
         return reject("permission", "Allow microphone access for Pepper in System Settings to record voice messages.", nil)
       }
-      guard window?.isVisible == true, NSApp.isActive else {
+      guard window != nil, MacWindow.canReadTranscript else {
         return reject("inactive", "Return to your chat to record a voice message.", nil)
       }
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
       do {
         let audio = try AVAudioRecorder(url: url, settings: VoiceWave.settings)
+        audio.isMeteringEnabled = true
         guard audio.record(forDuration: Double(VoiceWave.seconds)) else { throw CocoaError(.fileWriteUnknown) }
         recorder = audio
         resolve(nil)
@@ -373,11 +405,35 @@ final class PepperVideoBytes: NSObject {
     }
   }
 
+  @objc func recordingLevel(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard let audio = recorder, audio.isRecording else { return resolve(0) }
+    audio.updateMeters()
+    resolve(min(1, max(0, (audio.averagePower(forChannel: 0) + 60) / 60)))
+  }
+
+  @objc func pauseRecording(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard let audio = recorder, audio.isRecording else {
+      return reject("missing", "No voice message is being recorded.", nil)
+    }
+    // AVAudioRecorder only guarantees currentTime while recording.
+    remainingOnPause = Double(VoiceWave.seconds) - audio.currentTime
+    audio.pause()
+    resolve(nil)
+  }
+
+  @objc func resumeRecording(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard let audio = recorder, let remaining = remainingOnPause, remaining > 0,
+          window != nil, MacWindow.canReadTranscript, audio.record(forDuration: remaining) else {
+      return reject("record", "Couldn’t resume recording.", nil)
+    }
+    remainingOnPause = nil
+    resolve(nil)
+  }
+
   @objc func stopVoice(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     guard let audio = recorder else { return reject("missing", "No voice message is being recorded.", nil) }
+    closeMicrophone()
     recorder = nil
-    // The native duration cap can fire before React's stop timer.
-    if audio.isRecording { audio.stop() }
     let url = audio.url
     DispatchQueue.global(qos: .userInitiated).async {
       defer { try? FileManager.default.removeItem(at: url) }
@@ -394,8 +450,8 @@ final class PepperVideoBytes: NSObject {
   @objc private func discard(_ notification: Notification? = nil) {
     recordingRequest = nil
     guard let audio = recorder else { return }
+    closeMicrophone()
     recorder = nil
-    audio.stop()
     try? FileManager.default.removeItem(at: audio.url)
   }
 
@@ -409,10 +465,15 @@ final class PepperVideoBytes: NSObject {
     guard recordingRequest == nil, recorder == nil else {
       return reject("busy", "Finish recording before playing a voice message.", nil)
     }
+    guard !needsForeground || MacWindow.canReadTranscript else {
+      return reject("inactive", "Return to your chat to play a voice message.", nil)
+    }
+    needsForeground = false
     finishPlayback()
     do {
       let audio = try AVAudioPlayer(data: VoiceWave.decode(jpeg), fileTypeHint: AVFileType.wav.rawValue)
       audio.delegate = self
+      audio.enableRate = true
       guard audio.play() else { throw CocoaError(.fileReadUnknown) }
       player = audio
       completion = onEnd
@@ -425,8 +486,57 @@ final class PepperVideoBytes: NSObject {
   private func finishPlayback() {
     player?.stop()
     player = nil
-    completion?([])
+    let callback = completion
     completion = nil
+    callback?([])
+  }
+
+  @objc func playbackPosition(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    resolve(player.map { $0.currentTime * 1_000 } ?? -1)
+  }
+
+  @objc func pausePlayback(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    player?.pause()
+    resolve(nil)
+  }
+
+  @objc func resumePlayback(_ resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard player?.play() == true else {
+      finishPlayback()
+      return reject("play", "Couldn’t resume playback.", nil)
+    }
+    resolve(nil)
+  }
+
+  @objc func seekPlayback(_ ms: Double, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard let audio = player, ms.isFinite else {
+      return reject("seek", "Couldn’t seek in this voice message.", nil)
+    }
+    audio.currentTime = max(0, min(ms / 1_000, audio.duration - 0.001))
+    resolve(nil)
+  }
+
+  @objc func setPlaybackRate(_ rate: Double, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    guard let audio = player, [1, 1.25, 1.5, 2].contains(rate) else {
+      return reject("rate", "Couldn’t change playback speed.", nil)
+    }
+    audio.rate = Float(rate)
+    resolve(nil)
+  }
+
+  @objc func canTranscribeVoice(_ resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    Task { resolve(await VoiceTranscript.available()) }
+  }
+
+  @objc func transcribeVoice(_ jpeg: String, resolve: @escaping RCTPromiseResolveBlock,
+                             reject: @escaping RCTPromiseRejectBlock) {
+    Task {
+      do {
+        resolve(try await VoiceTranscript.transcribe(VoiceWave.decode(jpeg)))
+      } catch {
+        reject("transcribe", "Couldn’t transcribe this voice message on this Mac.", nil)
+      }
+    }
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -444,6 +554,9 @@ final class PepperVideoBytes: NSObject {
 
   @objc nonisolated func invalidate() {
     DispatchQueue.main.async { [self] in
+      NotificationCenter.default.removeObserver(self)
+      NSWorkspace.shared.notificationCenter.removeObserver(self)
+      DistributedNotificationCenter.default().removeObserver(self)
       discard()
       completion = nil
       finishPlayback()

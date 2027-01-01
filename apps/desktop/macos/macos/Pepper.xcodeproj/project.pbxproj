@@ -15,6 +15,7 @@
 		07A7BC60BA89A114FB75CA24 /* ReactionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B975663214610101AD115 /* ReactionCatalog.swift */; };
 		0C2C9C31156CED28A95B6B28 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F24AAD396F2084093ECFAD6 /* ShareViewController.swift */; };
 		10D569F46968471B8E7259DF /* VoiceWave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737B625F1EF54401A6BE347D /* VoiceWave.swift */; };
+		4BA2346D0EC14ADBA091930E /* VoiceTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4982EEE326554F94BC38A98E /* VoiceTranscript.swift */; };
 		14B2F6D1E4B0A7700469A3D6 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2980616868F6F5AC940DB83 /* ShareInbox.swift */; };
 		1D46614B36D841449393D7ED /* PhotoJPEG.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */; };
 		1F490747D718882481450435 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B4BE0A8663E69B1CCE6DB6 /* AppDelegate.swift */; };
@@ -127,6 +128,7 @@
 		8250FA4A44539C340C823A82 /* DraftVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DraftVideo.swift; path = "../../../mobile/modules/pepper-actions/ios/DraftVideo.swift"; sourceTree = "<group>"; };
 		69B4BE0A8663E69B1CCE6DB6 /* AppDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		737B625F1EF54401A6BE347D /* VoiceWave.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoiceWave.swift; path = "../../../mobile/modules/pepper-actions/ios/VoiceWave.swift"; sourceTree = "<group>"; };
+		4982EEE326554F94BC38A98E /* VoiceTranscript.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoiceTranscript.swift; path = "../../../mobile/modules/pepper-actions/ios/VoiceTranscript.swift"; sourceTree = "<group>"; };
 		8079D703DDD94B0FB3B9D1F1 /* PhotoJPEG.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhotoJPEG.swift; path = "../../../mobile/modules/pepper-actions/ios/PhotoJPEG.swift"; sourceTree = "<group>"; };
 		83036784A303A341DBE74AE1 /* Pods-Pepper.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Pepper.release.xcconfig"; path = "Target Support Files/Pods-Pepper/Pods-Pepper.release.xcconfig"; sourceTree = "<group>"; };
 		8D728D4B90CE70207C5D5E2B /* Share.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>"; };
@@ -301,6 +303,7 @@
 				8250FA4A44539C340C823A81 /* DraftPhoto.swift */,
 				8250FA4A44539C340C823A82 /* DraftVideo.swift */,
 				737B625F1EF54401A6BE347D /* VoiceWave.swift */,
+				4982EEE326554F94BC38A98E /* VoiceTranscript.swift */,
 				0A5DEBC61E57FDE60AF9A0C4 /* Conversation.icon */,
 				0A77631E94643155477A4DF4 /* pepper.json */,
 				59FCBA82151F3DB7740AC913 /* reactions.json */,
@@ -569,6 +572,7 @@
 				37E799D2A200E008B177AB41 /* DraftPhoto.swift in Sources */,
 				37E799D2A200E008B177AB42 /* DraftVideo.swift in Sources */,
 				10D569F46968471B8E7259DF /* VoiceWave.swift in Sources */,
+				4BA2346D0EC14ADBA091930E /* VoiceTranscript.swift in Sources */,
 				F18C0CDC12BF975BD77891BF /* MacWindow.m in Sources */,
 				59C0C36A100AF98EBF8CD606 /* ShareInbox.swift in Sources */,
 			);
@@ -624,7 +628,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Share/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -655,7 +659,7 @@
 					"$(BUILT_PRODUCTS_DIR)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -691,7 +695,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Preview/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
 				SDKROOT = macosx;
 				SDK_VARIANT = iosmac;
@@ -714,7 +718,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Share/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.share;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -733,7 +737,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = Preview/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.friendlyventures.pepper.preview;
 				SDKROOT = macosx;
 				SDK_VARIANT = iosmac;
@@ -895,7 +899,7 @@
 					"$(BUILT_PRODUCTS_DIR)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.43;
+				MARKETING_VERSION = 1.1.44;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

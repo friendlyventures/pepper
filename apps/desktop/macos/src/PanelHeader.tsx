@@ -4,14 +4,14 @@ import { sheetLayout as layout } from '../../shared/inboxLayout';
 import { GlassButton } from './Glass';
 import { Glyph, MacPressable, s, TitleBarHeight, useColors } from './ui';
 
-export function PanelHeader({ title, back, fromMenu, close, disabled, action }: {
-  title: string; back?: boolean; fromMenu?: boolean; close: () => void; disabled?: boolean; action?: React.ReactNode;
+export function PanelHeader({ closeRef, title, back, fromMenu, close, disabled, action }: {
+  closeRef?: React.Ref<View>; title: string; back?: boolean; fromMenu?: boolean; close: () => void; disabled?: boolean; action?: React.ReactNode;
 }) {
   const c = useColors();
   const side = { width: action ? 68 : layout.button };
   return <View style={{ flexDirection: 'row', alignItems: 'center', height: layout.barHeight, paddingHorizontal: 12 }}>
     <View style={side}>
-      <GlassButton label={fromMenu ? 'Back to menu' : back ? 'Back' : 'Close'} disabled={disabled} onPress={close}
+      <GlassButton ref={closeRef} label={fromMenu ? 'Back to menu' : back ? 'Back' : 'Close'} disabled={disabled} onPress={close}
         radius={layout.button / 2} style={{ width: layout.button, height: layout.button }}>
         <Glyph name={back || fromMenu ? 'chevron.left' : 'xmark'} color={c.primary} size={14} />
       </GlassButton>

@@ -2,6 +2,13 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.44 beta
+
+- Keep listening to a voice message while using another app. Pause, drag across the waveform or choose a speed up to 2×.
+- Pause while recording, then resume or stop to review before sending.
+- On macOS 26 or later, use the speech bubble to read a transcript when your language has a compatible speech model installed. Audio stays on your Mac during transcription.
+- Open the three-dot menu in a supported bot app for more actions. Articles can now include photos and links.
+
 ## Pepper 1.1.43 beta
 
 - Group creators can choose App only in group info as soon as a bot offers an app. On Pepper Node 1.1.12 or later, Restore chat brings back the previous tabs.

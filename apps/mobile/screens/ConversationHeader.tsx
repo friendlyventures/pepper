@@ -52,12 +52,13 @@ type Props = {
   beforeProfile: () => void;
   search?: () => void;
   actions?: React.ReactNode;
+  compact?: boolean;
   split: boolean;
   vertical: boolean;
   progress: SharedValue<number>;
 };
 
-export function ConversationHeader({ ref, peer, contact, beforeProfile, search, actions, split, vertical, progress }: Props) {
+export function ConversationHeader({ ref, peer, contact, beforeProfile, search, actions, compact, split, vertical, progress }: Props) {
   const { base, color, s } = useStyles();
   const [hidden, setHidden] = useState(false);
   const glass = useLiquidGlass();
@@ -109,7 +110,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   </View>;
   const zoom = Platform.OS === 'ios' && parseFloat(Platform.Version) >= 18 && !reduceMotion && !contact?.deleted;
   const label = (
-    <View style={s.contents} collapsable={false}>
+    <View style={[s.contents, compact && s.compact]} collapsable={false}>
       <ControlSurface radius={actionSize / 2} fallback={color.surface} />
       {zoom && portrait ? <Link.AppleZoom>{portrait}</Link.AppleZoom> : portrait}
       <View style={s.identity}>
@@ -125,7 +126,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
   return (
     // Report the lowest control that can overlap incoming messages. The
     // inline back button stays fixed even when the contact scrolls away.
-    <View ref={inlineBack ? ref : undefined} pointerEvents="box-none" style={[s.overlay, margins]}>
+    <View ref={inlineBack ? ref : undefined} pointerEvents="box-none" style={[s.overlay, margins, compact && s.tight]}>
       {inlineBack && (menuBack ? <BackButton label={menuBack} iconColor={iconColor} /> :
         <ChatBackBadge counts={chat.unreadByPeer} peer={peer} colors={color} toSearch={global.open}>
           {backLabel => <BackButton label={backLabel} iconColor={iconColor} />}
@@ -137,7 +138,7 @@ export function ConversationHeader({ ref, peer, contact, beforeProfile, search, 
           {Capsule ? <Capsule pointerEvents="none" animatedProps={effect}>{label}</Capsule> : label}
         </ProfileShortcut>
       </Animated.View>
-      {contact && !contact.deleted && <Animated.View style={[s.actions, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
+      {contact && !contact.deleted && <Animated.View style={[s.actions, compact && s.tight, lift]} pointerEvents={hidden ? 'none' : 'box-none'}
         accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
         {search ? action('magnifyingglass', 'search-conversation', 'Search messages', search) : actions}
       </Animated.View>}
@@ -160,5 +161,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8,
   },
   identity: { flexShrink: 1 },
+  compact: { paddingEnd: 8, gap: 4 },
+  tight: { gap: 4 },
   status: { color: color.muted, fontSize: 12, fontWeight: '500', lineHeight: 14 },
 }));

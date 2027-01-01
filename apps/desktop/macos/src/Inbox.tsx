@@ -15,6 +15,7 @@ import { NewsAvatar } from '../../../mobile/NewsAvatar';
 import { News } from './News';
 import { useSidebarStatus } from '../../shared/sidebarStatus';
 import { ConnectionHint } from './ConnectionHint';
+import { BotDialogHost } from './BotMenu';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { copyLinkTarget } from '../../shared/messageCopy';
@@ -346,6 +347,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [compose, setCompose] = useState<'message' | 'group' | 'nestedGroup'>();
   const [closingGroup, setClosingGroup] = useState(false);
   const composing = !!compose || !!invitation;
+  const dismissBotDialog = useRef<(() => void) | undefined>(undefined);
   const dismissCompose = useRef<(() => void) | null>(null);
   const panelBack = useRef<(() => void) | null>(null);
   const restoreCompose = useRef<(() => void) | undefined>(undefined);
@@ -911,7 +913,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   useLayoutEffect(() => {
     const notification = DeviceEventEmitter.addListener('PepperOpenConversation', (id: string, botView?: string) => {
-      if (!composing && contacts.some(p => p.id === id && !p.deleted)) {
+      if (!composing && !dismissBotDialog.current && contacts.some(p => p.id === id && !p.deleted)) {
         select(id, 'notification', botView);
       }
     });
@@ -943,6 +945,11 @@ export function Inbox({ focused, invitation, dismiss }: {
       }
       if (composing) {
         if (command === 'escape' || command === 'back') dismissCompose.current?.();
+        if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
+        return;
+      }
+      if (dismissBotDialog.current) {
+        if (command === 'escape' || command === 'back') dismissBotDialog.current();
         if (command === 'switchChat') NativeModules.MacWindow.finishQuickSwitch(false);
         return;
       }
@@ -1336,6 +1343,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     split={split} available={width} reduced={reduced} />;
   return <CallAudio.Provider value={audio}><View style={s.fill}>
   <CallTranscript.Provider value={callTranscript}><PresentCall.Provider value={present}>
+  <BotDialogHost dismiss={dismissBotDialog}>
   <View accessibilityElementsHidden={!!callPrompt || composing} pointerEvents={composing ? 'none' : 'auto'}
     style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
@@ -1407,6 +1415,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </Text>
     </View>}
   </View>
+  </BotDialogHost>
   {composing && <ComposeSheet animate={compose === 'group' && !reduced} closing={closingGroup}
     onClosed={finishCompose} close={() => dismissCompose.current?.()}>
     <InvitationCreated.Provider value={inviteToast.show}>

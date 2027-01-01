@@ -352,6 +352,21 @@ function install(win, { app, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
   handle('shell:times-menu', value => typeof value?.visible === 'boolean' &&
     actionMenu(value, value.visible ? 'Hide Times' : 'Show Times'));
   handle('shell:shared-media-menu', value => actionMenu(value, 'Show in Chat'));
+  // Only the displayed string crosses this boundary. Never spread worker
+  // options (role, accelerator, submenu, icon) into the native menu.
+  handle('shell:bot-menu', value => {
+    const { x, y, labels } = value ?? {};
+    const [width, height] = win.getContentSize();
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x > width || y < 0 || y > height ||
+        !Array.isArray(labels) || !labels.length || labels.length > 8 ||
+        Array.from(labels).some(s => typeof s !== 'string' || !s.trim() || Buffer.byteLength(s) > 256 ||
+          /[\u0000-\u001f\u007f-\u009f]/.test(s))) return null;
+    return new Promise(resolve => {
+      Menu.buildFromTemplate(labels.map((label, index) => ({
+        label: label.replaceAll('&', '&&'), click: () => resolve(index),
+      }))).popup({ window: win, x, y, callback: () => resolve(null) });
+    });
+  });
   handle('shell:search-menu', value => {
     const { x, y, options } = value ?? {};
     const [width, height] = win.getContentSize();

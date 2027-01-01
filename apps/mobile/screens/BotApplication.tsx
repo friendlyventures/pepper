@@ -1,15 +1,17 @@
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
+import { useBotAppKit } from '../botAppKit';
 import { privateUpdates } from '../botPlacement';
 import { appOnlyOptions, type BotConversation, type BotView } from '../botUi';
 import { useChat } from '../chatContext';
 import type { Person } from '../model';
 import { showAlert } from '../showAlert';
 import { BotCards, BotPage, useBotExposure } from './BotConversation';
+import { BotMenu } from './BotTools';
 import { CallCover } from './CallMenu';
 import { useDetailRail } from './ChatList';
 import { useSearchJump } from './ChatSearch';
@@ -122,11 +124,19 @@ export function BotApplication({ contact, split, vertical, bot }: {
   // the sheet unless it has its own notification visit.
   if (!updates.length && inbox.open) setInbox({ visit: notificationVisit, open: false });
   const open = !!updates.length && (notificationVisit === inbox.visit ? inbox.open : requested);
+  const focus = chat.botUI?.focus;
+  const pageId = page?.id;
+  useEffect(() => active && pageId ? focus?.(peer) : undefined, [active, pageId, focus, peer]);
+  const kit = useBotAppKit(bot, page, { scope, active: active && !open, online: chat.connection === 'online' });
+  // Tighten only the gaps on phones where extra tools crowd the app name.
+  const { width } = useWindowDimensions();
+  const controls = 1 + Number(!!updates.length) + Number(!!kit.menu.length);
+  const compact = !split && !vertical && controls > 1 && width - (controls + 1) * (actionSize + 8) < 180;
   return <Animated.View testID="bot-application" style={[base.screen, inset, {
     marginLeft: left, marginRight: right, paddingTop: margin.marginTop + actionSize + 6,
   }]}>
     <ConversationHeader ref={null} contact={contact} peer={peer} beforeProfile={Keyboard.dismiss} split={split}
-      vertical={vertical} progress={progress} actions={page && bot && <>
+      vertical={vertical} progress={progress} compact={compact} actions={page && bot && <>
         {!!updates.length && <View>
           <IconButton testID="bot-updates" name="tray" label={unread ? 'Updates, ' + unread + ' unread' : 'Updates'}
             onPress={() => { Keyboard.dismiss(); setInbox({ open: true, visit: notificationVisit }); }} />
@@ -134,9 +144,10 @@ export function BotApplication({ contact, split, vertical, bot }: {
         </View>}
         <IconButton name={page.alerts ? 'bell' : 'bell.slash'} label={page.alerts ? 'Mute notifications' : 'Enable notifications'}
           onPress={() => bot.alerts(page, !page.alerts)} />
+        <BotMenu key={JSON.stringify([scope, page.botId, page.id])} kit={kit} view={page} />
       </>} />
     {page && bot ? <>
-      <BotPage key={page.id} bot={bot} view={page} group={!!contact.group} scope={scope} positions={positions}
+      <BotPage key={page.id} bot={bot} view={page} group={!!contact.group} scope={scope} positions={positions} kit={kit}
         active={pageActive && !open && !bot.loading} disabled={!pageActive || open || bot.loading} />
       {open && <Sheet title="Updates" pending={!!bot.pending} close={() => setInbox({ visit: notificationVisit, open: false })}>
         <Updates key={notificationVisit} bot={bot} scope={scope} views={updates} active={active} />

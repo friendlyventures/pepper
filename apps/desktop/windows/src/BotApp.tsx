@@ -1,13 +1,17 @@
 import { useChat } from '../../../mobile/chatContext';
 import type { Person } from '../../../mobile/model';
 import { useAppSettings } from '../../shared/useBotApp';
-import { Bell, BellOff, ChevronDown, Keyboard, LockKeyhole } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Dialog } from './Dialog';
+import { PanelHeader, Sheet } from './Sheet';
+import { Glass } from './Glass';
+import { Bell, BellOff, Ellipsis, ChevronDown, Keyboard, LockKeyhole } from 'lucide-react';
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { BotView } from '../../../mobile/botUi';
 import { viewTitle } from '../../shared/botSurfaces';
-import { useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
+import { useBotMenu, useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
 import { BotBlocks } from './BotBlocks';
-import { openExternal } from './shell';
+import { botMenu, openExternal } from './shell';
 import './botApp.css';
 
 type Props = { bot: BotApp };
@@ -20,7 +24,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
       onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
       pending={app.pending === view.id} disabled={!!app.pending || !!(app.appOnly && app.loading)}
-      onAction={(id, fields) => app.invoke(view, id, fields)} />}
+      onAction={view.surface === 'tab' ? bot.kit.invoke : (id, fields) => app.invoke(view, id, fields)} />}
     {error && <span role="alert">{error}</span>}
   </>;
 }
@@ -59,6 +63,90 @@ export function BotCard({ bot, view, visible }: Props & { view: BotView; visible
   </article>;
 }
 
+export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
+  const { kit, panel } = bot;
+  const { labels, choose, toast, title, sheetKey } = useBotMenu(bot);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { sheet, prompt, confirmation, pending, feedback } = kit;
+  const alert = feedback?.kind === 'alert' ? feedback : undefined;
+  const previous = useRef(false);
+  useLayoutEffect(() => {
+    if (previous.current && !title && !alert) trigger.current?.focus({ preventScroll: true });
+    previous.current = !!title || !!alert;
+  }, [title, alert]);
+  useLayoutEffect(() => {
+    if (prompt && kit.error && !pending) input.current?.focus();
+  }, [prompt, kit.error, pending]);
+  useEffect(() => { setError(''); }, [sheetKey]);
+  async function open(button: HTMLButtonElement) {
+    setError('');
+    const { left, bottom } = button.getBoundingClientRect();
+    try {
+      const index = await botMenu(Math.round(left), Math.round(bottom), labels);
+      if (button.isConnected) choose(index);
+    } catch { setError('Couldn’t open the app menu.'); }
+  }
+  const note = toast ? <div className="bot-toast" role="status" key={toast.requestId}>{toast.text}</div> : null;
+  const failure = (kit.error || error) && <div className="bot-failure" role="alert">{kit.error || error}</div>;
+  if (!panel?.approved) return null;
+  return <>
+    {!!labels.length && <button ref={trigger} className={toolbar ? 'chat-round chat-glass' : 'bot-bell bot-more'}
+      title="App menu" aria-label="App menu" aria-haspopup="menu" disabled={kit.menuDisabled}
+      onClick={event => void open(event.currentTarget)}>
+      {toolbar && <Glass/>}<Ellipsis size={18}/>
+    </button>}
+    {createPortal(<>
+      {!sheet && !title && error && <div className="bot-toast" role="alert">{error}</div>}
+      {sheet ? <Sheet title={sheet.label} busy={pending} dismiss={kit.close}>
+        <PanelHeader title={sheet.label} busy={pending} dismiss={kit.close}/>
+        <div className="bot-sheet-body">
+          <BotBlocks key={sheetKey} blocks={sheet.blocks} onAction={kit.invoke}
+            onLink={url => { void openExternal({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
+            pending={pending} disabled={kit.disabled}/>
+        </div>
+        {failure}{note}
+      </Sheet> : title ? <Dialog aria-label={title} busy={pending} dismiss={kit.close}
+        onKeyDown={e => {
+          if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape' || e.key === 'BrowserBack' || (e.altKey && e.key === 'ArrowLeft')) {
+            e.preventDefault();
+            if (!pending && !e.repeat) kit.close();
+          } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}>
+        <form className="bot-prompt" onSubmit={event => {
+          event.preventDefault();
+          if (!kit.disabled) kit.submit();
+        }}>
+          <small>{panel.botName}</small>
+          <h2>{title}</h2>
+          {prompt && <label>{prompt.label}
+            <input className="win-field" ref={input} data-initial-focus="true" required maxLength={4096}
+              autoComplete="off" spellCheck={false} placeholder={prompt.placeholder} value={kit.draft}
+              readOnly={pending || kit.waiting} onChange={event => kit.setDraft(event.currentTarget.value)}/>
+          </label>}
+          {confirmation && <p>{confirmation.confirm}</p>}
+          {failure}
+          <div className="win-buttons">
+            <button type="button" className="win-action" disabled={pending} onClick={kit.close}>{kit.waiting ? 'Close' : 'Cancel'}</button>
+            <button className={confirmation?.destructive ? 'win-action danger' : 'win-action primary'}
+              disabled={kit.disabled || (!!prompt && !kit.draft.trim())}>
+              {pending || kit.waiting ? 'Working…' : prompt?.submit ?? confirmation?.label}
+            </button>
+          </div>
+        </form>
+      </Dialog> : note}
+      {alert && <Dialog role="alertdialog" aria-label={panel.botName} dismiss={kit.dismissFeedback}>
+        <div className="bot-prompt">
+          <h2>{panel.botName}</h2><p>{alert.text}</p>
+          <button className="win-action primary" onClick={kit.dismissFeedback}>OK</button>
+        </div>
+      </Dialog>}
+    </>, document.querySelector('.win-app') ?? document.body)}
+  </>;
+}
+
 export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
   const { app, panel } = bot;
   const active = useRef<HTMLButtonElement>(null);
@@ -92,7 +180,8 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
             aria-label="Tab notifications" title={panel.alerts ? 'Mute notifications' : 'Enable notifications'}
             onClick={() => app.alerts(panel, !panel.alerts)}>
             {panel.alerts ? <Bell size={16}/> : <BellOff size={16}/>}
-          </button>}</div>
+          </button>}
+    {panel?.approved && <AppMenu bot={bot}/>}</div>
     {panel && <div key={panel.id} className="bot-page" role="region" aria-label={panel.title} tabIndex={0}>
       <div className="bot-content">
         {!panel.approved && <p>Allow {panel.botName} to add “{panel.title}” to this conversation?</p>}
@@ -105,8 +194,15 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
         </div>}
       </div>
     </div>}
-    {app.error && <div role="alert" className="bot-alert">{app.error}</div>}
+    <AppError bot={bot}/>
   </div>;
+}
+
+export function AppError({ bot }: Props) {
+  const { kit, app } = bot;
+  const error = (bot.panel?.approved && kit.error) || app?.error;
+  if (!error || kit.prompt || kit.sheet || kit.confirmation) return null;
+  return <div role="alert" className="bot-alert">{error}</div>;
 }
 
 export function KeyboardButton({ keys, close }: { keys: BotKeyboard; close: () => void }) {

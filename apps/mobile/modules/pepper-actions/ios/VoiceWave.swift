@@ -32,15 +32,21 @@ enum VoiceWave {
     let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
     let format = file.processingFormat
     guard format.sampleRate == Double(rate), format.channelCount == 1, file.length >= 8,
-          let pcm = AVAudioPCMBuffer(pcmFormat: format,
-                                    frameCapacity: AVAudioFrameCount(min(file.length, Int64(rate * seconds)))) else {
+          let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096),
+          let samples = pcm.int16ChannelData else {
       throw CocoaError(.fileReadCorruptFile)
     }
-    try file.read(into: pcm, frameCount: pcm.frameCapacity)
-    guard let samples = pcm.int16ChannelData, pcm.frameLength >= 8 else { throw CocoaError(.fileReadCorruptFile) }
-    let count = Int(pcm.frameLength) * 2
-    var bytes = header(count)
-    bytes.append(Data(bytes: samples[0], count: count))
+    // A single read can stop at a packet boundary even with PCM left in
+    // the file. Drain the final partial block so the last word isn't cut off.
+    var remaining = AVAudioFrameCount(min(file.length, Int64(rate * seconds)))
+    var bytes = header(Int(remaining) * 2)
+    bytes.reserveCapacity(44 + Int(remaining) * 2)
+    while remaining > 0 {
+      try file.read(into: pcm, frameCount: min(remaining, pcm.frameCapacity))
+      guard pcm.frameLength > 0 else { throw CocoaError(.fileReadCorruptFile) }
+      bytes.append(UnsafeBufferPointer(start: samples[0], count: Int(pcm.frameLength)))
+      remaining -= pcm.frameLength
+    }
     return bytes
   }
 

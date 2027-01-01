@@ -73,3 +73,43 @@ export function playVoice(jpeg: string, onEnd: () => void): Promise<void> {
 export function stopPlayback(): Promise<void> {
   return bridge.stopPlayback();
 }
+
+export function pausePlayback(): Promise<void> {
+  return bridge.pausePlayback();
+}
+
+export function resumePlayback(): Promise<void> {
+  return bridge.resumePlayback();
+}
+
+export function playbackPosition(): Promise<number> {
+  return bridge.playbackPosition();
+}
+
+export function seekPlayback(ms: number): Promise<void> {
+  return bridge.seekPlayback(ms);
+}
+
+export function setPlaybackRate(rate: number): Promise<void> {
+  return bridge.setPlaybackRate(rate);
+}
+
+export function recordingLevel(): Promise<number> {
+  return bridge.recordingLevel();
+}
+
+export function pauseRecording(): Promise<void> {
+  return bridge.pauseRecording();
+}
+
+export function resumeRecording(): Promise<void> {
+  return bridge.resumeRecording();
+}
+
+export function canTranscribeVoice(): Promise<boolean> {
+  return bridge.canTranscribeVoice?.() ?? Promise.resolve(false);
+}
+
+export function transcribeVoice(jpeg: string): Promise<string> {
+  return bridge.transcribeVoice(jpeg);
+}

@@ -1,0 +1,157 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { BotConversation, BotFeedback, BotMenuItem, BotView } from './botUi';
+
+type Options = { scope: string; active: boolean; online: boolean };
+type Panel = { label: string } | Extract<BotMenuItem, { actionId: string }>;
+type Local = {
+  key: string;
+  panel?: Panel;
+  draft: string;
+  waiting?: boolean;
+  canClose?: boolean;
+  feedback?: BotFeedback;
+  error?: string;
+};
+
+function sameItem(item: BotMenuItem, panel: Panel) {
+  if ('blocks' in item) return !('actionId' in panel) && item.label === panel.label;
+  return 'actionId' in panel && item.actionId === panel.actionId && item.label === panel.label &&
+    item.prompt?.field === panel.prompt?.field && item.prompt?.title === panel.prompt?.title &&
+    item.prompt?.label === panel.prompt?.label && item.prompt?.submit === panel.prompt?.submit &&
+    item.confirm === panel.confirm && item.destructive === panel.destructive;
+}
+
+export type BotAppKit = ReturnType<typeof useBotAppKit>;
+
+// Scope this to the mounted page, not its content revision. An article repaint
+// must update the sheet without clearing an in-progress prompt or its error.
+export function useBotAppKit(bot: BotConversation | undefined, view: BotView | undefined,
+  { scope, active, online }: Options) {
+  const visible = !!bot && view?.approved && (!bot.appOnly || bot.appOnly.id === view.id ||
+    (view.private && view.surface === 'message'));
+  const key = JSON.stringify([scope, visible && view?.botId, visible && view?.id, visible && view?.viewId]);
+  const [state, set] = useState<Local>({ key, draft: '' });
+  const local = key === state.key ? state : { key, draft: '' };
+  if (local !== state) set(local);
+  const menu = visible && view?.surface === 'tab' ? view.menu ?? [] : [];
+  const panel = local.panel;
+  const current = panel && menu.find(item => sameItem(item, panel));
+  const sheet = current && 'blocks' in current ? current : undefined;
+  const action = panel && 'actionId' in panel ? panel : undefined;
+  const prompt = action?.prompt;
+  const confirmation = action && !prompt ? {
+    label: action.label, confirm: action.confirm ?? action.label + '?', destructive: action.destructive,
+  } : undefined;
+  const waiting = !!local.waiting;
+  const pending = !!bot?.pending || (waiting && !local.canClose);
+  const menuDisabled = !active || !visible || pending;
+  const stale = !!panel && !current;
+  const disabled = menuDisabled || !online || !!bot?.loading || waiting || stale;
+  const ticket = useRef<object | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const slow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lock = useRef(false);
+  function cancel() {
+    ticket.current = undefined;
+    lock.current = false;
+    clearTimeout(timer.current);
+    clearTimeout(slow.current);
+  }
+  useLayoutEffect(() => () => {
+    ticket.current = undefined;
+    lock.current = false;
+    clearTimeout(timer.current);
+    clearTimeout(slow.current);
+  }, [key, active]);
+  if (stale && !action) set({ key, draft: '' });
+  if (!active && (local.waiting || local.feedback)) {
+    set({ ...local, waiting: false, feedback: undefined,
+      error: local.waiting && prompt ? 'Check the latest update before trying again.' : local.error });
+  }
+
+  function patch(change: Partial<Local>) {
+    set(old => old.key === key ? { ...old, ...change } : old);
+  }
+  async function dispatch(actionId: string, fields: Record<string, string>, fromMenu: boolean) {
+    if (!bot || !view || disabled || lock.current) throw new Error('This action is unavailable.');
+    const wait = !!(fromMenu && prompt);
+    const request = ticket.current = {};
+    lock.current = true;
+    patch({ waiting: true, canClose: false, error: undefined, feedback: undefined });
+    if (wait) {
+      timer.current = setTimeout(() => {
+        if (ticket.current !== request) return;
+        cancel();
+        patch({ waiting: false, error: 'No response yet. Check for updates before trying again.' });
+      }, 60_000);
+    }
+    try {
+      await bot.invoke(view, actionId, fields, result => {
+        if (ticket.current !== request) return;
+        cancel();
+        if (result.kind === 'error') {
+          patch({ waiting: false, error: result.text });
+        } else {
+          patch({ waiting: false, feedback: result, error: undefined,
+            ...(fromMenu && { panel: undefined, draft: '' }) });
+        }
+      });
+      if (ticket.current !== request) return;
+      if (wait) {
+        // Once the node accepts the action, leaving the prompt does not
+        // cancel it. Keep submission locked while the worker is responding.
+        slow.current = setTimeout(() => {
+          if (ticket.current === request) patch({ canClose: true });
+        }, 3000);
+      } else {
+        lock.current = false;
+        patch({ waiting: false, ...(fromMenu && { panel: undefined }) });
+      }
+    } catch (error) {
+      if (ticket.current === request) {
+        cancel();
+        patch({ waiting: false, error: 'Couldn’t send this action. Check for updates and try again.' });
+      }
+      if (!fromMenu) throw error;
+    }
+  }
+  return {
+    menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled,
+    error: local.error ?? (stale ? 'This option has changed. Close and reopen it.'
+      : waiting && local.canClose ? 'Still waiting. You can close this and check later.'
+      : visible && !online ? 'Connect to use this app.' : undefined),
+    feedback: active ? local.feedback : undefined,
+    dismissFeedback() { patch({ feedback: undefined }); },
+    choose(original: BotMenuItem) {
+      if (menuDisabled || lock.current) return;
+      // Native menus can outlast a repaint. Recheck consent, not the index.
+      const matches = menu.filter(item => sameItem(item, original));
+      if (matches.length !== 1) return;
+      const [item] = matches;
+      cancel();
+      if ('blocks' in item || item.prompt || item.confirm || item.destructive) {
+        set({ key, draft: '', panel: 'blocks' in item ? { label: item.label } : item });
+      } else if (!disabled) {
+        void dispatch(item.actionId, {}, true);
+      }
+    },
+    close() {
+      if (pending || (lock.current && !local.canClose)) return;
+      cancel();
+      set({ key, draft: '' });
+    },
+    setDraft(text: string) {
+      if (!pending && !lock.current && prompt) patch({ draft: text, error: undefined });
+    },
+    submit() {
+      if (!action || disabled || lock.current) return;
+      const input = local.draft.trim();
+      if (prompt && (!input || input.includes('\0') || new TextEncoder().encode(input).length > 4096)) {
+        patch({ error: input ? 'Enter valid text up to 4,096 bytes.' : 'Enter a value.' });
+        return;
+      }
+      void dispatch(action.actionId, prompt ? { [prompt.field]: input } : {}, true);
+    },
+    invoke: (id: string, fields: Record<string, string> = {}) => dispatch(id, fields, false),
+  };
+}

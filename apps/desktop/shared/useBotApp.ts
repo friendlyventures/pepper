@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBotAppKit } from '../../mobile/botAppKit';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BotConversation, BotView } from '../../mobile/botUi';
 import type { ChatsProps, Person } from '../../mobile/model';
 import { archiveLookup, botKey, managedApps, selectedTab, viewTitle, type BotDestination } from './botSurfaces';
@@ -31,11 +32,44 @@ export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestin
   useMarkView(app, selected, visible);
   const key = useCallback((view: BotView) => botKey(chat.account.id, peer.id, view), [chat.account.id, peer.id]);
   const archive = useMemo(() => archiveLookup(peer.id, app?.messages), [peer.id, app?.messages]);
-  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, choose, readable: !panel && !loading }),
-    [app, panel, tabs, key, archive, peer.group, choose, loading]);
+  const kit = useBotAppKit(app, panel?.approved ? panel : undefined, {
+    scope: JSON.stringify([chat.account.id, peer.id]), active: visible, online: chat.connection === 'online',
+  });
+  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, choose, readable: !panel && !loading, kit }),
+    [app, panel, tabs, key, archive, peer.group, choose, loading, kit]);
 }
 
 export type BotApp = ReturnType<typeof useBotApp>;
+
+// A native popup can outlive its original tab, revision, or window.
+export function useBotMenu({ kit, panel, key }: BotApp) {
+  const current = useRef<Pick<BotApp, 'kit' | 'panel' | 'key'> | null>(null);
+  useLayoutEffect(() => {
+    current.current = { kit, panel, key };
+    return () => { current.current = null; };
+  });
+  const toast = kit.feedback?.kind === 'toast' ? kit.feedback : undefined;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => {
+      const latest = current.current?.kit;
+      if (latest?.feedback?.requestId === toast.requestId) latest.dismissFeedback();
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [toast?.requestId]);
+  const choose = (index: number | null) => {
+    const next = current.current;
+    if (!next || next.key !== key || next.kit.menuDisabled || !next.panel || next.panel.id !== panel?.id ||
+        next.panel.botId !== panel.botId || index === null) return;
+    const item = kit.menu[index];
+    if (item) next.kit.choose(item);
+  };
+  return {
+    labels: kit.menu.map(item => item.label.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')),
+    choose, toast, title: kit.sheet?.label ?? kit.prompt?.title ?? kit.confirmation?.label,
+    sheetKey: JSON.stringify([panel?.botId, panel?.id, kit.sheet?.label]),
+  };
+}
 
 export function useMarkView(app: BotConversation | undefined, view: BotView | undefined, visible: boolean) {
   const seen = useRef<string | undefined>(undefined);

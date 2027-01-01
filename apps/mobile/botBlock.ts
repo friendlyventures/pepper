@@ -1,5 +1,17 @@
+import { fromByteArray, toByteArray } from 'base64-js';
+
+export type BotPrompt = {
+  title: string; label: string; field: string; submit: string; placeholder?: string;
+};
+export type BotMenuItem =
+  | { label: string; actionId: string; prompt?: BotPrompt; confirm?: string; destructive?: boolean }
+  | { label: string; blocks: BotBlock[] };
+export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'; text: string };
+
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
+  | { type: 'article'; title: string; source: string; url?: string; description?: string; image?: string; featured?: boolean }
+  | { type: 'image'; image: string; alt: string }
   | { type: 'text'; text: string; style?: 'title' | 'body' | 'caption' | 'success' | 'error' }
   | { type: 'row' | 'stack' | 'grid'; blocks: BotBlock[] }
   | { type: 'section'; label: string; blocks: BotBlock[]; collapsed?: boolean }
@@ -39,7 +51,43 @@ export function isBotBlock(value: unknown): value is BotBlock {
 }
 
 export function isBotBlocks(value: unknown): value is BotBlock[] {
+  return checkTree(value);
+}
+
+export function isBotMenu(value: unknown, blocks?: BotBlock[]): value is BotMenuItem[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 8 && checkTree(blocks, value);
+}
+
+export function isBotFeedback(value: unknown): value is BotFeedback {
+  return object(value) && Object.keys(value).length === 3 && typeof value.requestId === 'string' &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value.requestId) &&
+    (value.kind === 'toast' || value.kind === 'error' || value.kind === 'alert') && text(value.text);
+}
+
+function prompt(value: unknown): value is BotPrompt {
+  return object(value) && Object.keys(value).every(k => ['title', 'label', 'field', 'submit', 'placeholder'].includes(k)) &&
+    text(value.title) && text(value.label) && id(value.field) && text(value.submit) &&
+    (value.placeholder === undefined || text(value.placeholder));
+}
+
+function checkTree(value: unknown, menu?: unknown[]) {
   const fields = new Set<string>();
+  const actions = new Map<string, number>();
+  let scope = 0;
+  function action(key: unknown) {
+    if (!id(key) || (actions.has(key) && actions.get(key) !== scope)) return false;
+    actions.set(key, scope);
+    return true;
+  }
+  let images = 0;
+  let pixels = 0;
+  function image(raw: unknown) {
+    if (++images > 12 || typeof raw !== 'string') return false;
+    const size = botImageSize(raw);
+    if (!size) return false;
+    pixels += size.width * size.height;
+    return pixels <= 2_097_152;
+  }
   let count = 0;
   function list(items: unknown, depth: number, section = false): boolean {
     return depth <= 4 && Array.isArray(items) && items.length > 0 && items.length <= 128 &&
@@ -54,6 +102,14 @@ export function isBotBlocks(value: unknown): value is BotBlock[] {
       fields.add(item.id);
     }
     switch (item.type) {
+      case 'article':
+        return only('title', 'source', 'url', 'description', 'image', 'featured') &&
+          text(item.title, 4096) && text(item.source) && (item.url === undefined || !!linkHost(item.url)) &&
+          (item.description === undefined || text(item.description, 4096)) &&
+          (item.featured === undefined || typeof item.featured === 'boolean') &&
+          (item.image === undefined || image(item.image));
+      case 'image':
+        return only('image', 'alt') && text(item.alt) && image(item.image);
       case 'text':
         return only('text', 'style') && text(item.text, 4096) && (item.style === undefined ||
           (typeof item.style === 'string' && ['title', 'body', 'caption', 'success', 'error'].includes(item.style)));
@@ -74,7 +130,7 @@ export function isBotBlocks(value: unknown): value is BotBlock[] {
       case 'progress':
         return only('label', 'value') && label && typeof item.value === 'number' && item.value >= 0 && item.value <= 1;
       case 'button':
-        return only('label', 'actionId', 'style', 'confirm', 'disabled') && label && id(item.actionId) &&
+        return only('label', 'actionId', 'style', 'confirm', 'disabled') && label && action(item.actionId) &&
           (item.style === undefined || item.style === 'primary' || item.style === 'secondary' || item.style === 'destructive') &&
           (item.confirm === undefined || text(item.confirm)) && (item.disabled === undefined || typeof item.disabled === 'boolean');
       case 'link':
@@ -98,5 +154,55 @@ export function isBotBlocks(value: unknown): value is BotBlock[] {
     }
   }
   // Check depth before serialization, including for malformed incoming trees.
-  return list(value, 1) && text(JSON.stringify(value), 48 * 1024);
+  if (!(menu && value === undefined) && !list(value, 1)) return false;
+  const labels = new Set<string>();
+  for (const item of menu ?? []) {
+    scope++;
+    fields.clear();
+    if (!object(item) || !text(item.label) || labels.has(item.label.trim())) return false;
+    labels.add(item.label.trim());
+    if ('blocks' in item) {
+      if (Object.keys(item).length !== 2 || !list(item.blocks, 1)) return false;
+    } else if (!Object.keys(item).every(k => ['label', 'actionId', 'prompt', 'confirm', 'destructive'].includes(k)) ||
+        !action(item.actionId) || (item.destructive !== undefined && typeof item.destructive !== 'boolean') ||
+        (item.confirm !== undefined && !text(item.confirm)) ||
+        (item.prompt !== undefined && (item.confirm !== undefined || !prompt(item.prompt)))) return false;
+  }
+  return text(JSON.stringify(menu ? { blocks: value, menu } : value), 48 * 1024);
+}
+
+// Verify the envelope and allocation bounds before handing data to native
+// decoders. Only a single baseline frame is permitted, with an exact EOI.
+export function botImageSize(raw: string) {
+  if (!raw || raw.length > 32_768 || raw.length % 4 || !/^[A-Za-z0-9+/]+=*$/.test(raw) || raw.endsWith('===')) return;
+  const bytes = toByteArray(raw);
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || fromByteArray(bytes) !== raw) return;
+  const word = (i: number) => bytes[i] * 256 + bytes[i + 1];
+  let size: { width: number; height: number } | undefined;
+  let scan = false;
+  for (let i = 2; i < bytes.length;) {
+    if (bytes[i++] !== 0xff) {
+      if (scan) continue;
+      return;
+    }
+    while (bytes[i] === 0xff) i++;
+    const marker = bytes[i++];
+    if (scan && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) continue;
+    if (marker === 0xd9) return scan && i === bytes.length ? size : undefined;
+    const length = word(i);
+    if (!(length >= 2 && i + length <= bytes.length)) return;
+    if (marker === 0xc0) {
+      const height = word(i + 3);
+      const width = word(i + 5);
+      const channels = bytes[i + 7];
+      if (size || bytes[i + 2] !== 8 || (channels !== 1 && channels !== 3) || length !== 8 + 3 * channels ||
+          !height || height > 1024 || !width || width > 1024) return;
+      size = { width, height };
+    } else if (marker === 0xda) {
+      if (!size || length < 8 || length !== 6 + 2 * bytes[i + 2] || i + length + 2 >= bytes.length) return;
+      scan = true;
+    } else if (marker !== 0xc4 && marker !== 0xdb && marker !== 0xdd && marker !== 0xfe &&
+               !(marker >= 0xe0 && marker <= 0xef)) return;
+    i += length;
+  }
 }

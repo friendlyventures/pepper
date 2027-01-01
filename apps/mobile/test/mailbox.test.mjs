@@ -4020,6 +4020,22 @@ test('group cursor and membership change atomically without dropping DM history 
   assert.deepEqual(thread(), [received]);
 });
 
+test('voice waveform reads use local bytes only and recheck deletion after yielding', async () => {
+  mail.applyPage(device, { ...page, canSendAttachments: true, messages: [] });
+  const size = 44 + 32000;
+  const voice = { kind: 'voice', durationMs: 1000, size, jpeg: Buffer.alloc(size).toString('base64') };
+  const queued = mail.enqueue(device, peer.id, '', undefined, voice);
+  assert.equal(await mail.readCachedVoice(queued), voice.jpeg);
+  const sent = { ...queued, id: 'recording', status: 'sent' };
+  mail.applyPage(device, { ...page, canSendAttachments: true, cursor: 2, messages: [sent] });
+  assert.equal(await mail.readCachedVoice(sent), voice.jpeg);
+  assert.equal(await mail.readCachedVoice({ ...sent, notificationPreview: true }), undefined);
+  assert.equal(await mail.readCachedVoice({ ...sent, id: 'uncached' }), undefined);
+  const pending = mail.readCachedVoice(sent);
+  mail.applyDeletion(device, sent);
+  assert.equal(await pending, undefined);
+});
+
 test('file uploads survive reopening, sync by submission ID and never enter the photo gallery', async () => {
   const file = { kind: 'file', name: 'notes.txt', size: 3, jpeg: 'YWJj' };
   assert.throws(() => mail.enqueue(device, peer.id, '', undefined, file), /Update/);

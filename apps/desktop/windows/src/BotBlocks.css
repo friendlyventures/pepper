@@ -7,6 +7,8 @@
   overflow-wrap: anywhere;
   text-align: start;
   white-space: normal;
+  user-select: text;
+  cursor: text;
 }
 .bot-blocks, .bot-blocks :is(.bb-stack, .bb-field, .bb-panel) {
   display: flex;
@@ -19,9 +21,10 @@
 .bot-blocks .bb-grid > * { flex: 1 1 124px; min-width: 0; }
 .bot-blocks .bb-row > * { flex: 1 1 86px; min-width: 0; }
 .bot-blocks .bb-row > .bb-field:has(> [role=link]) { flex-basis: 116px; }
+.bot-blocks :is(.bb-row, .bb-grid) > .bb-field:has(> [role=alert]) { flex-basis: 100%; }
 .bot-blocks .bb-axis { align-items: center; justify-content: space-between; }
 .bot-blocks .bb-axis > span + span { text-align: end; }
-.bot-blocks :is(.bb-title, .bb-text, .bb-value) { white-space: pre-wrap; user-select: text; }
+.bot-blocks :is(.bb-title, .bb-text, .bb-value) { white-space: pre-wrap; }
 .bot-blocks .bb-title { margin: 0; font-size: 18px; line-height: 1.25; letter-spacing: -.35px; }
 .bot-blocks .bb-caption { color: var(--muted); font-size: 12px; font-weight: 500; }
 .bot-blocks .bb-success { color: var(--online); }
@@ -124,4 +127,66 @@
   .bot-blocks .bb-switch { appearance: auto; }
   .bot-blocks .bb-control { border: 1px solid ButtonText; }
   .bot-blocks .bb-control[aria-pressed=true] { border-color: Highlight; }
+}
+
+.bot-blocks .bb-story { min-width: 0; container-type: inline-size; }
+.bot-blocks .bb-stack > .bb-story + .bb-story,
+.bot-blocks > .bb-story + .bb-story { border-top: 1px solid var(--line); padding-top: 12px; }
+.bot-blocks button { user-select: none; }
+.bot-blocks :is(button, .bb-switch):enabled, .bot-blocks label:has(.bb-switch:enabled) { cursor: pointer; }
+.bot-blocks .bb-photo { display: block; width: 100%; border-radius: 13px; }
+.bot-blocks .bb-photo:enabled:active { opacity: .8; }
+.bot-blocks .bb-story-link {
+  align-self: flex-start;
+  max-width: 100%;
+  text-align: start;
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 2px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  color: var(--primary);
+  border-radius: 4px;
+}
+.bot-blocks .bb-story-link span { color: var(--muted); font-weight: 400; }
+.bot-blocks .bb-story-link:enabled:hover { text-decoration: underline; }
+.bot-blocks :is(.bb-photo, .bb-story-link):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bot-blocks .bb-story-row { display: flex; gap: 12px; align-items: flex-start; }
+.bot-blocks .bb-story-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+.bot-blocks :is(.bb-image, .bb-thumb, .bb-lead) {
+  display: block;
+  background: var(--panel);
+  border-radius: 13px;
+  width: 100%;
+  max-height: 440px;
+  height: auto;
+  object-fit: cover;
+}
+.bot-blocks .bb-image { object-fit: contain; }
+.bot-blocks .bb-lead { aspect-ratio: 16 / 9; margin-bottom: 11px; }
+.bot-blocks .bb-story-row > :is(.bb-thumb, .bb-photo) { width: 29%; max-width: 128px; margin-top: 2px; }
+.bot-blocks .bb-thumb { aspect-ratio: 4 / 3; border-radius: 10px; }
+.bot-blocks .bb-byline { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--primary); }
+.bot-blocks .bb-headline { font-size: 22px; line-height: 26px; letter-spacing: -.2px; }
+.bot-blocks .bb-story-title { font-size: 16px; line-height: 20px; letter-spacing: -.1px; font-weight: 600; }
+.bot-blocks .bb-summary { color: var(--muted); font-size: 14px; line-height: 19px; }
+.bot-blocks .bb-linked :is(.bb-byline, .bb-headline, .bb-story-title, .bb-summary) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.bot-blocks .bb-linked .bb-headline { -webkit-line-clamp: 5; }
+.bot-blocks .bb-linked .bb-story-title { -webkit-line-clamp: 4; }
+.bot-blocks .bb-linked .bb-headline + .bb-summary { -webkit-line-clamp: 3; }
+
+@container (min-width: 500px) {
+  .bot-blocks .bb-story > :has(.bb-lead) {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .bot-blocks .bb-story > div > :is(.bb-photo, .bb-lead) { width: 44%; flex: none; }
+  .bot-blocks .bb-story .bb-lead { aspect-ratio: 4 / 3; margin-bottom: 0; }
+  .bot-blocks .bb-story :is(.bb-photo, .bb-lead) + .bb-story-row { min-width: 0; flex: 1; }
 }

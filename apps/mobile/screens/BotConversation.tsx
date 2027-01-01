@@ -2,13 +2,13 @@ import { useLocalSearchParams } from 'expo-router';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { linkHost } from '../botBlock';
+import type { BotAppKit } from '../botAppKit';
 import { botDestination, type Override } from '../botPlacement';
 import type { BotConversation, BotView } from '../botUi';
 import { maxColumn } from '../conversationLayout';
-import { openLink } from '../links/MessageText';
 import { showAlert } from '../showAlert';
 import { BotBlocks } from './BotBlocks';
+import { BotMenu, BotPanels, openBotLink } from './BotTools';
 import { Sheet } from './Screen';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
@@ -35,7 +35,8 @@ export function useBotDestination(bot: BotConversation | undefined, jump: boolea
   };
 }
 
-export function BotTabs({ bot, selected, choose, chatUnread }: {
+export function BotTabs({ bot, selected, choose, chatUnread, kit, scope }: {
+  kit: BotAppKit; scope: string;
   bot: BotConversation; selected?: BotView; choose: (tab?: BotView) => void; chatUnread: boolean;
 }) {
   const { base, color, s } = useStyles();
@@ -90,13 +91,11 @@ export function BotTabs({ bot, selected, choose, chatUnread }: {
         accessibilityRole="button" style={base.action} onPress={() => bot.alerts(selected, !selected.alerts)}>
         <SymbolView name={selected.alerts ? 'bell' : 'bell.slash'} size={19} tintColor={selected.alerts ? color.primary : color.muted} />
       </Pressable>
-      {selected.canApprove && <Pressable accessibilityRole="button" style={base.action} accessibilityLabel="Tab options"
-        onPress={() => showAlert(selected.title, selected.botName, [
+      <BotMenu key={JSON.stringify([scope, selected.botId, selected.id])} view={selected} kit={kit} remove={selected.canApprove
+        ? () => showAlert('Remove “' + selected.title + '”?', selected.botName, [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Remove tab', style: 'destructive', onPress: () => approve(bot, selected, false) },
-        ])}>
-        <SymbolView name="ellipsis" size={20} tintColor={color.muted} />
-      </Pressable>}
+        ]) : undefined} tab />
     </View>}
   </View>;
 }
@@ -113,29 +112,27 @@ function Identity({ view }: { view: BotView }) {
   </View>;
 }
 
-type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean };
+type Content = { bot: BotConversation; view: BotView; scope: string; disabled?: boolean; kit?: BotAppKit };
 
-export function BotContent({ bot, view, scope, disabled }: Content) {
+export function BotContent({ bot, view, scope, disabled, kit }: Content) {
   return <BotBlocks key={JSON.stringify([scope, view.botId, view.surface, view.id, view.contentVersion ?? view.revision])}
-    blocks={view.blocks} pending={bot.pending === view.id} disabled={disabled || (!!bot.pending && bot.pending !== view.id)}
-    onAction={(action, fields) => bot.invoke(view, action, fields)} onLink={url => {
-      const host = linkHost(url);
-      if (host) openLink({ href: url, host, text: url, destination: host });
-    }} />;
+    blocks={view.blocks} pending={kit?.pending || bot.pending === view.id}
+    disabled={disabled || kit?.disabled || (!!bot.pending && bot.pending !== view.id)}
+    onAction={kit?.invoke ?? ((action, fields) => bot.invoke(view, action, fields))} onLink={openBotLink} />;
 }
 
 export function BotPage({ active, close, group, positions, ...content }: Content & {
   active: boolean; close?: () => void; group: boolean; positions: Map<string, number>;
 }) {
   const { color, s, base } = useStyles();
-  const { bot, view } = content;
+  const { bot, view, kit } = content;
   const message = view.surface === 'message';
   const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const restored = useRef(false);
   useEffect(() => {
     if (active && view.unread && AppState.currentState === 'active') bot.seen(view);
   }, [active, bot, view]);
-  return <ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
+  return <><ScrollView {...noScrollIndicators} ref={list} style={base.screen} keyboardShouldPersistTaps="handled"
     onContentSizeChange={() => {
       if (restored.current) return;
       restored.current = true;
@@ -152,8 +149,12 @@ export function BotPage({ active, close, group, positions, ...content }: Content
     </View>}
     {message && <Text style={base.title}>{view.title}</Text>}
     {!!bot.error && <Text style={base.note} accessibilityRole="alert">{bot.error}</Text>}
+    {!!kit?.error && !kit.sheet && !kit.prompt && !kit.confirmation &&
+      <Text style={[base.copy, { color: color.error }]} accessibilityRole="alert">{view.botName} · {kit.error}</Text>}
     <BotContent {...content} />
-  </ScrollView>;
+  </ScrollView>
+    {kit && <BotPanels key={JSON.stringify([content.scope, view.botId, view.id])} kit={kit} view={view} />}
+  </>;
 }
 
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });

@@ -1811,6 +1811,24 @@ export async function loadImage(message: Message, fetch: FetchBytes, refresh = f
   return mediaUri(message.image, await loadBytes(message, fetch, refresh, reader));
 }
 
+// A waveform can use bytes already present on this device. Never start a
+// network transfer just because a message scrolled into view.
+export async function readCachedVoice(message: Message, active = () => true) {
+  const { sender, recipient, attachment } = message;
+  if (attachment?.kind !== 'voice' || attachment.size > MAX_ATTACHMENT_BYTES ||
+      message.notificationPreview || !active()) return;
+  const key = current()?.key;
+  if (!key) return;
+  const id = storageId(recipient, message.id);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (!active() || current()?.key !== key || deleted(sender, id) ||
+      (isGroupId(recipient) && !joined(recipient))) return;
+  const row = message.status === 'queued' || message.status === 'failed'
+    ? db.getFirstSync<CachedImage>('SELECT jpeg FROM queue WHERE submissionId=? AND peer=?', message.id, recipient)
+    : cachedImageSync(sender, mediaCacheId(id, undefined));
+  if (row?.jpeg?.length === Math.ceil(attachment.size / 3) * 4) return row.jpeg;
+}
+
 export async function loadAttachment(message: Message, fetch: FetchBytes, reader?: Reader) {
   if (!message.attachment || message.attachment.size > MAX_ATTACHMENT_BYTES) throw new Error('Attachment unavailable.');
   return loadBytes(message, fetch, false, reader);

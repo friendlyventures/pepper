@@ -42,6 +42,7 @@ import { BotApplication } from '../../screens/BotApplication';
 import { BotCards, BotPage, BotTabs, useBotDestination, useBotExposure } from '../../screens/BotConversation';
 import { BotKeyboard, useBotKeyboard } from '../../screens/BotKeyboard';
 import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
+import { useBotAppKit } from '../../botAppKit';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
 import { useChat, useReactionReceipts } from '../../chatContext';
@@ -79,7 +80,9 @@ import { LiveLocationBanner, LocationCard, LocationSheet } from '../../screens/L
 import { canShareLocation, locationLabel, messageLocation } from '../../location';
 import { messagePreview } from '../../chatPreview';
 import { PhotoStrip } from '../../screens/PhotoStrip';
-import { AttachmentRow, DraftAttachment, RecordingTime } from '../../screens/AttachmentRow';
+import { CallAudio } from '../../screens/CallAudio';
+import { RecordingBar } from '../../screens/VoiceMessage';
+import { AttachmentRow, DraftAttachment } from '../../screens/AttachmentRow';
 import { useAttachmentDraft } from '../../screens/useAttachmentDraft';
 import { CodeClipboard, MessageText, useMessageContent } from '../../links/MessageText';
 import { linkCaption, linkCard } from '../../links/linkCard';
@@ -162,9 +165,11 @@ function ReplyHighlight({ outgoing, finish }: { outgoing: boolean; finish: () =>
     style={[outgoing ? message.mine : message.theirs, s.highlight, fade]} />;
 }
 
-function TranscriptAttachment({ item, outgoing }: { item: Message; outgoing: boolean }) {
+function TranscriptAttachment({ item, outgoing, timestamps }: {
+  item: Message; outgoing: boolean; timestamps: ReturnType<typeof useTranscriptMotion>['pan'];
+}) {
   const visible = useContext(ClipVisibility).has(albumKey(item));
-  return <AttachmentRow message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
+  return <AttachmentRow timestamps={timestamps} message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
 }
 
 // Hide the pills together with their thumbnail during a gallery transition.
@@ -189,7 +194,7 @@ type BubbleProps = BubbleActions & {
   measure: (id: string, view: HostView | null) => void;
   original?: Message; jump: (item: MessageRef) => void; landing?: Ref<HostView>; onHighlightEnd?: () => void;
   unreadStart?: boolean; unreadLanding?: Ref<HostView>;
-  motion: Omit<ReturnType<typeof useTranscriptMotion>, 'pan'>; target?: Ref<HostView>; receipt?: Ref<HostView>;
+  motion: ReturnType<typeof useTranscriptMotion>; target?: Ref<HostView>; receipt?: Ref<HostView>;
   opening?: Insertion; previous?: Insertion;
 };
 
@@ -361,7 +366,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
                 </View>}
                 <View ref={target ?? (outgoing ? undefined : incoming)} collapsable={false} pointerEvents={grid ? 'box-none' : 'auto'}
                   style={pair ? { width: emojiFrame } : !!emoji && outgoing && s.alignEnd}>
-                  {item.attachment && <TranscriptAttachment item={item} outgoing={outgoing} />}
+                  {item.attachment && <TranscriptAttachment timestamps={motion.pan} item={item} outgoing={outgoing} />}
                   {/* The grid sits above the native menu. Replacing the menu
                       with a plain view would remount and blank every image. */}
                   {stack && media && wrapPhoto ? <View style={media} pointerEvents={grid ? 'box-none' : 'auto'}>
@@ -614,7 +619,7 @@ const MessageHistory = memo(function MessageHistory({
   const { vertical, chatBar, paddingTop } = useScreen();
   const accountId = account.id;
   const { pan, gutter, sent, clock } = useTranscriptMotion(showTimestamps || !!selection);
-  const motion = useMemo(() => ({ gutter, sent, clock, showTimestamps }), [gutter, sent, clock, showTimestamps]);
+  const motion = useMemo(() => ({ pan, gutter, sent, clock, showTimestamps }), [pan, gutter, sent, clock, showTimestamps]);
   const thread = useMemo(() => messages.slice().reverse(), [messages]);
   const grouped = !!contact?.group;
   const dates = useTranscriptDates(thread, preceding?.createdAt, offset, headerMotion.progress, vertical, !!selection || searching, insertions, separateHeader);
@@ -1216,6 +1221,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const chat = useChat();
   const { viewing: viewingPhoto, registerReply, present } = useContext(PhotoPresentation) ?? {};
   const dismissCall = useContext(CallCover);
+  const callAudio = useContext(CallAudio);
   const covered = viewingPhoto || !!dismissCall;
   const { account, contacts, connection, send, sendPhotos, canSendImages, editMessage, retry, setBusy, setTyping, markRead } = chat;
   const search = useSearchJump();
@@ -1421,9 +1427,25 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const tabs = !searching && !picks && !!bot && !!(bot.tabs.length || bot.approvals.length || page);
   const resting = useSharedValue(0);
   const botFocus = chat.botUI?.focus;
-  useEffect(() => botPeer && focused && !covered ? botFocus?.(peer) : undefined, [botPeer, focused, covered, botFocus, peer]);
+  // Android dialogs take window focus. Keep the app session alive behind
+  // its own menu, while keyboard requests still require the focused chat.
+  const tab = page?.surface === 'tab' ? page : undefined;
+  const botActive = botPeer && !covered && (tab ? foreground : focused);
+  useEffect(() => botActive ? botFocus?.(peer) : undefined, [botActive, botFocus, peer]);
+  const kit = useBotAppKit(bot, tab, { scope: account.id + '/' + peer, active: botActive && !!tab, online: connection === 'online' });
   const margins = useChatHeaderMargins();
   const interactive = focused && !page && !searching && !picks && !member && !viewingPhoto && !forwarding && !point && !pickingLocation;
+  const recording = file.pending?.kind === 'voice';
+  const { stop: reviewRecording, discard: cancelRecording } = file;
+  const started = file.pending?.started;
+  useLayoutEffect(() => {
+    // An in-chat map, member sheet or app tab can cover the recorder without
+    // blurring this route. Never leave a hidden microphone running.
+    if (recording && focused && !interactive) {
+      if (started) void reviewRecording();
+      else cancelRecording();
+    }
+  }, [recording, focused, interactive, started, reviewRecording, cancelRecording]);
   const { list, offset, headerMotion, keyboardInset } = useTranscriptList(interactive, profile.keyboard);
   const { beforeProfile } = profile;
   const router = useRouter();
@@ -1875,14 +1897,19 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     onEdit: !editing && !file.pending && !pendingMedia && writable && !contact.bot && editMessage ? onEdit : undefined,
   };
 
+  // Give mic actions distinct responders. If the two-minute timer or an
+  // interruption finishes capture beneath a finger, release must never Send.
   const action = editing ? <ComposerAction leading={leading} testID="save-edit" label="Save edit" name="checkmark" filled disabled={!canSave} onPress={saveEdit} />
-    : file.pending?.kind === 'voice' ? <ComposerAction leading={leading} label="Stop recording" name="stop.fill" filled
-      disabled={!file.pending.started || file.pending.stopping} onPress={file.stop} />
+    : file.pending?.kind === 'voice' ? <ComposerAction key="finish" leading={leading} testID="voice-finish" label="Stop recording" name="stop.fill" filled
+      disabled={!file.pending.started || file.pending.stopping || file.pending.changing} onPress={file.stop} />
     : gifMode ? <ComposerAction leading={leading} testID="cancel-gif" label="Cancel GIF search" name="xmark" onPress={() => edit('')} />
     : exporting ? <ComposerAction leading={leading} testID="cancel-media-export" label="Cancel media preparation" name="xmark"
       onPress={() => exportTask.current?.abort()} />
     : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
-    : null;
+    : allowMedia && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
+      ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="mic"
+        disabled={!interactive} onPress={() => void file.attach('voice')} />
+      : null;
 
   // Let the preview use the space above Send, including its hit target.
   // Keep the input's wrapping width and flight origin exactly as before.
@@ -1892,7 +1919,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
       {tabs && bot && <View style={[protectedArea, { paddingTop: margins.marginTop + actionSize + 6 }]}>
         <ConversationHeader ref={header} peer={peer} contact={contact} beforeProfile={beforeProfile} search={openSearch}
           split={split} vertical={vertical} progress={resting} />
-        <BotTabs bot={bot} selected={page?.surface === 'tab' ? page : undefined} choose={choose}
+        <BotTabs bot={bot} selected={tab} choose={choose} kit={kit} scope={account.id + '/' + peer}
           chatUnread={!!chat.unreadByPeer?.[peer] || bot.messages.some(view => view.unread)} />
       </View>}
       <View style={s.viewport}>
@@ -1908,6 +1935,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
+          <CallAudio.Provider value={callAudio || recording}>
           <MessageHistory {...history} bot={bot} separateHeader={tabs} calls={connection === 'revoked' ? undefined : chat.calls?.history}
             split={split} headerMotion={headerMotion} active={focused && showingTranscript}
             animateDeletes={foreground && !dismissCall && showingTranscript}
@@ -1924,6 +1952,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             header={header} bottom={dockHeight} unread={chat.unreadByPeer?.[peer]} onRead={reading && markRead ? onRead : undefined}
             onAuthor={openAuthor} onMention={setProfileId} {...messageActions}
             selection={picks} mode={mode} onSelectAlbum={canSelect ? selectAlbum : undefined} />
+          </CallAudio.Provider>
         </TranscriptSurface>
         {confirmation && <View pointerEvents="none" style={[s.confirmation, { bottom: dockHeight + 12, left, right }]}>
           <View style={s.receiptPill}>
@@ -1981,7 +2010,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                     expandEditor && (leading ? { marginLeft: -capsuleSpace } : { marginRight: -capsuleSpace })]}>
                     {editing ? <IconButton compact testID="cancel-edit" label="Cancel edit" name="xmark" disabled={editing.saving} onPress={cancelEdit} />
                       : file.active ? <IconButton compact label={file.pending?.kind === 'voice' ? 'Cancel recording' : 'Remove attachment'}
-                        name="xmark" onPress={() => { file.discard(); setError(''); }} />
+                        testID="cancel-attachment" name={file.pending?.kind === 'voice' || file.ready?.kind === 'voice' ? 'trash' : 'xmark'}
+                        onPress={() => { file.discard(); setError(''); }} />
                       : allowPhotos && <IconButton compact testID="attach-photo" label={allowMedia && (chat.canSendVideos || chat.sendAttachment)
                         ? activeTray ? 'Close attachments' : 'Add attachment'
                         : activeTray ? 'Close photos' : 'Add photo'}
@@ -2007,7 +2037,8 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         <DraftAttachment attachment={file.ready} />
                       </View>}
                       {file.pending && (file.pending.started
-                        ? <RecordingTime started={file.pending.started} />
+                        ? <RecordingBar started={file.pending.started} pausedAt={file.pending.pausedAt}
+                          busy={!!(file.pending.stopping || file.pending.changing)} toggle={file.toggle} />
                         : <Text style={[base.copy, s.preparing]}>{file.pending.kind === 'voice' ? 'Starting…' : 'Opening file…'}</Text>)}
                       {!editing && !file.active && <PhotoStrip key={draft.reset} photos={photos} slots={slots}
                         canSendOriginal={canSendOriginal} exporting={exporting}
@@ -2089,7 +2120,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           newer={insertions.slice(index + 1).map(next => next.layout)} stage={stage} dock={dock} finish={finish} />)}
       </View>
       {bot && page && <View style={[StyleSheet.absoluteFill, protectedArea]}>
-        <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer}
+        <BotPage key={page.id} view={page} bot={bot} scope={account.id + '/' + peer} kit={tab ? kit : undefined}
           active={focused && !covered} close={chatOnly} group={!!contact?.group} positions={positions} />
       </View>}
       </View>

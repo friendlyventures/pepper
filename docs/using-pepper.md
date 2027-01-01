@@ -110,7 +110,13 @@ Edit your name, photo and bio in **Settings → My Profile**. Your [contacts and
 
 ## Use a bot inside a conversation
 
-Some bots open directly into an app. A feed reader, for example, can show recent stories, saved articles and subscription controls without a message field. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+Some bots open directly into an app. Other bots offer a page beside **Chat**. Open that tab once and Pepper remembers the choice for this conversation across your paired devices. Select **Chat** to return to messages. Opening a particular message from a notification or search does not change your saved tab.
+
+When an app offers a **…** menu, open it to find actions for that page. In a feed reader, for example, choose **Add feed**, enter a feed or website address and choose **Subscribe**. Open **Subscriptions** to check a feed that stopped updating, pause its alerts or unsubscribe. Your subscriptions follow you across devices. Opening the menu or typing an address stays on this device until you submit it.
+
+You can select and copy a story’s headline or summary. Choose **Read article** or its photo to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
+
+When a bot asks for input, check which bot is asking and what you’re sending. Cancel closes the prompt without submitting. A confirmation or error from the bot appears on the device you used. If you lose the connection before a reply arrives, check the app before you try again.
 
 - **Use a card.** A bot can put a poll, list or form in the conversation. Choosing a button sends the action and the form values to the bot without posting your own message. The bot may update a shared result.
 - **Find shortcuts.** When the bot offers a keyboard, use the keyboard button inside the empty message field. Start typing and it gets out of the way. The **+** button still opens attachments.
@@ -179,7 +185,11 @@ Open a photo to zoom or choose **…** to save the image as sent. iPhone saves t
 
 **Files.** Use **+ → File** for a nonempty file up to **4 GiB**. Originals retain metadata, including location information. Select a supported PDF or text file to preview it. EPUBs can show cover art. If Pepper can’t preview a format, the file card still shows the name and size. Use the download arrow to save a copy. Only open files you trust.
 
-**Voice messages.** Use **+** to record up to two minutes. Stop to listen, add a caption or discard the recording.
+**Voice messages.** Choose the microphone in an empty message field or record from **+**. Pause and resume as you go. You can record up to two minutes of audio. Stop to review the clip, add a caption or discard it. Switching apps while recording stops the microphone and keeps the clip in the open chat for review. Press **Send** when you're ready.
+
+Play a voice message and drag across its waveform to jump to a word. You can also pause first and move to a new spot before resuming. Choose **1×** to change the playback speed. On desktop, switching to another app keeps the message playing. On a phone, keep Pepper in the foreground to listen.
+
+On iOS 26 and macOS 26 or later, choose the speech bubble beside a voice message to read a transcript. Use **Show More** to expand a longer one. The button appears only when your device has a compatible Apple speech model installed for your language. Recognition runs on your device. Pepper keeps the transcript in the open view and never sends it to the chat. Playback speed and position are also local to the player.
 
 ## Share a location
 

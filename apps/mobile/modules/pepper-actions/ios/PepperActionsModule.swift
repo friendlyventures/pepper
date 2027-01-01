@@ -24,7 +24,7 @@ public final class PepperActionsModule: Module {
       let cycle = Locale.autoupdatingCurrent.hourCycle
       return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
     }
-    Events("onImagePaste", "onTextPaste", "onVoiceEnd", "onAssistantRequest")
+    Events("onImagePaste", "onTextPaste", "onVoiceEnd", "onRecordingInterrupted", "onAssistantRequest")
     AsyncFunction("takeAssistantRequest") { [weak self] () -> [String: String]? in
       MainActor.assumeIsolated {
         // Subscribe and drain atomically so a shortcut arriving during JS
@@ -104,7 +104,9 @@ public final class PepperActionsModule: Module {
     }
     AsyncFunction("startVoice") {
       guard UIApplication.shared.applicationState != .background else { throw CocoaError(.userCancelled) }
-      try self.voice.start()
+      let id = UUID().uuidString
+      try self.voice.start { [weak self] in self?.sendEvent("onRecordingInterrupted", ["id": id]) }
+      return id
     }.runOnQueue(.main)
     AsyncFunction("stopVoice") { (promise: Promise) in
       self.voice.finish { result in
@@ -113,6 +115,12 @@ public final class PepperActionsModule: Module {
       }
     }.runOnQueue(.main)
     AsyncFunction("cancelVoice") { self.voice.cancel() }.runOnQueue(.main)
+    AsyncFunction("recordingLevel") { self.voice.recordingLevel() }.runOnQueue(.main)
+    AsyncFunction("pauseRecording") { try self.voice.pauseRecording() }.runOnQueue(.main)
+    AsyncFunction("resumeRecording") {
+      guard UIApplication.shared.applicationState == .active else { throw CocoaError(.userCancelled) }
+      try self.voice.resumeRecording()
+    }.runOnQueue(.main)
     AsyncFunction("playVoice") { [self] (jpeg: String, id: Int) in
       let data = try VoiceWave.decode(jpeg)
       try self.voice.play(data) { [weak self] in self?.sendEvent("onVoiceEnd", ["id": id]) }
@@ -120,10 +128,14 @@ public final class PepperActionsModule: Module {
     AsyncFunction("stopPlayback") { self.voice.stopPlayback() }.runOnQueue(.main)
     AsyncFunction("pausePlayback") { self.voice.pause() }.runOnQueue(.main)
     AsyncFunction("resumePlayback") { try self.voice.resume() }.runOnQueue(.main)
-    OnAppEntersBackground { [voice] in
-      voice.cancel()
-      voice.stopPlayback()
+    AsyncFunction("playbackPosition") { self.voice.playbackPosition() }.runOnQueue(.main)
+    AsyncFunction("seekPlayback") { (ms: Double) in try self.voice.seekPlayback(ms) }.runOnQueue(.main)
+    AsyncFunction("setPlaybackRate") { (rate: Double) in try self.voice.setPlaybackRate(rate) }.runOnQueue(.main)
+    AsyncFunction("canTranscribeVoice") { () async -> Bool in await VoiceTranscript.available() }
+    AsyncFunction("transcribeVoice") { (jpeg: String) async throws -> String in
+      try await VoiceTranscript.transcribe(VoiceWave.decode(jpeg))
     }
+    OnAppEntersBackground { [voice] in voice.suspend() }
     OnDestroy { [voice, preview] in
       Task { await DraftMedia.shared.clear() }
       DispatchQueue.main.async {

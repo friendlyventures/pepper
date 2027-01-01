@@ -1,71 +1,97 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { onPrepareCallAudio } from '../../../mobile/prepareCallAudio';
-import { Mic, Square, Trash2 } from 'lucide-react';
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { CircleStop, Mic, Pause, Trash2 } from 'lucide-react';
 import type { ChatAttachment } from '../../../mobile/model';
-import { cancelVoice, startVoice, stopVoice } from './attachmentIO';
-import { elapsed, stopVoicePreview } from './AttachmentRow';
+import { onPrepareCallAudio } from '../../../mobile/prepareCallAudio';
+import { memoTime, stopVoiceMemo, useVoiceMeter } from '../../../mobile/voiceMemo';
+import * as io from './attachmentIO';
+import { Waveform } from './VoiceMemo';
 
-// Mounted only by the explicit Record action. Never send on timeout or blur.
+// Mounted only by an explicit Record action. Stop at blur or interruption
+// and keep the draft for review. Never resume the microphone automatically.
 export function VoiceRecorder({ focused, finish }: {
   focused: boolean; finish: (clip?: ChatAttachment, error?: string) => void;
 }) {
-  const [seconds, setSeconds] = useState<number>();
+  const [ms, setTime] = useState<number>();
+  const [paused, setPaused] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const active = useRef(false);
+  const bars = useVoiceMeter(io, ms !== undefined && !stopping, paused);
+  const live = useRef(false);
+  const started = useRef(false);
   const stoppingNow = useRef(false);
-  const fail = (cause: unknown) => {
-    if (active.current) finish(undefined, cause instanceof Error && !(cause instanceof DOMException)
-      ? cause.message : 'Couldn’t record. Check your microphone access.');
-  };
+  const complete = useEffectEvent((clip?: ChatAttachment, reason?: unknown) => {
+    if (!live.current) return;
+    finish(clip, !reason ? undefined : reason instanceof Error && !(reason instanceof DOMException)
+      ? reason.message : 'Couldn’t record. Check your microphone access.');
+  });
 
   async function stop() {
     if (stoppingNow.current) return;
     stoppingNow.current = true;
     setStopping(true);
-    try {
-      const clip = await stopVoice();
-      if (active.current) finish(clip);
-    } catch (cause) { fail(cause); }
+    if (!started.current) {
+      await io.cancelVoice();
+      complete();
+      return;
+    }
+    try { complete(await io.stopVoice()); }
+    catch (error) { complete(undefined, error); }
   }
-  const timeout = useEffectEvent(stop);
-  const discard = useEffectEvent(() => finish());
-  useLayoutEffect(() => onPrepareCallAudio(async () => {
-    if (stoppingNow.current) return;
-    if (seconds !== undefined) return stop();
-    // Ignore a late getUserMedia grant and release its stream immediately.
-    active.current = false;
-    await cancelVoice();
-    finish();
-  }));
-  useEffect(() => {
-    active.current = true;
-    stopVoicePreview();
+  const interrupt = useEffectEvent(stop);
+  useLayoutEffect(() => {
+    live.current = true;
+    let canceled = false;
     let timer: number | undefined;
-    startVoice().then(() => {
-      if (!active.current) return;
-      const start = performance.now();
-      setSeconds(0);
+    void stopVoiceMemo().then(async () => {
+      if (canceled || stoppingNow.current) return;
+      await io.startVoice();
+      if (canceled || stoppingNow.current) return;
+      started.current = true;
+      setTime(0);
       timer = window.setInterval(() => {
-        const duration = Math.floor((performance.now() - start) / 1000);
-        setSeconds(Math.min(120, duration));
-        if (duration >= 120) void timeout();
-      }, 250);
-    }, fail);
+        if (stoppingNow.current) return;
+        const elapsed = io.recordingTime();
+        if (elapsed === undefined) void interrupt();
+        else setTime(elapsed);
+      }, 100);
+    }).catch(error => {
+      if (!canceled && !stoppingNow.current) complete(undefined, error);
+    });
+    const release = onPrepareCallAudio(interrupt);
     return () => {
-      active.current = false;
+      release();
+      canceled = true;
+      live.current = false;
       window.clearInterval(timer);
-      void cancelVoice();
+      void io.cancelVoice();
     };
   }, []);
-  useEffect(() => {
-    if (!focused && seconds !== undefined && !stopping) discard();
-  }, [focused, seconds, stopping]);
+  useLayoutEffect(() => { if (!focused) void interrupt(); }, [focused]);
 
-  return <div className="chat-recording">
-    <button className="chat-round" aria-label="Discard recording" onClick={() => finish()}><Trash2 size={16}/></button>
-    <Mic size={16}/>
-    <span>{seconds === undefined ? 'Starting…' : elapsed(seconds) + ' / 2:00'}</span>
-    <button autoFocus className="chat-round" aria-label="Stop recording" title="Stop and review"
-      disabled={seconds === undefined || stopping} onClick={stop}><Square size={15} fill="currentColor"/></button>
+  async function togglePause() {
+    try {
+      if (paused) await io.resumeRecording();
+      else await io.pauseRecording();
+      if (live.current && !stoppingNow.current) setPaused(!paused);
+    } catch {
+      // A failed pause or resume must never leave a hot microphone.
+      await stop();
+    }
+  }
+  const pauseLabel = paused ? 'Resume recording' : 'Pause recording';
+  const PauseIcon = paused ? Mic : Pause;
+  const busy = ms === undefined || stopping;
+  return <div className="chat-recording" dir="ltr" data-paused={paused || undefined}
+    onClick={event => event.stopPropagation()}>
+    <button type="button" className="chat-round" aria-label="Discard recording" title="Discard recording"
+      onClick={() => finish()}><Trash2 size={16}/></button>
+    <span role="timer" title="Two-minute limit" aria-label={ms === undefined ? 'Starting' :
+      (paused ? 'Recording paused, ' : 'Recording, ') + memoTime(ms)}>
+      {ms === undefined ? 'Starting…' : memoTime(ms)}
+    </span>
+    <Waveform bars={bars}/>
+    <button type="button" className="chat-round" aria-label={pauseLabel} title={pauseLabel} disabled={busy}
+      onClick={togglePause}><PauseIcon size={15} fill="currentColor"/></button>
+    <button type="button" className="chat-round" aria-label="Stop and review recording" title="Stop and review"
+      disabled={busy} onClick={stop}><CircleStop size={21}/></button>
   </div>;
 }
