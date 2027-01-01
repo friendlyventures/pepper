@@ -68,9 +68,85 @@
     },
     "uiRequest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "uiSurface": {"enum": ["message", "tab", "keyboard"]},
+    "uiActionRequest": {
+      "$ref": "#/$defs/uuid",
+      "pattern": "^[0-9a-f-]+$",
+      "description": "The originating action's lowercase UUID. Echo unchanged as feedback.requestId."
+    },
+    "uiFeedback": {
+      "type": "object",
+      "required": ["requestId", "kind", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {"$ref": "#/$defs/uiActionRequest"},
+        "kind": {"enum": ["toast", "error", "alert"]},
+        "text": {"$ref": "#/$defs/uiLabel"}
+      }
+    },
+    "uiPrompt": {
+      "type": "object",
+      "required": ["title", "label", "field", "submit"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"$ref": "#/$defs/uiLabel"},
+        "label": {"$ref": "#/$defs/uiLabel"},
+        "field": {"$ref": "#/$defs/uiKey"},
+        "submit": {"$ref": "#/$defs/uiLabel"},
+        "placeholder": {"$ref": "#/$defs/uiLabel"}
+      }
+    },
+    "uiMenuItem": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"$ref": "#/$defs/uiLabel"},
+        "actionId": {"$ref": "#/$defs/uiKey"},
+        "prompt": {"$ref": "#/$defs/uiPrompt"},
+        "confirm": {"$ref": "#/$defs/uiLabel"},
+        "destructive": {"type": "boolean"},
+        "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}}
+      },
+      "if": {"required": ["blocks"]},
+      "then": {"not": {"anyOf": [{"required": ["actionId"]}, {"required": ["prompt"]}, {"required": ["confirm"]}, {"required": ["destructive"]}]}},
+      "else": {"required": ["actionId"], "not": {"required": ["prompt", "confirm"]}}
+    },
+    "uiImage": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 32768,
+      "pattern": "^/9j[A-Za-z0-9+/]+={0,2}$",
+      "contentEncoding": "base64",
+      "contentMediaType": "image/jpeg",
+      "description": "Padded standard base64. Validate baseline JPEG, dimensions, pixel budget and bytes separately."
+    },
     "uiBlock": {
       "description": "Up to 128 blocks across the whole view, four levels deep. Byte limits and field uniqueness are checked separately.",
       "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "title", "source"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "article"},
+            "title": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
+            "source": {"$ref": "#/$defs/uiLabel"},
+            "url": {"type": "string", "maxLength": 2048, "format": "uri", "pattern": "^https://[^/?#@]+(?:[/?#]|$)"},
+            "description": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
+            "image": {"$ref": "#/$defs/uiImage"},
+            "featured": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "image", "alt"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {"const": "image"},
+            "image": {"$ref": "#/$defs/uiImage"},
+            "alt": {"$ref": "#/$defs/uiLabel"}
+          }
+        },
         {
           "type": "object",
           "required": ["type", "label", "blocks"],
@@ -242,7 +318,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1, reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Request reactions, edit or delete independently on each connection. Check ready before use."
         }
       }
     },
@@ -639,6 +715,8 @@
             "title": {"$ref": "#/$defs/uiLabel"},
             "fallback": {"type": "string", "maxLength": 4096, "pattern": "\\S"},
             "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}},
+            "menu": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/uiMenuItem"}},
+            "feedback": {"$ref": "#/$defs/uiFeedback"},
             "open": {"type": "boolean"},
             "archive": {"const": true},
             "appOnly": {"const": true, "description": "Open this tab as an app for the owner or offer it to the group creator."}
@@ -646,6 +724,16 @@
         },
         "notify": {"type": "boolean"}
       },
+      "allOf": [
+        {
+          "if": {"properties": {"view": {"required": ["menu"]}}},
+          "then": {"properties": {"view": {"properties": {"surface": {"const": "tab"}}}}}
+        },
+        {
+          "if": {"properties": {"view": {"required": ["feedback"]}}},
+          "then": {"properties": {"target": {"not": {"$ref": "#/$defs/destinationId"}}}}
+        }
+      ],
       "if": {"properties": {"view": {"required": ["appOnly"]}}},
       "then": {
         "properties": {
@@ -684,6 +772,7 @@
       "properties": {
         "type": {"const": "event"},
         "kind": {"const": "action"},
+        "requestId": {"$ref": "#/$defs/uiActionRequest"},
         "eventId": {"$ref": "#/$defs/eventId"},
         "owner": {"type": "boolean"},
         "senderId": {"type": "string", "maxLength": 256, "pattern": "\\S"},

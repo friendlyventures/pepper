@@ -96,6 +96,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `editNotify` | With `edit`, send an alert for a changed post. |
 | `reactions` | Include `reactions` in `auth.capabilities` to [receive feedback](#reaction-feedback). |
 | `ui.v1` | Request `ui.v1` to [publish views and receive actions](#publishing-an-interface). |
+| `ui.apps.v1` | With `ui.v1`, add [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
@@ -233,6 +234,58 @@ For a group destination the same flag offers a choice. Only the group creator ca
 
 Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
 
+### Menus, prompts and feedback
+
+Request both `ui.v1` and `ui.apps.v1` on each connection. Check for **both** in `ready.capabilities` before using `menu`, `feedback`, `article` or `image`. With only `ui.v1`, use ordinary buttons, text and links. Older group homes that understand views receive the underlying blocks without menus or feedback, or a text fallback if the page contains media. Include enough in `fallback` to make sense on its own.
+
+A reader can keep articles on screen and put less frequent tasks in a menu. This example shows an owner adding a feed. The worker has already saved it and includes a confirmation with the refreshed page.
+
+```json
+{
+  "type": "ui",
+  "requestId": "0753a0cb09427a5b2aa875f474b3f486acf3d816db21ed54cfd96fad78eac129",
+  "target": "owner",
+  "view": {
+    "id": "reader",
+    "surface": "tab",
+    "appOnly": true,
+    "title": "Feeds",
+    "fallback": "Night trains return · https://example.org/trains",
+    "blocks": [
+      {"type":"article","title":"Night trains return","source":"Field Notes · 2h","url":"https://example.org/trains","featured":true}
+    ],
+    "menu": [
+      {"label":"Add feed","actionId":"add","prompt":{"title":"Add feed","label":"Feed URL","field":"url","submit":"Subscribe","placeholder":"https://example.org/feed"}},
+      {"label":"Subscriptions","blocks":[
+        {"type":"text","text":"Field Notes"},
+        {"type":"button","label":"Remove","actionId":"remove.notes","style":"destructive","confirm":"Unsubscribe from Field Notes?"}
+      ]}
+    ],
+    "feedback": {
+      "requestId": "787b243f-723b-4e7f-9ed2-42abbc20bc6e",
+      "kind": "toast",
+      "text": "Subscribed to Field Notes"
+    }
+  }
+}
+```
+
+Omit `feedback` on the initial page. A tab menu has one to eight items with distinct trimmed labels. Choose one behavior per item.
+
+| Menu item | On the device | What reaches the worker |
+| --- | --- | --- |
+| `label`, `blocks` | Opens a sheet titled with the label. | A button inside submits only that sheet’s fields. |
+| `label`, `actionId`, `prompt` | Asks for one value. | Submit sends only the named field, trimmed and nonempty, up to 4,096 UTF-8 bytes. |
+| `label`, `actionId` | Optionally asks for `confirm` first. | The action arrives with empty `fields`. |
+
+Opening a sheet or prompt and canceling it sends nothing. An action item can set `destructive:true`. Use either a prompt or a confirmation. Each sheet, prompt and the main page has its own form. Keep each action ID in one form, even when the button is disabled. Field names may repeat between forms. The serialized `fields` object must fit in 32 KiB.
+
+With both capabilities the action event also carries a lowercase UUID in `requestId`. Copy it unchanged into `view.feedback.requestId` for a single result. The outer publication still needs its own 64-character request ID. Keep deduplicating by `eventId`.
+
+Use `toast` for confirmation, `error` to explain a problem while preserving the prompt for retry, or `alert` for a result that needs acknowledgment. Send feedback to `owner` for an owner action or to the exact `actorGrant` for a personal view. Group destinations reject feedback. A group bot can use a private message or keyboard for the result.
+
+The node accepts one result within 60 seconds of the action. The latest result can survive a silent refresh of that view until the original deadline, provided it fits the view limit. Leave room for the result on refresh. Paired devices can receive the same view, but only the initiating device displays feedback once while focused and waiting. A result is temporary. Reflect lasting changes in the page itself. After a lost publication receipt, retry the exact original request. If the deadline has passed and the node rejects the result, publish the current state without feedback under a new request ID. Avoid repeating the underlying operation.
+
 ### Keep a message in history
 
 For a lasting article or other owner alert, set `view.archive:true` on an owner `message` and `notify:true` on its first publication. Include the article link and enough text to be useful in a fallback of up to 4,000 UTF-8 bytes. The node creates one ordinary alert. Compatible clients render the interactive card in its place. Older apps receive the same item in text. Updating the card leaves that original text unchanged and sends no additional alert.
@@ -251,8 +304,12 @@ Every view includes a stable `id`, `surface`, `title`, plain-text `fallback` and
 | `metric`, `progress`, `chart` | Include labels. Progress ranges from 0 to 1. Chart labels, when supplied, must match the value count. |
 | `choice`, `toggle`, `input` | Give each field a unique ID. Use option IDs for choices and mark mandatory text inputs with `required:true`. |
 | `button`, `link` | Name the effect of a button. Add `confirm` for a sensitive change. Links open HTTPS destinations without embedded credentials. |
+| `article` | Include `title` and `source`. Optionally add an HTTPS `url`, `description`, inline `image` or `featured:true` for a lead story. Article titles and descriptions each allow 4,096 UTF-8 bytes. |
+| `image` | Include an inline `image` and descriptive `alt` label. |
 
-Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most 128 blocks, four levels of nesting and 64 options or chart points per control. Page long lists with action buttons. IDs use 1–80 ASCII letters, digits, periods, underscores, colons or hyphens. Avoid `constructor`, `prototype` and `__proto__`. Count UTF-8 bytes. Labels and titles allow 256 bytes, URLs 2,048, and text, fallback and input values 4,096 each. Omit unused fields.
+For either block, encode a baseline JPEG (SOF0, grayscale or RGB) in standard padded base64 without a data URL prefix. The client never fetches a thumbnail from a URL. Each image may use up to 24 KiB before base64 and 1–1,024 pixels per side. Count up to 12 images and 2,097,152 pixels in total across the page and sheets. A 16∶9 lead image and 4∶3 thumbnails work well. Omit artwork when space is tight.
+
+Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most 128 blocks across the page and its sheets, four levels of nesting and 64 options or chart points per control. Page long lists with action buttons. IDs use 1–80 ASCII letters, digits, periods, underscores, colons or hyphens. Avoid `constructor`, `prototype` and `__proto__`. Count UTF-8 bytes. Labels and titles allow 256 bytes, URLs 2,048, and text, fallback and input values 4,096 each. Omit unused fields.
 
 ## Events
 
