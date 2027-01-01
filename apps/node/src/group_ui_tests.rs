@@ -458,6 +458,11 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
     let alert = views.iter().find(|v| v["noticeFor"] == "sales").unwrap();
     assert_eq!(alert["private"], true);
     assert_eq!(alert["notify"], true);
+    assert!(alert["alertAt"].as_i64().unwrap() > 0);
+    member.apply_group_batch(g, creator, delayed.clone())?;
+    let replay = member.ui_device_views(g)?;
+    let same = replay.iter().find(|v| v["id"] == alert["id"]).unwrap();
+    assert_eq!(same["alertAt"], alert["alertAt"]);
     assert_eq!(views.iter().find(|v| v["id"] == id).unwrap()["revision"], 1);
     let deferred = from_value(
         json!({"id":id,"revision":1,"actionId":"details","fields":{},"requestId":Uuid::new_v4()}),
