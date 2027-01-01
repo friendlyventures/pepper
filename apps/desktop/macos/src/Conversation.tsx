@@ -2047,7 +2047,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               <Text style={{ ...textMetrics, color: c.muted }}> Search GIFs</Text>
             </GifHint>}
             {/* NSTextView skips JS key handling during IME composition. */}
-            <TextInput testID="composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && !underMenu && (!searchActive || !!editing)} multiline
+            <TextInput testID="composer" nativeID="pepper-composer" key={editing ? 'edit' : 'draft'} ref={field} enableFocusRing={false} autoFocus={active && !underMenu && (!searchActive || !!editing)} multiline
               onLayout={prepareEditor} caretHidden={!!emptyGlass}
               {...editorText(value, mentions, peer, account)} editable={active && !saving && !media.preparing} placeholder={flight ? '' : editing?.image || editing?.attachment ||
                 (!editing && (draft.attachment || (peer.bot && draft.images?.length))) ? 'Caption' : 'Message'}
@@ -2106,8 +2106,9 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
               style={{ ...textMetrics, color: c.text, backgroundColor: 'transparent',
                 minHeight: composerHeight, maxHeight: !value ? composerHeight : draftLimit,
                 maxWidth: limitCaption ? captionWidth : undefined,
-                paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal - 1,
-                ...(keys.available && { paddingRight: 40 }) }} />
+                paddingVertical: 8, paddingHorizontal: bubbleInsets.paddingHorizontal,
+                // NSTextView has symmetric insets. Reserve the keyboard button outside the editor.
+                ...(keys.available && { marginRight: 40 - bubbleInsets.paddingHorizontal }) }} />
             <KeyboardButton keys={keys} close={closeKeys}/>
           </Glass>
           <Animated.View style={emptyGlass && { opacity: emptyGlass.sendOpacity }}>

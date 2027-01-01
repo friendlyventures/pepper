@@ -45,6 +45,10 @@ target 'Pepper' do
       # Do not crossfade the previous owner's image into a recycled avatar.
       apply_fix.call('ReactApple/Libraries/RCTUIKit/RCTUIImageView.m', '@"contents": (id)NSNull.null', 'image-contents')
       views = 'React/Fabric/Mounting/ComponentViews'
+      # Account for the live composer's line fragment padding in Fabric's measured width.
+      apply_fix.call("#{views}/TextInput/RCTTextInputComponentView.mm", 'insets.left = MAX(0, insets.left - padding);', 'composer-width')
+      # RCTUITextView hands Fabric live mutable storage, even for a selection change.
+      apply_fix.call("#{views}/TextInput/RCTTextInputComponentView.mm", 'attributedString = [attributedString copy];', 'composer-snapshot')
       # Keep TextKit's live container attached while Fabric changes paragraph geometry.
       apply_fix.call("#{views}/Text/RCTParagraphComponentView.mm", '_sizingParagraph', 'selectable-text')
       # Use the live TextKit run for cursors on read-only message text.
