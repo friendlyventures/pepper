@@ -259,6 +259,7 @@ public final class PepperActionsModule: Module {
     }
     View(PinInteractionView.self) {
       Events("onPinDrag", "onPinAction")
+      Prop("muteChoices") { (view, value: [String]) in view.muteChoices = value }
       Prop("group") { (view, value: Bool) in view.group = value }
       Prop("slot") { (view, value: Int) in view.slot = value }
       Prop("liftHeight") { (view, value: Double) in view.liftHeight = value }

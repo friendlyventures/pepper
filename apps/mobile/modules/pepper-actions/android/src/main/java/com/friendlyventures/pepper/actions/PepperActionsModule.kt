@@ -61,19 +61,23 @@ class PepperActionsModule : Module() {
     popup.show()
   }
 
-  private fun showItemMenu(tag: Int, label: String, icon: Int, promise: Promise) {
+  private fun showItemMenu(tag: Int, label: String, icon: Int, muted: Boolean? = null, onDismiss: (Int) -> Unit) {
     val anchor = appContext.findView<android.view.View>(tag)
     if (anchor == null || !anchor.isShown || !anchor.isAttachedToWindow) {
-      promise.resolve(false)
+      onDismiss(0)
       return
     }
     // Resolve after dismissal. The action can move or remove the anchor.
     val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor, Gravity.CENTER_HORIZONTAL)
-    var selected = false
-    popup.menu.add(label).setIcon(icon)
+    var selected = 0
+    popup.menu.add(0, 1, 0, label).setIcon(icon)
+    if (muted != null) {
+      popup.menu.add(0, 2, 1, if (muted) "Unmute" else "Mute…")
+        .setIcon(if (muted) R.drawable.pepper_bell else R.drawable.pepper_mute)
+    }
     popup.setForceShowIcon(true)
-    popup.setOnMenuItemClickListener { selected = true; true }
-    popup.setOnDismissListener { promise.resolve(selected) }
+    popup.setOnMenuItemClickListener { selected = it.itemId; true }
+    popup.setOnDismissListener { onDismiss(selected) }
     anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
     popup.show()
   }
@@ -210,11 +214,28 @@ class PepperActionsModule : Module() {
     OnDestroy { voice.cancel(); voice.stopPlayback(); downloads.clear() }
     AsyncFunction("copyMedia") Coroutine { base64: String, kind: String -> copyMedia(appContext, base64, kind) }
     AsyncFunction("savePhoto") Coroutine { jpeg: String -> savePhoto(appContext, jpeg) }
-    AsyncFunction("showPinMenu") { tag: Int, pinned: Boolean, promise: Promise ->
-      showItemMenu(tag, if (pinned) "Unpin" else "Pin", if (pinned) R.drawable.pepper_unpin else R.drawable.pepper_pin, promise)
+    AsyncFunction("showChatMenu") { tag: Int, pinned: Boolean, muted: Boolean?, promise: Promise ->
+      showItemMenu(tag, if (pinned) "Unpin" else "Pin", if (pinned) R.drawable.pepper_unpin else R.drawable.pepper_pin, muted) {
+        promise.resolve(when (it) { 1 -> "pin"; 2 -> "mute"; else -> null })
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("showMuteChoices") { title: String, options: List<String>, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null || activity.isFinishing || activity.isDestroyed ||
+        (context as? ReactContext)?.lifecycleState != LifecycleState.RESUMED) {
+        promise.resolve(-1)
+        return@AsyncFunction
+      }
+      var selected = -1
+      android.app.AlertDialog.Builder(activity)
+        .setTitle(title)
+        .setItems(options.toTypedArray()) { _, index -> selected = index }
+        .setNegativeButton(android.R.string.cancel, null)
+        .setOnDismissListener { promise.resolve(selected) }
+        .show()
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("showInChatMenu") { tag: Int, promise: Promise ->
-      showItemMenu(tag, "Show in Chat", R.drawable.pepper_chat, promise)
+      showItemMenu(tag, "Show in Chat", R.drawable.pepper_chat) { promise.resolve(it == 1) }
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("resumeComposer") { tag: Int ->
       val editor = appContext.findView<android.view.View>(tag) as? EditText ?: return@AsyncFunction false

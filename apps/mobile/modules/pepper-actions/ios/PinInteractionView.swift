@@ -7,6 +7,7 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
   let onPinDrag = EventDispatcher()
   let onPinAction = EventDispatcher()
   var group = false
+  var muteChoices: [String] = []
   var slot = -1
   var liftHeight: CGFloat = 0
   private var target = -1
@@ -29,7 +30,7 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
     onPinAction(["action": "hold"])
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       guard let self else { return nil }
-      return UIMenu(children: [
+      var items: [UIMenuElement] = [
         UIAction(title: self.group ? "View group" : "View profile",
                  image: UIImage(systemName: self.group ? "person.2" : "person.crop.circle")) { [weak self] _ in
           self?.onPinAction(["action": "profile"])
@@ -37,7 +38,19 @@ final class PinInteractionView: ExpoView, UIContextMenuInteractionDelegate, UIDr
         UIAction(title: "Unpin", image: UIImage(systemName: "pin.slash")) { [weak self] _ in
           self?.onPinAction(["action": "unpin"])
         },
-      ])
+      ]
+      let choices = self.muteChoices.map { label in
+        UIAction(title: label) { [weak self] _ in
+          self?.onPinAction(["action": "mute", "label": label])
+        }
+      }
+      if choices.count == 1 {
+        choices[0].image = UIImage(systemName: "bell")
+        items.append(choices[0])
+      } else if !choices.isEmpty {
+        items.append(UIMenu(title: "Mute", image: UIImage(systemName: "bell.slash"), children: choices))
+      }
+      return UIMenu(children: items)
     }
   }
 
