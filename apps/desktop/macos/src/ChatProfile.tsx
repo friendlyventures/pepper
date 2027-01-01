@@ -253,6 +253,7 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
   const anchor = React.useRef<View>(null);
   const mute = limited ? undefined : chatMuteMenu(chat, peer);
   const muteHint = chatMuteHint(peer, !!appOnly);
+  const showNotifications = () => { if (mute) showMuteOptions(anchor, mute); };
   const { counts, loading } = useSharedMedia(limited ? '' : peer.id, chat);
   const editor = useBotProfileEditor(chat, peer);
   if (editor?.editing) return <BotEditor peer={peer} editor={editor} />;
@@ -268,7 +269,8 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
       {!appOnly && !limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
       {mute && <MacPressable ref={anchor} focusable accessibilityRole="button"
         accessibilityLabel={'Chat notifications, ' + mute.status} accessibilityHint={muteHint}
-        onPress={() => showMuteOptions(anchor, mute)} highlight={c.surface}
+        nativeID="pepper-chat-mute-profile" onAccessibilityTap={showNotifications}
+        onPress={showNotifications} highlight={c.surface}
         style={[s.row, { gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 9, cursor: 'pointer' }]}>
         <Glyph name={mute.muted ? 'bell.slash' : 'bell'} size={18} color={c.text}/>
         <View style={[s.fill, { gap: 3 }]}>

@@ -209,6 +209,14 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
   const { bot, view, bell, title } =
     useAppPage(chat, peer, destination, active && focused && !obscured && !forwarding);
   const app = bot.app;
+  function showNotifications() {
+    if (!view || !app || app.pending) return;
+    const toggle = () => app.alerts(view, !view.alerts);
+    if (!mute) return toggle();
+    showMuteOptions(bellAnchor, mute, {
+      label: view.alerts ? 'Mute tab notifications' : 'Enable tab notifications', run: toggle,
+    });
+  }
   React.useEffect(() => { if (jump && view) onJump(true); }, [jump, view, onJump]);
   React.useImperativeHandle(ref, () => ({
     position: () => initialPosition, selecting: false, switchBlocked: !!app?.pending,
@@ -234,10 +242,7 @@ export function AppPage({ peer, destination, active, focused, obscured, forwardi
       {view && app && <GlassButton toolbarButton ref={bellAnchor}
         label={notificationLabel(mute, view.alerts, bell)}
         style={toolbarCircle} disabled={!!app.pending}
-        onPress={() => mute ? showMuteOptions(bellAnchor, mute, {
-          label: view.alerts ? 'Mute tab notifications' : 'Enable tab notifications',
-          run: () => app.alerts(view, !view.alerts),
-        }) : app.alerts(view, !view.alerts)}>
+        nativeID="pepper-chat-mute-bell" onAccessibilityTap={showNotifications} onPress={showNotifications}>
         <Glyph name={view.alerts && !mute?.muted ? 'bell' : 'bell.slash'} color={c.primary}/>
       </GlassButton>}
       {view && <AppMenu bot={bot} toolbar/>}
