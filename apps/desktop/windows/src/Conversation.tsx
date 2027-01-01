@@ -1059,11 +1059,11 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
       <ToolbarActions sidebar={sidebar}/>
     </header>
     <div className="bot-app" inert={details}>
-      {view && app && <QuickAdd bot={app} view={view} />}
       {!view ? <div role="status" className="bot-content">Loading…</div> :
         <div className="bot-page" role="region" aria-label={view.title} tabIndex={0}>
           <div className="bot-content"><Surface bot={bot} view={view}/></div>
         </div>}
+      {view && app && <QuickAdd bot={app} view={view} />}
       <AppError bot={bot}/>
     </div>
     {details && <PeerProfile peer={peer} sidebar={sidebar} messageMember={messageMember}

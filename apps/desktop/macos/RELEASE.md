@@ -2,6 +2,14 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.55 beta
+
+- Search from the bottom of an app tab. Pick an illustrated result or press Return to add several items in a row.
+- In shopping lists, tap an item to check it off and tap it under Recently used to bring it back.
+- Set up a shared app from one invitation, even when the group has several notices about the same bot.
+
+These features require Pepper Node 1.1.20 and a compatible app.
+
 ## Pepper 1.1.54 beta
 
 - Add a bot to an existing group and review access there. If the bot offers a shared app, set it up or choose Chat only. Posting updates is a separate permission.

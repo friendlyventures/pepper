@@ -15,6 +15,7 @@ import { NewsAvatar } from '../../../mobile/NewsAvatar';
 import { News } from './News';
 import { useSidebarStatus } from '../../shared/sidebarStatus';
 import { ConnectionHint } from './ConnectionHint';
+import { DismissQuickAdd } from '../../../mobile/screens/QuickAdd';
 import { BotDialogHost } from './BotMenu';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -361,6 +362,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [compose, setCompose] = useState<'message' | 'group' | 'nestedGroup'>();
   const [closingGroup, setClosingGroup] = useState(false);
   const composing = !!compose || !!invitation;
+  const dismissQuickAdd = useRef<(() => void) | undefined>(undefined);
   const dismissBotDialog = useRef<(() => void) | undefined>(undefined);
   const dismissCompose = useRef<(() => void) | null>(null);
   const panelBack = useRef<(() => void) | null>(null);
@@ -1019,6 +1021,7 @@ export function Inbox({ focused, invitation, dismiss }: {
         if (command === 'escape' || command === 'back') return closeMenu();
         setMenu(null);
       }
+      if (command === 'escape' && !panel && !invitation && dismissQuickAdd.current) return dismissQuickAdd.current();
       if ((command === 'escape' || command === 'back') && !panel && !invitation &&
           conversation.current?.dismissSelection()) return;
       if (scope && (command === 'back' || command === 'escape') && !invitation && !panel) return closeFind();
@@ -1360,7 +1363,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     split={split} available={width} reduced={reduced} />;
   return <CallAudio.Provider value={audio}><View style={s.fill}>
   <CallTranscript.Provider value={callTranscript}><PresentCall.Provider value={present}>
-  <BotDialogHost dismiss={dismissBotDialog}>
+  <DismissQuickAdd.Provider value={dismissQuickAdd}><BotDialogHost dismiss={dismissBotDialog}>
   <View accessibilityElementsHidden={!!callPrompt || composing} pointerEvents={composing ? 'none' : 'auto'}
     style={{ flex: 1, flexDirection: 'row', marginTop: display?.minimized ? callStripHeight : 0 }}
     onStartShouldSetResponderCapture={() => { cursor.clear(); return false; }}
@@ -1432,7 +1435,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       </Text>
     </View>}
   </View>
-  </BotDialogHost>
+  </BotDialogHost></DismissQuickAdd.Provider>
   {composing && <ComposeSheet animate={compose === 'group' && !reduced} closing={closingGroup}
     onClosed={finishCompose} close={() => dismissCompose.current?.()}>
     <InvitationCreated.Provider value={inviteToast.show}>

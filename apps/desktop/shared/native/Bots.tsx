@@ -57,7 +57,7 @@ function GroupAction({ app, c, Button }: Pick<Controls, 'c' | 'Button'> & {
 export function BotNotice({ peer, row, c, chat, Button, onOpen }: Pick<Controls, 'c' | 'Button'> & {
   peer: Person; row: Message; chat: ChatsProps; onOpen?: (view: BotView) => void;
 }) {
-  const app = useGroupApp(chat, onOpen && peer.id, row.botNoticeId, onOpen);
+  const app = useGroupApp(chat, onOpen && peer.id, row.botNoticeId, onOpen, row);
   const [expanded, setExpanded] = useState(false);
   const person = peer.group?.members.find(p => p.bot && p.id === row.botNoticeId);
   return <View style={{ alignSelf: 'center', maxWidth: 400 }}>

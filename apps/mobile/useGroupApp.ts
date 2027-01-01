@@ -1,12 +1,28 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { BotView } from './botUi';
 import { declaredGroupApp, groupAppSetup, initialNameError } from './bots';
-import { GroupCreationError, type ChatsProps } from './model';
+import { GroupCreationError, type ChatsProps, type Message } from './model';
+
+// Keep historical events readable. Only the latest event for this seat
+// carries the invitation, even when multiple events share a timestamp.
+function latestAppNotice(chat: ChatsProps, group: string, bot: string, row: Message) {
+  if (chat.history?.latestBotNotice) {
+    const latest = chat.history.latestBotNotice(group, bot);
+    return latest?.id === row.id && latest.sender === row.sender;
+  }
+  // The in-memory client has no history service and keeps all messages.
+  let last: Message | undefined;
+  for (const m of chat.messages) {
+    if (m.botNotice && m.botNoticeId === bot && m.recipient === group &&
+        (!last || m.createdAt >= last.createdAt)) last = m;
+  }
+  return !!last && last.id === row.id && last.sender === row.sender;
+}
 
 // A membership notice can outlive the seat. Resolve its current tab from
 // this group's directory only, without focusing or fetching every old row.
 export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId: string | undefined,
-  onOpen?: (view: BotView) => void) {
+  onOpen?: (view: BotView) => void, notice?: Message) {
   const [prompt, setPrompt] = useState<{ key: string; draft?: string }>();
   const active = useRef<typeof prompt>(undefined);
   const [busy, setBusy] = useState(false);
@@ -31,9 +47,18 @@ export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId
   const name = offer?.name || tab?.title || approval?.title || '';
   const key = command && JSON.stringify([chat.account.id, command, group?.name, member?.name, member?.bot?.operator,
     offer?.name, offer?.description, offer?.viewId, offer?.instances, offer?.creation, approval?.id, command.enabled && tab?.id]);
-  const available = !!group && !!member?.bot && ['connected', 'offline'].includes(member.bot.status) &&
+  const current = !notice || (!!group && !!botId && latestAppNotice(chat, group.id, botId, notice));
+  const available = current && !!group && !!member?.bot && ['connected', 'offline'].includes(member.bot.status) &&
     chat.connection !== 'revoked' && !app?.appOnly;
   const canChange = available && !!key && chat.connection === 'online' && !app?.pending && (!app?.loading || waiting);
+  // A pending legacy offer has no configuration fields. Show its exact
+  // audience and grant together on the newest notice, without a second dialog.
+  const inline = !!notice && !!approval && !tab && !waiting && !!command?.enabled;
+  const visibleGrant = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    visibleGrant.current = inline && canChange && !busy ? key || undefined : undefined;
+    return () => { visibleGrant.current = undefined; };
+  }, [inline, canChange, busy, key]);
   const review = canChange && prompt?.key === key;
   // A native confirmation can outlive the roster it was presented for.
   if (prompt && !review) setPrompt(undefined);
@@ -43,17 +68,20 @@ export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId
   }, [prompt, review]);
 
   if (!available || !member || (!tab && !command) || !name) return;
+  // Once installed, the tab strip already opens the app. Keep management
+  // and removal on the profile, independent of past chat events.
+  if (notice && offer?.enabled && tab) return;
   const removing = command?.enabled === false;
   const creation = !removing && !approval && !tab ? offer?.creation : undefined;
   const nameDraft = prompt?.draft ?? '';
   const nameError = creation ? initialNameError(nameDraft) : '';
-  const setup = creation?.submit ?? (approval || tab ? 'Enable shared tabs' : 'Set up app');
-  const label = tab ? 'Open ' + tab.title : waiting ? 'Waiting for ' + name : approval ? 'Review ' + name : setup;
+  const setup = creation?.submit ?? (approval || tab ? 'Share ' + member.name + ' with group' : 'Set up app');
+  const label = inline ? setup : tab ? 'Open ' + tab.title : waiting ? 'Waiting for ' + name : approval || creation ? 'Set up ' + member.name : setup;
   const question = removing
     ? 'Remove ' + name + (offer?.instances ? ' and all its tabs' : '') + ' for everyone? Chat and the bot’s other permissions stay the same.'
-    : 'Everyone in ' + group.name + ' can use the shared ' + (offer?.instances ? 'tabs' : 'tab') +
-      '. Chat and posting permissions stay the same.';
-  const hint = waiting ? 'The tab will appear when ' + member.name + ' publishes it.' : offer?.description ?? '';
+    : 'Everyone in ' + group.name + ' can open and use ' + member.name +
+      (offer?.instances ? ' in shared tabs.' : ' in a shared tab.') + ' Posting permissions stay the same.';
+  const hint = inline ? question : waiting ? 'The tab will appear when ' + member.name + ' publishes it.' : tab || review ? '' : offer?.description ?? '';
   function cancel() {
     if (pending.current) return;
     active.current = undefined;
@@ -91,11 +119,12 @@ export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId
       }
       if (!canChange || !command || !key || !chat.bots?.setupGroupApp) return;
       setFailure(undefined);
-      if (!review) {
+      if (!review && !inline) {
         if (!removing) setPrompt({ key, draft: failure?.key === key ? failure.draft : undefined });
         return;
       }
-      if (!prompt || active.current !== prompt || nameError) return;
+      if (inline ? visibleGrant.current !== key : !prompt || active.current !== prompt || nameError) return;
+      visibleGrant.current = undefined;
       active.current = undefined;
       pending.current = true;
       setBusy(true);
@@ -105,7 +134,7 @@ export function useGroupApp(chat: ChatsProps, groupId: string | undefined, botId
         // separate approval would race the handover and duplicate consent.
         await chat.bots.setupGroupApp(creation ? { ...command, initialName: nameDraft.trim() } : command);
       } catch (cause) {
-        setFailure({ key, draft: prompt.draft, message: cause instanceof GroupCreationError ? cause.message :
+        setFailure({ key, draft: prompt?.draft, message: cause instanceof GroupCreationError ? cause.message :
           'Couldn’t confirm this change. Check the group and try again.' });
       } finally {
         pending.current = false;

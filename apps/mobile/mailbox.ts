@@ -628,6 +628,9 @@ db.execSync(`
   CREATE INDEX IF NOT EXISTS history_album_submission ON history(
     json_extract(message,'$.submissionId'),sender,conversation
   ) WHERE substr(json_extract(message,'$.submissionId'),15,2)='8a';
+  CREATE INDEX IF NOT EXISTS history_bot_notices ON history(
+    conversation,json_extract(message,'$.botNoticeId'),stamp
+  ) WHERE json_extract(message,'$.botNotice')=1;
   CREATE INDEX IF NOT EXISTS history_bot_post ON history(id)
     WHERE json_extract(message,'$.botAuthorName') IS NOT NULL;
   -- Group receipts identify the conversation and message, but not the sender.
@@ -1478,6 +1481,17 @@ function recentRecipients(accountId: string): string[] {
   `, accountId).map(row => row.recipient);
 }
 
+// The inbox snapshot is intentionally sparse. Check the stored conversation
+// instead, including notices outside the currently loaded transcript window.
+export function latestBotNotice(group: string, bot: string) {
+  return db.getFirstSync<{ sender: string; id: string }>(`
+    SELECT sender,json_extract(message,'$.id') AS id FROM history
+    WHERE conversation=? AND json_extract(message,'$.botNoticeId')=?
+      AND json_extract(message,'$.botNotice')=1
+    ORDER BY stamp DESC,rowid DESC LIMIT 1
+  `, group, bot);
+}
+
 export function snapshot() {
   const row = current()!;
   const account: Person = JSON.parse(row.account);
@@ -1537,7 +1551,7 @@ export function snapshot() {
     composerDrafts: composerDrafts(),
     invitations: JSON.parse(state?.invitations ?? '[]') as GroupInvite[],
     groupUnreadByPeer: JSON.parse(state?.unread ?? '{}') as Record<string, number>,
-    history: { messageWindow, locate, firstUnread, gallery, sharedCounts, sharedPage, searchPage, recentRecipients, pendingReadIds,
+    history: { messageWindow, locate, firstUnread, latestBotNotice, gallery, sharedCounts, sharedPage, searchPage, recentRecipients, pendingReadIds,
       directCursor: row.cursor, groupCursor: state?.cursor ?? 0 }, mediaCache,
     canSendAttachments: !!row.canSendAttachments,
     canSendLargeFiles: !!row.canSendAttachments && !!row.canSendLargeFiles && largeFilesAvailable(),

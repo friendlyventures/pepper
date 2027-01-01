@@ -38,7 +38,7 @@ function GroupAction({ app }: { app: NonNullable<ReturnType<typeof useGroupApp>>
 }
 
 export function BotNotice({ peer, row, onOpen }: { peer: Person; row: Message; onOpen?: (view: BotView) => void }) {
-  const app = useGroupApp(useChat(), onOpen && peer.id, row.botNoticeId, onOpen);
+  const app = useGroupApp(useChat(), onOpen && peer.id, row.botNoticeId, onOpen, row);
   const person = peer.group?.members.find(p => p.bot && p.id === row.botNoticeId);
   return <div className="win-bot-notice"><details>
     <summary>{row.body}</summary>

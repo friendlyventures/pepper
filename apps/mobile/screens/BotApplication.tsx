@@ -129,7 +129,7 @@ export function BotApplication({ contact, split, vertical, bot }: {
         <BotMenu key={JSON.stringify([scope, page.botId, page.id])} kit={kit} view={page} />
       </>} />
     {page && bot ?
-      <BotPage key={page.id} bot={bot} view={page} group={!!contact.group} scope={scope} positions={positions} kit={kit}
+      <BotPage keyboardManaged key={page.id} bot={bot} view={page} group={!!contact.group} scope={scope} positions={positions} kit={kit}
         active={pageActive && !bot.loading} disabled={!pageActive || bot.loading} />
       : <ActivityIndicator style={base.screen} color={color.primary} accessibilityLabel="Loading" />}
   </Animated.View>;

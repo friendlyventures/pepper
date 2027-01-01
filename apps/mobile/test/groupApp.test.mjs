@@ -121,7 +121,7 @@ test('matching pending offers use the reviewed handover once, guests only open a
   const app = { tabs: [], approvals: [], pendingGroupApps: [pending], approve: assert.fail };
   const chat = { account, connection: 'online', contacts: [group()], bots: { setupGroupApp: async command => approvals.push(command) }, botUI: { forPeer: () => app } };
   const render = () => { cursor = 0; return controls(chat, group().id, contact.id, v => opened.push(v)); };
-  assert.equal(render().label, 'Review Household');
+  assert.equal(render().label, 'Set up Grocer');
   await render().submit();
   const review = render();
   await review.submit();
@@ -165,7 +165,7 @@ for (const mode of ['create', 'invite', 'setup']) {
       return picks.review ?? picks;
     };
     if (mode === 'setup') {
-      assert.equal(render().label, creation.submit);
+      assert.equal(render().label, 'Set up Grocer');
       await render().submit();
     } else render();
     if (mode === 'invite') assert.match(render().explanation, /Everyone in Book club/);
@@ -194,7 +194,7 @@ test('migrating an approved legacy tab keeps Open, and removing a family names t
   const declaration = room.group.members[1].bot.groupApp;
   Object.assign(declaration, { name: 'Lists', instances: true });
   assert.equal(render().label, 'Open Household');
-  assert.equal(render().setupLabel, 'Enable shared tabs');
+  assert.equal(render().setupLabel, 'Share Grocer with group');
   render().setup();
   assert.equal(render().creation, undefined);
   await render().submit();
@@ -253,4 +253,59 @@ test('local quick entry matches aliases and quantities while preserving unsubmit
   assert.equal(render().text, '');
   assert.equal(queue.draft, '');
   assert.deepEqual(sent, ['2 kg Gala', '2 kg Gala']);
+});
+
+test('the newest group notice owns setup once, independent of posting and other groups', () => {
+  const room = group();
+  const a = { id: 'a', botNotice: true, sender: 'me', botNoticeId: contact.id, recipient: room.id, createdAt: 5 };
+  const b = { ...a, id: 'b' };
+  const chat = { account, connection: 'online', contacts: [room], bots: { setupGroupApp() {} },
+    messages: [a, b, { ...a, id: 'c', recipient: 'group:else' }, { ...a, id: 'd', botNoticeId: 'other' }] };
+  const render = row => { cursor = 0; return controls(chat, room.id, contact.id, () => {}, row); };
+  assert.equal(render(a), undefined);
+  assert.equal(render(b).label, 'Set up app');
+  chat.messages = [{ id: 'ordinary', recipient: room.id }];
+  chat.history = { latestBotNotice: (peer, bot) => peer === room.id && bot === contact.id ? b : null };
+  assert.equal(render(a), undefined);
+  assert.equal(render(b).label, 'Set up app');
+  chat.contacts = [group(true, 'active')];
+  chat.botUI = { forPeer: () => ({ tabs: [{ ...tab, groupAppRevision: 'active' }] }) };
+  assert.equal(render(b), undefined);
+  assert.equal(render().label, 'Open Household');
+});
+
+test('the pending app invitation discloses the audience and grants only the visible revision once', async () => {
+  const writes = [];
+  const row = { id: 'a', botNotice: true, sender: 'me', botNoticeId: contact.id, recipient: group().id, createdAt: 5 };
+  const app = { tabs: [], pendingGroupApps: [{ ...tab, approved: false, canApprove: true }] };
+  const chat = { account, connection: 'online', contacts: [group()], messages: [row],
+    bots: { setupGroupApp: async c => writes.push(c) }, botUI: { forPeer: () => app } };
+  const render = () => { cursor = 0; return controls(chat, row.recipient, contact.id, () => {}, row); };
+  const stale = render();
+  chat.contacts = [group(false, 'next')];
+  const current = render();
+  await stale.submit();
+  assert.equal(writes.length, 0);
+  assert.match(current.hint, /Everyone in Book club/);
+  assert.equal(current.label, 'Share Grocer with group');
+  await current.submit();
+  await current.submit();
+  assert.deepEqual(writes, [{ group: row.recipient, id: contact.id, grant: 'seat', botAdditionRevision: 'a', groupApp: 'next', enabled: true }]);
+});
+
+test('catalog art comes only from this tab and never changes the submission', () => {
+  const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item', recent: [],
+    options: [{ label: 'Apples', aliases: ['apple'] }, { label: 'Apple juice' }] };
+  const view = { ...tab, blocks: [block, { type: 'section', collapsed: true, blocks: [
+    { type: 'grid', blocks: [{ type: 'button', label: 'Apples', tile: { mask: 'art' } }] },
+  ] }] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, false); };
+  render().setText('2 kg app');
+  const rows = render().suggestions;
+  assert.deepEqual(rows.map(r => r.value), ['2 kg Apples', '2 kg Apple juice', '2 kg app']);
+  assert.equal(rows[0].amount, '2 kg');
+  assert.equal(rows[0].mask, 'art');
+  assert.equal(rows.at(-1).custom, true);
+  view.blocks = [block];
+  assert.equal(render().suggestions[0].mask, undefined);
 });

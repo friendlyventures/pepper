@@ -332,7 +332,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
           'This bot could see new mentions, replies and reactions to its posts. It’s no longer a member.')}>
         <Text style={s.hint}>{item.body}</Text>
       </Pressable>
-      {!selection && !browsing && member && contact && <GroupAppNotice group={contact.id} id={member.id} />}
+      {!selection && !browsing && member && contact && <GroupAppNotice group={contact.id} id={member.id} row={item} />}
     </View>;
   }
   return (

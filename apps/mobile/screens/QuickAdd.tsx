@@ -1,29 +1,38 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Image, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { colorsById, useAppearance } from '../appearance';
 import type { BotBlock, BotConversation, BotView } from '../botUi';
 import { useChat } from '../chatContext';
 import { noScrollIndicators } from '../scrollIndicators';
+import { tileMaskUri } from '../tileMask';
 import { useQuickAdd } from '../useQuickAdd';
+
+// macOS routes Escape through the window so a higher sheet can dismiss first.
+export const DismissQuickAdd = React.createContext<React.RefObject<(() => void) | undefined> | null>(null);
 
 const desktop = String(Platform.OS) === 'macos';
 // Android's single-line ReactEditText hides the IME on hardware Enter, even
 // with submitBehavior="submit". Keep the same one-row layout and Done action.
 const android = Platform.OS === 'android';
-type Props = { bot: BotConversation; view: BotView };
+type Props = { bot: BotConversation; view: BotView; bottom?: number };
 type Catalog = Extract<BotBlock, { type: 'quickAdd' }>;
 
-export function QuickAdd({ bot, view }: Props) {
+export function QuickAdd({ bot, view, bottom }: Props) {
   const first = view.blocks[0];
   if (!view.approved || view.surface !== 'tab' || first?.type !== 'quickAdd') return null;
-  return <Entry key={JSON.stringify([view.id, first.id])} bot={bot} view={view} block={first} />;
+  return <Entry key={JSON.stringify([view.id, first.id])} bot={bot} view={view} block={first} bottom={bottom} />;
 }
 
-function Entry({ bot, view, block }: Props & { block: Catalog }) {
+function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
   const c = colorsById[useAppearance().active];
   const online = useChat().connection === 'online';
   const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const columns = Math.min(6, Math.max(1, Math.floor((width + 6) / (90 * Math.max(1, fontScale) + 6))));
+  const cell = Math.max(1, Math.floor((width + 6) / columns) - 6);
   const entry = useQuickAdd(bot, view, block, online);
   const height = desktop ? 34 : 44;
   const size = desktop ? 14 : 16;
@@ -35,6 +44,7 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
   const send = (value?: string) => {
     if (!entry.send(value)) return;
     draft.current = '';
+    setSearching(false);
     field.current?.focus();
   };
   const frame = {
@@ -44,23 +54,71 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
   const input = <TextInput ref={field} accessibilityLabel={block.placeholder} placeholder={block.placeholder}
     placeholderTextColor={c.muted} value={entry.text}
     multiline={android} numberOfLines={1}
-    onChangeText={android ? text => {
+    onChangeText={text => {
+      setSearching(true);
       draft.current = text.replace(/[\r\n]+/g, ' ');
       entry.setText(draft.current);
-    } : entry.setText}
-    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} autoCorrect={false}
+    }}
+    onFocus={() => { setFocused(true); setSearching(true); }}
+    onPressIn={() => setSearching(true)}
+    onKeyPress={event => {
+      if (event.nativeEvent.key === 'Escape') { setSearching(false); field.current?.blur(); }
+    }}
+    onBlur={() => { setFocused(false); if (!desktop) setSearching(false); }} autoCorrect={false}
     autoCapitalize="none" returnKeyType="done" submitBehavior="submit"
     onSubmitEditing={e => {
-      if (!android || draft.current === e.nativeEvent.text) send(e.nativeEvent.text);
+      if (!e.nativeEvent.text.trim()) {
+        field.current?.blur();
+        if (!desktop) Keyboard.dismiss();
+      } else if (!android || draft.current === e.nativeEvent.text) send(e.nativeEvent.text);
     }} clearButtonMode="while-editing"
     style={desktop ? { minHeight: 18, padding: 0, fontSize: size, color: c.text } : { ...frame, fontSize: size }} />;
-  // The field stays mounted while a publication replaces the list below it.
-  return <View style={{ width: '100%', maxWidth: 660, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 10, gap: 5 }}>
+  const open = searching && !entry.error;
+  const dismiss = React.useContext(DismissQuickAdd);
+  React.useImperativeHandle(dismiss, () => open || focused ? () => {
+    setSearching(false);
+    field.current?.blur();
+  } : undefined, [open, focused]);
+  // Keep the input mounted across results, acknowledgements and tab repaints.
+  return <View style={{ width: '100%', maxWidth: 660, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 9, gap: 7,
+    backgroundColor: c.background, borderColor: c.line, borderTopWidth: 1, maxHeight: '76%',
+    paddingBottom: focused ? 8 : Math.max(10, bottom) }}>
+    {open && !!entry.suggestions.length && <ScrollView {...noScrollIndicators}
+      key={entry.text} keyboardShouldPersistTaps="always" testID="quick-add-suggestions"
+      style={{ flexShrink: 1, maxHeight: 228 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {!entry.text.trim() && <Text style={{ color: c.muted, fontSize: size - 1, marginBottom: 7 }}>
+        {block.recent.length ? 'Recently used' : 'Suggestions'}
+      </Text>}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {width > 0 && entry.suggestions.map(item => <Pressable key={item.value} accessibilityRole="button"
+          accessibilityLabel={['Add ' + item.label, item.amount, item.detail].filter(Boolean).join(', ')}
+          focusable={!disabled} disabled={disabled} onPress={() => send(item.value)}
+          style={({ pressed }) => ({ width: cell, minHeight: 87, padding: 7, alignItems: 'center', gap: 3,
+            justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? c.selection : c.surface })}>
+          {item.mask ? <View pointerEvents="none"><Image accessible={false} fadeDuration={0}
+            source={{ uri: tileMaskUri(item.mask, c.primary) }} style={{ width: 34, height: 34 }} /></View>
+            : <Text accessible={false} style={{ fontSize: 25, color: c.primary, fontWeight: '500' }}>
+              {item.custom ? '+' : Array.from(item.label)[0]?.toUpperCase()}
+            </Text>}
+          <Text style={{ textAlign: 'center', color: c.text, fontSize: size - 1, fontWeight: '600' }}>{item.label}</Text>
+          {!!(item.amount || item.detail) && <Text style={{ textAlign: 'center', fontSize: size - 2, color: c.muted }}>
+            {item.amount || item.detail}
+          </Text>}
+        </Pressable>)}
+      </View>
+    </ScrollView>}
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {desktop ? <View style={[frame, { justifyContent: 'center' }]}
         onTouchEnd={() => { if (!focused) field.current?.focus(); }}>
         {input}
       </View> : input}
+      {(focused || open) && !entry.text.trim() && <Pressable focusable accessibilityRole="button" accessibilityLabel="Finish adding"
+        onPress={() => {
+          setSearching(false);
+          field.current?.blur();
+          if (!desktop) Keyboard.dismiss();
+        }}
+        style={{ minHeight: height, justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: size }}>Done</Text></Pressable>}
       {!!entry.text.trim() && <Pressable accessibilityRole="button" disabled={disabled} accessibilityLabel="Add item"
         focusable={!disabled} onPress={() => send()}
         style={({ pressed }) => ({ borderRadius: height / 2, minWidth: height, minHeight: height,
@@ -82,58 +140,5 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
     </View> : !online || entry.pending > 0 ? <Text accessibilityLiveRegion="polite" style={{ color: c.muted }}>
       {online ? entry.pending + ' pending' : 'Offline · Search only'}
     </Text> : null}
-    {(focused || !!entry.text) && !entry.error && !!entry.suggestions.length &&
-      <Suggestions key={entry.text} entry={entry} send={send} height={height} size={size} />}
-  </View>;
-}
-
-function Suggestions({ entry, send, height, size }: {
-  entry: ReturnType<typeof useQuickAdd>; send: (value: string) => void; height: number; size: number;
-}) {
-  const c = colorsById[useAppearance().active];
-  const { height: windowHeight, width } = useWindowDimensions();
-  const frame = useRef<React.ComponentRef<typeof View>>(null);
-  const [room, setRoom] = useState(windowHeight);
-  const [ends, setEnds] = useState<number[]>([]);
-  const measure = useCallback(() => {
-    frame.current?.measureInWindow((_, top) => {
-      const keyboard = desktop ? undefined : Keyboard.metrics()?.screenY;
-      setRoom(Math.max(1, Math.min(windowHeight, keyboard ?? windowHeight) - top - 6));
-    });
-  }, [windowHeight]);
-  useLayoutEffect(() => {
-    measure();
-    if (desktop) return;
-    const show = Keyboard.addListener('keyboardDidShow', measure);
-    const hide = Keyboard.addListener('keyboardDidHide', measure);
-    return () => { show.remove(); hide.remove(); };
-  }, [measure, width]);
-  // A detail line or larger system type can change each row independently.
-  // Stop the preview after a complete row, with the rest scrollable above the IME.
-  const visible = ends.slice(0, 4).filter(end => end <= room);
-  const maxHeight = visible.at(-1) ?? Math.min(room, ends[0] ?? height * 4);
-  return <View ref={frame} collapsable={false} onLayout={measure}>
-    <ScrollView {...noScrollIndicators} keyboardShouldPersistTaps="always" style={{ maxHeight }} testID="quick-add-suggestions">
-      {entry.suggestions.map((item, index) => <Pressable key={item.value} accessibilityRole="button"
-        onLayout={e => {
-          const { y, height: row } = e.nativeEvent.layout;
-          setEnds(prev => {
-            if (prev[index] === y + row) return prev;
-            const next = [...prev];
-            next[index] = y + row;
-            return next;
-          });
-        }}
-        accessibilityLabel={'Add ' + item.label + (item.detail ? ', ' + item.detail : '')}
-        disabled={entry.disabled} focusable={!entry.disabled} onPress={() => send(item.value)}
-        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: height,
-          borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, gap: 10, backgroundColor: pressed ? c.selection : c.background })}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontSize: size, fontWeight: '500' }}>{item.label}</Text>
-          {(item.detail || item.recent) && <Text style={{ color: c.muted, fontSize: size - 2 }}>{item.detail || 'Recent'}</Text>}
-        </View>
-        <Text style={{ color: c.primary, fontSize: 18 }}>+</Text>
-      </Pressable>)}
-    </ScrollView>
   </View>;
 }

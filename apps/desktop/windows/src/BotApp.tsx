@@ -95,7 +95,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
     } catch { setError('Couldn’t open the app menu.'); }
     finally { bot.setMenuOpen(false); }
   }
-  const note = toast ? <div className="bot-toast" role="status" key={toast.requestId}>{toast.text}</div> : null;
+  const note = toast ? <div className="bot-toast" style={panel?.blocks[0]?.type === 'quickAdd' ? { bottom: 72 } : undefined} role="status" key={toast.requestId}>{toast.text}</div> : null;
   const failure = (kit.error || error) && <div className="bot-failure" role="alert">{kit.error || error}</div>;
   if (!panel?.approved) return null;
   return <>
@@ -189,7 +189,6 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
             {panel.alerts ? <Bell size={16}/> : <BellOff size={16}/>}
           </button>}
     {panel?.approved && <AppMenu bot={bot}/>}</div>
-    {panel && <QuickAdd bot={app} view={panel} />}
     {panel && <div key={panel.id} className="bot-page" role="region" aria-label={panel.title} tabIndex={0}>
       <div className="bot-content">
         {bot.group && <small>{panel.botName}</small>}
@@ -203,6 +202,7 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
         </div>}
       </div>
     </div>}
+    {panel && <QuickAdd bot={app} view={panel} />}
     <AppError bot={bot}/>
   </div>;
 }

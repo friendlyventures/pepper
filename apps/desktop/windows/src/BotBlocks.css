@@ -301,3 +301,22 @@
 @media (hover: hover) {
   .bot-blocks .bb-field:not(:hover, :focus-within) > .bb-edit { opacity: 0; pointer-events: none; }
 }
+
+/* Filled action tiles and tinted secondary tiles keep the same art geometry. */
+.bot-blocks .bb-tile[data-style=primary]:not([aria-pressed=true]) {
+  background: var(--primary); color: var(--onPrimary); border-color: var(--primary);
+}
+.bot-blocks .bb-tile[data-style=secondary] {
+  background: var(--selection); color: var(--primary); border-color: var(--selection);
+}
+.bot-blocks .bb-tile[data-style=primary]:not([aria-pressed=true]) .bb-ink { background: var(--onPrimary); }
+.bot-blocks .bb-tile[data-style=primary]:not([aria-pressed=true]) .bb-caption { color: var(--onPrimary); }
+.bot-blocks .bb-tile[data-style=secondary] .bb-tile-name { text-decoration: none; }
+.bot-blocks .bb-tile[data-style=secondary] .bb-ring,
+.bot-blocks .bb-tile[data-style=primary]:not([aria-pressed=true]) .bb-ring { display: none; }
+.bot-blocks .bb-tile:is([data-style=primary],[data-style=secondary]):enabled:hover { filter: brightness(.94); }
+
+.bot-blocks .bb-tile[data-style=primary] + .bb-edit { background: var(--background); }
+.bot-blocks .bb-tiles .bb-tile:is([data-style=primary],[data-style=secondary]) {
+  min-height: 100px; padding-top: 12px; gap: 4px; border-radius: 12px;
+}

@@ -1807,6 +1807,26 @@ const offline = () => assert.fail('Photo should be available offline');
 const room = { id: 'group:me:trip', name: 'Trip', group: { creator: 'me', members: [account, peer] } };
 const groupPage = { groups: [room], invitations: [], messages: [], cursor: 7, more: false, unreadByPeer: { [room.id]: 1 } };
 
+test('the latest setup notice survives later ordinary messages, sparse summaries and reopening', async () => {
+  mail.applyPage(device, { ...page, messages: [], canGroups: true });
+  const notice = { ...received, id: 'first', recipient: room.id, botNotice: true, botNoticeId: 'list', createdAt: 3 };
+  mail.applyGroupPage(device, { ...groupPage, messages: [notice, { ...notice, id: 'second' },
+    { ...notice, id: 'third', botNoticeId: 'other', createdAt: 4 },
+    { ...received, id: 'ordinary', recipient: room.id, createdAt: 5 }] });
+  const snapshot = mail.snapshot();
+  assert.equal(snapshot.messages.some(m => m.id === 'second'), false);
+  const latest = { sender: notice.sender, id: 'second' };
+  assert.deepEqual({ ...snapshot.history.latestBotNotice(room.id, 'list') }, latest);
+  assert.ok(!snapshot.history.latestBotNotice('group:other', 'list'));
+  assert.equal(snapshot.history.latestBotNotice(room.id, 'other').id, 'third');
+  db.exec('DROP INDEX history_bot_notices');
+  const hooks = installMocks();
+  try {
+    const reopened = await import('../mailbox.ts?notice-upgrade');
+    assert.deepEqual({ ...reopened.snapshot().history.latestBotNotice(room.id, 'list') }, latest);
+  } finally { hooks.deregister(); }
+});
+
 test('an existing group picks up noncontact profiles on upgrade and drops them when no longer shared', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   mail.ackReceipts(mail.nextReceipts());
