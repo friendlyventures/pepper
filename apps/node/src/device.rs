@@ -105,6 +105,7 @@ const ACCOUNT_ROUTES: &[&str] = &[
     "/v1/account/delete/finish",
     "/v1/activity",
     "/v1/presence",
+    "/v1/mutes",
     "/v1/pins",
     "/v1/pin-layout",
     "/v1/drafts",
@@ -379,6 +380,12 @@ async fn account_request(
             let token = bearer(&headers)?;
             let request = account_body(body)?;
             db.run(move |s| s.sync_drafts(&token, request)).await?
+        }
+        "/v1/mutes" => {
+            let token = bearer(&headers)?;
+            let request = account_body(body)?;
+            db.run(move |s| s.update_mutes(&token, request)).await?;
+            json!({"ok":true})
         }
         "/v1/pins" => {
             let token = bearer(&headers)?;
@@ -1660,6 +1667,68 @@ mod account_tests {
         let withdrawn = request(&db, &phone, PATH, get).await?["body"].clone();
         assert_eq!(withdrawn["views"], json!([]));
         assert!(withdrawn["selected"].is_null());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mute_wakes_paired_devices_and_a_retry_cannot_undo_unmute() -> Result<()> {
+        const EDIT: &str = "/v1/mutes";
+        const SYNC: &str = "/v1/sync?after=0";
+        let (_dir, owner, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let bot = session.id.to_string();
+        let phone = owner.test_device()?;
+        let desktop = owner.test_device()?;
+        let mut wake = owner.subscribe(&desktop)?;
+        let db = Shared::new(owner);
+        let before = request(&db, &desktop, SYNC, Value::Null).await?;
+        let edit = |seq, until| json!({"changes":[{"peer":bot,"seq":seq,"until":until}]});
+        let mute = edit(3, -1);
+        assert_eq!(
+            request(&db, "invalid", EDIT, mute.clone()).await?["status"],
+            401
+        );
+        for invalid in [
+            edit(0, -1),
+            edit(1, -2),
+            json!({"changes":[
+                {"peer":bot,"seq":2,"until":-1},{"peer":bot,"seq":1,"until":0}
+            ]}),
+        ] {
+            assert_eq!(request(&db, &phone, EDIT, invalid).await?["status"], 400);
+        }
+        assert!(!wake.has_changed()?);
+        assert_eq!(
+            request(&db, &phone, EDIT, mute.clone()).await?["body"],
+            json!({"ok":true})
+        );
+        assert!(wake.has_changed()?);
+        let after = request(&db, &desktop, SYNC, Value::Null).await?;
+        assert_eq!(
+            after["body"]["mutes"],
+            json!({"peers":{(bot.clone()):-1},"ack":0})
+        );
+        assert_eq!(after["body"]["cursor"], before["body"]["cursor"]);
+        assert_eq!(after["body"]["messages"], json!([]));
+
+        // Blocking a bot and restoring access cannot turn its alerts back on.
+        for blocked in [true, false] {
+            let change = json!({"id":bot,"blocked":blocked});
+            assert_eq!(
+                request(&db, &phone, "/v1/bots/block", change).await?["status"],
+                200
+            );
+        }
+        let restored = request(&db, &desktop, SYNC, Value::Null).await?;
+        assert_eq!(restored["body"]["mutes"], after["body"]["mutes"]);
+        assert_eq!(
+            request(&db, &desktop, EDIT, edit(1, 0)).await?["status"],
+            200
+        );
+        wake.borrow_and_update();
+        assert_eq!(request(&db, &phone, EDIT, mute).await?["status"], 200);
+        assert!(!wake.has_changed()?);
+        let page = request(&db, &phone, SYNC, Value::Null).await?;
+        assert_eq!(page["body"]["mutes"], json!({"peers":{},"ack":3}));
         Ok(())
     }
 

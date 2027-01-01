@@ -1,5 +1,5 @@
 {
-  "version": "1.1.14",
+  "version": "1.1.15",
   "minimum": "0.66.0",
-  "notes": "Bot alerts open the app directly. Apps can show what’s new across your devices and let you change reports without affecting other group members."
+  "notes": "Mute a chat across your devices for a set time or until you turn notifications back on. Messages still arrive and calls still ring."
 }

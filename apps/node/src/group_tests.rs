@@ -1456,6 +1456,81 @@ fn consent_capacity_and_cancellation_survive_replays() -> Result<()> {
 }
 
 #[test]
+fn mutes_expire_locally_and_stale_edits_cannot_resurrect_removed_chats() -> Result<()> {
+    use crate::store::mutes;
+    use serde_json::{from_value, json, to_value};
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("member");
+    let mut a = Store::open(&root.path().join("owner"), Some("A"))?;
+    let mut b = Store::open(&path, Some("B"))?;
+    pair(&a, &b)?;
+    let group = a.create_group(None, &[b.account.id])?;
+    join(&mut a, &mut b, &group)?;
+    let dm = a.account.id.to_string();
+    let phone = b.test_device()?;
+    let deadline = now() + 60_000;
+    let edit = |seq: i64| {
+        from_value(json!({"changes":[
+            {"peer":dm,"seq":seq,"until":deadline},
+            {"peer":group,"seq":seq+1,"until":-1}
+        ]}))
+    };
+    b.update_mutes(&phone, edit(1)?)?;
+    drop(b);
+    let mut b = Store::open(&path, None)?;
+    let laptop = b.test_device()?;
+    let page = b.sync_device(&laptop, 0)?.mutes.unwrap();
+    assert_eq!(page.peers[&dm], deadline);
+    assert_eq!(page.peers[&group], -1);
+    assert!(
+        a.sync_device(&a.test_device()?, 0)?
+            .mutes
+            .unwrap()
+            .peers
+            .is_empty()
+    );
+    assert!(mutes::is_muted(&b.db, &dm, deadline - 1)?);
+    assert!(!mutes::is_muted(&b.db, &dm, deadline)?);
+    // An offline timer already expired must not clear a live indefinite mute.
+    b.update_mutes(
+        &laptop,
+        from_value(json!({"changes":[
+            {"peer":group,"seq":5,"until":1}
+        ]}))?,
+    )?;
+    let device = b.devices()?[0].0.clone();
+    let active = b.mute_snapshot(&device, deadline)?;
+    assert_eq!(to_value(active.peers)?, json!({(group.clone()):-1}));
+    a.remove_group(&group, b.account.id)?;
+    transfer_signal(&mut a, &b, &group)?;
+    let departed = b.sync_device(&phone, 0)?.mutes.unwrap();
+    assert!(departed.scopes.is_empty() && !departed.peers.contains_key(&group));
+    a.add_group(&group, &[b.account.id])?;
+    join(&mut a, &mut b, &group)?;
+    b.retire_peer(a.account.id)?;
+    // Never submitted before departure. A seq alone cannot catch this.
+    b.update_mutes(&phone, edit(3)?)?;
+    let rejoined = b.sync_device(&phone, 0)?.mutes.unwrap();
+    assert!(rejoined.peers.is_empty());
+    assert_eq!(rejoined.ack, 4);
+    let scope = &rejoined.scopes[&group];
+    b.update_mutes(
+        &laptop,
+        from_value(json!({"changes":[
+            {"peer":group,"seq":6,"until":-1,"scope":scope}
+        ]}))?,
+    )?;
+    b.update_mutes(
+        &phone,
+        from_value(json!({"changes":[
+            {"peer":group,"seq":5,"until":0}
+        ]}))?,
+    )?;
+    assert_eq!(b.sync_device(&phone, 0)?.mutes.unwrap().peers[&group], -1);
+    Ok(())
+}
+
+#[test]
 fn account_pins_merge_offline_devices_and_forget_removed_chats() -> Result<()> {
     use serde_json::{from_value, json, to_value};
     let root = tempfile::tempdir()?;
