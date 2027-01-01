@@ -15,7 +15,7 @@ import type { Invitation } from '../../../mobile/contactLink';
 import { setDebugMode } from '../../../mobile/debugMode';
 import { newsDetail, newsTitle } from '../../shared/news';
 import { hideSenderHint, hideSenderLabel } from '../../../mobile/forwarding';
-import { GroupAttachmentError, type NotificationControl, type Person } from '../../../mobile/model';
+import { GroupAttachmentError, GroupCreationError, type NotificationControl, type Person } from '../../../mobile/model';
 import { AccountInvitation, ContactLinkActions, ContactReview } from '../../shared/InvitationActions';
 import { ContactInvitations } from '../../shared/ContactInvitations';
 import { shareText } from './shareSelection';
@@ -53,7 +53,7 @@ export function useAction() {
     clearFeedback();
     try { setStatus(await fn()); }
     catch (cause) {
-      setError(cause instanceof GroupAttachmentError ? cause.message : failure);
+      setError(cause instanceof GroupAttachmentError || cause instanceof GroupCreationError ? cause.message : failure);
     }
     finally { setWorking(false); }
   }
