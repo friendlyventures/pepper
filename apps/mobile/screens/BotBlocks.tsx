@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, DeviceEventEmitter, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
@@ -23,7 +23,7 @@ export function BotBlocks(props: BotBlocksProps) {
 function Controls(props: BotBlocksProps) {
   const c = colorsById[useAppearance().active];
   const form = useBotBlocks(props);
-  return <View style={s.stack}>
+  return <View style={s.stack} onTouchStart={desktop ? cancelHeadlineClick : undefined}>
     {props.blocks.map((block, i) => <React.Fragment key={itemKey(block, i)}>
       {block.type === 'article' && props.blocks[i - 1]?.type === 'article' &&
         <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />}
@@ -163,15 +163,20 @@ function Picture({ raw, alt, c, layout }: {
       { aspectRatio: ratio, backgroundColor: c.panel }]} />;
 }
 
+// The Mac has a single active reader. Another click, leaving the reader
+// or selecting a word must retire any pending single click.
+let pendingHeadline: { id: string; cancel: () => void } | undefined;
+function cancelHeadlineClick() {
+  pendingHeadline?.cancel();
+  pendingHeadline = undefined;
+}
+
 function ArticleTitle({ open, ...props }: TextProps & { open?: () => void }) {
   const id = React.useId();
-  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  function cancel() {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-  }
   const enabled = !!open;
-  React.useEffect(() => cancel, [enabled]);
+  React.useLayoutEffect(() => () => {
+    if (pendingHeadline?.id === id) cancelHeadlineClick();
+  }, [id, enabled]);
   if (!open) return <Readable {...props} accessibilityRole="header" />;
   // A native long press owns text selection. Registering the handler also
   // tells Pressability not to open the link on release after a long press.
@@ -181,10 +186,15 @@ function ArticleTitle({ open, ...props }: TextProps & { open?: () => void }) {
   // AppKit cancels a drag before releasing the mouse. Leave time for the
   // second click in a word selection to cancel the first activation too.
   return <Pressable nativeID={`pepper-bot-headline-${id}`} accessibilityRole="link" accessibilityLabel={String(props.children)}
-    focusable onTouchStart={cancel} onAccessibilityTap={open}
+    focusable onAccessibilityTap={open}
     onPress={event => {
+      cancelHeadlineClick();
       if ('key' in event.nativeEvent) return open();
-      timer.current = setTimeout(open, NativeModules.MacWindow?.doubleClickIntervalMs ?? 500);
+      const blur = DeviceEventEmitter.addListener('PepperWindowKey', focused => {
+        if (!focused) cancelHeadlineClick();
+      });
+      const timer = setTimeout(open, NativeModules.MacWindow?.doubleClickIntervalMs ?? 500);
+      pendingHeadline = { id, cancel: () => { clearTimeout(timer); blur.remove(); } };
     }} style={s.hand}>
     <Text {...props} testID="pepper-bot-headline" selectable accessible={false} style={[props.style, s.hand]} />
   </Pressable>;
@@ -194,7 +204,10 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
   const { featured, image, title, source, description, url } = block;
   const host = linkHost(url);
   const hero = !!(featured && image);
-  const open = host && url ? () => void form.press(path, { type: 'link', label: title, url }) : undefined;
+  const open = host && url ? () => {
+    cancelHeadlineClick();
+    void form.press(path, { type: 'link', label: title, url });
+  } : undefined;
   const art = image && <Picture raw={image} layout={featured ? 'lead' : 'thumb'} c={c} />;
   const frame = featured ? s.leadFrame : s.thumbnail;
   const photo = art && (open ?
