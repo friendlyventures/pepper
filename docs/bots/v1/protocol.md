@@ -477,7 +477,7 @@ Negotiate `ui.tiles.v1` to illustrate ordinary buttons and let people filter a g
 {"type":"grid","browse":"trip","blocks":[{"type":"button","label":"Basil","actionId":"get.1","tile":{"checked":false,"detail":"3 bunches","icon":"🌿"}}]}
 ```
 
-Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask contains 48 × 48 two-bit alpha values in row order, high bits first. Encode all 576 bytes as 768 standard base64 characters. The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
+Use a unique control ID for `browse` and include only tile buttons in that grid. The optional `tile` fields are `checked` (boolean), `detail` (128 UTF-8 bytes), `icon` (32 UTF-8 bytes) and either an [inline JPEG](#building-a-view) in `image` or a theme-tinted `mask`. A mask covers exactly 120 × 120 pixels in row order. Each byte describes a run of identical pixels. The high two bits set opacity to 0, ⅓, ⅔ or 1. Add one to the low six bits to get the run length (1–64). Runs may cross row boundaries and must cover exactly 14,400 pixels. Encode at most 2,304 bytes using standard padded base64 (300–3,072 characters). The existing view limits apply. Keep the label useful without artwork and supply a meaningful text fallback for older clients.
 
 ## Events
 
