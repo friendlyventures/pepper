@@ -1,6 +1,21 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'conversation-mutes',
+    builds: { ios: '1.1.20 · Internal TestFlight build 39', android: '1.1.20 · Google Play internal build 29', mac: '1.1.47', windows: '1.1.43', linux: '1.1.20' },
+    changes: [
+      'Press and hold or right-click a chat to mute a contact, group or bot for an hour, eight hours, a day, a week or until you unmute it.',
+      'Muted chats still show unread messages. Their mentions, replies, reactions and bot notices stay quiet. Calls still ring.',
+      'On desktop, press Enter or Return to open a web link when Pepper asks. Escape still cancels.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'synced-mutes', builds: { node: '1.1.15' },
+    changes: [
+      'Your mute settings follow you across paired devices with the latest apps. Offline changes sync when you reconnect.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'in-app-browser',
     builds: { ios: '1.1.19 · Internal TestFlight build 38', android: '1.1.19 · Google Play internal build 28', mac: '1.1.46', windows: '1.1.42', linux: '1.1.19' },
     changes: [
