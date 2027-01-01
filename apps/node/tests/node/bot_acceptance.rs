@@ -1224,7 +1224,7 @@ async fn post_before_first_contact() -> Result<()> {
     ensure!(
         defaults
             == json!({"revision":revision,"directMessages":true,
-        "ownerAlerts":true,"groupMode":"all","groups":[]})
+        "personalApps":false,"ownerAlerts":true,"groupMode":"all","groups":[]})
     );
     let (group, edit, destination) = authorize_group(&admin, &pilot).await?;
     let detail = pilot.detail(&admin).await?;
@@ -1353,7 +1353,7 @@ async fn post_before_first_contact() -> Result<()> {
     ensure!(
         selected
             == json!({"revision":revision+1,"directMessages":false,
-        "ownerAlerts":false,"groupMode":"selected","groups":[group]})
+        "personalApps":false,"ownerAlerts":false,"groupMode":"selected","groups":[group]})
     );
     let mut stale = defaults;
     stale["id"] = json!(pilot.bot);

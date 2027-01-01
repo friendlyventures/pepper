@@ -104,6 +104,10 @@ fn connect(data: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS bot_policies (
             bot TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE, policy TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS bot_personal_apps (
+            bot TEXT PRIMARY KEY REFERENCES bot_policies(bot) ON DELETE CASCADE,
+            revision INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS pilot_bots (
             bot TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE
         );
@@ -367,6 +371,8 @@ impl Hub {
             .lock()
             .expect("account registry")
             .insert(id, db.downgrade());
+        // A worker may already have a snapshot without this archive.
+        self.notify_bots();
         Ok(())
     }
 

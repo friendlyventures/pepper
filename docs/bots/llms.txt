@@ -7,6 +7,8 @@
 - [Your first bot](https://docs.peppermessenger.com/bots/v1/start.md): Create a bot, run the sample, manage access and share it with other nodes.
 - [Examples](https://docs.peppermessenger.com/bots/v1/examples.md): Run Python and Rust workers and test them offline.
 - [Protocol reference](https://docs.peppermessenger.com/bots/v1/protocol.md): Connect, authenticate, handle events, send replies and updates, and recover from interruptions.
+- [Personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps): Negotiate ui.personal.v1, route one app per authorized local account and handle revocation. Store data by trusted node, botId and senderId. Use only current targets.
+- [Runnable Python app](https://peppermessenger.com/bots/apps#run): Test with a dedicated bot and synthetic accounts.
 
 ## Protocol v1
 

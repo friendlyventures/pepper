@@ -1790,6 +1790,129 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn personal_app_push_and_paired_state_are_bound_to_one_live_account() -> Result<()> {
+        use crate::store::bot_messages::tests::{connect, fixture};
+        let (root, mut owner, hub, first) = fixture()?;
+        let bot = first.id;
+        let peer = bot.to_string();
+        drop(first);
+        let mut guest = Store::open(&root.path().join("reader"), Some("Reader"))?;
+        guest.bots = Some(hub.clone());
+        let mut access = hub.access(bot)?;
+        access.personal_apps = true;
+        hub.set_access(bot, access)?;
+        let session = connect(&hub, bot)?;
+        owner.sync_bots()?;
+        assert!(guest.personal_ui_account(bot)?.is_none());
+        hub.admin(
+            "assign",
+            json!({"id":bot,"people":[guest.account.id],"assigned":true}),
+            &[hub.owner(), guest.account.id],
+        )?;
+        let mut wake = hub.subscribe();
+        guest.sync_bots()?;
+        assert!(wake.has_changed()?);
+        wake.borrow_and_update();
+        guest.sync_bots()?;
+        assert!(!wake.has_changed()?);
+        let (_, host_target) = owner.personal_ui_account(bot)?.unwrap();
+        let (sender, target) = guest.personal_ui_account(bot)?.unwrap();
+        let phone = guest.test_device()?;
+        let laptop = guest.test_device()?;
+        guest.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: false,
+                inbox: true,
+            },
+        )?;
+        // Reusing worker view and request keys must never join two readers.
+        let mut tab = json!({"id":"feeds","title":"Feeds","surface":"tab","appOnly":true,
+            "cursor":12,"fallback":"Feeds","blocks":[{"type":"text","text":"Host"}]});
+        let publish = &"a".repeat(64);
+        owner.publish_ui(&session, publish, &host_target, &tab, false)?;
+        tab["blocks"][0]["text"] = json!("Reader");
+        let rev = guest.publish_ui(&session, publish, &target, &tab, false)?;
+        let guest_id = guest.ui_device_views(&peer)?[0]["id"].clone();
+        let seen = || {
+            serde_json::from_value(json!({"action":"seen","peer":peer,
+            "id":guest_id,"revision":rev}))
+        };
+        assert!(
+            owner
+                .bot_ui_request(&owner.test_device()?, seen()?)
+                .is_err()
+        );
+        assert!(
+            guest
+                .submit(bot, Uuid::new_v4(), "Hidden".into(), None)
+                .is_err()
+        );
+        guest.bot_ui_request(&phone, seen()?)?;
+        let page = guest.bot_ui_request(
+            &laptop,
+            serde_json::from_value(json!({"action":"sync","peer":peer}))?,
+        )?;
+        assert_eq!(page["selected"], guest_id);
+        assert_eq!(page["views"][0]["seenCursor"], 12);
+        assert_eq!(page["views"][0]["blocks"][0]["text"], "Reader");
+        assert_eq!(guest.next_personal_seen(bot)?.unwrap()["target"], target);
+        let host = owner.ui_device_views(&peer)?;
+        assert_eq!(host[0]["seenCursor"], 0);
+        assert_eq!(host[0]["blocks"][0]["text"], "Host");
+
+        guest.publish_app_notice(
+            &session,
+            &"b".repeat(64),
+            &target,
+            &json!({"noticeFor":"feeds","text":"Fresh story"}),
+            true,
+        )?;
+        let time = now() + 100;
+        guest.reconcile_bot_ui_alerts(time)?;
+        let mut job = guest.next_app_push(time, &[])?.unwrap();
+        if job.badge_only {
+            finish(&guest.db, job, 204, time)?;
+            job = guest.next_app_push(time, &[])?.unwrap();
+        }
+        let preview = open_preview(&job.body())?;
+        assert_eq!(preview["body"], "Fresh story");
+        let tag = preview["botTag"].as_str().unwrap();
+        assert_eq!(guest.open_bot_alert(&phone, tag)?.unwrap().1, guest_id);
+        finish(&guest.db, job, 503, time)?;
+        // Even a rapid unblock before the failed delivery retries must
+        // invalidate the old grant, push locator and offline acknowledgements.
+        wake.borrow_and_update();
+        guest.block_bot(bot, true)?;
+        assert!(wake.has_changed()?);
+        assert!(guest.personal_ui_account(bot)?.is_none());
+        guest.block_bot(bot, false)?;
+        let (current_sender, current) = guest.personal_ui_account(bot)?.unwrap();
+        assert_eq!(sender, current_sender);
+        assert_ne!(target, current);
+        assert!(
+            guest
+                .publish_ui(&session, publish, &target, &tab, false)
+                .is_err()
+        );
+        guest.publish_ui(&session, &"c".repeat(64), &current, &tab, false)?;
+        assert!(guest.bot_ui_request(&laptop, seen()?).is_err());
+        assert!(guest.next_personal_seen(bot)?.is_none());
+        assert!(guest.open_bot_alert(&phone, tag)?.is_none());
+        guest.reconcile_bot_ui_alerts(time + 10_000)?;
+        assert!(
+            guest
+                .next_app_push(time + 10_000, &[])?
+                .is_none_or(|j| j.badge_only)
+        );
+        assert_eq!(owner.ui_device_views(&peer)?, host);
+        Ok(())
+    }
+
+    #[test]
     fn bot_ui_only_opens_for_the_subscribed_device_while_access_is_live() -> Result<()> {
         let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
         let phone = store.test_device()?;

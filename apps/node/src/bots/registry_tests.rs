@@ -3,6 +3,84 @@ use iroh::SecretKey;
 use serde_json::json;
 
 #[test]
+fn personal_app_grants_follow_the_assignment_and_current_policy() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let owner = SecretKey::generate().public();
+    let guest = SecretKey::generate().public();
+    let open = || Hub::open(tmp.path(), owner, "Owner", vec![]);
+    let hub = open()?;
+    let created = hub.admin(
+        "create",
+        json!({"requestId":Uuid::new_v4(),"name":"Reader","description":""}),
+        &[],
+    )?;
+    let bot = serde_json::from_value(created["id"].clone())?;
+    let assign = |hub: &Hub, person: EndpointId, assigned: bool| {
+        hub.admin(
+            "assign",
+            json!({"id":bot,"people":[person],"assigned":assigned}),
+            &[owner, guest],
+        )
+    };
+    assign(&hub, owner, true)?;
+    assign(&hub, guest, true)?;
+    let target = |hub: &Hub, person| hub.personal_target(person, bot, "current");
+    let original = target(&hub, owner)?.unwrap();
+    assert_eq!(target(&hub, guest)?, None);
+    let mut policy = hub.access(bot)?;
+    policy.personal_apps = true;
+    let mut policy = hub.set_access(bot, policy)?;
+    assert_eq!(target(&hub, owner)?.as_ref(), Some(&original));
+    let before = target(&hub, guest)?.unwrap();
+    policy.personal_apps = false;
+    let mut policy = hub.set_access(bot, policy)?;
+    assert_eq!(target(&hub, guest)?, None);
+    policy.personal_apps = true;
+    let mut policy = hub.set_access(bot, policy)?;
+    assert_ne!(target(&hub, guest)?.unwrap(), before);
+    assert_eq!(target(&hub, owner)?.as_ref(), Some(&original));
+    policy.owner_alerts = false;
+    hub.set_access(bot, policy)?;
+    assert_eq!(target(&hub, owner)?, None);
+    let first = target(&hub, guest)?.unwrap();
+    assert!(first.starts_with("cnp_") && first.len() == 36);
+    drop(hub);
+    let hub = open()?;
+    assert_eq!(target(&hub, guest)?.as_ref(), Some(&first));
+    let detail = hub.admin("detail", json!({"id":bot}), &[])?;
+    let session = hub
+        .authenticate(detail["token"].as_str().unwrap(), "direct")
+        .unwrap();
+    drop(hub.personal_grant(&session, guest, &first, "current")?);
+    assert!(
+        hub.personal_grant(&session, owner, &first, "current")
+            .is_err()
+    );
+    assert!(hub.personal_grant(&session, guest, &first, "new").is_err());
+    assign(&hub, guest, false)?;
+    assert_eq!(target(&hub, guest)?, None);
+    assign(&hub, guest, true)?;
+    assert_ne!(target(&hub, guest)?.unwrap(), first);
+    assert!(
+        hub.personal_grant(&session, guest, &first, "current")
+            .is_err()
+    );
+
+    // Editing the host policy on an earlier node must neither reject the
+    // policy blob nor carry over consent to share apps on a later upgrade.
+    let db = Connection::open(tmp.path().join("bots.sqlite"))?;
+    let policy: String = db.query_row("SELECT policy FROM bot_policies", [], |r| r.get(0))?;
+    let mut old: serde_json::Value = serde_json::from_str(&policy)?;
+    assert!(old.get("personalApps").is_none());
+    old["revision"] = json!(old["revision"].as_i64().unwrap() + 1);
+    old["ownerAlerts"] = json!(true);
+    db.execute("UPDATE bot_policies SET policy=?", [old.to_string()])?;
+    assert_eq!(target(&hub, guest)?, None);
+    assert!(target(&hub, owner)?.is_some());
+    Ok(())
+}
+
+#[test]
 fn bot_admin_tokens_survive_restart_but_not_revocation_or_stale_database_restore() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();

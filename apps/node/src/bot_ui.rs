@@ -106,9 +106,26 @@ struct Destination {
     name: String,
     scope: String,
     member: String,
+    personal: Option<Personal>,
+}
+
+struct Personal {
+    target: String,
+    revision: String,
+    owner: bool,
 }
 
 impl Store {
+    pub(crate) fn personal_ui_account(&self, bot: EndpointId) -> Result<Option<(String, String)>> {
+        match self.ui_destination(bot, "owner", None) {
+            Ok(dest) => Ok(dest
+                .personal
+                .map(|p| (self.bot_references(bot, self.account.id, None).1, p.target))),
+            Err(err) if err.is::<Denied>() => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     // The bot registry and group seats have independent revocation epochs.
     // Include the specific posting destination as it can be rotated in place.
     fn ui_destination(
@@ -117,28 +134,40 @@ impl Store {
         dest: &str,
         actor: Option<EndpointId>,
     ) -> Result<Destination> {
-        self.require_hosted_bot(bot)?;
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
+        if dest != "owner" {
+            self.require_hosted_bot(bot)?;
+        }
         let profile = hub
             .profile(bot)?
             .filter(|p| matches!(p.status.as_str(), "connected" | "offline"))
             .ok_or(Denied::BotUnavailable)?;
         let (epoch, assignment) = hub.epoch(self.account.id, bot)?;
+        // "owner" on disk denotes the direct lane in *this* account's archive.
+        // Keep the existing owner's view identities, receipts and read cursors.
+        // Only ui_target accepts a worker-supplied destination.
         if dest == "owner" {
-            let access = hub.access(bot)?;
             ensure!(
-                access.direct_messages
-                    && access.owner_alerts
-                    && actor.is_none_or(|a| a == self.account.id),
+                !self.is_deleted()? && actor.is_none_or(|a| a == self.account.id),
                 Denied::BotUnavailable
             );
             let revision = self.bot_access_revision(bot)?;
+            let target = hub
+                .personal_target(self.account.id, bot, &revision)?
+                .ok_or(Denied::BotUnavailable)?;
+            // A registry change between deriving a target and validating this
+            // archive must not pair the new grant with the previous scope.
             self.check_bot_revision(bot, &revision)?;
             return Ok(Destination {
                 peer: bot.to_string(),
                 name: profile.name,
                 scope: format!("{epoch}:{assignment}:{revision}"),
                 member: String::new(),
+                personal: Some(Personal {
+                    target,
+                    revision,
+                    owner: self.account.id == hub.owner(),
+                }),
             });
         }
         let (peer,grant):(String,String)=self.db.query_row(
@@ -164,6 +193,7 @@ impl Store {
             name: profile.name,
             scope: format!("{epoch}:{grant}:{dest}"),
             member,
+            personal: None,
         })
     }
 
@@ -179,6 +209,17 @@ impl Store {
         target: &str,
         open: bool,
     ) -> Result<(String, Option<EndpointId>, Destination)> {
+        if target.starts_with("cnp_") {
+            ensure!(!open, Denied::Invalid);
+            let live = self.ui_destination(bot, "owner", None)?;
+            ensure!(
+                live.personal.as_ref().is_some_and(|p| p.target == target),
+                Denied::BotUnavailable
+            );
+            return Ok(("owner".into(), None, live));
+        }
+        // The owner alias and transient actor grants belong to the host only.
+        self.require_hosted_bot(bot)?;
         if target == "owner" || target.starts_with("cng_") {
             ensure!(!open, Denied::Invalid);
             return Ok((
@@ -227,15 +268,8 @@ impl Store {
     }
 
     // A group declaration advertises capability only. The creator's choice
-    // governs that group independently of this bot's owner conversation.
+    // governs that group independently of each account's direct conversation.
     pub(crate) fn app_only_tab(&self, bot: EndpointId) -> Result<Option<String>> {
-        if self
-            .bots
-            .as_ref()
-            .is_none_or(|h| h.owner() != self.account.id)
-        {
-            return Ok(None);
-        }
         match self.ui_destination(bot, "owner", None) {
             Ok(live) => self.declared_app_tab(bot, &live),
             Err(err) if err.is::<Denied>() => Ok(None),
@@ -328,6 +362,12 @@ impl Store {
         ensure!(!archive || target == "owner", Denied::Invalid);
         let open = view["open"] == true;
         let (dest, actor, live) = self.ui_target(bot, target, open)?;
+        if target.starts_with("cnp_") {
+            ensure!(
+                view["surface"] == "tab" || view.get("noticeFor").is_some(),
+                Denied::Invalid
+            );
+        }
         ensure!(actor.is_none() || view["surface"] != "tab", Denied::Invalid);
         let who = actor.map(|a| a.to_string()).unwrap_or_default();
         let payload = digest(&serde_json::to_vec(&(
@@ -345,6 +385,9 @@ impl Store {
             )
             .optional()?;
         if let Some((expected, rev)) = prior {
+            if let Some(p) = &live.personal {
+                drop(hub.personal_grant(session, self.account.id, &p.target, &p.revision)?);
+            }
             ensure!(expected == payload, Denied::Conflict);
             return Ok(rev);
         }
@@ -465,13 +508,13 @@ impl Store {
                params![id,bot.to_string(),live.peer,who,surface,key,body,revision,stamp/1000,live.scope,live.member,dest,notify,stamp])?;
             if let Some(feedback) = view.get("feedback") {
                 // The opaque actor grant and the echoed request must identify the
-                // same action. The owner target is already bound to one actor.
-                ensure!(actor.is_some() || target == "owner", Denied::Invalid);
+                // same action. A direct target is already bound to one actor.
+                ensure!(actor.is_some() || live.personal.is_some(), Denied::Invalid);
                 let consumed = tx.execute(
                     "INSERT OR IGNORE INTO bot_ui_feedback
                  SELECT event,?,?,created+60000 FROM bot_ui_actions WHERE actor=? AND request=?
                  AND bot=? AND peer=? AND destination=? AND scope=? AND member=?
-                 AND created>? AND created<=? AND (?='owner' OR grant_digest=?)",
+                 AND created>? AND created<=? AND (? OR grant_digest=?)",
                     params![
                         id,
                         revision,
@@ -484,7 +527,7 @@ impl Store {
                         live.member,
                         stamp - 60_000,
                         stamp,
-                        target,
+                        actor.is_none(),
                         digest(target.as_bytes())
                     ],
                 )?;
@@ -528,8 +571,8 @@ impl Store {
         )?;
         tx.execute("DELETE FROM bot_ui_requests WHERE rowid IN (SELECT rowid FROM bot_ui_requests WHERE bot=? ORDER BY rowid DESC LIMIT -1 OFFSET 16384)",[bot.to_string()])?;
         // Lock only at commit, after every operation that can consult the registry.
-        if dest == "owner" {
-            let _grant = hub.owner_alert_grant(session)?;
+        if let Some(p) = live.personal {
+            let _grant = hub.personal_grant(session, self.account.id, &p.target, &p.revision)?;
             tx.commit()?;
         } else {
             let _grant = hub.worker_grant(session)?;
@@ -689,7 +732,7 @@ impl Store {
         let event = Uuid::new_v4().to_string();
         let token = self.ui_grant(&event);
         let (chat, sender) = self.bot_references(bot, actor, (dest != "owner").then_some(peer));
-        let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":dest=="owner",
+        let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":live.personal.is_some_and(|p| p.owner),
             "chatId":chat,"senderId":sender,"viewId":view["id"],"surface":view["surface"],
             "revision":action.revision,"actionId":action.action_id,"fields":action.fields});
         if let Some(seen) = seen {
@@ -724,7 +767,7 @@ impl Store {
         Ok(())
     }
 
-    // Called only in the owner's seen transaction after a real advance.
+    // Called only in the account's seen transaction after a real advance.
     // A receipt for an older in-flight event cannot delete its replacement.
     pub(crate) fn ui_queue_seen(
         &self,
@@ -755,11 +798,23 @@ impl Store {
     }
 
     pub(crate) fn next_ui_seen(&self, bot: EndpointId) -> Result<Option<Value>> {
+        self.ui_seen_frame(bot, false)
+    }
+
+    pub(crate) fn next_personal_seen(&self, bot: EndpointId) -> Result<Option<Value>> {
+        self.ui_seen_frame(bot, true)
+    }
+
+    fn ui_seen_frame(&self, bot: EndpointId, personal: bool) -> Result<Option<Value>> {
         let live = match self.ui_destination(bot, "owner", None) {
             Ok(dest) => dest,
             Err(err) if err.is::<Denied>() => return Ok(None),
             Err(err) => return Err(err),
         };
+        let account = live.personal.ok_or(Denied::BotUnavailable)?;
+        if !personal && !account.owner {
+            return Ok(None);
+        }
         let entry = self
             .db
             .query_row(
@@ -770,26 +825,39 @@ impl Store {
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
-                        json!({"type":"event","kind":"seen","owner":true,
+                        json!({"type":"event","kind":"seen","owner":account.owner,
               "eventId":r.get::<_,String>(1)?,"viewId":r.get::<_,String>(2)?,
               "revision":r.get::<_,i64>(3)?,"seenCursor":r.get::<_,i64>(4)?}),
                     ))
                 },
             )
             .optional()?;
-        if let Some((id, frame)) = entry
+        if let Some((id, mut frame)) = entry
             && self.ui_approved(&live.peer, &id)?
         {
+            if personal {
+                frame["target"] = json!(account.target);
+                frame["senderId"] = json!(self.bot_references(bot, self.account.id, None).1);
+            }
             return Ok(Some(frame));
         }
         Ok(None)
     }
 
     pub(crate) fn next_ui_action(&self, bot: EndpointId) -> Result<Option<Value>> {
-        if self
-            .bots
-            .as_ref()
-            .is_none_or(|h| h.owner() != self.account.id)
+        self.ui_action_frame(bot, false)
+    }
+
+    pub(crate) fn next_personal_action(&self, bot: EndpointId) -> Result<Option<Value>> {
+        self.ui_action_frame(bot, true)
+    }
+
+    fn ui_action_frame(&self, bot: EndpointId, personal: bool) -> Result<Option<Value>> {
+        if !personal
+            && self
+                .bots
+                .as_ref()
+                .is_none_or(|h| h.owner() != self.account.id)
         {
             return Ok(None);
         }
@@ -824,7 +892,11 @@ impl Store {
                 Ok(live) if live.scope == scope && live.member == member => {
                     let mut frame: Value = serde_json::from_str(&body)?;
                     frame["requestId"] = json!(request);
-                    frame["actorGrant"] = json!(self.ui_grant(&event));
+                    if personal && let Some(account) = live.personal {
+                        frame["target"] = json!(account.target);
+                    } else {
+                        frame["actorGrant"] = json!(self.ui_grant(&event));
+                    }
                     return Ok(Some(frame));
                 }
                 Err(e) if !e.is::<Denied>() => return Err(e),

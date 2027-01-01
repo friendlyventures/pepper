@@ -14,7 +14,8 @@ async function admin(t) {
   const destinationId = 'cng_' + 'c'.repeat(32);
   const relays = ['https://relay.example.org/'];
   const groups = [], assignments = [], calls = [];
-  const policy = { revision: 0, directMessages: true, ownerAlerts: true, groupMode: 'all', groups: [] };
+  const people = [{ name: 'Owner', owner: true, id: nodeId, role: 'owner' }];
+  const policy = { revision: 0, directMessages: true, ownerAlerts: true, personalApps: false, groupMode: 'all', groups: [] };
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -37,7 +38,15 @@ async function admin(t) {
       Object.assign(policy, update, { revision: policy.revision + 1 });
       return route.fulfill({ json: policy });
     }
-    if (action === 'assign') assignments.push({ bot: body.id, person: body.people[0] });
+    if (action === 'assign') {
+      for (const person of body.people) {
+        if (body.assigned) assignments.push({ bot: body.id, person });
+        else {
+          const index = assignments.findIndex(a => a.person === person && a.bot === body.id);
+          if (index >= 0) assignments.splice(index, 1);
+        }
+      }
+    }
     if (action === 'create-group') groups.push({ group: 'private', name: body.name, grant: null, destinationId: null });
     if (action === 'add-group-bot') groups[0].grant = 'membership';
     if (action === 'cancel-group-contact') {
@@ -55,7 +64,7 @@ async function admin(t) {
     }
     const result = {
       list: { name: 'Untrusted node', bots: [bot], actorId: nodeId, role: 'owner', version: '1.0.0',
-        people: [{ name: 'Owner', owner: true, id: nodeId, role: 'owner' }], assignments },
+        people, assignments },
       link: { link: 'https://example.org/bot' },
       detail: { nodeId, bot, token: 'cn_do_not_copy', relays },
       status: { bot }, groups: { groups }, 'create-group': { group: 'private' },
@@ -68,7 +77,7 @@ async function admin(t) {
   const confirm = name => click(name, page.getByRole('dialog'));
   const clipboard = () => page.evaluate(() => window.copied);
   t.after(() => assert.deepEqual(errors, []));
-  return { page, click, confirm, clipboard, nodeId, bot, destinationId, relays, groups, calls, policy };
+  return { page, click, confirm, clipboard, nodeId, bot, destinationId, relays, groups, calls, policy, people };
 }
 
 test('bot editor keeps transparent pixels within the node portrait budget', async t => {
@@ -123,7 +132,7 @@ test('access limits are independent and group setup stays out of general instruc
   await confirm('Save access');
   await page.getByText('Blocked by bot access').waitFor();
   const writes = () => calls.filter(c => c.action === 'set-bot-access').map(c => c.body);
-  assert.deepEqual(writes(), [{ id: bot.id, revision: 0, directMessages: false, ownerAlerts: true,
+  assert.deepEqual(writes(), [{ id: bot.id, revision: 0, directMessages: false, ownerAlerts: true, personalApps: false,
     groupMode: 'selected', groups: ['future'] }]);
   assert.equal(await page.getByText('Copy destination ID').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Allow updates' }).count(), 0);
@@ -138,7 +147,7 @@ test('access limits are independent and group setup stays out of general instruc
   await dialog.getByLabel(/No groups/).check();
   await confirm('Save access');
   await page.getByText(/Group access is off/).waitFor();
-  assert.deepEqual(writes()[1], { id: bot.id, revision: 1, directMessages: false, ownerAlerts: false,
+  assert.deepEqual(writes()[1], { id: bot.id, revision: 1, directMessages: false, ownerAlerts: false, personalApps: false,
     groupMode: 'none', groups: [] });
   assert.equal(calls.some(c => ['group-posting', 'add-group-bot', 'assign'].includes(c.action)), false);
 
@@ -153,6 +162,41 @@ test('access limits are independent and group setup stays out of general instruc
   assert.ok(await dialog.getByLabel(/No groups/).isChecked());
   assert.equal(writes().length, 3);
   assert.equal(calls.filter(c => c.action === 'detail').length, 1);
+});
+
+test('personal apps need explicit access and only the chosen local contacts', async t => {
+  const { page, click, confirm, bot, calls, policy, people } = await admin(t);
+  const guest = { name: 'Aster', owner: false, role: 'member', id: 'd'.repeat(64) };
+  people.push(guest, { ...guest, name: 'Vale', id: 'e'.repeat(64) });
+  Object.assign(policy, { ownerAlerts: false, groupMode: 'none' });
+  await page.goto('http://localhost/admin#bots/' + bot.id);
+  const dialog = page.getByRole('dialog');
+  const apps = dialog.getByLabel(/Personal apps/);
+  await click('Edit access');
+  assert.equal(await apps.isChecked(), false);
+  await apps.check();
+  await confirm('Save access');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(calls.filter(c => c.action === 'set-bot-access').map(c => c.body), [
+    { id: bot.id, revision: 0, directMessages: true, personalApps: true, ownerAlerts: false, groupMode: 'none', groups: [] },
+  ]);
+  assert.equal(calls.some(c => c.action === 'assign'), false);
+  await click('Add to contacts');
+  await dialog.getByLabel(/Aster/).check();
+  await confirm('Add');
+  await click('Remove from contacts');
+  await confirm('Remove');
+  await click('Edit access');
+  assert.deepEqual(calls.filter(c => c.action === 'assign').map(c => c.body), [
+    { id: bot.id, people: [guest.id], assigned: true },
+    { id: bot.id, people: [guest.id], assigned: false },
+  ]);
+  assert.ok(await apps.isChecked());
+  await dialog.getByLabel(/Direct messages/).uncheck();
+  assert.ok(await apps.isDisabled());
+  await confirm('Save access');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(policy.personalApps, false);
 });
 
 test('set up a group before the first connection and copy only public configuration', async t => {

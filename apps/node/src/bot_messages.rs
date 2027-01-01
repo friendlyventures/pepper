@@ -287,6 +287,7 @@ impl Store {
         let me = self.account.id;
         let profiles = hub.profiles(me)?;
         let tx = self.db.unchecked_transaction()?;
+        let mut access_changed = false;
         let current = tx
             .prepare("SELECT id FROM bot_contacts UNION SELECT bot FROM bot_events")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -298,7 +299,7 @@ impl Store {
                 .any(|p| p.id == bot && p.status != "removed");
             if !assigned {
                 super::drafts::clear(&tx, &id)?;
-                tx.execute("DELETE FROM bot_access WHERE id=?", [&id])?;
+                access_changed |= tx.execute("DELETE FROM bot_access WHERE id=?", [&id])? > 0;
                 tx.execute(
                     "UPDATE bot_contacts SET assigned=0,status='removed' WHERE id=? AND assigned",
                     [&id],
@@ -347,11 +348,11 @@ impl Store {
                     OR description<>excluded.description OR status<>excluded.status",
                 params![id,p.name,p.operator,p.description,p.status])?;
             let (epoch, assignment) = hub.epoch(me, p.id)?;
-            tx.execute(
+            access_changed |= tx.execute(
                 "INSERT INTO bot_access(id,epoch,assignment,revision) VALUES(?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,assignment=excluded.assignment,
                  revision=excluded.revision WHERE epoch<>excluded.epoch OR assignment<>excluded.assignment",
-                params![id,epoch,assignment,new_token()?])?;
+                params![id,epoch,assignment,new_token()?])? > 0;
             tx.execute(
                 "INSERT INTO portraits(id,version,photo) VALUES(?,?,?)
                 ON CONFLICT(id) DO UPDATE SET version=excluded.version,photo=excluded.photo
@@ -360,16 +361,21 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        // The registry wake may reach a worker before this account has
+        // installed its new assignment. Only wake again for committed changes.
+        if access_changed {
+            hub.notify_bots();
+        }
         self.sync_group_bots()
     }
 
     pub(crate) fn block_bot(&mut self, id: EndpointId, blocked: bool) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE bot_access SET revision=? WHERE id=? AND EXISTS(
             SELECT 1 FROM bot_contacts c WHERE c.id=bot_access.id AND c.blocked<>?)",
             params![new_token()?, id.to_string(), blocked],
-        )?;
+        )? > 0;
         ensure!(
             tx.execute(
                 "UPDATE bot_contacts SET blocked=? WHERE id=? AND assigned",
@@ -385,6 +391,9 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        if changed && let Some(hub) = &self.bots {
+            hub.notify_bots();
+        }
         Ok(())
     }
 
@@ -1230,7 +1239,7 @@ pub(crate) mod tests {
 
     // The registry runs in a different database. Drive it independently to
     // exercise permission changes even if no refresh reached this archive.
-    fn connect(hub: &Hub, bot: EndpointId) -> Result<crate::bots::Session> {
+    pub(crate) fn connect(hub: &Hub, bot: EndpointId) -> Result<crate::bots::Session> {
         let detail = hub.admin("detail", json!({"id":bot}), &[hub.owner()])?;
         Ok(hub
             .authenticate(detail["token"].as_str().unwrap(), "direct")

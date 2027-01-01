@@ -98,6 +98,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `ui.v1` | Request `ui.v1` to [publish views and receive actions](#publishing-an-interface). |
 | `ui.apps.v1` | With `ui.v1`, add [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
 | `ui.activity.v1` | With both UI capabilities, add [read positions, local segments and tab notices](#tab-activity). |
+| `ui.personal.v1` | With all three UI capabilities, receive [account routes](#accounts) for private tabs and notices. |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
@@ -106,6 +107,64 @@ For example, to receive reactions and manage group posts, send this instead of t
 
 ```json
 {"type":"auth","token":"pepper_demo_only_1","capabilities":["reactions","edit","delete"]}
+```
+
+## Personal apps
+
+One worker can give each assigned local account a separate app. Imagine two hikers opening Scout. One watches a trail and sees a detour on both their phone and laptop. The other still sees the trail list. Their devices need no individual registration with the worker.
+
+### Enable access
+
+On Pepper Node 1.1.16 or later, the host can [enable Personal apps](https://docs.peppermessenger.com/bots/v1/start.html#personal-apps). Each eligible account must be assigned under **Contacts**, have access to direct messages and leave the bot unblocked. The owner requires **Owner alerts**. Other accounts on that same node require **Personal apps**, which starts off. A group invitation or imported contact cannot grant app access.
+
+Request all four capabilities. Check for all four in `ready` on each connection before waiting for accounts. If any are missing, stop the personal app. Never substitute `owner` or a group destination.
+
+```json
+{"type":"auth","token":"pepper_demo_only_1","capabilities":["ui.v1","ui.apps.v1","ui.activity.v1","ui.personal.v1"]}
+```
+
+### Accounts
+
+The node sends `accounts` immediately after `ready` and again whenever eligibility changes. Saving a changed access policy disconnects the worker. After confirming the change, reconnect and wait for a fresh snapshot. Each frame **replaces the entire list**, even when empty. It includes only accounts authorized for this bot. The order can change. Read snapshots even while waiting for a publication receipt or an acknowledgment. An `accounts` frame has no event ID and needs no response.
+
+```json
+{
+  "type": "accounts",
+  "accounts": [
+    {"senderId":"hiker1","target":"cnp_0123456789abcdef0123456789abcdef","owner":true},
+    {"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","owner":false}
+  ]
+}
+```
+
+- **Identity.** Within a trusted node, key the worker’s data by `(botId, senderId)`. The opaque sender ID matches the account’s direct messages. Devices paired to one account share it. Never choose an account by list position, display name or form input.
+- **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. It cannot send arbitrary messages, keyboards, photos or group posts.
+- **Revocation.** If a row disappears or its target changes, cancel work for the retired target, including unsent alerts and retries. Discard its live revisions. If the same sender later returns, use a new publication with the current route. Never replay a pending alert or move a request to another route. Receipts cover the original target and grant. Even switching from `owner` to the same owner’s `cnp_` route requires a fresh request ID. A stale target can produce `rejected` with `forbidden`.
+
+### Follow a tap
+
+Here Scout publishes a page for just the second hiker. Both accounts can use the view ID `trails`. Keep revisions, cursor, pending publications and action results separate per account and live view. Before sending or replaying a saved request, verify that its target still matches the sender’s current route.
+
+```json
+{"type":"ui","target":"cnp_fedcba9876543210fedcba9876543210","notify":false,"view":{"id":"trails","surface":"tab","title":"Trails","appOnly":true,"cursor":1,"fallback":"Bridge Trail is closed.","blocks":[{"type":"button","label":"Watch Bridge Trail","actionId":"watch.bridge"}]},"requestId":"aeb025dcab21bb0e663c7d4409bdcedc4396cb157dbac363d12791938527c298"}
+```
+
+With `ui.personal.v1`, direct actions and read events identify the account with `senderId`, `target` and `owner`. Direct actions omit `actorGrant`. Group actions keep their [separate audience rules](#actions-and-audience).
+
+```json
+{"type":"event","kind":"action","owner":false,"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","chatId":"chat2","surface":"tab","viewId":"trails","revision":1,"actionId":"watch.bridge","fields":{},"seenCursor":1,"eventId":"ef434e66-9aeb-47d0-a093-8464246b5580","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"}
+```
+
+Match the sender, route and owner flag against the latest snapshot. Check the action and revision against that account’s current view. Record the watch once by event ID, then [acknowledge](#one-exchange). If access changes before you handle a pending event, skip its effect and still acknowledge it on the live stream. To show a private toast, use the same route and copy the action’s request ID into [feedback](#menus-prompts-and-feedback).
+
+```json
+{"type":"appNotice","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"trails","notify":false,"text":"Watching Bridge Trail","feedback":{"kind":"toast","text":"Watching Bridge Trail","requestId":"c141935c-a978-4134-9f9e-31ece929a0b3"},"requestId":"66f48c21533c3a9661acfd483e552fce3d73818d85ca5393529ecad8e5e48cb5"}
+```
+
+When the trail reopens, update the page silently and send a [tab notice](#alert-without-replacing-the-page) only to a still-authorized watcher. Keep the highest read position per live tab for the account.
+
+```json
+{"type":"event","kind":"seen","eventId":"fc8fba08-9f03-46c6-a584-38455fa8221b","owner":false,"senderId":"hiker2","target":"cnp_fedcba9876543210fedcba9876543210","viewId":"trails","revision":2,"seenCursor":2}
 ```
 
 ## Publishing an interface
@@ -175,7 +234,8 @@ Check the destination, sender, action, revision and submitted values against you
 
 Choose exactly one target for each view.
 
-- `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. Direct conversations with other contacts continue to use the ordinary message API.
+- `owner` publishes to the hosting owner's private chat. It requires assignment to the owner, direct messages and owner alerts. This shortcut always refers to the host owner.
+- A [personal target](#accounts) addresses one authorized local account’s tab. Use the latest route even when the participant is the owner.
 - An authorized [group destination](#group-updates) publishes for the group. This is the usual choice for a group bot.
 - Copy the event's `actorGrant` into `target` to address just the participant in the same conversation. For example, privately confirm the request, then publish a personal alert when the trail opens. An actor grant is sensitive. It expires after 24 hours and can stop working sooner if access changes. Do not publish it, log it or treat a sender ID as a grant. Use this target for a message or keyboard only.
 
@@ -229,7 +289,7 @@ Use `appOnly:true` on a public `tab` when the entire workflow fits on one page. 
 }
 ```
 
-For `owner`, opening the bot goes straight to this app. Publish a replacement view with the same ID to show a form, return to the list or load the next page. A refresh can notify the reader without creating a message. Keep navigation state in the worker, including a route back from each form.
+For `owner` or a [personal target](#accounts), opening the bot goes straight to this app. Publish a replacement view with the same ID to show a form, return to the list or load the next page. A refresh can notify the reader without creating a message. Keep navigation state in the worker, including a route back from each form.
 
 For a group destination the same flag offers a choice. Only the group creator can choose **App only** in group settings. They can confirm directly without adding a tab first. **Restore chat** brings back the existing conversation and keeps previously added tabs. An app opened directly returns to the list of available apps. Adding a tab alone leaves Chat available. One app can be active for the whole group. Removing it also ends this mode. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
 
@@ -285,7 +345,7 @@ Opening a sheet or prompt and canceling it sends nothing. An action item can set
 
 With both capabilities the action event also carries a lowercase UUID in `requestId`. Copy it unchanged into `view.feedback.requestId` for a single result. The outer publication still needs its own 64-character request ID. Keep deduplicating by `eventId`.
 
-Use `toast` for confirmation, `error` to explain a problem while preserving the prompt for retry, or `alert` for a result that needs acknowledgment. Send feedback to `owner` for an owner action or to the exact `actorGrant` for a personal view. Group destinations reject feedback. A group bot can use a private message or keyboard for the result.
+Use `toast` for confirmation, `error` to explain a problem while preserving the prompt for retry, or `alert` for a result that needs acknowledgment. For a personal app, use the action’s current `target`. For an owner action without a personal target, use `owner`. For one group participant, use the exact `actorGrant`. Group destinations reject feedback. A group bot can use a private message or keyboard for the result.
 
 The node accepts one result within 60 seconds of the action. The latest result can survive a silent refresh of that view until the original deadline, provided it fits the view limit. Leave room for the result on refresh. Paired devices can receive the same view, but only the initiating device displays feedback once while focused and waiting. A result is temporary. Reflect lasting changes in the page itself. After a lost publication receipt, retry the exact original request. If the deadline has passed and the node rejects the result, publish the current state without feedback under a new request ID. Avoid repeating the underlying operation.
 
@@ -321,7 +381,7 @@ On an `article` or `text` block, set `newSince` to the cursor when the item firs
 
 Pepper marks items newer than the visitor's read position and keeps the marks stable during that visit. Paired devices share progress for the account. This indicates that someone viewed the page, not that they read every item.
 
-The owner’s direct conversation can generate a `seen` event when the read position advances. Acknowledge by `eventId`. Multiple advances can merge into one event. Keep the highest position per live tab. This event confers no reply permission.
+Each authorized [personal app](#follow-a-tap) can generate a `seen` event when its read position advances. Without `ui.personal.v1`, only the owner’s direct tab sends this shorter form. Acknowledge by `eventId`. Multiple advances can merge into one event. Keep the highest position per live tab. This event confers no reply permission.
 
 ```json
 {"type":"event","kind":"seen","eventId":"13b079be-9863-45a1-b944-842f55eea889","owner":true,"viewId":"trails","revision":2,"seenCursor":8}
@@ -348,7 +408,7 @@ Send `appNotice` for an approved, accessible tab. Use its worker `viewId`, a fre
 }
 ```
 
-Use `owner` for the owner’s direct tab, a group destination for the group or the exact `actorGrant` for just the participant. The notice follows the tab’s alert setting. A tap opens the tab. No chat message is created. A notice can replace a prior notice for that tab and audience. Its `published` revision is independent of the page revision. Retry with the identical request after a lost receipt.
+Use the current `cnp_` route for a personal tab, `owner` for the owner’s direct tab, a group destination for the group or the exact `actorGrant` for just the participant. The notice follows the tab’s alert setting. A notification with a preview can open the tab. Muting can silence it, and a generic notification may omit the text and open Pepper without a destination. No chat message is created. A notice can replace a prior notice for that tab and audience. Its `published` revision is independent of the page revision. Retry with the identical request after a lost receipt.
 
 Always supply `notify`. Set it to `false` only with a [correlated feedback object](#menus-prompts-and-feedback), for example to confirm a personal preference on a shared dashboard. Put `feedback` alongside `text` on the request. Public group notices cannot contain feedback. Revoked, withdrawn and hidden tabs cannot receive new notices. Keep view IDs of the form `notice:` followed by a lowercase UUID reserved for Pepper.
 
@@ -387,7 +447,7 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `mention` | A group member selects the bot in a mention. Typing its name alone doesn't count. | Reply or skip. |
 | `reply` | A group member replies to a bot message. | Reply or skip. |
 | `reaction` | Someone adds, changes or removes a reaction on a bot message. | Acknowledge only. |
-| `seen` | A reader advances on the owner’s [direct tab](#mark-new-items). | Acknowledge only. |
+| `seen` | A reader advances on a [direct tab](#mark-new-items). | Acknowledge only. |
 | `action` | Someone submits an [interface action](#actions-and-audience). | Process, publish any result and acknowledge. |
 
 ### Identifiers

@@ -65,6 +65,17 @@ Choose **Edit access** on the bot page. For a personal bot, add only your own ac
 
 As the host, you can change the name, description or photo in Pepper. Open the bot’s chat, select its name and choose **Edit**.
 
+## Personal apps
+
+A bot can serve a separate app to each local account. For example, two hikers can watch different trails. A hiker’s paired devices share their page and read progress. Only the bot’s worker and the hosting node need to know how to route those updates.
+
+1. On Pepper Node 1.1.16 or later, open **Manage node → Bots**, choose a bot hosted here and select **Edit access**.
+2. Enable **Direct messages**. To include the hosting owner, enable **Owner alerts**. To include other assigned accounts on this node, enable **Personal apps**. This is off by default and applies to **all** eligible assignments, so review the bot’s contacts first.
+3. Choose **Save access**. Under **Contacts → Add to contacts**, select the accounts and choose **Add**. A shared contact link to another node does not grant personal app access.
+4. Run a [worker that supports personal apps](https://peppermessenger.com/bots/apps#run). The worker receives [the current routes](https://docs.peppermessenger.com/bots/v1/protocol.html#accounts) automatically. Stop the quickstart worker first.
+
+After saving a changed access policy, restart the example worker. Contact changes reach a connected worker automatically. To revoke one assignment, remove the bot from that account’s contacts. Turning off **Personal apps** stops access for additional accounts. Turning off **Direct messages** also clears **Personal apps** on save. Blocking a bot stops its access for that account. Revocation does not erase data the worker already saved.
+
 ## Groups
 
 Under **Groups** on the bot page, choose **New private group** or **Add to an existing group**. If you use **Selected groups**, include the group in **Edit access** before you confirm **Add bot**.

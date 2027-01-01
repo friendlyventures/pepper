@@ -108,11 +108,22 @@ If you're using a coding agent, choose **Copy instructions** under **Build your 
 
 ### Give a bot a page in a conversation
 
-A worker that negotiates [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) can publish a page beside Chat, a card in the conversation or an input panel. A personal bot needs a direct assignment to the hosting owner, direct messages and owner alerts. In a group, first allow the bot to post updates. The group creator chooses which tabs to show. Other participants can use approved tabs and receive private follow-ups to their own actions.
+A worker that negotiates [ui.v1](https://docs.peppermessenger.com/bots/v1/protocol.md#publishing-an-interface) can publish a page beside Chat, a card in the conversation or an input panel. The owner’s private app needs an assignment to the owner, direct messages and owner alerts. A worker that also negotiates [ui.personal.v1](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps) can serve a separate tab to each eligible local account. In a group, first allow the bot to post updates. The group creator chooses which tabs to show. Other participants can use approved tabs and receive private follow-ups to their own actions.
 
-A worker can open its owner conversation directly into a standalone app. For a group the creator can choose **App only** for a supported tab and turn Chat back on later. History stays intact. Older home nodes may still send group messages.
+A worker can open an account’s direct conversation straight into its private app. For a group the creator can choose **App only** for a supported tab and turn Chat back on later. History stays intact. Older home nodes may still send group messages.
 
 Upgrade the node and the participating apps for these controls. Older workers continue to use ordinary events and replies. A worker can keep an article in the owner's history as a regular text message for older apps. A private group response is never converted to a public message.
+
+### Give each person their own app
+
+On Pepper Node 1.1.16 or later, one worker can serve a private copy of its app to each account on its home node. For example, you can install [Pepper RSS](https://github.com/friendlyventures/pepper-rss) once and let ten people build their own reading lists.
+
+1. Connect a worker that supports `ui.personal.v1`. In **Manage node → Bots**, select the hosted bot.
+2. Review its existing **Contacts** first. The new permission applies to everyone on this node who already has the bot assigned. Remove any unwanted assignments before enabling it.
+3. Choose **Edit access**, turn on **Direct messages** and **Personal apps**, then **Save access**. To use the app yourself, keep **Owner alerts** on. For a private reader, choose **No groups**.
+4. Under **Contacts**, use **Add to contacts** to choose additional accounts. Each person opens the bot from their contacts without having to send a message.
+
+Each account has its own pages, read progress and notification settings. Devices paired to the same account share them. The worker sees a stable identifier for each eligible person and handles the data they submit. Use a worker you trust. Removing an assignment stops delivery but does not tell the worker to erase its stored data. An account can block the bot. A group invitation or an import on a different node does not grant access to a personal app.
 
 ### Limit access to a hosted bot
 
@@ -120,19 +131,22 @@ Open **Manage node → Bots**, select a bot you host and choose **Edit access**.
 
 - **Direct messages** lets the bot receive and reply to private messages.
 - **Owner alerts** lets it send you private updates independently of direct messages.
+- **Personal apps** lets a worker publish private tabs and tab notices to additional assigned accounts on this node. It starts off, requires **Direct messages** and does not extend to imported contacts. Owner alerts remain separate.
 - **All groups** allows activity in any group that has admitted the bot. **No groups** blocks all group activity. **Selected groups** allows only the groups you select from those you own, excluding groups owned by other accounts on this node or elsewhere. You can select a group before adding the bot. This neither adds the bot nor grants permission to send standalone posts.
 
 Choose **Save access** to apply the limits. A change disconnects the worker and can invalidate queued events. Reconnect with the same token. Review existing memberships and posting rights under **Groups**. To permanently retire a posting destination, choose **Stop updates** on its row.
+
+Disabling **Personal apps** stops personal apps for all additional accounts. Disabling **Direct messages** also clears **Personal apps**.
 
 #### Private setup API
 
 Use same-origin JSON requests on the private setup origin with the authenticated owner session and `X-Pepper-Setup: 1`. Send `{"id":"<bot ID>"}` to `POST /admin/bot-access`. A new bot starts with the following policy.
 
 ```json
-{"revision":0,"directMessages":true,"ownerAlerts":true,"groupMode":"all","groups":[]}
+{"revision":0,"directMessages":true,"ownerAlerts":true,"personalApps":false,"groupMode":"all","groups":[]}
 ```
 
-To update it, send the full policy plus `id` to `POST /admin/set-bot-access`. Keep the revision you read. For `"groupMode":"selected"`, use group IDs from the `group` fields returned by `POST /admin/groups` with the same `{"id":"<bot ID>"}`. For `"all"` or `"none"`, send an empty `groups` array. A successful write returns the current policy. The revision increases only for an effective change. On HTTP 409, fetch the latest policy and review the difference before resubmitting.
+To update it, send the full policy plus `id` to `POST /admin/set-bot-access`. Keep the revision you read. Set `personalApps` to `false` whenever you disable `directMessages`. For `"groupMode":"selected"`, use group IDs from the `group` fields returned by `POST /admin/groups` with the same `{"id":"<bot ID>"}`. For `"all"` or `"none"`, send an empty `groups` array. A successful write returns the current policy. The revision increases only for an effective change. On HTTP 409, fetch the latest policy and review the difference before resubmitting.
 
 ### Optional contacts and private alerts
 
