@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.53 beta
+
+- Choose bots and apps while creating a group on Pepper Node 1.1.19 or later. Review access for each one and decide whether it can post updates.
+- Find a group you just created below pinned chats, even before anyone sends a message.
+
 ## Pepper 1.1.52 beta
 
 - Reverse a swipe or catch a moving photo without the stack snapping back.
