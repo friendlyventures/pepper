@@ -49,6 +49,7 @@ function snapshot(value: unknown): Snapshot | undefined {
         (v.archive !== undefined && typeof v.archive !== 'boolean') ||
         (v.archive && (v.private || v.surface !== 'message')) ||
         (v.supportsAppOnly !== undefined && typeof v.supportsAppOnly !== 'boolean') ||
+        (v.directAppOnly !== undefined && (v.directAppOnly !== true || !v.supportsAppOnly || !v.canApprove || v.approved)) ||
         (v.appOnly !== undefined && typeof v.appOnly !== 'boolean') ||
         (v.supportsAppOnly && (v.private || v.surface !== 'tab')) ||
         (v.appOnly && (!v.supportsAppOnly || !v.approved)) ||
@@ -254,7 +255,7 @@ export function createBotUI(options: Options) {
     void drain();
   }
 
-  function apply(p: Peer, result: unknown) {
+  function apply(p: Peer, result: unknown, publishNow = true) {
     const page = snapshot(result);
     if (!page) throw new Error('Invalid bot response.');
     if (p.synced && p.page && (page.revision < p.page.revision || page.ack < p.page.ack)) return;
@@ -280,7 +281,20 @@ export function createBotUI(options: Options) {
       if (!page.views.some(v => v.id === id && v.revision === rev && v.approved && v.unread)) p.seen.delete(id);
     }
     save(p);
-    publish(p);
+    if (publishNow) publish(p);
+    return true;
+  }
+
+  // A mailbox hint may arrive before the matching snapshot, or another
+  // paired device may have changed which app is active during confirmation.
+  function currentOffer(p: Peer, view: BotView, phase: 'authorize' | 'receipt') {
+    if (!live(p) || !p.creator || !p.fresh || !p.page || p.page.views.some(v => v.appOnly && v.id !== view.id)) return;
+    const offer = p.page.views.find(v => v.id === view.id && v.botId === view.botId && v.viewId === view.viewId);
+    if (!offer?.supportsAppOnly || !offer.canApprove || offer.revision < view.revision) return;
+    // Only a receipt can include a later repaint of the same app. Each
+    // outgoing write still requires the exact offer the creator confirmed.
+    if (phase === 'authorize' && (offer.revision !== view.revision || p.page.revision < (revision ?? 0))) return;
+    return offer;
   }
 
   async function submit(p: Peer, view: BotView, command: BotCommand) {
@@ -289,8 +303,8 @@ export function createBotUI(options: Options) {
       throw new Error('This view has changed. Try again.');
     }
     const appOnly = p.page?.views.find(v => v.appOnly);
-    if (command.action === 'appOnly' && (!p.fresh || !p.creator || !current.approved ||
-        !current.supportsAppOnly || !!current.appOnly === command.enabled)) {
+    if (command.action === 'appOnly' && (!currentOffer(p, view, 'authorize') || current.approved !== view.approved ||
+        current.directAppOnly !== view.directAppOnly || !!current.appOnly === command.enabled)) {
       throw new Error('Check the latest group settings and try again.');
     }
     if (command.action === 'invoke' && appOnly && current !== appOnly && !(current.private && current.surface === 'message')) {
@@ -307,16 +321,43 @@ export function createBotUI(options: Options) {
       p.keyboard = { bot: view.botId, requestId: command.requestId, until: Date.now() + 30_000 };
     }
     publish(p);
+    let added = false;
     try {
+      if (command.action === 'appOnly') {
+        const { peer, id, enabled } = command;
+        let action: BotCommand = command;
+        if (!current.approved && current.directAppOnly) {
+          action = { action: 'activateApp', peer, id, revision: current.revision };
+        } else if (!current.approved) {
+          // Node 1.1.11 has separate operations. Never roll back another
+          // device's approval or continue on a changed tab, role or revision.
+          const approval = await options.request({ action: 'approve', peer, id, enabled: true });
+          if (!live(p) || !apply(p, approval, false)) throw new Error();
+          const offered = currentOffer(p, view, 'receipt');
+          if (offered?.appOnly) return;
+          added = !!offered?.approved;
+          if (!added || !options.active() || !currentOffer(p, view, 'authorize')) throw new Error();
+        }
+        const result = await options.request(action);
+        if (!live(p)) throw new Error();
+        apply(p, result, false);
+        const updated = currentOffer(p, view, 'receipt');
+        // Restore may return a temporary app to the pending list without
+        // permanently adding a tab. Only activation requires approval.
+        if (!updated || !!updated.appOnly !== enabled) throw new Error();
+        return;
+      }
       const result = await options.request(command);
       if (live(p)) apply(p, result);
     } catch {
+      const message = added ? 'The tab was added. Check group settings to confirm App only.'
+        : 'Couldn’t confirm the change. Check the latest update.';
       if (live(p)) {
         p.keyboard = undefined;
         p.fresh = false;
-        p.error = 'Couldn’t confirm the change. Check the latest update.';
+        p.error = message;
       }
-      throw new Error('Couldn’t confirm the change. Check the latest update.');
+      throw new Error(message);
     } finally {
       if (live(p)) {
         p.pending = undefined;

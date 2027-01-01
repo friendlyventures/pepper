@@ -2,7 +2,7 @@ import { useChat } from '../../../mobile/chatContext';
 import type { Person } from '../../../mobile/model';
 import { useAppSettings } from '../../shared/useBotApp';
 import { Bell, BellOff, ChevronDown, Keyboard, LockKeyhole } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { BotView } from '../../../mobile/botUi';
 import { viewTitle } from '../../shared/botSurfaces';
 import { useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
@@ -141,16 +141,23 @@ export function BotKeys({ bot, keys, close, focused }: Props & { keys: BotKeyboa
   </section>;
 }
 
-export function AppSettings({ peer }: { peer: Person }) {
-  const choices = useAppSettings(useChat(), peer);
+export function AppSettings({ peer, active, ref }: { peer: Person; active?: boolean; ref?: Ref<(() => void) | undefined> }) {
+  const { rows: choices, back } = useAppSettings(useChat(), peer, active);
+  useImperativeHandle(ref, () => back, [back]);
   return <>{choices.map(choice => <section key={choice.key} className="bot-setting">
-    <strong>{choice.title}</strong>
-    {choice.review && <p>{choice.message}</p>}
-    <div className="win-buttons">
-      {choice.review && <button className="win-action" onClick={choice.cancel}>Cancel</button>}
-      <button className="win-action" disabled={choice.disabled} onClick={choice.submit}>
-        {choice.label}
-      </button>
+    <div className="bot-setting-body" data-review={choice.review || undefined}>
+      <div>
+        <strong dir="auto">{choice.title}</strong>
+        {choice.publisher && <small dir="auto">{choice.publisher}</small>}
+      </div>
+      {choice.review && <p>{choice.message}</p>}
+      <div className="win-buttons">
+        {choice.review && <button className="win-action" onClick={choice.cancel}>Cancel</button>}
+        <button className={choice.review ? 'win-action primary' : 'win-action'}
+          disabled={choice.disabled} onKeyDown={event => {
+            if (event.key === 'Enter' && event.repeat) event.preventDefault();
+          }} onClick={choice.submit}>{choice.label}</button>
+      </div>
     </div>
     {choice.error && <p role="alert">{choice.error}</p>}
   </section>)}</>;

@@ -230,8 +230,8 @@ function GroupConnection({ peer, groupId, message }: { peer: Person; groupId: st
   </View>;
 }
 
-export function ChatProfile({ peer, back, open, reduceMotion, children, search, member, groupId, message, mode, sidebar }: ProfileNav & {
-  peer: Person; back: () => void; open: (kind: SharedKind) => void; children?: React.ReactNode;
+export function ChatProfile({ peer, active, back, open, reduceMotion, children, search, member, groupId, message, mode, sidebar }: ProfileNav & {
+  peer: Person; active?: boolean; back: () => void; open: (kind: SharedKind) => void; children?: React.ReactNode;
   search?: () => void;
   member?: 'contact' | 'member';
   message?: (id: string) => void;
@@ -259,7 +259,7 @@ export function ChatProfile({ peer, back, open, reduceMotion, children, search, 
     {action.feedback && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{action.feedback}</View>}
     <ScrollView style={styles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
-      {!member && peer.group && <AppSettings peer={peer}/>}
+      {!member && peer.group && <AppSettings peer={peer} active={active}/>}
       {!appOnly && !limited && <CallButton key={peer.id} peer={peer} source="profile" search={search}/>}
       {!!page.bio && <View style={{ padding: 12, gap: 4 }}>
         <Note>Bio</Note>

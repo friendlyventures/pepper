@@ -1254,7 +1254,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       if (!current) return <Note>This chat is no longer available.</Note>;
       if (panel !== 'details') return <SharedMediaPage mode={mode} peer={current} kind={panel} showInChat={showInChat}
         active={visible} reduceMotion={reduceMotion} back={closePanel} />;
-      return <ChatProfile mode={mode} sidebar={sidebarAction} key={current.id} peer={current} back={closePanel} open={open} reduceMotion={reduceMotion}
+      return <ChatProfile mode={mode} sidebar={sidebarAction} active={visible} key={current.id} peer={current} back={closePanel} open={open} reduceMotion={reduceMotion}
         search={() => find(current.id)}>
         {current.group && groups && <GroupDetails actions={groups} peer={current} add={() => open('addMembers')}
           openMember={member => open({ member, parent: 'details' })} left={() => { if (navigation.current === visit) back(); }} />}

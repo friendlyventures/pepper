@@ -94,28 +94,49 @@ export function useAppPage(chat: ChatsProps, peer: Person, destination: BotDesti
   };
 }
 
-export function useAppSettings(chat: ChatsProps, peer: Person) {
+export function useAppSettings(chat: ChatsProps, peer: Person, active = true) {
   const app = chat.botUI?.forPeer(peer.id);
   const [confirm, setConfirm] = useState<string>();
+  const [submitting, setSubmitting] = useState<string>();
+  const [failure, setFailure] = useState<{ id: string; message: string }>();
   const choices = managedApps(chat, peer);
   const restore = !!app?.appOnly;
-  const disabled = !!app?.pending || chat.connection === 'offline' || !!app?.loading;
-  return choices.map(view => {
-    const key = JSON.stringify([view.id, view.revision, restore]);
-    const review = confirm === key;
-    const title = view.title === peer.name ? view.botName : viewTitle(view, true);
+  const disabled = !!submitting || !!app?.pending || chat.connection === 'offline' || !!app?.loading;
+  const reviewKey = (view: BotView) => JSON.stringify([
+    chat.account.id, peer.id, view.id, view.botId, view.revision, view.approved, view.directAppOnly, restore,
+  ]);
+  // A retained group profile or a temporarily withdrawn offer must never
+  // reopen an earlier permission prompt when it becomes visible again.
+  const reviewing = active && !disabled && confirm && choices.some(view => reviewKey(view) === confirm);
+  useEffect(() => {
+    if (confirm && !reviewing) setConfirm(undefined);
+  }, [confirm, reviewing]);
+  const rows = choices.map(view => {
+    const key = reviewKey(view);
+    const review = !!reviewing && confirm === key;
+    const question = view.approved ? 'Show only this app for everyone?' :
+      'Allow this app for everyone in the group and show it instead of chat?';
     return {
-      key, title, review, disabled, error: app?.error,
-      label: restore ? 'Restore chat' : 'Use app only',
-      message: restore ? 'Show the chat and its history alongside the app for everyone?' :
-        'Show only ' + title + ' for everyone? Chat history stays intact. Members on older nodes may still be able to chat.',
+      key, title: view.title, publisher: view.botName === view.title ? undefined : view.botName,
+      review, disabled, error: failure?.id === view.id ? failure.message : undefined,
+      label: restore ? 'Restore chat' : review ? 'Use app only' : 'App only',
+      message: restore ? 'Restore the chat and its history for everyone?' :
+        question + ' Chat history stays intact. Members on older nodes may still be able to chat.',
       cancel: () => setConfirm(undefined),
       submit() {
         if (!app || disabled) return;
+        setFailure(undefined);
         if (!review) return setConfirm(key);
         setConfirm(undefined);
-        void app.setAppOnly(view, !restore).catch(() => {});
+        setSubmitting(view.id);
+        void app.setAppOnly(view, !restore).catch(error => {
+          setFailure({ id: view.id, message: error instanceof Error ? error.message : 'Couldn’t update the group.' });
+        }).finally(() => setSubmitting(undefined));
       },
     };
   });
+  // app.pending can also refer to a dashboard action on the same tab.
+  const pending = active && submitting && choices.some(view => view.id === submitting);
+  const back = pending ? () => {} : rows.find(row => row.review)?.cancel;
+  return { rows, back };
 }

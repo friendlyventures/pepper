@@ -1,4 +1,4 @@
-import type { BotConversation, BotView } from '../../mobile/botUi';
+import { appOnlyOptions, type BotConversation, type BotView } from '../../mobile/botUi.ts';
 import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { CallRecord } from '../../mobile/calling';
 
@@ -18,8 +18,7 @@ export function appRoute(chat: ChatsProps, peer: Person) {
 export function managedApps(chat: ChatsProps, peer: Person) {
   if (!peer.group || peer.deleted || peer.group.creator !== chat.account.id) return [];
   const app = chat.botUI?.forPeer(peer.id);
-  return (app?.tabs ?? []).filter(view => view.canApprove && view.approved && view.supportsAppOnly &&
-    (!app?.appOnly || app.appOnly.id === view.id));
+  return app ? appOnlyOptions(app) : [];
 }
 
 export function selectedTab(app?: BotConversation, destination?: BotDestination) {

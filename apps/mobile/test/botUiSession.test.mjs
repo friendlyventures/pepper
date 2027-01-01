@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { appOnlyOptions } from '../botUi.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
   return next(name === './botBlock' ? './botBlock.ts' : name, context);
@@ -237,6 +238,97 @@ test('a quiet form repaint preserves the local form key while invoking only the 
   page.views = [{ ...form, revision: 3, blocks: tab.blocks }];
   await a.wake(++page.revision);
   assert.equal(a.app().tabs[0].contentVersion, 3);
+});
+
+test('a pending group app takes one confirmation and one pending state on both node versions', async () => {
+  for (const atomic of [false, true]) {
+    const offer = { ...tab, supportsAppOnly: true, approved: false, ...(atomic && { directAppOnly: true }) };
+    const approved = { ...tab, supportsAppOnly: true };
+    const other = { ...approved, id: 'second' };
+    const page = { ok: true, ack: 0, revision: 1, selected: null, views: [offer, other, { ...tab, id: 'chat' }] };
+    const approve = Promise.withResolvers(), activate = Promise.withResolvers();
+    const a = client('phone', cmd => cmd.action === 'sync' ? page :
+      cmd.action === 'approve' ? approve.promise : activate.promise, group);
+    await a.wake(1);
+    const choices = appOnlyOptions(a.app());
+    assert.deepEqual(choices.map(v => v.id), [other.id, offer.id]);
+    const pending = a.app().setAppOnly(choices[1], true);
+    assert.equal(a.app().pending, offer.id);
+    if (!atomic) {
+      assert.equal(a.writes.at(-1).action, 'approve');
+      approve.resolve({ ...page, revision: 2, views: [approved, other] });
+      await setImmediate();
+    }
+    assert.equal(a.app().pending, offer.id);
+    assert.equal(a.app().appOnly, undefined);
+    await assert.rejects(a.app().setAppOnly(other, true));
+    assert.deepEqual(a.writes.at(-1), atomic
+      ? { action: 'activateApp', id: offer.id, peer: group.id, revision: offer.revision }
+      : { action: 'appOnly', id: offer.id, peer: group.id, enabled: true });
+    // A bot may publish new content between the mode switch and its receipt.
+    activate.resolve({ ...page, revision: 3, views: [{ ...approved, appOnly: true, revision: 2 }, other] });
+    await pending;
+    assert.equal(a.app().appOnly.revision, 2);
+    assert.equal(a.app().pending, undefined);
+    assert.deepEqual(appOnlyOptions(a.app()).map(v => v.id), [offer.id]);
+    await assert.rejects(a.app().setAppOnly(other, true));
+    assert.equal(a.writes.length, atomic ? 2 : 3);
+  }
+});
+
+test('Restore chat retires a temporary placement without adding the app to the tab bar', async () => {
+  const active = { ...tab, supportsAppOnly: true, appOnly: true };
+  const offered = { ...tab, supportsAppOnly: true, directAppOnly: true, approved: false, revision: 2 };
+  const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [active] };
+  const a = client('phone', cmd => cmd.action === 'appOnly'
+    ? { ...page, revision: 2, selected: null, views: [offered] } : page, group);
+  await a.wake(1);
+  await a.app().setAppOnly(a.app().appOnly, false);
+  assert.equal(a.app().appOnly, undefined);
+  assert.deepEqual(a.app().tabs, []);
+  assert.equal(appOnlyOptions(a.app())[0].directAppOnly, true);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'appOnly']);
+});
+
+test('approval cannot activate a stale revision or continue after losing creator authority', async () => {
+  for (const roleLoss of [false, true]) {
+    const offer = { ...tab, supportsAppOnly: true, approved: false };
+    const page = { ok: true, ack: 0, revision: 1, selected: null, views: [offer] };
+    const approve = Promise.withResolvers();
+    const a = client('phone', cmd => cmd.action === 'approve' ? approve.promise : page, group);
+    await a.wake(1);
+    const pending = a.app().setAppOnly(offer, true);
+    if (roleLoss) await a.wake(1, [{ ...group, group: { ...group.group, creator: 'other' } }]);
+    page.revision++;
+    page.views = [{ ...offer, approved: true, revision: roleLoss ? 1 : 2 }];
+    approve.resolve(page);
+    await assert.rejects(pending);
+    await setImmediate();
+    assert.equal(a.app().appOnly, undefined);
+    assert.equal(a.writes.filter(w => w.action !== 'sync').length, 1);
+    assert.equal(appOnlyOptions(a.app()).length, roleLoss ? 0 : 1);
+  }
+});
+
+test('a failed atomic activation never downgrades and a partial legacy retry skips approval', async () => {
+  for (const atomic of [false, true]) {
+    const offer = { ...tab, supportsAppOnly: true, approved: false, ...(atomic && { directAppOnly: true }) };
+    const page = { ok: true, ack: 0, revision: 1, selected: null, views: [offer] };
+    const a = client('phone', cmd => {
+      if (cmd.action === 'approve') {
+        page.revision++;
+        page.views = [{ ...tab, supportsAppOnly: true }];
+      } else if (cmd.action !== 'sync') throw new Error('private server detail');
+      return page;
+    }, group);
+    await a.wake(1);
+    await assert.rejects(a.app().setAppOnly(offer, true), atomic ? /confirm/ : /tab/i);
+    await setImmediate();
+    assert.equal(a.app().pending, undefined);
+    await assert.rejects(a.app().setAppOnly(appOnlyOptions(a.app())[0], true));
+    assert.deepEqual(a.writes.filter(w => w.action !== 'sync').map(w => w.action),
+      atomic ? ['activateApp', 'activateApp'] : ['approve', 'appOnly', 'appOnly']);
+  }
 });
 
 test('lost creator confirmation reconciles without a second write or a speculative switch', async () => {

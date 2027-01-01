@@ -37,15 +37,19 @@ test('independent cards stay in chronological order beside call events without b
 
 test('an advertised app stays optional until authorized, then overrides navigation even offline', () => {
   const peer = { id: 'group', group: { creator: 'me', members: [{ id: 'sales', bot: {} }] } };
-  const view = { id: 'page', supportsAppOnly: true, approved: true, canApprove: true };
-  const app = { tabs: [view], loading: true };
+  const view = { id: 'page', surface: 'tab', supportsAppOnly: true, approved: true, canApprove: true };
+  const offer = { ...view, id: 'new', approved: false };
+  const app = { tabs: [], approvals: [offer, { ...offer, id: 'unsupported', supportsAppOnly: false }], loading: true };
   const chat = { account: { id: 'me' }, connection: 'online', botUI: { forPeer: () => app } };
   assert.equal(appRoute(chat, peer), 'loading');
   app.loading = false;
   assert.equal(appRoute(chat, peer), undefined);
-  assert.deepEqual(managedApps(chat, peer), [view]);
+  assert.deepEqual(managedApps(chat, peer), [offer]);
+  app.tabs.push(view);
+  assert.deepEqual(managedApps(chat, peer), [view, offer]);
   assert.deepEqual(managedApps({ ...chat, account: { id: 'other' } }, peer), []);
   app.appOnly = view;
+  assert.deepEqual(managedApps(chat, peer), [view]);
   chat.connection = 'offline';
   app.loading = true;
   assert.equal(appRoute(chat, peer), view);

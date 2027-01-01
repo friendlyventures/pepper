@@ -2,6 +2,11 @@
 
 The [Mac download](https://peppermessenger.com/download) is a universal ZIP for macOS 14 and later. Unzip it and drag Pepper to Applications before opening it. By default Sparkle downloads updates in the background and installs them when you quit. Use the title-bar button to restart and update immediately, or **Pepper → Check for Updates…** to check manually.
 
+## Pepper 1.1.43 beta
+
+- Group creators can choose App only in group info as soon as a bot offers an app. On Pepper Node 1.1.12 or later, Restore chat brings back the previous tabs.
+- Group info gives each app and its controls more room in narrow windows.
+
 ## Pepper 1.1.42 beta
 
 - Open a bot as a standalone app. Group creators can choose App only and restore the conversation later.
