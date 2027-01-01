@@ -109,11 +109,34 @@ async def session(conn, peer, token, db, restore):
     def saved(sender):
         row = db.execute("SELECT frame FROM pages WHERE node=? AND bot=? AND sender=?",
                          (*host, sender)).fetchone()
-        if row and json.loads(row[0])["target"] == accounts[sender]["target"]:
-            return json.loads(row[0])
+        if row:
+            saved_request = json.loads(row[0])
+            account = accounts[sender]
+            if saved_request["target"] == account["target"]:
+                return saved_request
+            # A pending withdrawal from the owner-only version may already
+            # have succeeded. Retry its exact request to recover the receipt.
+            if (account["owner"] and saved_request["type"] == "withdraw"
+                    and saved_request["target"] == "owner"):
+                return saved_request
 
     async with asyncio.timeout(10):
         snapshot(await receive(inbox, send))
+    # Upgrade only this node's authenticated owner, keeping the same tab ID.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='demo'").fetchone():
+        old_key = ":".join(host)
+        old = db.execute("SELECT frame FROM demo WHERE bot=?", (old_key,)).fetchone()
+        if old:
+            owner = next((a for a in accounts.values() if a["owner"]), None)
+            if not owner:
+                raise bot.StopBot("Restore owner access to upgrade the saved tab.")
+            request = json.loads(old[0])
+            if request["type"] == "ui":
+                request.update(target=owner["target"], requestId=secrets.token_hex(32))
+            with db:
+                db.execute("INSERT INTO pages VALUES (?, ?, ?, ?)",
+                           (*host, owner["senderId"], json.dumps(request)))
+                db.execute("DELETE FROM demo WHERE bot=?", (old_key,))
     if restore:
         for sender in list(accounts):
             if sender not in accounts or not (request := saved(sender)):
