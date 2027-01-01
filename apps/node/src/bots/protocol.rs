@@ -8,7 +8,7 @@ use crate::store::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -53,6 +53,7 @@ struct Options {
     ui: bool,
     apps: bool,
     activity: bool,
+    personal: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
@@ -351,10 +352,12 @@ pub(crate) async fn serve(
                 })?;
             let ui = capabilities.iter().any(|s| s == "ui.v1");
             let apps = ui && capabilities.iter().any(|s| s == "ui.apps.v1");
+            let activity = apps && capabilities.iter().any(|s| s == "ui.activity.v1");
             let options = Options {
                 ui,
                 apps,
-                activity: apps && capabilities.iter().any(|s| s == "ui.activity.v1"),
+                activity,
+                personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
                 delete: capabilities.iter().any(|s| s == "delete"),
@@ -412,40 +415,101 @@ struct Pending {
     deadline: Instant,
 }
 
+// These are the only personal addresses a worker may name. The archive
+// rechecks the current grant under lock, including on publication retries.
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Account {
+    #[serde(skip)]
+    id: iroh::EndpointId,
+    sender_id: String,
+    target: String,
+    owner: bool,
+}
+
+async fn accounts(hub: &Hub, session: &Session) -> Result<Vec<Account>> {
+    let bot = session.id;
+    let owner = hub.owner();
+    let mut accounts = Vec::new();
+    for store in hub.stores() {
+        if let Some(account) = store
+            .run(move |s| {
+                let id = s.account.id;
+                Ok(s.personal_ui_account(bot)?
+                    .map(|(sender_id, target)| Account {
+                        id,
+                        sender_id,
+                        target,
+                        owner: id == owner,
+                    }))
+            })
+            .await
+            .map_err(|_| End::Unavailable)?
+        {
+            accounts.push(account);
+        }
+    }
+    if !session.valid() {
+        return Err(End::Unauthorized);
+    }
+    Ok(accounts)
+}
+
+#[derive(Clone, Copy)]
+enum Queue {
+    Messages,
+    Actions,
+    Seen,
+}
+
 async fn next(
     hub: &Hub,
     session: &Arc<Session>,
     cursor: &mut usize,
     options: &Options,
+    addresses: &[Account],
     out: &mut SendStream,
 ) -> Result<Option<Pending>> {
-    let mut stores = hub.stores();
-    // Give actions their own turn even when another participant continuously
-    // sends commands. Only the bot owner's archive can queue UI actions.
-    let actions = stores.len();
-    if options.ui
-        && let Some(owner) = hub.store(hub.owner())
-    {
-        if options.activity {
-            stores.push(owner.clone());
+    // Rotate messages, app actions and progress independently, so traffic
+    // from one account cannot starve another. Group actions live at the host.
+    let mut queues: Vec<_> = hub
+        .stores()
+        .into_iter()
+        .map(|s| (s, Queue::Messages))
+        .collect();
+    if options.ui {
+        let mut add = |store: Shared| {
+            if options.activity {
+                queues.push((store.clone(), Queue::Seen));
+            }
+            queues.push((store, Queue::Actions));
+        };
+        if let Some(owner) = hub.store(hub.owner()) {
+            add(owner);
         }
-        stores.push(owner);
+        for account in addresses.iter().filter(|a| !a.owner) {
+            if let Some(store) = hub.store(account.id) {
+                add(store);
+            }
+        }
     }
     let bot = session.id;
     let reactions = session.reactions;
-    // A busy chat on one account should not starve the other accounts.
+    let personal = options.personal;
     // Treat the remote queue as one more entry in the rotation.
-    for _ in 0..=stores.len() {
-        let index = *cursor % (stores.len() + 1);
-        *cursor = (index + 1) % (stores.len() + 1);
-        let (store, mut frame) = if let Some(store) = stores.get(index) {
+    for _ in 0..=queues.len() {
+        let index = *cursor % (queues.len() + 1);
+        *cursor = (index + 1) % (queues.len() + 1);
+        let (store, mut frame) = if let Some((store, queue)) = queues.get(index) {
+            let queue = *queue;
             let Some(frame) = store
                 .run(move |s| {
-                    if index == actions {
-                        return s.next_ui_action(bot);
-                    }
-                    if index == actions + 1 {
-                        return s.next_ui_seen(bot);
+                    match queue {
+                        Queue::Actions if personal => return s.next_personal_action(bot),
+                        Queue::Seen if personal => return s.next_personal_seen(bot),
+                        Queue::Actions => return s.next_ui_action(bot),
+                        Queue::Seen => return s.next_ui_seen(bot),
+                        Queue::Messages => (),
                     }
                     if let Some(frame) = s.next_worker_event(bot)? {
                         return Ok(Some(frame));
@@ -473,6 +537,19 @@ async fn next(
             .and_then(|s| s.parse().ok())
             .ok_or(End::Unavailable)?;
         let action = frame["kind"] == "action" || frame["kind"] == "seen";
+        if personal
+            && action
+            && frame.get("destinationId").is_none()
+            && !addresses.iter().any(|a| {
+                frame["target"] == a.target
+                    && frame["senderId"] == a.sender_id
+                    && frame["owner"] == a.owner
+            })
+        {
+            // A grant changed while we scanned. The pending watch update
+            // will announce it before we offer the corresponding event.
+            continue;
+        }
         if action && !options.activity {
             frame
                 .as_object_mut()
@@ -613,6 +690,9 @@ async fn run(
             capabilities.push("ui.apps.v1");
             if options.activity {
                 capabilities.push("ui.activity.v1");
+                if options.personal {
+                    capabilities.push("ui.personal.v1");
+                }
             }
         }
     }
@@ -628,7 +708,12 @@ async fn run(
         json!({"type":"ready","botId":bot,"capabilities":capabilities}),
     )
     .await?;
-    let mut pending = next(hub, session, &mut cursor, &options, out).await?;
+    let mut addresses = Vec::new();
+    if options.personal {
+        addresses = accounts(hub, session).await?;
+        write(out, json!({"type":"accounts","accounts":addresses})).await?;
+    }
+    let mut pending = next(hub, session, &mut cursor, &options, &addresses, out).await?;
     let mut upload = Upload::default();
     loop {
         // Keep the same read alive across queue wakeups, including partial UTF-8.
@@ -639,9 +724,18 @@ async fn run(
             let deadline = pending.as_ref().map_or(idle, |p| idle.min(p.deadline));
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return Err(End::Unavailable),
-                changed = updates.changed(), if pending.is_none() => {
+                changed = updates.changed(), if pending.is_none() || options.personal => {
                     changed.map_err(|_| End::Unavailable)?;
-                    pending = next(hub, session, &mut cursor, &options, out).await?;
+                    if options.personal {
+                        let latest = accounts(hub, session).await?;
+                        if latest != addresses {
+                            addresses = latest;
+                            write(out, json!({"type":"accounts","accounts":addresses})).await?;
+                        }
+                    }
+                    if pending.is_none() {
+                        pending = next(hub, session, &mut cursor, &options, &addresses, out).await?;
+                    }
                 }
                 result = &mut request => break result?,
             }
@@ -731,8 +825,37 @@ async fn run(
                 if !options.ui {
                     return Err(End::Forbidden);
                 }
+                let (target, request_id) = match &command {
+                    Request::Ui {
+                        target, request_id, ..
+                    }
+                    | Request::AppNotice {
+                        target, request_id, ..
+                    }
+                    | Request::Withdraw {
+                        target, request_id, ..
+                    } => (target, request_id),
+                    _ => unreachable!(),
+                };
+                let db = if target.starts_with("cnp_") {
+                    let Some(db) = addresses
+                        .iter()
+                        .find(|a| a.target == *target)
+                        .and_then(|a| hub.store(a.id))
+                    else {
+                        write(
+                            out,
+                            json!({"type":"rejected","requestId":request_id,"code":"forbidden"}),
+                        )
+                        .await?;
+                        continue;
+                    };
+                    db
+                } else {
+                    owner_db.clone()
+                };
                 let lease = Arc::clone(session);
-                let response=owner_db.run(move |s|{
+                let response=db.run(move |s|{
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
@@ -901,9 +1024,11 @@ async fn run(
                     .filter(|p| p.event == event_id)
                     .ok_or(End::Forbidden)?;
                 if p.action {
+                    let profiles::Target::Local(db, _) = &p.store else {
+                        return Err(End::Forbidden);
+                    };
                     let lease = Arc::clone(session);
-                    owner_db
-                        .run(move |s| s.ack_ui_action(&lease, event_id))
+                    db.run(move |s| s.ack_ui_action(&lease, event_id))
                         .await
                         .map_err(action_error)?;
                 } else {
@@ -913,7 +1038,7 @@ async fn run(
                         .map_err(action_error)?;
                 }
                 write(out, json!({"type":"acked","eventId":event_id})).await?;
-                pending = next(hub, session, &mut cursor, &options, out).await?;
+                pending = next(hub, session, &mut cursor, &options, &addresses, out).await?;
             }
         }
     }
