@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { BotConversation, BotFeedback, BotMenuItem, BotView } from './botUi';
 
-type Options = { scope: string; active: boolean; online: boolean };
+type Options = { scope: string; active: boolean; online: boolean; covered?: boolean };
 type Panel = { label: string } | Extract<BotMenuItem, { actionId: string }>;
 type Local = {
   key: string;
@@ -23,18 +23,52 @@ function sameItem(item: BotMenuItem, panel: Panel) {
 
 export type BotAppKit = ReturnType<typeof useBotAppKit>;
 
+// Advance account progress only after this exact page has settled on screen.
+// The visit keeps its first marker even as our acknowledgement comes back.
+function useActivity(bot: BotConversation | undefined, view: BotView | undefined, key: string,
+  active: boolean, exposed: boolean) {
+  const tab = active && view?.approved && view.surface === 'tab' ? view : undefined;
+  const visit = tab && key;
+  const [start, setStart] = useState({ visit, cursor: tab?.seenCursor });
+  const reset = visit !== start.visit || (start.cursor === undefined && tab?.seenCursor !== undefined);
+  if (reset) setStart({ visit, cursor: tab?.seenCursor });
+
+  const latest = useRef({ bot, tab });
+  useLayoutEffect(() => { latest.current = { bot, tab }; });
+  const notices = tab && bot?.notices?.filter(n => n.unread && n.botId === tab.botId &&
+    n.viewId === 'notice:' + tab.id && n.noticeFor === tab.viewId);
+  // Ignore unrelated mailbox repaints while measuring exposure.
+  const pending = exposed && tab && !bot?.loading &&
+    (tab.unread || (tab.cursor ?? 0) > (tab.seenCursor ?? 0) || notices?.length)
+    ? JSON.stringify([key, tab.revision, notices?.map(n => [n.id, n.revision])]) : undefined;
+  useLayoutEffect(() => {
+    if (!pending) return;
+    let release: void | (() => void);
+    const timer = setTimeout(() => {
+      const current = latest.current;
+      if (current.tab) release = current.bot?.seen(current.tab);
+    }, 450);
+    return () => {
+      clearTimeout(timer);
+      if (typeof release === 'function') release();
+    };
+  }, [pending]);
+  return reset ? tab?.seenCursor : start.cursor;
+}
+
 // Scope this to the mounted page, not its content revision. An article repaint
 // must update the sheet without clearing an in-progress prompt or its error.
 export function useBotAppKit(bot: BotConversation | undefined, view: BotView | undefined,
-  { scope, active, online }: Options) {
-  const visible = !!bot && view?.approved && (!bot.appOnly || bot.appOnly.id === view.id ||
-    (view.private && view.surface === 'message'));
+  { scope, active, online, covered }: Options) {
+  const visible = !!bot && view?.approved && (!bot.appOnly || bot.appOnly.id === view.id);
   const key = JSON.stringify([scope, visible && view?.botId, visible && view?.id, visible && view?.viewId]);
   const [state, set] = useState<Local>({ key, draft: '' });
   const local = key === state.key ? state : { key, draft: '' };
   if (local !== state) set(local);
   const menu = visible && view?.surface === 'tab' ? view.menu ?? [] : [];
   const panel = local.panel;
+  const seenCursor = useActivity(bot, view, key, !!visible && active,
+    online && !covered && !panel && local.feedback?.kind !== 'alert');
   const current = panel && menu.find(item => sameItem(item, panel));
   const sheet = current && 'blocks' in current ? current : undefined;
   const action = panel && 'actionId' in panel ? panel : undefined;
@@ -116,7 +150,7 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
     }
   }
   return {
-    menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled,
+    menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled, seenCursor,
     error: local.error ?? (stale ? 'This option has changed. Close and reopen it.'
       : waiting && local.canClose ? 'Still waiting. You can close this and check later.'
       : visible && !online ? 'Connect to use this app.' : undefined),

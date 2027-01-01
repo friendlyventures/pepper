@@ -209,7 +209,8 @@ function install(win, { checkForUpdates } = {}, electron = require('electron'), 
       if (!active.includes(id) || updates.has(id)) continue;
       const options = { id: randomBytes(8).toString('hex'), title: 'Pepper', body: 'New update' };
       if (mode === 'preview' && typeof title === 'string' && title.length <= 128 &&
-          ['Private update', 'Updated a tab', 'New update'].includes(body)) {
+          typeof body === 'string' && body.length > 0 && body.length <= 256 &&
+          !/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(body)) {
         options.title = title;
         options.body = body;
       }

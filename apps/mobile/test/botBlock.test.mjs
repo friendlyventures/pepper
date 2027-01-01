@@ -80,3 +80,35 @@ test('feedback requires an exact request ID and bounded copy', () => {
   assert.equal(isBotFeedback({ ...note, text: '🔔'.repeat(65) }), false);
   assert.equal(isBotFeedback({ ...note, kind: 'run' }), false);
 });
+
+test('activity markers require a positive cursor covering nested stories and text', () => {
+  const story = { type: 'article', title: 'Story', source: 'Daily', newSince: 4 };
+  const text = { type: 'text', text: 'Revised', newSince: 2 };
+  const menu = [{ label: 'More', blocks: [story] }];
+  assert.ok(isBotMenu(menu, [text], 4));
+  assert.equal(isBotMenu(menu, [text], 3), false);
+  assert.equal(isBotBlocks([story]), false);
+  for (const newSince of [null, 0, -1, 1.1, 5, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(isBotBlocks([{ ...text, newSince }], 4), false);
+  }
+  assert.equal(isBotBlocks([{ type: 'divider', newSince: 1 }], 4), false);
+});
+
+test('local segments validate every option as a read-only tree within the shared view budget', () => {
+  const link = { type: 'link', label: 'Report', url: 'https://stats.example/' };
+  const today = { id: 'today', label: 'Today', blocks: [link] };
+  const panel = (...blocks) => ({ type: 'segments', id: 'period', options: [today, { id: 'week', label: 'Week', blocks }] });
+  const section = (...blocks) => ({ type: 'section', label: 'Details', blocks });
+  assert.ok(isBotBlock(panel(section(link))));
+  assert.equal(isBotMenu([{ label: 'More', blocks: [panel(link)] }], [panel(link)]), false);
+  assert.equal(isBotBlock(panel(section(section(section(link))))), false);
+  assert.equal(isBotBlock(panel(...Array(127).fill(link))), false);
+  for (const hidden of [panel(link), { type: 'button', actionId: 'pay', label: 'Pay' },
+    { type: 'toggle', label: 'On', id: 'state' }, { type: 'input', id: 'name', label: 'Name' }]) {
+    assert.equal(isBotBlock(panel(section(hidden))), false);
+  }
+  for (const options of [[today], [today, today], [today, { ...today, id: 'week', extra: true }],
+    Array.from({ length: 6 }, (_, i) => ({ ...today, id: String(i) }))]) {
+    assert.equal(isBotBlock({ ...panel(link), options }), false);
+  }
+});

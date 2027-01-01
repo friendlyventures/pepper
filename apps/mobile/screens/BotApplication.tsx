@@ -1,24 +1,22 @@
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useIsPreview } from 'expo-router';
+import { useCallback, useContext, useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
-import { useBotAppKit } from '../botAppKit';
-import { privateUpdates } from '../botPlacement';
 import { appOnlyOptions, type BotConversation, type BotView } from '../botUi';
 import { useChat } from '../chatContext';
 import type { Person } from '../model';
 import { showAlert } from '../showAlert';
-import { BotCards, BotPage, useBotExposure } from './BotConversation';
-import { BotMenu } from './BotTools';
+import { BotPage } from './BotConversation';
+import { BotMenu, useMobileBotKit } from './BotTools';
 import { CallCover } from './CallMenu';
 import { useDetailRail } from './ChatList';
 import { useSearchJump } from './ChatSearch';
 import { ConversationHeader, useChatHeaderMargins } from './ConversationHeader';
-import { Sheet, useScreen } from './Screen';
+import { useScreen } from './Screen';
 import { actionSize, themedStyles } from './theme';
-import { IconButton, noScrollIndicators } from './ui';
+import { IconButton } from './ui';
 
 export function AppOnlySetting({ bot }: { bot: BotConversation }) {
   const { base, color, s } = useStyles();
@@ -53,29 +51,12 @@ export function AppOnlySetting({ bot }: { bot: BotConversation }) {
   ))}</View>;
 }
 
-function Updates({ bot, scope, views, active }: {
-  bot: BotConversation; scope: string; views: BotView[]; active: boolean;
-}) {
-  const { base, s } = useStyles();
-  const viewport = useRef<React.ComponentRef<typeof View>>(null);
-  const header = useRef(null);
-  const exposure = useBotExposure(bot, active, viewport, header, 0);
-  return <View style={base.screen} ref={viewport} collapsable={false}>
-    <ScrollView {...noScrollIndicators} automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled" onScroll={exposure.check} scrollEventThrottle={80}
-      contentContainerStyle={s.inbox}>
-      {!!bot.error && <Text accessibilityRole="alert" style={base.note}>{bot.error}</Text>}
-      <BotCards bot={bot} views={views} register={exposure.register} scope={scope} disabled={!active || bot.loading} />
-    </ScrollView>
-  </View>;
-}
-
 // Keep the transcript, including its read, share and keyboard effects, out of
 // this tree. During initial sync only the fixed navigation row is available.
 export function BotApplication({ contact, split, vertical, bot }: {
   contact: Person; split: boolean; vertical: boolean; bot?: BotConversation;
 }) {
-  const { base, color, s } = useStyles();
+  const { base, color } = useStyles();
   const chat = useChat();
   const { bottom } = useScreen();
   const { left, right } = useDetailRail(split);
@@ -88,14 +69,13 @@ export function BotApplication({ contact, split, vertical, bot }: {
   const [focused, setFocused] = useState(false);
   const [windowActive, setWindowActive] = useState(true);
   const covered = useContext(CallCover);
+  const preview = useIsPreview();
   // On Android a native Modal takes focus from the activity. Apply blur
-  // suppression to the page behind it, never to the exposed Updates sheet.
-  const active = focused && !covered;
+  // suppression to tab reads while preserving the active app session.
+  const active = focused && !covered && !preview;
   const pageActive = active && windowActive;
   const { height } = useReanimatedKeyboardAnimation();
   const inset = useAnimatedStyle(() => ({ paddingBottom: Math.max(-height.value, bottom) }));
-  const { notificationVisit, botView } = useLocalSearchParams<{ notificationVisit?: string; botView?: string }>();
-  const [inbox, setInbox] = useState<{ visit?: string; open: boolean }>({ open: false });
   const { target, consume, profilePeer, setProfilePeer } = useSearchJump();
   useEffect(() => {
     if (!page) return;
@@ -117,42 +97,26 @@ export function BotApplication({ contact, split, vertical, bot }: {
       pause();
     };
   }, []));
-  const updates = privateUpdates(bot?.messages, notificationVisit ? botView : undefined);
-  const unread = updates.filter(item => item.unread).length;
-  const requested = !!notificationVisit && !!botView && updates[0]?.id === botView;
-  // Explicitly dismiss a removed receipt. A later update should not reopen
-  // the sheet unless it has its own notification visit.
-  if (!updates.length && inbox.open) setInbox({ visit: notificationVisit, open: false });
-  const open = !!updates.length && (notificationVisit === inbox.visit ? inbox.open : requested);
   const focus = chat.botUI?.focus;
   const pageId = page?.id;
   useEffect(() => active && pageId ? focus?.(peer) : undefined, [active, pageId, focus, peer]);
-  const kit = useBotAppKit(bot, page, { scope, active: active && !open, online: chat.connection === 'online' });
+  const kit = useMobileBotKit(bot, page, { scope, active, online: chat.connection === 'online', covered: !windowActive });
   // Tighten only the gaps on phones where extra tools crowd the app name.
   const { width } = useWindowDimensions();
-  const controls = 1 + Number(!!updates.length) + Number(!!kit.menu.length);
-  const compact = !split && !vertical && controls > 1 && width - (controls + 1) * (actionSize + 8) < 180;
+  const compact = !split && !vertical && !!kit.menu.length && width - 3 * (actionSize + 8) < 180;
   return <Animated.View testID="bot-application" style={[base.screen, inset, {
     marginLeft: left, marginRight: right, paddingTop: margin.marginTop + actionSize + 6,
   }]}>
     <ConversationHeader ref={null} contact={contact} peer={peer} beforeProfile={Keyboard.dismiss} split={split}
       vertical={vertical} progress={progress} compact={compact} actions={page && bot && <>
-        {!!updates.length && <View>
-          <IconButton testID="bot-updates" name="tray" label={unread ? 'Updates, ' + unread + ' unread' : 'Updates'}
-            onPress={() => { Keyboard.dismiss(); setInbox({ open: true, visit: notificationVisit }); }} />
-          {!!unread && <View pointerEvents="none" style={s.dot} />}
-        </View>}
         <IconButton name={page.alerts ? 'bell' : 'bell.slash'} label={page.alerts ? 'Mute notifications' : 'Enable notifications'}
           onPress={() => bot.alerts(page, !page.alerts)} />
         <BotMenu key={JSON.stringify([scope, page.botId, page.id])} kit={kit} view={page} />
       </>} />
-    {page && bot ? <>
+    {page && bot ?
       <BotPage key={page.id} bot={bot} view={page} group={!!contact.group} scope={scope} positions={positions} kit={kit}
-        active={pageActive && !open && !bot.loading} disabled={!pageActive || open || bot.loading} />
-      {open && <Sheet title="Updates" pending={!!bot.pending} close={() => setInbox({ visit: notificationVisit, open: false })}>
-        <Updates key={notificationVisit} bot={bot} scope={scope} views={updates} active={active} />
-      </Sheet>}
-    </> : <ActivityIndicator style={base.screen} color={color.primary} accessibilityLabel="Loading" />}
+        active={pageActive && !bot.loading} disabled={!pageActive || bot.loading} />
+      : <ActivityIndicator style={base.screen} color={color.primary} accessibilityLabel="Loading" />}
   </Animated.View>;
 }
 
@@ -161,7 +125,4 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   setting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', padding: 16, gap: 10, backgroundColor: color.surface, borderRadius: 16 },
   // Use the natural text width to wrap the action below long identities.
   label: { flexGrow: 1, maxWidth: '100%' },
-  inbox: { padding: 10, width: '100%', alignSelf: 'center', maxWidth: 508 },
-  dot: { position: 'absolute', top: 2, right: 1, width: 11, height: 11, borderRadius: 6, backgroundColor: color.primary,
-    borderColor: color.background, borderWidth: 2 },
 }));

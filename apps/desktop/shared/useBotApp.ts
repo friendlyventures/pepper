@@ -29,13 +29,15 @@ export function useBotApp(chat: ChatsProps, peer: Person, destination: BotDestin
     app.select(tab);
   }, [app, destination]);
   useEffect(() => { setReview(undefined); }, [destination, searching]);
-  useMarkView(app, selected, visible);
+  // Native popup tracking is independent of app focus. The kit guards its
+  // own sheets and prompts and marks the tab and associated notices together.
+  const [menuOpen, setMenuOpen] = useState(false);
   const key = useCallback((view: BotView) => botKey(chat.account.id, peer.id, view), [chat.account.id, peer.id]);
   const archive = useMemo(() => archiveLookup(peer.id, app?.messages), [peer.id, app?.messages]);
   const kit = useBotAppKit(app, panel?.approved ? panel : undefined, {
-    scope: JSON.stringify([chat.account.id, peer.id]), active: visible, online: chat.connection === 'online',
+    scope: JSON.stringify([chat.account.id, peer.id]), active: visible, covered: menuOpen, online: chat.connection === 'online',
   });
-  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, choose, readable: !panel && !loading, kit }),
+  return useMemo(() => ({ app, panel, tabs, key, archive, group: !!peer.group, setMenuOpen, choose, readable: !panel && !loading, kit }),
     [app, panel, tabs, key, archive, peer.group, choose, loading, kit]);
 }
 
@@ -110,20 +112,10 @@ export type BotKeyboard = ReturnType<typeof useBotKeyboard>;
 export function useAppPage(chat: ChatsProps, peer: Person, destination: BotDestination | undefined, visible: boolean) {
   const app = chat.botUI?.forPeer(peer.id);
   const view = app?.appOnly;
-  const updates = view && app ? app.messages.filter(v => v.private && v.approved).reverse() : [];
-  const [visit, setVisit] = useState<{ target?: BotDestination; id?: string }>();
-  const id = visit && visit.target === destination ? visit.id : destination?.view;
-  const update = updates.find(v => v.id === id);
-  const bot = useBotApp(chat, peer, destination, false, visible && !!view && !update);
-  useMarkView(app, update, visible && !!view);
-  const unread = updates.filter(v => v.unread).length;
-  const index = updates.findIndex(v => v.id === update?.id);
-  const show = (next?: BotView) => setVisit({ target: destination, id: next?.id });
-  const label = update ? 'Close updates' : unread ? 'Updates, ' + unread + ' unread' : 'Updates';
+  const bot = useBotApp(chat, peer, destination, false, visible && !!view);
   return {
-    bot, view, updates, unread, update, index, show, label,
-    title: update ? 'Updates' : view && (peer.group && view.title === peer.name ? view.botName : viewTitle(view, !!peer.group)),
-    toggle: () => show(update ? undefined : updates.find(v => v.unread) ?? updates[0]),
+    bot, view,
+    title: view && (peer.group && view.title === peer.name ? view.botName : viewTitle(view, !!peer.group)),
     bell: view?.alerts ? 'Mute notifications' : 'Enable notifications',
   };
 }

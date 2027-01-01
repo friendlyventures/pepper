@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { appOnlyOptions } from '../botUi.ts';
+import { appOnlyOptions, tabUnread } from '../botUi.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
   return next(name === './botBlock' ? './botBlock.ts' : name, context);
@@ -35,6 +35,133 @@ function client(who, request, peer = bot, disk = new Map(), uuid) {
     wake: async (version, people = directory) => { session.sync(version, people); await setImmediate(); },
   };
 }
+
+test('a focused quiet tab advances paired progress independently of alerts or the selected tab', async () => {
+  const blocks = [{ type: 'article', newSince: 5, title: 'Latest', source: 'Journal' }];
+  const feed = { ...tab, blocks, cursor: 5, seenCursor: 0 };
+  const other = { ...tab, id: 'tab2', viewId: 'second' };
+  const page = { ok: true, ack: 0, selected: other.id, revision: 1, views: [feed, other] };
+  const request = body => {
+    if (body.action === 'seen') {
+      assert.deepEqual(body, { action: 'seen', peer: bot.id, id: tab.id, revision: 1 });
+      page.views[0] = { ...feed, seenCursor: feed.cursor };
+      page.revision++;
+    }
+    return page;
+  };
+  const a = client('phone', request), b = client('desktop', request);
+  await a.wake(1);
+  await b.wake(1);
+  const quiet = a.app().tabs[0];
+  assert.deepEqual(quiet.blocks, blocks);
+  assert.equal(quiet.unread, false);
+  a.app().seen(quiet);
+  assert.equal(a.writes.length, 1);
+  const leave = a.focus();
+  a.app().seen(quiet);
+  await setImmediate();
+  leave();
+  await b.wake(2);
+  for (const s of [a, b, client('phone', request, bot, a.disk)]) {
+    assert.equal(s.app().tabs[0].seenCursor, 5);
+    assert.equal(s.app().selected.id, other.id);
+    assert.deepEqual(s.app().messages, []);
+  }
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'seen']);
+  assert.deepEqual(b.writes.map(w => w.action), ['sync', 'sync']);
+});
+
+test('independent notices cannot leak into Chat, attach to another bot or clear a later alert', async () => {
+  const other = { ...bot, id: 'second' };
+  const room = { ...group, group: { ...group.group, members: [bot, other] } };
+  const copy = { ...tab, id: 'other', botId: other.id };
+  const notice = { ...tab, id: 'n', viewId: 'notice:' + tab.id, noticeFor: tab.viewId,
+    surface: 'message', private: true, unread: true, notify: true, alerts: true };
+  const card = { ...notice, id: 'card', viewId: 'vote', noticeFor: undefined };
+  const page = { ok: true, ack: 0, selected: tab.id, revision: 1, views: [notice, card, copy, tab,
+    { ...notice, id: 'spoof', botId: other.id }, { ...notice, id: 'withdrawn', viewId: 'notice:old' }] };
+  const a = client('phone', body => {
+    if (body.action === 'seen') {
+      assert.deepEqual(body, { action: 'seen', peer: room.id, id: notice.id, revision: 2 });
+      page.views[0] = { ...page.views[0], unread: false };
+      page.revision++;
+    }
+    return page;
+  }, room);
+  a.focus();
+  await a.wake(1);
+  const old = a.app();
+  assert.deepEqual(old.notices.map(v => v.id), [notice.id]);
+  assert.equal(old.notices[0].alerts, false);
+  assert.deepEqual(old.messages.map(v => v.id), [card.id]);
+  assert.equal(tabUnread(old, copy), false);
+  assert.equal(tabUnread(old, tab), true);
+  await assert.rejects(old.invoke(notice, 'add'));
+  page.views[0] = { ...notice, revision: 2 };
+  page.revision++;
+  await a.wake(2);
+  old.seen(tab);
+  a.app().seen(copy);
+  assert.equal(a.writes.length, 2);
+  a.app().seen(tab);
+  await setImmediate();
+  assert.equal(tabUnread(a.app(), tab), false);
+  assert.equal(a.app().messages[0].unread, true);
+  assert.equal(a.app().selected.revision, tab.revision);
+  page.views = [notice, card, copy];
+  page.revision++;
+  await a.wake(page.revision);
+  assert.deepEqual(a.app().notices, []);
+  assert.equal(a.app().selected, undefined);
+  assert.doesNotMatch(a.disk.get(room.id), /notice:tab1/);
+});
+
+test('private notice feedback belongs only to the initiating tab and is never restored from disk', async () => {
+  const requestId = '10000000-0000-4000-8000-000000000002';
+  const active = { ...tab, supportsAppOnly: true, appOnly: true };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [active] };
+  const a = client('phone', () => page, group, new Map(), () => requestId);
+  const b = client('desktop', () => page, group);
+  a.focus();
+  b.focus();
+  await a.wake(1);
+  await b.wake(1);
+  const events = [];
+  await a.app().invoke(active, 'add', {}, event => events.push(event.text));
+  const text = 'Target updated';
+  page.views.push({ ...tab, id: 'reply', viewId: 'notice:' + tab.id, noticeFor: tab.viewId,
+    surface: 'message', private: true, fallback: text, blocks: [{ type: 'text', text }],
+    feedback: { kind: 'toast', text, requestId } });
+  for (const version of [2, 3]) {
+    page.revision = version;
+    for (const phone of [b, a]) {
+      await phone.wake(version);
+      assert.deepEqual(phone.app().messages, []);
+      assert.equal(phone.app().appOnly.revision, tab.revision);
+      assert.doesNotMatch(phone.disk.get(group.id), /Target updated|requestId/);
+    }
+    assert.deepEqual(events, [text]);
+  }
+});
+
+test('leaving the page cancels its queued exposure, and stale revisions cannot advance a cursor', async () => {
+  const feed = { ...tab, cursor: 12, seenCursor: 0 };
+  const page = { ok: true, ack: 0, selected: tab.id, revision: 1, views: [feed] };
+  const pending = Promise.withResolvers();
+  const a = client('phone', body => body.action === 'invoke' ? pending.promise : page);
+  a.focus();
+  await a.wake(1);
+  const invoke = a.app().invoke(feed, 'add');
+  const release = a.app().seen(feed);
+  release();
+  pending.resolve(page);
+  await invoke;
+  page.views = [{ ...feed, revision: 2, cursor: 14 }];
+  page.revision++;
+  await a.wake(2);
+  a.app().seen(feed);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke', 'sync']);
+});
 
 test('a live bot response is private to one focused device and never reaches cached or restored pages', async () => {
   const menu = [{ label: 'Add', actionId: 'more', prompt: { title: 'Add', label: 'Website', field: 'url', submit: 'Add' } }];
@@ -226,6 +353,7 @@ test('pending tabs are never selected or invoked and only acknowledged views cle
   await assert.rejects(a.app().invoke(review, 'add'));
   await a.app().approve(review, true);
   assert.equal(a.app().selected.unread, true);
+  a.focus();
   a.app().seen(a.app().selected);
   await setImmediate();
   assert.equal(a.app().selected.unread, false);
@@ -265,7 +393,7 @@ test('withdrawal while invoking suppresses a late result and old renderer callba
   assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
 });
 
-test('owner app-only is restored offline, hides chat and keyboards, and keeps private Updates actionable', async () => {
+test('owner app-only is restored offline and hides chat, keyboards and obsolete private actions', async () => {
   const dashboard = { ...tab, canApprove: false, supportsAppOnly: true, appOnly: true };
   const update = { ...tab, id: 'vote', surface: 'message', private: true, unread: true };
   const page = { ok: true, ack: 0, selected: null, revision: 1, views: [
@@ -275,15 +403,16 @@ test('owner app-only is restored offline, hides chat and keyboards, and keeps pr
   await a.wake(1);
   assert.equal(a.app().appOnly.id, tab.id);
   assert.equal(cachedAppOnly(a.disk.get(bot.id)), true);
-  assert.deepEqual(a.app().messages.map(v => v.id), [update.id]);
+  assert.deepEqual(a.app().messages, []);
   assert.deepEqual(a.app().keyboards, []);
   a.app().select();
   await assert.rejects(a.app().setAppOnly(dashboard, false));
-  await a.app().invoke(update, 'add');
-  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
+  await assert.rejects(a.app().invoke(update, 'add'));
+  assert.deepEqual(a.writes.map(w => w.action), ['sync']);
   a.close();
   const restored = client('phone', () => ({ ...page, revision: 2, views: [] }), bot, a.disk);
   assert.equal(restored.app().appOnly.id, tab.id);
+  assert.deepEqual(restored.app().messages, []);
   assert.equal(restored.app().selected.id, tab.id);
   await restored.wake(2);
   assert.equal(restored.app().appOnly, undefined);

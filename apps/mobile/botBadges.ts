@@ -4,7 +4,7 @@ import type { AddressBook } from './pushInbox';
 
 // This is a display projection only. Keep the original mailbox counts for
 // read receipts, message notifications and restoring Chat when an app closes.
-// A tab update or a private reply can badge its row and Back, never the OS.
+// A tab update or an attached notice can badge its row and Back, never the OS.
 export function botBadges(book: AddressBook, botUI: BotUI | undefined,
   counts: Record<string, number>, total: number | undefined) {
   let unreadByPeer = counts;

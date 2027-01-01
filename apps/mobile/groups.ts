@@ -108,7 +108,8 @@ export function appInbox(chat: Pick<ChatsProps, 'botUI'>, peer: string) {
   const app = chat.botUI?.forPeer(peer);
   const page = app?.appOnly;
   if (!app || !page) return;
-  const updates = app.messages.filter(v => v.private && v.unread);
+  const updates = app.notices?.filter(v => v.unread && v.botId === page.botId &&
+    v.noticeFor === page.viewId && v.viewId === 'notice:' + page.id) ?? [];
   return {
     preview: page.fallback || page.title,
     unread: Number(page.unread) + updates.length,

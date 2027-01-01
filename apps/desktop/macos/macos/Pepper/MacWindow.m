@@ -203,6 +203,7 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
   __weak NSWindow *_window;
   __weak MacWindow *_listener;
   BOOL _sleeping, _screensAsleep, _sessionAway;
+  NSHashTable<NSMenu *> *_menus;
   BOOL _visible;
   NSString *_last;
   NSTimer *_timer;
@@ -212,6 +213,12 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
   if (!(self = [super init])) return nil;
   _window = window;
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  // Native menus can leave the conversation key, and RN's action sheet
+  // callback only runs on a selection. Observe cancellation as well.
+  _menus = NSHashTable.weakObjectsHashTable;
+  for (NSString *name in @[NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification]) {
+    [center addObserver:self selector:@selector(menuTracking:) name:name object:nil];
+  }
   for (NSString *name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
                            NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification,
                            NSWindowDidDeminiaturizeNotification]) {
@@ -229,6 +236,13 @@ RCT_EXPORT_VIEW_PROPERTY(uri, NSString)
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(changed:) name:name object:nil];
   }
   return self;
+}
+
+- (void)menuTracking:(NSNotification *)note {
+  if (![note.object isKindOfClass:NSMenu.class]) return;
+  if ([note.name isEqual:NSMenuDidBeginTrackingNotification]) [_menus addObject:note.object];
+  else [_menus removeObject:note.object];
+  [_listener sendEventWithName:@"PepperMenuTracking" body:@(_menus.count > 0)];
 }
 
 - (void)changed:(NSNotification *)note {
@@ -348,7 +362,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(uses24HourClock) {
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-  return @[@"PepperCommand", @"PepperOpenURL", @"PepperWindowKey", @"PepperDesktopActivity", @"PepperWindowVisible", @"PepperTitleBarHeight", @"PepperPathAvailable",
+  return @[@"PepperCommand", @"PepperMenuTracking", @"PepperOpenURL", @"PepperWindowKey", @"PepperDesktopActivity", @"PepperWindowVisible", @"PepperTitleBarHeight", @"PepperPathAvailable",
            @"PepperTextPaste", @"PepperPhotoPaste", @"PepperPhotoGallery", @"PepperViewerCall", @"PepperTimestampSwipe", @"PepperAlbumStep"];
 }
 

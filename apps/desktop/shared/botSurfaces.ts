@@ -27,7 +27,10 @@ export function selectedTab(app?: BotConversation, destination?: BotDestination)
 }
 
 export function botKey(account: string, peer: string, view: BotView) {
-  return JSON.stringify([account, peer, view.botId, view.surface, view.id, view.contentVersion ?? view.revision]);
+  // Tab controls own their form schema reset. Keep local selections through
+  // data refreshes, but never carry them across publications or identities.
+  const identity = [account, peer, view.botId, view.surface, view.id];
+  return JSON.stringify(view.surface === 'tab' ? identity : [...identity, view.contentVersion ?? view.revision]);
 }
 
 export function viewTitle(view: BotView, group: boolean) {

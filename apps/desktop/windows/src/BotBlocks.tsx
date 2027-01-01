@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
-import { useBotChart, useBotBlocks, useBotFormKey, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
+import { useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import './BotBlocks.css';
 
 export function BotBlocks(props: BotBlocksProps) {
@@ -11,8 +11,12 @@ export function BotBlocks(props: BotBlocksProps) {
 function Controls(props: BotBlocksProps) {
   const form = useBotBlocks(props);
   return <div className="bot-blocks">
-    {props.blocks.map((block, i) => <Block key={i} block={block} path={String(i)} form={form} />)}
+    {props.blocks.map((block, i) => <Block key={itemKey(block, i)} block={block} path={String(i)} form={form} />)}
   </div>;
+}
+
+function itemKey(block: BotBlock, index: number) {
+  return block.type === 'segments' ? 'segments:' + block.id : index;
 }
 
 function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
@@ -21,15 +25,19 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
       return <Article block={block} path={path} form={form} />;
     case 'image':
       return <Picture raw={block.image} alt={block.alt} />;
+    case 'segments':
+      return <Segments block={block} path={path} form={form} />;
     case 'section':
       return <Section block={block} path={path} form={form} />;
     case 'stack': case 'row': case 'grid':
       return <div className={'bb-' + block.type}>
-        {block.blocks.map((child, i) => <Block key={i} block={child} path={path + '.' + i} form={form} />)}
+        {block.blocks.map((child, i) => <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}
       </div>;
-    case 'text':
-      return block.style === 'title' ? <h3 className="bb-title">{block.text}</h3> :
+    case 'text': {
+      const copy = block.style === 'title' ? <h3 className="bb-title">{block.text}</h3> :
         <div className={'bb-text bb-' + (block.style ?? 'body')}>{block.text}</div>;
+      return form.isNew(block.newSince) ? <div className="bb-field"><NewMark />{copy}</div> : copy;
+    }
     case 'divider':
       return <div className="bb-divider" role="separator" />;
     case 'metric':
@@ -93,6 +101,37 @@ function Picture({ raw, alt, layout }: { raw: string; alt?: string; layout?: 'le
     onError={() => setFailed(raw)} />;
 }
 
+function NewMark() {
+  return <span className="bb-mark">New</span>;
+}
+
+function Segments({ block, path, form }: {
+  block: Extract<BotBlock, { type: 'segments' }>; path: string; form: BotForm;
+}) {
+  const { panel, select, move } = useBotSegments(block);
+  const id = useId();
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  return <div className="bb-stack">
+    <div className="bb-segments" role="tablist">
+      {block.options.map((option, index) =>
+        <button key={option.id} id={id + option.id} type="button" role="tab" ref={button => { buttons.current[index] = button; }}
+          aria-selected={panel === option} aria-controls={id} tabIndex={panel === option ? 0 : -1}
+          onClick={() => select(option.id)} onKeyDown={event => {
+            if (event.altKey || event.metaKey || event.ctrlKey) return;
+            const next = move(index, event.key);
+            if (next === undefined) return;
+            event.preventDefault();
+            event.stopPropagation();
+            buttons.current[next]?.focus();
+          }}>{option.label}</button>)}
+    </div>
+    <div key={panel.id} id={id} role="tabpanel" aria-labelledby={id + panel.id} tabIndex={0} className="bb-stack">
+      {panel.blocks.map((child, i) =>
+        <Block key={i} block={child} path={path + '.' + panel.id + '.' + i} form={form} />)}
+    </div>
+  </div>;
+}
+
 function Article({ block, path, form }: {
   block: Extract<BotBlock, { type: 'article' }>; path: string; form: BotForm;
 }) {
@@ -109,7 +148,10 @@ function Article({ block, path, form }: {
       {featured && picture}
       <div className="bb-story-row">
         <div className="bb-story-text">
-          <span dir="auto" className="bb-byline">{source}</span>
+          <div className="bb-source">
+            {form.isNew(block.newSince) && <NewMark />}
+            <span dir="auto" className="bb-byline">{source}</span>
+          </div>
           <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}>{title}</strong>
           {description && <span dir="auto" className="bb-summary">{description}</span>}
           {open && <button type="button" role="link" className="bb-story-link" dir="ltr" onClick={open}
@@ -131,7 +173,7 @@ function Section({ block, path, form }: { block: Extract<BotBlock, { type: 'sect
       {block.label}
     </button>
     {open && <div className="bb-stack">
-      {block.blocks.map((child, i) => <Block key={i} block={child} path={path + '.' + i} form={form} />)}
+      {block.blocks.map((child, i) => <Block key={itemKey(child, i)} block={child} path={path + '.' + i} form={form} />)}
     </div>}
   </div>;
 }

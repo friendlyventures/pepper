@@ -45,8 +45,10 @@ test('app-only unread belongs to the row, while restoring Chat recovers the orig
   const book = { contacts: [bot, group, { id: 'ada' }] };
   const counts = Object.freeze({ [group.id]: 7, [bot.id]: 4, ada: 3 });
   const botUI = { forPeer: id => id === group.id
-    ? { appOnly: page, messages: [{ private: true, unread: true, created: 20 }, { unread: true, created: 30 }] }
-    : { appOnly: { ...page, unread: false, alerts: false }, messages: [] } };
+    ? { appOnly: page, messages: [{ private: true, unread: true, created: 20 }],
+        notices: [{ botId: bot.id, viewId: 'notice:app', noticeFor: 'home', unread: true, created: 30 }] }
+    : { appOnly: { ...page, unread: false, alerts: false }, messages: [], notices: [] } };
+  assert.deepEqual(appInbox({ botUI }, group.id), { preview: page.fallback, unread: 2, createdAt: 30_000 });
   const hidden = botBadges(book, botUI, counts, 14);
   assert.deepEqual(hidden.unreadByPeer, { [group.id]: 2, ada: 3 });
   assert.deepEqual(hidden.book.appOnly, [bot.id, group.id]);

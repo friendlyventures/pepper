@@ -38,6 +38,15 @@ function count(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 }
 
+function needsSeen(v: BotView) {
+  return v.approved && (v.unread || (v.cursor ?? 0) > (v.seenCursor ?? 0));
+}
+
+function targetOf(notice: BotView, tabs: BotView[]) {
+  return tabs.find(t => t.surface === 'tab' && !t.private && t.approved && t.botId === notice.botId &&
+    t.viewId === notice.noticeFor && notice.viewId === 'notice:' + t.id);
+}
+
 function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot | undefined {
   const page = value as Snapshot;
   if (page?.ok !== true || !count(page.ack) || !count(page.revision) ||
@@ -49,6 +58,11 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
     if (!v || ![v.id, v.viewId, v.botId, v.botName, v.title, v.fallback].every(s => typeof s === 'string' && s) ||
         (v.archive !== undefined && typeof v.archive !== 'boolean') ||
         (v.archive && (v.private || v.surface !== 'message')) ||
+        (v.noticeFor !== undefined && (typeof v.noticeFor !== 'string' || !v.noticeFor || v.archive ||
+          v.surface !== 'message' || !v.approved)) ||
+        (!v.noticeFor && /^notice:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v.viewId)) ||
+        ((v.cursor !== undefined || v.seenCursor !== undefined) && (v.private || v.surface !== 'tab' ||
+          !count(v.cursor) || !v.cursor || !count(v.seenCursor) || v.seenCursor > v.cursor)) ||
         (v.supportsAppOnly !== undefined && typeof v.supportsAppOnly !== 'boolean') ||
         (v.directAppOnly !== undefined && (v.directAppOnly !== true || !v.supportsAppOnly || !v.canApprove || v.approved)) ||
         (v.appOnly !== undefined && typeof v.appOnly !== 'boolean') ||
@@ -61,9 +75,9 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
     const { feedback: receipt, menu, ...view } = v as BotView & { feedback?: unknown };
     if (feedback && isBotFeedback(receipt)) feedback.set(v.id, receipt);
     // A newer control unsupported on this installation is never actionable.
-    const supported = isBotBlocks(v.blocks);
+    const supported = isBotBlocks(v.blocks, v.cursor);
     views.push({ ...view, contentVersion: v.revision,
-      ...(supported && v.surface === 'tab' && menu !== undefined && isBotMenu(menu, v.blocks) && { menu }),
+      ...(supported && v.surface === 'tab' && menu !== undefined && isBotMenu(menu, v.blocks, v.cursor) && { menu }),
       blocks: supported ? v.blocks : [{ type: 'text', text: v.fallback }] });
   }
   if (views.filter(v => v.appOnly).length > 1) return;
@@ -111,6 +125,9 @@ function targets(directory: Person[], account: string) {
 function restrict(p: Peer, page: Snapshot) {
   page.views = page.views.filter(v => p.bots.has(v.botId) && (!v.private || p.bots.get(v.botId)) &&
     (!v.archive || p.id === v.botId) && (!p.group || p.creator || v.approved));
+  const app = page.views.find(v => v.appOnly);
+  const targets = app ? [app] : page.views.filter(v => v.surface === 'tab');
+  page.views = page.views.filter(v => !v.noticeFor || targetOf(v, targets));
   const previous = new Map(p.page?.views.map(v => [v.id, v]));
   page.views = page.views.map(v => {
     const old = previous.get(v.id);
@@ -119,21 +136,22 @@ function restrict(p: Peer, page: Snapshot) {
     const unchanged = old && old.botId === v.botId && old.viewId === v.viewId && old.surface === v.surface &&
       old.private === v.private && old.approved === v.approved && !!old.appOnly === !!v.appOnly &&
       JSON.stringify(old.blocks) === JSON.stringify(v.blocks);
-    return { ...v, canApprove: v.canApprove && (p.group ? p.creator : !v.appOnly),
+    return { ...v, canApprove: v.surface === 'tab' && v.canApprove && (p.group ? p.creator : !v.appOnly),
       contentVersion: unchanged ? old.contentVersion ?? old.revision : v.revision };
   });
-  if (page.views.some(v => v.appOnly)) {
+  if (app) {
     p.open = undefined;
     p.keyboard = undefined;
   }
   p.edits = p.edits.filter(e => e.seq > page.ack && (e.id === null ||
-    page.views.some(v => v.approved && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
+    page.views.some(v => v.approved && !v.noticeFor && v.id === e.id && (e.action === 'alerts' || v.surface === 'tab'))));
   p.page = page;
 }
 
 function valid(peer: Peer, view: BotView, admin = false) {
   return peer.page?.views.find(v => v.id === view.id && v.revision === view.revision &&
-    v.botId === view.botId && peer.bots.has(v.botId) && (admin ? v.canApprove : v.approved));
+    v.botId === view.botId && v.viewId === view.viewId && v.surface === view.surface &&
+    v.private === view.private && peer.bots.has(v.botId) && (admin ? v.canApprove : v.approved));
 }
 
 // One instance per authenticated mailbox. The only replayable writes are
@@ -154,6 +172,7 @@ export function createBotUI(options: Options) {
       focused.delete(id);
       const p = peers.get(id);
       if (p && live(p)) {
+        for (const v of p.page?.views ?? []) if (v.surface === 'tab' || v.noticeFor) p.seen.delete(v.id);
         p.receipts.clear();
         p.keyboard = undefined;
         p.open = undefined;
@@ -170,7 +189,11 @@ export function createBotUI(options: Options) {
   }
 
   function save(p: Peer) {
-    options.store.save(p.id, JSON.stringify({ page: p.page, edits: p.edits }));
+    // A private callback can repeat its text in the notification body.
+    // Only the identity and badge state of a notice are useful offline.
+    const page = p.page && { ...p.page, views: p.page.views.map(v => v.noticeFor
+      ? { ...v, fallback: v.title, blocks: [{ type: 'text', text: v.title }] } : v) };
+    options.store.save(p.id, JSON.stringify({ page, edits: p.edits }));
   }
 
   function updateDirectory(directory: Person[], cached?: Map<string, string>) {
@@ -209,13 +232,17 @@ export function createBotUI(options: Options) {
       return { ...v, alerts: alert?.action === 'alerts' ? alert.enabled : v.alerts,
         open: p.open?.id === v.id && p.open.revision === v.revision };
     });
-    const tabs = views.filter(v => v.surface === 'tab');
-    const appOnly = tabs.find(v => v.appOnly);
+    const appOnly = views.find(v => v.appOnly);
+    const tabs = appOnly ? [appOnly] : views.filter(v => v.surface === 'tab');
+    const notices = views.filter(v => v.noticeFor).map(v => ({
+      ...v, alerts: targetOf(v, tabs)?.alerts ?? false,
+    }));
     const selection = p.edits.find(e => e.action === 'select');
     const selected = selection ? selection.id : p.page?.selected;
     return {
       tabs, appOnly, selected: appOnly ?? tabs.find(v => v.id === selected),
-      messages: views.filter(v => v.surface === 'message' && (!appOnly || v.private)).sort((a, b) => a.created - b.created),
+      notices,
+      messages: appOnly ? [] : views.filter(v => v.surface === 'message' && !v.noticeFor).sort((a, b) => a.created - b.created),
       keyboards: appOnly ? [] : views.filter(v => v.surface === 'keyboard'),
       approvals: visible.filter(v => !v.approved && v.canApprove),
       pending: p.pending, loading: !p.fresh, error: p.error,
@@ -225,13 +252,28 @@ export function createBotUI(options: Options) {
         edit(p, { action: 'select', id: tab?.id ?? null, seq: next(p) });
       },
       alerts(view, enabled) {
-        if (!live(p) || !valid(p, view)) return;
+        const current = valid(p, view);
+        if (!live(p) || !current || current.noticeFor) return;
         edit(p, { action: 'alerts', id: view.id, enabled, seq: next(p) });
       },
       seen(view) {
-        if (!live(p) || !valid(p, view) || !view.unread) return;
-        p.seen.set(view.id, view.revision);
+        const current = valid(p, view);
+        if (!live(p) || !current || current.noticeFor || !options.active() ||
+            p.page?.views.some(v => v.appOnly && v !== current)) return;
+        const tab = current.surface === 'tab';
+        if (tab && (!p.fresh || !focused.has(p.id))) return;
+        // Use only notices present when the visit settled. A new notice may
+        // have arrived independently while the tab revision stayed constant.
+        const reads = [current];
+        if (tab) for (const notice of notices) {
+          const item = valid(p, notice);
+          if (item && targetOf(item, [current])) reads.push(item);
+        }
+        for (const item of reads) if (needsSeen(item)) p.seen.set(item.id, item.revision);
         void drain();
+        if (tab) return () => {
+          for (const item of reads) if (p.seen.get(item.id) === item.revision) p.seen.delete(item.id);
+        };
       },
       consume(view) {
         const open = p.open;
@@ -281,19 +323,20 @@ export function createBotUI(options: Options) {
       }
     }
     restrict(p, page);
+    const app = page.views.find(v => v.appOnly);
     if (p.receipts.size) {
       const active = options.active() && focused.has(p.id);
-      const app = page.views.find(v => v.appOnly);
       for (const [id, request] of p.receipts) {
         const source = page.views.find(v => v.id === request.source && v.botId === request.bot && v.approved);
         if (!active || request.until <= Date.now() || !source ||
-            (app && source !== app && !(source.private && source.surface === 'message'))) p.receipts.delete(id);
+            (app && source !== app)) p.receipts.delete(id);
       }
       for (const view of page.views) {
         const receipt = feedback.get(view.id);
         if (!receipt || !view.approved || (p.group ? !view.private : view.botId !== p.id)) continue;
         const request = p.receipts.get(receipt.requestId);
-        if (!request || request.bot !== view.botId) continue;
+        if (!request || request.bot !== view.botId ||
+            (view.noticeFor && targetOf(view, page.views)?.id !== request.source)) continue;
         p.receipts.delete(receipt.requestId);
         request.deliver(receipt);
       }
@@ -304,7 +347,8 @@ export function createBotUI(options: Options) {
     p.retryAt = 0;
     p.error = undefined;
     for (const [id, rev] of p.seen) {
-      if (!page.views.some(v => v.id === id && v.revision === rev && v.approved && v.unread)) p.seen.delete(id);
+      if (!page.views.some(v => v.id === id && v.revision === rev && needsSeen(v) &&
+          (!app || v === app || v.noticeFor))) p.seen.delete(id);
     }
     save(p);
     if (publishNow) publish(p);
@@ -333,7 +377,7 @@ export function createBotUI(options: Options) {
         current.directAppOnly !== view.directAppOnly || !!current.appOnly === command.enabled)) {
       throw new Error('Check the latest group settings and try again.');
     }
-    if (command.action === 'invoke' && appOnly && current !== appOnly && !(current.private && current.surface === 'message')) {
+    if (command.action === 'invoke' && (current.noticeFor || (appOnly && current !== appOnly))) {
       throw new Error('This group is using another view.');
     }
     if (p.pending) throw new Error('An action is already in progress.');

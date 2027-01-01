@@ -104,7 +104,7 @@ test('Windows and Linux retire bot receipts without revealing private fields or 
     assert.equal(resolveUpdate(chat, state, handle).peer, a);
     assert.equal(authorizedUpdate({ ok: true, views: [view] }, 'local'), true);
     const dashboard = { id: 'sales', surface: 'tab', appOnly: true };
-    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, view] }, 'local'), true);
+    assert.equal(authorizedUpdate({ ok: true, views: [dashboard, view] }, 'local'), false);
     assert.equal(authorizedUpdate({ ok: true, views: [dashboard, { ...view, private: false }] }, 'local'), false);
     assert.equal(authorizedUpdate({ ok: true, views: [] }, 'local'), false);
     assert.equal(authorizedUpdate({ ok: true, views: [{ ...view, approved: false }] }, 'local'), false);
@@ -118,6 +118,66 @@ test('Windows and Linux retire bot receipts without revealing private fields or 
     deliver();
     toasts[0].emit('click');
     assert.equal(toasts[0].closed, true);
+  }
+});
+
+test('app notices independently target the live tab, respect peer reads and never grant Reply', async () => {
+  const { authorizedUpdate, reconcileUpdates, resolveUpdate } = await import('../../shared/botAlerts.ts');
+  const { randomUUID } = require('node:crypto');
+  for (const platform of ['linux', 'win32']) {
+    const { sync, updates, toasts } = session(platform);
+    const tab = { id: 'registered', viewId: 'sales', botId: b, botName: 'Sales', surface: 'tab', revision: 2,
+      approved: true, alerts: true, private: false, appOnly: true, unread: false, notify: false };
+    const notice = { ...tab, id: 'personal', viewId: 'notice:registered', noticeFor: 'sales', surface: 'message',
+      private: true, appOnly: false, unread: true, notify: true, fallback: 'Goal\nmet' };
+    const page = { tabs: [tab], appOnly: tab, messages: [], notices: [notice] };
+    const chat = { contacts: [{ id: a }], botUI: { forPeer: () => page } };
+    let state;
+    const deliver = (preference = 'preview') => {
+      sync({}, preference);
+      const { next, arrivals } = reconcileUpdates(chat, preference, state, randomUUID);
+      state = next;
+      updates({ session: pairing, preference, arrivals, active: state.live.map(t => t.handle) });
+    };
+    deliver();
+    assert.equal(toasts.length, 0);
+    notice.revision++;
+    deliver();
+    deliver();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].options.body, 'Goal met');
+    assert.ok(!toasts[0].options.hasReply);
+    toasts[0].emit('show');
+    const handle = state.live[0].handle;
+    const click = resolveUpdate(chat, state, handle);
+    assert.equal(click.view, tab.id);
+    const verify = (target, event) => authorizedUpdate({ ok: true, views: [target, event] }, click.view, click.notice);
+    assert.equal(verify(tab, notice), true);
+    assert.equal(verify({ ...tab, botId: a }, notice), false);
+    assert.equal(verify({ ...tab, id: 'reissued' }, notice), false);
+    assert.equal(verify({ ...tab, alerts: false }, notice), false);
+    assert.equal(verify(tab, { ...notice, revision: 4 }), false);
+    assert.equal(verify(tab, { ...notice, unread: false }), false);
+    tab.revision++;
+    deliver();
+    assert.equal(state.live[0].handle, handle);
+    notice.unread = false;
+    deliver();
+    assert.equal(toasts[0].closed, true);
+    assert.equal(resolveUpdate(chat, state, handle), undefined);
+    tab.alerts = false;
+    notice.unread = true;
+    notice.revision++;
+    deliver();
+    tab.alerts = true;
+    deliver();
+    assert.equal(toasts.length, 1);
+    deliver('generic');
+    notice.revision++;
+    deliver('generic');
+    assert.equal(toasts.length, 2);
+    assert.equal(toasts[1].options.title, 'Pepper');
+    assert.equal(toasts[1].options.body, 'New update');
   }
 });
 
