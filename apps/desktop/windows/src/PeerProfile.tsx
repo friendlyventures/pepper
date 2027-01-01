@@ -220,6 +220,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
   const target = selected ? groupMemberProfile(peer, selected, chat) : undefined;
   const row = useRef<HTMLButtonElement>(null);
   const selfBack = useRef<HTMLButtonElement>(null);
+  const appBack = useRef<(() => void) | undefined>(undefined);
   const selfProfile = useRef<ProfileHandle>(null);
   const closeMember = useCallback(() => {
     if (!selfProfile.current?.cancelEdit()) navigatePane('detail', false, () => setSelected(undefined));
@@ -278,6 +279,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
     if (working) return;
     if (editor?.editing) return editor.cancel();
     if (draft !== undefined) return setDraft(undefined);
+    if (appBack.current) return appBack.current();
     if (!kind) return close();
     navigatePane('detail', false, () => {
       select(undefined);
@@ -398,7 +400,7 @@ export function PeerProfile({ peer, open, close, find, sidebar, member, groupId,
     <div className="win-shared" inert={working || draft !== undefined} ref={body} key={kind ?? 'overview'}>
       <OverlayScrollbar/>
       <div className="win-profile-body" data-overview={!kind || undefined}>
-        {!kind && !member && peer.group && <AppSettings peer={peer}/>}
+        {!kind && !member && peer.group && <AppSettings peer={peer} active={!target} ref={appBack}/>}
         {!kind && !appOnly && member !== 'member' && <CallButton key={peer.id} peer={peer} source="profile" search={find}/>}
         {page.bio && <div className="win-peer-bio">Bio<div dir="auto">{page.bio}</div></div>}
         {!kind && member && groupId && messageMember && !peer.bot &&

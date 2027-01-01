@@ -1,5 +1,6 @@
 import { useChat } from '../../../mobile/chatContext';
 import type { Person } from '../../../mobile/model';
+import { useBotBack } from '../../shared/native/Bots';
 import { useAppPage, useAppSettings } from '../../shared/useBotApp';
 import type { ConversationProps } from './Conversation';
 import { ToolbarActions, toolbarCircle } from './ChatToolbar';
@@ -172,9 +173,10 @@ const s = StyleSheet.create({
   keys: { alignSelf: 'center', width: '100%', borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
 });
 
-export function AppSettings({ peer }: { peer: Person }) {
+export function AppSettings({ peer, active }: { peer: Person; active?: boolean }) {
   const c = useColors();
-  const choices = useAppSettings(useChat(), peer);
+  const { rows: choices, back } = useAppSettings(useChat(), peer, active);
+  useBotBack(back);
   return <>{choices.map(choice => <View key={choice.key} style={{ gap: 10, padding: 12,
     backgroundColor: c.surface, borderRadius: 14, marginBottom: 12 }}>
     <View style={choice.review ? { gap: 10 } : s.line}>
