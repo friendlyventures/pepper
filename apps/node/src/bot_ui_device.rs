@@ -84,6 +84,42 @@ fn device_view_revision(view: &Value) -> Result<i64> {
         .context("Missing bot view revision")
 }
 
+// A notice can arrive before its tab in a snapshot. Resolve it only against
+// this audience's final, approved placements. Worker keys alone are reusable.
+fn link_notices(views: &mut Vec<Value>) {
+    if !views.iter().any(|view| view.get("noticeFor").is_some()) {
+        return;
+    }
+    let active = active_app(views);
+    let tabs: std::collections::BTreeMap<_, _> = views
+        .iter()
+        .filter(|v| tab(v) && approved(v) && v["private"] == false)
+        .filter_map(|v| {
+            let id = v["id"].as_str()?;
+            if active.is_some_and(|app| app != id) {
+                return None;
+            }
+            Some((
+                format!("notice:{id}"),
+                (v["botId"].clone(), v["viewId"].clone(), v["alerts"].clone()),
+            ))
+        })
+        .collect();
+    views.retain_mut(|view| {
+        let Some(target) = view.get("noticeFor") else {
+            return true;
+        };
+        let Some((bot, key, alerts)) = view["viewId"].as_str().and_then(|id| tabs.get(id)) else {
+            return false;
+        };
+        if view["surface"] != "message" || view["botId"] != *bot || target != key {
+            return false;
+        }
+        view["alerts"] = alerts.clone();
+        true
+    });
+}
+
 impl Store {
     // Check placement on the authoritative store before replication or invoking
     // a callback. Authorization to see this exact view must be checked separately.
@@ -151,6 +187,7 @@ impl Store {
             )? == 1,
             Denied::BotUnavailable
         );
+        self.ui_hide_other_notices(peer, id)?;
         self.ui_publish_group(peer, None, id, revision, false)?;
         advance(&tx)?;
         tx.commit()?;
@@ -193,10 +230,13 @@ impl Store {
                     "UPDATE bot_ui_preferences SET event=0 WHERE peer=? AND id=?",
                     [peer, &old],
                 )?;
-                self.ui_clear_alert(peer, &old)?;
+                self.ui_retire_tab(peer, &old)?;
                 if old != id {
                     self.ui_publish_group(peer, None, &old, 0, false)?;
                 }
+            }
+            if enabled {
+                self.ui_hide_other_notices(peer, id)?;
             }
             self.ui_publish_group(peer, None, id, device_view_revision(view)?, false)?;
             advance(&tx)?;
@@ -218,6 +258,13 @@ impl Store {
         let event = notify && self.ui_approved(peer, id)?;
         if peer.starts_with("group:") {
             self.ui_publish_group(peer, actor, id, revision, event)?;
+        } else if self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_ui_views WHERE peer=? AND id=? AND surface='tab'
+             AND destination='owner' AND json_extract(body,'$.appOnly') IS 1)",
+            [peer, id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            self.ui_hide_other_notices(peer, id)?;
         }
         if actor.is_none_or(|member| member == self.account.id) {
             self.ui_received(peer, id, revision, event)?;
@@ -339,6 +386,14 @@ impl Store {
                     view["appOnly"] == true
                 };
             let visible = active || !can_approve || placement.unwrap_or(!group);
+            if tab(view)
+                && view["private"] == false
+                && let Some(cursor) = view["cursor"].as_i64()
+            {
+                let bot = view["botId"].as_str().context("Missing tab author")?;
+                let seen = self.ui_seen_cursor(peer, id, bot)?;
+                view["seenCursor"] = json!(seen.min(cursor));
+            }
             if supports && !visible {
                 view["directAppOnly"] = json!(true);
             }
@@ -357,7 +412,64 @@ impl Store {
             view["unread"] = json!(interactive && event > seen);
             view["notify"] = json!(interactive && event == device_view_revision(view)?);
         }
+        link_notices(&mut views);
         Ok(views)
+    }
+
+    fn ui_seen_cursor(&self, peer: &str, id: &str, bot: &str) -> Result<i64> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT cursor FROM bot_ui_seen_cursors WHERE peer=? AND id=? AND bot=?",
+            )?
+            .query_row([peer, id, bot], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    // Revocation clears the baseline too. Simply hiding another tab in App
+    // only mode keeps its baseline but retires any transient notices.
+    fn ui_retire_tab(&self, peer: &str, id: &str) -> Result<()> {
+        self.ui_clear_alert(peer, id)?;
+        self.db.execute(
+            "DELETE FROM bot_ui_seen_cursors WHERE peer=? AND id=?",
+            [peer, id],
+        )?;
+        self.ui_retire_notices(peer, id)
+    }
+
+    fn ui_hide_other_notices(&self, peer: &str, active: &str) -> Result<()> {
+        let tabs = self
+            .db
+            .prepare_cached(
+                "SELECT DISTINCT substr(view_id,8) FROM bot_ui_views
+             WHERE peer=? AND surface='message' AND view_id GLOB 'notice:*'
+             AND view_id<>('notice:'||?) AND json_type(body,'$.noticeFor')='text'",
+            )?
+            .query_map([peer, active], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in tabs {
+            self.ui_retire_notices(peer, &id)?;
+        }
+        Ok(())
+    }
+
+    // Clear pending alerts before removing their notice rows.
+    fn ui_retire_notices(&self, peer: &str, id: &str) -> Result<()> {
+        let notices = self
+            .db
+            .prepare_cached(
+                "SELECT id FROM bot_ui_views WHERE peer=? AND view_id=? AND surface='message'
+             AND json_type(body,'$.noticeFor')='text'",
+            )?
+            .query_map(params![peer, format!("notice:{id}")], |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for notice in notices {
+            self.ui_clear_alert(peer, &notice)?;
+        }
+        self.ui_clear_notices(peer, id)
     }
 
     fn ui_placement(&self, peer: &str, id: &str, view: &Value, enabled: bool) -> Result<()> {
@@ -380,7 +492,7 @@ impl Store {
                 "DELETE FROM bot_ui_group_app WHERE peer=? AND id=?",
                 [peer, id],
             )?;
-            self.ui_clear_alert(peer, id)?;
+            self.ui_retire_tab(peer, id)?;
             tx.execute(
                 "DELETE FROM bot_ui_selected WHERE peer=? AND id=?",
                 [peer, id],
@@ -402,16 +514,51 @@ impl Store {
         );
         let tx = self.db.unchecked_transaction()?;
         // A delayed acknowledgement must not clear a newer badge or alert.
-        if tx.execute(
+        let cleared = tx.execute(
             "UPDATE bot_ui_preferences SET seen=?3 WHERE peer=?1 AND id=?2
              AND event>seen AND event<=?3",
             params![peer, id, revision],
-        )? > 0
-        {
+        )? > 0;
+        if cleared {
             self.ui_clear_alert(peer, id)?;
+        }
+        // The device acknowledges the exact revision it displayed. Derive
+        // the cursor here, never from an input field or a later repaint.
+        let mut moved = false;
+        let mut queued = false;
+        if tab(view)
+            && view["private"] == false
+            && revision == device_view_revision(view)?
+            && let Some(cursor) = view["cursor"].as_i64()
+            && view["seenCursor"]
+                .as_i64()
+                .is_some_and(|seen| seen < cursor)
+        {
+            let bot = view["botId"].as_str().context("Missing tab author")?;
+            tx.execute(
+                "INSERT OR IGNORE INTO bot_ui_preferences(peer,id) VALUES(?,?)",
+                [peer, id],
+            )?;
+            moved = tx.execute(
+                "INSERT INTO bot_ui_seen_cursors(peer,id,bot,cursor) VALUES(?,?,?,?)
+                 ON CONFLICT(peer,id) DO UPDATE SET bot=excluded.bot,cursor=excluded.cursor
+                 WHERE bot<>excluded.bot OR cursor<excluded.cursor",
+                params![peer, id, bot, cursor],
+            )? > 0;
+            // Group progress stays local. Only an explicit action carries
+            // the participant's position back to a group worker.
+            if moved && !peer.starts_with("group:") {
+                self.ui_queue_seen(peer, id, revision, cursor)?;
+                queued = true;
+            }
+        }
+        if cleared || moved {
             advance(&tx)?;
         }
         tx.commit()?;
+        if queued {
+            self.wake_bots();
+        }
         Ok(())
     }
 
@@ -440,7 +587,12 @@ impl Store {
                 let view = find(&views, &action.id)?;
                 ensure!(approved(view), Denied::BotUnavailable);
                 if self.ui_authority(&peer)? == Some(true) {
-                    self.ui_invoke(&peer, self.account.id, action)?;
+                    self.ui_invoke_seen(
+                        &peer,
+                        self.account.id,
+                        action,
+                        view["seenCursor"].as_i64(),
+                    )?;
                 } else {
                     self.ui_remote_invoke(&peer, action)?;
                 }
@@ -459,7 +611,12 @@ impl Store {
                 views = self.ui_device_views(&peer)?;
             }
             Command::Seen { id, revision } => {
-                self.ui_seen(&peer, &id, revision, find(&views, &id)?)?;
+                let view = find(&views, &id)?;
+                ensure!(
+                    !tab(view) || active_app(&views).is_none_or(|app| app == id),
+                    Denied::BotUnavailable
+                );
+                self.ui_seen(&peer, &id, revision, view)?;
                 views = self.ui_device_views(&peer)?;
             }
             Command::Select { seq, .. } | Command::Alerts { seq, .. } => {
@@ -488,11 +645,24 @@ impl Store {
                         Command::Alerts { id, enabled, .. } => {
                             let view = find(&views, &id)?;
                             ensure!(
-                                approved(view) && view["archive"] != true,
+                                approved(view)
+                                    && view["archive"] != true
+                                    && view.get("noticeFor").is_none(),
                                 Denied::BotUnavailable
                             );
                             if !enabled {
                                 self.ui_clear_alert(&peer, &id)?;
+                                if tab(view) {
+                                    let key = format!("notice:{id}");
+                                    for notice in views.iter().filter(|v| {
+                                        v.get("noticeFor").is_some() && v["viewId"] == key
+                                    }) {
+                                        self.ui_clear_alert(
+                                            &peer,
+                                            notice["id"].as_str().context("Missing notice id")?,
+                                        )?;
+                                    }
+                                }
                             }
                             tx.execute(
                                 "INSERT INTO bot_ui_preferences(peer,id,alerts) VALUES(?,?,?)
@@ -544,6 +714,102 @@ mod tests {
     fn dashboard() -> Value {
         json!({"id":"dashboard","surface":"tab","title":"Sales","fallback":"View sales",
                "blocks":[{"type":"text","text":"Today"}]})
+    }
+
+    #[test]
+    fn bot_ui_device_seen_uses_live_content_and_survives_a_quiet_upgrade() -> Result<()> {
+        let (root, store, hub, session) = bot_messages::tests::fixture()?;
+        let bot = session.id;
+        let peer = bot.to_string();
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let mut view = dashboard();
+        store.publish_ui(&session, &"a".repeat(64), "owner", &view, false)?;
+        let id = store.ui_device_views(&peer)?[0]["id"].clone();
+        let select = json!({"action":"select","peer":peer,"id":id,"seq":1});
+        store.bot_ui_request(&laptop, serde_json::from_value(select)?)?;
+        // Simulate a previous archive with an existing placement but no
+        // content progress. Installing the schema must preserve that choice.
+        store.db.execute_batch(
+            "DROP TRIGGER bot_ui_forget_cursor_seat; DROP TABLE bot_ui_seen_cursors;",
+        )?;
+        drop(store);
+        let mut store = Store::open(&root.path().join("archive"), None)?;
+        store.bots = Some(hub);
+        view["cursor"] = json!(12);
+        let first = store.publish_ui(&session, &"b".repeat(64), "owner", &view, false)?;
+        view["cursor"] = json!(17);
+        let current = store.publish_ui(&session, &"c".repeat(64), "owner", &view, false)?;
+        let seen = |revision| {
+            serde_json::from_value(json!({"action":"seen","peer":peer,"id":id,"revision":revision}))
+        };
+        let forged =
+            json!({"action":"seen","peer":peer,"id":id,"revision":current,"seenCursor":90});
+        assert!(serde_json::from_value::<Request>(forged).is_err());
+        let before = store.sync_device(&laptop, 0)?;
+        let stale = store.bot_ui_request(&phone, seen(first)?)?;
+        assert_eq!(stale["views"][0]["seenCursor"], 0);
+        assert_eq!(stale["views"][0]["unread"], false);
+        assert!(store.next_ui_seen(bot)?.is_none());
+        let marked = store.bot_ui_request(&phone, seen(current)?)?;
+        let after = store.sync_device(&laptop, 0)?;
+        assert_ne!(before.bot_ui_revision, after.bot_ui_revision);
+        assert_eq!(before.cursor, after.cursor);
+        let retry = store.bot_ui_request(&laptop, seen(current)?)?;
+        assert_eq!(retry["selected"], id);
+        assert_eq!(retry["views"][0]["seenCursor"], 17);
+        assert_eq!(retry["revision"], marked["revision"]);
+        assert_eq!(store.next_ui_seen(bot)?.unwrap()["seenCursor"], 17);
+        store.withdraw_ui(&session, &"d".repeat(64), "owner", "tab", "dashboard")?;
+        store.publish_ui(&session, &"e".repeat(64), "owner", &view, false)?;
+        assert!(store.bot_ui_request(&phone, seen(current)?).is_err());
+        assert!(store.next_ui_seen(bot)?.is_none());
+        assert_eq!(store.ui_device_views(&peer)?[0]["seenCursor"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn bot_ui_device_notices_follow_tab_mute_and_expire_with_placement() -> Result<()> {
+        let (_root, store, _hub, session) = bot_messages::tests::fixture()?;
+        let peer = session.id.to_string();
+        let phone = store.test_device()?;
+        let laptop = store.test_device()?;
+        let mut view = dashboard();
+        store.publish_ui(&session, &"1".repeat(64), "owner", &view, false)?;
+        let tab_id = store.ui_device_views(&peer)?[0]["id"].clone();
+        let mute = |enabled, seq: i64| {
+            serde_json::from_value(
+                json!({"action":"alerts","peer":peer,"id":tab_id,"enabled":enabled,"seq":seq}),
+            )
+        };
+        store.bot_ui_request(&phone, mute(true, 1)?)?;
+        let payload = json!({"noticeFor":"dashboard","text":"Sales updated"});
+        store.publish_app_notice(&session, &"2".repeat(64), "owner", &payload, true)?;
+        let views = store.ui_device_views(&peer)?;
+        let notice = views
+            .iter()
+            .find(|v| v["noticeFor"] == "dashboard")
+            .unwrap();
+        assert!(notice["alerts"] == true && notice["unread"] == true);
+        store.bot_ui_request(&phone, mute(false, 2)?)?;
+        let refreshed = store.ui_device_views(&peer)?;
+        assert_eq!(
+            find(&refreshed, notice["id"].as_str().unwrap())?["alerts"],
+            false
+        );
+        let hiding = json!({"action":"approve","peer":peer,"id":tab_id,"enabled":false});
+        store.bot_ui_request(&laptop, serde_json::from_value(hiding)?)?;
+        assert_eq!(store.ui_device_views(&peer)?.len(), 1);
+        let restore = json!({"action":"approve","peer":peer,"id":tab_id,"enabled":true});
+        store.bot_ui_request(&laptop, serde_json::from_value(restore)?)?;
+        assert_eq!(store.ui_device_views(&peer)?.len(), 1);
+        store.publish_app_notice(&session, &"3".repeat(64), "owner", &payload, true)?;
+        view["id"] = json!("other");
+        view["appOnly"] = json!(true);
+        store.publish_ui(&session, &"4".repeat(64), "owner", &view, false)?;
+        store.withdraw_ui(&session, &"5".repeat(64), "owner", "tab", "other")?;
+        assert_eq!(store.ui_device_views(&peer)?.len(), 1);
+        Ok(())
     }
 
     #[test]

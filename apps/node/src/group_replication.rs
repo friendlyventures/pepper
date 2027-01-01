@@ -84,6 +84,9 @@ pub(crate) enum Summary {
         ui_app_only: Option<Uuid>,
         #[serde(default)]
         ui_apps: bool,
+        // Activity views and action cursors must not reach legacy strict parsers.
+        #[serde(default)]
+        ui_activity: bool,
         // Signed edit records reject unknown fields. Only include the
         // optional alert when the recipient explicitly understands it.
         #[serde(default)]
@@ -411,6 +414,7 @@ impl Store {
             bot_posts: true,
             bot_edit_alerts: true,
             ui_apps: true,
+            ui_activity: true,
             ui_app_only: if state == "joined" && !profiles.is_empty() && key_creator(g)? == peer {
                 Some(self.ui_version(g)?)
             } else {
@@ -460,6 +464,7 @@ impl Store {
             ui_stamp,
             ui_app_only,
             ui_apps,
+            ui_activity,
             bot_edit_alerts,
             avatar,
             revision,
@@ -699,7 +704,8 @@ impl Store {
         // Optional, addressed pages remain separate from signed history,
         // including transfers to peers from before bot UI support.
         if let Some(base) = ui_stamp
-            && let Some(page) = self.ui_page(g, peer, base, ui_app_only, ui_apps)?
+            && let Some(page) =
+                self.ui_page(g, peer, base, ui_app_only, ui_apps, ui_activity && ui_apps)?
         {
             if batch.posts.is_empty() && batch.avatar.is_none() && batch.bot_edits.is_empty() {
                 batch.ui = Some(page);
@@ -776,9 +782,13 @@ impl Store {
                     self.ui_accept_snapshot(g, peer, member, base, version, views)?;
                     tx.commit()?;
                 }
-                ui::Page::Action { member, invoke } => {
+                ui::Page::Action {
+                    member,
+                    invoke,
+                    seen_cursor,
+                } => {
                     tx.commit()?;
-                    self.ui_accept_action(g, peer, member, invoke)?;
+                    self.ui_accept_action(g, peer, member, invoke, seen_cursor)?;
                 }
             }
             return Ok(authors);

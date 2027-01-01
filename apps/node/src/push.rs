@@ -1428,6 +1428,116 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn app_notice_opens_its_tab_until_seen_or_muted_on_a_paired_device() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        let desktop = store.test_device()?;
+        let peer = session.id.to_string();
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let tab = json!({"id":"feeds","title":"Feeds","surface":"tab","appOnly":true,
+            "fallback":"Feeds","blocks":[{"type":"text","text":"Today"}]});
+        store.publish_ui(&session, &"a".repeat(64), "owner", &tab, false)?;
+        let before = store.sync_device(&desktop, 0)?;
+        let tab_id = store.ui_device_views(&peer)?[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let publish = |key: &str| {
+            store.publish_app_notice(
+                &session,
+                &key.repeat(64),
+                "owner",
+                &json!({"noticeFor":"feeds","text":format!("Story {key}")}),
+                true,
+            )
+        };
+        let receive = |key: &str| -> Result<String> {
+            let time = now() + 100;
+            store.reconcile_bot_ui_alerts(time)?;
+            let mut job = store.next_app_push(time, &[])?.unwrap();
+            if job.badge_only {
+                finish(&store.db, job, 204, time)?;
+                job = store.next_app_push(time, &[])?.unwrap();
+            }
+            let request = job.body();
+            assert_eq!(request["badge"], 0);
+            assert_private_metadata(&request, &["Story", &tab_id, &peer, "botTag"]);
+            let preview = open_preview(&request)?;
+            assert_eq!(preview["body"], format!("Story {key}"));
+            assert!(
+                preview.get("senderId").is_none()
+                    && preview.get("groupId").is_none()
+                    && preview.get("message").is_none()
+            );
+            let tag = preview["botTag"].as_str().unwrap().to_owned();
+            finish(&store.db, job, 204, time)?;
+            assert_eq!(
+                store.open_bot_alert(&phone, &tag)?,
+                Some((peer.clone(), tab_id.clone()))
+            );
+            assert!(store.open_bot_alert(&desktop, &tag)?.is_none());
+            Ok(tag)
+        };
+        assert_eq!(publish("b")?, publish("b")?);
+        let first = receive("b")?;
+        let second_rev = publish("c")?;
+        let second = receive("c")?;
+        assert!(store.open_bot_alert(&phone, &first)?.is_none());
+        let views = store.ui_device_views(&peer)?;
+        let notice = views.iter().find(|v| v["noticeFor"] == "feeds").unwrap();
+        assert_eq!(views.len(), 2);
+        let seen = |revision| {
+            store.bot_ui_request(
+                &desktop,
+                serde_json::from_value(json!({
+                    "action":"seen","peer":peer,"id":notice["id"],"revision":revision
+                }))?,
+            )
+        };
+        seen(second_rev - 1)?;
+        assert!(store.open_bot_alert(&phone, &second)?.is_some());
+        seen(second_rev)?;
+        assert!(store.open_bot_alert(&phone, &second)?.is_none());
+        publish("d")?;
+        let third = receive("d")?;
+        store.bot_ui_request(
+            &desktop,
+            serde_json::from_value(json!({
+                "action":"alerts","peer":peer,"id":tab_id,"enabled":false,"seq":1
+            }))?,
+        )?;
+        assert!(store.open_bot_alert(&phone, &third)?.is_none());
+        publish("e")?;
+        assert_eq!(
+            store.db.query_row(
+                "SELECT count(*) FROM push_jobs WHERE bot_entry IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        let after = store.sync_device(&phone, 0)?;
+        assert_eq!(before.cursor, after.cursor);
+        assert_eq!(before.unread_count, after.unread_count);
+        assert!(
+            store
+                .ui_device_views(&peer)?
+                .iter()
+                .any(|v| v["id"] == tab_id && v["revision"] == 1)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn bot_ui_only_opens_for_the_subscribed_device_while_access_is_live() -> Result<()> {
         let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
         let phone = store.test_device()?;

@@ -1,5 +1,5 @@
 {
-  "version": "1.1.13",
+  "version": "1.1.14",
   "minimum": "0.66.0",
-  "notes": "Bot apps can offer menus, illustrated articles and prompts. Pepper shows confirmations on the device that sent the action."
+  "notes": "Bot alerts open the app directly. Apps can show what’s new across your devices and let you change reports without affecting other group members."
 }

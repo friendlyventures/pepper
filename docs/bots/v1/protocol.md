@@ -97,6 +97,7 @@ Check `ready.capabilities` on every connection. It lists operations the node sup
 | `reactions` | Include `reactions` in `auth.capabilities` to [receive feedback](#reaction-feedback). |
 | `ui.v1` | Request `ui.v1` to [publish views and receive actions](#publishing-an-interface). |
 | `ui.apps.v1` | With `ui.v1`, add [menus, prompts and feedback](#menus-prompts-and-feedback) and [illustrated articles](#building-a-view). |
+| `ui.activity.v1` | With both UI capabilities, add [read positions, local segments and tab notices](#tab-activity). |
 | `photo` | [Send a JPEG](#owner-photos) to the owner. |
 | `photoPng` | With `photo`, send a [transparent PNG](#owner-photos) to the owner. |
 | `ownerPhotos` | Set `ownerPhotos` to `true` in `auth` to [receive owner photos](#receiving-owner-photos). |
@@ -232,6 +233,8 @@ For `owner`, opening the bot goes straight to this app. Publish a replacement vi
 
 For a group destination the same flag offers a choice. Only the group creator can choose **App only** in group settings. They can confirm directly without adding a tab first. **Restore chat** brings back the existing conversation and keeps previously added tabs. An app opened directly returns to the list of available apps. Adding a tab alone leaves Chat available. One app can be active for the whole group. Removing it also ends this mode. Group members on older home nodes may still send messages, so do not rely on this setting for moderation.
 
+In app-only mode the page fills the conversation. There is no separate inbox or stream. Keep essential information and controls in the app. Use [tab notices](#tab-activity) for alerts and private confirmations. Ordinary Chat still shows personal messages when available.
+
 Each bot can offer one app per destination. Keep the declaration on updates and withdraw the view to remove it. Personal grants cannot set the mode. Shared dashboard data is visible to the group. Send individual results using the participant's grant.
 
 ### Menus, prompts and feedback
@@ -286,6 +289,69 @@ Use `toast` for confirmation, `error` to explain a problem while preserving the 
 
 The node accepts one result within 60 seconds of the action. The latest result can survive a silent refresh of that view until the original deadline, provided it fits the view limit. Leave room for the result on refresh. Paired devices can receive the same view, but only the initiating device displays feedback once while focused and waiting. A result is temporary. Reflect lasting changes in the page itself. After a lost publication receipt, retry the exact original request. If the deadline has passed and the node rejects the result, publish the current state without feedback under a new request ID. Avoid repeating the underlying operation.
 
+### Tab activity
+
+Request `["ui.v1","ui.apps.v1","ui.activity.v1"]` in `auth.capabilities` and check for all three in `ready`. Earlier nodes can ignore an unfamiliar capability. Keep a plain view for them and omit `cursor`, `newSince`, `segments` and `appNotice`. Older group homes can receive a simplified view without notices.
+
+#### Mark new items
+
+Give a tab a positive integer `cursor` up to 9,007,199,254,740,991. Increase it when new material arrives. Keep it unchanged on cosmetic refreshes. Once set, it cannot decrease or disappear on that live tab. To start over, withdraw the tab and publish again. This also resets placement and read state.
+
+On an `article` or `text` block, set `newSince` to the cursor when the item first appeared. Preserve this value across refreshes. It must be positive and at most the current cursor. Leave it out for the initial backlog.
+
+```json
+{
+  "type":"ui",
+  "requestId":"13e6b25291ad6b64a7da5b72eeb73eca403589fb39f1e661bde9665725419acd",
+  "target":"owner",
+  "notify":false,
+  "view":{
+    "id":"trails","surface":"tab","title":"Trails","cursor":8,
+    "fallback":"The north bridge has reopened.",
+    "blocks":[
+      {"type":"text","text":"The north bridge has reopened.","newSince":8},
+      {"type":"segments","id":"distance","options":[
+        {"id":"short","label":"Short","blocks":[{"type":"text","text":"Pine Loop · 3 km"}]},
+        {"id":"long","label":"Long","blocks":[{"type":"text","text":"Bridge Trail · 8 km"}]}
+      ]}
+    ]
+  }
+}
+```
+
+Pepper marks items newer than the visitor's read position and keeps the marks stable during that visit. Paired devices share progress for the account. This indicates that someone viewed the page, not that they read every item.
+
+The owner’s direct conversation can generate a `seen` event when the read position advances. Acknowledge by `eventId`. Multiple advances can merge into one event. Keep the highest position per live tab. This event confers no reply permission.
+
+```json
+{"type":"event","kind":"seen","eventId":"13b079be-9863-45a1-b944-842f55eea889","owner":true,"viewId":"trails","revision":2,"seenCursor":8}
+```
+
+Groups never generate passive `seen` events. An explicit tab `action` can carry the participant’s `seenCursor` in either kind of conversation. Zero means no recorded visit. A missing field means progress is unavailable.
+
+#### Switch views locally
+
+Use `segments` for two to five read-only alternatives, such as today and yesterday. The first is the default. Give each control a stable ID unique within the page and each option a distinct ID within that control. Selecting an option stays on the device and sends nothing. All options count toward the block and depth limits. Inside options you can nest display blocks, sections and HTTPS links. Omit buttons, fields, choices, toggles and other segments.
+
+#### Alert without replacing the page
+
+Send `appNotice` for an approved, accessible tab. Use its worker `viewId`, a fresh publication request ID and a short `text` of up to 256 UTF-8 bytes. Send the page refresh silently to avoid a second alert.
+
+```json
+{
+  "type":"appNotice",
+  "requestId":"f057fded14b3e356590fa207113e75aa1ce30979c7d5ff06eda040c453fe0642",
+  "target":"owner",
+  "viewId":"trails",
+  "text":"The north bridge has reopened.",
+  "notify":true
+}
+```
+
+Use `owner` for the owner’s direct tab, a group destination for the group or the exact `actorGrant` for just the participant. The notice follows the tab’s alert setting. A tap opens the tab. No chat message is created. A notice can replace a prior notice for that tab and audience. Its `published` revision is independent of the page revision. Retry with the identical request after a lost receipt.
+
+Always supply `notify`. Set it to `false` only with a [correlated feedback object](#menus-prompts-and-feedback), for example to confirm a personal preference on a shared dashboard. Put `feedback` alongside `text` on the request. Public group notices cannot contain feedback. Revoked, withdrawn and hidden tabs cannot receive new notices. Keep view IDs of the form `notice:` followed by a lowercase UUID reserved for Pepper.
+
 ### Keep a message in history
 
 For a lasting article or other owner alert, set `view.archive:true` on an owner `message` and `notify:true` on its first publication. Include the article link and enough text to be useful in a fallback of up to 4,000 UTF-8 bytes. The node creates one ordinary alert. Compatible clients render the interactive card in its place. Older apps receive the same item in text. Updating the card leaves that original text unchanged and sends no additional alert.
@@ -313,7 +379,7 @@ Keep the view within 48 KiB and the whole frame within 65,536 bytes. Use at most
 
 ## Events
 
-Read `kind` first. Only message events carry `text`. Workers have no access to chat history, quoted content, member lists or human typing and read activity.
+Read `kind` first. Only message events carry `text`. Workers have no access to chat history, quoted content, member lists or human typing or chat read receipts. App activity covers only the bot’s own views.
 
 | `kind` | When the bot receives it | Action |
 | --- | --- | --- |
@@ -321,6 +387,7 @@ Read `kind` first. Only message events carry `text`. Workers have no access to c
 | `mention` | A group member selects the bot in a mention. Typing its name alone doesn't count. | Reply or skip. |
 | `reply` | A group member replies to a bot message. | Reply or skip. |
 | `reaction` | Someone adds, changes or removes a reaction on a bot message. | Acknowledge only. |
+| `seen` | A reader advances on the owner’s [direct tab](#mark-new-items). | Acknowledge only. |
 | `action` | Someone submits an [interface action](#actions-and-audience). | Process, publish any result and acknowledge. |
 
 ### Identifiers

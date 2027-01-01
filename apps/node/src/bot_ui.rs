@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 #[path = "bot_ui_schema.rs"]
 mod schema;
-pub(crate) use schema::{requires_apps, valid_ui_view};
+pub(crate) use schema::{requires_activity, requires_apps, valid_ui_notice, valid_ui_view};
 
 const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;
@@ -20,6 +20,20 @@ CREATE TABLE IF NOT EXISTS bot_ui_views(
  notify INTEGER NOT NULL,updated INTEGER NOT NULL,
  UNIQUE(peer,actor,bot,surface,view_id,scope,member)
 );
+-- Coalesce advances separately from action grants. No group reads enter this queue.
+CREATE TABLE IF NOT EXISTS bot_ui_seen_events(
+ id TEXT PRIMARY KEY REFERENCES bot_ui_views(id) ON DELETE CASCADE,
+ event TEXT NOT NULL UNIQUE,revision INTEGER NOT NULL,cursor INTEGER NOT NULL,created INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS bot_ui_drop_notices AFTER DELETE ON bot_ui_views
+ WHEN OLD.surface='tab' BEGIN
+ DELETE FROM bot_ui_views WHERE peer=OLD.peer AND bot=OLD.bot AND surface='message'
+ AND view_id='notice:'||OLD.id AND json_extract(body,'$.noticeFor') IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS bot_ui_drop_group_events AFTER DELETE ON bot_ui_views
+ WHEN OLD.peer LIKE 'group:%' BEGIN
+ DELETE FROM group_ui_notifications WHERE group_id=OLD.peer AND id=OLD.id;
+END;
 -- A compact receipt follows the immutable DM (including its deletion marker).
 -- Never duplicate the story if its UI has rolled out of the recent-card window.
 CREATE TABLE IF NOT EXISTS bot_ui_archive(
@@ -241,6 +255,33 @@ impl Store {
         self.write_ui(session, request, target, view, notify, false)
     }
 
+    // Only the negotiated appNotice operation can synthesize the reserved
+    // message key. Resolve the live tab inside the publication transaction.
+    pub(crate) fn publish_app_notice(
+        &self,
+        session: &Session,
+        request: &str,
+        target: &str,
+        body: &Value,
+        notify: bool,
+    ) -> Result<i64> {
+        ensure!(
+            schema::view_key(&body["noticeFor"]) && (notify || body.get("feedback").is_some()),
+            Denied::Invalid
+        );
+        self.write_ui(session, request, target, body, notify, false)
+    }
+
+    pub(crate) fn ui_clear_notices(&self, peer: &str, tab_id: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM bot_ui_views WHERE peer=? AND surface='message' AND view_id='notice:'||?
+             AND json_extract(body,'$.noticeFor') IS NOT NULL",
+            params![peer, tab_id],
+        )?;
+        self.db.execute("DELETE FROM bot_ui_seen_events WHERE id=? AND id IN (SELECT id FROM bot_ui_views WHERE peer=?)",params![tab_id,peer])?;
+        Ok(())
+    }
+
     pub(crate) fn withdraw_ui(
         &self,
         session: &Session,
@@ -250,7 +291,7 @@ impl Store {
         key: &str,
     ) -> Result<i64> {
         ensure!(
-            matches!(surface, "tab" | "keyboard" | "message") && schema::id(&json!(key)),
+            matches!(surface, "tab" | "keyboard" | "message") && schema::view_key(&json!(key)),
             Denied::Invalid
         );
         self.write_ui(
@@ -307,6 +348,35 @@ impl Store {
             ensure!(expected == payload, Denied::Conflict);
             return Ok(rev);
         }
+        let notice;
+        let view = if let Some(key) = view.get("noticeFor") {
+            let (tab,title):(String,String) = tx.query_row(
+                "SELECT id,json_extract(body,'$.title') FROM bot_ui_views WHERE bot=? AND peer=?
+                 AND scope=? AND actor='' AND surface='tab' AND view_id=?",
+                params![bot.to_string(),live.peer,live.scope,key.as_str().ok_or(Denied::Invalid)?],
+                |row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(Denied::BotUnavailable)?;
+            let visible = if dest == "owner" {
+                self.declared_app_tab(bot, &live)?
+                    .is_none_or(|id| id == tab)
+            } else {
+                !self.ui_app_only(&live.peer)? || self.ui_group_app_only(&live.peer, &tab)?
+            };
+            ensure!(
+                visible && self.ui_approved(&live.peer, &tab)?,
+                Denied::BotUnavailable
+            );
+            let text = &view["text"];
+            let mut card = json!({"id":format!("notice:{tab}"),"noticeFor":key,"surface":"message",
+                "title":title,"fallback":text,"blocks":[{"type":"text","text":text}]});
+            if let Some(feedback) = view.get("feedback") {
+                card["feedback"] = feedback.clone();
+            }
+            ensure!(valid_ui_notice(&card), Denied::Invalid);
+            notice = card;
+            &notice
+        } else {
+            view
+        };
         let body = if view.get("feedback").is_some() {
             let mut durable = view.clone();
             durable
@@ -326,7 +396,21 @@ impl Store {
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
         let (mut id, mut revision, old) =
             existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), 0, String::new()));
+        if revision > 0 && view.get("noticeFor").is_some() {
+            ensure!(
+                serde_json::from_str::<Value>(&old)?["noticeFor"] == view["noticeFor"],
+                Denied::Conflict
+            );
+        }
         if !withdraw && surface == "tab" {
+            if revision > 0
+                && let Some(cursor) = serde_json::from_str::<Value>(&old)?["cursor"].as_i64()
+            {
+                ensure!(
+                    view["cursor"].as_i64().is_some_and(|next| next >= cursor),
+                    Denied::Conflict
+                );
+            }
             let current = self.declared_app_tab(bot, &live)?;
             if view["appOnly"] == true {
                 ensure!(current.is_none_or(|tab| tab == id), Denied::Conflict);
@@ -428,7 +512,7 @@ impl Store {
             // Limit retained cards independently per audience. Avoid evicting unrelated tabs.
             if surface == "message" {
                 tx.execute("DELETE FROM bot_ui_views WHERE rowid IN (SELECT rowid FROM bot_ui_views
-                    WHERE peer=? AND actor=? AND surface='message' ORDER BY rowid DESC LIMIT -1 OFFSET 128)",params![live.peer,who])?;
+                    WHERE peer=? AND actor=? AND surface='message' AND json_extract(body,'$.noticeFor') IS NULL ORDER BY rowid DESC LIMIT -1 OFFSET 128)",params![live.peer,who])?;
             } else {
                 self.clear_stale_controls(&live.peer, actor)?;
                 let (count,size):(i64,i64)=tx.query_row(
@@ -488,7 +572,7 @@ impl Store {
              (SELECT f.body FROM bot_ui_live_feedback f JOIN bot_ui_feedback r USING(event)
               WHERE f.id=bot_ui_views.id AND r.expires>?3)
              FROM bot_ui_views WHERE peer=?1 AND (actor='' OR actor=?2)
-             ORDER BY surface='message',rowid DESC",
+             ORDER BY surface='message',json_extract(body,'$.noticeFor') IS NULL,rowid DESC",
         )?;
         let mut rows = query.query(params![peer, actor.to_string(), now()])?;
         let mut result = vec![];
@@ -562,7 +646,18 @@ impl Store {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(crate) fn ui_invoke(&self, peer: &str, actor: EndpointId, action: Invoke) -> Result<()> {
+        self.ui_invoke_seen(peer, actor, action, None)
+    }
+
+    pub(crate) fn ui_invoke_seen(
+        &self,
+        peer: &str,
+        actor: EndpointId,
+        action: Invoke,
+        seen: Option<i64>,
+    ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         let payload = digest(&serde_json::to_vec(&(peer, &action))?);
         let request = action.request_id.to_string();
@@ -597,6 +692,15 @@ impl Store {
         let mut frame = json!({"type":"event","kind":"action","eventId":event,"owner":dest=="owner",
             "chatId":chat,"senderId":sender,"viewId":view["id"],"surface":view["surface"],
             "revision":action.revision,"actionId":action.action_id,"fields":action.fields});
+        if let Some(seen) = seen {
+            ensure!(
+                view["cursor"]
+                    .as_i64()
+                    .is_some_and(|current| (0..=current).contains(&seen)),
+                Denied::Invalid
+            );
+            frame["seenCursor"] = json!(seen);
+        }
         if dest != "owner" {
             frame["destinationId"] = json!(dest);
         }
@@ -618,6 +722,67 @@ impl Store {
         self.bot_wake_pending.set(true);
         self.wake_bots();
         Ok(())
+    }
+
+    // Called only in the owner's seen transaction after a real advance.
+    // A receipt for an older in-flight event cannot delete its replacement.
+    pub(crate) fn ui_queue_seen(
+        &self,
+        peer: &str,
+        id: &str,
+        revision: i64,
+        cursor: i64,
+    ) -> Result<()> {
+        let queued = self.db.execute(
+            "INSERT INTO bot_ui_seen_events SELECT id,?1,revision,?2,?3 FROM bot_ui_views
+             WHERE peer=?4 AND id=?5 AND revision=?6 AND surface='tab' AND destination='owner'
+             AND actor='' AND json_extract(body,'$.cursor')=?2
+             ON CONFLICT(id) DO UPDATE SET event=excluded.event,revision=excluded.revision,
+             cursor=excluded.cursor,created=excluded.created WHERE excluded.cursor>cursor",
+            params![
+                Uuid::new_v4().to_string(),
+                cursor,
+                now(),
+                peer,
+                id,
+                revision
+            ],
+        )?;
+        if queued > 0 {
+            self.bot_wake_pending.set(true);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn next_ui_seen(&self, bot: EndpointId) -> Result<Option<Value>> {
+        let live = match self.ui_destination(bot, "owner", None) {
+            Ok(dest) => dest,
+            Err(err) if err.is::<Denied>() => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let entry = self
+            .db
+            .query_row(
+                "SELECT e.id,event,view_id,e.revision,cursor FROM bot_ui_seen_events e
+             JOIN bot_ui_views v ON e.id=v.id WHERE v.bot=? AND v.peer=? AND v.destination='owner'
+             AND v.scope=? AND e.created>? ORDER BY e.created,e.id LIMIT 1",
+                params![bot.to_string(), live.peer, live.scope, now() - DAY],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        json!({"type":"event","kind":"seen","owner":true,
+              "eventId":r.get::<_,String>(1)?,"viewId":r.get::<_,String>(2)?,
+              "revision":r.get::<_,i64>(3)?,"seenCursor":r.get::<_,i64>(4)?}),
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((id, frame)) = entry
+            && self.ui_approved(&live.peer, &id)?
+        {
+            return Ok(Some(frame));
+        }
+        Ok(None)
     }
 
     pub(crate) fn next_ui_action(&self, bot: EndpointId) -> Result<Option<Value>> {
@@ -674,6 +839,8 @@ impl Store {
     pub(crate) fn ack_ui_action(&self, session: &Session, event: Uuid) -> Result<()> {
         let hub = self.bots.as_ref().ok_or(Denied::BotUnavailable)?;
         let _grant = hub.worker_grant(session)?;
+        self.db.execute("DELETE FROM bot_ui_seen_events WHERE event=? AND id IN (SELECT id FROM bot_ui_views WHERE bot=?)",
+            params![event.to_string(),session.id.to_string()])?;
         // Discard submitted data, keep only the receipt and scoped response right.
         self.db.execute(
             "UPDATE bot_ui_actions SET frame=NULL WHERE event=? AND bot=?",

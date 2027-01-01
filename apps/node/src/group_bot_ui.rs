@@ -2,7 +2,7 @@
 //! projection. Only the authenticated member can act on it. Each direction
 //! uses the same signed roster head as history and the member's current grant.
 use super::*;
-use crate::store::bot_ui::{Invoke, valid_ui_action, valid_ui_view};
+use crate::store::bot_ui::{Invoke, valid_ui_action, valid_ui_notice, valid_ui_view};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -27,7 +27,51 @@ pub(super) enum Page {
     Action {
         member: Uuid,
         invoke: Invoke,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen_cursor: Option<i64>,
     },
+}
+
+// Preserve the default period and its label for homes with no local switcher.
+// A section has the same depth and read-only field restrictions as an option.
+fn legacy_blocks(parent: &mut Value) {
+    if let Some(blocks) = parent.get_mut("blocks").and_then(Value::as_array_mut) {
+        for block in blocks {
+            if block["type"] == "segments" {
+                let first = block["options"][0].take();
+                *block = json!({"type":"section","label":first["label"],"blocks":first["blocks"]});
+            }
+            if let Some(fields) = block.as_object_mut() {
+                fields.remove("newSince");
+            }
+            legacy_blocks(block);
+        }
+    }
+}
+
+// Never detach an alert from its authorized tab. Worker-local names alone
+// cannot bind a notice to a bot, a new placement, or an exclusive app.
+fn notice_visible(notice: &Value, views: &[Projection]) -> bool {
+    let Some(key) = notice.get("noticeFor") else {
+        return true;
+    };
+    let Some(id) = notice["viewId"]
+        .as_str()
+        .and_then(|v| v.strip_prefix("notice:"))
+    else {
+        return false;
+    };
+    views
+        .iter()
+        .all(|p| p.view["appOnly"] != true || p.view["id"] == id)
+        && views.iter().any(|p| {
+            let v = &p.view;
+            v["id"] == id
+                && v["botId"] == notice["botId"]
+                && v["surface"] == "tab"
+                && v["private"] == false
+                && v["viewId"] == *key
+        })
 }
 
 fn view_id(view: &Value) -> Result<&str> {
@@ -69,6 +113,14 @@ impl Store {
         self.owner(g)?;
         let me = self.account.id.to_string();
         let recipient = actor.map(|p| p.to_string());
+        // Removing a placement can also remove several audience-specific
+        // notices. Retire all their pending requests in the same transaction.
+        self.db.execute(
+            "DELETE FROM group_ui_notifications WHERE group_id=?1 AND
+             (member NOT IN(SELECT grant FROM group_members WHERE group_id=?1)
+              OR id NOT IN(SELECT id FROM bot_ui_views WHERE peer=?1))",
+            [g],
+        )?;
         if !self.ui_approved(g, id)? {
             self.db.execute(
                 "DELETE FROM group_ui_notifications WHERE group_id=? AND id=?",
@@ -77,12 +129,6 @@ impl Store {
         } else if notify {
             // Keep the last alert across subsequent silent refreshes. A new
             // membership does not inherit past notification requests.
-            self.db.execute(
-                "DELETE FROM group_ui_notifications WHERE group_id=?1 AND
-                 (member NOT IN(SELECT grant FROM group_members WHERE group_id=?1)
-                  OR id NOT IN(SELECT id FROM bot_ui_views WHERE peer=?1))",
-                [g],
-            )?;
             self.db.execute(
                 "INSERT INTO group_ui_notifications(group_id,member,id,revision)
                  SELECT group_id,grant,?4,?5 FROM group_members
@@ -128,7 +174,7 @@ impl Store {
     pub(crate) fn ui_remote_invoke(&self, g: &str, action: Invoke) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         let view = self
-            .ui_replicas(g)?
+            .ui_device_views(g)?
             .into_iter()
             .find(|v| v["id"] == action.id && v["revision"] == action.revision)
             .ok_or(Denied::BotUnavailable)?;
@@ -160,6 +206,14 @@ impl Store {
                 "INSERT INTO group_ui_actions VALUES(?,?,?,?,?)",
                 params![g, request, grant.to_string(), body, now() + 60_000],
             )?;
+            if let Some(cursor) = view["cursor"].as_i64() {
+                let seen = view["seenCursor"].as_i64().ok_or(Denied::BotUnavailable)?;
+                ensure!((0..=cursor).contains(&seen), Denied::BotUnavailable);
+                tx.execute(
+                    "INSERT INTO group_ui_action_cursors VALUES(?,?,?)",
+                    params![g, request, seen],
+                )?;
+            }
             ensure!(
                 tx.execute(
                     "UPDATE group_work SET due=0,failures=0,generation=generation+1
@@ -211,6 +265,7 @@ impl Store {
         base: Hash,
         version: Option<Uuid>,
         apps: bool,
+        activity: bool,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -221,6 +276,20 @@ impl Store {
             for mut view in self.ui_views(g, peer)? {
                 if !self.view_allowed(g, &view)? {
                     continue;
+                }
+                if !activity || version.is_none() {
+                    if view.get("noticeFor").is_some() {
+                        continue;
+                    }
+                    view.as_object_mut()
+                        .ok_or(Denied::Invalid)?
+                        .remove("cursor");
+                    legacy_blocks(&mut view);
+                    if let Some(menu) = view.get_mut("menu").and_then(Value::as_array_mut) {
+                        for item in menu {
+                            legacy_blocks(item);
+                        }
+                    }
                 }
                 if !apps {
                     // A legacy home validates the entire page atomically.
@@ -253,6 +322,14 @@ impl Store {
                 view["notify"] = json!(alert > 0 && view["revision"] == alert);
                 views.push(Projection { grant, view, alert });
             }
+            // Messages may precede their tab in the roster. Apply the check
+            // after filtering out every unapproved or removed tab.
+            let hidden = views
+                .iter()
+                .filter(|p| !notice_visible(&p.view, &views))
+                .map(|p| view_id(&p.view).map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?;
+            views.retain(|p| !hidden.iter().any(|id| p.view["id"] == *id));
             if stamp(&views)? != base {
                 return Ok(Some(Page::Snapshot {
                     member,
@@ -266,18 +343,21 @@ impl Store {
                 "DELETE FROM group_ui_actions WHERE group_id=? AND expires<=?",
                 params![g, now()],
             )?;
-            if let Some(body) = self
+            if let Some((body, seen)) = self
                 .db
                 .query_row(
-                    "SELECT body FROM group_ui_actions WHERE group_id=? ORDER BY rowid LIMIT 1",
+                    "SELECT a.body,c.cursor FROM group_ui_actions a
+                     LEFT JOIN group_ui_action_cursors c USING(group_id,request)
+                     WHERE a.group_id=? ORDER BY a.rowid LIMIT 1",
                     [g],
-                    |r| r.get::<_, String>(0),
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
                 )
                 .optional()?
             {
                 return Ok(Some(Page::Action {
                     member: self.ui_member(g, self.account.id)?,
                     invoke: serde_json::from_str(&body)?,
+                    seen_cursor: if activity { seen } else { None },
                 }));
             }
         }
@@ -300,6 +380,7 @@ impl Store {
         peer: EndpointId,
         grant: Uuid,
         action: Invoke,
+        seen_cursor: Option<i64>,
     ) -> Result<()> {
         self.owner(g)?;
         ensure!(
@@ -311,7 +392,14 @@ impl Store {
             .find(|v| v["id"] == action.id && v["revision"] == action.revision)
             && self.view_allowed(g, view)?
             && valid_ui_action(view, &action)
-            && let Err(err) = self.ui_invoke(g, peer, action)
+            && seen_cursor.is_none_or(|seen| {
+                view["surface"] == "tab"
+                    && view["private"] == false
+                    && view["cursor"]
+                        .as_i64()
+                        .is_some_and(|c| (0..=c).contains(&seen))
+            })
+            && let Err(err) = self.ui_invoke_seen(g, peer, action, seen_cursor)
             && err.downcast_ref::<Denied>().is_none()
         {
             return Err(err);
@@ -390,6 +478,7 @@ impl Store {
                     && view["botName"].as_str().is_some_and(valid_name)
                     && view["created"].as_i64().is_some_and(|n| n > 0)
                     && view.get("archive").is_none()
+                    && (version.is_some() || !crate::store::bot_ui::requires_activity(view))
                     && (view.get("feedback").is_none() || view["private"] == true)
                     && view["private"].is_boolean()
                     && (view["private"] == false || view["surface"] != "tab")
@@ -399,7 +488,11 @@ impl Store {
                     && (1..=9007199254740991).contains(&revision)
                     && (0..=revision).contains(&item.alert)
                     && view["notify"] == (item.alert == revision)
-                    && valid_ui_view(&body)
+                    && if view.get("noticeFor").is_some() {
+                        valid_ui_notice(&body) && notice_visible(view, &views)
+                    } else {
+                        valid_ui_view(&body)
+                    }
             );
             self.db.execute(
                 "INSERT INTO group_ui_views VALUES(?,?,?,?)",
@@ -411,6 +504,15 @@ impl Store {
                 changes.push((id, if notify { item.alert } else { revision }, notify));
             }
         }
+        // Drop obsolete callbacks (and their captured cursor) before a
+        // reapproval can make a revoked placement look current again.
+        self.db.execute(
+            "DELETE FROM group_ui_actions AS a WHERE group_id=? AND NOT EXISTS(
+             SELECT 1 FROM group_ui_views v WHERE v.group_id=a.group_id AND v.grant=a.grant
+              AND v.id=json_extract(a.body,'$.id')
+              AND json_extract(v.projection,'$.view.revision')=json_extract(a.body,'$.revision'))",
+            [g],
+        )?;
         for (id, item) in old {
             changes.push((
                 id,

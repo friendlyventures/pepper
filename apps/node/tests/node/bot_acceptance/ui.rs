@@ -133,10 +133,14 @@ async fn tabs_restore_without_messages_and_stale_retries_cannot_change_them() ->
     let mut worker = Bot::authenticate(
         &relays,
         id,
-        json!({"type":"auth","token":token,"capabilities":["ui.v1","ui.apps.v1"]}),
+        json!({"type":"auth","token":token,"capabilities":["ui.v1","ui.apps.v1","ui.activity.v1"]}),
     )
     .await?;
-    ensure!(rows(&worker.expect("ready").await?, "capabilities")?.contains(&json!("ui.apps.v1")));
+    ensure!(
+        rows(&worker.expect("ready").await?, "capabilities")?.contains(&json!("ui.activity.v1"))
+    );
+    let sibling = Phone::connect(&relay, &id.to_string(), &owner.token).await?;
+    activity(&mut worker, &restored, &sibling, &peer, current).await?;
     let cancel = json!({"type":"withdraw","requestId":"a".repeat(64),"target":"owner","surface":"tab","viewId":"schedule"});
     published(&mut worker, &cancel).await?;
     let withdrawn = snapshot(&restored, &peer).await?;
@@ -175,6 +179,57 @@ async fn tabs_restore_without_messages_and_stale_retries_cannot_change_them() ->
     let page = snapshot(&restored, &peer).await?;
     ensure!(view(&page, "schedule")?["feedback"] == reply["view"]["feedback"]);
     ensure!(rows(&sync(&restored, false, 0).await?, "messages")?.is_empty());
+    Ok(())
+}
+
+// A quiet app refresh and its alert have separate lifetimes. An old display
+// must not mark fresh content read, and an alert must not replace that content.
+async fn activity(
+    worker: &mut Bot,
+    phone: &Phone,
+    paired: &Phone,
+    peer: &str,
+    previous: &Value,
+) -> Result<()> {
+    let mut refresh = publish("owner", "tab", "schedule");
+    refresh["view"]["cursor"] = json!(12);
+    let current = published(worker, &refresh).await?;
+    let seen = |v: &Value| json!({"action":"seen","peer":peer,"id":previous["id"],"revision":v["revision"]});
+    let stale = api(phone, UI, seen(previous), 200).await?;
+    let tab = view(&stale, "schedule")?;
+    ensure!(tab["seenCursor"] == 0 && tab["unread"] == false);
+    api(phone, UI, seen(&current), 200).await?;
+    let event = worker.expect("event").await?;
+    ensure!(
+        event["kind"] == "seen"
+            && event["owner"] == true
+            && event["viewId"] == "schedule"
+            && event["seenCursor"] == 12
+    );
+    worker.ack(&event).await?;
+    let page = snapshot(paired, peer).await?;
+    ensure!(view(&page, "schedule")?["seenCursor"] == 12);
+
+    api(
+        paired,
+        UI,
+        json!({"action":"alerts","peer":peer,"id":tab["id"],"enabled":false,"seq":3}),
+        200,
+    )
+    .await?;
+    let alert = json!({"type":"appNotice","requestId":"9".repeat(64),"target":"owner",
+        "viewId":"schedule","text":"New departure","notify":true});
+    let receipt = published(worker, &alert).await?;
+    ensure!(published(worker, &alert).await? == receipt);
+    let updated = snapshot(phone, peer).await?;
+    let views = rows(&updated, "views")?;
+    ensure!(views.len() == 2 && view(&updated, "schedule")?["revision"] == current["revision"]);
+    let notice = views
+        .iter()
+        .find(|v| v["noticeFor"] == "schedule")
+        .context("missing notice")?;
+    ensure!(notice["alerts"] == false && notice["revision"] == receipt["revision"]);
+    ensure!(rows(&sync(paired, false, 0).await?, "messages")?.is_empty());
     Ok(())
 }
 

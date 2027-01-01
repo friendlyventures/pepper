@@ -353,3 +353,124 @@ fn group_ui_app_mode_binds_new_sends_and_preserves_legacy_history() -> Result<()
     assert!(!member.ui_app_only(g)? && !host.ui_app_only(g)?);
     Ok(())
 }
+
+#[test]
+fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("owner"), Some("Creator"))?;
+    let mut member = Store::open(&root.path().join("remote"), Some("Member"))?;
+    let mut other = additional_account(root.path(), "Sibling")?;
+    let (_, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    let creator = host.account.id;
+    let actor = member.account.id;
+    pair(&host, &member)?;
+    pair(&host, &other)?;
+    let g = &host.create_group(Some("Sales"), &[actor, other.account.id])?;
+    join(&mut host, &mut member, g)?;
+    join(&mut host, &mut other, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    transfer(&host, &member, g)?;
+    let history = count(&member, g)?;
+    let tab = json!({"id":"sales","surface":"tab","title":"Sales","fallback":"Sales report","cursor":7,
+        "blocks":[{"type":"segments","id":"period","options":[
+            {"id":"day","label":"Today","blocks":[{"type":"text","text":"First order","newSince":7}]},
+            {"id":"week","label":"Week","blocks":[{"type":"text","text":"Week report"}]}]},
+            {"type":"button","label":"Details","actionId":"details"}]});
+    host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
+    let id = host.ui_device_views(g)?[0]["id"].clone();
+    let admin = host.test_device()?;
+    let placement =
+        |enabled| from_value(json!({"action":"approve","peer":g,"id":id,"enabled":enabled}));
+    host.bot_ui_request(&admin, placement(true)?)?;
+    let legacy = |from: &Store, to: &Store| -> Result<serde_json::Value> {
+        let mut hello = to_value(to.group_summary(from.account.id, &hello(g))?)?;
+        hello["Progress"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ui_activity");
+        Ok(to_value(
+            from.group_batch(g, to.account.id, from_value(hello)?)?.0,
+        )?)
+    };
+    let page = legacy(&host, &member)?;
+    let plain = &page["ui"]["Snapshot"]["views"][0]["view"];
+    assert_eq!(
+        plain["blocks"][0],
+        json!({"type":"section","label":"Today","blocks":[{"type":"text","text":"First order"}]})
+    );
+    assert!(plain.get("cursor").is_none());
+    assert_eq!(plain["blocks"][1]["actionId"], "details");
+    transfer(&host, &member, g)?;
+    transfer(&host, &other, g)?;
+    let before = to_value(member.group_summary(creator, &hello(g))?)?;
+    let phone = member.test_device()?;
+    let seen = from_value(json!({"action":"seen","peer":g,"id":id,"revision":1}))?;
+    member.bot_ui_request(&phone, seen)?;
+    assert_eq!(member.ui_device_views(g)?[0]["seenCursor"], 7);
+    assert_eq!(other.ui_device_views(g)?[0]["seenCursor"], 0);
+    assert_eq!(before, to_value(member.group_summary(creator, &hello(g))?)?);
+    assert!(exchange(&member, &host, g)?.ui_request().is_none());
+    assert!(host.next_ui_action(bot)?.is_none());
+    let req = Uuid::new_v4();
+    let tap = from_value(
+        json!({"action":"invoke","peer":g,"id":id,"revision":1,"actionId":"details","fields":{},"requestId":req}),
+    )?;
+    member.bot_ui_request(&phone, tap)?;
+    let old = legacy(&member, &host)?;
+    assert!(old["ui"]["Action"].get("seen_cursor").is_none());
+    assert_eq!(old["ui"]["Action"]["invoke"]["requestId"], json!(req));
+    let action = exchange(&member, &host, g)?;
+    let mut wrong = to_value(&action)?;
+    wrong["ui"]["Action"]["seen_cursor"] = json!(8);
+    host.apply_group_batch(g, actor, from_value(wrong)?)?;
+    assert!(host.next_ui_action(bot)?.is_none());
+    host.apply_group_batch(g, actor, action)?;
+    member.ui_delivered(g, req)?;
+    let frame = host.next_ui_action(bot)?.unwrap();
+    assert_eq!(frame["seenCursor"], 7);
+    let target = frame["actorGrant"].as_str().unwrap();
+    let notice = json!({"noticeFor":"sales","text":"Personal goal reached"});
+    host.publish_app_notice(&session, &"b".repeat(64), target, &notice, true)?;
+    assert_eq!(
+        legacy(&host, &member)?["ui"]["Snapshot"]["views"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    transfer(&host, &other, g)?;
+    assert_eq!(other.ui_replicas(g)?.len(), 1);
+    let delayed = exchange(&host, &member, g)?;
+    let mut bad = to_value(&delayed)?;
+    let items = bad["ui"]["Snapshot"]["views"].as_array_mut().unwrap();
+    items.retain(|v| v["view"]["noticeFor"] == "sales");
+    assert_eq!(items.len(), 1);
+    assert!(
+        member
+            .apply_group_batch(g, creator, from_value(bad)?)
+            .is_err()
+    );
+    member.apply_group_batch(g, creator, delayed.clone())?;
+    let views = member.ui_device_views(g)?;
+    let alert = views.iter().find(|v| v["noticeFor"] == "sales").unwrap();
+    assert_eq!(alert["private"], true);
+    assert_eq!(alert["notify"], true);
+    assert_eq!(views.iter().find(|v| v["id"] == id).unwrap()["revision"], 1);
+    let deferred = from_value(
+        json!({"id":id,"revision":1,"actionId":"details","fields":{},"requestId":Uuid::new_v4()}),
+    )?;
+    member.ui_remote_invoke(g, deferred)?;
+    host.bot_ui_request(&admin, placement(false)?)?;
+    transfer(&host, &member, g)?;
+    assert!(member.ui_replicas(g)?.is_empty());
+    host.bot_ui_request(&admin, placement(true)?)?;
+    transfer(&host, &member, g)?;
+    member.apply_group_batch(g, creator, delayed)?;
+    assert!(exchange(&member, &host, g)?.ui_request().is_none());
+    assert_eq!(member.ui_replicas(g)?.len(), 1);
+    assert_eq!(count(&member, g)?, history);
+    Ok(())
+}
