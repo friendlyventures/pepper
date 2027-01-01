@@ -10,7 +10,7 @@ const hook = registerHooks({ resolve(name, context, next) {
 const { cachedAppOnly, createBotUI } = await import('../botUiSession.ts');
 hook.deregister();
 
-const bot = { id: 'bot', bot: { status: 'connected', assigned: true } };
+const bot = { id: 'bot', bot: { status: 'connected', assigned: true, accessRevision: 'first' } };
 const group = { id: 'group:1', group: { creator: 'me', members: [bot] } };
 const tab = { id: 'tab1', viewId: 'feeds', botId: bot.id, botName: 'RSS', surface: 'tab', created: 1,
   title: 'Feeds', fallback: 'No feeds', revision: 1, blocks: [{ type: 'button', actionId: 'add', label: 'Add' }],
@@ -391,6 +391,63 @@ test('withdrawal while invoking suppresses a late result and old renderer callba
   assert.equal(a.app(), undefined);
   assert.equal(a.disk.size, 0);
   assert.deepEqual(a.writes.map(w => w.action), ['sync', 'invoke']);
+});
+
+test('a new direct assignment retires held responses, badges and offline changes before the first refresh', async () => {
+  const dashboard = { ...tab, canApprove: false, supportsAppOnly: true, appOnly: true, alerts: true };
+  const notice = { ...tab, surface: 'message', viewId: 'notice:' + tab.id, id: 'news', noticeFor: tab.viewId, unread: true };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [dashboard, notice] };
+  const next = { ...bot, bot: { ...bot.bot, accessRevision: 'second' } };
+  const held = Promise.withResolvers(), refresh = Promise.withResolvers();
+  let first = true;
+  const phone = client('phone', command => command.action === 'invoke' ? held.promise : first ? page : refresh.promise);
+  const desktop = client('desktop', () => page);
+  await phone.wake(1);
+  await desktop.wake(1);
+  const old = phone.app();
+  const result = old.invoke(dashboard, 'add');
+  old.alerts(dashboard, false);
+  desktop.offline();
+  desktop.app().alerts(dashboard, false);
+  desktop.close();
+  // Neither the message cursor nor the UI hint needs to advance on reassignment.
+  first = false;
+  await phone.wake(1, [next]);
+  const restarted = client('desktop', () => refresh.promise, next, desktop.disk);
+  held.resolve(page);
+  await result;
+  for (const device of [phone, restarted]) {
+    assert.equal(device.app().appOnly, undefined);
+    assert.deepEqual(device.app().notices, []);
+    assert.equal(device.disk.has(bot.id), false);
+  }
+  await assert.rejects(old.invoke(dashboard, 'add'));
+  await restarted.wake(1);
+  refresh.resolve({ ...page, views: [{ ...dashboard, id: 'replacement' }] });
+  await setImmediate();
+  for (const device of [phone, restarted]) {
+    assert.equal(device.app().appOnly.id, 'replacement');
+    assert.equal(device.app().appOnly.alerts, true);
+    assert.equal(device.writes.some(w => w.action === 'alerts'), false);
+  }
+});
+
+test('same-grant offline edits survive an upgrade and reconnect, but a missing grant cannot restore the page', async () => {
+  const page = { ok: true, ack: 0, selected: tab.id, revision: 1, views: [tab] };
+  const disk = new Map([[bot.id, JSON.stringify({ page, edits: [{ seq: 1, action: 'alerts', id: tab.id, enabled: true }] })]]);
+  const a = client('phone', () => page, bot, disk);
+  assert.equal(a.app().selected.alerts, true);
+  a.close();
+  const b = client('phone', cmd => cmd.seq ? { ...page, views: [{ ...tab, alerts: true }], ack: 1 } : page,
+    { ...bot, bot: { ...bot.bot, status: 'offline' } }, disk);
+  assert.equal(b.app().selected.alerts, true);
+  await b.wake(1);
+  assert.deepEqual(b.writes.map(w => w.action), ['sync', 'alerts']);
+  for (const accessRevision of [undefined, '  ', 12]) {
+    await b.wake(1, [{ ...bot, bot: { ...bot.bot, accessRevision } }]);
+    assert.equal(b.app(), undefined);
+    assert.equal(disk.has(bot.id), false);
+  }
 });
 
 test('owner app-only is restored offline and hides chat, keyboards and obsolete private actions', async () => {

@@ -3087,7 +3087,7 @@ test('a restored draft keeps its local preview dismissal through reply changes h
 test('bot UI wakes on a revision-only page, persists an offline selection and cannot cross pairings', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mail.ackReceipts(mail.nextReceipts());
-  const bot = { ...peer, bot: { status: 'connected', assigned: true } };
+  const bot = { ...peer, bot: { status: 'connected', assigned: true, accessRevision: 'first' } };
   const tab = { id: 'view', viewId: 'sales', title: 'Sales', fallback: 'Overview', surface: 'tab',
     botId: peer.id, botName: peer.name, revision: 1, created: 1, approved: true, canApprove: true,
     unread: false, alerts: false, notify: false, private: false, open: false, blocks: [{ type: 'divider' }] };
