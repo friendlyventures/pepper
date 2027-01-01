@@ -1,3 +1,4 @@
+import { QuickAdd } from './QuickAdd';
 import { useChat } from '../../../mobile/chatContext';
 import type { Person } from '../../../mobile/model';
 import { useAppSettings } from '../../shared/useBotApp';
@@ -23,6 +24,7 @@ export function Surface({ bot, view }: Props & { view: BotView }) {
   return <>
     {view.private && <span className="bot-private"><LockKeyhole size={12}/>Only you</span>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+      onEdit={view.surface === 'tab' ? bot.kit.edit : undefined}
       seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={url => { void openWebLink({ confirm: url }).catch(() => setError('Couldn’t open link.')); }}
       pending={app.pending === view.id} disabled={view.surface === 'tab' ? bot.kit.disabled : !!app.pending || !!(app.appOnly && app.loading)}
@@ -76,8 +78,9 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   const previous = useRef(false);
   useLayoutEffect(() => {
     if (previous.current && !title && !alert) trigger.current?.focus({ preventScroll: true });
-    previous.current = !!title || !!alert;
-  }, [title, alert]);
+    // Dialog restores tile focus itself. Only menu actions return to the menu button.
+    previous.current = (!!title && prompt?.value === undefined) || !!alert;
+  }, [title, alert, prompt?.value]);
   useLayoutEffect(() => {
     if (prompt && kit.error && !pending) input.current?.focus();
   }, [prompt, kit.error, pending]);
@@ -126,7 +129,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
           <small>{panel.botName}</small>
           <h2>{title}</h2>
           {prompt && <label>{prompt.label}
-            <input className="win-field" ref={input} data-initial-focus="true" required maxLength={4096}
+            <input className="win-field" ref={input} data-initial-focus="true" required={!prompt.allowEmpty} maxLength={4096}
               autoComplete="off" spellCheck={false} placeholder={prompt.placeholder} value={kit.draft}
               readOnly={pending || kit.waiting} onChange={event => kit.setDraft(event.currentTarget.value)}/>
           </label>}
@@ -135,7 +138,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
           <div className="win-buttons">
             <button type="button" className="win-action" disabled={pending} onClick={kit.close}>{kit.waiting ? 'Close' : 'Cancel'}</button>
             <button className={confirmation?.destructive ? 'win-action danger' : 'win-action primary'}
-              disabled={kit.disabled || (!!prompt && !kit.draft.trim())}>
+              disabled={kit.disabled || (!!prompt && !prompt.allowEmpty && !kit.draft.trim())}>
               {pending || kit.waiting ? 'Working…' : prompt?.submit ?? confirmation?.label}
             </button>
           </div>
@@ -174,8 +177,8 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
         const selected = panel?.id === tab.id;
         const title = viewTitle(tab, bot.group);
         return <button key={tab.id} ref={selected ? active : undefined} aria-pressed={selected}
-          title={title} disabled={!!app.pending} onClick={() => bot.choose(tab)}>
-          <span>{title}</span>{!tab.approved ? 'Review' : tabUnread(app, tab) && <i aria-label="Unread"/>}
+          title={title} aria-label={title + (!tab.approved ? ' · Review' : '')} disabled={!!app.pending} onClick={() => bot.choose(tab)}>
+          <span>{tab.title}</span>{!tab.approved ? 'Review' : tabUnread(app, tab) && <i aria-label="Unread"/>}
         </button>;
       })}
       </div>
@@ -186,8 +189,10 @@ export function BotPanel({ bot, hidden }: Props & { hidden: boolean }) {
             {panel.alerts ? <Bell size={16}/> : <BellOff size={16}/>}
           </button>}
     {panel?.approved && <AppMenu bot={bot}/>}</div>
+    {panel && <QuickAdd bot={app} view={panel} />}
     {panel && <div key={panel.id} className="bot-page" role="region" aria-label={panel.title} tabIndex={0}>
       <div className="bot-content">
+        {bot.group && <small>{panel.botName}</small>}
         {!panel.approved && <p>Allow {panel.botName} to add “{panel.title}” to this conversation?</p>}
         <Surface bot={bot} view={panel} />
         {panel.canApprove && <div className="bot-allow">

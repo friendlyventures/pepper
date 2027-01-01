@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { botImageSize, linkHost, type BotBlock } from '../../../mobile/botBlock';
-import { Check, LayoutGrid, List, Search } from 'lucide-react';
+import { Check, LayoutGrid, List, Pencil, Search } from 'lucide-react';
 import { isTileGrid, useTileGrid, useBotChart, useBotBlocks, useBotFormKey, useBotSegments, type BotBlocksProps, type BotForm } from '../../../mobile/useBotBlocks';
 import { tileMaskUri } from '../../../mobile/tileMask';
 import './BotBlocks.css';
@@ -24,6 +24,8 @@ function itemKey(block: BotBlock, index: number) {
 
 function Block({ block, path, form }: { block: BotBlock; path: string; form: BotForm }) {
   switch (block.type) {
+    // The tab host pins quick entry outside the scrolling block list.
+    case 'quickAdd': return null;
     case 'article':
       return <Article block={block} path={path} form={form} />;
     case 'image':
@@ -63,6 +65,12 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
       return <label className="bb-field">
         <span className="bb-caption">{block.label}{block.required ? ' *' : ''}</span>
         <input className="bb-input" disabled={form.blocked} required={block.required} autoComplete="off" spellCheck={false}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && block.submitActionId) {
+              e.preventDefault();
+              form.submitInput(block);
+            }
+          }}
           placeholder={block.placeholder} value={form.values.get(block.id) ?? ''}
           onChange={e => form.set(block.id, e.currentTarget.value)} />
       </label>;
@@ -83,10 +91,21 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
     case 'button': case 'link': {
       const confirming = block.type === 'button' && form.confirming(path, block);
       const tile = block.type === 'button' && !confirming ? block.tile : undefined;
-      return <div className="bb-field">
+      const edit = tile?.edit;
+      const change = edit && form.onEdit && block.type === 'button' && !block.disabled && !form.blocked
+        ? () => form.onEdit?.(block.label, edit) : undefined;
+      return <div className="bb-field" data-editable={!!edit || undefined}>
         {confirming && <div role="alert">{block.confirm ?? block.label + '?'}</div>}
         <button type="button" role={block.type === 'link' ? 'link' : undefined} className={tile ? 'bb-tile' : 'bb-control'}
-          aria-pressed={tile?.checked} onKeyDown={e => {
+          aria-pressed={tile?.checked} onContextMenu={change ? e => {
+            e.preventDefault();
+            e.stopPropagation();
+            change();
+          } : undefined} onKeyDown={e => {
+            if (change && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+              e.preventDefault();
+              change();
+            }
             if (tile && e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
           }}
           disabled={form.blocked || (block.type === 'button' && block.disabled)} aria-busy={form.busy === path}
@@ -100,6 +119,10 @@ function Block({ block, path, form }: { block: BotBlock; path: string; form: Bot
           </> : block.label}
           {block.type === 'link' && <>&nbsp;↗<span className="bb-caption">{linkHost(block.url)}</span></>}
         </button>
+        {edit && form.onEdit && <button type="button" className="bb-edit" aria-label={'Edit ' + block.label}
+          title={'Edit ' + block.label} disabled={!change} onClick={change}>
+          <Pencil size={14} aria-hidden />
+        </button>}
         {confirming && <button className="bb-control" type="button" disabled={form.blocked} onClick={form.cancel}>Cancel</button>}
         {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
       </div>;

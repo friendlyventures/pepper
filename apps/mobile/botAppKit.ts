@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useBrowserOpen } from './links/browser';
+import type { BotBlock, TileEdit } from './botBlock';
 import type { BotConversation, BotFeedback, BotMenuItem, BotView } from './botUi';
 
 type Options = { scope: string; active: boolean; online: boolean; covered?: boolean };
@@ -17,10 +18,20 @@ type Local = {
 function sameItem(item: BotMenuItem, panel: Panel) {
   if ('blocks' in item) return !('actionId' in panel) && item.label === panel.label;
   return 'actionId' in panel && item.actionId === panel.actionId && item.label === panel.label &&
-    item.prompt?.field === panel.prompt?.field && item.prompt?.title === panel.prompt?.title &&
+    item.prompt?.value === panel.prompt?.value && item.prompt?.field === panel.prompt?.field && item.prompt?.title === panel.prompt?.title &&
     item.prompt?.allowEmpty === panel.prompt?.allowEmpty && item.prompt?.placeholder === panel.prompt?.placeholder &&
     item.prompt?.label === panel.prompt?.label && item.prompt?.submit === panel.prompt?.submit &&
     item.confirm === panel.confirm && item.destructive === panel.destructive;
+}
+
+// Edits are separate from the tap action and never appear in the tab menu.
+// A changed quantity invalidates a prompt that was opened on older data.
+function tileEdits(blocks: BotBlock[]): BotMenuItem[] {
+  return blocks.flatMap((block): BotMenuItem[] => {
+    if ('blocks' in block) return tileEdits(block.blocks);
+    if (block.type !== 'button' || block.disabled || !block.tile?.edit) return [];
+    return [{ ...block.tile.edit, label: block.label }];
+  });
 }
 
 export type BotAppKit = ReturnType<typeof useBotAppKit>;
@@ -79,7 +90,9 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
   const panel = local.panel;
   const seenCursor = useActivity(bot, view, key, !!visible && active,
     online && !covered && !panel && local.feedback?.kind !== 'alert');
-  const current = panel && menu.find(item => sameItem(item, panel));
+  const editing = panel && 'actionId' in panel && panel.prompt?.value !== undefined;
+  const current = panel && (editing && visible && view?.surface === 'tab' ? tileEdits(view.blocks) : menu)
+    .find(item => sameItem(item, panel));
   const sheet = current && 'blocks' in current ? current : undefined;
   const action = panel && 'actionId' in panel ? panel : undefined;
   const prompt = action?.prompt;
@@ -161,11 +174,18 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
   }
   return {
     menu, sheet, prompt, confirmation, draft: local.draft, pending, waiting, disabled, menuDisabled, seenCursor,
-    error: local.error ?? (stale ? 'This option has changed. Close and reopen it.'
+    error: local.error ?? (stale && !waiting ? 'This option has changed. Close and reopen it.'
       : waiting && local.canClose ? 'Still waiting. You can close this and check later.'
       : visible && !online ? 'Connect to use this app.' : undefined),
     feedback: active ? local.feedback : undefined,
     dismissFeedback() { patch({ feedback: undefined }); },
+    edit(label: string, edit: TileEdit) {
+      if (disabled || lock.current || panel || !visible || view?.surface !== 'tab') return;
+      const matches = tileEdits(view.blocks).filter(item => sameItem(item, { label, ...edit }));
+      if (matches.length !== 1) return;
+      cancel();
+      set({ key, draft: edit.prompt.value, panel: { label, ...edit } });
+    },
     choose(original: BotMenuItem) {
       if (menuDisabled || lock.current) return;
       // Native menus can outlast a repaint. Recheck consent, not the index.
@@ -190,8 +210,8 @@ export function useBotAppKit(bot: BotConversation | undefined, view: BotView | u
     submit() {
       if (!action || disabled || lock.current) return;
       const input = local.draft.trim();
-      if (prompt && ((!input && !prompt.allowEmpty) || input.includes('\0') || new TextEncoder().encode(input).length > 4096)) {
-        patch({ error: input ? 'Enter valid text up to 4,096 bytes.' : 'Enter a value.' });
+      if (prompt && ((!input && !prompt.allowEmpty) || input.includes('\0') || (editing && /\p{Cc}/u.test(input)) || new TextEncoder().encode(input).length > 4096)) {
+        patch({ error: !input ? 'Enter a value.' : editing ? 'Enter one line up to 4,096 bytes.' : 'Enter valid text up to 4,096 bytes.' });
         return;
       }
       void dispatch(action.actionId, prompt ? { [prompt.field]: input } : {}, true);

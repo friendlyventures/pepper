@@ -1,3 +1,4 @@
+import { QuickAdd } from '../../../mobile/screens/QuickAdd';
 import { notificationLabel } from '../../shared/chatMute';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { useChat } from '../../../mobile/chatContext';
@@ -23,12 +24,27 @@ type Props = { bot: BotApp };
 export function Surface({ bot, view }: Props & { view: BotView }) {
   const c = useColors();
   const app = bot.app!;
+  const restore = useRef<(() => void) | undefined>(undefined);
+  const editing = bot.kit.prompt?.value !== undefined;
+  React.useEffect(() => {
+    if (!editing && restore.current) {
+      const focus = restore.current;
+      restore.current = undefined;
+      const frame = requestAnimationFrame(focus);
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [editing]);
   return <>
     {view.private && <View style={s.line}>
       <Glyph name="lock.fill" size={11} color={c.muted}/>
       <Text style={{ color: c.muted, fontSize: 12 }}>Only you</Text>
     </View>}
     {view.approved && <BotBlocks key={bot.key(view)} blocks={view.blocks}
+      editIcon={<Glyph name="pencil" color={c.muted} size={14}/>}
+      onEdit={view.surface === 'tab' ? (label, edit, focus) => {
+        restore.current = focus;
+        bot.kit.edit(label, edit);
+      } : undefined}
       seenCursor={view.surface === 'tab' ? bot.kit.seenCursor : undefined}
       onLink={href => {
         const host = linkHost(href);
@@ -80,13 +96,13 @@ function Tabs({ bot }: Props) {
     onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; }}
     onLayout={e => { width.current = e.nativeEvent.layout.width; reveal(panel?.id ?? ''); }}>
     {[...app.tabs, ...app.approvals].map(tab => {
-      const title = viewTitle(tab, bot.group);
+      const title = tab.title;
       const id = tab.id;
       const selected = panel?.id === id;
       const unread = tabUnread(app, tab);
       const suffix = !tab.approved ? ' · Review' : '';
       return <MacPressable key={id} accessibilityRole="tab" accessibilityState={{ selected }}
-        accessibilityLabel={title + suffix + (unread ? ', unread' : '')}
+        accessibilityLabel={viewTitle(tab, bot.group) + suffix + (unread ? ', unread' : '')}
         focusable={!app.pending} disabled={!!app.pending} onPress={() => choose(tab)}
         onFocus={() => reveal(id)}
         onLayout={e => { positions.current.set(id, e.nativeEvent.layout); if (selected) reveal(id); }}
@@ -110,8 +126,10 @@ function Page({ bot, view }: Props & { view: BotView }) {
   const c = useColors();
   const [confirm, setConfirm] = useState(false);
   const app = bot.app!;
-  return <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+  return <><QuickAdd bot={app} view={view} />
+  <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
     <View style={[s.content, { maxWidth: 660, alignSelf: 'center', width: '100%' }]}>
+      {bot.group && <Text style={{ color: c.muted, fontSize: 12 }}>{view.botName}</Text>}
       {!view.approved && <Text style={{ color: c.text }}>Allow {view.botName} to add “{view.title}” to this conversation?</Text>}
       <Surface bot={bot} view={view}/>
       {!app.appOnly && view.canApprove && <View style={[s.line, { justifyContent: 'flex-end' }]}>
@@ -123,7 +141,7 @@ function Page({ bot, view }: Props & { view: BotView }) {
           }} />
       </View>}
     </View>
-  </ScrollView>;
+  </ScrollView></>;
 }
 
 export function BotPanel({ bot, top }: Props & { top: number }) {

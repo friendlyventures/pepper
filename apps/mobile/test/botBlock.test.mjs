@@ -182,3 +182,22 @@ test('quick add and one-time instance navigation reject unexpected fields and in
   assert.equal(isBotFeedback({ ...receipt, kind: 'error' }), false);
   assert.equal(isBotFeedback({ ...receipt, selectViewId: '?' }), false);
 });
+
+test('tile details use their own action, independent of tap and menu actions', () => {
+  const prompt = { title: 'Edit Apples', label: 'Quantity', field: 'quantity', value: '2 kg', submit: 'Save' };
+  const edit = { actionId: 'quantity.1', prompt };
+  const button = { type: 'button', label: 'Apples', actionId: 'toggle.1' };
+  const tile = e => ({ ...button, tile: { checked: false, detail: '2 kg', edit: e } });
+  const row = tile(edit);
+  assert.ok(isBotBlocks([row]));
+  assert.ok(isBotBlock({ ...row, disabled: true }));
+  assert.equal(isBotBlocks([row, row]), false);
+  assert.equal(isBotBlocks([row, { ...button, actionId: edit.actionId }]), false);
+  assert.equal(isBotMenu([{ label: 'Other', actionId: edit.actionId }], [row]), false);
+  assert.equal(isBotBlock(tile({ ...edit, actionId: button.actionId })), false);
+  for (const value of ['', ' ', '3\n4', 'x'.repeat(4097)]) {
+    assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, value } })), false);
+  }
+  assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, field: '__proto__' } })), false);
+  assert.equal(isBotBlock(tile({ ...edit, prompt: { ...prompt, allowEmpty: true } })), false);
+});

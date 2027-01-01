@@ -1,9 +1,10 @@
+import { Sheet } from './Screen';
 import { useRouter } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { showAlert } from '../showAlert';
 
-import { botStatus, canAddBot, canSelectGroupBot, groupBotAccess } from '../bots';
+import { groupBotPhotos, botStatus, canAddBot, canSelectGroupBot, groupBotAccess } from '../bots';
 import { useChat } from '../chatContext';
 import { draftGroupAvatar, groupAuthor } from '../groups';
 import { MemberPresence } from '../MemberPresence';
@@ -12,7 +13,7 @@ import { NodeError } from '../nodeApi';
 import { joinAudience } from '../profileBio';
 import { useGroupBots } from '../useGroupBots';
 import { useAvatarPicker } from './AvatarCrop';
-import { BotGroupSheet, GroupUpdates } from './Bots';
+import { BotGroupSheet, GroupUpdates, ReviewOptions } from './Bots';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { Avatar, noScrollIndicators } from './ui';
@@ -39,14 +40,17 @@ function useAction() {
 
 export function useGroupPhoto(person: Person | undefined, size: number, disabled = false,
   stage?: (photo?: string) => void) {
-  const { groups, setBusy } = useChat();
+  const chat = useChat();
+  const { groups, setBusy } = chat;
+  const [choosing, setChoosing] = useState(false);
   const { base, color, s } = useStyles();
   const { pending, run } = useAction();
   const { pick, editor } = useAvatarPicker();
   if (!person || person.deleted || !groups || (!stage && person.group?.photoVersion === undefined)) {
     return { pending, portrait: null };
   }
-  const hasPhoto = stage ? !!person.photo : !!person.group?.photoVersion;
+  const photos = stage ? [] : groupBotPhotos(chat, person);
+  const hasPhoto = stage ? !!person.photo : !!person.group?.photoVersion || !!person.group?.photoBot;
 
   const change = (remove: boolean) => run(async () => {
     setBusy(true);
@@ -61,6 +65,7 @@ export function useGroupPhoto(person: Person | undefined, size: number, disabled
   });
   function edit() {
     Keyboard.dismiss();
+    if (photos.length) return setChoosing(true);
     if (stage && !hasPhoto) return void change(false);
     showAlert('Group photo', 'Everyone in the group can see and change this photo.', [
       { text: hasPhoto ? 'Change photo' : 'Choose photo', onPress: () => void change(false) },
@@ -84,7 +89,35 @@ export function useGroupPhoto(person: Person | undefined, size: number, disabled
       </View>
     </Pressable>
   );
-  return { pending, portrait: <>{portrait}{editor}</> };
+  const linked = photos.find(option => option.selected);
+  return { pending, portrait: <>{portrait}{editor}
+    {linked && <Text style={base.note}>Using {linked.member.name}’s photo</Text>}
+    {choosing && <Sheet title="Group photo" pending={pending} close={() => setChoosing(false)}>
+      <ScrollView {...noScrollIndicators} contentContainerStyle={s.card}>
+        <Text style={base.note}>Everyone in the group sees this photo. Linked photos follow changes automatically. Choosing another photo ends the link.</Text>
+        {photos.map(option => <Pressable key={option.member.id} accessibilityRole="button"
+          accessibilityState={{ selected: option.selected }} disabled={pending || option.selected}
+          style={s.row} onPress={() => run(async () => {
+            await option.choose();
+            setChoosing(false);
+          })}>
+          <Avatar person={option.member} size={36} />
+          <Text style={[s.flex, option.selected ? base.note : s.link]}>
+            {option.selected ? 'Using ' + option.member.name + '’s photo' : option.label}
+          </Text>
+        </Pressable>)}
+        <Pressable accessibilityRole="button" disabled={pending} style={s.row} onPress={() => {
+          setChoosing(false);
+          void change(false);
+        }}><Text style={s.link}>Choose a photo</Text></Pressable>
+        {hasPhoto && <Pressable accessibilityRole="button" disabled={pending} style={s.row} onPress={() => {
+          setChoosing(false);
+          void change(true);
+        }}><Text style={s.danger}>Remove photo</Text></Pressable>}
+      </ScrollView>
+    </Sheet>}
+  </> };
+
 }
 
 export function GroupInvitation({ invite, actions }: { invite: GroupInvite; actions: GroupActions }) {
@@ -131,9 +164,14 @@ function CreationReview({ review }: { review: NonNullable<ReturnType<typeof useG
         {review.explanation}
       </Text>
       {review.canAllowUpdates && !review.stale && <GroupUpdates review={review} />}
-      {!review.stale && <Pressable accessibilityRole="button" testID="group-bot-confirm" onPress={review.confirm}
+      {!review.stale && <ReviewOptions review={review} submit={() => review.confirm(true)} />}
+      {!review.stale && <Pressable accessibilityRole="button" disabled={!!review.nameError} testID="group-bot-confirm" onPress={() => review.confirm(!!review.chatOnlyLabel)}
         style={({ pressed }) => [s.primary, s.full, pressed && base.pressed]}>
         <Text style={[s.confirm, s.center]}>{review.confirmLabel}</Text>
+      </Pressable>}
+      {!review.stale && review.chatOnlyLabel && <Pressable accessibilityRole="button" onPress={() => review.confirm(false)}
+        style={({ pressed }) => [s.secondary, s.full, pressed && base.pressed]}>
+        <Text style={s.link}>{review.chatOnlyLabel}</Text>
       </Pressable>}
       <Pressable accessibilityRole="button" onPress={review.cancel}
         style={({ pressed }) => [s.secondary, s.full, pressed && base.pressed]}>

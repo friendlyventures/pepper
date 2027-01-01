@@ -1,7 +1,7 @@
 import type { useRequestReplies } from '../../shared/useRequestReplies';
 import { groupChoices } from '../../shared/botContacts';
 import { joinAudience } from '../../../mobile/profileBio';
-import { BotBadge, BotReview, GroupUpdates } from './Bots';
+import { BotBadge, BotReview, GroupUpdates, ReviewOptions } from './Bots';
 import { groupBotAccess } from '../../../mobile/bots';
 import { useGroupBots } from '../../../mobile/useGroupBots';
 import { Dialog } from './Dialog';
@@ -201,9 +201,13 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
         </div>
         <p role={review.stale ? 'alert' : undefined}>{review.explanation}</p>
         {review.canAllowUpdates && !review.stale && <GroupUpdates review={review} />}
-        <div className="win-buttons">
+        {!review.stale && <ReviewOptions review={review} submit={() => review.confirm(true)} />}
+        <div className="win-form">
+          <button type="button" className="win-action primary" disabled={review.stale || !!review.nameError}
+            onClick={() => review.confirm(!!review.chatOnlyLabel)}>{review.confirmLabel}</button>
+          {review.chatOnlyLabel && <button type="button" className="win-action" disabled={review.stale}
+            onClick={() => review.confirm(false)}>{review.chatOnlyLabel}</button>}
           <button type="button" className="win-action" onClick={review.cancel}>Cancel</button>
-          <button type="button" className="win-action primary" disabled={review.stale} onClick={review.confirm}>{review.confirmLabel}</button>
         </div>
       </div>
     </Dialog>}

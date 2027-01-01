@@ -1,3 +1,5 @@
+import { ComposeSheet, PanelHeader } from './PanelHeader';
+import { groupBotPhotos } from '../../../mobile/bots';
 import { AppSettings } from './BotApp';
 import { GroupUpdates } from './GroupUpdates';
 import { BotProfile, useBotBack } from '../../shared/native/Bots';
@@ -249,7 +251,12 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
   const photo = usePhotoEditor(peer, groups && peer.group?.photoVersion !== undefined
     ? value => groups.setPhoto(peer.id, value) : undefined, action);
   const presence = useProfilePresence(peer, chat);
-  const limited = member === 'member';
+  const limited = member === 'member' || !!(member && peer.bot);
+  const photos = groupBotPhotos(chat, peer);
+  const linked = photos.find(option => option.selected);
+  const [picking, showPicker] = React.useState(false);
+  const dismiss = () => { if (!action.working) showPicker(false); };
+  useBotBack(picking ? dismiss : undefined);
   const direct = !limited && isCallContact(chat, peer);
   const anchor = React.useRef<View>(null);
   const mute = limited ? undefined : chatMuteMenu(chat, peer);
@@ -262,7 +269,11 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
   if (member) page.back = 'Back to group';
   const categories = profileCategories(counts);
   return <View style={s.fill}>
-    <Header overview={!member && !peer.saved && !peer.deleted} mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={appOnly || direct ? undefined : search} presence={presence} reduceMotion={reduceMotion} photoControls={photo.controls} />
+    <Header overview={!member && !peer.saved && !peer.deleted} mode={mode} sidebar={sidebar} peer={photo.preview} page={page} back={back} search={appOnly || direct ? undefined : search} presence={presence} reduceMotion={reduceMotion} photoControls={photos.length && !photo.editing ?
+      <View style={{ alignItems: 'center' }}>
+        <Button label={photo.hasPhoto ? 'Change photo' : 'Add photo'} disabled={action.working} onPress={() => showPicker(true)} />
+        {linked && <Text style={{ color: c.muted, fontSize: 13 }}>Using {linked.member.name}’s photo</Text>}
+      </View> : photo.controls} />
     {action.feedback && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{action.feedback}</View>}
     <ScrollView style={styles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
@@ -287,7 +298,11 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>
       </View>}
-      {peer.bot && <BotProfile chat={chat} Updates={GroupUpdates} person={peer} groupId={groupId} c={c} Button={Button} edit={editor?.start} />}
+      {peer.bot && <BotProfile chat={chat} Updates={GroupUpdates} person={peer} groupId={groupId}
+        onOpen={groupId ? view => {
+          chat.botUI?.forPeer(groupId)?.select(view);
+          if (message) message(groupId); else back();
+        } : undefined} c={c} Button={Button} edit={editor?.start} />}
       {member && groupId && message && !peer.bot &&
         <GroupConnection key={groupId + ':' + peer.id} peer={peer} groupId={groupId} message={message} />}
       {appOnly || limited ? null : loading ? <ActivityIndicator color={c.muted} /> : categories.map(({ kind, label }) => {
@@ -303,6 +318,29 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
       </View>}
       {children}
     </ScrollView>
+    {picking && <TitleBarHeight.Provider value={0}><ComposeSheet close={dismiss} animate={!reduceMotion} closing={false} onClosed={dismiss}>
+      <PanelHeader title="Group photo" close={dismiss} disabled={action.working} />
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+        <Button label="Choose a photo" disabled={action.working} onPress={() => { dismiss(); photo.choose?.(); }} />
+        {!!photos.length && <Note>Link a photo to follow changes automatically. Choosing another photo ends the link.</Note>}
+        {photos.map(option => option.selected ?
+          <View key={option.member.id} style={s.row}>
+            <Avatar person={option.member} size={30} />
+            <Text style={{ color: c.muted }}>Using {option.member.name}’s photo</Text>
+          </View> :
+          <Button key={option.member.id} label={option.label} disabled={action.working}
+            style={{ ...s.row, justifyContent: 'flex-start', minHeight: 40 }} onPress={() => action.perform(async () => {
+              await option.choose();
+              showPicker(false);
+              return '';
+            }, 'Couldn’t link the photo. Check the group and try again.')}>
+            <Avatar person={option.member} size={30} />
+            <Text style={{ flex: 1, color: c.primary, fontWeight: '600' }}>{option.label}</Text>
+          </Button>)}
+        {photo.hasPhoto && <Button danger label="Remove photo" disabled={action.working} onPress={() => { dismiss(); photo.remove(); }} />}
+        {action.feedback}
+      </ScrollView>
+    </ComposeSheet></TitleBarHeight.Provider>}
   </View>;
 }
 

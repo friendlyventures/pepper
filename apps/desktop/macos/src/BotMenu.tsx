@@ -68,7 +68,7 @@ function Panel({ bot, title, sheetKey }: Props & { title: string; sheetKey: stri
     </ScrollView>
     {error}
   </ComposeSheet>;
-  const blocked = disabled || (!!prompt && !draft.trim());
+  const blocked = disabled || (!!prompt && !prompt.allowEmpty && !draft.trim());
   return <View accessibilityViewIsModal testID="compose-sheet" style={[StyleSheet.absoluteFill, s.center,
     { top, padding: 14, backgroundColor: '#0005' }]}>
     <MacPressable accessible={false} focusable={false} disabled={pending} style={StyleSheet.absoluteFill} onPress={close}/>
@@ -118,7 +118,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
   }, [host, owner]);
   useLayoutEffect(() => {
     if (opened.current && !title) focusMacControl(anchor.current);
-    opened.current = !!title;
+    opened.current = !!title && kit.prompt?.value === undefined;
     if (title || toast) {
       host?.({ owner, close: title ? kit.close : undefined, body: <>
         {title && <Panel bot={bot} title={title} sheetKey={sheetKey}/>}

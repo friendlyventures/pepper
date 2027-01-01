@@ -1640,7 +1640,8 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
   const renderMessage = useCallback(({ item, index }: { item: AlbumRow; index: number }) =>
     item.botNotice ? <>
       {boundary && albumContains(item, boundary) && <UnreadDivider color={c.primary} />}
-      <BotNotice peer={peer} row={item} c={c} />
+      <BotNotice peer={peer} row={item} c={c} Button={Button} chat={chat}
+        onOpen={picked.active || searchActive ? undefined : bot.choose} />
     </> :
     <TranscriptBubble cardBody={bot.archive(item) && <Surface bot={bot} view={bot.archive(item)!}/>} item={item} slide={slides.get(albumKey(item))} selectPhoto={selectPhoto}
       unreadStart={!!boundary && albumContains(item, boundary)}
@@ -1661,7 +1662,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
       reserveHeight={flight && !flight.to && flight.previous?.key === albumKey(item) ? flight.previous.height : undefined}
       quote={item.replyTo ? resolve(item.replyTo) : undefined} locate={openQuote}
       reply={editing || media.preparing ? undefined : beginReply} />,
-    [bot, c, account.id, active, boundary, slides, selectPhoto, gifs.active, highlight, searchMatch, motion.reduce, runs, after, before, beginEdit, beginReply, forward, editing, media.preparing, beginSelection,
+    [bot, c, chat, searchActive, account.id, active, boundary, slides, selectPhoto, gifs.active, highlight, searchMatch, motion.reduce, runs, after, before, beginEdit, beginReply, forward, editing, media.preparing, beginSelection,
       flight, latest, latestOutgoing, hasNewer, motion.tail, motion.receipt, openQuote, resolve, narrow, gallery, peer, photoWidth, sentPhotoWidth, thread, times, slots]);
 
   const completionCaret = useRef<number | undefined>(undefined);

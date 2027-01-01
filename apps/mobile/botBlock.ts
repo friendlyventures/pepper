@@ -1,14 +1,16 @@
 import { fromByteArray, toByteArray } from 'base64-js';
 
 export type BotPrompt = {
-  title: string; label: string; field: string; submit: string; placeholder?: string; allowEmpty?: true;
+  title: string; label: string; field: string; submit: string; placeholder?: string; allowEmpty?: true; value?: string;
 };
 export type BotMenuItem =
   | { label: string; actionId: string; prompt?: BotPrompt; confirm?: string; destructive?: boolean }
   | { label: string; blocks: BotBlock[] };
 export type BotFeedback = { requestId: string; kind: 'toast' | 'error' | 'alert'; text: string; selectViewId?: string };
 
-export type ActionTile = { icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
+export type TileEdit = { actionId: string; prompt: BotPrompt & { value: string } };
+
+export type ActionTile = { edit?: TileEdit; icon?: string; image?: string; mask?: string; detail?: string; checked?: boolean };
 
 /** Only these inert values cross from a bot into a Pepper control. */
 export type BotBlock =
@@ -102,9 +104,20 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
   const browsers = new Set<string>();
   const fields = new Set<string>();
   const actions = new Map<string, number>();
+  const editActions = new Set<string>();
+  function validEdit(edit: unknown) {
+    if (scope || !object(edit) || Object.keys(edit).length !== 2 || !id(edit.actionId) ||
+        actions.has(edit.actionId) || editActions.has(edit.actionId) || !object(edit.prompt)) return false;
+    const { title, label, field, value, submit } = edit.prompt;
+    if (Object.keys(edit.prompt).length !== 5 || !id(field) || !text(value, 4096) ||
+        ![title, label, submit].every(s => text(s)) || [title, label, value, submit].some(s =>
+          typeof s !== 'string' || s.trim() !== s || /\p{Cc}/u.test(s))) return false;
+    editActions.add(edit.actionId);
+    return true;
+  }
   let scope = 0;
   function action(key: unknown) {
-    if (!id(key) || (actions.has(key) && actions.get(key) !== scope)) return false;
+    if (!id(key) || editActions.has(key) || (actions.has(key) && actions.get(key) !== scope)) return false;
     actions.set(key, scope);
     return true;
   }
@@ -194,7 +207,8 @@ function checkTree(value: unknown, cursor?: number, menu?: unknown[]) {
       case 'button':
         return !readOnly && only('label', 'actionId', 'style', 'confirm', 'disabled', 'tile') && label && action(item.actionId) &&
           (item.tile === undefined || (object(item.tile) &&
-            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked'].includes(k)) &&
+            Object.keys(item.tile).every(k => ['icon', 'image', 'mask', 'detail', 'checked', 'edit'].includes(k)) &&
+            (item.tile.edit === undefined || validEdit(item.tile.edit)) &&
             (item.tile.mask === undefined || (item.tile.image === undefined && validMask(item.tile.mask))) &&
             (item.tile.checked === undefined || typeof item.tile.checked === 'boolean') &&
             (item.tile.icon === undefined || text(item.tile.icon, 32)) &&

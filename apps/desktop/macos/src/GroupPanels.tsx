@@ -1,5 +1,5 @@
 import { groupChoices } from '../../shared/botContacts';
-import { BotBadge, BotReview } from '../../shared/native/Bots';
+import { BotBadge, BotReview, ReviewOptions } from '../../shared/native/Bots';
 import { groupBotAccess } from '../../../mobile/bots';
 import React, { useState } from 'react';
 import { NativeModules, ScrollView, Text, View } from 'react-native';
@@ -120,9 +120,11 @@ export function GroupPicker(props: Picker) {
         <Note error={review.stale}>{review.explanation}</Note>
         {review.canAllowUpdates && !review.stale &&
           <GroupUpdates review={review} />}
-        <View style={[s.row, { justifyContent: 'flex-end', flexWrap: 'wrap' }]}>
-          <Button label="Cancel" onPress={review.cancel} />
-          <Button label={review.confirmLabel} primary disabled={review.stale} onPress={review.confirm} />
+        {!review.stale && <ReviewOptions review={review} c={c} submit={() => review.confirm(true)} />}
+        <View style={{ gap: 6 }}>
+          <Button label={review.confirmLabel} primary disabled={review.stale || !!review.nameError} onPress={() => review.confirm(!!review.chatOnlyLabel)} />
+          {review.chatOnlyLabel && <Button label={review.chatOnlyLabel} disabled={review.stale} onPress={() => review.confirm(false)} />}
+          {!review.chatOnlyLabel && <Button label="Cancel" onPress={review.cancel} />}
         </View>
       </View>
     </ScrollView>
@@ -233,7 +235,7 @@ export function GroupDetails({ actions, peer, add, left, openMember }: {
           {creator && <Note>Creator</Note>}
           {enabled && <Glyph name="chevron.right" size={11} color={c.muted} />}
         </MacPressable>
-        {canRemove && !removing && <Button label={label + '…'} disabled={working}
+        {canRemove && !removing && <Button label={label} disabled={working}
           onPress={() => setConfirm(key)} />}
       </View>
       {canRemove && removing && <View style={[s.row, { justifyContent: 'flex-end' }]}>

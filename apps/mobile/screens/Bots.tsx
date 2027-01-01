@@ -1,7 +1,9 @@
-import { type ReactNode, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { BotView } from '../botUi';
+import { useGroupApp } from '../useGroupApp';
+import { createContext, type ReactNode, useContext, useRef, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { botInviteRestriction, canAddBot } from '../bots';
+import { editableBotVersion, groupBotDetails, botInviteRestriction, canAddBot } from '../bots';
 import { useChat } from '../chatContext';
 import { GroupCreationError, type Person } from '../model';
 import { useBotInvite } from '../useBotInvite';
@@ -43,6 +45,34 @@ export function GroupUpdates({ review }: {
 // transitions on iOS. Only confirm against the latest saved contact and roster.
 type Review = { bot: Person; group: Person };
 
+type Naming = { creation?: { label: string; placeholder: string }; nameDraft: string;
+  setName: (name: string) => void; nameError?: string; details?: string };
+
+export function ReviewOptions({ review, submit, disabled }: {
+  review: Naming; submit: () => void; disabled?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const field = review.creation;
+  const { color: c } = useStyles();
+  return <>
+    {review.details && <View style={{ gap: 6 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} focusable
+        disabled={disabled} onPress={() => setExpanded(!expanded)} style={{ paddingVertical: 5 }}>
+        <Text style={{ color: c.primary, fontWeight: '600' }}>{expanded ? 'Hide access details' : 'What can it see?'}</Text>
+      </Pressable>
+      {expanded && <Text style={{ color: c.muted }}>{review.details}</Text>}
+    </View>}
+    {field && <View style={{ gap: 5, width: '100%' }}>
+      <Text style={{ color: c.text, fontWeight: '600' }}>{field.label}</Text>
+      <TextInput accessibilityLabel={field.label} placeholder={field.placeholder} placeholderTextColor={c.muted}
+        value={review.nameDraft} editable={!disabled} onChangeText={review.setName} autoCorrect={false}
+        returnKeyType="done" onSubmitEditing={() => { if (!review.nameError && !disabled) submit(); }}
+        style={{ color: c.text, paddingHorizontal: 10, borderColor: c.line, borderRadius: 10, borderWidth: 1, minHeight: 44 }} />
+      {!!review.nameError && <Text accessibilityRole="alert" style={{ color: c.error }}>{review.nameError}</Text>}
+    </View>}
+  </>;
+}
+
 export function BotGroupSheet({ choice, cancel, done, title, close, back, children, pending: saving }: {
   choice?: Review; cancel: () => void; done: () => void;
   title: string; close: () => void; back?: () => void; children: ReactNode; pending?: boolean;
@@ -53,13 +83,13 @@ export function BotGroupSheet({ choice, cancel, done, title, close, back, childr
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const [error, setError] = useState('');
-  async function confirm() {
+  async function confirm(withApp: boolean) {
     if (busy.current || !review.eligible) return;
     busy.current = true;
     setPending(true);
     setError('');
     try {
-      await review.confirm();
+      await review.confirm(withApp);
       review.reset();
       done();
     } catch (reason) {
@@ -80,10 +110,13 @@ export function BotGroupSheet({ choice, cancel, done, title, close, back, childr
         </Text>
         {!pending && review.eligible && review.canAllowUpdates && <GroupUpdates review={review} />}
         {!pending && review.eligible && !!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-        {(review.eligible || pending) && <Pressable accessibilityRole="button" testID="bot-confirm" onPress={confirm} disabled={pending}
+        {review.eligible && <ReviewOptions review={review} disabled={pending} submit={() => confirm(true)} />}
+        {(review.eligible || pending) && <Pressable accessibilityRole="button" testID="bot-confirm" onPress={() => confirm(!!review.chatOnlyLabel)} disabled={pending || !!review.nameError}
           style={({ pressed }) => [s.button, s.primary, (pending || pressed) && base.pressed]}>
           <Text style={s.confirm}>{pending ? 'Adding…' : review.confirmLabel}</Text>
         </Pressable>}
+        {review.eligible && review.chatOnlyLabel && <Pressable accessibilityRole="button" disabled={pending}
+          onPress={() => confirm(false)} style={s.button}><Text style={s.link}>{review.chatOnlyLabel}</Text></Pressable>}
         <Pressable accessibilityRole="button" onPress={dismiss} disabled={pending} style={s.button}>
           <Text style={s.link}>Cancel</Text>
         </Pressable>
@@ -92,10 +125,40 @@ export function BotGroupSheet({ choice, cancel, done, title, close, back, childr
   </Sheet>;
 }
 
-export function BotProfile({ person, groupId, onEdit }: { person: Person; groupId?: string; onEdit?: () => void }) {
+export const GroupTab = createContext<((view: BotView) => void) | undefined>(undefined);
+
+export function GroupAppNotice({ group, id }: { group: string; id: string }) {
+  const choose = useContext(GroupTab);
+  const app = useGroupApp(useChat(), choose && group, id, choose);
+  return app ? <GroupAction app={app} /> : null;
+}
+
+function GroupAction({ app }: { app: NonNullable<ReturnType<typeof useGroupApp>> }) {
+  const { base, s } = useStyles();
+  return <View style={s.profile}>
+    {!!app.hint && <Text style={base.copy}>{app.hint}</Text>}
+    {app.review && <ReviewOptions review={app} disabled={app.busy} submit={app.submit} />}
+    {!!app.error && <Text accessibilityRole="alert" style={s.error}>{app.error}</Text>}
+    {app.review && <Text style={base.copy}>{app.question}</Text>}
+    <Pressable accessibilityRole="button" disabled={app.disabled} onPress={app.submit}
+      style={({ pressed }) => [s.button, s.primary, (app.disabled || pressed) && base.pressed]}>
+      <Text style={s.confirm}>{app.review ? app.confirmLabel : app.label}</Text>
+    </Pressable>
+    {!!app.setupLabel && !app.review && <Pressable accessibilityRole="button" disabled={app.busy} onPress={app.setup} style={s.action}>
+      <Text style={s.link}>{app.setupLabel}</Text>
+    </Pressable>}
+    {app.review && <Pressable accessibilityRole="button" disabled={app.busy} onPress={app.cancel} style={s.button}>
+      <Text style={s.link}>Cancel</Text>
+    </Pressable>}
+  </View>;
+}
+
+export function BotProfile({ person, groupId, onOpen, onEdit }: { person: Person; groupId?: string; onOpen?: (view: BotView) => void; onEdit?: () => void }) {
   const chat = useChat();
   const { contacts, bots, account } = chat;
+  const [details, expand] = useState(false);
   const posting = useBotPosting(chat, groupId, person);
+  const app = useGroupApp(chat, groupId, person.id, onOpen);
   const { base, s } = useStyles();
   const [picking, setPicking] = useState(false);
   const [choice, setChoice] = useState<Review>();
@@ -118,13 +181,10 @@ export function BotProfile({ person, groupId, onEdit }: { person: Person; groupI
     }
   }
 
-  return <View style={s.profile}>
-    <BotInfo person={person} group={!!groupId} />
-    {onEdit && !posting?.reviewing && <Pressable accessibilityRole="button" testID="edit-bot-profile"
-      disabled={pending} onPress={onEdit} style={({ pressed }) => [s.action, (pending || pressed) && base.pressed]}>
-      <Text style={s.link}>Edit bot profile</Text>
-    </Pressable>}
-    {posting && (posting.reviewing ? <>
+  if (groupId) return <View style={s.profile}>
+    <Text style={base.note}>In {contacts.find(p => p.id === groupId)?.name}</Text>
+    {app && !posting?.reviewing && <GroupAction app={app} />}
+    {posting?.reviewing ? <>
       <Text style={base.title}>{posting.question}</Text>
       <Text style={base.copy}>{posting.explanation}</Text>
       {!!posting.error && <Text accessibilityRole="alert" style={s.error}>{posting.error}</Text>}
@@ -135,19 +195,38 @@ export function BotProfile({ person, groupId, onEdit }: { person: Person; groupI
       <Pressable accessibilityRole="button" disabled={posting.busy} onPress={posting.cancel} style={s.button}>
         <Text style={s.link}>Cancel</Text>
       </Pressable>
-    </> : <>
-      <Text style={base.title}>{posting.status}</Text>
-      <Pressable accessibilityRole="button" disabled={pending || posting.busy} onPress={posting.start}
-        style={({ pressed }) => [s.action, pressed && base.pressed]}>
-        <Text style={s.link}>{posting.action}…</Text>
+    </> : !app?.review && <>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }} onPress={() => expand(!details)}
+        style={[s.row, { flexWrap: 'wrap' }]}>
+        <Text style={[base.title, { flexGrow: 1 }]}>Group permissions</Text>
+        <Text style={base.note}>{posting?.status} {details ? '⌃' : '›'}</Text>
       </Pressable>
-    </>)}
-    {!posting?.reviewing && !!restriction && <Text style={base.note}>{restriction}</Text>}
-    {!posting?.reviewing && !!eligible.length && <Pressable accessibilityRole="button" testID="bot-add-to-group"
+      {details && <>
+        <Text style={base.copy}>{groupBotDetails(person)}</Text>
+        {posting && <>
+          <Text style={base.note}>{posting.hint}</Text>
+          <Pressable accessibilityRole="button" disabled={posting.busy || app?.busy} onPress={posting.start} style={s.action}>
+            <Text style={s.link}>{posting.action}</Text>
+          </Pressable>
+        </>}
+        {app?.removeLabel && <Pressable accessibilityRole="button" disabled={app.busy} onPress={app.remove} style={s.action}>
+          <Text style={s.error}>{app.removeLabel}</Text>
+        </Pressable>}
+      </>}
+    </>}
+  </View>;
+  return <View style={s.profile}>
+    <BotInfo person={person} group={!!groupId} />
+    {onEdit && <Pressable accessibilityRole="button" testID="edit-bot-profile"
+      disabled={pending} onPress={onEdit} style={({ pressed }) => [s.action, (pending || pressed) && base.pressed]}>
+      <Text style={s.link}>Edit bot profile</Text>
+    </Pressable>}
+    {!!restriction && <Text style={base.note}>{restriction}</Text>}
+    {!!eligible.length && <Pressable accessibilityRole="button" testID="bot-add-to-group"
       disabled={pending} onPress={() => setPicking(true)} style={({ pressed }) => [s.action, pressed && base.pressed]}>
       <Text style={s.link}>Add to group</Text>
     </Pressable>}
-    {!posting?.reviewing && saved && bots && saved.bot?.status !== 'removed' &&
+    {saved && bots && (blocked || !editableBotVersion(saved)) && saved.bot?.status !== 'removed' &&
       <Pressable accessibilityRole="button" disabled={pending} onPress={() => blocked ? void changeBlock() :
         showAlert('Block ' + person.name + '?', 'This stops direct messages on all your devices. The bot stays in its groups.', [
           { text: 'Cancel', style: 'cancel' },

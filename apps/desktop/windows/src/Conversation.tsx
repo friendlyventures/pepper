@@ -1,3 +1,4 @@
+import { QuickAdd } from './QuickAdd';
 import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
 import { messageCopy } from '../../shared/messageCopy';
 import { navigatePane } from './navigation';
@@ -1058,6 +1059,7 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
       <ToolbarActions sidebar={sidebar}/>
     </header>
     <div className="bot-app" inert={details}>
+      {view && app && <QuickAdd bot={app} view={view} />}
       {!view ? <div role="status" className="bot-content">Loading…</div> :
         <div className="bot-page" role="region" aria-label={view.title} tabIndex={0}>
           <div className="bot-content"><Surface bot={bot} view={view}/></div>
@@ -1263,7 +1265,7 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
       }
       if (message.botNotice) {
         cells.push(<div key={key} data-key={key} style={{ gridRow: line++ }}>
-          <BotNotice peer={peer} row={message}/>
+          <BotNotice peer={peer} row={message} onOpen={selecting || closeSearch ? undefined : bot.choose}/>
         </div>);
         continue;
       }
@@ -1291,7 +1293,7 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
     }
     cells.push(...events.tail.map(eventRow));
     return cells;
-  }, [events, bot, active, showChat, covered, obscured, thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
+  }, [events, bot, closeSearch, active, showChat, covered, obscured, thread, peer, resolve, timeline.unread, timeline.latestOutgoing, openQuote, timeline.slides, timeline.selectPhoto, predecessor, successor, open, openProfile, account.id, inlineTimes, selection, selecting, match, needle]);
 
   const allowed = menu && stored(menu.message, peer, account.id);
   const sources = menu && (menu.album ?? [menu.message]);
