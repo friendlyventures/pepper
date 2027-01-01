@@ -163,6 +163,31 @@ function Picture({ raw, alt, c, layout }: {
       { aspectRatio: ratio, backgroundColor: c.panel }]} />;
 }
 
+function ArticleTitle({ open, ...props }: TextProps & { open?: () => void }) {
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function cancel() {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }
+  React.useEffect(() => cancel, [open != null]);
+  if (!open) return <Readable {...props} accessibilityRole="header" />;
+  // A native long press owns text selection. Registering the handler also
+  // tells Pressability not to open the link on release after a long press.
+  if (!desktop) return <Text {...props} selectable accessibilityRole="link"
+    onLongPress={() => {}} onPress={open} />;
+
+  // AppKit cancels a drag before releasing the mouse. Leave time for the
+  // second click in a word selection to cancel the first activation too.
+  return <Pressable accessibilityRole="link" accessibilityLabel={String(props.children)}
+    focusable onTouchStart={cancel} onAccessibilityTap={open}
+    onPress={event => {
+      if ('key' in event.nativeEvent) return open();
+      timer.current = setTimeout(open, 500);
+    }} style={s.hand}>
+    <Text {...props} selectable accessible={false} style={[props.style, s.hand]} />
+  </Pressable>;
+}
+
 function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, { type: 'article' }>; path: string }) {
   const { featured, image, title, source, description, url } = block;
   const host = linkHost(url);
@@ -175,8 +200,6 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
       style={({ pressed }) => [frame, !form.blocked && s.hand, pressed && s.pressed]}>{art}</Pressable>
     : <View style={frame}>{art}</View>);
 
-  // The text owns its selection gestures. Only the photo and explicit
-  // destination open the URL, so releasing a drag cannot launch a link.
   return <View style={hero ? s.hero : undefined}>
     {featured && photo}
     <View style={[s.storyRow, hero && s.leadCopy]}>
@@ -185,8 +208,9 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
           {form.isNew(block.newSince) && <NewMark c={c} />}
           <Readable numberOfLines={2} style={[s.byline, s.shrink, { color: c.primary }]}>{source}</Readable>
         </View>
-        <Readable accessibilityRole="header" numberOfLines={url ? (featured ? 5 : 4) : undefined}
-          style={[featured ? s.headline : s.storyTitle, { color: c.text }]}>{title}</Readable>
+        <ArticleTitle key={JSON.stringify([title, url])} open={form.blocked ? undefined : open}
+          numberOfLines={url ? (featured ? 5 : 4) : undefined}
+          style={[featured ? s.headline : s.storyTitle, { color: c.text }]}>{title}</ArticleTitle>
         {description && <Readable numberOfLines={url ? (featured ? 3 : 2) : undefined}
           style={[s.summary, { color: c.muted }]}>{description}</Readable>}
         {open && <Pressable accessibilityRole="link" accessibilityLabel={['Read article', title, host].join(', ')}
