@@ -76,11 +76,13 @@ export function Quote({ message, peer }: { message?: Message; peer: Person }) {
   </span>;
 }
 
-export function Composer({ bot, drafts, peer, focused, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest, openQuote }: {
+export function Composer({ bot, drafts, peer, focused, obscured, pending, present, launch, end, fileDrop, error, report, setPickerOpen, editLatest, openQuote }: {
   openQuote: (message: Message) => void;
   editLatest?: () => void;
   present: (message: Message) => boolean;
   bot: BotApp;
+  // A closing switcher may still cover a focused editor. Only the microphone must wait.
+  obscured: boolean;
   drafts: Map<string, Draft>; peer: Person; focused: boolean; pending?: Action; launch: (motion: Launch) => void;
   end: () => void; fileDrop: Ref<(files: File[]) => void>; error: string; report: (reason: string) => void;
   setPickerOpen: (active: boolean) => void;
@@ -469,11 +471,11 @@ export function Composer({ bot, drafts, peer, focused, pending, present, launch,
       {!!images?.length && <DraftStrip images={images} strip={strip} media={media} disabled={preparing}
         open={id => setQuality({ id, images })}
         remove={i => update({ botPhotoRevision: undefined, images: images.filter((_, index) => i !== index) })}/>}
-      {recording && <VoiceRecorder focused={focused} finish={(clip, reason) => {
+      {recording && <VoiceRecorder focused={focused && !obscured} finish={(clip, reason) => {
         setRecording(false);
         if (clip) update({ attachment: clip });
         if (reason) report(reason);
-        if (focused) input.current?.focus({ preventScroll: true });
+        if (focused && !obscured) input.current?.focus({ preventScroll: true });
       }}/>}
       {attachment && <div className="chat-draft-file" ref={strip}>
         <button className="chat-round" aria-label="Remove attachment" onClick={removeAttachment}><X size={16}/></button>
