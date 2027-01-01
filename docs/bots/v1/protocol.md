@@ -140,7 +140,7 @@ The node sends `accounts` immediately after `ready` and again whenever eligibili
 ```
 
 - **Identity.** Within a trusted node, key the worker’s data by `(botId, senderId)`. The opaque sender ID matches the account’s direct messages. Devices paired to one account share it. Never choose an account by list position, display name or form input.
-- **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. It cannot send arbitrary messages, keyboards, photos or group posts.
+- **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. The route also accepts [live direct cards](#direct-cards) after an eligible DM and separate negotiation. It cannot send arbitrary messages, keyboards, photos or group posts.
 - **Revocation.** If a row disappears or its target changes, cancel work for the retired target, including unsent alerts and retries. Discard its live revisions. If the same sender later returns, use a new publication with the current route. Never replay a pending alert or move a request to another route. Receipts cover the original target and grant. Even switching from `owner` to the same owner’s `cnp_` route requires a fresh request ID. A stale target can produce `rejected` with `forbidden`.
 
 ### Follow a tap
@@ -177,16 +177,22 @@ A person can message a delivery bot once, then watch a single card change as the
 {"type":"auth","token":"pepper_demo_only_1","capabilities":["ui.v1","ui.apps.v1","ui.activity.v1","ui.personal.v1","ui.direct.v1"]}
 ```
 
+For example, this delivery bot has one assigned reader.
+
+```json
+{"type":"accounts","accounts":[{"senderId":"user2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","owner":false}]}
+```
+
 Wait for a `dm` that carries a `target`. Match its `senderId`, `target` and `owner` against the latest [accounts](#accounts) snapshot. A roster entry alone cannot start a conversation. The sender must have had this same grant when they sent the DM. If the event lacks a target, use the ordinary reply flow or skip it. Never guess a route.
 
 ```json
-{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_fedcba9876543210fedcba9876543210","text":"DEMO123456"}
+{"type":"event","eventId":"a942ac01-671d-4a65-a58a-482bc209d952","kind":"dm","owner":false,"senderId":"user2","chatId":"chat2","messageId":"msg2","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","text":"DEMO123456"}
 ```
 
 Publish a `message` view to that exact route, even for the host. Give each delivery an opaque view ID. After `published`, acknowledge the DM by event ID. Keep updates scoped to the sender and route. Use the same view ID to update in place, a new request ID for each change and the original request ID for an identical retry.
 
 ```json
-{"type":"ui","target":"cnp_fedcba9876543210fedcba9876543210","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
+{"type":"ui","target":"cnp_91df7ac1025b438fa54a9eec51ba20ad","requestId":"1a879d276b062cd6d9a943f7201ebf942eca69be993a2211cca4dcb860a17f95","notify":false,"view":{"id":"delivery.1","surface":"message","title":"On the way","fallback":"In transit","blocks":[{"type":"text","text":"In transit"},{"type":"button","label":"Stop tracking","actionId":"stop"}]}}
 ```
 
 Use `notify:true` for milestones. Mute and preview preferences apply. A preview may show the card’s `fallback`, so choose a short, non-sensitive summary of up to 256 UTF-8 bytes. Handle button [actions](#follow-a-tap) on the same personal route. Offer a way to stop further updates. To remove a live card, use `withdraw` with its `target`, `surface:"message"` and `viewId`.
