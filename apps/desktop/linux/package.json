@@ -1,7 +1,7 @@
 {
   "name": "pepper",
   "productName": "Pepper",
-  "version": "1.1.22",
+  "version": "1.1.23",
   "private": true,
   "license": "Apache-2.0",
   "main": "electron/main.cjs"
