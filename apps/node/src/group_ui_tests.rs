@@ -147,6 +147,90 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
 }
 
 #[test]
+fn group_ui_direct_activation_restores_tabs_and_clears_temporary_alerts() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("owner"), Some("Creator"))?;
+    let mut member = Store::open(&root.path().join("remote"), Some("Member"))?;
+    let (_, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    pair(&host, &member)?;
+    let g = &host.create_group(Some("Sales"), &[member.account.id])?;
+    join(&mut host, &mut member, g)?;
+    host.confirm_group_bot(g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(g, bot)?.unwrap();
+    let dest = host.set_group_posting(g, bot, grant, true, None)?.unwrap();
+    let phone = host.test_device()?;
+    let laptop = host.test_device()?;
+    let mut view = json!({"id":"history","surface":"tab","title":"History","fallback":"History",
+        "blocks":[{"type":"text","text":"Orders"}]});
+    host.publish_ui(&session, &"a".repeat(64), &dest, &view, false)?;
+    let history = host.ui_device_views(g)?[0]["id"].clone();
+    host.bot_ui_request(
+        &phone,
+        from_value(json!({"action":"approve","peer":g,"id":history,"enabled":true}))?,
+    )?;
+    host.bot_ui_request(
+        &phone,
+        from_value(json!({"action":"select","peer":g,"id":history,"seq":1}))?,
+    )?;
+    view["id"] = json!("sales");
+    view["title"] = json!("Sales");
+    view["appOnly"] = json!(true);
+    host.publish_ui(&session, &"b".repeat(64), &dest, &view, false)?;
+    let offered = host
+        .ui_device_views(g)?
+        .into_iter()
+        .find(|v| v["directAppOnly"] == true)
+        .unwrap();
+    let id = &offered["id"];
+    let activate = |revision: i64| {
+        from_value(json!({"action":"activateApp","peer":g,"id":id,"revision":revision}))
+    };
+    transfer(&host, &member, g)?;
+    assert_eq!(member.ui_replicas(g)?.len(), 1);
+    assert_eq!(member.ui_replicas(g)?[0]["id"], history);
+    let active = host.bot_ui_request(&phone, activate(1)?)?;
+    assert_eq!(active["selected"], *id);
+    assert!(host.bot_ui_request(&laptop, activate(1)?).is_err());
+    view["blocks"][0]["text"] = json!("New order");
+    host.publish_ui(&session, &"c".repeat(64), &dest, &view, true)?;
+    let delayed = exchange(&host, &member, g)?;
+    transfer(&host, &member, g)?;
+    let unread = |s: &Store| -> Result<bool> {
+        Ok(s.ui_device_views(g)?
+            .iter()
+            .any(|v| v["id"] == *id && v["appOnly"] == true && v["unread"] == true))
+    };
+    assert!(unread(&host)? && unread(&member)?);
+    let restored = host.bot_ui_request(
+        &laptop,
+        from_value(json!({"action":"appOnly","peer":g,"id":id,"enabled":false}))?,
+    )?;
+    assert_eq!(restored["selected"], history);
+    transfer(&host, &member, g)?;
+    member.apply_group_batch(g, host.account.id, delayed)?;
+    let left = member.ui_device_views(g)?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], history);
+    assert!(host.bot_ui_request(&phone, activate(1)?).is_err());
+    host.bot_ui_request(&phone, activate(2)?)?;
+    transfer(&host, &member, g)?;
+    assert!(member.ui_app_only(g)?);
+    assert!(!unread(&host)? && !unread(&member)?);
+    host.bot_ui_request(
+        &phone,
+        from_value(json!({"action":"approve","peer":g,"id":id,"enabled":false}))?,
+    )?;
+    host.bot_ui_request(
+        &phone,
+        from_value(json!({"action":"approve","peer":g,"id":id,"enabled":true}))?,
+    )?;
+    assert!(host.bot_ui_request(&phone, activate(2)?).is_err());
+    assert!(!host.ui_app_only(g)?);
+    Ok(())
+}
+
+#[test]
 fn group_ui_app_mode_binds_new_sends_and_preserves_legacy_history() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut host = Store::open(&root.path().join("owner"), Some("Creator"))?;
