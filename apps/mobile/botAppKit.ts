@@ -29,9 +29,12 @@ function useActivity(bot: BotConversation | undefined, view: BotView | undefined
   active: boolean, exposed: boolean) {
   const tab = active && view?.approved && view.surface === 'tab' ? view : undefined;
   const visit = tab && key;
-  const [start, setStart] = useState({ visit, cursor: tab?.seenCursor });
-  const reset = visit !== start.visit || (start.cursor === undefined && tab?.seenCursor !== undefined);
-  if (reset) setStart({ visit, cursor: tab?.seenCursor });
+  // Show cached markers offline, but only freeze the first synced position.
+  // Another device may have advanced it while this one was away.
+  const cursor = bot?.loading ? undefined : tab?.seenCursor;
+  const [start, setStart] = useState({ visit, cursor });
+  const reset = visit !== start.visit || (start.cursor === undefined && cursor !== undefined);
+  if (reset) setStart({ visit, cursor });
 
   const latest = useRef({ bot, tab });
   useLayoutEffect(() => { latest.current = { bot, tab }; });
@@ -53,7 +56,7 @@ function useActivity(bot: BotConversation | undefined, view: BotView | undefined
       if (typeof release === 'function') release();
     };
   }, [pending]);
-  return reset ? tab?.seenCursor : start.cursor;
+  return reset ? tab?.seenCursor : start.cursor ?? tab?.seenCursor;
 }
 
 // Scope this to the mounted page, not its content revision. An article repaint
