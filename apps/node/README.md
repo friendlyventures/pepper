@@ -127,7 +127,7 @@ Each account has its own pages, read progress and notification settings. Devices
 
 ### Limit access to a hosted bot
 
-Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Only the hosting node owner can change these limits through a private setup session. The bot token cannot change them. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.
+Open **Manage node → Bots**, select a bot you host and choose **Edit access**. Use a private setup session as the hosting node owner to edit the general policy. From a paired device, that owner can also approve a bot for one group while adding it. The bot token cannot change these limits. Defaults preserve existing behavior. Turning a setting on still requires the corresponding contact or group permission.
 
 - **Direct messages** lets the bot receive and reply to private messages.
 - **Owner alerts** lets it send you private updates independently of direct messages.
@@ -162,7 +162,9 @@ A worker can opt in to receiving photos with `ownerPhotos` at sign-in. The hosti
 
 On Pepper Node 1.1.19 or later, choose **Bots and apps** in **New group** in an updated client. Name the group if you are starting with bots alone. If you own the node and the bot needs group access, you can approve just this new group. **No groups** becomes **Selected groups** and earlier selections stay in place. Other accounts can invite only assigned bots that already allow all groups. **Allow updates** is a separate choice for a bot you host. Adding a bot keeps Chat visible and leaves its app tab off.
 
-To invite a bot, upgrade all participating nodes for group bot support. A group owner can select a bot from their contacts in **Add members**. The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
+For an existing group you own, open **Add members** and choose the bot or app from your contacts. On updated nodes and clients, you can approve access for just this group if you also host the bot. Earlier selections and other permissions stay in place. Choose **Allow updates** separately if the bot needs to post on its own. Other owners can invite an assigned bot only if its host allows all groups. The nodes of members and pending invitees must be online and support the requested permissions.
+
+The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
 
 You can let a bot post without a mention or reply before the worker connects. Open **Manage node → Bots** and choose a bot you host. Add it to your contacts if needed, then use **Groups** to create a private group or choose one you own. Add the bot and confirm **Allow updates** separately. Every participating node, including those of pending invitees, must support group posts.
 
@@ -390,6 +392,7 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/messages/edit` | When sync reports `canEdit`, send `{id,body,expectedEditedAt}` with the last known `editedAt` or zero for an unedited message. Only a photo caption can be empty. Returns `{message}`. A stale edit returns 409 unless the requested text already matches |
 | `POST /v1/messages/delete` | When sync reports `canDelete`, send `{sender,id,scope}`. The scope is `me` or `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"createWithBots"` | Send a fresh UUID `requestId`, human `members`, optional `photo`, a `title` (required without humans), and one or more `bots`. Each entry includes `id`, `operator`, `accessRevision`, `profileVersion` from `bot.groupCreationVersion`, `allowGroup` and `allowUpdates`. A contact with `bot.groupCreation` set to `approve` requires explicit approval and `allowGroup:true`. For `allowed`, send `false`. Omit ineligible contacts. Only the hosting owner can choose `allowUpdates:true`. Retry an unchanged request with its original ID to get the current group without repeating invitations or restoring revoked permissions. |
+| `POST /v1/groups` with `action:"addBot"` | When the creator’s group snapshot includes `group.botAdditionRevision`, send `group` (the ID), that `botAdditionRevision`, a fresh UUID `requestId` and one `bot` with the same fields and consent rules as an entry in `createWithBots`. Retry an unchanged request with the same ID. The response includes `ok:true` and `botAccessRevision`. Refresh and review again on 412. A 428 requires approval, 403 denies authority, 422 means a peer needs an update and 503 means a peer could not be reached. |
 | `POST /v1/groups` with `action:"delete"` | Include `group`, `sender`, `id` and `scope`. Only the message author or group creator can request `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |

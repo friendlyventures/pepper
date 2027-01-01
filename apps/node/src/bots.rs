@@ -108,6 +108,10 @@ fn connect(data: &Path) -> Result<Connection> {
             group_id TEXT NOT NULL, bot TEXT NOT NULL REFERENCES bot_policies(bot) ON DELETE CASCADE,
             was_none INTEGER NOT NULL, PRIMARY KEY(group_id,bot)
         );
+        CREATE TABLE IF NOT EXISTS bot_pending_seat_access (
+            group_id TEXT NOT NULL, bot TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+            grant TEXT PRIMARY KEY, revision INTEGER NOT NULL, review BLOB NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS bot_personal_apps (
             bot TEXT PRIMARY KEY REFERENCES bot_policies(bot) ON DELETE CASCADE,
             revision INTEGER NOT NULL

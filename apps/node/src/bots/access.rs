@@ -1,6 +1,6 @@
 //! The host policy is a ceiling. Assignments, human consent and per-group
 //! grants remain independent prerequisites. Only private setup may edit general policy. A paired
-//! owner can approve just a fresh group at creation.
+//! owner may also approve a specific seat in a group they own.
 use super::*;
 use crate::store::Denied;
 
@@ -311,6 +311,58 @@ impl Access {
 }
 
 impl Hub {
+    // Validate inside the registry lock and retain the lock through archive
+    // commit. Authorization can change after the initial device review.
+    fn reviewed_policy(
+        &self,
+        state: &State,
+        archive: &Connection,
+        person: EndpointId,
+        bot: &InitialBot,
+    ) -> Result<Access> {
+        let id = bot.id;
+        let (epoch, assignment): (i64, i64) = archive
+            .query_row(
+                "SELECT epoch,assignment FROM bot_access WHERE id=? AND revision=?",
+                params![id.to_string(), bot.access_revision],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Denied::BotUnavailable)?;
+        ensure!(
+            state.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bots b JOIN assignments a ON a.bot=b.id
+                WHERE b.id=? AND b.version=? AND b.epoch=? AND a.person=? AND a.epoch=?
+                AND coalesce(b.external,?)=? AND NOT b.paused AND NOT b.removed)",
+                params![
+                    id.to_string(),
+                    bot.profile_version,
+                    epoch,
+                    person.to_string(),
+                    assignment,
+                    state.operator,
+                    bot.operator
+                ],
+                |r| r.get::<_, bool>(0)
+            )?,
+            Denied::BotUnavailable
+        );
+        let access = Access::read(&state.db, id)?;
+        ensure!(bot.allow_group != access.all_groups(), Denied::Conflict);
+        if bot.allow_group || bot.allow_updates {
+            ensure!(
+                person == self.owner()
+                    && state.db.query_row(
+                        "SELECT external IS NULL FROM bots WHERE id=?",
+                        [id.to_string()],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                Denied::BotOwner
+            );
+        }
+        Ok(access)
+    }
+
     // The account holds its store lock. SQLite cannot guarantee a cross-file
     // commit with a WAL archive. Reserve only the brand-new, unguessable group
     // in the registry first, then commit all seats, invitations, destinations
@@ -327,45 +379,7 @@ impl Hub {
         let tx = state.db.unchecked_transaction()?;
         for bot in bots {
             let id = bot.id;
-            let (epoch, assignment): (i64, i64) = archive
-                .query_row(
-                    "SELECT epoch,assignment FROM bot_access WHERE id=? AND revision=?",
-                    params![id.to_string(), bot.access_revision],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-                .ok_or(Denied::BotUnavailable)?;
-            ensure!(
-                tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM bots b JOIN assignments a ON a.bot=b.id
-                WHERE b.id=? AND b.version=? AND b.epoch=? AND a.person=? AND a.epoch=?
-                AND coalesce(b.external,?)=? AND NOT b.paused AND NOT b.removed)",
-                    params![
-                        id.to_string(),
-                        bot.profile_version,
-                        epoch,
-                        person.to_string(),
-                        assignment,
-                        state.operator,
-                        bot.operator
-                    ],
-                    |r| r.get::<_, bool>(0)
-                )?,
-                Denied::BotUnavailable
-            );
-            let mut access = Access::read(&tx, id)?;
-            ensure!(bot.allow_group != access.all_groups(), Denied::Conflict);
-            if bot.allow_group || bot.allow_updates {
-                ensure!(
-                    person == self.owner()
-                        && tx.query_row(
-                            "SELECT external IS NULL FROM bots WHERE id=?",
-                            [id.to_string()],
-                            |r| r.get::<_, bool>(0)
-                        )?,
-                    Denied::BotOwner
-                );
-            }
+            let mut access = self.reviewed_policy(&state, &archive, person, bot)?;
             if bot.allow_group {
                 let was_none = access.group_mode == GroupMode::None;
                 access.group_mode = GroupMode::Selected;
@@ -432,6 +446,125 @@ impl Hub {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+}
+
+impl Hub {
+    // The group already exists, so the group-creation recovery rule (look for
+    // the group id) would retain access after a failed archive commit. Stage
+    // only an inert review until the exact new seat is durable. Old nodes do
+    // not read this table and cannot treat the pending approval as a grant.
+    pub(crate) fn commit_group_addition(
+        &self,
+        archive: rusqlite::Transaction<'_>,
+        person: EndpointId,
+        group: &str,
+        grant: Uuid,
+        bot: &InitialBot,
+    ) -> Result<()> {
+        let state = self.state()?;
+        ensure!(!state.retired, Denied::BotUnavailable);
+        let policy = self.reviewed_policy(&state, &archive, person, bot)?;
+        ensure!(policy.direct_messages, Denied::BotUnavailable);
+        if policy.permits_group(person == self.owner(), group) {
+            archive.commit()?;
+            return Ok(());
+        }
+        ensure!(bot.allow_group && person == self.owner(), Denied::BotOwner);
+        state.db.execute(
+            "INSERT INTO bot_pending_seat_access VALUES(?,?,?,?,?)",
+            params![
+                group,
+                bot.id.to_string(),
+                grant.to_string(),
+                policy.revision,
+                serde_json::to_vec(bot)?
+            ],
+        )?;
+        // Stage both writes before committing either. A failed policy write
+        // or archive commit rolls back both changes. If the process exits
+        // between the commits, only the exact approved seat can finish.
+        let tx = state.db.unchecked_transaction()?;
+        let grant = grant.to_string();
+        let staged = Self::stage_seat(&tx, policy, group, &grant, bot.id)
+            .and_then(|()| Ok(archive.commit()?));
+        if let Err(error) = staged {
+            tx.rollback()?;
+            state
+                .db
+                .execute("DELETE FROM bot_pending_seat_access WHERE grant=?", [grant])?;
+            return Err(error);
+        }
+        tx.commit()?;
+        drop(state);
+        self.changed();
+        Ok(())
+    }
+
+    fn stage_seat(
+        tx: &rusqlite::Transaction<'_>,
+        mut policy: Access,
+        group: &str,
+        grant: &str,
+        bot: EndpointId,
+    ) -> Result<()> {
+        policy.group_mode = GroupMode::Selected;
+        policy.groups.push(group.to_owned());
+        policy.groups.sort_unstable();
+        policy.revision += 1;
+        policy.write(tx, bot)?;
+        tx.execute("DELETE FROM bot_pending_seat_access WHERE grant=?", [grant])?;
+        Ok(())
+    }
+
+    // Called only under the owner's archive lock. A removal, block, stale
+    // assignment or intervening policy edit invalidates an unfinished grant.
+    pub(crate) fn finish_pending_seats(&self, archive: &Connection) -> Result<()> {
+        let state = self.state()?;
+        let pending = state
+            .db
+            .prepare_cached(
+                "SELECT group_id,bot,grant,revision,review FROM bot_pending_seat_access",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (group, id, grant, revision, review) in pending {
+            let bot: InitialBot = serde_json::from_slice(&review)?;
+            let active = archive.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_bots b JOIN group_chats c ON c.id=b.group_id
+                  WHERE b.group_id=? AND b.id=? AND b.grant=? AND b.active
+                  AND c.state='joined' AND c.creator=?)",
+                params![group, id, grant, self.owner().to_string()],
+                |r| r.get::<_, bool>(0),
+            )?;
+            if active && !state.retired && bot.id.to_string() == id && bot.allow_group {
+                match self.reviewed_policy(&state, archive, self.owner(), &bot) {
+                    Ok(policy)
+                        if policy.revision == revision && !policy.permits_group(true, &group) =>
+                    {
+                        let tx = state.db.unchecked_transaction()?;
+                        Self::stage_seat(&tx, policy, &group, &grant, bot.id)?;
+                        tx.commit()?;
+                        self.changed();
+                        continue;
+                    }
+                    Err(error) if !error.is::<Denied>() => return Err(error),
+                    _ => {}
+                }
+            }
+            state
+                .db
+                .execute("DELETE FROM bot_pending_seat_access WHERE grant=?", [grant])?;
+        }
         Ok(())
     }
 }

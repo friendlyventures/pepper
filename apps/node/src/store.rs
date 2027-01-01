@@ -757,6 +757,22 @@ pub enum Denied {
     PngPhotosUnavailable,
     #[error("Update every member’s node to use group bots.")]
     GroupBotsUnavailable,
+    #[error(
+        "Only the group creator can add an eligible bot or app. Only its host can approve access or updates."
+    )]
+    GroupBotAuthority,
+    #[error("Approve access for this group before adding the bot or app.")]
+    GroupBotApproval,
+    #[error("The group or bot access changed. Refresh and review again.")]
+    GroupBotStale,
+    #[error("Update the nodes of group members and invitees to support this action.")]
+    GroupBotIncompatible,
+    #[error(
+        "Couldn’t reach every member’s node. Check pending invites and try again when everyone’s node is online."
+    )]
+    GroupBotUnreachable,
+    #[error("This invitation changed or was already used. Refresh the group before trying again.")]
+    GroupBotConflict,
     #[error("This bot can’t receive this type of message.")]
     BotTextOnly,
     #[error("This conversation is app-only. Open the app in an updated version of Pepper.")]

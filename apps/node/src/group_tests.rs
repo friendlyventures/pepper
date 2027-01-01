@@ -6,6 +6,8 @@ use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 use pepper_relays::Relays;
 use tokio::time::{Duration, timeout};
 
+#[path = "group_bot_addition_tests.rs"]
+mod group_bot_addition;
 #[path = "group_contact_tests.rs"]
 mod group_contacts;
 #[path = "group_voice_tests.rs"]

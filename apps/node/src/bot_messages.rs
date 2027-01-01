@@ -346,6 +346,7 @@ impl Store {
         let me = self.account.id;
         if me == hub.owner() {
             hub.finish_initial_bots(&self.db)?;
+            hub.finish_pending_seats(&self.db)?;
         }
         let profiles = hub.profiles(me)?;
         let tx = self.db.unchecked_transaction()?;

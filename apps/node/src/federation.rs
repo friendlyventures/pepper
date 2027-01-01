@@ -412,9 +412,26 @@ impl Capability {
 #[derive(Clone)]
 pub(crate) struct CapabilityProbe(pub Endpoint, pub Relays);
 
+#[derive(Clone, Copy, PartialEq)]
+enum ProbeMode {
+    Admission,
+    Send,
+    BotReview,
+}
+
 impl CapabilityProbe {
     pub(crate) async fn check(&self, peers: Vec<EndpointId>, capability: Capability) -> Result<()> {
-        self.check_peers(peers, capability, false).await
+        self.check_peers(peers, capability, ProbeMode::Admission)
+            .await
+    }
+
+    pub(crate) async fn check_bot_review(
+        &self,
+        peers: Vec<EndpointId>,
+        capability: Capability,
+    ) -> Result<()> {
+        self.check_peers(peers, capability, ProbeMode::BotReview)
+            .await
     }
 
     // Admission to immutable history needs a positive answer. Sending only
@@ -424,15 +441,17 @@ impl CapabilityProbe {
         peers: Vec<EndpointId>,
         capability: Capability,
     ) -> Result<()> {
-        self.check_peers(peers, capability, true).await
+        self.check_peers(peers, capability, ProbeMode::Send).await
     }
 
     async fn check_peers(
         &self,
         peers: Vec<EndpointId>,
         capability: Capability,
-        sending: bool,
+        mode: ProbeMode,
     ) -> Result<()> {
+        use crate::store::Denied;
+        let sending = mode == ProbeMode::Send;
         let protocol = match capability {
             Capability::Attachments => ATTACHMENTS,
             Capability::Forwards => FORWARDS,
@@ -453,7 +472,13 @@ impl CapabilityProbe {
                 // GROUP is a baseline ALPN, ordered after all media ALPNs in
                 // PEER_PROTOCOLS. No stream or content is sent on this connection.
                 let offers = [protocol, GROUP];
-                let offered = if sending { &offers[..] } else { &offers[..1] };
+                // The review needs a positive legacy handshake to distinguish
+                // an incompatible peer from one that could not be reached.
+                let offered = if mode == ProbeMode::Admission {
+                    &offers[..1]
+                } else {
+                    &offers[..]
+                };
                 let Ok(connection) = connect_peer(&endpoint, addr, offered).await else {
                     return None;
                 };
@@ -471,13 +496,22 @@ impl CapabilityProbe {
         };
         match timeout(budget, async {
             while let Some(result) = pending.join_next().await {
-                ensure!(result?.unwrap_or(queue_unknown), capability.unavailable());
+                let supported = result?;
+                if mode == ProbeMode::BotReview {
+                    ensure!(
+                        supported.ok_or(Denied::GroupBotUnreachable)?,
+                        Denied::GroupBotIncompatible
+                    );
+                } else {
+                    ensure!(supported.unwrap_or(queue_unknown), capability.unavailable());
+                }
             }
             Ok(())
         })
         .await
         {
             Ok(result) => result,
+            Err(_) if mode == ProbeMode::BotReview => Err(Denied::GroupBotUnreachable.into()),
             Err(_) if queue_unknown => Ok(()),
             Err(_) => Err(capability.unavailable().into()),
         }

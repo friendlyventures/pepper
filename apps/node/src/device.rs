@@ -48,20 +48,24 @@ impl From<anyhow::Error> for Failure {
         let status = match reason {
             Auth | Invite | Passkey => StatusCode::UNAUTHORIZED,
             Closed => StatusCode::GONE,
-            MediaUpdating => StatusCode::SERVICE_UNAVAILABLE,
+            MediaUpdating | GroupBotUnreachable => StatusCode::SERVICE_UNAVAILABLE,
             NoImage | BotPostMissing => StatusCode::NOT_FOUND,
-            StaleForward => StatusCode::PRECONDITION_FAILED,
-            UploadRequired => StatusCode::PRECONDITION_REQUIRED,
+            StaleForward | GroupBotStale => StatusCode::PRECONDITION_FAILED,
+            UploadRequired | GroupBotApproval => StatusCode::PRECONDITION_REQUIRED,
             BotTextOnly
+            | GroupBotIncompatible
             | BotAppOnly
             | AttachmentsUnavailable
             | PngPhotosUnavailable
             | ExtendedMediaUnavailable => StatusCode::UNPROCESSABLE_ENTITY,
-            Unknown | Owner | NodeOwner | BotOwner | Password => StatusCode::FORBIDDEN,
+            GroupBotAuthority | Unknown | Owner | NodeOwner | BotOwner | Password => {
+                StatusCode::FORBIDDEN
+            }
             Body | Contact | Name | Invalid => StatusCode::BAD_REQUEST,
             BotUnavailable
             | BotEditUnsupported
             | GroupBotsUnavailable
+            | GroupBotConflict
             | CaptionReactionsUnavailable
             | ForwardsUnavailable
             | Conflict

@@ -170,6 +170,12 @@ CREATE TABLE IF NOT EXISTS group_bot_requests(
  request TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
  bot TEXT NOT NULL, grant TEXT NOT NULL
 ) STRICT;
+-- Preserve the old four-column request table for rollback. A reviewed
+-- invitation binds retries to the exact approved profile, policy and roster.
+CREATE TABLE IF NOT EXISTS group_bot_reviews(
+ request TEXT PRIMARY KEY REFERENCES group_bot_requests(request) ON DELETE CASCADE,
+ payload BLOB NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS group_bot_posts(
  message TEXT PRIMARY KEY REFERENCES group_messages(id) ON DELETE CASCADE,
  grant TEXT NOT NULL, bot TEXT NOT NULL, notice INTEGER NOT NULL, name TEXT NOT NULL

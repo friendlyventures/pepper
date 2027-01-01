@@ -29,6 +29,7 @@ pub(crate) enum Action {
         after: i64,
     },
     CreateWithBots(super::groups::creation::CreateWithBots),
+    AddBot(super::groups::addition::AddBot),
     Create {
         members: Vec<EndpointId>,
         title: Option<String>,
@@ -389,6 +390,7 @@ impl Shared {
             &action,
             Action::Add { .. }
                 | Action::CreateWithBots(_)
+                | Action::AddBot(_)
                 | Action::Reaction {
                     target: Target::Caption,
                     ..
@@ -406,6 +408,15 @@ impl Shared {
                 .await?;
             let fallback = if matches!(action, Action::Send { .. }) {
                 self.needs_jpeg_fallback(peers.clone(), capability).await?
+            } else if matches!(action, Action::AddBot(_)) {
+                if !peers.is_empty() {
+                    self.probe
+                        .as_ref()
+                        .ok_or(Denied::GroupBotUnreachable)?
+                        .check_bot_review(peers.clone(), capability)
+                        .await?;
+                }
+                false
             } else {
                 // A new member must understand the actual signed history.
                 self.require_capability(peers.clone(), capability).await?;
@@ -418,7 +429,8 @@ impl Shared {
                     // Another paired retry can have committed the receipt
                     // while we were probing. It now needs no network work.
                     ensure!(
-                        (matches!(action, Action::CreateWithBots(_)) && current.0.is_empty())
+                        (matches!(action, Action::CreateWithBots(_) | Action::AddBot(_))
+                            && current.0.is_empty())
                             || current == (peers, capability),
                         capability.unavailable()
                     );
@@ -496,6 +508,7 @@ impl Store {
                 Ok((peers, Capability::CaptionReactions))
             }
             Action::CreateWithBots(req) => req.requirements(self),
+            Action::AddBot(req) => req.requirements(self),
             Action::Add { group, members } => {
                 self.owner(group)?;
                 let capability = if self.group_has_large_video(group)? {
@@ -709,6 +722,9 @@ impl Store {
             }
         }
         let mut rendered = chat.group(local);
+        if chat.creator == local {
+            rendered["group"]["botAdditionRevision"] = json!(self.bot_addition_revision(&chat.id)?);
+        }
         if !chat.bots.is_empty() {
             rendered["group"]["botAccessRevision"] =
                 json!(self.group_bot_revision(&chat.id, local)?);
@@ -734,6 +750,7 @@ impl Store {
                 )?;
             }
             Action::Sync { after } => return self.group_sync(token, after),
+            Action::AddBot(req) => return req.commit(self),
             Action::CreateWithBots(req) => {
                 let id = req.commit(self)?;
                 let chat = summaries(&self.db, self.account.id, Some(&id))?
@@ -751,7 +768,7 @@ impl Store {
                 let chat = summaries(&self.db, self.account.id, Some(&id))?
                     .pop()
                     .ok_or(Denied::Invalid)?;
-                return Ok(chat.group(self.account.id));
+                return self.render_group(chat);
             }
             Action::Respond { group, accept } => self.respond_group(&group, accept)?,
             Action::Rename { group, title } => self.rename_group(&group, &title)?,
