@@ -5,19 +5,52 @@ const compose = `name: pepper-node
 
 services:
   node:
+    x-yeet-udp-leases: true
     image: ghcr.io/friendlyventures/pepper-node:latest
     restart: unless-stopped
+    environment:
+      PEPPER_PREVIEW_SOCKET: /run/pepper-preview/preview.sock
     stop_grace_period: 30s
     ports:
       - "127.0.0.1:8782:8782"
     volumes:
       - pepper-archive:/data
+      - pepper-preview-ipc:/run/pepper-preview
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  preview:
+    image: ghcr.io/friendlyventures/pepper-node:latest
+    entrypoint: ["/usr/local/lib/pepper/pepper-node"]
+    command: ["preview-service", "--socket", "/run/pepper-preview/preview.sock"]
+    user: "10002:10001"
+    network_mode: none
+    restart: unless-stopped
+    volumes:
+      - pepper-preview-ipc:/run/pepper-preview
+    tmpfs:
+      - /data:size=1m,noexec,nosuid,nodev,uid=10002,gid=10001
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 64
+    cpus: 2
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/pepper-preview/preview.sock"]
+      interval: 5s
+      timeout: 2s
+      retries: 6
+
 volumes:
   pepper-archive:
+  pepper-preview-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10002,gid=10001,mode=0750"
 `;
 const run = String.raw`docker run -d --name pepper-node \
   --restart unless-stopped --stop-timeout 30 \
@@ -42,7 +75,7 @@ export function guide(path, remote, heading = 'h1') {
   return `<section id="setup" class="pw-inner setup">
     <div class="intro">
       <${heading}>Run a Pepper node</${heading}>
-      <p class="pw-lead">One container, one volume. Runs on Linux (amd64 or arm64).</p>
+      <p class="pw-lead">Run Pepper on Linux (amd64 or arm64). Choose Docker Compose for document previews.</p>
     </div>
     <div class="install-grid">
       <div class="terminal">
@@ -63,9 +96,13 @@ export function guide(path, remote, heading = 'h1') {
       </div>
       <div class="instructions">
         <div class="compose">
-          <${subheading}>Start the container</${subheading}>
+          <${subheading}>Start Pepper</${subheading}>
           <p>Save the file as <code>compose.yaml</code>, then run this in the same directory.</p>
           ${command('up', 'docker compose up -d', 'Compose command')}
+          <details>
+            <summary>Using Yeet OS?</summary>
+            <p>On a dedicated LAN address, Yeet can assign temporary UDP ports so devices can connect directly. For an existing node, redeploy the template with the same archive volume. <a class="pw-link" href="https://github.com/friendlyventures/pepper-node#direct-connections-on-a-trusted-lan" rel="noreferrer">Network settings ↗</a></p>
+          </details>
         </div>
         <${subheading}>Claim your node</${subheading}>
         <p>Keep setup on localhost. No public domain or port forwarding required.</p>
@@ -77,7 +114,7 @@ export function guide(path, remote, heading = 'h1') {
         <p>Open <a class="pw-link" href="http://127.0.0.1:8782/" target="_blank" rel="noreferrer">127.0.0.1:8782 ↗</a> and scan the QR code with <a class="pw-link" href="/download">Pepper</a>. Save your passkey. The first account owns the node.</p>
         <a class="pw-link" rel="noreferrer" href="https://github.com/friendlyventures/pepper-node#configuration">Close registration and pin Node ID&nbsp;↗</a>
         <${subheading}>Back up <code>/data</code></${subheading}>
-        <p>The volume holds your node identity, messages and media.</p>
+        <p>The archive volume holds your node identity, messages and media.</p>
         <a class="pw-link" rel="noreferrer" href="https://github.com/friendlyventures/pepper-node#back-up-the-node">Backups and updates ↗</a>
       </div>
     </div>

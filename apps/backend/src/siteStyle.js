@@ -103,6 +103,7 @@ export const style = themes + `
 #pw-site .filename a{color:#ffb191}
 #pw-site .terminal .command{border-top:1px solid #fff2;padding:18px var(--pad)}
 #pw-site .pw-code{display:block;min-width:0;white-space:pre;overflow-x:auto;overscroll-behavior-inline:contain;letter-spacing:-.015em;font:clamp(12px,1.06vw,13px)/1.6 Menlo,Consolas,monospace}
+#pw-site #compose-yaml{max-height:min(21lh,55vh);overflow-y:auto}
 #pw-site .terminal .pw-code:focus-visible{outline-color:#ffb191}
 #pw-site .command button{display:none;align-items:center;gap:5px;font-size:13px;font-weight:560;border-radius:8px;padding:8px 9px;flex:none}
 #pw-site .command button:hover{background:var(--p-line)}

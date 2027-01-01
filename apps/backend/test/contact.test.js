@@ -142,7 +142,14 @@ test('self-host examples keep setup private and share one persistent archive', a
     const compose = snippets.find(s => s.includes('services:'));
     const run = snippets.find(s => s.startsWith('docker run '));
     assert.match(compose, /image: ghcr\.io\/friendlyventures\/pepper-node:latest/);
-    assert.doesNotMatch(compose, /environment:|\$/);
+    assert.doesNotMatch(compose, /\$/);
+    assert.match(compose, /x-yeet-udp-leases: true/);
+    assert.deepEqual([...compose.matchAll(/environment:\n((?: {6}[^\n]+\n)+)/g)].map(m => m[1].trim()),
+      ['PEPPER_PREVIEW_SOCKET: /run/pepper-preview/preview.sock']);
+    const preview = compose.split('\n  preview:\n')[1].split('\nvolumes:')[0];
+    assert.match(preview, /network_mode: none/);
+    assert.match(preview, /read_only: true/);
+    assert.doesNotMatch(preview, /pepper-archive|ports:|environment:/);
     assert.match(compose, /127\.0\.0\.1:8782:8782/);
     assert.match(compose, /- pepper-archive:\/data/);
     assert.ok(snippets.includes('docker compose up -d'));
