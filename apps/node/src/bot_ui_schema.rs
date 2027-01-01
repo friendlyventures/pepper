@@ -20,6 +20,21 @@ fn text(v: &Value, max: usize) -> bool {
     v.as_str()
         .is_some_and(|s| !s.trim().is_empty() && s.len() <= max && !s.contains('\0'))
 }
+// Each byte carries two bits of coverage and six bits of run length minus
+// one. Validate the fixed extent without allocating a pixel buffer.
+fn valid_mask(mask: &Value) -> bool {
+    let Some(s) = mask.as_str() else {
+        return false;
+    };
+    (300..=3072).contains(&s.len())
+        && STANDARD.decode(s).is_ok_and(|runs| {
+            runs.into_iter()
+                .map(|run| usize::from(run & 63) + 1)
+                .sum::<usize>()
+                == 120 * 120
+        })
+}
+
 fn label(v: &Value) -> bool {
     text(v, 256)
 }
@@ -271,13 +286,9 @@ impl<'a> Form<'a> {
                     && id(&b["actionId"])
                     && b.get("tile").is_none_or(|tile| {
                         only(tile, &["icon", "detail", "checked", "image", "mask"])
-                            // Exactly 48 × 48 pixels at 2 bits. The payload has no
-                            // dimensions, padding, palette or executable content.
-                            && tile.get("mask").is_none_or(|mask| {
-                                tile.get("image").is_none() && mask.as_str().is_some_and(|s| {
-                                    s.len() == 768 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'+'|b'/'))
-                                })
-                            })
+                            && tile
+                                .get("mask")
+                                .is_none_or(|mask| tile.get("image").is_none() && valid_mask(mask))
                             && tile.get("icon").is_none_or(|v| text(v, 32))
                             && tile.get("detail").is_none_or(|v| text(v, 128))
                             && tile.get("checked").is_none_or(Value::is_boolean)

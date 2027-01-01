@@ -3,7 +3,8 @@ use crate::store::bot_messages::tests::fixture;
 
 #[test]
 fn browse_tiles_are_bounded_actions_not_fields() {
-    let tile = json!({"type":"button","label":"Basil","actionId":"buy","tile":{"mask":"A".repeat(768),"checked":false}});
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let tile = json!({"type":"button","label":"Basil","actionId":"buy","tile":{"mask":"/".repeat(300),"checked":false}});
     let grid = json!({"type":"grid","browse":"trip","blocks":[tile]});
     let mut view =
         json!({"id":"trip","surface":"tab","title":"Trip","fallback":"List","blocks":[grid]});
@@ -18,7 +19,13 @@ fn browse_tiles_are_bounded_actions_not_fields() {
     assert!(schema::allowed(&view, &action));
     action.fields.insert("trip".into(), "basil".into());
     assert!(!schema::allowed(&view, &action));
-    for mask in ["B".repeat(767), "=".repeat(768), "A".repeat(769)] {
+    // Underrun, overrun, invalid padding and a correct but too fragmented mask.
+    for mask in [
+        "A".repeat(300),
+        "/".repeat(304),
+        "=".repeat(300),
+        STANDARD.encode([5; 2400]),
+    ] {
         view["blocks"][0]["blocks"][0]["tile"]["mask"] = json!(mask);
         assert!(!valid_ui_view(&view));
     }
