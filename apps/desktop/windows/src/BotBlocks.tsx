@@ -131,7 +131,7 @@ function TileGrid({ block, path, form }: {
     </div>}
     {visible.length ? <div className={list ? 'bb-list' : 'bb-tiles'}>
       {visible.map(cell => <Block key={cell.key} block={cell.button} path={cell.path} form={form} />)}
-    </div> : <span role="status" className="bb-caption">No matching items</span>}
+    </div> : <span role="status" className="bb-caption">No matches in this section</span>}
   </div>;
 }
 

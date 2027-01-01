@@ -218,7 +218,7 @@ function TileGrid({ block, path, form, c }: Context & { block: Extract<BotBlock,
         width: cell > 0 && !form.confirming(item.path, item.button) ? cell : '100%' }}>
         <Block block={item.button} path={item.path} form={form} c={c} list={list} />
       </View>)}
-    </View> : <Text accessibilityRole="alert" style={[s.label, { color: c.muted }]}>No matching items</Text>}
+    </View> : <Text accessibilityRole="alert" style={[s.label, { color: c.muted }]}>No matches in this section</Text>}
   </View>;
 }
 
