@@ -104,7 +104,7 @@ export const apps = `
   <li>Open Scout in Pepper and tap <strong>Show detour</strong>, then <strong>Back to trails</strong>. The worker replaces the page after each tap.</li>
 </ol>
 <details class="example"><summary>Read scout.py</summary>${sample("python", scoutExample)}</details>
-<aside><strong>Restore chat when you finish.</strong> Keep <code>scout.sqlite3</code> beside the script. It saves the last request for retries. Stop the worker with <kbd>Ctrl</kbd> + <kbd>C</kbd> and repeat the connection commands using <code>scout.py --restore</code> to remove the demo. If interrupted, repeat the same command.</aside>
+<aside><strong>Restore chat when you finish.</strong> Keep <code>scout.sqlite3</code> beside the script. It saves the last request for retries. Stop the worker with <kbd>Ctrl</kbd> + <kbd>C</kbd> and repeat the connection commands using <code>scout.py --restore</code> to remove the demo. If you force-quit and Scout reports a busy connection, wait a minute and try <code>--restore</code> again from the same folder.</aside>
 <h2 id="connect">Enable app features</h2>
 <aside><strong>Before you publish</strong><br>The snippets below explain a complete exchange. Scout’s original <code>next_event()</code> expects a message ID. Change the <a href="#actions">receive loop</a> to handle actions, read events and receipts before running these snippets. Use a dedicated test bot.</aside>
 <p>Start with the <a href="/bots/start">Python quickstart</a>. In Scout’s <strong>Edit access</strong> settings, assign the owner under <strong>Contacts</strong> and enable <strong>Direct messages</strong> and <strong>Owner alerts</strong>.</p>
