@@ -1,13 +1,13 @@
 // Static guide to the v1 frames. The canonical schema and replay fixtures live in docs/bots/v1.
-const docs = 'https://docs.peppermessenger.com/bots/v1'
-const eventId = 'a942ac01-671d-4a65-a58a-482bc209d951'
-const destinationId = 'cng_0123456789abcdef0123456789abcdef'
-const requestId = '787b243f-723b-4e7f-9ed2-42abbc20bc6e'
+const docs = 'https://docs.peppermessenger.com/bots/v1';
+const eventId = 'a942ac01-671d-4a65-a58a-482bc209d951';
+const destinationId = 'cng_0123456789abcdef0123456789abcdef';
+const actionRequestId = '787b243f-723b-4e7f-9ed2-42abbc20bc6e';
 
 function frame(value) {
   const json = JSON.stringify(value, null, 2)
-    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  return `<pre><code class="language-json">${json}</code></pre>`
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return `<pre><code class="language-json">${json}</code></pre>`;
 }
 
 export const referenceLinks = [
@@ -21,7 +21,7 @@ export const referenceLinks = [
   ['activity', 'Activity and alerts'],
   ['photos', 'Owner photos'],
   ['errors', 'Errors and retries'],
-]
+];
 
 const methods = [
   ['auth', 'ready', 'Identify the bot and negotiate capabilities.'],
@@ -39,27 +39,28 @@ const methods = [
   ['appNotice', 'published', 'Alert a reader about a tab.'],
   ['photo', 'photo', 'Upload an image chunk.'],
   ['readPhoto', 'readPhoto', 'Read a chunk from an owner DM.'],
-]
+];
 
 export const reference = `
 <h2 id="connection">Connection</h2>
 <p><a href="${docs}/schema.json">JSON Schema</a> · <a href="${docs}/fixtures/exchange.json">Test conversations</a> · <a href="${docs}/protocol.md">Full protocol (Markdown)</a></p>
-<p>Connect one worker per bot. Create an Iroh endpoint with public discovery off. Configure the <a href="${docs}/protocol.md">relays</a> as endpoint routes and address hints. Use ALPN <code>pepper/bot/1</code>.</p>
+<p>Connect one worker per bot. Create an Iroh endpoint with public discovery off. Use ALPN <code>pepper/bot/1</code>. Configure the relays in <code>PEPPER_RELAY_URLS</code> as endpoint routes and address hints.</p>
+<p>By default, try <code>https://use1-1.relay.n0.iroh.link./</code> then <code>https://usw1-1.relay.n0.iroh.link./</code>. Keep the trailing dots. If the owner configures custom relays, use only those routes.</p>
 <h3 id="auth">auth</h3>
-<p>Finish the handshake and verify both the remote endpoint ID against the trusted <code>PEPPER_NODE_ID</code> and the negotiated ALPN. Only then open one bidirectional stream and send the token. Never send it as early data or log it.</p>
+<p>Finish the handshake. Verify that the peer matches the trusted <code>PEPPER_NODE_ID</code> and that the negotiated ALPN is correct. Only then open one bidirectional stream and send the token. Never send it as early data or log it.</p>
 ${frame({ type: 'auth', token: 'pepper_demo_only_1', capabilities: ['ui.v1', 'ui.apps.v1', 'ui.activity.v1'] })}
 <p>Wait for <code>ready</code>. Check <code>botId</code> and <code>capabilities</code> on every connection. Request only the features you use. The node checks current permissions on each request.</p>
 <ul>
 <li>For plain messages, require <code>reply</code> and <code>ack</code>. Opt into <code>reactions</code>, <code>edit</code> and <code>delete</code> individually in <code>auth.capabilities</code>.</li>
 <li>Request <code>ui.v1</code> for views. Add <code>ui.apps.v1</code> for menus, feedback and illustrated articles. Add <code>ui.activity.v1</code> to both for segments, read positions and tab notices.</li>
 </ul>
-<aside>Already accepting <a href="#photos">owner photos</a>? Include <code>ownerPhotos: true</code> in every handshake. Omitting it discards pending photos and captions.</aside>
+<aside>Already accepting <a href="#photos">owner photos</a>? Include <code>"ownerPhotos": true</code> in every handshake. Omitting it discards pending photos and captions.</aside>
 <h3 id="ping">Framing and timeouts</h3>
 <p>Examples are indented for reading. Send each as <strong>one line of UTF-8 JSON</strong> followed by LF (<code>0x0a</code>). Buffer bytes through LF before decoding. Limit each object to 65,536 bytes before LF. Omit blank lines, duplicate keys and unknown fields.</p>
 <p>Send <code>auth</code> within 10 seconds. After 15 idle seconds send <code>{"type":"ping"}</code>. The stream allows 60 seconds between worker frames. Each event has its own five-minute deadline, even if you ping.</p>
 
 <h2 id="requests">Requests</h2>
-<p>Each request and receipt has a <code>type</code>. Keep reading while you wait. An event can arrive before a receipt.</p>
+<p>Each request and receipt has a <code>type</code>. Follow a request name for its fields and an example or usage notes. Keep reading while you wait. An event can arrive before a receipt.</p>
 <table>
 <thead><tr><th scope="col">Request</th><th scope="col">Receipt</th><th scope="col">Purpose</th></tr></thead>
 <tbody>${methods.map(([type, receipt, description]) =>
@@ -81,7 +82,7 @@ ${frame({ type: 'auth', token: 'pepper_demo_only_1', capabilities: ['ui.v1', 'ui
 <tr><th scope="row"><a href="#seen"><code>seen</code></a></th><td>The owner advances on a direct tab.</td><td>Save progress and ack.</td></tr>
 </tbody>
 </table>
-<p>Only the first three kinds carry <code>text</code>. For owner commands, require both <code>kind == "dm"</code> and <code>owner == true</code>. Treat <code>senderId</code> and <code>chatId</code> as opaque references. To restrict commands to one group, also require an exact match on its configured <code>destinationId</code> and check the sender.</p>
+<p>Only the first three kinds carry <code>text</code>. For owner commands, require both <code>kind == "dm"</code> and <code>owner == true</code>. Treat <code>senderId</code> and <code>chatId</code> as opaque references. For commands restricted to one group, accept only <code>mention</code> or <code>reply</code> with its exact configured <code>destinationId</code>. Check the sender separately.</p>
 <p>For reactions, <code>previousEmoji</code> is null on addition and <code>emoji</code> is null on removal. Preserve modifiers. The optional <code>requestId</code> identifies the original send.</p>
 
 <h2 id="messages">Messages</h2>
@@ -101,7 +102,7 @@ ${frame({ type: 'ack', eventId })}
 <p>Send a private chat message to the hosting owner with Owner alerts enabled. The bot must be assigned, active and unblocked. Omit the destination and event ID. For an alert that opens an app, use <a href="#appNotice">appNotice</a>.</p>
 ${frame({ type: 'notify', requestId: 'weather.1', text: 'Flood warning at the south entrance.' })}
 <h3 id="post">post</h3>
-<p>Copy the posting destination from the group owner’s settings. Never accept a destination from message text. A regular reply can use its event ID without posting permission.</p>
+<p>The hosting owner must enable <strong>Allow updates</strong> in a group they own. Copy the posting destination from that setting. Never accept a destination from message text. A regular reply can use its event ID without posting permission.</p>
 ${frame({ type: 'post', destinationId, requestId: 'report.1', text: 'Pine Loop opens Saturday.' })}
 <h3 id="edit">edit</h3>
 <p>When you negotiate <code>edit</code> or <code>delete</code>, save the <code>messageId</code> from <code>posted</code>. Only change your own standalone posts under their original permission. Supply the complete replacement text. Edits are silent by default. Set <code>notify</code> to true only with <code>editNotify</code>.</p>
@@ -111,7 +112,7 @@ ${frame({ type: 'edit', destinationId, messageId: '870fa773-a17b-4eb4-94f5-e6ca3
 
 <h2 id="views">Views</h2>
 <h3 id="ui">ui</h3>
-<p>Send the complete view with a stable <code>target</code>, <code>surface</code> and <code>id</code>. Each refresh gets a fresh publication key. The node returns <code>published</code> with the request ID and revision. Readers may still need to approve the view.</p>
+<p>Send the complete view with a stable <code>target</code>, <code>view.surface</code> and <code>view.id</code>. Each refresh gets a fresh publication key. The node returns <code>published</code> with the request ID and revision. Readers may still need to approve the view. See <a href="/bots/apps#publish">Build a bot app</a> for a walkthrough.</p>
 ${frame({
   type: 'ui', requestId: '13e6b25291ad6b64a7da5b72eeb73eca403589fb39f1e661bde9665725419acd',
   target: 'owner', notify: false,
@@ -122,12 +123,12 @@ ${frame({
       { type: 'text', text: 'The north bridge has reopened.', newSince: 8 },
       { type: 'button', label: 'Watch Bridge Trail', actionId: 'watch.bridge' },
     ],
-    menu: [{ label: 'Trail details', blocks: [{ type: 'text', text: 'Bridge Trail · 8 km' }] }],
+    menu: [{ label: 'Trail details', blocks: [{ type: 'text', text: 'Bridge Trail · 5 km' }] }],
   },
 })}
 <h3 id="surfaces">Choose a surface</h3>
 <ul>
-<li><code>tab</code> replaces a page in place. Refresh silently by default. Use <a href="#appNotice">appNotice</a> for a separate alert.</li>
+<li><code>tab</code> replaces a page in place. Omitting <code>notify</code> keeps a refresh silent. Use <a href="#appNotice">appNotice</a> for a separate alert.</li>
 <li><code>message</code> updates a card at its original position. To keep its fallback in history, set <code>view.archive</code> and <code>notify</code> to true on the first owner publication. Limit that fallback to 4,000 bytes. Later changes leave the original text intact.</li>
 <li><code>keyboard</code> opens from an empty composer. A personal keyboard can request <code>open: true</code> within five minutes of an action.</li>
 </ul>
@@ -171,7 +172,7 @@ ${frame({
   type: 'event', kind: 'action', eventId: 'e408c0d2-f389-4898-9957-dfee86aa53c1',
   owner: true, chatId: 'chat1', senderId: 'user1', surface: 'tab', viewId: 'trails',
   revision: 1, actionId: 'watch.bridge', fields: {}, seenCursor: 8,
-  actorGrant: 'cua_0123456789012345678901234567890123456789012', requestId,
+  actorGrant: 'cua_0123456789012345678901234567890123456789012', requestId: actionRequestId,
 })}
 <h3 id="menu">Menus and prompts</h3>
 <p>A tab’s <code>menu</code> takes one to eight items with distinct trimmed labels. Each item can open a sheet with <code>blocks</code>, run an <code>actionId</code> with optional <code>confirm</code>, or pair an <code>actionId</code> with a <code>prompt</code> for one trimmed, nonempty value. Cancel sends nothing.</p>
@@ -181,7 +182,7 @@ ${frame({
 ${frame({
   type: 'appNotice', requestId: '0753a0cb09427a5b2aa875f474b3f486acf3d816db21ed54cfd96fad78eac129',
   target: 'owner', viewId: 'trails', text: 'Watching Bridge Trail', notify: false,
-  feedback: { requestId, kind: 'toast', text: 'Watching Bridge Trail' },
+  feedback: { requestId: actionRequestId, kind: 'toast', text: 'Watching Bridge Trail' },
 })}
 <p>Use <code>toast</code> for confirmation, <code>error</code> to preserve a prompt for retry or <code>alert</code> for a result requiring acknowledgment. Only the initiating device displays it while focused and waiting. Reflect lasting changes in the page itself.</p>
 
@@ -197,7 +198,7 @@ ${frame({
   type: 'appNotice', requestId: 'f057fded14b3e356590fa207113e75aa1ce30979c7d5ff06eda040c453fe0642',
   target: 'owner', viewId: 'trails', text: 'Bridge Trail · North bridge open again', notify: true,
 })}
-<p>Always supply <code>notify</code>. Use false only with <a href="#feedback">feedback</a>. Notices respect the tab’s alert setting. A tap opens the tab without adding a message. A notice can replace an earlier one for the same audience and tab. Its revision advances independently of the page.</p>
+<p>Always supply <code>notify</code>. Use false only with <a href="#feedback">feedback</a>. Notices respect mute and preview settings. A tap can open the tab without adding a message. Generic notifications may hide your text and open Pepper’s start screen. A notice can replace an earlier one for the same audience and tab. Its revision advances independently of the page.</p>
 
 <h2 id="photos">Owner photos</h2>
 <h3 id="photo">photo</h3>
@@ -208,7 +209,7 @@ ${frame({
 <li>Send the final message with the same request ID, caption in <code>text</code> (possibly empty) and lowercase hex SHA-256 of the file in <code>photoSha256</code>.</li>
 </ol>
 <h3 id="readPhoto">readPhoto</h3>
-<p>Include <code>ownerPhotos: true</code> on every <code>auth</code> and check <code>ready</code> for <code>ownerPhotos</code>. Before acknowledging an owner DM with a photo, send <code>eventId</code> and an offset starting at zero in steps of 32,768. Match the echoed starting offset, decode <code>data</code> and verify the assembled JPEG’s size, dimensions and digest against the event.</p>
+<p>Include <code>ownerPhotos: true</code> on every <code>auth</code> and check <code>ready</code> for <code>ownerPhotos</code>. Before acknowledging an owner DM with a photo, send <code>eventId</code> and an offset starting at zero in steps of 32,768. Match the echoed starting offset, decode <code>data</code> and verify the assembled JPEG’s size, dimensions and digest against the event. If disconnected, wait for redelivery and read from zero.</p>
 
 <h2 id="errors">Errors and retries</h2>
 <p>A <code>rejected</code> publication keeps the stream open. Match the request ID. For <code>invalid</code>, check content and limits. For <code>forbidden</code>, check permissions. An <code>error</code> frame ends the stream.</p>
@@ -226,4 +227,4 @@ ${frame({
 </table>
 <p>After transport loss, reconnect to the same verified node and check capabilities again. If a receipt went missing, retry the exact saved request and key. For a reply or acknowledgment, wait for the same event to return first. Make external effects safe to repeat.</p>
 <p>Up to 256 pending message events per account archive can survive for up to 24 hours. Access changes or a full queue can shorten that window. Keep your own durable records. <a href="${docs}/examples.md">Replay the examples</a> to test recovery.</p>
-`
+`;
