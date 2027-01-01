@@ -62,13 +62,16 @@ test('catch-up waits for mute history, then resumes with the first fresh message
   // updates before the next authenticated counts and quiet list arrive.
   const row = (sender, id) => ({ sender, id, status: 'received', createdAt: id });
   const messages = [row(a, 1)];
-  const counts = { [a]: 150 };
+  const counts = { [a]: 150, [b]: 1 };
   const initial = { ...reconcileSnapshot(null, counts, messages), counts, unreadRevision: 1 };
   messages.push(row(a, 2), row(b, 3));
   const partial = reconcileSnapshot(initial, counts, messages, { unreadRevision: 1 });
   assert.deepEqual(partial.arrivals, []);
+  const read = { [a]: 150 };
+  const local = reconcileSnapshot(initial, read, messages, { unreadRevision: 1 });
+  assert.deepEqual(local.arrivals, []);
   const next = { [a]: 151, [b]: 1 };
-  const complete = reconcileSnapshot({ ...initial, ...partial }, next, messages,
+  const complete = reconcileSnapshot({ ...initial, ...local, counts: read }, next, messages,
     { unreadRevision: 3, quietPeers: [a] });
   assert.deepEqual(complete.arrivals, [b]);
   const baseline = { ...complete, counts: next, unreadRevision: 3 };
