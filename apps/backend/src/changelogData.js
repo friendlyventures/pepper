@@ -1,6 +1,20 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'direct-group-app',
+    builds: { ios: 'App update · Internal TestFlight 1.1.17 (36)', android: 'App update · Google Play internal 1.1.17 (26)', mac: '1.1.43', windows: '1.1.39', linux: '1.1.15' },
+    changes: [
+      'Group creators can open group info and choose App only as soon as a bot offers an app. You can skip Add tab.',
+      'Group info gives app controls more room on small screens and keeps them separate from Group call.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'restore-group-tabs', builds: { node: '1.1.12' },
+    changes: [
+      'Switching a group to App only preserves its previous tabs. Choose Restore chat to bring them back with the conversation.',
+    ],
+  },
+  {
     date: '2026-12-31', id: 'bot-apps',
     builds: { ios: '1.1.17 · Internal TestFlight build 36', android: '1.1.17 · Google Play internal build 26', mac: '1.1.42', windows: '1.1.38', linux: '1.1.14' },
     changes: [
