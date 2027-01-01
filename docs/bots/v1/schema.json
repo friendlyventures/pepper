@@ -380,7 +380,7 @@
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.personal.v1 to all three for assigned local accounts. Request reactions, edit or delete independently on each connection. Check ready before use."
+          "description": "Request ui.v1 for views. Add ui.apps.v1 for menus, embedded images, articles and feedback. Add ui.activity.v1 for notices, segments and read cursors. Add ui.tiles.v1 to those three for tile buttons. Add ui.personal.v1 to those three for assigned local accounts, then ui.direct.v1 for DM-initiated cards. Request reactions, edit or delete independently on each connection. Check ready before use."
         }
       }
     },
@@ -510,8 +510,12 @@
           ]
         },
         "owner": {
-          "const": true,
-          "description": "Present only on direct messages from the hosting node owner."
+          "type": "boolean",
+          "description": "True only for the hosting owner. False only for an eligible direct card route."
+        },
+        "target": {
+          "$ref": "#/$defs/personalTarget",
+          "description": "Present for a DM eligible for live cards on this ui.direct.v1 connection. Match senderId, owner and target against accounts."
         },
         "destinationId": {
           "$ref": "#/$defs/destinationId",
@@ -543,12 +547,15 @@
         }
       },
       "if": { "required": ["photo"] },
-      "then": { "required": ["owner"] },
+      "then": { "required": ["owner"], "properties": { "owner": { "const": true } } },
       "else": { "properties": { "text": { "pattern": "\\S" } } },
       "dependentSchemas": {
         "owner": {
-          "properties": { "kind": { "const": "dm" } }
+          "properties": { "kind": { "const": "dm" } },
+          "if": {"properties": {"owner": {"const": false}}},
+          "then": {"required": ["target"]}
         },
+        "target": {"required": ["owner"]},
         "destinationId": {
           "properties": { "kind": { "enum": ["mention", "reply"] } }
         }
@@ -800,7 +807,7 @@
         "viewId": {"$ref": "#/$defs/uiViewId"}
       },
       "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
-      "then": {"properties": {"surface": {"const": "tab"}}}
+      "then": {"properties": {"surface": {"enum": ["tab", "message"]}}}
     },
     {
       "type": "object",
@@ -833,7 +840,7 @@
       "allOf": [
         {
           "if": {"properties": {"target": {"$ref": "#/$defs/personalTarget"}}},
-          "then": {"properties": {"view": {"properties": {"surface": {"const": "tab"}}, "not": {"anyOf": [{"required": ["open"]}, {"required": ["archive"]}]}}}}
+          "then": {"properties": {"view": {"properties": {"surface": {"enum": ["tab", "message"]}}, "not": {"anyOf": [{"required": ["open"]}, {"required": ["archive"]}]}}}}
         },
         {
           "if": {"properties": {"view": {"anyOf": [{"required": ["menu"]}, {"required": ["cursor"]}]}}},

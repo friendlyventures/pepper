@@ -52,6 +52,165 @@ fn vote(v: &Value) -> Invoke {
 }
 
 #[test]
+fn direct_cards_require_a_current_recipient_dm_and_retire_with_its_grant() -> Result<()> {
+    let (root, mut host, hub, first) = fixture()?;
+    let bot = first.id;
+    let peer = bot.to_string();
+    drop(first);
+    let mut guest = Store::open(&root.path().join("guest"), Some("Guest"))?;
+    guest.bots = Some(hub.clone());
+    let me = guest.account.id;
+    let assign = |yes: bool| {
+        hub.admin(
+            "assign",
+            json!({"id":bot,"people":[me],"assigned":yes}),
+            &[hub.owner(), me],
+        )
+    };
+    assign(true)?;
+    let mut policy = hub.access(bot)?;
+    policy.personal_apps = true;
+    hub.set_access(bot, policy)?;
+    let mut session = crate::store::bot_messages::tests::connect(&hub, bot)?;
+    host.sync_bots()?;
+    guest.sync_bots()?;
+    let (sender, target) = guest.personal_ui_account(bot)?.unwrap();
+    let (_, owner) = host.personal_ui_account(bot)?.unwrap();
+    let key = "a".repeat(64);
+    let mut card = sample();
+    session.direct_cards = true;
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &card, true)
+            .is_err()
+    );
+    guest.submit(bot, Uuid::new_v4(), "Track demo".into(), None)?;
+    let mut dm = guest.next_worker_event(bot)?.unwrap();
+    guest.route_direct_card(bot, &mut dm)?;
+    assert_eq!(dm["target"], target);
+    assert_eq!(dm["owner"], false);
+    assert_eq!(dm["senderId"], sender);
+    session.direct_cards = false;
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &card, true)
+            .is_err()
+    );
+    session.direct_cards = true;
+    assert!(
+        host.publish_ui(&session, &key, &owner, &card, true)
+            .is_err()
+    );
+    assert!(
+        host.publish_ui(&session, &key, &target, &card, true)
+            .is_err()
+    );
+    let mut invalid = card.clone();
+    invalid["surface"] = json!("keyboard");
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &invalid, false)
+            .is_err()
+    );
+    let mut archive = card.clone();
+    archive["archive"] = json!(true);
+    assert!(
+        guest
+            .publish_ui(&session, &key, &target, &archive, true)
+            .is_err()
+    );
+    assert_eq!(guest.publish_ui(&session, &key, &target, &card, false)?, 1);
+    let v = guest.ui_device_views(&peer)?.remove(0);
+    assert_eq!(v["direct"], true);
+    assert_eq!(v["createdMs"].as_i64().unwrap() / 1000, v["created"]);
+    card["title"] = json!("Delivered");
+    let update = "b".repeat(64);
+    for _ in 0..2 {
+        assert_eq!(
+            guest.publish_ui(&session, &update, &target, &card, true)?,
+            2
+        );
+    }
+    let next = guest.ui_device_views(&peer)?.remove(0);
+    assert_eq!(next["id"], v["id"]);
+    assert_eq!(next["createdMs"], v["createdMs"]);
+    guest.ui_invoke(&peer, me, vote(&next))?;
+    assert!(guest.next_personal_action(bot, false)?.is_none());
+    let action = guest.next_personal_action(bot, true)?.unwrap();
+    assert_eq!(action["target"], target);
+    assert_eq!(action["owner"], false);
+    assert!(action.get("actorGrant").is_none());
+    assert!(host.ui_device_views(&peer)?.is_empty());
+    assign(false)?;
+    assert!(
+        guest
+            .publish_ui(&session, &update, &target, &card, true)
+            .is_err()
+    );
+    assert!(guest.ui_device_views(&peer)?.is_empty());
+    assign(true)?;
+    guest.sync_bots()?;
+    let (_, fresh) = guest.personal_ui_account(bot)?.unwrap();
+    assert_ne!(target, fresh);
+    assert!(guest.next_personal_action(bot, true)?.is_none());
+    assert!(
+        guest
+            .publish_ui(&session, &update, &target, &card, true)
+            .is_err()
+    );
+    assert!(
+        guest
+            .publish_ui(&session, &"c".repeat(64), &fresh, &card, true)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn direct_cards_cannot_cross_owner_alias_or_reappear_after_app_only() -> Result<()> {
+    let (_root, mut host, hub, mut session) = fixture()?;
+    let bot = session.id;
+    let peer = bot.to_string();
+    session.direct_cards = true;
+    let (_, target) = host.personal_ui_account(bot)?.unwrap();
+    host.submit(bot, Uuid::new_v4(), "Track demo".into(), None)?;
+    let mut dm = host.next_worker_event(bot)?.unwrap();
+    host.route_direct_card(bot, &mut dm)?;
+    assert_eq!(dm["owner"], true);
+    assert_eq!(dm["target"], target);
+    let card = sample();
+    host.publish_ui(&session, &"a".repeat(64), &target, &card, false)?;
+    let key = "b".repeat(64);
+    assert!(
+        host.withdraw_ui(&session, &key, "owner", "message", "poll")
+            .is_err()
+    );
+    let view = host.ui_device_views(&peer)?.remove(0);
+    host.ui_invoke(&peer, hub.owner(), vote(&view))?;
+    assert!(host.next_ui_action(bot)?.is_none());
+    let mut tab = card.clone();
+    tab["surface"] = json!("tab");
+    tab["appOnly"] = json!(true);
+    host.publish_ui(&session, &key, &target, &tab, false)?;
+    assert!(host.next_personal_action(bot, true)?.is_none());
+    let new_key = "c".repeat(64);
+    assert!(
+        host.publish_ui(&session, &new_key, &target, &card, true)
+            .is_err()
+    );
+    host.withdraw_ui(&session, &new_key, &target, "tab", "poll")?;
+    assert!(host.ui_device_views(&peer)?.is_empty());
+    let mut replay = host.next_worker_event(bot)?.unwrap();
+    host.route_direct_card(bot, &mut replay)?;
+    assert!(replay.get("target").is_none());
+    assert!(
+        host.publish_ui(&session, &"d".repeat(64), &target, &card, true)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn personal_tabs_bind_grants_actions_seen_and_feedback_to_one_archive() -> Result<()> {
     let (root, mut host, hub, first) = fixture()?;
     let bot = first.id;
@@ -129,9 +288,9 @@ fn personal_tabs_bind_grants_actions_seen_and_feedback_to_one_archive() -> Resul
     guest.ui_invoke_seen(&peer, me, vote(&view), Some(2))?;
     assert!(guest.next_ui_action(bot)?.is_none());
     assert!(guest.next_ui_seen(bot)?.is_none());
-    assert!(host.next_personal_action(bot)?.is_none());
+    assert!(host.next_personal_action(bot, false)?.is_none());
     assert!(host.next_personal_seen(bot)?.is_none());
-    let action = guest.next_personal_action(bot)?.unwrap();
+    let action = guest.next_personal_action(bot, false)?.unwrap();
     for frame in [&action, &guest.next_personal_seen(bot)?.unwrap()] {
         assert_eq!(frame["target"], target);
         assert_eq!(frame["senderId"], sender);
@@ -174,7 +333,7 @@ fn personal_tabs_bind_grants_actions_seen_and_feedback_to_one_archive() -> Resul
             .publish_ui(&session, &key, &target, &tab, false)
             .is_err()
     );
-    assert!(guest.next_personal_action(bot)?.is_none());
+    assert!(guest.next_personal_action(bot, false)?.is_none());
     assert!(guest.next_personal_seen(bot)?.is_none());
     assert!(guest.ui_views(&peer, me)?.is_empty());
     guest.publish_ui(&session, &"d".repeat(64), &fresh, &tab, false)?;

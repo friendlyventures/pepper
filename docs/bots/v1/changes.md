@@ -4,6 +4,8 @@ This page tracks changes to the bot protocol. For any connection, use [`ready.ca
 
 ## January 1, 2027
 
+Pepper Node 1.1.17 adds [direct cards](https://docs.peppermessenger.com/bots/v1/protocol.html#direct-cards) and [tile buttons](https://docs.peppermessenger.com/bots/v1/protocol.html#tile-buttons). With `ui.direct.v1`, a person can message a bot to start receiving live cards in that private chat. With `ui.tiles.v1`, buttons can show pictures, details and checked state in a locally searchable grid. Negotiate each capability separately.
+
 Pepper Node 1.1.16 adds [personal apps](https://docs.peppermessenger.com/bots/v1/protocol.html#personal-apps). Negotiate `ui.personal.v1` with the other three UI capabilities for live `accounts` snapshots, direct actions and read events with account routes, and private tabs and notices. The host must enable **Personal apps** for additional local accounts.
 
 Workers can request [`ui.apps.v1` alongside `ui.v1`](https://docs.peppermessenger.com/bots/v1/protocol.md#menus-prompts-and-feedback) for tab menus, forms in sheets, single-field prompts, illustrated articles and inline JPEGs. Actions include a request ID so a worker can confirm a change or report a problem on the device that asked.
