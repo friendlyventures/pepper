@@ -292,7 +292,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
   const actions = { contact, outgoing, delivery, onSelect, onSelectAlbum, onForward, onReply, onEdit,
     timestamp: motion.showTimestamps && !bare && !emoji && !point ? { time, ref: opening?.footer } : undefined,
     album: stack?.photos, reactionWidth: media && stack ? media.width : photoWidth,
-    parts: content.parts, codes: content.codes, links: content.links, hasLinkPreview: !!content.card };
+    parts: content.parts, codes: content.codes, links: content.links, previewHref: content.card?.link.href };
   const sender = run && run.author.name + (run.author.bot ? ', bot' : '');
   // VoiceOver and TalkBack group the whole bubble into one accessible element.
   const bodyLabel = card?.place ? (card.standalone ? card.label : content.text + ', ' + card.label) : content.text;

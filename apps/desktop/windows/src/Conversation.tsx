@@ -1,4 +1,5 @@
 import { useSearchActions, type PublishSearchActions } from '../../shared/searchActions';
+import { messageCopy } from '../../shared/messageCopy';
 import { navigatePane } from './navigation';
 import { messageLocation } from '../../../mobile/location';
 import { OpenLocation, useLocationViewer } from '../../shared/useLocationViewer';
@@ -855,9 +856,13 @@ const Bubble = memo(function Bubble({ cardBody, row, slide, showMember, selectPh
     (status === 'queued' || album?.some(item => item.status === 'queued'));
   const progress = pendingMedia && message.image && <PhotoUpload row={row}/>;
   const show = (x: number, y: number, origin: EventTarget, bubble: HTMLElement) => {
-    const text = origin instanceof Element && origin.closest('.chat-text, .chat-card, .chat-bubble > .chat-reactions');
+    const hit = origin instanceof Element ? origin : undefined;
+    const text = hit?.closest('.chat-text, .chat-card, .chat-bubble > .chat-reactions');
     const target = text ? caption : message;
+    // Both the card and an inline link can be present for different URLs.
+    const pressedHref = hit?.closest('.chat-card') ? link?.href : hit?.closest('.chat-text a')?.getAttribute('href') ?? undefined;
     menu({ message: target, slide: message, album, x, y, bubble, removable: removable && target === caption,
+      ...messageCopy(target, pressedHref, target === caption ? content.links : undefined),
       reactionTarget: text && separateCaption ? 'caption' : undefined });
   };
   const openLink = (link: WebLink) => void openWebLink(link.destination ? { confirm: link.href } : link.href)

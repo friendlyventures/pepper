@@ -225,6 +225,9 @@ public final class PepperActionsModule: Module {
       Events("onAction")
       Prop("body") { (view, text: String) in view.body = text }
       Prop("mediaCopyLabel") { (view, label: String) in view.mediaCopyLabel = label }
+      Prop("copyLinks") { (view, links: [MessageLinkRange]) in view.copyLinks = links }
+      Prop("copyOnly") { (view, value: Bool) in view.copyOnly = value }
+      Prop("canCopyText") { (view, enabled: Bool) in view.canCopyText = enabled }
       Prop("mine") { (view, emoji: String) in view.mine = emoji }
       Prop("choices") { (view, emoji: [String]) in view.choices = emoji }
       Prop("canReply") { (view, enabled: Bool) in view.canReply = enabled }
@@ -383,10 +386,20 @@ struct SelectionRun: Record {
   @Field var code = false
 }
 
+struct MessageLinkRange: Record {
+  @Field var start = 0
+  @Field var length = 0
+  @Field var href = ""
+  @Field var preview = false
+}
+
 final class MessageActionsView: ExpoView {
   let onAction = EventDispatcher()
   var body = "" { didSet { if oldValue != body { menu?.cancel() } } }
   var mediaCopyLabel = "" { didSet { if oldValue != mediaCopyLabel { menu?.cancel() } } }
+  var copyLinks: [MessageLinkRange] = []
+  var copyOnly = false
+  var canCopyText = true
   var mine = ""
   var choices: [String] = []
   var canReply = false
@@ -446,7 +459,7 @@ final class MessageActionsView: ExpoView {
   private func present(_ hold: BubbleHold? = nil) -> Bool {
     guard let window, menu == nil, !bounds.isEmpty else { return false }
     let overlay = hold?.preparedMenu ?? MessageMenu(bubble: self, window: window)
-    guard overlay.capture(in: window) else { return false }
+    guard overlay.capture(in: window, press: hold?.location(in: self)) else { return false }
     menu = overlay
     hold?.impact()
     overlay.show(in: window, pressedScale: hold?.lift() ?? 1)

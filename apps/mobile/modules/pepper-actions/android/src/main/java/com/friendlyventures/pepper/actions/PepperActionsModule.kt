@@ -3,6 +3,7 @@ package com.friendlyventures.pepper.actions
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
+import android.graphics.PointF
 import android.os.Build
 import android.view.GestureDetector
 import android.view.Gravity
@@ -23,6 +24,8 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +267,9 @@ class PepperActionsModule : Module() {
       GroupView<MessageActionsView> {}
       Prop("body") { view: MessageActionsView, value: String -> view.body = value }
       Prop("mediaCopyLabel") { view: MessageActionsView, value: String -> view.mediaCopyLabel = value }
+      Prop("copyLinks") { view: MessageActionsView, value: List<MessageLinkRange> -> view.copyLinks = value }
+      Prop("copyOnly") { view: MessageActionsView, value: Boolean -> view.copyOnly = value }
+      Prop("canCopyText") { view: MessageActionsView, value: Boolean -> view.canCopyText = value }
       Prop("mine") { view: MessageActionsView, value: String -> view.mine = value }
       Prop("outgoing") { view: MessageActionsView, value: Boolean -> view.outgoing = value }
       Prop("accountId") { view: MessageActionsView, value: String -> view.accountId = value }
@@ -341,9 +347,20 @@ class ContactMenuView(context: Context, appContext: AppContext) : ExpoView(conte
   }
 }
 
+class MessageLinkRange : Record {
+  @Field val start = 0
+  @Field val length = 0
+  @Field val href = ""
+  @Field val preview = false
+}
+
 class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onAction by EventDispatcher()
   private var popup: Dialog? = null
+  var copyLinks = emptyList<MessageLinkRange>()
+  var copyOnly = false
+  var canCopyText = true
+  private var press: PointF? = null
   var mediaCopyLabel = ""
     set(value) {
       if (field != value) popup?.dismiss()
@@ -429,7 +446,10 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
       // before the finger can slide toward an action.
       parent?.requestDisallowInterceptTouchEvent(true)
       NativeGestureUtil.notifyNativeGestureStarted(this@MessageActionsView, e)
-      performLongClick()
+      // Only a finger hold has a point. TalkBack may open the same menu
+      // without a gesture and must never reuse the previous target.
+      press = PointF(e.x, e.y)
+      try { performLongClick() } finally { press = null }
     }
   })
 
@@ -471,7 +491,7 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
         scaleY = 1f
         val activity = appContext.currentActivity
         if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-          popup = MessageMenu(this).show(activity, pressedScale) { popup = null }
+          popup = MessageMenu(this, press).show(activity, pressedScale) { popup = null }
         }
       }
       true
@@ -482,9 +502,9 @@ class MessageActionsView(context: Context, appContext: AppContext) : ExpoView(co
     onAction(mapOf("action" to "react", "emoji" to emoji))
   }
 
-  fun select(action: String) {
+  fun select(action: String, href: String? = null) {
     popup?.dismiss()
-    onAction(mapOf("action" to action))
+    onAction(if (href == null) mapOf("action" to action) else mapOf("action" to action, "href" to href))
   }
 
   override fun onDetachedFromWindow() {

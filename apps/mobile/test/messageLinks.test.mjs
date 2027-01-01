@@ -29,6 +29,7 @@ export function requireNativeModule(name) {
   };
 }
 let createComposerPreviews, createLinkPreview, pendingLink, messageContent, messageLinks, sharedLinkDetails;
+let messageCopy, messageLinkRanges;
 before(async () => {
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -40,10 +41,41 @@ before(async () => {
   try {
     ({ createComposerPreviews } = await import('../links/composerPreview.ts'));
     ({ messageLinks } = await import('../links/messageLinks.ts'));
+    ({ messageCopy, messageLinkRanges } = await import('../links/messageCopy.ts'));
     ({ createLinkPreview, pendingLink, messageContent } = await import('../links/preview.ts'));
     ({ sharedLinkDetails } = await import('../sharedMedia.ts'));
   }
   finally { hooks.deregister(); }
+});
+
+test('copy a standalone URL once, independent of preview state, and keep prose separately', () => {
+  const href = 'https://example.org/story?a=1&b=2#section';
+  for (const message of [
+    { body: href },
+    { body: href, linkPreview: { href: 'https://example.org/other', title: 'Other' } },
+    { body: href, linkPreviewRemoved: true },
+    { body: href, previewPending: true },
+    { body: '  example.org/story?a=1&b=2#section\n' },
+  ]) {
+    assert.deepEqual(messageCopy(message), { copyLink: href, copyText: false });
+  }
+  assert.deepEqual(messageCopy({ body: 'Read ' + href + ' today' }), { copyLink: href, copyText: true });
+  assert.deepEqual(messageCopy({ body: 'Plain text' }), { copyLink: undefined, copyText: true });
+  assert.deepEqual(messageCopy({ body: '`' + href + '`' }), { copyLink: undefined, copyText: true });
+});
+
+test('a pressed link resolves from the rendered text, even after emoji and identical Markdown labels', () => {
+  const first = 'https://example.org/one';
+  const second = 'https://example.org/two?sort=a%20b#today';
+  const body = '🌷 **Go** [here](' + first + ') or [here](' + second + ').';
+  const { parts, links } = messageContent(body);
+  assert.deepEqual(messageLinkRanges(parts), [
+    { start: 6, length: 4, href: first },
+    { start: 14, length: 4, href: second },
+  ]);
+  assert.deepEqual(messageCopy({ body }, second, links), { copyLink: second, copyText: true });
+  assert.deepEqual(messageCopy({ body }), { copyLink: undefined, copyText: true });
+  assert.deepEqual(messageCopy({ body: first }, second), { copyLink: undefined, copyText: true });
 });
 
 test('only a paste matching the eligible draft can start a preview, and dismissal wins over its completion', async () => {

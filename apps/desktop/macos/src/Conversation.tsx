@@ -58,7 +58,7 @@ import { ChatBackBadge } from '../../../mobile/ChatBackBadge';
 import { ConversationStatus } from './ConnectionHint';
 import { useConversationTitle } from '../../../mobile/useConnectionTitle';
 import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
-import { copyLinkTarget } from '../../shared/messageCopy';
+import { messageCopy, messageLinkRanges } from '../../shared/messageCopy';
 import { messageLocation, staticLocationBody } from '../../../mobile/location';
 import { LocationCard, MapPreviewsEnabled } from './Location';
 import { useConversationHistory } from '../../../mobile/useConversationHistory';
@@ -602,14 +602,19 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
     bubbleIDs.set(rowKey, menuId);
     return () => { bubbleIDs.delete(rowKey); };
   }, [bubbleIDs, rowKey, menuId]);
-  const copyLink = copyLinkTarget(caption, content.links);
+  const { copyText, copyLink } = messageCopy(caption, undefined, content.links);
+  // A keyboard menu has no hit location. For multiple links AppKit must
+  // identify the clicked glyph or preview instead of choosing the first URL.
+  const multipleLinks = content.links.length > 1;
   const menuOptions = {
     messageLift, copyLink: !!copyLink,
+    copyLinkRanges: multipleLinks ? messageLinkRanges(content.parts) : undefined,
+    previewHref: multipleLinks ? content.card?.link.href : undefined,
     select: stored && !!beginSelection, albumCount: album?.filter(canForward).length,
     reply: !botSendError(peer) && stored && !!canReply && !!reply, forward: forwardable, edit: editable, react: reactOnMessage, remove: !!remove,
     // The wire format for both regular videos and looping GIFs is MP4.
     copyMedia: item.image && loadImage ? (item.image.kind ? 'video' : 'photo') : undefined,
-    copy: !!caption.body, caption: !!(item.image || item.attachment),
+    copy: copyText, caption: !!(item.image || item.attachment),
     deleteScope: saved && deleteScope ? 'saved' : deleteScope, peerName: peer.name, errorColor: c.error,
     reaction: item.reactions?.mine, quickReactions, accountId: account.id, menuId, showingTimes: times.shown, inlineTimes: times.inline,
     createdAt: item.createdAt, status: saved ? 'saved' : mine ? status : 'received',
@@ -625,7 +630,7 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
     reply: captionStored && !!canReply && !!reply,
     react: reactOnCaption, reaction: caption.captionReactions?.mine,
   } : menuOptions;
-  async function performAction(action: string | null, target?: 'caption') {
+  async function performAction(action: string | null, target?: 'caption', href?: string) {
     if (action === 'showTimes' || action === 'hideTimes') return times.show(action === 'showTimes');
     // Another device can delete the original while this menu or sheet is open.
     if (!action || (stored && history && !history.locate(peer.id, item))) return;
@@ -642,8 +647,10 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
     } else if (action === 'edit') {
       if (target ? captionMenu.edit : editable) edit?.(target ? caption : item);
     } else if (action === 'copy') { if (caption.body) Clipboard.setString(staticLocationBody(caption.body)); }
-    else if (action === 'copyLink') { if (copyLink) Clipboard.setString(copyLink); }
-    else if (action === 'copyMedia') {
+    else if (action === 'copyLink') {
+      const link = messageCopy(caption, href, content.links).copyLink;
+      if (link) Clipboard.setString(link);
+    } else if (action === 'copyMedia') {
       if (!item.image || !loadImage) return;
       const available = () => !stored || !history || !!history.locate(peer.id, item);
       try {
@@ -680,8 +687,8 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
   const copyCode = React.useContext(CopyCode);
   function menuAnchor(target?: 'caption') {
     return <MenuAnchor style={{ position: 'absolute', width: 0, height: 0 }}
-      menuOptions={target ? captionMenu : menuOptions} onMessageAction={({ nativeEvent: { action, offset } }) => {
-        if (action) void performAction(action, target);
+      menuOptions={target ? captionMenu : menuOptions} onMessageAction={({ nativeEvent: { action, offset, href } }) => {
+        if (action) void performAction(action, target, href);
         else if (offset != null) activateRun(content.parts, offset, copyCode, onMention);
       }} />;
   }
