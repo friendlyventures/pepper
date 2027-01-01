@@ -1,0 +1,17 @@
+--- React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
+@@ -1237,6 +1237,14 @@
+     return;
+   }
+   NSAttributedString *attributedString = _backedTextInputView.attributedText;
++#if TARGET_OS_OSX
++  // RCTUITextView returns its mutable NSTextStorage. Snapshot the composer
++  // before deduplicating changes so the first edit after a selection can't
++  // mutate the previous value and be mistaken for a duplicate.
++  if ([self.nativeId isEqualToString:@"pepper-composer"]) {
++    attributedString = [attributedString copy];
++  }
++#endif
+   auto data = _state->getData();
+   _lastStringStateWasUpdatedWith = attributedString;
+   data.attributedStringBox = RCTAttributedStringBoxFromNSAttributedString(attributedString);

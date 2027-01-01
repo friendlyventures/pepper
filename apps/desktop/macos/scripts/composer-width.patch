@@ -1,0 +1,24 @@
+--- React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
+@@ -521,7 +521,18 @@
+   _backedTextInputView.frame =
+       UIEdgeInsetsInsetRect(self.bounds, RCTUIEdgeInsetsFromEdgeInsets(layoutMetrics.borderWidth));
+-  _backedTextInputView.textContainerInset =
+-      RCTUIEdgeInsetsFromEdgeInsets(layoutMetrics.contentInsets - layoutMetrics.borderWidth);
++  UIEdgeInsets insets = RCTUIEdgeInsetsFromEdgeInsets(layoutMetrics.contentInsets - layoutMetrics.borderWidth);
++#if TARGET_OS_OSX
++  // Fabric measures with zero fragment padding. Keep AppKit's fragment
++  // padding for scrolling, counting it inside the composer's horizontal insets.
++  if ([self.nativeId isEqualToString:@"pepper-composer"] &&
++      [_backedTextInputView.responder isKindOfClass:NSTextView.class]) {
++    NSTextView *editor = (NSTextView *)_backedTextInputView.responder;
++    CGFloat padding = editor.textContainer.lineFragmentPadding;
++    insets.left = MAX(0, insets.left - padding);
++    insets.right = MAX(0, insets.right - padding);
++  }
++#endif
++  _backedTextInputView.textContainerInset = insets;
+-
++
+   if (!CGSizeEqualToSize(_previousContentSize, _backedTextInputView.contentSize) && _eventEmitter) {
+     _previousContentSize = _backedTextInputView.contentSize;
