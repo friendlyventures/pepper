@@ -74,7 +74,7 @@ A bot can serve a separate app to each local account. For example, two hikers ca
 3. Choose **Save access**. Under **Contacts → Add to contacts**, select the accounts and choose **Add**. A shared contact link to another node does not grant personal app access.
 4. Run a [worker that supports personal apps](https://peppermessenger.com/bots/apps#run). The worker receives [the current routes](https://docs.peppermessenger.com/bots/v1/protocol.html#accounts) automatically. Stop the quickstart worker first.
 
-To revoke one assignment, remove the bot from that account’s contacts. Turning off **Personal apps** stops access for additional accounts. Turning off **Direct messages** also clears **Personal apps** on save. Blocking a bot stops its access for that account. Revocation does not erase data the worker already saved.
+After saving a changed access policy, restart the example worker. Contact changes reach a connected worker automatically. To revoke one assignment, remove the bot from that account’s contacts. Turning off **Personal apps** stops access for additional accounts. Turning off **Direct messages** also clears **Personal apps** on save. Blocking a bot stops its access for that account. Revocation does not erase data the worker already saved.
 
 ## Groups
 

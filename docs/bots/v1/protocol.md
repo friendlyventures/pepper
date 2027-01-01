@@ -125,7 +125,7 @@ Request all four capabilities. Check for all four in `ready` on each connection 
 
 ### Accounts
 
-The node sends `accounts` immediately after `ready` and again whenever eligibility changes. Each frame **replaces the entire list**, even when empty. It includes only accounts authorized for this bot. The order can change. Read snapshots even while waiting for a publication receipt or an acknowledgment. An `accounts` frame has no event ID and needs no response.
+The node sends `accounts` immediately after `ready` and again whenever eligibility changes. Saving a changed access policy disconnects the worker. After confirming the change, reconnect and wait for a fresh snapshot. Each frame **replaces the entire list**, even when empty. It includes only accounts authorized for this bot. The order can change. Read snapshots even while waiting for a publication receipt or an acknowledgment. An `accounts` frame has no event ID and needs no response.
 
 ```json
 {
@@ -139,7 +139,7 @@ The node sends `accounts` immediately after `ready` and again whenever eligibili
 
 - **Identity.** Within a trusted node, key the worker’s data by `(botId, senderId)`. The opaque sender ID matches the account’s direct messages. Devices paired to one account share it. Never choose an account by list position, display name or form input.
 - **Permission.** Use the current `target` from that row to publish or withdraw a tab and to send a notice for it. The node checks access again on each request. Treat the route as sensitive. Keep it out of UI, logs and links. It cannot send arbitrary messages, keyboards, photos or group posts.
-- **Revocation.** If a row disappears or its target changes, cancel work for the retired target, including unsent alerts and retries. Discard its live revisions. If the same sender later returns, use a new publication with the current route. Never move a pending request to another route. A stale target can produce `rejected` with `forbidden`.
+- **Revocation.** If a row disappears or its target changes, cancel work for the retired target, including unsent alerts and retries. Discard its live revisions. If the same sender later returns, use a new publication with the current route. Never replay a pending alert or move a request to another route. Receipts cover the original target and grant. Even switching from `owner` to the same owner’s `cnp_` route requires a fresh request ID. A stale target can produce `rejected` with `forbidden`.
 
 ### Follow a tap
 
