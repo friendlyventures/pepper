@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { messagePreview, previewText } from './chatPreview';
-import { groupAuthor, chatActivityAt, latestByChat, peerId } from './groups';
+import { appInbox, groupAuthor, inboxActivityAt, latestByChat, peerId } from './groups';
 import { mediaLabel, type ChatsProps, type Message, type Person } from './model';
 import { foldSearch, matchesSearch, matchRange, searchExcerpt, searchText, sharedSpeech, type SearchFilter } from './searchIndex';
 
@@ -26,7 +26,8 @@ type Results = Page & { refreshing: boolean; showProgress: boolean; voiceHit?: S
 const idle: Page = { results: [], loading: false, more: false, loadMore: () => {} };
 const pageSize = 32;
 
-function matchingChats(people: Map<string, Person>, messages: Message[], local: string, needle: string, all: boolean) {
+function matchingChats(people: Map<string, Person>, messages: Message[], local: string, needle: string, all: boolean,
+  botUI?: ChatsProps['botUI']) {
   const latest = latestByChat(messages.filter(m => m.status !== 'failed' && m.status !== 'queued'), local);
   const matches = [];
   for (const person of people.values()) {
@@ -37,12 +38,13 @@ function matchingChats(people: Map<string, Person>, messages: Message[], local: 
     if (position < 0 && !member) continue;
     const rank = name === needle ? 0 : position === 0 ? 1 : member ? 3 : 2;
     const last = latest.get(person.id);
-    matches.push({ person, rank, last, member });
+    matches.push({ person, rank, last, member, activity: inboxActivityAt(person, latest, botUI) });
   }
-  matches.sort((a, b) => a.rank - b.rank || chatActivityAt(b.last) - chatActivityAt(a.last) ||
+  matches.sort((a, b) => a.rank - b.rank || b.activity - a.activity ||
     a.person.name.localeCompare(b.person.name));
   return (all ? matches.slice(0, 5) : matches).map(({ person, last, member }) => {
-    const snippet = member ? member.name : last ? messagePreview(last)
+    const app = appInbox({ botUI }, person.id);
+    const snippet = member ? member.name : app ? app.preview : last ? messagePreview(last)
       : person.saved ? 'Private notes' : person.group ? 'Group' : 'Contact';
     return { key: 'chat:' + person.id, person, title: person.name, snippet,
       match: member ? matchRange(snippet, needle) : undefined };
@@ -67,7 +69,7 @@ function messageResult(person: Person, message: Message, local: string, needle: 
 }
 
 export function useChatSearch(
-  { contacts, account, history, messages }: Pick<ChatsProps, 'contacts' | 'account' | 'history' | 'messages'>,
+  { contacts, account, history, messages, botUI }: Pick<ChatsProps, 'contacts' | 'account' | 'history' | 'messages' | 'botUI'>,
   query: string, filter: SearchFilter = 'all', peer?: string,
 ): Results {
   const local = account.id;
@@ -75,8 +77,8 @@ export function useChatSearch(
   const needle = foldSearch(text);
   const people = useMemo(() => new Map(contacts.filter(p => !p.deleted).map(p => [p.id, p])), [contacts]);
   const chats = useMemo(() => (!peer && needle && (filter === 'all' || filter === 'chats'))
-    ? matchingChats(people, messages, local, needle, filter === 'all') : idle.results,
-  [filter, local, messages, needle, peer, people]);
+    ? matchingChats(people, messages, local, needle, filter === 'all', botUI) : idle.results,
+  [botUI, filter, local, messages, needle, peer, people]);
 
   // Only changes to the search text may keep the previous snapshot. Never
   // carry a hit across accounts, filters, chats or a mailbox update (deletes).

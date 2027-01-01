@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
+import { initials } from './quickAddInitials';
 import type { BotBlock, BotConversation, BotView } from './botUi';
 
 type QuickAdd = Extract<BotBlock, { type: 'quickAdd' }>;
-type Suggestion = {
+type Art = { mask?: string; image?: string; icon?: string };
+type Suggestion = Art & {
   label: string; value: string; detail?: string; recent: boolean;
-  amount?: string; mask?: string; custom?: boolean;
+  amount?: string; custom?: boolean;
 };
 
 function normalized(value: string) {
@@ -18,10 +20,14 @@ const amount = /^\s*(?:\d+\s+\d+\/\d+|\d+(?:[.,/]\d+)?|\d*[¼½¾⅓⅔])\s*(?:(
 // A view is the whole boundary for artwork. Reuse a matching tile's
 // illustration without copying its callback, edit fields, or checked state.
 function illustrations(blocks: BotBlock[]) {
-  const art = new Map<string, string>();
+  const art = new Map<string, Art>();
   function visit(items: BotBlock[]) {
     for (const item of items) {
-      if (item.type === 'button' && item.tile?.mask) art.set(normalized(item.label), item.tile.mask);
+      if (item.type === 'button' && item.tile) {
+        const { mask, image, icon } = item.tile;
+        const name = normalized(item.label);
+        if ((mask || image || icon) && !art.has(name)) art.set(name, { mask, image, icon });
+      }
       if ('blocks' in item) visit(item.blocks);
     }
   }
@@ -29,7 +35,13 @@ function illustrations(blocks: BotBlock[]) {
   return art;
 }
 
-export function quickSuggestions(block: QuickAdd, text: string, art = new Map<string, string>()) {
+function initial(label: string): Art {
+  const char = label.match(/[\p{L}\p{N}]/u)?.[0] ?? '?';
+  const letter = char.normalize('NFKD').toUpperCase()[0];
+  return initials[letter] ? { mask: initials[letter] } : { icon: char };
+}
+
+export function quickSuggestions(block: QuickAdd, text: string, art = new Map<string, Art>()) {
   const prefix = text.match(amount)?.[0] ?? '';
   const query = normalized(text.slice(prefix.length));
   const rows: (Suggestion & { score: number })[] = [];
@@ -54,12 +66,16 @@ export function quickSuggestions(block: QuickAdd, text: string, art = new Map<st
     seen.add(key);
     const name = normalized(row.label.split(':')[0]);
     const words = name.split(' ');
-    const mask = art.get(name) ?? art.get(words.at(-1)!) ?? art.get(words[0]) ?? art.get(words[0] + 's');
-    result.push({ ...row, mask });
+    // Exact matches can reuse any artwork. Never suggest a different
+    // item's photo or custom icon just because one word overlaps.
+    const mask = art.get(words.at(-1)!)?.mask ?? art.get(words[0])?.mask ?? art.get(words[0] + 's')?.mask;
+    result.push({ ...row, ...(art.get(name) ?? (mask ? { mask } : initial(row.label))) });
     if (result.length === (query ? 11 : 6)) break;
   }
   if (query && !seen.has(normalized(text))) {
-    result.push({ label: text.slice(prefix.length).trim(), amount: prefix.trim(),
+    const label = text.slice(prefix.length).trim();
+    const name = label.split(':')[0];
+    result.push({ ...(art.get(normalized(name)) ?? initial(name)), label, amount: prefix.trim(),
       value: text.trim(), custom: true, recent: false });
   }
   return result;

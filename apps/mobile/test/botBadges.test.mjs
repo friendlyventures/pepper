@@ -3,14 +3,15 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-import { appInbox, listChats } from '../groups.ts';
+import { appInbox, chatRecents, inboxContentAt, listChats } from '../groups.ts';
 import { newChatContacts } from '../screens/recipients.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
-  return next(['./groups', './botBlock'].includes(name) ? name + '.ts' : name, context);
+  return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
 } });
 const { botBadges } = await import('../botBadges.ts');
 const { createBotUI } = await import('../botUiSession.ts');
+const { inboxChats } = await import('../../desktop/shared/chatOrder.ts');
 hook.deregister();
 
 const bot = { id: 'rss', name: 'News', bot: { assigned: true, status: 'connected', accessRevision: 'first' } };
@@ -63,4 +64,70 @@ test('app-only unread belongs to the row, while restoring Chat recovers the orig
   assert.equal(restored.unreadByPeer, counts);
   assert.equal(restored.book, book);
   assert.equal(restored.total, 14);
+});
+
+test('an app notice moves the row below pins and owns its clock after reading and a quiet refresh', () => {
+  const at = time => Date.parse('2027-01-01T' + time + ':00-05:00');
+  const people = [{ id: 'pin', name: 'Pinned' }, { id: 'recent', name: 'Other' }, group];
+  const messages = [{ sender: 'recent', recipient: 'me', createdAt: at('15:42') },
+    { sender: 'other', recipient: group.id, createdAt: at('18:00') }];
+  const created = at('05:38') / 1000;
+  const notice = { botId: bot.id, noticeFor: page.viewId, viewId: 'notice:' + page.id, created, alertAt: at('17:36') };
+  for (const unread of [true, false]) {
+    const botUI = { forPeer: id => id === group.id ? {
+      appOnly: { ...page, created, unread: false, notify: false },
+      notices: [{ ...notice, unread, notify: unread }, { ...notice, botId: 'other', alertAt: at('19:00') }],
+    } : undefined };
+    const mobile = chatRecents(people, messages, 'me', botUI);
+    assert.equal(mobile.rows[0], group);
+    const desktop = inboxChats(people, messages, ['pin'], 'me', {}, botUI);
+    assert.deepEqual(desktop.sorted.map(p => p.id), ['pin', group.id, 'recent']);
+    assert.equal(desktop.activityAt(group), notice.alertAt);
+    assert.deepEqual(appInbox({ botUI }, group.id),
+      { preview: page.fallback, unread: Number(unread), createdAt: notice.alertAt });
+  }
+});
+
+test('ordinary chat uses the latest visible tab or card alert without replacing the last message', () => {
+  const last = { sender: 'me', recipient: bot.id, createdAt: 20_000 };
+  const tab = { ...page, appOnly: false, notify: false, unread: false };
+  const card = { ...tab, surface: 'message', direct: true, alertAt: 30_001, revision: 6 };
+  const app = { tabs: [tab], notices: [], messages: [card] };
+  const botUI = { forPeer: () => app };
+  const chats = chatRecents([bot], [last], 'me', botUI);
+  assert.equal(chats.activityAt(bot), card.alertAt);
+  assert.equal(chats.latest.get(bot.id), last);
+  assert.deepEqual(listChats([bot], [], [], {}, botUI), [bot]);
+  app.messages = [{ ...card, archive: true }, { ...card, private: true }];
+  app.tabs = [tab, { ...tab, alertAt: 60_000, approved: false }];
+  assert.equal(inboxContentAt({ botUI }, group.id, last), last.createdAt);
+  app.tabs = [{ ...tab, alertAt: 40_000 }];
+  assert.equal(inboxContentAt({ botUI }, group.id, last), 40_000);
+  app.notices = [{ botId: tab.botId, viewId: 'notice:' + tab.id, noticeFor: tab.viewId, alertAt: 50_000 }];
+  assert.equal(inboxContentAt({ botUI }, group.id, last), 50_000);
+  assert.equal(inboxContentAt({ botUI }, group.id, { ...last, createdAt: 55_000 }), 55_000);
+});
+
+test('my action on a quiet app moves the conversation without changing unread or pins', () => {
+  const pinned = { id: 'pin', name: 'Pin' }, recent = { id: 'friend', name: 'Friend' };
+  const contacts = [group, recent, pinned];
+  const last = { sender: 'friend', recipient: 'me', createdAt: 30_000 };
+  const quiet = { ...page, appOnly: false, notify: false, unread: false, alerts: false, alertAt: 20_000 };
+  const app = { tabs: [quiet], messages: [], notices: [] };
+  const botUI = { forPeer: id => id === group.id ? app : undefined };
+  const order = () => inboxChats(contacts, [last], ['pin'], 'me', {}, botUI).sorted.map(p => p.id);
+  assert.deepEqual(order(), ['pin', recent.id, group.id]);
+  const active = { ...quiet, interactedAt: 30_001 };
+  app.tabs = [active];
+  assert.deepEqual(order(), ['pin', group.id, recent.id]);
+  const mobile = chatRecents(contacts, [last], 'me', botUI);
+  assert.equal(mobile.activityAt(group), 30_001);
+  assert.equal(mobile.latest.has(group.id), false);
+  assert.equal(inboxContentAt({ botUI }, group.id, { ...last, createdAt: 30_002 }), 30_002);
+  app.tabs = [{ ...active, approved: false }];
+  assert.deepEqual(order(), ['pin', recent.id, group.id]);
+  app.appOnly = { ...active, appOnly: true };
+  assert.deepEqual(appInbox({ botUI }, group.id), { preview: page.fallback, unread: 0, createdAt: 30_001 });
+  app.appOnly = { ...app.appOnly, unread: true, alertAt: 30_003 };
+  assert.deepEqual(appInbox({ botUI }, group.id), { preview: page.fallback, unread: 1, createdAt: 30_003 });
 });

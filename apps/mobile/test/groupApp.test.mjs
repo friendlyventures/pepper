@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { registerHooks } from 'node:module';
 import { before, beforeEach, test } from 'node:test';
 
@@ -19,7 +20,7 @@ before(async () => {
   const hooks = registerHooks({ resolve(name, context, next) {
     if (name === 'react') return { url: import.meta.url, shortCircuit: true };
     if (name === 'expo-crypto') return next('node:crypto', context);
-    return next(name === './bots' || name === './model' ? name + '.ts' : name, context);
+    return next(name === './bots' || name === './model' || name === './quickAddInitials' ? name + '.ts' : name, context);
   } });
   ({ useGroupBots: create } = await import('../useGroupBots.ts'));
   ({ useBotInvite: invite } = await import('../useBotInvite.ts'));
@@ -307,5 +308,49 @@ test('catalog art comes only from this tab and never changes the submission', ()
   assert.equal(rows[0].mask, 'art');
   assert.equal(rows.at(-1).custom, true);
   view.blocks = [block];
-  assert.equal(render().suggestions[0].mask, undefined);
+  assert.notEqual(render().suggestions[0].mask, 'art');
+});
+
+test('quick entry uses a theme mask for the initial without changing text, amount or detail', async () => {
+  const { initials } = await import('../quickAddInitials.ts');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ?';
+  assert.equal(new Set(Object.values(initials)).size, alphabet.length);
+  for (const letter of alphabet) {
+    const runs = Buffer.from(initials[letter], 'base64');
+    assert.ok(runs.length <= 2304);
+    assert.equal(runs.reduce((sum, byte) => sum + (byte & 63) + 1, 0), 120 * 120);
+  }
+  const block = { type: 'quickAdd', options: [], recent: [] };
+  for (const [text, key] of [['2 kg …Éclair: fresh', 'E'], ['½ lb e\u0301clair', 'E'], ['🌱', '?'], ['“fox”', 'F'], ['Ｆｉｇ', 'F']]) {
+    const [row] = suggestions(block, text);
+    assert.equal(row.mask, initials[key]);
+    assert.equal(row.value, text);
+  }
+  for (const text of ['煎茶', 'жито', '7up', '𐐀word']) {
+    assert.equal(suggestions(block, text)[0].icon, Array.from(text)[0]);
+  }
+});
+
+test('local suggestions prefer current exact art, and do not borrow another product’s photo or icon', async () => {
+  const { initials } = await import('../quickAddInitials.ts');
+  const block = { type: 'quickAdd', id: 'q', actionId: 'add', field: 'item',
+    recent: ['2 kg Juniper: ripe'], options: [{ label: 'Gift' }, { label: 'Gift wrap' }] };
+  const view = { ...tab, blocks: [block, { type: 'grid', blocks: [
+    { type: 'button', label: 'Juniper', tile: { image: 'photo' } },
+    { type: 'button', label: 'Gift', tile: { icon: '🎁' } },
+    { type: 'button', label: 'Cider', tile: { mask: 'override', checked: true } },
+  ] }] };
+  const render = () => { cursor = 0; return quickAdd({}, view, block, true); };
+  assert.equal(render().suggestions[0].image, 'photo');
+  render().setText('gift');
+  const [gift, wrap] = render().suggestions;
+  assert.equal(gift.icon, '🎁');
+  assert.equal(wrap.mask, initials.G);
+  render().setText('2 bottles cider: dry');
+  const [custom] = render().suggestions;
+  assert.equal(custom.mask, 'override');
+  assert.equal(custom.value, '2 bottles cider: dry');
+  assert.equal(custom.checked, undefined);
+  view.blocks = [block];
+  assert.equal(render().suggestions[0].mask, initials.C);
 });

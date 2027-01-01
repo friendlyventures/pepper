@@ -3,6 +3,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ActivityIndicator, Animated, AppState, BackHandler, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
+import { scheduleOnRN } from 'react-native-worklets';
+import Motion, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { SignInEntry, SignInMessage } from '../SignInMessage';
 import { noticeRadius } from '../SystemNotice';
@@ -12,7 +14,7 @@ import { useChat } from '../chatContext';
 import { useChatBack } from '../ChatBackBadge';
 import { chatMuteMenu } from '../chatMuteMenu';
 import { draftPreview, messagePreview } from '../chatPreview';
-import { appInbox, chatActivityAt, chatRecents, groupAuthor, inboxActivityAt, listChats } from '../groups';
+import { appInbox, chatRecents, groupAuthor, inboxContentAt, listChats } from '../groups';
 import { contactOnline, contactTyping, type Person, type Message } from '../model';
 import { OnlineDot } from '../OnlineDot';
 import { chooseNotifications } from '../notificationChoice';
@@ -175,8 +177,9 @@ export function ChatsFrame({ selected, children }: {
   const [compose, setCompose] = useState<'message' | 'group'>();
   const close = () => setCompose(undefined);
 
-  const { latest, rows } = useMemo(() => chatRecents(contacts, messages, account.id), [contacts, account.id, messages]);
   const { composerDrafts, botUI } = chat;
+  const { latest, rows, activityAt } = useMemo(() => chatRecents(contacts, messages, account.id, botUI),
+    [contacts, account.id, messages, botUI]);
   const chats = useMemo(() => listChats(rows, messages, pinned, composerDrafts, botUI), [rows, messages, pinned, composerDrafts, botUI]);
   const { favorites, remaining } = useMemo(() => splitPinned(chats, pinned), [chats, pinned]);
   const news = usePepperNews();
@@ -187,12 +190,12 @@ export function ChatsFrame({ selected, children }: {
     if (!publishedAt && !requestCount) return people;
     const result: ListRow[] = [...people];
     if (publishedAt) {
-      const index = people.findIndex(person => (appInbox({ botUI }, person.id)?.createdAt ?? inboxActivityAt(person, latest)) < publishedAt);
+      const index = people.findIndex(person => activityAt(person) < publishedAt);
       result.splice(index < 0 ? result.length : index, 0, newsChannel);
     }
     if (requestCount) result.unshift('requests');
     return result;
-  }, [publishedAt, latest, requestCount, botUI]);
+  }, [publishedAt, activityAt, requestCount]);
   const recents = useMemo(() => unpinnedRows(remaining), [unpinnedRows, remaining]);
   const pinsAsRows = !!chat.pinsAsRows;
   const motion = usePinMotion(pinned, setPinned, pinsAsRows ? 0 : Math.ceil(favorites.length / columns));
@@ -221,6 +224,24 @@ export function ChatsFrame({ selected, children }: {
   }, [favorites, recents, columns, pinsAsRows]);
   const search = useContactSearch(chats.length || publishedAt ? items : [], 'Search chats and messages');
   const global = useGlobalSearch();
+  // A persistent sidebar can enter search at the end of the list. Grow
+  // the scroll range before expanding the viewport and release it after
+  // the header returns. Android otherwise clamps a few pixels per frame.
+  const [reserveSpace, setReserveSpace] = useState(global.open);
+  const searchProgress = useSharedValue(global.open ? 1 : 0);
+  useEffect(() => {
+    const target = global.open ? 1 : 0;
+    if (reduced || target) setReserveSpace(!!target);
+    searchProgress.value = reduced ? target : withTiming(target, {
+      duration: 290, easing: Easing.bezier(0.28, 0, 0.2, 1),
+    }, finished => {
+      if (finished && !target) scheduleOnRN(setReserveSpace, false);
+    });
+  }, [global.open, reduced, searchProgress]);
+  const barHeight = android ? s.appBar.minHeight : base.bar.minHeight;
+  const titleStyle = useAnimatedStyle(() => ({
+    marginTop: -barHeight * searchProgress.value, opacity: Math.max(0, 1 - 2 * searchProgress.value),
+  }));
   const persistent = !!panes && !panes.fixed && panes.tablet;
   const jump = useSearchJump();
   const timestamp = useChatTimestamp();
@@ -291,6 +312,7 @@ export function ChatsFrame({ selected, children }: {
     const composing = !app && contactTyping(person, chat);
     const draft = !app && !unread && !person.deleted ? draftPreview(composerDrafts?.[person.id]) : undefined;
     const receipt = !draft && inboxReceipt(person, last, account.id);
+    const contentAt = app?.createdAt ?? inboxContentAt(chat, person.id, last);
     const active = selected === person.id;
     const present = contactOnline(person, chat);
     const size = width ? 44 : 56;
@@ -318,8 +340,7 @@ export function ChatsFrame({ selected, children }: {
                 <Text numberOfLines={1} style={[base.title, s.chatName]} accessibilityLabel={person.bot ? person.name + ', bot' : undefined}>{person.name}</Text>
                 {mute?.muted && <SymbolView name="bell.slash" size={14} tintColor={color.muted} />}
               </View>
-              {app ? <Text numberOfLines={1} style={base.note}>{timestamp(app.createdAt)}</Text> :
-                last && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(chatActivityAt(last))}</Text>}
+              {contentAt > 0 && !draft && <Text numberOfLines={1} style={base.note}>{timestamp(contentAt)}</Text>}
             </View>
             <View style={s.line}>
               {app ? <Text style={[s.previewSlot, s.preview]} numberOfLines={2}>{app.preview}</Text> :
@@ -523,27 +544,26 @@ export function ChatsFrame({ selected, children }: {
         style={selected ? { marginLeft: -rail.left, marginRight: -rail.right } : undefined}
         detail={children(width > 0, screen.vertical)}>
         {showList && <ChatSidebar panes={panes} compact={avatars}>
-          <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && pane < 320 && s.tight,
-            width ? { marginTop: screen.topBar?.marginTop } : screen.topBar]}>
-            {!screen.vertical && (!android || mainMenu) && settings}
-            <ChatsTitle status={status} reduced={reduced} {...search.titleProps} />
-            {!global.open && (!compactHeader || compactUpdate) && <UpdateButton compact={compactUpdate} />}
-            {!screen.vertical && (android && !mainMenu ? <>{settings}{newMessage}{menu}</> : <>{menu}{newMessage}</>)}
-          </View>
+          <Motion.View style={titleStyle} pointerEvents={global.open ? 'none' : 'auto'} aria-hidden={global.open}>
+            <View style={[base.bar, s.header, width > 0 && s.narrow, android && s.appBar, android && pane < 320 && s.tight,
+              width ? { marginTop: screen.topBar?.marginTop } : screen.topBar]}>
+              {!screen.vertical && (!android || mainMenu) && settings}
+              <ChatsTitle status={status} reduced={reduced} {...search.titleProps} />
+              {!global.open && (!compactHeader || compactUpdate) && <UpdateButton compact={compactUpdate} />}
+              {!screen.vertical && (android && !mainMenu ? <>{settings}{newMessage}{menu}</> : <>{menu}{newMessage}</>)}
+            </View>
+          </Motion.View>
           {entryVisible && <SignInEntry {...entry} />}
           <LiveLocationBanner contacts={contacts} />
-          {global.open ? <SearchPanel session={global.session}
+          <SearchPanel session={global.session} open={global.open} split={!!width} activate={() => global.setOpen(true)} progress={searchProgress}
             close={() => {
               Keyboard.dismiss();
               global.session.type('');
               global.session.filterBy('all');
               global.setOpen(false);
             }}
-            choose={({ person, message }) => open(person, message)}>
-            <PositionedList position={global.recents} data={rows} keyExtractor={person => person.id} renderItem={renderRow}
-              keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-              contentInset={{ bottom: screen.bottom }} contentContainerStyle={s.content} />
-          </SearchPanel> : listStage(<SearchableContacts search={search} onOpenSearch={() => global.setOpen(true)}
+            choose={({ person, message }) => open(person, message)}
+            render={panel => listStage(<SearchableContacts search={search} chats={panel}
             persistent={persistent} position={persistent ? global.tablet : global.chats}
             scrollEnabled={scrollEnabled}
             automaticallyAdjustKeyboardInsets bottomClearance={android ? 0 : screen.bottom}
@@ -596,6 +616,7 @@ export function ChatsFrame({ selected, children }: {
             ListFooterComponent={<>
               {!chats.length && requestCount > 0 && shareContact}
               {requests && connection !== 'revoked' && <OutgoingRequests people={requests.outgoing} />}
+              {persistent && (global.open || reserveSpace) && <View style={{ height: barHeight }} />}
             </>}
             ListEmptyComponent={(!chats.length && requests?.outgoing.length) || (waiting && !status) ? undefined :
               waiting ? <View style={s.empty}>
@@ -613,7 +634,11 @@ export function ChatsFrame({ selected, children }: {
                 <Text style={[base.copy, s.hint]}>{chats.length ? 'Try another name.' : contactHint}</Text>
               </View>
             }
-          />)}
+          />)}>
+            <PositionedList position={global.recents} data={rows} keyExtractor={person => person.id} renderItem={renderRow}
+              keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+              contentInset={{ bottom: screen.bottom }} contentContainerStyle={s.content} />
+          </SearchPanel>
         </ChatSidebar>}
       </MainDrawer>
       {/* Android lifts the pin over both panes in window coordinates. UIKit owns the iOS preview. */}

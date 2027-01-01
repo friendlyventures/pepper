@@ -1,3 +1,4 @@
+import type { BotView } from './botUi';
 import type { ChatsProps, Message, Person } from './model';
 
 export function isGroupId(id: string) {
@@ -71,17 +72,18 @@ export function latestByChat(messages: readonly Message[], local: string) {
   return latest;
 }
 
-// Connections affect inbox order only. Previews, timestamps and unread
-// counts still come from real messages.
-export function inboxActivityAt(person: Person, latest: ReadonlyMap<string, Message>): number {
-  return Math.max(person.connectedAt ?? 0, chatActivityAt(latest.get(person.id)));
+// Use the activity of the visible conversation. App-only rows replace the
+// transcript. Read receipts and badge preferences never determine recency.
+export function inboxActivityAt(person: Person, latest: ReadonlyMap<string, Message>, botUI?: ChatsProps['botUI']): number {
+  return Math.max(person.connectedAt ?? 0, inboxContentAt({ botUI }, person.id, latest.get(person.id)));
 }
 
-export function chatRecents(contacts: readonly Person[], messages: readonly Message[], local: string) {
+export function chatRecents(contacts: readonly Person[], messages: readonly Message[], local: string, botUI?: ChatsProps['botUI']) {
   const latest = latestByChat(messages, local);
-  const rows = [...contacts].sort((a, b) =>
-    inboxActivityAt(b, latest) - inboxActivityAt(a, latest) || a.name.localeCompare(b.name));
-  return { latest, rows };
+  const activity = new Map(contacts.map(p => [p.id, inboxActivityAt(p, latest, botUI)]));
+  const activityAt = (p: Person) => activity.get(p.id) ?? 0;
+  const rows = [...contacts].sort((a, b) => activityAt(b) - activityAt(a) || a.name.localeCompare(b.name));
+  return { latest, rows, activityAt };
 }
 
 // An unsent first message must be reachable even before there's any history.
@@ -98,22 +100,58 @@ export function listChats(contacts: Person[], messages: Message[], pinned?: read
     if (!person.deleted && (draft?.body.trim() || draft?.reply)) return true;
     return person.saved
       ? pinned?.includes(person.id) || messages.some(m => m.sender === person.id && m.recipient === person.id)
-      : !person.bot || active.has(person.id) || !!botUI?.forPeer(person.id)?.appOnly;
+      : !person.bot || active.has(person.id) || inboxContentAt({ botUI }, person.id) > 0;
   });
+}
+
+function noticeFor(view: BotView, tab: BotView) {
+  return view.botId === tab.botId && view.noticeFor === tab.viewId && view.viewId === 'notice:' + tab.id;
+}
+
+// Older nodes supply only creation time. Never date an event from a
+// refresh, a badge transition, or the device clock when a page arrives.
+function alertTime(view: BotView) {
+  return view.alertAt ?? (view.notify || view.unread ? view.createdMs ?? view.created * 1000 : 0);
+}
+
+function appActivityAt(view: BotView) {
+  return Math.max(view.interactedAt ?? 0, alertTime(view));
+}
+
+// In Chat, an action or alert on a card or shared tab can be newer than the last
+// message. Keep private responses, keyboards and archived decorations out.
+// Only the activity time crosses into the row, never the card body.
+export function inboxContentAt(chat: Pick<ChatsProps, 'botUI'>, peer: string, last?: Message) {
+  const bot = chat.botUI?.forPeer(peer);
+  if (bot?.appOnly) return appRow(bot.appOnly, bot.notices).createdAt;
+  let time = chatActivityAt(last);
+  if (!bot) return time;
+  for (const tab of bot.tabs) {
+    if (!tab.approved || tab.private) continue;
+    time = Math.max(time, appActivityAt(tab));
+    for (const notice of bot.notices ?? []) {
+      if (noticeFor(notice, tab)) time = Math.max(time, alertTime(notice));
+    }
+  }
+  for (const card of bot.messages) {
+    if (card.approved && !card.private && !card.archive) time = Math.max(time, appActivityAt(card));
+  }
+  return time;
 }
 
 // Do not manufacture a Message. An app can appear before the first DM, and
 // neither a hidden draft nor a private reply belongs in the row's preview.
 export function appInbox(chat: Pick<ChatsProps, 'botUI'>, peer: string) {
   const app = chat.botUI?.forPeer(peer);
-  const page = app?.appOnly;
-  if (!app || !page) return;
-  const updates = app.notices?.filter(v => v.unread && v.botId === page.botId &&
-    v.noticeFor === page.viewId && v.viewId === 'notice:' + page.id) ?? [];
+  if (app?.appOnly) return appRow(app.appOnly, app.notices);
+}
+
+function appRow(page: BotView, notices: BotView[] = []) {
+  const updates = notices.filter(v => noticeFor(v, page));
   return {
     preview: page.fallback || page.title,
-    unread: Number(page.unread) + updates.length,
-    createdAt: Math.max(page.created, ...updates.map(v => v.created)) * 1000,
+    unread: Number(page.unread) + updates.filter(v => v.unread).length,
+    createdAt: Math.max(page.created * 1000, appActivityAt(page), ...updates.map(alertTime)),
   };
 }
 

@@ -4,7 +4,7 @@ import { emptyNotice, receiptPlacement } from './transcript.ts';
 import { pinKeyTarget, pinNeighborSlot, pinOffset, pinReturn } from './pinOrder.ts';
 import { emojiPickerHeight, reactionChoices, jumpOffset, messageMenuLayout, observedPage, readableRow, restoreOffset, removedRowKeys, rebaseTranscript, transcriptMetrics, transcriptRange } from './layout.ts';
 import { withNews, newsRowKey } from './news.ts';
-import { accountNavigation, filterLayout, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
+import { accountNavigation, filterLayout, inboxFilters, inboxLayout, inboxWidthChanged, pinGrid, rowHeight, sidebarWidth, windowMode } from './inboxLayout.ts';
 
 test('a single unread opens at its beginning when tall and at the live edge when short', () => {
   const pane = { content: 3000, viewport: 480 };
@@ -27,6 +27,13 @@ test('returning to unread keeps the page mounted through a missing scroll or sta
   assert.equal(observedPage(scroll(2750, 760), chat), false);
   assert.equal(observedPage(scroll(2750, 0), { ...chat, viewport: 0 }), false);
   assert.equal(observedPage(scroll(2750, 470), chat), true);
+});
+
+test('empty Chats search gives the list space until filters are opened or used', () => {
+  assert.equal(inboxFilters('', 'all', false), false);
+  assert.equal(inboxFilters('', 'all', true), true);
+  assert.equal(inboxFilters('', 'media', false), true);
+  assert.equal(inboxFilters('Jo', 'all', false), true);
 });
 
 test('a keyboard move in pinned rows travels one chat height in either desktop layout', () => {

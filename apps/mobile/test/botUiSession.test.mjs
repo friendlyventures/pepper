@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { appOnlyOptions, tabUnread } from '../botUi.ts';
+import { inboxContentAt, listChats } from '../groups.ts';
 import { botTimeline } from '../botPlacement.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
@@ -36,6 +37,68 @@ function client(who, request, peer = bot, disk = new Map(), uuid) {
     wake: async (version, people = directory) => { session.sync(version, people); await setImmediate(); },
   };
 }
+
+test('legacy alert activity survives a paired read, quiet refresh and offline restart only within its grant', async () => {
+  const direct = { ...tab, surface: 'message', direct: true, createdMs: 1700, unread: true };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [direct] };
+  const phone = client('phone', () => page);
+  const desktop = client('desktop', () => page);
+  const check = (device, time) => {
+    const botUI = { forPeer: device.app };
+    assert.equal(inboxContentAt({ botUI }, bot.id), time);
+    assert.deepEqual(listChats([bot], [], [], {}, botUI), time ? [bot] : []);
+  };
+  await Promise.all([phone.wake(1), desktop.wake(1)]);
+  check(phone, 1700);
+  // Simulate a cache written before the client learned to retain alert times.
+  const disk = new Map([[bot.id, JSON.stringify({ page, edits: [], accessRevision: 'first' })]]);
+  const returning = client('returning', () => page, bot, disk);
+  page.views = [{ ...direct, unread: false }];
+  page.revision++;
+  await phone.wake(2);
+  check(phone, 1700);
+  page.views = [{ ...direct, unread: false, revision: 2, blocks: [{ type: 'text', text: 'Updated' }] }];
+  page.revision++;
+  for (const device of [phone, desktop, returning]) {
+    await device.wake(3);
+    assert.equal(device.app().messages[0].unread, false);
+    check(device, 1700);
+    check(client('offline', () => assert.fail(), bot, device.disk), 1700);
+  }
+  const silent = client('silent', () => page);
+  await silent.wake(3);
+  check(silent, 0);
+  const changed = { ...bot, bot: { ...bot.bot, accessRevision: 'new' } };
+  await desktop.wake(4, [changed]);
+  check(desktop, 0);
+  page.views = [{ ...direct, revision: 3, unread: false, alertAt: 8900 }];
+  page.revision = 4;
+  await phone.wake(4);
+  check(phone, 8900);
+  page.views = [{ ...direct, viewId: 'other', revision: 4, unread: false }];
+  await phone.wake(++page.revision);
+  check(phone, 0);
+});
+
+test('legacy tab and attached notice clocks end with the scoped view', async () => {
+  const notice = { ...tab, id: 'notice', surface: 'message', viewId: 'notice:' + tab.id,
+    noticeFor: tab.viewId, private: true, created: 3, notify: true };
+  const page = { ok: true, selected: null, ack: 0, revision: 1, views: [{ ...tab, notify: true }, notice] };
+  const phone = client('phone', () => page, group);
+  const activity = () => inboxContentAt({ botUI: { forPeer: phone.app } }, group.id);
+  await phone.wake(1);
+  page.views = [{ ...tab, revision: 2 }, { ...notice, revision: 2, notify: false }];
+  await phone.wake(++page.revision);
+  assert.equal(activity(), 3000);
+  page.views.pop();
+  await phone.wake(++page.revision);
+  assert.equal(activity(), 1000);
+  page.views = [{ ...tab, approved: false, revision: 3 }];
+  await phone.wake(++page.revision);
+  page.views = [{ ...tab, revision: 4 }, { ...notice, notify: false, revision: 4 }];
+  await phone.wake(++page.revision);
+  assert.equal(activity(), 0);
+});
 
 test('direct cards follow their triggering messages, stay in place on revision and leave with the grant', async () => {
   const one = { ...tab, id: 'one', viewId: 'tracking', surface: 'message', direct: true, createdMs: 1700, canApprove: false };
@@ -916,4 +979,31 @@ test('a member seeing a quiet group tab advances the exact receipt on a paired a
   desktop.app().seen(desktop.app().selected);
   assert.deepEqual(phone.writes.map(c => c.action), ['sync', 'seen']);
   assert.deepEqual(desktop.writes.map(c => c.action), ['sync', 'sync']);
+});
+
+test('an accepted action raises a shared tab on a paired device without a message or badge', async () => {
+  const page = { ok: true, selected: null, ack: 0, revision: 1, views: [tab] };
+  const request = command => {
+    if (command.action === 'invoke') {
+      page.revision++;
+      page.views = [{ ...tab, interactedAt: 8_500 }];
+    }
+    return page;
+  };
+  const desktop = client('desktop', request, group);
+  const phone = client('phone', request, group);
+  const time = device => inboxContentAt({ botUI: { forPeer: device.app } }, group.id);
+  await desktop.wake(1);
+  await phone.wake(1);
+  assert.equal(time(desktop), 0);
+  await desktop.app().invoke(desktop.app().tabs[0], 'add');
+  assert.equal(time(desktop), 8_500);
+  assert.equal(time(phone), 0);
+  await phone.wake(2);
+  assert.equal(time(phone), 8_500);
+  assert.equal(phone.app().tabs[0].unread, false);
+  assert.deepEqual(phone.app().messages, []);
+  const cold = client('phone', request, group, phone.disk);
+  assert.equal(time(cold), 8_500);
+  assert.deepEqual(cold.writes, []);
 });

@@ -43,7 +43,9 @@ function Entry({ bot, view, block }: Props & { block: Catalog }) {
           disabled={entry.disabled} onMouseDown={e => e.preventDefault()} onClick={() => send(item.value)}>
           {item.mask ? <span className="entry-art" aria-hidden
             style={{ maskImage: 'url(' + tileMaskUri(item.mask, '#000000') + ')' }}/> :
-            <span className="entry-initial" aria-hidden>{item.custom ? '+' : Array.from(item.label)[0]?.toUpperCase()}</span>}
+            item.image ? <img alt="" draggable={false} src={'data:image/jpeg;base64,' + item.image}
+              style={{ width: 34, height: 34, borderRadius: 7, objectFit: 'cover' }} /> :
+            <span className="entry-initial" aria-hidden>{item.icon}</span>}
           <bdi>{item.label}</bdi>
           {(item.amount || item.detail) && <small>{item.amount || item.detail}</small>}
         </button>)}

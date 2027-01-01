@@ -112,6 +112,51 @@ button:focus-visible, summary:focus-visible, input[role=switch]:focus-visible { 
 .win-inbox.list .win-sidebar { width: 100%; border: 0; }
 .win-toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
 .rail .win-toolbar { flex-direction: column; }
+@property --chat-search-lift {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.win-sidebar[data-searching] { --chat-search-lift: var(--search-travel); }
+/* On return the list is temporarily taller. Preserve its last scroll
+   position and keep keyboard navigation clear of the moving edge. */
+.win-sidebar:not([data-searching]) .win-list-content { padding-bottom: var(--chat-search-lift); }
+.win-sidebar:not([data-searching]) .win-list { scroll-padding-bottom: var(--chat-search-lift); }
+.win-chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(var(--search-travel) - var(--chat-search-lift));
+  flex: none;
+  overflow: hidden;
+  padding-inline: 12px;
+}
+.win-chat-heading h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.win-chat-toolbar { gap: 0; flex: none; }
+.win-chat-toolbar .win-search {
+  height: var(--search-height);
+  border-radius: calc(var(--search-height) / 2);
+  font-size: 14px;
+  padding-inline: 13px;
+  gap: 8px;
+}
+.win-chat-toolbar .win-search button { width: 30px; height: 30px; }
+.win-chat-toolbar .win-search button[aria-expanded=true] { color: var(--primary); }
+.win-search-dismiss { width: 0; opacity: 0; display: flex; justify-content: flex-start; overflow: hidden; }
+.win-search-dismiss .win-icon { margin-left: var(--search-gap); width: var(--search-height); height: var(--search-height); }
+.win-sidebar[data-searching] .win-chat-heading { opacity: 0; }
+.win-sidebar[data-searching] .win-search-dismiss {
+  width: calc(var(--search-height) + var(--search-gap));
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win-sidebar { transition: --chat-search-lift var(--search-time) cubic-bezier(.33, 1, .67, 1); }
+  .win-chat-heading, .win-search-dismiss {
+    transition-property: width, opacity;
+    transition-duration: var(--search-time);
+    transition-timing-function: cubic-bezier(.33, 1, .67, 1);
+  }
+}
 .win-icon {
   position: relative;
   color: var(--primary);
