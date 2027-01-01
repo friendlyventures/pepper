@@ -54,6 +54,7 @@ struct Options {
     apps: bool,
     activity: bool,
     personal: bool,
+    tiles: bool,
     owner_photos: bool,
     edit: bool,
     delete: bool,
@@ -357,6 +358,7 @@ pub(crate) async fn serve(
                 ui,
                 apps,
                 activity,
+                tiles: activity && capabilities.iter().any(|s| s == "ui.tiles.v1"),
                 personal: activity && capabilities.iter().any(|s| s == "ui.personal.v1"),
                 owner_photos,
                 edit: capabilities.iter().any(|s| s == "edit"),
@@ -690,6 +692,9 @@ async fn run(
             capabilities.push("ui.apps.v1");
             if options.activity {
                 capabilities.push("ui.activity.v1");
+                if options.tiles {
+                    capabilities.push("ui.tiles.v1");
+                }
                 if options.personal {
                     capabilities.push("ui.personal.v1");
                 }
@@ -859,7 +864,8 @@ async fn run(
                     let (request_id,result)=match command {
                         Request::Ui{request_id,target,view,notify}=>{
                             let result=if (!options.apps && crate::store::bot_ui::requires_apps(&view))
-                                 || (!options.activity && crate::store::bot_ui::requires_activity(&view)) {
+                                 || (!options.activity && crate::store::bot_ui::requires_activity(&view))
+                                 || (!options.tiles && crate::store::bot_ui::requires_tiles(&view)) {
                                 Err(Denied::Invalid.into())
                             } else {
                                 s.publish_ui(&lease,&request_id,&target,&view,notify)

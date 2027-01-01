@@ -219,8 +219,14 @@
           "additionalProperties": false,
           "properties": {
             "type": {"enum": ["row", "stack", "grid"]},
+            "browse": {"$ref": "#/$defs/uiKey"},
             "blocks": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/uiBlock"}}
-          }
+          },
+          "if": {"required": ["browse"]},
+          "then": {"properties": {
+            "type": {"const": "grid"},
+            "blocks": {"items": {"required": ["tile"], "properties": {"type": {"const": "button"}}}}
+          }}
         },
         {
           "type": "object",
@@ -270,7 +276,19 @@
             "actionId": {"$ref": "#/$defs/uiKey"},
             "style": {"enum": ["primary", "secondary", "destructive"]},
             "confirm": {"$ref": "#/$defs/uiLabel"},
-            "disabled": {"type": "boolean"}
+            "disabled": {"type": "boolean"},
+            "tile": {
+              "type": "object",
+              "not": {"required": ["image", "mask"]},
+              "additionalProperties": false,
+              "properties": {
+                "mask": {"type": "string", "pattern": "^[A-Za-z0-9+/]{768}$", "maxLength": 768, "description": "ui.tiles.v1. 48 by 48 two-bit alpha, row-major, high bits first. Use instead of image."},
+                "icon": {"type": "string", "maxLength": 32, "pattern": "\\S"},
+                "detail": {"type": "string", "maxLength": 128, "pattern": "\\S"},
+                "checked": {"type": "boolean"},
+                "image": {"$ref": "#/$defs/uiImage"}
+              }
+            }
           }
         },
         {

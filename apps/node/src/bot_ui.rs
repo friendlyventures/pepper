@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 #[path = "bot_ui_schema.rs"]
 mod schema;
-pub(crate) use schema::{requires_activity, requires_apps, valid_ui_notice, valid_ui_view};
+pub(crate) use schema::{
+    requires_activity, requires_apps, requires_tiles, valid_ui_notice, valid_ui_view,
+};
 
 const DAY: i64 = 86_400_000;
 const OPEN_WINDOW: i64 = 300_000;

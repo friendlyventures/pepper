@@ -34,17 +34,21 @@ pub(super) enum Page {
 
 // Preserve the default period and its label for homes with no local switcher.
 // A section has the same depth and read-only field restrictions as an option.
-fn legacy_blocks(parent: &mut Value) {
+fn legacy_blocks(parent: &mut Value, activity: bool) {
     if let Some(blocks) = parent.get_mut("blocks").and_then(Value::as_array_mut) {
         for block in blocks {
-            if block["type"] == "segments" {
+            if !activity && block["type"] == "segments" {
                 let first = block["options"][0].take();
                 *block = json!({"type":"section","label":first["label"],"blocks":first["blocks"]});
             }
             if let Some(fields) = block.as_object_mut() {
-                fields.remove("newSince");
+                if !activity {
+                    fields.remove("newSince");
+                }
+                fields.remove("browse");
+                fields.remove("tile");
             }
-            legacy_blocks(block);
+            legacy_blocks(block, activity);
         }
     }
 }
@@ -266,6 +270,7 @@ impl Store {
         version: Option<Uuid>,
         apps: bool,
         activity: bool,
+        tiles: bool,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -277,17 +282,20 @@ impl Store {
                 if !self.view_allowed(g, &view)? {
                     continue;
                 }
-                if !activity || version.is_none() {
+                let activity = activity && version.is_some();
+                if !activity {
                     if view.get("noticeFor").is_some() {
                         continue;
                     }
                     view.as_object_mut()
                         .ok_or(Denied::Invalid)?
                         .remove("cursor");
-                    legacy_blocks(&mut view);
+                }
+                if !activity || !tiles {
+                    legacy_blocks(&mut view, activity);
                     if let Some(menu) = view.get_mut("menu").and_then(Value::as_array_mut) {
                         for item in menu {
-                            legacy_blocks(item);
+                            legacy_blocks(item, activity);
                         }
                     }
                 }

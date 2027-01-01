@@ -1,6 +1,34 @@
 use super::*;
 use crate::store::bot_messages::tests::fixture;
 
+#[test]
+fn browse_tiles_are_bounded_actions_not_fields() {
+    let tile = json!({"type":"button","label":"Basil","actionId":"buy","tile":{"mask":"A".repeat(768),"checked":false}});
+    let grid = json!({"type":"grid","browse":"trip","blocks":[tile]});
+    let mut view =
+        json!({"id":"trip","surface":"tab","title":"Trip","fallback":"List","blocks":[grid]});
+    assert!(valid_ui_view(&view) && requires_tiles(&view));
+    let mut action = Invoke {
+        id: "test".into(),
+        revision: 1,
+        action_id: "buy".into(),
+        request_id: Uuid::new_v4(),
+        fields: BTreeMap::new(),
+    };
+    assert!(schema::allowed(&view, &action));
+    action.fields.insert("trip".into(), "basil".into());
+    assert!(!schema::allowed(&view, &action));
+    for mask in ["B".repeat(767), "=".repeat(768), "A".repeat(769)] {
+        view["blocks"][0]["blocks"][0]["tile"]["mask"] = json!(mask);
+        assert!(!valid_ui_view(&view));
+    }
+    view["blocks"] = json!([{"type":"divider"}]);
+    view["menu"] = json!([{"label":"Items","blocks":[grid]}]);
+    assert!(valid_ui_view(&view) && requires_tiles(&view));
+    view["menu"][0]["blocks"][0]["blocks"][0] = json!({"type":"input","label":"Query","id":"name"});
+    assert!(!valid_ui_view(&view));
+}
+
 fn sample() -> Value {
     json!({"id":"poll","surface":"message","title":"Choice","fallback":"Choose a route",
     "blocks":[{"type":"stack","blocks":[

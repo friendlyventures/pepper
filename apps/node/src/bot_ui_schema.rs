@@ -108,6 +108,7 @@ struct Form<'a> {
     cursor: i64,
     segments: HashSet<&'a str>,
     inside_segment: bool,
+    browsers: HashSet<&'a str>,
     declared: HashSet<&'a str>,
     fields: BTreeMap<&'a str, &'a Value>,
     actions: HashSet<&'a str>,
@@ -211,6 +212,19 @@ impl<'a> Form<'a> {
                     && self.blocks(&b["blocks"], depth + 1)
                     && prior == self.fields.len()
             }
+            "grid" if b.get("browse").is_some() => {
+                only(b, &["type", "blocks", "browse"])
+                    && id(&b["browse"])
+                    && self
+                        .browsers
+                        .insert(b["browse"].as_str().unwrap_or_default())
+                    && self.blocks(&b["blocks"], depth + 1)
+                    && b["blocks"].as_array().is_some_and(|cells| {
+                        cells
+                            .iter()
+                            .all(|cell| cell["type"] == "button" && cell.get("tile").is_some())
+                    })
+            }
             "stack" | "grid" | "row" => {
                 only(b, &["type", "blocks"]) && self.blocks(&b["blocks"], depth + 1)
             }
@@ -250,9 +264,27 @@ impl<'a> Form<'a> {
                 }
                 only(
                     b,
-                    &["type", "label", "actionId", "style", "confirm", "disabled"],
+                    &[
+                        "type", "label", "actionId", "style", "confirm", "disabled", "tile",
+                    ],
                 ) && label(&b["label"])
                     && id(&b["actionId"])
+                    && b.get("tile").is_none_or(|tile| {
+                        only(tile, &["icon", "detail", "checked", "image", "mask"])
+                            // Exactly 48 × 48 pixels at 2 bits. The payload has no
+                            // dimensions, padding, palette or executable content.
+                            && tile.get("mask").is_none_or(|mask| {
+                                tile.get("image").is_none() && mask.as_str().is_some_and(|s| {
+                                    s.len() == 768 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'+'|b'/'))
+                                })
+                            })
+                            && tile.get("icon").is_none_or(|v| text(v, 32))
+                            && tile.get("detail").is_none_or(|v| text(v, 128))
+                            && tile.get("checked").is_none_or(Value::is_boolean)
+                            && tile
+                                .get("image")
+                                .is_none_or(|image| self.budget.image(image))
+                    })
                     && b.get("confirm").is_none_or(label)
                     && b.get("disabled").is_none_or(Value::is_boolean)
                     && b.get("style").is_none_or(|s| {
@@ -360,6 +392,20 @@ fn valid_feedback(f: &Value) -> bool {
         && f["requestId"]
             .as_str()
             .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+}
+
+pub(crate) fn requires_tiles(v: &Value) -> bool {
+    fn uses(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item.get("tile").is_some() || item.get("browse").is_some() || uses(&item["blocks"])
+            })
+        })
+    }
+    uses(&v["blocks"])
+        || v["menu"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| uses(&item["blocks"])))
 }
 
 pub(crate) fn requires_activity(v: &Value) -> bool {
