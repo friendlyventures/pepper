@@ -1,8 +1,8 @@
 import { requireNativeView } from 'expo';
 import { useFocusEffect } from 'expo-router';
 import { type ComponentRef, type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
-import { FlatList, type FlatListProps, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useScrollOffset, useSharedValue } from 'react-native-reanimated';
+import { FlatList, type FlatListProps, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { type SharedValue, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useScrollOffset, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { chatListPosition } from '../chatPanes';
@@ -67,19 +67,23 @@ export function PositionedList<Item>({ position, ...props }: FlatListProps<Item>
   return <FlatList {...props} {...noScrollIndicators} ref={list} {...scroll} scrollEventThrottle={16} />;
 }
 
-export function SearchableContacts<Item>({ position, search, onOpenSearch, contentContainerStyle, header, bottomClearance = 0, persistent = false, ...props }:
+export type ChatsSearch = { field: ReactNode; open: boolean; progress: SharedValue<number>; results?: ReactNode };
+
+export function SearchableContacts<Item>({ position, search, chats, contentContainerStyle, header, bottomClearance = 0, persistent = false, ...props }:
   Omit<FlatListProps<Item>, 'ListHeaderComponent'> & {
     position: Position;
     header: ReactNode;
     bottomClearance?: number;
     persistent?: boolean;
-    onOpenSearch?: () => void;
+    chats?: ChatsSearch;
     search: ReturnType<typeof useContactSearch<Item>>;
   }) {
   const { base, color, s } = useStyles();
   const { enabled, query, setQuery, list } = search;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const filtering = query.length > 0;
+  const searching = !!chats?.open;
+  const covered = !!chats?.results;
   const scroll = useListPosition(position, list, filtering || persistent ? undefined : collapsedOffset);
   const [hidden, setHidden] = useState(!filtering && !persistent);
   const collapsible = enabled && !filtering && !persistent;
@@ -95,8 +99,11 @@ export function SearchableContacts<Item>({ position, search, onOpenSearch, conte
   // are recycled. An empty field follows the list's leading space exactly.
   // Preserve negative offsets. The native scroll view supplies the rubber
   // band and spring, and the field travels with the first row through both.
+  // Ease out the scroll displacement as search docks, even if tapped
+  // during a partial reveal. Cancel returns it to the current list offset.
+  const progress = chats?.progress;
   const pin = useAnimatedStyle(() => ({
-    transform: [{ translateY: -Math.min(filtering ? 0 : height, offset.value) }],
+    transform: [{ translateY: -Math.min(filtering ? 0 : height, offset.value) * (1 - (progress?.value ?? 0)) }],
   }));
   useAnimatedReaction(
     () => collapsible && offset.value >= height - 0.5,
@@ -114,13 +121,9 @@ export function SearchableContacts<Item>({ position, search, onOpenSearch, conte
   return (
     <View style={[base.screen, s.clip]} onLayout={bottomClearance ? event => setViewport(event.nativeEvent.layout.height) : undefined}>
       {/* Keep tablet sidebar search outside the list's keyboard-adjusted scroll range. */}
-      {enabled && <Animated.View style={[s.row, persistent ? s.fixed : pin]} pointerEvents={hidden ? 'none' : 'auto'}
-        accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
-        {onOpenSearch ? <Pressable testID="open-chat-search" accessibilityRole="button" accessibilityLabel="Search"
-          style={s.field} onPress={onOpenSearch}>
-          <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />
-          <Text style={{ fontSize: 16, color: color.muted }}>Search</Text>
-        </Pressable> : <View style={s.field}>
+      {(enabled || searching) && <Animated.View style={[s.row, chats && s.chats, persistent ? s.fixed : pin]}
+        pointerEvents={hidden && !searching ? 'none' : 'auto'} aria-hidden={hidden && !searching}>
+        {chats?.field ?? <View style={s.field}>
           <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />
           <TextInput ref={input} defaultValue={query} onChangeText={text => {
             list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -133,7 +136,12 @@ export function SearchableContacts<Item>({ position, search, onOpenSearch, conte
           </Pressable>}
         </View>}
       </Animated.View>}
+      {chats?.results && <View style={[StyleSheet.absoluteFill, s.space, s.results]}>
+        {chats.results}
+      </View>}
       <FlatList {...props} {...noScrollIndicators} ref={list}
+        aria-hidden={covered} pointerEvents={covered ? 'none' : 'auto'}
+        automaticallyAdjustKeyboardInsets={!covered && props.automaticallyAdjustKeyboardInsets}
         contentOffset={enabled ? scroll.contentOffset : undefined} onScroll={scroll.onScroll}
         contentInset={bottomClearance ? { bottom: overflows ? bottomClearance : 0 } : props.contentInset}
         onContentSizeChange={(_, size) => {
@@ -157,6 +165,8 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   // Grow a short list one field taller than its viewport, in the same native
   // layout pass as safe-area changes. Long lists retain their natural height.
   scrollRange: { flexGrow: 1, marginBottom: -height, ...Platform.select({ android: { paddingBottom: height } }) },
+  chats: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, zIndex: 2, alignItems: 'center' },
+  results: { zIndex: 1, backgroundColor: color.background },
   clip: { overflow: 'hidden' },
   fixed: { position: 'relative' },
   space: { paddingTop: height },

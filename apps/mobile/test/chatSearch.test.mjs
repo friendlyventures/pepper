@@ -299,3 +299,17 @@ test('changing the source or scope immediately removes old search results', t =>
   }
   dispose();
 });
+
+test('equally ranked chat hits use alert activity without showing a hidden transcript', t => {
+  t.after(dispose);
+  const chat = {
+    account, contacts: [{ ...group, name: 'Sales' }, { ...person, name: 'Sales' }],
+    messages: [{ ...message, createdAt: 20_000 }, { ...message, recipient: group.id, createdAt: 40_000 }],
+  };
+  const search = alertAt => render({ ...chat, botUI: { forPeer: id => id === group.id
+    ? { appOnly: { created: 10, alertAt, unread: false, fallback: 'Today' } } : undefined } }, 'sales', 'chats').results;
+  assert.equal(search(15_000)[0].person.id, person.id);
+  const results = search(30_000);
+  assert.equal(results[0].person.id, group.id);
+  assert.equal(results[0].snippet, 'Today');
+});

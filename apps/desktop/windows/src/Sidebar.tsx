@@ -1,4 +1,3 @@
-import { appInbox } from '../../../mobile/groups';
 import { appRoute } from '../../shared/botSurfaces';
 import type { BotDestination } from '../../shared/botSurfaces';
 import type { SearchActions } from '../../shared/searchActions';
@@ -10,7 +9,7 @@ import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
-import { Bell, BellOff, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
+import { Bell, BellOff, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, SlidersHorizontal, X, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { CallAudio, CallTranscript, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
 import { CallHistory, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
@@ -18,7 +17,7 @@ import { SendingClock } from './SendingClock';
 import { settingsTitles, isSettingsSection, type SettingsSection } from '../../../mobile/settingsSections';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
-import { chatActivityAt, inboxActivityAt, isGroupId } from '../../../mobile/groups';
+import { inboxContentAt, isGroupId } from '../../../mobile/groups';
 import { chatBackLabel } from '../../../mobile/jumpToLatest';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message, Person } from '../../../mobile/model';
@@ -36,7 +35,7 @@ import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { type MenuDestination, useMenuVisit } from '../../shared/useMenuVisit';
-import { accountNavigation, type AccountPanel, filterLayout, inboxLayout, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
+import { accountNavigation, type AccountPanel, filterLayout, inboxFilters, inboxLayout, inboxSearchBar, pinGrid, railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { Avatar, Mark, NewsAvatar, OnlineDot } from './Avatar';
 import { Conversation, type Draft, type ReadingPosition } from './Conversation';
 import { Glass } from './Glass';
@@ -126,8 +125,8 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
   const chat = useChat();
   const { setPinned, mutedUntil, setMutedUntil } = chat;
   const timestamp = useChatTimestamp();
-  const app = appInbox(chat, person.id);
-  const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
+  const contentAt = inboxContentAt(chat, person.id, last);
+  const time = contentAt ? timestamp(contentAt) : undefined;
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const pinEnabled = !!setPinned && !person.deleted;
@@ -238,6 +237,13 @@ function PinnedChats({ favorites, latest, active, select, split }: {
   </div>;
 }
 
+const searchStyle = {
+  '--search-height': inboxSearchBar.height + 'px',
+  '--search-travel': inboxSearchBar.heading + 'px',
+  '--search-gap': inboxSearchBar.gap + 'px',
+  '--search-time': inboxSearchBar.duration + 'ms',
+};
+
 export function Inbox({ focused, invitation, dismiss }: {
   focused: boolean; invitation: Invitation | null; dismiss: () => void;
 }) {
@@ -263,6 +269,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [callVisit, setCallVisit] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [expandedFilters, setExpandedFilters] = useState(false);
   const [resultActions, setResultActions] = useState<SearchActions>();
   const [scope, setScope] = useState<string>();
   const [filter, setFilter] = useState<SearchFilter>('all');
@@ -367,14 +374,14 @@ export function Inbox({ focused, invitation, dismiss }: {
   const prompt = !query.trim() && filter === 'messages';
   const filters = useSyncExternalStore(subscribeResize, () =>
     filterLayout(window.innerWidth, layout === 'split', false));
-  const { latest, favorites, remaining, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
+  const { latest, activityAt, favorites, remaining, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
     [contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI]);
   const inlinePins = rail || !!chat.pinsAsRows;
   const rows = useMemo(() => {
-    const chats = withNews(remaining, news.latest, person => inboxActivityAt(person, latest));
+    const chats = withNews(remaining, news.latest, activityAt);
     const unpinned = withRequests(chats, incoming);
     return inlinePins ? [...favorites, ...unpinned] : unpinned;
-  }, [inlinePins, remaining, news.latest, latest, favorites, incoming]);
+  }, [inlinePins, remaining, news.latest, activityAt, favorites, incoming]);
   const showGrid = !inlinePins && !showSearch && favorites.length > 0;
   const chatIds = useMemo(() => [
     ...(showGrid ? favorites.map(person => person.id) : []),
@@ -388,6 +395,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   function stopSearch() {
     search.current?.blur();
+    setExpandedFilters(false);
     setSearching(false);
     setStale(false);
     setScope(undefined);
@@ -597,15 +605,16 @@ export function Inbox({ focused, invitation, dismiss }: {
     search.current?.focus();
     search.current?.select();
   }
+  function cancelSearch() {
+    stopSearch();
+    detail.current?.querySelector<HTMLTextAreaElement>('.chat-compose textarea')?.focus({ preventScroll: true });
+  }
   function clear() {
     setStale(false);
     if (query) setQuery('');
     else if (filter !== 'all') setFilter('all');
-    else {
-      stopSearch();
-      detail.current?.querySelector<HTMLTextAreaElement>('.chat-compose textarea')?.focus({ preventScroll: true });
-      return;
-    }
+    else if (expandedFilters) setExpandedFilters(false);
+    else return cancelSearch();
     setHighlight(null);
     search.current?.focus();
   }
@@ -854,16 +863,22 @@ export function Inbox({ focused, invitation, dismiss }: {
     {scoped && <ChatSearch actions={resultActions} session={session} peer={scoped} input={scopedInput}
       menu={menuButton} compose={compose} footer={footer} split={layout === 'split'} rail={rail} global={() => find()} close={stopSearch}/>}
     {layout !== 'detail' && !(scoped && layout === 'split') && <aside className="win-sidebar" inert={calls?.historyOpen}
-      style={rail ? { width: railWidth } : layout === 'split' ? splitSidebar : undefined}>
-      <div className="win-toolbar">
+      data-searching={showSearch || undefined}
+      style={rail ? { width: railWidth } : { ...searchStyle, ...(layout === 'split' && splitSidebar) }}>
+      {!rail && <div className="win-chat-heading" inert={showSearch}>
         {menuButton}
+        <h2>Chats</h2>
+        {compose}
+      </div>}
+      <div className={rail ? 'win-toolbar' : 'win-toolbar win-chat-toolbar'}>
+        {rail && menuButton}
         {rail ? <button className="win-icon" data-glass="control" aria-label="Search" aria-keyshortcuts="Control+Shift+F /"
           title={['Search (Ctrl+Shift+F or /)', hint?.title].filter(Boolean).join(' · ')} onClick={() => find()}>
           <Glass /><Search size={17} />{hint && <ConnectionHint status={hint} rail />}</button> :
           <div className="win-search" data-glass="pill"
             onClick={e => { if (!(e.target as Element).closest('button')) search.current?.focus(); }}>
             <Glass />
-            <Search size={13} />
+            <Search size={15} />
             <input ref={search} placeholder="Search" aria-label="Search chats and messages" aria-keyshortcuts="Control+Shift+F /"
               value={query} spellCheck={false}
               onFocus={() => { dismiss(); setPanel(null); beginSearch(); }}
@@ -885,13 +900,22 @@ export function Inbox({ focused, invitation, dismiss }: {
                 }
               }} />
             {hint && <ConnectionHint status={hint} />}
-            {showSearch && <button aria-label={query ? 'Clear search' : 'Close search'}
+            {showSearch && !query && filter === 'all' && <button aria-label="Search filters" title="Search filters"
+              aria-expanded={expandedFilters} onClick={() => {
+                setExpandedFilters(!expandedFilters);
+                search.current?.focus();
+              }}><SlidersHorizontal size={16} /></button>}
+            {showSearch && query && <button aria-label="Clear search"
               onClick={clear}>
               <ClearSearch /></button>}
           </div>}
-        {!rail && compose}
+        {!rail && <div className="win-search-dismiss" inert={!showSearch}>
+          <button className="win-icon" data-glass="control" aria-label="Close search" onClick={cancelSearch}>
+            <Glass /><X size={17} />
+          </button>
+        </div>}
       </div>
-      {showSearch && <>
+      {showSearch && inboxFilters(query, filter, expandedFilters) &&
         <div className="win-filters" data-layout={filters} role="group" aria-label="Search filters">
           {searchFilters.map(value => {
             const label = searchLabel(value);
@@ -900,8 +924,7 @@ export function Inbox({ focused, invitation, dismiss }: {
               {label}
             </button>;
           })}
-        </div>
-      </>}
+        </div>}
       {showSearch && stale && <p className="win-search-notice" role="status">That result is no longer available.</p>}
       {signIn.entryVisible && <SignInEntry show={signIn.show} dismiss={signIn.dismiss} rail={rail} />}
       <div className="win-list" ref={list} data-testid="chat-list" onBlur={event => {

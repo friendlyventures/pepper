@@ -3,9 +3,11 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import type { NativeStackNavigationProp } from 'expo-router/native-stack';
 import { createContext, type ComponentProps, type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, findNodeHandle, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Motion, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 
 import { chatListPosition } from '../chatPanes';
 import { useChat } from '../chatContext';
+import type { ChatsSearch } from './ContactSearch';
 import { CallCover } from './CallMenu';
 import { PhotoPresentation } from '../MessagePhoto';
 import { CodeClipboard, useMessageContent } from '../links/MessageText';
@@ -115,7 +117,9 @@ type PanelProps = {
   close: () => void;
   visible?: boolean;
 } & ({
-  scoped?: false; session: ReturnType<typeof useSession>; choose: (item: SearchResult) => void; children?: ReactNode;
+  scoped?: false; open: boolean; split: boolean; activate: () => void; progress: SharedValue<number>;
+  render: (chats: ChatsSearch) => ReactNode;
+  session: ReturnType<typeof useSession>; choose: (item: SearchResult) => void; children?: ReactNode;
 } | {
   scoped: true; session: ConversationSearchSession; messageActions: ScopedActions;
 });
@@ -168,7 +172,19 @@ export function SearchPanel(props: PanelProps) {
   const list = useRef<FlatList<SearchResult>>(null);
   const localOffset = useRef(0);
   const selection = scoped ? session.selectedKey : session.selection;
+  const active = scoped || props.open;
   const inline = scoped && !session.list;
+  const [filters, setFilters] = useState(false);
+  const progress = scoped ? undefined : props.progress;
+  const inset = !scoped && !props.split ? chatBar : undefined;
+  const fieldStyle = useAnimatedStyle(() => ({
+    marginLeft: (inset?.marginLeft ?? 0) * (progress?.value ?? 0),
+    marginRight: (inset?.marginRight ?? 0) * (progress?.value ?? 0),
+    paddingEnd: (actionSize + 10) * (progress?.value ?? 0),
+  }));
+  const cancelStyle = useAnimatedStyle(() => ({
+    opacity: progress?.value ?? 0, transform: [{ scale: 0.78 + 0.22 * (progress?.value ?? 0) }],
+  }));
   const { query, filter, results, more, loading, refreshing, showProgress, loadMore } = session;
   const recent = !query.trim() && (filter === 'all' || filter === 'chats');
   const firstMessage = results.findIndex(item => item.message);
@@ -176,7 +192,7 @@ export function SearchPanel(props: PanelProps) {
   const navigation = useNavigation<NativeStackNavigationProp<{ conversation: { peer: string } }>>();
   // A second copy of the sidebar may still be mounted below the active
   // route. Only the visible route can claim the keyboard.
-  const autofocus = useRef(!selection);
+  const autofocus = useRef(active && !selection);
   useFocusEffect(useCallback(() => {
     if (visible && !covered && autofocus.current) {
       autofocus.current = false;
@@ -188,14 +204,14 @@ export function SearchPanel(props: PanelProps) {
     }
   }, [visible, covered, scoped, navigation]));
   useFocusEffect(useCallback(() => {
-    if (!visible || covered) return;
+    if (!active || !visible || covered) return;
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (scoped && session.list) session.setList(false);
       else close();
       return true;
     });
     return () => handler.remove();
-  }, [visible, covered, close, scoped, session]));
+  }, [active, visible, covered, close, scoped, session]));
 
   function type(text: string) {
     localOffset.current = 0;
@@ -203,32 +219,51 @@ export function SearchPanel(props: PanelProps) {
     session.type(text);
   }
 
-  const panel = <View pointerEvents={inline ? 'box-none' : 'auto'} style={inline ? s.inline : base.screen} onAccessibilityEscape={close}>
-    <View style={[s.bar, scoped && vertical && s.rail, scoped && chatBar]}>
-      <View style={[s.field, scoped && s.glass]}>
-        {scoped && <ControlSurface radius={actionSize / 2} fallback={color.surface} />}
-        {inline && showProgress ? <ActivityIndicator color={color.muted} /> :
-          <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />}
-        <TextInput ref={input} testID={scoped ? 'scoped-search-input' : 'chat-search-input'}
-          accessibilityLabel={scoped ? 'Search this chat' : 'Search chats and messages'}
-          onFocus={scoped ? () => resumeSearchKeyboard(input.current) : undefined}
-          value={query} onChangeText={covered ? undefined : type} autoCorrect={false} autoCapitalize="none"
-          placeholder={scoped ? 'Search this chat' : 'Search'} placeholderTextColor={color.muted} returnKeyType="search"
-          onKeyPress={event => {
-            if (event.nativeEvent.key === 'Escape' && (dismissCall || !covered)) (dismissCall ?? close)();
-          }} style={s.input} />
-        {!!query && <Pressable style={base.action} accessibilityRole="button" accessibilityLabel="Clear search"
-          onPress={() => { type(''); input.current?.focus(); }}>
-          <SymbolView name="xmark" size={16} weight="semibold" tintColor={color.muted} />
-        </Pressable>}
-      </View>
-      {scoped ? <IconButton name="xmark" label="Close search" testID="cancel-search" onPress={close} /> :
-      <Pressable testID="cancel-search" accessibilityRole="button" onPress={close}
-        style={({ pressed }) => [s.cancel, pressed && base.pressed]}>
-        <Text style={[base.copy, { color: color.primary }]}>Cancel</Text>
+  const field = <View style={[s.field, scoped && s.glass]}>
+    {scoped && <ControlSurface radius={actionSize / 2} fallback={color.surface} />}
+    {inline && showProgress ? <ActivityIndicator color={color.muted} /> :
+      <Pressable accessible={false} disabled={scoped} onPress={() => input.current?.focus()} hitSlop={12}>
+        <SymbolView name="magnifyingglass" size={18} tintColor={color.muted} />
       </Pressable>}
-    </View>
-    {!inline && <ScrollView horizontal {...noScrollIndicators} style={s.filterStrip} contentContainerStyle={s.filters}
+    <TextInput ref={input} testID={scoped ? 'scoped-search-input' : active ? 'chat-search-input' : 'open-chat-search'}
+      accessibilityLabel={scoped ? 'Search this chat' : 'Search chats and messages'}
+      onFocus={() => {
+        if (!scoped && !props.open) {
+          setFilters(false);
+          props.activate();
+        }
+        resumeSearchKeyboard(input.current);
+      }}
+      value={query} onChangeText={covered ? undefined : type} autoCorrect={false} autoCapitalize="none"
+      placeholder={scoped ? 'Search this chat' : 'Search'} placeholderTextColor={color.muted} returnKeyType="search"
+      onKeyPress={event => {
+        if (event.nativeEvent.key === 'Escape' && (dismissCall || !covered)) (dismissCall ?? close)();
+      }} style={s.input} />
+    {!!query && <Pressable style={base.action} accessibilityRole="button" accessibilityLabel="Clear search"
+      onPress={() => { type(''); input.current?.focus(); }}>
+      <SymbolView name="xmark" size={16} weight="semibold" tintColor={color.muted} />
+    </Pressable>}
+    {!scoped && active && !query && <Pressable style={base.action} accessibilityRole="button"
+      accessibilityLabel="Search filters" accessibilityState={{ expanded: filters || filter !== 'all' }}
+      onPress={() => {
+        setFilters(!filters && filter === 'all');
+        if (filter !== 'all') session.filterBy('all');
+      }}>
+      <SymbolView name="slider.horizontal.3" size={18} tintColor={filter !== 'all' ? color.primary : color.muted} />
+    </Pressable>}
+  </View>;
+  const cancel = <IconButton name="xmark" label="Close search" testID="cancel-search" onPress={close} />;
+  const bar = scoped ? <View style={[s.bar, vertical && s.rail, chatBar]}>{field}{cancel}</View> :
+    <Motion.View style={[s.searchRow, fieldStyle]} onAccessibilityEscape={active ? close : undefined}>
+      {field}
+      <Motion.View pointerEvents={active ? 'auto' : 'none'} aria-hidden={!active} style={[s.cancel, cancelStyle]}>
+        {cancel}
+      </Motion.View>
+    </Motion.View>;
+  const showFilters = scoped || filters || !!query || filter !== 'all';
+  const panel = <View pointerEvents={inline ? 'box-none' : 'auto'} style={inline ? s.inline : base.screen} onAccessibilityEscape={close}>
+    {scoped && bar}
+    {!inline && showFilters && <ScrollView horizontal {...noScrollIndicators} style={s.filterStrip} contentContainerStyle={s.filters}
       keyboardShouldPersistTaps="handled">
       {searchFilters.map(value => {
         if (scoped && (value === 'all' || value === 'chats')) return null;
@@ -291,7 +326,12 @@ export function SearchPanel(props: PanelProps) {
         </>;
       }} />)}
   </View>;
-  return scoped ? panel : <CodeClipboard colors={color} bottom={bottom + 12}>{panel}</CodeClipboard>;
+  return scoped ? panel : props.render({
+    // Focusing an empty field should move the existing chats, including
+    // pinned tiles, rather than replacing them with a new recents list.
+    field: bar, open: active, progress: props.progress,
+    results: active && showFilters && <CodeClipboard colors={color} bottom={bottom + 12}>{panel}</CodeClipboard>,
+  });
 }
 
 const useStyles = themedStyles(({ color }) => StyleSheet.create({
@@ -307,7 +347,8 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   field: { flex: 1, flexDirection: 'row', paddingLeft: 14, gap: 8, alignItems: 'center',
     borderRadius: actionSize / 2, backgroundColor: color.surface },
   input: { height: actionSize, flex: 1, paddingRight: 4, fontSize: 16, color: color.text },
-  cancel: { minHeight: actionSize, justifyContent: 'center' },
+  searchRow: { flex: 1, flexDirection: 'row' },
+  cancel: { position: 'absolute', top: 0, end: 0, width: actionSize, height: actionSize },
   // Keep the labels' intrinsic height. Only the results list should shrink when space is tight.
   filterStrip: { flexGrow: 0, flexShrink: 0 },
   filters: { paddingHorizontal: 12, paddingVertical: 8, gap: 2 },

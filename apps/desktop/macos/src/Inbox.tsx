@@ -1,4 +1,3 @@
-import { appInbox } from '../../../mobile/groups';
 import { appRoute } from '../../shared/botSurfaces';
 import type { SearchActions } from '../../shared/searchActions';
 import { pendingRequests, requestRowHeight, requestRowKey, withRequests, type RequestRow } from '../../shared/incoming';
@@ -20,7 +19,7 @@ import { BotDialogHost } from './BotMenu';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { searchCopy } from '../../shared/messageCopy';
-import { AccessibilityInfo, ActivityIndicator, Clipboard, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Clipboard, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { NodeUpdateControls } from '../../../mobile/screens/NodeUpdateControls';
 import { AnimationVisible } from '../../../mobile/animationVisibility';
@@ -35,7 +34,7 @@ import { discardDraft } from './attachmentIO';
 import { reportUpdateWork } from './updateGuard';
 import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { DraftQuality, type QualityChoice, type QualityRequest } from './DraftQuality';
-import { chatActivityAt, groupMemberProfile, inboxActivityAt, isGroupId } from '../../../mobile/groups';
+import { inboxContentAt, groupMemberProfile, isGroupId } from '../../../mobile/groups';
 import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { useChat } from '../../../mobile/chatContext';
 import type { Invitation } from '../../../mobile/contactLink';
@@ -63,7 +62,7 @@ import { emptyNotice } from '../../shared/transcript';
 import { inboxChats, inboxRow } from '../../shared/inbox';
 import { chatListKey, createChatListCursor } from '../../shared/chatListKeys';
 import { type MenuDestination, useMenuVisit } from '../../shared/useMenuVisit';
-import { accountNavigation, type AccountPanel, chatSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
+import { accountNavigation, type AccountPanel, chatSearchBar, inboxFilters, inboxSearchBar, filterLayout, inboxLayout, inboxWidthChanged, pinGrid,
   railWidth, rowHeight, sidebarWidth, splitSidebar, windowMode } from '../../shared/inboxLayout';
 import { ComposeSheet, PanelHeader } from './PanelHeader';
 import { isSettingsSection, settingsTitles } from '../../../mobile/settingsSections';
@@ -171,8 +170,8 @@ function ChatRow({ person, last, active, rail, select, tile, reduced, gridShift 
   const chat = useChat();
   const { setPinned, mutedUntil, setMutedUntil } = chat;
   const timestamp = useChatTimestamp();
-  const app = appInbox(chat, person.id);
-  const time = app ? timestamp(app.createdAt) : last && timestamp(chatActivityAt(last));
+  const contentAt = inboxContentAt(chat, person.id, last);
+  const time = contentAt ? timestamp(contentAt) : undefined;
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const menuId = 'chat-menu:' + React.useId();
@@ -317,6 +316,58 @@ async function releasePlayback() {
   await stopPlayback();
 }
 
+// Animate the space around a single field. Replacing the TextInput here would
+// lose AppKit's field editor, selection and any marked text mid-transition.
+function InboxSearchHeader({ active, reduced, inset, heading, field, close }: {
+  active: boolean; reduced: boolean; inset: Animated.Value; heading: React.ReactNode; field: React.ReactNode;
+  close: () => void;
+}) {
+  const c = useColors();
+  const { height, heading: travel, gap, duration } = inboxSearchBar;
+  const [progress] = useState(() => new Animated.Value(active ? 1 : 0));
+  const [settled, setSettled] = useState<boolean | null>(active);
+  const previous = useRef(active);
+  useLayoutEffect(() => {
+    // A returning list can be 52pt taller until its heading settles. Keep the
+    // last scroll offset reachable even when AppKit lays out the footer first.
+    if (active) inset.setValue(travel);
+    const finish = () => {
+      if (!active) inset.setValue(0);
+      setSettled(active);
+    };
+    const toValue = active ? 1 : 0;
+    if (reduced || previous.current === active) {
+      progress.setValue(toValue);
+      finish();
+    } else {
+      setSettled(null);
+      Animated.timing(progress, { toValue, duration, easing: Easing.out(Easing.cubic),
+        useNativeDriver: false }).start(({ finished }) => { if (finished) finish(); });
+    }
+    previous.current = active;
+    return () => progress.stopAnimation();
+  }, [active, reduced, progress, inset, travel, duration]);
+  const slide = (start: number, end: number) =>
+    progress.interpolate({ inputRange: [0, 1], outputRange: [start, end] });
+  return <View style={{ paddingTop: gap }}>
+    <Animated.View pointerEvents={active ? 'none' : 'auto'} accessibilityElementsHidden={active}
+      style={{ height: slide(travel, 0), justifyContent: 'center',
+        opacity: progress.interpolate({ inputRange: [0, 0.6, 1], outputRange: [1, 0, 0] }), overflow: 'hidden' }}>
+      {(!active || settled !== true) && <View style={[s.row, { height: travel, paddingBottom: gap, paddingHorizontal: 12 }]}>{heading}</View>}
+    </Animated.View>
+    <View style={[s.row, { paddingHorizontal: 12, paddingBottom: gap, gap: 0 }]}>
+      {field}
+      <Animated.View pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+        style={{ width: slide(0, height + gap), opacity: progress, overflow: 'hidden' }}>
+        {(active || settled !== false) && <GlassButton label="Close search" onPress={close} radius={height / 2}
+          enableFocusRing={false} style={{ marginLeft: gap, width: height, height }}>
+          <Glyph name="xmark" color={c.primary} size={15} />
+        </GlassButton>}
+      </Animated.View>
+    </View>
+  </View>;
+}
+
 export function Inbox({ focused, invitation, dismiss }: {
   focused: boolean; invitation: Invitation | null; dismiss: () => void;
 }) {
@@ -383,6 +434,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const [jump, setJump] = useState<{ peer: string; message: Message; media?: boolean }>();
   const [stale, setStale] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [searchInset] = useState(() => new Animated.Value(0));
+  const [expandedFilters, setExpandedFilters] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   // Back and Tab set the starting point for the next arrow. They should
   // never recenter the list or arm Return by themselves.
@@ -524,7 +577,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const visit = useMemo(() => Symbol(), [panel, selected, invitation]);
   const navigation = useRef(visit);
   useLayoutEffect(() => { navigation.current = visit; }, [visit]);
-  const { latest, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
+  const { latest, activityAt, favorites, sorted } = useMemo(() => inboxChats(contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI),
     [contacts, messages, chat.pinned, account.id, chat.composerDrafts, chat.botUI]);
   const recent = useMemo(() => sorted.map(person => ({
     key: person.id, person, title: person.name, snippet: '',
@@ -570,6 +623,7 @@ export function Inbox({ focused, invitation, dismiss }: {
 
   const stopSearch = useCallback(() => {
     search.current?.blur();
+    setExpandedFilters(false);
     setSearching(false);
     setStale(false);
     setScope(undefined);
@@ -592,19 +646,20 @@ export function Inbox({ focused, invitation, dismiss }: {
       conversation.current?.focus();
     }
   }
+  function cancelSearch() {
+    // Cancelling search is not a selection. Restore the sidebar, even
+    // when the search list temporarily replaced the compact rail.
+    setRevealChat(undefined);
+    if (current && mode === 'compact' && !hidden) setRestoreRail(true);
+    stopSearch();
+    conversation.current?.focus();
+  }
   function clearSearch() {
     if (query) changeSearch('');
     else if (scope) return closeFind();
     else if (filter !== 'all') changeSearch('', 'all');
-    else {
-      // Cancelling search is not a selection. Restore the sidebar, even
-      // when the search list temporarily replaced the compact rail.
-      setRevealChat(undefined);
-      if (current && mode === 'compact' && !hidden) setRestoreRail(true);
-      stopSearch();
-      conversation.current?.focus();
-      return;
-    }
+    else if (expandedFilters) setExpandedFilters(false);
+    else return cancelSearch();
     focusSearch();
   }
   function showMenu(returning?: MenuDestination) {
@@ -850,10 +905,10 @@ export function Inbox({ focused, invitation, dismiss }: {
   const cancelPinDrag = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { if (!focused) cancelPinDrag.current?.(); }, [focused]);
   const normal = useMemo(() => {
-    const chats = withNews(recent.slice(favorites.length), news.latest, row => inboxActivityAt(row.person, latest));
+    const chats = withNews(recent.slice(favorites.length), news.latest, row => activityAt(row.person));
     const unpinned = withRequests(chats, incoming);
     return favorites.length ? [{ key: 'pins', tiles: favorites }, ...unpinned] : unpinned;
-  }, [favorites, recent, latest, news.latest, incoming]);
+  }, [favorites, recent, activityAt, news.latest, incoming]);
   const order = useMemo(() => normal.flatMap(row => 'tiles' in row ? row.tiles.map(p => p.id) : row.key), [normal]);
   // Focus the list itself, never a window-wide key monitor. AppKit keeps
   // routing typing, composition and shortcuts to the actual first responder.
@@ -1089,61 +1144,58 @@ export function Inbox({ focused, invitation, dismiss }: {
         <Glyph name="chevron.down" size={13} color={c.primary} />
       </Button>
     </View>;
-    return <View style={floating ? [StyleSheet.absoluteFill, { top: titleBar, bottom: transcript ? undefined : 0,
-      backgroundColor: transcript ? 'transparent' : c.panel }] :
-      [{ backgroundColor: c.panel, paddingTop: titleBar, borderRightColor: c.line, borderRightWidth: StyleSheet.hairlineWidth },
-        rail ? { width: railWidth } : layout === 'list' ? s.fill : splitSidebar]}>
-      <View style={[s.row, { paddingHorizontal: floating ? chatSearchBar.margin : 12, paddingVertical: floating ? 5 : 8, gap: 10 },
-        rail && { flexDirection: 'column' }]}>
-        {!floating && <MenuButton expanded={!!menu} show={showMenu} />}
-        {rail ? <GlassButton label={hint?.title ? 'Search chats, ' + hint.title : 'Search chats'} onPress={() => find()} style={{ height: 36, width: 36, borderRadius: 18 }}>
-          <Glyph name="magnifyingglass" color={c.primary} size={16} />
-          {hint && <ConnectionHint status={hint} rail reduced={reduced} />}
-        </GlassButton> : <Glass radius={floating ? 18 : 16} style={[s.row, s.fill,
-          { height: floating ? chatSearchBar.height : 32, paddingHorizontal: 10, gap: 6 }]}>
-          {/* AppKit drops the field editor's vertical inset when Clear changes its width.
-              Center one unpadded line and keep the whole glass surface clickable. */}
-          <MacPressable accessible={false} focusable={false} onPress={() => search.current?.focus()}
-            style={[StyleSheet.absoluteFill, { cursor: 'text' }]} />
-          <View pointerEvents="none">
-            <Glyph name="magnifyingglass" color={searchFocused ? c.primary : c.muted} size={13} />
-          </View>
-          <Field ref={visible ? search : null} style={{ flex: 1, height: 16,
-            paddingTop: 0, paddingBottom: 0, paddingHorizontal: 0, backgroundColor: 'transparent',
-            borderWidth: 0 }} placeholderTextColor={hint?.title ? 'transparent' : c.muted}
-            placeholder={scope ? 'Search this chat' : 'Search'} accessibilityLabel={scope ? 'Search this chat' : 'Search chats'} value={query}
-            onFocus={() => { setSearchFocused(true); setSearching(true); }}
-            onBlur={() => setSearchFocused(false)}
-            onChangeText={text => { changeSearch(text); setSearching(true); }}
-            keyDownEvents={resultKeys}
-            onKeyDown={({ nativeEvent: e }) => {
-              if (refreshing || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
-              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-              if (scope) return e.key === 'ArrowUp' ? scoped.older() : scoped.newer();
-              const next = highlighted + (e.key === 'ArrowDown' ? 1 : -1);
-              if (rows[next]) setHighlight(rows[next].key);
-              if (more && next >= rows.length - 2) loadMore();
-            }}
-            submitBehavior="submit"
-            onSubmitEditing={() => {
-              if (scope && !scoped.list) scoped.older();
-              else if (rows[highlighted]) choose(rows[highlighted]);
-            }} />
-          {hint && <ConnectionHint status={hint} reduced={reduced} />}
-          {showFilters && (!floating || !!query) &&
-            <Button label={query ? 'Clear search' : 'Cancel search'}
-              onPress={clearSearch} style={{ paddingHorizontal: 0 }}>
-              <View pointerEvents="none">
-                <Glyph name="xmark.circle.fill" color={c.muted} size={14} />
-              </View>
-            </Button>}
-        </Glass>}
-        {floating ? <GlassButton toolbarButton label="Close search" onPress={closeFind} style={{ width: 36, height: 36, borderRadius: 18 }}>
-          <Glyph name="xmark" color={c.primary} size={14} />
-        </GlassButton> : !rail && compose}
-      </View>
-      {transcript ? <Glass style={{ marginHorizontal: chatSearchBar.margin, paddingHorizontal: 10 }}>{arrows}</Glass> : <>
-      {showFilters && <View style={{ paddingHorizontal: 10, paddingBottom: 6, gap: 5 }}>
+    const globalSearchBar = !floating && !rail && !scope;
+    const fieldHeight = globalSearchBar ? inboxSearchBar.height : floating ? chatSearchBar.height : 32;
+    const field =
+      <Glass radius={fieldHeight / 2} style={[s.row, s.fill,
+        { height: fieldHeight, paddingHorizontal: globalSearchBar ? 13 : 10, gap: globalSearchBar ? 8 : 6 }]}>
+        {/* AppKit drops the field editor's vertical inset when Clear changes its width.
+            Center one unpadded line and keep the whole glass surface clickable. */}
+        <MacPressable accessible={false} focusable={false} onPress={() => search.current?.focus()}
+          style={[StyleSheet.absoluteFill, { cursor: 'text' }]} />
+        <View pointerEvents="none">
+          <Glyph name="magnifyingglass" color={searchFocused ? c.primary : c.muted} size={globalSearchBar ? 15 : 13} />
+        </View>
+        <Field ref={visible ? search : null} style={{ flex: 1, height: globalSearchBar ? 18 : 16,
+          fontSize: globalSearchBar ? 14 : 13,
+          paddingTop: 0, paddingBottom: 0, paddingHorizontal: 0, backgroundColor: 'transparent',
+          borderWidth: 0 }} placeholderTextColor={hint?.title ? 'transparent' : c.muted}
+          placeholder={scope ? 'Search this chat' : 'Search'} accessibilityLabel={scope ? 'Search this chat' : 'Search chats'} value={query}
+          onFocus={() => { setSearchFocused(true); setSearching(true); }}
+          onBlur={() => setSearchFocused(false)}
+          onChangeText={text => { changeSearch(text); setSearching(true); }}
+          keyDownEvents={resultKeys}
+          onKeyDown={({ nativeEvent: e }) => {
+            if (refreshing || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            if (scope) return e.key === 'ArrowUp' ? scoped.older() : scoped.newer();
+            const next = highlighted + (e.key === 'ArrowDown' ? 1 : -1);
+            if (rows[next]) setHighlight(rows[next].key);
+            if (more && next >= rows.length - 2) loadMore();
+          }}
+          submitBehavior="submit"
+          onSubmitEditing={() => {
+            if (scope && !scoped.list) scoped.older();
+            else if (rows[highlighted]) choose(rows[highlighted]);
+          }} />
+        {hint && <ConnectionHint status={hint} reduced={reduced} />}
+        {globalSearchBar && showFilters && !query && filter === 'all' &&
+          <MacPressable accessibilityRole="button" accessibilityLabel="Search filters" focusable
+            accessibilityState={{ expanded: expandedFilters }} highlight={c.selection}
+            style={[s.center, { width: 30, height: 30, borderRadius: 15, cursor: 'pointer' }]}
+            onPress={() => { setExpandedFilters(!expandedFilters); focusSearch(); }}>
+            <Glyph name="line.3.horizontal.decrease.circle" color={expandedFilters ? c.primary : c.muted} size={17} />
+          </MacPressable>}
+        {showFilters && ((!globalSearchBar && !floating) || !!query) &&
+          <Button label={query ? 'Clear search' : 'Cancel search'}
+            onPress={clearSearch} style={{ paddingHorizontal: 0 }}>
+            <View pointerEvents="none">
+              <Glyph name="xmark.circle.fill" color={c.muted} size={14} />
+            </View>
+          </Button>}
+      </Glass>;
+    const categories = showFilters && (!globalSearchBar || inboxFilters(query, filter, expandedFilters)) &&
+      <View style={{ paddingHorizontal: 10, paddingBottom: 6, gap: 5 }}>
         {!!scope && <Button label="Search all chats" style={{ flexDirection: 'row', gap: 6, alignSelf: 'flex-start',
           maxWidth: '100%', borderRadius: 15, backgroundColor: c.selection }}
           onPress={() => find()}>
@@ -1166,7 +1218,28 @@ export function Inbox({ focused, invitation, dismiss }: {
         </View>
         {arrows}
         {stale && !scope && <Note>That result is no longer available.</Note>}
+      </View>;
+    return <View style={floating ? [StyleSheet.absoluteFill, { top: titleBar, bottom: transcript ? undefined : 0,
+      backgroundColor: transcript ? 'transparent' : c.panel }] :
+      [{ backgroundColor: c.panel, paddingTop: titleBar, borderRightColor: c.line, borderRightWidth: StyleSheet.hairlineWidth },
+        rail ? { width: railWidth } : layout === 'list' ? s.fill : splitSidebar]}>
+      {globalSearchBar ? <InboxSearchHeader active={showFilters} inset={searchInset} reduced={reduced} close={cancelSearch}
+        heading={<><MenuButton expanded={!!menu} show={showMenu} />
+          <Text accessibilityRole="header" style={[s.fill, { textAlign: 'center', fontWeight: '600', fontSize: 16, color: c.text }]}>Chats</Text>
+          {compose}</>} field={field} /> :
+      <View style={[s.row, { paddingHorizontal: floating ? chatSearchBar.margin : 12, paddingVertical: floating ? 5 : 8, gap: 10 },
+        rail && { flexDirection: 'column' }]}>
+        {!floating && <MenuButton expanded={!!menu} show={showMenu} />}
+        {rail ? <GlassButton label={hint?.title ? 'Search chats, ' + hint.title : 'Search chats'} onPress={() => find()} style={{ height: 36, width: 36, borderRadius: 18 }}>
+          <Glyph name="magnifyingglass" color={c.primary} size={16} />
+          {hint && <ConnectionHint status={hint} rail reduced={reduced} />}
+        </GlassButton> : field}
+        {floating ? <GlassButton toolbarButton label="Close search" onPress={closeFind} style={{ width: 36, height: 36, borderRadius: 18 }}>
+          <Glyph name="xmark" color={c.primary} size={14} />
+        </GlassButton> : !rail && compose}
       </View>}
+      {transcript ? <Glass style={{ marginHorizontal: chatSearchBar.margin, paddingHorizontal: 10 }}>{arrows}</Glass> : <>
+      {categories}
       {signIn.entryVisible && <SignInEntry {...signInEntry} rail={rail} />}
       <View style={s.fill} ref={visible ? listFocus : null} focusable={visible && browse} enableFocusRing={false}
         onBlur={event => { if (visible && event.target === event.currentTarget) cursor.clear(); }}
@@ -1238,7 +1311,9 @@ export function Inbox({ focused, invitation, dismiss }: {
           gridShift={!rail && !chat.pinsAsRows && !showFilters && favorites.length % columns === 0 ? tileHeight : 0}
           active={page !== 'news' && page !== 'requests' && (rail ? selected : active) === item.key} select={() => select(item.person.id, 'row')} />}
         onEndReached={showResults && more ? loadMore : undefined} onEndReachedThreshold={0.5}
-        ListFooterComponent={<><OverlayScroller />{showResults && data.length > 0 && (
+        ListFooterComponent={<><OverlayScroller />
+          {globalSearchBar && !showFilters && <Animated.View style={{ height: searchInset }} />}
+          {showResults && data.length > 0 && (
           showProgress ? <View style={s.center}><Note>Searching…</Note></View> :
             more && !loading && <Button label="Show more" onPress={loadMore} />)}</>}
         ListEmptyComponent={rail || !emptyLabel ? null : <View style={{ padding: 12 }}>

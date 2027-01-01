@@ -95,11 +95,10 @@ function Entry({ bot, view, block, bottom = 0 }: Props & { block: Catalog }) {
           focusable={!disabled} disabled={disabled} onPress={() => send(item.value)}
           style={({ pressed }) => ({ width: cell, minHeight: 87, padding: 7, alignItems: 'center', gap: 3,
             justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? c.selection : c.surface })}>
-          {item.mask ? <View pointerEvents="none"><Image accessible={false} fadeDuration={0}
-            source={{ uri: tileMaskUri(item.mask, c.primary) }} style={{ width: 34, height: 34 }} /></View>
-            : <Text accessible={false} style={{ fontSize: 25, color: c.primary, fontWeight: '500' }}>
-              {item.custom ? '+' : Array.from(item.label)[0]?.toUpperCase()}
-            </Text>}
+          {item.mask || item.image ? <View pointerEvents="none"><Image accessible={false} fadeDuration={0}
+            source={{ uri: item.mask ? tileMaskUri(item.mask, c.primary) : 'data:image/jpeg;base64,' + item.image }}
+            style={{ width: 34, height: 34, borderRadius: item.mask ? 0 : 7 }} /></View>
+            : <Text accessible={false} numberOfLines={1} style={{ fontSize: 25, color: c.primary, fontWeight: '500' }}>{item.icon}</Text>}
           <Text style={{ textAlign: 'center', color: c.text, fontSize: size - 1, fontWeight: '600' }}>{item.label}</Text>
           {!!(item.amount || item.detail) && <Text style={{ textAlign: 'center', fontSize: size - 2, color: c.muted }}>
             {item.amount || item.detail}

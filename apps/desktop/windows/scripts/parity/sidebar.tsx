@@ -78,6 +78,26 @@ async function exercise() {
       next.getBoundingClientRect().bottom > list().getBoundingClientRect().bottom + 1) {
     throw Error('ArrowDown did not reveal the next chat');
   }
+
+  // Cancelling at the end must not clamp the offset to the temporarily taller viewport.
+  const field = document.querySelector<HTMLInputElement>('.win-search input')!;
+  const settleSearch = async () => {
+    await settle();
+    const sidebar = list().closest('.win-sidebar')!;
+    await Promise.all(sidebar.getAnimations().map(animation => animation.finished));
+  };
+  await settleSearch();
+  list().scrollTop = list().scrollHeight;
+  await settle();
+  const end = list().scrollTop;
+  field.focus();
+  await settleSearch();
+  if (document.activeElement !== field || document.querySelector('.win-filters')) {
+    throw Error('Empty search must retain focus and leave space for Chats');
+  }
+  key('Escape');
+  await settleSearch();
+  if (list().scrollTop !== end) throw Error('Closing search moved the end of the list');
 }
 
 Object.assign(window, { verifySidebar: exercise });

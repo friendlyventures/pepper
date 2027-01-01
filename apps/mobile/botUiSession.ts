@@ -86,6 +86,8 @@ function snapshot(value: unknown, feedback?: Map<string, BotFeedback>): Snapshot
         (v.supportsAppOnly && (v.private || v.surface !== 'tab')) ||
         (v.appOnly && (!v.supportsAppOnly || !v.approved)) ||
         ids.has(v.id) || !['tab', 'message', 'keyboard'].includes(v.surface) || !count(v.created) || !count(v.revision) ||
+        (v.alertAt !== undefined && !count(v.alertAt)) ||
+        (v.interactedAt !== undefined && !count(v.interactedAt)) ||
         ((v.direct !== undefined || v.createdMs !== undefined) &&
           (v.direct !== true || v.surface !== 'message' || v.private || v.archive || v.noticeFor !== undefined ||
             !v.approved || !count(v.createdMs) || Math.floor(v.createdMs / 1000) !== v.created)) ||
@@ -152,6 +154,30 @@ function targets(directory: Person[], account: string) {
   return result;
 }
 
+// A legacy node reports the alert flags but not the event time. Remember
+// creation time once observed, alongside this view in the paired cache.
+// A replacement grant or a restored older snapshot starts with no history.
+function sameActivityScope(old: BotView, view: BotView) {
+  return old.id === view.id && old.botId === view.botId && old.viewId === view.viewId &&
+    old.surface === view.surface && old.private === view.private && old.approved && view.approved && !old.archive && !view.archive &&
+    old.groupAppRevision === view.groupAppRevision && old.instanceOf === view.instanceOf &&
+    old.noticeFor === view.noticeFor && old.direct === view.direct && !!old.appOnly === !!view.appOnly &&
+    old.created === view.created && old.createdMs === view.createdMs && old.revision <= view.revision;
+}
+
+function observedAlertAt(view: BotView, old: BotView | undefined, page: Snapshot, prior?: Snapshot) {
+  if (view.alertAt !== undefined || !view.approved || view.archive || view.surface === 'keyboard' ||
+      (view.private && !view.noticeFor)) return view.alertAt;
+  if (old?.alertAt !== undefined && prior && prior.revision <= page.revision && prior.ack <= page.ack &&
+      sameActivityScope(old, view)) {
+    if (!view.noticeFor) return old.alertAt;
+    const before = targetOf(old, prior.views);
+    const after = targetOf(view, page.views);
+    if (before && after && sameActivityScope(before, after)) return old.alertAt;
+  }
+  if (view.notify || view.unread) return view.createdMs ?? view.created * 1000;
+}
+
 // A DM block removes private replies but leaves the bot in the group.
 // Apply to restored data as well as network responses before caching either.
 function restrict(p: Peer, page: Snapshot) {
@@ -165,12 +191,13 @@ function restrict(p: Peer, page: Snapshot) {
   const previous = new Map(p.page?.views.map(v => [v.id, v]));
   page.views = page.views.map(v => {
     const old = previous.get(v.id);
+    const alertAt = observedAlertAt(v, old, page, p.page);
     // Never accept a caller-supplied form key. Identical repaints preserve
     // input focus, but all actions and receipts use the latest revision.
     const unchanged = old && old.botId === v.botId && old.viewId === v.viewId && old.surface === v.surface &&
       old.private === v.private && old.approved === v.approved && !!old.appOnly === !!v.appOnly &&
       JSON.stringify(old.blocks) === JSON.stringify(v.blocks);
-    return { ...v, canApprove: v.surface === 'tab' && v.canApprove && (p.group ? p.creator : !v.appOnly),
+    return { ...v, ...(alertAt !== undefined && { alertAt }), canApprove: v.surface === 'tab' && v.canApprove && (p.group ? p.creator : !v.appOnly),
       contentVersion: unchanged ? old.contentVersion ?? old.revision : v.revision };
   });
   if (app) {

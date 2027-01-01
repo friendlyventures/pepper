@@ -23,6 +23,10 @@ export type BotView = {
   contentVersion?: number;
   /** Unix seconds, anchored to first publication. */
   created: number;
+  // Account time in milliseconds of the last notifying publication, even after read.
+  alertAt?: number;
+  /** Last accepted action by this account, in milliseconds. Independent of unread. */
+  interactedAt?: number;
   /** Node-issued marker for a scoped, non-archived card in this bot's DM. */
   direct?: true;
   /** Direct cards can arrive in the same second as their triggering DM. */
