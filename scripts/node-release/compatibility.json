@@ -1,5 +1,5 @@
 {
-  "version": "1.1.23",
+  "version": "1.1.24",
   "minimum": "0.66.0",
-  "notes": "A new alert can move an app to the top of Chats even when it updates an existing card. Reading the alert clears the badge and keeps the app in place."
+  "notes": "Adding an item to a shared list or using another app action moves that conversation up on your devices. It leaves unread counts and pins alone."
 }

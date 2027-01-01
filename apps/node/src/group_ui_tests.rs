@@ -93,7 +93,7 @@ fn group_ui_authorized_callbacks_private_replies_and_rejoin() -> Result<()> {
     assert_eq!(frame["actionId"], "vote");
     host.ack_ui_action(&session, from_value(frame["eventId"].clone())?)?;
     host.apply_group_batch(g, actor, page)?;
-    member.ui_delivered(g, req)?;
+    member.ui_delivered(g, req, true)?;
     assert!(host.next_ui_action(bot)?.is_none());
 
     let reply = json!({"surface":"message","title":"Receipt","fallback":"Recorded","id":"receipt",
@@ -391,6 +391,10 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
             .as_object_mut()
             .unwrap()
             .remove("ui_activity");
+        hello["Progress"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ui_action_receipts");
         Ok(to_value(
             from.group_batch(g, to.account.id, from_value(hello)?)?.0,
         )?)
@@ -418,17 +422,45 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
     let tap = from_value(
         json!({"action":"invoke","peer":g,"id":id,"revision":1,"actionId":"details","fields":{},"requestId":req}),
     )?;
-    member.bot_ui_request(&phone, tap)?;
+    let laptop = member.test_device()?;
+    let prior = member.sync_device(&laptop, 0)?;
+    let pending = member.bot_ui_request(&phone, tap)?;
+    assert!(pending["views"][0].get("interactedAt").is_none());
     let old = legacy(&member, &host)?;
     assert!(old["ui"]["Action"].get("seen_cursor").is_none());
+    assert!(old["ui"]["Action"].get("receipt").is_none());
     assert_eq!(old["ui"]["Action"]["invoke"]["requestId"], json!(req));
     let action = exchange(&member, &host, g)?;
     let mut wrong = to_value(&action)?;
     wrong["ui"]["Action"]["seen_cursor"] = json!(8);
-    host.apply_group_batch(g, actor, from_value(wrong)?)?;
+    assert!(!host.receive_group(g, actor, from_value(wrong)?)?);
     assert!(host.next_ui_action(bot)?.is_none());
-    host.apply_group_batch(g, actor, action)?;
-    member.ui_delivered(g, req)?;
+    assert!(host.receive_group(g, actor, action.clone())?);
+    // Response lost on the first exchange. Only the actor stores a time.
+    let accepted = host.receive_group(g, actor, action)?;
+    assert!(accepted);
+    member.ui_delivered(g, req, accepted)?;
+    let after = member.sync_device(&laptop, 0)?;
+    assert_eq!(after.cursor, prior.cursor);
+    assert_ne!(after.bot_ui_revision, prior.bot_ui_revision);
+    let own = member.ui_device_views(g)?[0].clone();
+    let at = own["interactedAt"].as_i64().unwrap();
+    assert!(at > 0);
+    assert_eq!(own["unread"], false);
+    assert!(own.get("alertAt").is_none());
+    assert!(host.ui_device_views(g)?[0].get("interactedAt").is_none());
+    assert!(other.ui_device_views(g)?[0].get("interactedAt").is_none());
+    assert_eq!(before, to_value(member.group_summary(creator, &hello(g))?)?);
+    member.ui_delivered(g, req, true)?;
+    let retry = from_value(
+        json!({"action":"invoke","peer":g,"id":id,"revision":1,"actionId":"details","fields":{},"requestId":req}),
+    )?;
+    member.bot_ui_request(&phone, retry)?;
+    assert!(exchange(&member, &host, g)?.ui_request().is_none());
+    assert_eq!(
+        member.sync_device(&laptop, 0)?.bot_ui_revision,
+        after.bot_ui_revision
+    );
     let frame = host.next_ui_action(bot)?.unwrap();
     assert_eq!(frame["seenCursor"], 7);
     let target = frame["actorGrant"].as_str().unwrap();
@@ -456,6 +488,10 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
     member.apply_group_batch(g, creator, delayed.clone())?;
     let views = member.ui_device_views(g)?;
     let alert = views.iter().find(|v| v["noticeFor"] == "sales").unwrap();
+    assert_eq!(
+        views.iter().find(|v| v["id"] == id).unwrap()["interactedAt"],
+        at
+    );
     assert_eq!(alert["private"], true);
     assert_eq!(alert["notify"], true);
     assert!(alert["alertAt"].as_i64().unwrap() > 0);
@@ -476,6 +512,7 @@ fn group_ui_activity_is_private_until_tap_and_notices_follow_the_live_tab() -> R
     member.apply_group_batch(g, creator, delayed)?;
     assert!(exchange(&member, &host, g)?.ui_request().is_none());
     assert_eq!(member.ui_replicas(g)?.len(), 1);
+    assert!(member.ui_device_views(g)?[0].get("interactedAt").is_none());
     assert_eq!(count(&member, g)?, history);
     Ok(())
 }
@@ -719,7 +756,7 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     assert!(member.ui_remote_invoke(g, edit(2)?).is_err());
     member.ui_remote_invoke(g, edit(1)?)?;
     host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
-    member.ui_delivered(g, edit_id)?;
+    member.ui_delivered(g, edit_id, true)?;
     let edited = host.next_ui_action(bot)?.unwrap();
     assert_eq!(edited["viewId"], "park");
     assert_eq!(edited["actionId"], "qty.1");
@@ -731,7 +768,7 @@ fn group_app_instances_keep_separate_identity_and_private_feedback() -> Result<(
     )?;
     member.ui_remote_invoke(g, tap)?;
     host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
-    member.ui_delivered(g, req)?;
+    member.ui_delivered(g, req, true)?;
     let frame = host.next_ui_action(bot)?.unwrap();
     assert_eq!(frame["viewId"], "park");
     assert_eq!(frame["fields"], json!({"items":"4 pears"}));
@@ -877,7 +914,7 @@ fn shared_changes_debounce_by_grant_without_posting() -> Result<()> {
             transfer(&host, &member, g)?;
             member.ui_remote_invoke(g, action)?;
             host.apply_group_batch(g, actor, exchange(&member, &host, g)?)?;
-            member.ui_delivered(g, req)?;
+            member.ui_delivered(g, req, true)?;
         }
         let frame = host.next_ui_action(bot)?.unwrap();
         Ok(from_value(frame["eventId"].clone())?)
@@ -1036,5 +1073,134 @@ fn shared_changes_debounce_by_grant_without_posting() -> Result<()> {
     assert_eq!(pending()?, 0);
     transfer(&host, &member, g)?;
     assert!(member.ui_device_views(g)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn forwarded_app_interaction_waits_for_acceptance_and_stays_local() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = Store::open(&root.path().join("creator"), Some("Creator"))?;
+    let mut member = Store::open(&root.path().join("member"), Some("Member"))?;
+    let (_, session) = test_group_bot(&mut host, root.path())?;
+    let bot = session.id;
+    let actor = member.account.id;
+    pair(&host, &member)?;
+    let g = host.create_group(Some("Shared"), &[actor])?;
+    join(&mut host, &mut member, &g)?;
+    host.confirm_group_bot(&g, bot, Uuid::new_v4())?;
+    let (grant, _) = host.posting_seat(&g, bot)?.unwrap();
+    let dest = host.set_group_posting(&g, bot, grant, true, None)?.unwrap();
+    let mut tab = json!({"id":"list","surface":"tab","title":"List","fallback":"List",
+        "blocks":[{"type":"button","label":"Add","actionId":"add"}]});
+    host.publish_ui(&session, &"a".repeat(64), &dest, &tab, false)?;
+    let id = host.ui_device_views(&g)?[0]["id"].clone();
+    let admin = host.test_device()?;
+    host.bot_ui_request(
+        &admin,
+        from_value(json!({"action":"approve","peer":g,"id":id,"enabled":true}))?,
+    )?;
+    transfer(&host, &member, &g)?;
+    let phone = member.test_device()?;
+    let laptop = member.test_device()?;
+    let tap = |request, revision| {
+        from_value(json!({"action":"invoke","peer":g,"id":id,
+        "actionId":"add","requestId":request,"revision":revision,"fields":{}}))
+    };
+
+    // A creator shopping in their own group gets the clock in this reply.
+    // Even the next full projection must not share it with the other member.
+    let local = host.bot_ui_request(&admin, tap(Uuid::new_v4(), 1)?)?;
+    let local_at = local["views"][0]["interactedAt"].as_i64().unwrap();
+    assert_eq!(local["views"][0]["unread"], false);
+    assert_eq!(local["views"][0]["notify"], false);
+
+    // The actor can be one repaint behind the creator. Transport succeeds
+    // but a rejected action must not move the conversation.
+    let stale = Uuid::new_v4();
+    member.bot_ui_request(&phone, tap(stale, 1)?)?;
+    let delayed = exchange(&member, &host, &g)?;
+    tab["title"] = json!("New list");
+    host.publish_ui(&session, &"b".repeat(64), &dest, &tab, false)?;
+    let accepted = host.receive_group(&g, actor, delayed)?;
+    assert!(!accepted);
+    member.ui_delivered(&g, stale, accepted)?;
+    assert!(member.ui_device_views(&g)?[0].get("interactedAt").is_none());
+    transfer(&host, &member, &g)?;
+
+    assert!(member.ui_device_views(&g)?[0].get("interactedAt").is_none());
+
+    // Even a late positive acknowledgement cannot date an expired action.
+    let expired = Uuid::new_v4();
+    member.bot_ui_request(&phone, tap(expired, 2)?)?;
+    member
+        .db
+        .execute("UPDATE group_ui_submissions SET created=created-61000", [])?;
+    member.ui_delivered(&g, expired, true)?;
+    assert!(member.ui_device_views(&g)?[0].get("interactedAt").is_none());
+
+    // A quiet update can arrive ahead of a positive receipt for that view.
+    let req = Uuid::new_v4();
+    member.bot_ui_request(&phone, tap(req, 2)?)?;
+    let retry = exchange(&member, &host, &g)?;
+    let accepted = host.receive_group(&g, actor, exchange(&member, &host, &g)?)?;
+    assert!(accepted);
+    tab["title"] = json!("Shopping");
+    host.publish_ui(&session, &"c".repeat(64), &dest, &tab, false)?;
+    transfer(&host, &member, &g)?;
+    // The first response was lost. A retry after the view changed must
+    // confirm the original acceptance without queuing a second event.
+    let replayed = host.receive_group(&g, actor, retry)?;
+    assert!(replayed);
+    let copies: i64 = host.db.query_row(
+        "SELECT count(*) FROM bot_ui_actions WHERE actor=? AND request=?",
+        params![actor.to_string(), req.to_string()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(copies, 1);
+    member.ui_delivered(&g, req, replayed)?;
+    let first = member.ui_device_views(&g)?[0]["interactedAt"]
+        .as_i64()
+        .unwrap();
+
+    assert_eq!(host.ui_device_views(&g)?[0]["interactedAt"], local_at);
+
+    // Exercise the two-byte acceptance response on an isolated loopback relay.
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new(([127, 0, 0, 1], 0)));
+    let relay = Server::spawn(config).await?;
+    let relays = Relays::configured(vec![
+        format!("http://{}", relay.http_addr().unwrap()).parse()?,
+    ])
+    .unwrap();
+    let creator = Participant::start(host, &relays).await?;
+    let shopper = Participant::start(member, &relays).await?;
+    let action = tap(Uuid::new_v4(), 3)?;
+    shopper
+        .db
+        .run(move |s| s.bot_ui_request(&phone, action))
+        .await?;
+    let received = timeout(Duration::from_secs(12), async {
+        loop {
+            let sync = from_value(json!({"action":"sync","peer":g}))?;
+            let token = laptop.clone();
+            let page = shopper
+                .db
+                .run(move |s| s.bot_ui_request(&token, sync))
+                .await?;
+            if page["views"][0]["interactedAt"]
+                .as_i64()
+                .is_some_and(|t| t > first)
+            {
+                assert_eq!(page["views"][0]["unread"], false);
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    shopper.stop().await;
+    creator.stop().await;
+    relay.shutdown().await?;
+    received??;
     Ok(())
 }

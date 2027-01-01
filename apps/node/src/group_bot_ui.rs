@@ -29,6 +29,8 @@ pub(super) enum Page {
         invoke: Invoke,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen_cursor: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        receipt: bool,
     },
 }
 
@@ -204,7 +206,24 @@ impl Store {
             Denied::Invalid
         );
         let request = action.request_id.to_string();
-        tx.execute("DELETE FROM group_ui_actions WHERE expires<=?", [now()])?;
+        let at = now();
+        let payload = digest(body.as_bytes());
+        tx.execute(
+            "DELETE FROM group_ui_submissions WHERE created<=?",
+            [at - 86_400_000],
+        )?;
+        if let Some(prior) = tx
+            .query_row(
+                "SELECT payload FROM group_ui_submissions WHERE group_id=? AND request=?",
+                params![g, request],
+                |r| r.get::<_, Hash>(0),
+            )
+            .optional()?
+        {
+            ensure!(prior == payload, Denied::Conflict);
+            return Ok(());
+        }
+        tx.execute("DELETE FROM group_ui_actions WHERE expires<=?", [at])?;
         if let Some(old) = tx
             .query_row(
                 "SELECT body FROM group_ui_actions WHERE group_id=? AND request=?",
@@ -223,7 +242,12 @@ impl Store {
             );
             tx.execute(
                 "INSERT INTO group_ui_actions VALUES(?,?,?,?,?)",
-                params![g, request, grant.to_string(), body, now() + 60_000],
+                params![g, request, grant.to_string(), body, at + 60_000],
+            )?;
+            tx.execute(
+                "INSERT INTO group_ui_submissions(group_id,request,grant,id,payload,created)
+                 VALUES(?,?,?,?,?,?)",
+                params![g, request, grant.to_string(), action.id, payload, at],
             )?;
             if let Some(cursor) = view["cursor"].as_i64() {
                 let seen = view["seenCursor"].as_i64().ok_or(Denied::BotUnavailable)?;
@@ -287,6 +311,7 @@ impl Store {
         activity: bool,
         tiles: bool,
         instances: bool,
+        receipt: bool,
     ) -> Result<Option<Page>> {
         let creator = key_creator(g)?;
         if creator == self.account.id {
@@ -409,17 +434,46 @@ impl Store {
                     member: self.ui_member(g, self.account.id)?,
                     invoke: serde_json::from_str(&body)?,
                     seen_cursor: if activity { seen } else { None },
+                    receipt,
                 }));
             }
         }
         Ok(None)
     }
 
-    pub(crate) fn ui_delivered(&self, g: &str, request: Uuid) -> Result<()> {
-        self.db.execute(
-            "DELETE FROM group_ui_actions WHERE group_id=? AND request=?",
-            params![g, request.to_string()],
+    pub(crate) fn ui_delivered(&self, g: &str, request: Uuid, accepted: bool) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let request = request.to_string();
+        // A repaint can retire the old revision's callback before the reply
+        // arrives. Require the same live view and grant, not the same revision.
+        if accepted {
+            let saved = tx
+                .query_row(
+                    "SELECT s.id,s.created FROM group_ui_submissions s
+                 JOIN group_ui_views v USING(group_id,grant,id)
+                 WHERE s.group_id=? AND s.request=? AND NOT s.settled AND s.created>?",
+                    params![g, request, now() - 60_000],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .optional()?;
+            if let Some((id, at)) = saved
+                && self
+                    .ui_device_views(g)?
+                    .iter()
+                    .any(|v| v["id"] == id && v["approved"] == true)
+            {
+                self.ui_interacted(g, &id, at)?;
+            }
+        }
+        tx.execute(
+            "UPDATE group_ui_submissions SET settled=1 WHERE group_id=? AND request=? AND NOT settled",
+            params![g, request],
         )?;
+        tx.execute(
+            "DELETE FROM group_ui_actions WHERE group_id=? AND request=?",
+            params![g, request],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -432,7 +486,7 @@ impl Store {
         grant: Uuid,
         action: Invoke,
         seen_cursor: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.owner(g)?;
         ensure!(
             self.ui_member(g, peer)? == grant && serde_json::to_vec(&action)?.len() <= 64 * 1024
@@ -440,22 +494,33 @@ impl Store {
         if let Some(view) = self
             .ui_views(g, peer)?
             .iter()
-            .find(|v| v["id"] == action.id && v["revision"] == action.revision)
+            .find(|v| v["id"] == action.id)
             && self.view_allowed(g, view)?
-            && valid_ui_action(view, &action)
-            && seen_cursor.is_none_or(|seen| {
-                view["surface"] == "tab"
-                    && view["private"] == false
-                    && view["cursor"]
-                        .as_i64()
-                        .is_some_and(|c| (0..=c).contains(&seen))
-            })
-            && let Err(err) = self.ui_invoke_seen(g, peer, action, seen_cursor)
-            && err.downcast_ref::<Denied>().is_none()
         {
-            return Err(err);
+            // An accepted tap can republish the view before the reply arrives.
+            // Only an exact receipt can acknowledge an older revision.
+            if view["revision"] != action.revision {
+                return Ok(self.ui_accepted_payload(peer, action.request_id)?
+                    == Some(digest(&serde_json::to_vec(&(g, &action))?)));
+            }
+            if !(valid_ui_action(view, &action)
+                && seen_cursor.is_none_or(|seen| {
+                    view["surface"] == "tab"
+                        && view["private"] == false
+                        && view["cursor"]
+                            .as_i64()
+                            .is_some_and(|c| (0..=c).contains(&seen))
+                }))
+            {
+                return Ok(false);
+            }
+            return match self.ui_invoke_seen(g, peer, action, seen_cursor) {
+                Ok(()) => Ok(true),
+                Err(err) if err.is::<Denied>() => Ok(false),
+                Err(err) => Err(err),
+            };
         }
-        Ok(())
+        Ok(false)
     }
 
     // The surrounding transaction checks the exact roster head before this
@@ -565,6 +630,14 @@ impl Store {
             [g],
         )?;
         for (id, item) in old {
+            self.db.execute(
+                "DELETE FROM bot_ui_interactions WHERE peer=? AND id=?",
+                [g, id],
+            )?;
+            self.db.execute(
+                "DELETE FROM group_ui_submissions WHERE group_id=? AND id=?",
+                [g, id],
+            )?;
             changes.push((
                 id,
                 item.view["revision"].as_i64().ok_or(Denied::Invalid)?,
