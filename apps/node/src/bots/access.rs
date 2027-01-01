@@ -1,5 +1,6 @@
 //! The host policy is a ceiling. Assignments, human consent and per-group
-//! grants remain independent prerequisites. Only private setup may edit it.
+//! grants remain independent prerequisites. Only private setup may edit general policy. A paired
+//! owner can approve just a fresh group at creation.
 use super::*;
 use crate::store::Denied;
 
@@ -279,5 +280,158 @@ impl Hub {
         state.disconnect(bot);
         self.changed();
         Ok(next)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct InitialBot {
+    pub id: EndpointId,
+    pub access_revision: String,
+    pub profile_version: i64,
+    pub operator: String,
+    pub allow_group: bool,
+    pub allow_updates: bool,
+}
+
+impl Access {
+    pub(crate) fn all_groups(&self) -> bool {
+        self.group_mode == GroupMode::All
+    }
+
+    pub(crate) fn group_creation(&self, can_approve: bool) -> Option<&'static str> {
+        if self.all_groups() {
+            Some("allowed")
+        } else if can_approve {
+            Some("approve")
+        } else {
+            None
+        }
+    }
+}
+
+impl Hub {
+    // The account holds its store lock. SQLite cannot guarantee a cross-file
+    // commit with a WAL archive. Reserve only the brand-new, unguessable group
+    // in the registry first, then commit all seats, invitations, destinations
+    // and the retry receipt together. No seat can exist before its policy.
+    pub(crate) fn commit_initial_bots(
+        &self,
+        archive: rusqlite::Transaction<'_>,
+        person: EndpointId,
+        group: &str,
+        bots: &[InitialBot],
+    ) -> Result<()> {
+        let state = self.state()?;
+        ensure!(!state.retired, Denied::BotUnavailable);
+        let tx = state.db.unchecked_transaction()?;
+        for bot in bots {
+            let id = bot.id;
+            let (epoch, assignment): (i64, i64) = archive
+                .query_row(
+                    "SELECT epoch,assignment FROM bot_access WHERE id=? AND revision=?",
+                    params![id.to_string(), bot.access_revision],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or(Denied::BotUnavailable)?;
+            ensure!(
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM bots b JOIN assignments a ON a.bot=b.id
+                WHERE b.id=? AND b.version=? AND b.epoch=? AND a.person=? AND a.epoch=?
+                AND coalesce(b.external,?)=? AND NOT b.paused AND NOT b.removed)",
+                    params![
+                        id.to_string(),
+                        bot.profile_version,
+                        epoch,
+                        person.to_string(),
+                        assignment,
+                        state.operator,
+                        bot.operator
+                    ],
+                    |r| r.get::<_, bool>(0)
+                )?,
+                Denied::BotUnavailable
+            );
+            let mut access = Access::read(&tx, id)?;
+            ensure!(bot.allow_group != access.all_groups(), Denied::Conflict);
+            if bot.allow_group || bot.allow_updates {
+                ensure!(
+                    person == self.owner()
+                        && tx.query_row(
+                            "SELECT external IS NULL FROM bots WHERE id=?",
+                            [id.to_string()],
+                            |r| r.get::<_, bool>(0)
+                        )?,
+                    Denied::BotOwner
+                );
+            }
+            if bot.allow_group {
+                let was_none = access.group_mode == GroupMode::None;
+                access.group_mode = GroupMode::Selected;
+                access.groups.push(group.to_owned());
+                access.groups.sort_unstable();
+                // No existing grant changes. Preserve worker epoch and queued
+                // events while rejecting a stale policy editor's next write.
+                access.revision += 1;
+                access.write(&tx, id)?;
+                tx.execute(
+                    "INSERT INTO bot_pending_group_access VALUES(?,?,?)",
+                    params![group, id.to_string(), was_none],
+                )?;
+            }
+        }
+        tx.commit()?;
+        let result = archive.commit();
+        drop(state);
+        self.changed();
+        result?;
+        Ok(())
+    }
+
+    // Also run after a restart. A crash between the two commits leaves no
+    // useful grant. Only remove that exact unused id, never restore a policy
+    // snapshot over subsequent edits.
+    pub(crate) fn finish_initial_bots(&self, archive: &Connection) -> Result<()> {
+        let state = self.state()?;
+        let pending = state
+            .db
+            .prepare_cached("SELECT group_id,bot,was_none FROM bot_pending_group_access")?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let tx = state.db.unchecked_transaction()?;
+        for (group, bot, was_none) in pending {
+            if !archive.query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_chats WHERE id=?)",
+                [&group],
+                |r| r.get::<_, bool>(0),
+            )? {
+                let id = bot.parse()?;
+                let mut access = Access::read(&tx, id)?;
+                if access.groups.contains(&group) {
+                    access.groups.retain(|g| g != &group);
+                    if was_none && access.groups.is_empty() {
+                        access.group_mode = GroupMode::None;
+                    }
+                    access.revision += 1;
+                    access.write(&tx, id)?;
+                }
+            }
+            tx.execute(
+                "DELETE FROM bot_pending_group_access WHERE group_id=? AND bot=?",
+                params![group, bot],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }

@@ -3930,3 +3930,127 @@ async fn bot_posts_edit_and_delete_on_paired_devices_and_peers() -> Result<()> {
 
 #[path = "group_ui_tests.rs"]
 mod group_ui;
+
+#[tokio::test]
+async fn group_creation_with_bots_is_scoped_atomic_and_retry_safe() -> Result<()> {
+    use serde_json::{from_value, json, to_value};
+    let dir = tempfile::tempdir()?;
+    let mut owner = Store::open(&dir.path().join("Owner"), Some("Owner"))?;
+    owner
+        .db
+        .execute("INSERT INTO passkey VALUES(1,x'01')", [])?;
+    let (hub, bot, secret) = assigned_group_bot(&mut owner, dir.path())?;
+    let unrelated = owner.create_group(Some("Unrelated"), &[])?;
+    let policy = hub.set_access(
+        bot,
+        from_value(json!({
+            "revision":0,"groupMode":"none","groups":[],"ownerAlerts":true,
+            "ownerVoice":true,"directMessages":true,"personalApps":true
+        }))?,
+    )?;
+    owner.sync_bots()?;
+    let worker = hub.authenticate(&secret, "direct").unwrap();
+    let phone = owner.test_device()?;
+    let laptop = owner.test_device()?;
+    let contact = to_value(owner.contacts()?)?[0]["bot"].clone();
+    assert_eq!(contact["groupCreation"], "approve");
+    let pick = json!({"id":bot,"accessRevision":contact["accessRevision"],
+        "operator":contact["operator"],"profileVersion":contact["groupCreationVersion"],"allowGroup":true,"allowUpdates":true});
+    let request = json!({"action":"createWithBots","members":[],"title":"Dinner",
+        "bots":[pick],"requestId":Uuid::new_v4()});
+    let db = Shared::new(owner);
+    let submit = async |req| db.group_action(phone.clone(), from_value(req)?).await;
+    let mut stale = request.clone();
+    stale["bots"][0]["profileVersion"] = json!(999);
+    assert!(submit(stale).await.is_err());
+    hub.rename("Renamed".to_owned())?;
+    assert!(submit(request.clone()).await.is_err());
+    hub.rename("Operator".to_owned())?;
+    let mut missing = request.clone();
+    missing["bots"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowUpdates");
+    assert!(submit(missing).await.is_err());
+    let mut unapproved = request.clone();
+    unapproved["bots"][0]["allowGroup"] = json!(false);
+    assert!(submit(unapproved).await.is_err());
+    assert_eq!(hub.access(bot)?, policy);
+    let first = submit(request.clone()).await?;
+    let g = first["id"].as_str().unwrap();
+    assert!(first["group"]["botAccessRevision"].is_string());
+    let destination = &first["group"]["members"][1]["bot"]["posting"]["destinationId"];
+    assert!(destination.is_string());
+    assert_eq!(submit(request.clone()).await?, first);
+    let mut changed = request.clone();
+    changed["title"] = json!("Another name");
+    assert!(submit(changed).await.is_err());
+    let new_policy = hub.access(bot)?;
+    assert_eq!(new_policy.groups, [g]);
+    assert!(!hub.permits_group(bot, hub.owner(), &unrelated)?);
+    assert!(
+        new_policy.personal_apps
+            && new_policy.owner_voice
+            && new_policy.owner_alerts
+            && worker.valid()
+    );
+    assert!(hub.set_access(bot, policy).is_err());
+    let mut next = request.clone();
+    next["requestId"] = json!(Uuid::new_v4());
+    next["bots"][0]["allowUpdates"] = json!(false);
+    let second = submit(next).await?;
+    assert!(second["group"]["members"][1]["bot"]["posting"]["destinationId"].is_null());
+    let sync = db
+        .group_action(laptop, from_value(json!({"action":"sync","after":0}))?)
+        .await?;
+    let groups = sync["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    assert!(groups.contains(&first) && groups.contains(&second));
+    assert_eq!(sync["messages"].as_array().unwrap().len(), 3); // seats and consent notices only
+    assert_eq!(hub.access(bot)?.groups.len(), 2);
+    let grant_group = g.to_owned();
+    db.run(move |s| s.remove_group(&grant_group, bot)).await?;
+    let replay = submit(request).await?;
+    assert_eq!(replay["group"]["members"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn interrupted_group_creation_cannot_extend_authority_on_restart() -> Result<()> {
+    use serde_json::{from_value, json};
+    let dir = tempfile::tempdir()?;
+    let mut owner = Store::open(&dir.path().join("Owner"), Some("Owner"))?;
+    let (hub, bot, _) = assigned_group_bot(&mut owner, dir.path())?;
+    let keep = owner.create_group(Some("Keep"), &[])?;
+    hub.set_access(
+        bot,
+        from_value(json!({"revision":0,"groupMode":"selected",
+        "groups":[keep],"directMessages":true,"ownerAlerts":false}))?,
+    )?;
+    owner.sync_bots()?;
+    let pick = from_value(
+        json!({"id":bot,"accessRevision":owner.bot_access_revision(bot)?,
+        "operator":"Operator","profileVersion":hub.profile(bot)?.unwrap().version,"allowGroup":true,"allowUpdates":false}),
+    )?;
+    // Fail the archive COMMIT after the reservation is durable. Simulate
+    // termination before the normal cleanup, then reopen both databases.
+    let tx = owner.db.unchecked_transaction()?;
+    let id = owner.insert_group(Some("Interrupted"), &[], None)?;
+    tx.execute_batch("CREATE TABLE fail_commit(id TEXT REFERENCES group_chats(id) DEFERRABLE INITIALLY DEFERRED);
+                    INSERT INTO fail_commit VALUES('missing');")?;
+    assert!(
+        hub.commit_initial_bots(tx, owner.account.id, &id, &[pick])
+            .is_err()
+    );
+    assert_eq!(hub.access(bot)?.groups.len(), 2);
+    assert!(owner.joined(&id).is_err());
+    drop(owner);
+    drop(hub);
+    let mut owner = Store::open(&dir.path().join("Owner"), None)?;
+    let hub = crate::bots::Hub::open(dir.path(), owner.account.id, "Operator", vec![])?;
+    owner.bots = Some(hub.clone());
+    owner.sync_bots()?;
+    assert_eq!(hub.access(bot)?.groups, [keep]);
+    assert!(owner.joined(&id).is_err());
+    Ok(())
+}

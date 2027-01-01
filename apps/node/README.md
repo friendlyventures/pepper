@@ -160,7 +160,7 @@ A worker can opt in to receiving photos with `ownerPhotos` at sign-in. The hosti
 
 ### Optional group access and updates
 
-With Pepper Node 1.1.19 or later and an updated client, you can select bots and apps from your contacts during group creation. The node owner can authorize each one for the new group without opening access to other groups. Allowing standalone updates is a separate choice. Chat stays visible.
+On Pepper Node 1.1.19 or later, choose **Bots and apps** in **New group** in an updated client. Name the group if you are starting with bots alone. If you own the node and the bot needs group access, you can approve just this new group. **No groups** becomes **Selected groups** and earlier selections stay in place. Other accounts can invite only assigned bots that already allow all groups. **Allow updates** is a separate choice for a bot you host. Adding a bot keeps Chat visible and leaves its app tab off.
 
 To invite a bot, upgrade all participating nodes for group bot support. A group owner can select a bot from their contacts in **Add members**. The bot can respond to mentions and replies by default. Workers can opt in to receive reactions to the bot’s own messages, including standalone posts. This grants no reply permission. Adding it to a group doesn't add it to everyone's contacts.
 
@@ -389,6 +389,7 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/media-quality` | When sync includes `mediaQuality`, send one or both defaults, for example `{"photoQuality":{"value":"high","seq":1}}`. Returns `{ok:true}` even for retries. |
 | `POST /v1/messages/edit` | When sync reports `canEdit`, send `{id,body,expectedEditedAt}` with the last known `editedAt` or zero for an unedited message. Only a photo caption can be empty. Returns `{message}`. A stale edit returns 409 unless the requested text already matches |
 | `POST /v1/messages/delete` | When sync reports `canDelete`, send `{sender,id,scope}`. The scope is `me` or `everyone`. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"createWithBots"` | Send a fresh UUID `requestId`, human `members`, optional `photo`, a `title` (required without humans), and one or more `bots`. Each entry includes `id`, `operator`, `accessRevision`, `profileVersion` from `bot.groupCreationVersion`, `allowGroup` and `allowUpdates`. A contact with `bot.groupCreation` set to `approve` requires explicit approval and `allowGroup:true`. For `allowed`, send `false`. Omit ineligible contacts. Only the hosting owner can choose `allowUpdates:true`. Retry an unchanged request with its original ID to get the current group without repeating invitations or restoring revoked permissions. |
 | `POST /v1/groups` with `action:"delete"` | Include `group`, `sender`, `id` and `scope`. Only the message author or group creator can request `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |

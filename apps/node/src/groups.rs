@@ -19,6 +19,8 @@ mod bot_edits;
 mod bot_invitations;
 #[path = "group_bots.rs"]
 mod bot_seats;
+#[path = "group_creation.rs"]
+pub(super) mod creation;
 #[path = "group_posting.rs"]
 mod posting;
 #[path = "group_bot_ui.rs"]

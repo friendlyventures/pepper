@@ -211,9 +211,27 @@ impl Store {
             self.bot_contact(id)? && !matches!(profile.status.as_str(), "paused" | "removed"),
             Denied::Unknown
         );
+        let grant = self.install_group_bot(g, &profile)?;
+        tx.execute(
+            "INSERT INTO group_bot_requests VALUES(?,?,?,?)",
+            params![request.to_string(), g, id.to_string(), grant.to_string()],
+        )?;
+        let _grant = hub.seat_grant(id, self.account.id, g)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Called in the archive transaction. The caller must hold or validate
+    // the registry grant through commit.
+    pub(super) fn install_group_bot(
+        &self,
+        g: &str,
+        profile: &crate::bots::BotProfile,
+    ) -> Result<Uuid> {
+        let id = profile.id;
         let mut r = self.current(g)?;
         ensure!(!r.bots.iter().any(|b| b.id == id), Denied::Conflict);
-        let pending: i64 = tx.query_row(
+        let pending: i64 = self.db.query_row(
             "SELECT count(*) FROM group_members WHERE group_id=? AND pending=1",
             [g],
             |r| r.get(0),
@@ -232,11 +250,7 @@ impl Store {
             description: profile.description.clone(),
         });
         self.revise_seats(g, r.members, r.bots, None)?;
-        tx.execute(
-            "INSERT INTO group_bot_requests VALUES(?,?,?,?)",
-            params![request.to_string(), g, id.to_string(), grant.to_string()],
-        )?;
-        self.refresh_group_bot(g, &profile)?;
+        self.refresh_group_bot(g, profile)?;
         let body = format!(
             "{} added {} · This bot can receive mentions, replies and reactions to its messages.",
             self.account.name, profile.name
@@ -249,9 +263,7 @@ impl Store {
             None,
             Kind::BotNotice { bot: id },
         )?;
-        let _grant = hub.seat_grant(id, self.account.id, g)?;
-        tx.commit()?;
-        Ok(())
+        Ok(grant)
     }
 
     pub(super) fn remove_bot_seat(&self, g: &str, id: EndpointId) -> Result<bool> {
