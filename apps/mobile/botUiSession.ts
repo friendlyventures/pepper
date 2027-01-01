@@ -339,7 +339,9 @@ export function createBotUI(options: Options) {
         const result = await options.request(action);
         if (!live(p) || !apply(p, result, false)) throw new Error();
         const updated = currentOffer(p, view);
-        if (!updated?.approved || !!updated.appOnly !== enabled) throw new Error();
+        // Restore may return a temporary app to the pending list without
+        // permanently adding a tab. Only activation requires approval.
+        if (!updated || !!updated.appOnly !== enabled) throw new Error();
         return;
       }
       const result = await options.request(command);

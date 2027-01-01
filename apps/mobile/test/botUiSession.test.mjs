@@ -274,6 +274,20 @@ test('a pending group app takes one confirmation and one pending state on both n
   }
 });
 
+test('Restore chat retires a temporary placement without adding the app to the tab bar', async () => {
+  const active = { ...tab, supportsAppOnly: true, appOnly: true };
+  const offered = { ...tab, supportsAppOnly: true, directAppOnly: true, approved: false };
+  const page = { ok: true, ack: 0, revision: 1, selected: tab.id, views: [active] };
+  const a = client('phone', cmd => cmd.action === 'appOnly'
+    ? { ...page, revision: 2, selected: null, views: [offered] } : page, group);
+  await a.wake(1);
+  await a.app().setAppOnly(a.app().appOnly, false);
+  assert.equal(a.app().appOnly, undefined);
+  assert.deepEqual(a.app().tabs, []);
+  assert.equal(appOnlyOptions(a.app())[0].directAppOnly, true);
+  assert.deepEqual(a.writes.map(w => w.action), ['sync', 'appOnly']);
+});
+
 test('approval cannot activate a stale revision or continue after losing creator authority', async () => {
   for (const roleLoss of [false, true]) {
     const offer = { ...tab, supportsAppOnly: true, approved: false };
