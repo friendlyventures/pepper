@@ -256,6 +256,7 @@ ${frame({
 })}
 <p>With <code>ui.personal.v1</code>, a direct action carries <code>target</code> in place of <code>actorGrant</code>. Match the sender, target and owner flag to one current account. Skip stale events and acknowledge them. Group actions keep their actor grants.</p>
 <h3 id="ballot">A private ballot in a group</h3>
+<p>If you host Tally and have it in your contacts, choose <strong>New group → Bots and apps → Tally</strong> on an updated client with Pepper Node 1.1.19 or later. Turn on <strong>Allow updates</strong> so Tally can post the poll, then confirm. Name the group if you’re starting with just Tally. Once the group is created, select <strong>@Tally</strong> from mentions, send it and choose <strong>Create poll</strong>.</p>
 <p>In <a href="/bots#tally">Tally</a>, everyone sees the same poll. When someone taps <strong>Vote</strong>, their <code>action</code> includes a group <code>destinationId</code> and a private <code>actorGrant</code>. Check the group, question, action and revision. Use that exact grant for a keyboard visible only to the voter.</p>
 ${frame({
   type: 'ui', target: 'cua_' + 'b'.repeat(43), notify: false,

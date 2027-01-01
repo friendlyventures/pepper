@@ -1,6 +1,23 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'new-group-picker',
+    builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.53', windows: '1.1.47', linux: '1.1.24' },
+    changes: [
+      'To add bots and apps when creating a group, update to Pepper Node 1.1.19 or later.',
+      'In New group, choose Bots and apps and review who receives your mentions and replies.',
+      'Name the group if you want to start with just a bot.',
+      'Choose Allow updates separately if you want a bot you host to post without a mention or reply.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'node-group-creation', builds: { node: '1.1.19' },
+    changes: [
+      'Groups you create appear at the top of your unpinned chats across paired devices, even before the first message.',
+      'You can grant a bot access to the group you are creating without changing access to any other group.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'voice-message-tools',
     builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.52', windows: '1.1.46', linux: '1.1.23' },
     changes: [
