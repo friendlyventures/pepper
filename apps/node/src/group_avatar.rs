@@ -88,10 +88,10 @@ impl Store {
         head: Hash,
         remote: Stamp,
         png: bool,
-        linked: Option<bool>,
+        linked: Option<Uuid>,
     ) -> Result<Option<Signed<Snapshot>>> {
         let local = stamp(&self.db, g)?;
-        if local.clock == 0 || remote > local || (remote == local && linked != Some(false)) {
+        if local.clock == 0 || remote > local || (remote == local && linked.is_none()) {
             return Ok(None);
         }
         let source = if linked.is_some() {
@@ -99,7 +99,7 @@ impl Store {
         } else {
             None
         };
-        if remote == local && source.is_none() {
+        if remote == local && source.as_ref().map(|s| s.grant) <= linked {
             return Ok(None);
         }
         let (photo, _) = self.group_photo(g)?;
@@ -141,12 +141,12 @@ impl Store {
         self.merge_avatar(g, current, s.clock, s.photo)?;
         if let Some((source, hash)) = received
             && stamp(&self.db, g)?.hash == hash
-            && self.avatar_source(g)?.is_none()
+            && source.grant > self.avatar_grant(g)?
         {
             // A stale snapshot may arrive on a newer roster. Ignore obsolete
             // sources, and never allow a relay to attach an unrelated seat.
             let stored = self.db.execute(
-                "INSERT INTO group_avatar_sources(group_id,grant,epoch,version)
+                "INSERT OR REPLACE INTO group_avatar_sources(group_id,grant,epoch,version)
              SELECT group_id,grant,?3,?4 FROM group_bots WHERE group_id=?1 AND grant=?2 AND active
              AND (epoch=?3 OR version=0) AND status NOT IN ('paused','removed')",
                 params![g, source.grant.to_string(), source.epoch, source.version],
@@ -203,9 +203,17 @@ impl Store {
         })
         .transpose()
     }
+    pub(super) fn avatar_grant(&self, g: &str) -> Result<Uuid> {
+        Ok(self.avatar_source(g)?.map(|s| s.grant).unwrap_or_default())
+    }
+
     pub(in crate::store) fn group_photo_revision(&self, g: &str) -> Result<String> {
         let current = stamp(&self.db, g)?;
-        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(current.hash))
+        Ok(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest(&serde_json::to_vec(
+                &(current.hash, self.avatar_grant(g)?),
+            )?)),
+        )
     }
 
     pub(in crate::store) fn group_photo_source(&self, g: &str) -> Result<Option<String>> {

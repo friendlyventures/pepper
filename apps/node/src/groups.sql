@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS group_avatar_sources(
 CREATE TRIGGER IF NOT EXISTS end_group_avatar_source AFTER UPDATE OF active,status,epoch ON group_bots
  WHEN NOT NEW.active OR NEW.status IN ('paused','removed') OR NEW.epoch<>OLD.epoch BEGIN
  UPDATE group_avatar_sources SET grant=NULL WHERE group_id=NEW.group_id AND grant=NEW.grant
-   AND (NOT NEW.active OR NEW.status IN ('paused','removed') OR epoch<NEW.epoch);
+   AND (NOT NEW.active OR NEW.status IN ('paused','removed') OR epoch<>NEW.epoch);
 END;
 -- Only the creator's archive maps public destinations to bot memberships.
 CREATE TABLE IF NOT EXISTS group_bot_destinations(

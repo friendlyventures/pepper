@@ -100,9 +100,10 @@ pub(crate) enum Summary {
         #[serde(default)]
         avatar: Option<avatar::Stamp>,
         // Signed avatar bodies on earlier nodes reject unknown fields.
-        // Some(false) also requests repair after a legacy relay or upgrade.
+        // Nil requests repair after a legacy relay or upgrade. Otherwise the
+        // grant breaks ties when different members choose identical photos.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        avatar_source: Option<bool>,
+        avatar_source: Option<Uuid>,
     },
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -441,7 +442,7 @@ impl Store {
                 None
             },
             avatar: Some(avatar::stamp(&self.db, g)?),
-            avatar_source: Some(self.group_photo_source(g)?.is_some()),
+            avatar_source: Some(self.avatar_grant(g)?),
             revision,
             head,
             tips,

@@ -198,3 +198,60 @@ fn legacy_photo_converges_and_repairs_source_without_clobbering_a_later_edit() -
     assert!(owner.group_photo_source(&g)?.is_none());
     Ok(())
 }
+
+#[test]
+fn same_clock_and_pixels_resolve_to_one_seat_even_after_a_missed_revocation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut owner = Store::open(&root.path().join("Owner"), Some("Owner"))?;
+    let mut peer = Store::open(&root.path().join("Peer"), Some("Peer"))?;
+    let (hub, first, _) = assigned_group_bot(&mut owner, root.path())?;
+    let me = owner.account.id;
+    let created = hub.admin(
+        "create",
+        json!({"requestId":Uuid::new_v4(),"name":"Other","description":"Test"}),
+        &[me],
+    )?;
+    let second: EndpointId = from_value(created["id"].clone())?;
+    hub.admin(
+        "assign",
+        json!({"id":second,"people":[me],"assigned":true}),
+        &[me],
+    )?;
+    owner.sync_bots()?;
+    pair(&owner, &peer)?;
+    let g = owner.create_group(Some("Group"), &[peer.account.id])?;
+    join(&mut owner, &mut peer, &g)?;
+    for bot in [first, second] {
+        owner.confirm_group_bot(&g, bot, Uuid::new_v4())?;
+        portrait(&mut owner, bot, photo(25)?)?;
+    }
+    transfer(&owner, &peer, &g)?;
+    choose(&peer, &g, first)?;
+    choose(&owner, &g, second)?;
+    assert_eq!(owner.group_photo(&g)?, peer.group_photo(&g)?);
+    assert_ne!(
+        owner.group_photo_revision(&g)?,
+        peer.group_photo_revision(&g)?
+    );
+    transfer(&owner, &peer, &g)?;
+    transfer(&peer, &owner, &g)?;
+    let linked = owner.group_photo_source(&g)?.unwrap();
+    assert_eq!(peer.group_photo_source(&g)?.unwrap(), linked);
+    assert_eq!(
+        owner.group_photo_revision(&g)?,
+        peer.group_photo_revision(&g)?
+    );
+    let bot = linked.parse()?;
+    for mode in ["none", "all"] {
+        let mut policy = serde_json::to_value(hub.access(bot)?)?;
+        policy["groupMode"] = json!(mode);
+        hub.set_access(bot, from_value(policy)?)?;
+    }
+    owner.sync_bots()?;
+    transfer(&owner, &peer, &g)?;
+    for member in [&owner, &peer] {
+        assert!(member.group_photo_source(&g)?.is_none());
+        assert_eq!(member.group_photo(&g)?, (None, 0));
+    }
+    Ok(())
+}
