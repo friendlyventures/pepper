@@ -290,14 +290,14 @@ impl Message {
             caption_reactions: if body.trim().is_empty() {
                 None
             } else {
-                reactions::Pair::new(row.get(16)?, row.get(17)?)
+                reactions::Pair::read(row, 16, 23)?
             },
             body,
             edited_at: row.get(11)?,
             media: event.image.map(Into::into),
             reply_to: event.reply_to,
             forwarded_from: event.forwarded_from,
-            reactions: reactions::Pair::new(row.get(4)?, row.get(5)?),
+            reactions: reactions::Pair::read(row, 4, 21)?,
             link_preview: link_previews::Preview::from_row(row, 6)?,
             link_preview_removed: row.get(9)?,
             created_at: event.created_at,
@@ -346,6 +346,8 @@ pub struct Page {
     pub can_react: bool,
     #[serde(rename = "supportsCaptionReactions")]
     pub supports_caption_reactions: bool,
+    #[serde(rename = "supportsMultipleReactions")]
+    pub supports_multiple_reactions: bool,
     #[serde(rename = "supportsMentions")]
     pub supports_mentions: bool,
     #[serde(rename = "canReadTime")]
@@ -789,6 +791,8 @@ pub enum Denied {
         "Could not confirm caption reactions. Make sure group members’ nodes are online and updated."
     )]
     CaptionReactionsUnavailable,
+    #[error("You can add up to 8 reactions to this message. Remove one to add another.")]
+    ReactionLimit,
     #[error(
         "Could not confirm forwarding support. Check that all recipient nodes are online and updated, then retry."
     )]
@@ -1629,6 +1633,7 @@ impl Store {
             wake_revision,
             can_react: true,
             supports_caption_reactions: true,
+            supports_multiple_reactions: true,
             supports_mentions: true,
             can_read_time: true,
             quick_reactions: reactions::quick(&self.db, self.account.id)?,

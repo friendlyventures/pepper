@@ -3148,6 +3148,35 @@ fn group_bot_feedback_follows_signed_reactor_and_original_seat() -> Result<()> {
     );
     owner.ack_bot_event(bot, event, session.generation)?;
     assert!(owner.next_feedback(bot, true)?.is_none());
+    for select in [true, false] {
+        let request = Uuid::new_v4();
+        for _ in 0..2 {
+            peer.select_group_reaction(
+                g,
+                target,
+                Some("🎉".into()),
+                Target::Message,
+                crate::store::reactions::Selection {
+                    selected: Some(select),
+                    request: Some(request),
+                },
+            )?;
+            transfer(&peer, &owner, g)?;
+        }
+        let (event, group) = owner.next_feedback(bot, true)?.unwrap();
+        assert!(group);
+        assert_eq!(event["emoji"], json!(select.then_some("🎉")));
+        assert_eq!(event["previousEmoji"], json!((!select).then_some("🎉")));
+        assert_eq!(event["requestId"], "order.1");
+        assert_eq!(event["senderId"], frame["senderId"]);
+        assert!(!event.to_string().contains(&request.to_string()));
+        owner.ack_bot_event(
+            bot,
+            from_value(event["eventId"].clone())?,
+            session.generation,
+        )?;
+        assert!(owner.next_feedback(bot, true)?.is_none());
+    }
     peer.group_reaction(g, target, None, Target::Message)?;
     transfer(&peer, &owner, g)?;
     let (removed, _) = owner.next_feedback(bot, true)?.unwrap();
@@ -4138,3 +4167,6 @@ async fn group_bot_typing_expires_with_the_pending_event_and_lease() -> Result<(
     );
     Ok(())
 }
+
+#[path = "group_reaction_tests.rs"]
+mod group_reactions;

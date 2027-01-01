@@ -104,7 +104,7 @@ SELECT m.wire, CASE WHEN r.seen=1 THEN 'read' WHEN r.seen=0 THEN 'delivered'
  THEN 'failed' ELSE m.status END, m.submission_id, m.changed, a.mine, a.theirs,
  l.href, l.title, l.description, l.id IS NOT NULL AND l.href IS NULL,
  e.body, e.edited_at, d.id, d.sender,l.thumbnail,t.read_at,c.mine,c.theirs, CASE WHEN e.id IS NULL THEN mm.spans ELSE e.mentions END,
- v.text, v.expires
+ v.text, v.expires, a.mine_all, a.theirs_all, c.mine_all, c.theirs_all
  FROM messages m LEFT JOIN voice_transcripts v ON v.sender=m.sender AND v.id=m.id AND v.recipient=m.recipient
  LEFT JOIN message_mentions mm ON mm.sender=m.sender AND mm.id=m.id LEFT JOIN receipts r ON r.sender=m.sender AND r.id=m.id AND m.status<>'received'
  LEFT JOIN receipt_times t ON t.sender=r.sender AND t.id=r.id AND r.seen=1
@@ -198,6 +198,12 @@ pub struct Update {
 }
 
 impl Update {
+    pub(crate) fn strip_reaction_sets(&mut self) {
+        for change in &mut self.reactions {
+            change.all.clear();
+        }
+    }
+
     pub(crate) fn strip_mentions(&mut self) {
         if let Some(edit) = &mut self.edit {
             edit.mentions.clear();
@@ -531,6 +537,7 @@ impl Store {
                     reaction,
                     link_preview,
                 } = serde_json::from_value(body).map_err(|_| Denied::Invalid)?;
+                let mut response = json!({"ok":true});
                 if self.has_bot_contact(peer)? {
                     ensure!(receipts.len() <= 100, Denied::Invalid);
                     // Reading a bot reply affects local inbox state only. Never
@@ -543,6 +550,7 @@ impl Store {
                             peer,
                             reactions::Origin::BotChat(self),
                         )?;
+                        reaction.echo(&tx, &mut response)?;
                     }
                     let mut changed = false;
                     for receipt in receipts.into_iter().filter(|r| r.read) {
@@ -556,7 +564,7 @@ impl Store {
                     }
                     tx.commit()?;
                     self.wake_bots();
-                    return Ok(json!({"ok":true}));
+                    return Ok(response);
                 }
                 if peer == self.account.id {
                     // Saved Messages updates are local to this account.
@@ -577,6 +585,7 @@ impl Store {
                     }
                     if let Some(reaction) = reaction {
                         reaction.apply(&tx, self.account.id, peer, reactions::Origin::Device)?;
+                        reaction.echo(&tx, &mut response)?;
                     }
                     let mut changed = false;
                     let current = now();
@@ -627,6 +636,7 @@ impl Store {
                         self.activity.outgoing.insert(peer, (value, now));
                     }
                 }
+                return Ok(response);
             }
             _ => return Err(Denied::Invalid.into()),
         }

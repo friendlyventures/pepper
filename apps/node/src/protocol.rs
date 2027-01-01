@@ -11,6 +11,7 @@ pub(crate) mod group_v2 {
     pub(crate) const POST: &[u8] = b"codename/group/2/post\0";
     pub(crate) const SIGNAL: &[u8] = b"codename/group/2/signal\0";
     pub(crate) const CARD_IMAGE: &[u8] = b"codename/group/2/card-image\0";
+    pub(crate) const REACTION_SET: &[u8] = b"pepper/group/2/reaction-set\0";
     pub(crate) const MENTIONS: &[u8] = b"codename/group/2/mentions\0";
     pub(crate) const AVATAR: &[u8] = b"codename/group/2/avatar\0";
     pub(crate) const BOT_EDIT: &[u8] = b"codename/group/2/bot-edit\0";

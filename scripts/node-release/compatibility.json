@@ -1,5 +1,5 @@
 {
-  "version": "1.1.21",
+  "version": "1.1.22",
   "minimum": "0.66.0",
-  "notes": "Turn on alerts for a shared tab to hear when someone else makes a change. Apps can group nearby edits into one notification that opens the tab."
+  "notes": "Add more than one emoji to a message or caption and remove each reaction separately. Older nodes see the latest reaction."
 }

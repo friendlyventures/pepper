@@ -54,6 +54,8 @@ pub(crate) enum Summary {
         #[serde(default)]
         mentions: bool,
         #[serde(default)]
+        reaction_sets: bool,
+        #[serde(default)]
         forwards: bool,
         #[serde(default)]
         caption_reactions: bool,
@@ -127,6 +129,8 @@ pub(crate) struct Batch {
     thumbnails: std::collections::BTreeMap<usize, Signed<CardImage>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     annotations: std::collections::BTreeMap<usize, Signed<PostMentions>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    reaction_sets: std::collections::BTreeMap<usize, Signed<ReactionSet>>,
 }
 
 impl Batch {
@@ -397,6 +401,7 @@ impl Store {
             node_version: (state == "joined").then(|| env!("CARGO_PKG_VERSION").to_owned()),
             rich_previews: true,
             mentions: true,
+            reaction_sets: true,
             forwards: true,
             caption_reactions: true,
             png_photos: true,
@@ -463,6 +468,7 @@ impl Store {
             node_version,
             rich_previews,
             mentions,
+            reaction_sets,
             forwards,
             caption_reactions,
             png_photos,
@@ -554,6 +560,7 @@ impl Store {
             posts: vec![],
             thumbnails: Default::default(),
             annotations: Default::default(),
+            reaction_sets: Default::default(),
         };
         if revision > current {
             return Ok((batch, false));
@@ -618,7 +625,8 @@ impl Store {
                 }
             }
             let mut posts=db.prepare_cached(
-                "SELECT wire,coalesce(b.byte_length,0),a.signed FROM group_posts
+                "SELECT wire,coalesce(b.byte_length,0),a.signed,s.signed FROM group_posts
+                 LEFT JOIN group_reaction_sets s USING(group_id,author,operation)
                  LEFT JOIN group_mentions a USING(group_id,author,operation)
                  LEFT JOIN group_media r USING(group_id,grant,seq)
                  LEFT JOIN media_content b ON b.hash=r.hash
@@ -637,6 +645,10 @@ impl Store {
                 let wire = r.get_ref(0)?.as_blob()?;
                 // Charge the full base64 payload before reading it from SQLite.
                 let spans = r.get::<_, Option<String>>(2)?.filter(|_| mentions);
+                let set = r.get::<_, Option<String>>(3)?.filter(|_| reaction_sets);
+                if let Some(json) = &set {
+                    bytes += json.len() + 16;
+                }
                 if let Some(json) = &spans {
                     bytes += json.len() + 16;
                 }
@@ -698,6 +710,11 @@ impl Store {
                 if let Some(raw) = spans {
                     batch
                         .annotations
+                        .insert(batch.posts.len(), serde_json::from_str(&raw)?);
+                }
+                if let Some(raw) = set {
+                    batch
+                        .reaction_sets
                         .insert(batch.posts.len(), serde_json::from_str(&raw)?);
                 }
                 batch.posts.push(post);
@@ -784,6 +801,7 @@ impl Store {
                 .thumbnails
                 .keys()
                 .chain(batch.annotations.keys())
+                .chain(batch.reaction_sets.keys())
                 .all(|&index| index < batch.posts.len())
         );
         if let Some(page) = batch.ui {
@@ -873,6 +891,7 @@ impl Store {
                     post,
                     batch.thumbnails.get(&index),
                     batch.annotations.get(&index),
+                    batch.reaction_sets.get(&index),
                 )? {
                     changed = true;
                     if matches!(post.data.kind, Kind::Message | Kind::Forward { .. }) {

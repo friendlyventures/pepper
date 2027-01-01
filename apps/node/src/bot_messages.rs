@@ -1760,6 +1760,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn multiple_reactions_emit_private_deltas_without_reply_rights() -> Result<()> {
+        let (_root, mut store, _hub, session) = fixture()?;
+        let bot = session.id;
+        let id = store.notify_bot_message(&session, "delivery.1", "Hello", None)?;
+        for (emoji, selected) in [("👍", true), ("🎉", true), ("👍", false)] {
+            let request = Uuid::new_v4();
+            for _ in 0..2 {
+                store.device_activity(
+                    "/v1/activity",
+                    json!({"peer":bot,"reaction":{
+                        "sender":bot,"id":id,"emoji":emoji,"selected":selected,"requestId":request
+                    }}),
+                )?;
+            }
+            let (frame, group) = store.next_feedback(bot, true)?.unwrap();
+            assert!(!group);
+            assert_eq!(frame["requestId"], "delivery.1");
+            assert_eq!(frame["emoji"], json!(selected.then_some(emoji)));
+            assert_eq!(frame["previousEmoji"], json!((!selected).then_some(emoji)));
+            assert!(!frame.to_string().contains(&request.to_string()));
+            let event = serde_json::from_value(frame["eventId"].clone())?;
+            assert!(
+                store
+                    .reply_bot_event(bot, event, "bad", "Denied", session.generation)
+                    .is_err()
+            );
+            store.ack_bot_event(bot, event, session.generation)?;
+            assert!(store.next_feedback(bot, true)?.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bot_feedback_is_private_durable_and_independent_of_dm_delivery() -> Result<()> {
         let (root, mut store, hub, session) = fixture()?;
         let bot = session.id;
