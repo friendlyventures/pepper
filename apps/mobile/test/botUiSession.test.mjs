@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { appOnlyOptions, tabUnread } from '../botUi.ts';
+import { botTimeline } from '../botPlacement.ts';
 
 const hook = registerHooks({ resolve(name, context, next) {
   return next(name === './botBlock' ? './botBlock.ts' : name, context);
@@ -35,6 +36,43 @@ function client(who, request, peer = bot, disk = new Map(), uuid) {
     wake: async (version, people = directory) => { session.sync(version, people); await setImmediate(); },
   };
 }
+
+test('direct cards follow their triggering messages, stay in place on revision and leave with the grant', async () => {
+  const one = { ...tab, id: 'one', viewId: 'tracking', surface: 'message', direct: true, createdMs: 1700, canApprove: false };
+  const two = { ...one, id: 'two', viewId: 'later', createdMs: 1900 };
+  const page = { ok: true, ack: 0, selected: null, revision: 1, views: [two, one,
+    { ...one, id: 'bad', createdMs: 2100 }, { ...one, id: 'unsafe', archive: true }] };
+  const phone = client('phone', () => page);
+  await phone.wake(1);
+  const rows = [{ createdAt: 1500 }, { createdAt: 1800 }];
+  const placement = () => {
+    const events = botTimeline(phone.app().messages, rows, true, false);
+    assert.deepEqual(events.before.get(rows[1]).map(v => v.id), ['one']);
+    assert.deepEqual(events.tail.map(v => v.id), ['two']);
+    assert.equal(events.archived.size, 0);
+  };
+  placement();
+  const original = phone.app().messages[0];
+  const legacy = new Map([[bot.id, JSON.stringify({ page: { ...page, views: [tab, one] }, edits: [] })]]);
+  const upgraded = client('legacy', () => page, bot, legacy);
+  assert.deepEqual(upgraded.app().messages, []);
+  assert.deepEqual(JSON.parse(legacy.get(bot.id)).page.views.map(v => v.id), [tab.id]);
+  page.revision++;
+  page.views[1] = { ...one, revision: 2, title: 'Delivered' };
+  await phone.wake(2);
+  placement();
+  assert.equal(phone.app().messages[0].title, 'Delivered');
+  await assert.rejects(phone.app().invoke(original, 'add'));
+  const room = client('room', () => page, group);
+  await room.wake(2);
+  assert.deepEqual(room.app().messages, []);
+  const restored = client('phone', () => page, bot, phone.disk);
+  assert.equal(restored.app().messages[0].createdMs, 1700);
+  restored.offline();
+  await restored.wake(2, [{ ...bot, bot: { ...bot.bot, accessRevision: 'changed' } }]);
+  assert.equal(restored.disk.has(bot.id), false);
+  assert.deepEqual(restored.app().messages, []);
+});
 
 test('a focused quiet tab advances paired progress independently of alerts or the selected tab', async () => {
   const blocks = [{ type: 'article', newSince: 5, title: 'Latest', source: 'Journal' }];

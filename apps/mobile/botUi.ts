@@ -23,6 +23,10 @@ export type BotView = {
   contentVersion?: number;
   /** Unix seconds, anchored to first publication. */
   created: number;
+  /** Node-issued marker for a scoped, non-archived card in this bot's DM. */
+  direct?: true;
+  /** Direct cards can arrive in the same second as their triggering DM. */
+  createdMs?: number;
   private: boolean;
   /** Decorates a durable direct message matching both id and sender. */
   archive?: boolean;
