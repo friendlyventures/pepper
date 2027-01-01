@@ -306,7 +306,7 @@ fn archived_card_owns_one_fallback_and_cannot_resurrect_after_deletion() -> Resu
 
 #[test]
 fn first_archived_feedback_uses_the_dm_id_and_rolls_back_invalid_results() -> Result<()> {
-    let (_root, mut store, _hub, session) = fixture()?;
+    let (_root, store, _hub, session) = fixture()?;
     let peer = session.id.to_string();
     let me = store.account.id;
     store.publish_ui(&session, &"a".repeat(64), "owner", &sample(), false)?;
