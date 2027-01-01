@@ -239,6 +239,32 @@ test('pin, timestamp and news menus require an explicit choice in a trusted, in-
   assert.deepEqual(labels, ['Pin chat', 'Unpin chat', 'Show Times', 'Hide Times', 'Unsubscribe', 'Unsubscribe', 'Show in Chat', 'Show in Chat']);
 });
 
+test('a mute choice, pin and dismissal are distinct even for the first duration', async () => {
+  const page = { mainFrame: { url: appURL } };
+  const win = { webContents: page, isDestroyed: () => false, getContentSize: () => [320, 500] };
+  const event = { sender: page, senderFrame: page.mainFrame };
+  const handlers = {};
+  let pick;
+  install(win, {
+    ipcMain: { handle(channel, action) { handlers[channel] = action; } },
+    Menu: { buildFromTemplate(items) {
+      return { popup({ callback }) { pick?.(items); callback(); } };
+    } },
+  });
+  const menu = mutes => handlers['shell:pin-menu'](event, { pinned: true, x: 10, y: 10, mutes });
+  const durations = ['Mute for 1 hour', 'Mute forever'];
+  assert.equal(await menu(durations), false);
+  pick = items => items[0].click();
+  assert.equal(await menu([{ role: 'quit' }]), false);
+  assert.equal(await menu(durations), true);
+  pick = items => items[1].submenu[0].click();
+  assert.equal(await menu(durations), 0);
+  pick = items => items[1].submenu[1].click();
+  assert.equal(await menu(durations), 1);
+  pick = items => items[1].click();
+  assert.equal(await menu(['Unmute']), 0);
+});
+
 test('bot and search menus expose only validated choices and never act on dismissal', async () => {
   const page = { mainFrame: { url: appURL } };
   const win = { webContents: page, isDestroyed: () => false, getContentSize: () => [320, 500] };
@@ -255,7 +281,7 @@ test('bot and search menus expose only validated choices and never act on dismis
       } };
     } },
   });
-  const menu = handlers['shell:bot-menu'];
+  const menu = handlers['shell:choice-menu'];
   const point = { x: 60, y: 42, labels: ['Read & save', 'Subscriptions'] };
   assert.throws(() => menu({ ...event, senderFrame: null }, point), /Untrusted/);
   for (const labels of [[], ['One\nTwo'], [{ role: 'quit' }], ['é'.repeat(129)], Array(9).fill('x')]) {

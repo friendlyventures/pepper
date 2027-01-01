@@ -10,7 +10,8 @@ import { discardDesktopMedia } from '../../shared/desktopMedia';
 import { hasUpdateDraft } from '../../shared/composer';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { navigatePane } from './navigation';
-import { Bell, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
+import { Bell, BellOff, Bookmark, CircleAlert, ChevronRight, Phone, Pin, Search, Settings as SettingsIcon, SquarePen, UsersRound, UserRoundPlus } from 'lucide-react';
+import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { CallAudio, CallTranscript, historyLabel, useCalls, useCallShell } from '../../shared/useCalls';
 import { CallHistory, releasePlayback, useCallVideoFocus, VoiceCall } from './Calls';
 import { SendingClock } from './SendingClock';
@@ -57,7 +58,7 @@ import { useNotificationOpen } from './notifications';
 import { Contacts, Profile, type ProfileHandle } from './Profile';
 import { InvitationSettings, Settings } from './Settings';
 import { InvitationCreated, useInvitationToast } from '../../shared/InvitationActions';
-import { pinMenu } from './shell';
+import { choiceMenu, pinMenu } from './shell';
 import { changePin } from './pinMotion';
 import { usePinReorder } from './pinReorder';
 import { setUpdateBusy } from './updates';
@@ -130,25 +131,35 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
   const { present, isPinned, pinnedRow, unread, writing, pin, outgoing, draft, preview, label, caption } =
     inboxRow(chat, person, last, rail, !!tile, time, searching);
   const pinEnabled = !!setPinned && !person.deleted;
+  const mute = chatMuteMenu(chat, person);
+  const hasMenu = pinEnabled || !!mute;
   async function show(button: HTMLButtonElement, x: number, y: number) {
-    if (pinEnabled && await pinMenu(isPinned, Math.round(x), Math.round(y)) && button.isConnected) {
+    const labels = mute?.choices.map(c => c.label);
+    const action = pinEnabled ? await pinMenu(isPinned, Math.round(x), Math.round(y), labels)
+      : labels ? await choiceMenu(Math.round(x), Math.round(y), labels) : null;
+    if (!button.isConnected || button.dataset.peer !== person.id || button.closest('[inert]')) return;
+    if (typeof action === 'number') mute?.choices[action]?.run();
+    else if (action === true && pinEnabled) {
       changePin(button, () => setPinned(person.id, !isPinned));
     }
   }
+  const quiet = mute?.muted && <BellOff className="win-muted-bell" size={13} aria-hidden />;
   const avatarSize = tile?.size ?? 44;
   const unreadDot = unread > 0 && <span className="win-pin-unread" aria-hidden />;
   const slot = isPinned && (tile || rail || pinnedRow);
-  return <button className="win-chat-row" data-peer={person.id} aria-current={active} title={slot ? person.name : undefined}
+  return <button className="win-chat-row" data-peer={person.id} aria-current={active}
+    title={mute?.muted ? person.name + ' · ' + mute.status : slot ? person.name : undefined}
     data-pin-slot={slot ? '' : undefined} data-pin-row={pinnedRow ? '' : undefined}
-    style={{ width: tile?.stride, height: tile?.height ?? rowHeight }} aria-label={person.bot ? label + ', Bot' : label}
-    onClick={select} aria-haspopup={pinEnabled ? 'menu' : undefined}
-    aria-keyshortcuts={pinEnabled ? 'Shift+F10 ContextMenu' + (slot && chat.movePin
+    style={{ width: tile?.stride, height: tile?.height ?? rowHeight }}
+    aria-label={[label, person.bot && 'Bot', mute?.muted && mute.status].filter(Boolean).join(', ')}
+    onClick={select} aria-haspopup={hasMenu ? 'menu' : undefined}
+    aria-keyshortcuts={hasMenu ? 'Shift+F10 ContextMenu' + (slot && chat.movePin
       ? ' Control+Shift+ArrowLeft Control+Shift+ArrowRight Control+Shift+ArrowUp Control+Shift+ArrowDown' : '') : undefined}
     onKeyDown={event => {
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
-      void show(event.currentTarget, rect.left + rect.width / 2, rect.top + rect.height / 2);
+      void show(event.currentTarget, rect.left + rect.width / 2, Math.max(0, Math.min(innerHeight, rect.top + rect.height / 2)));
     }}
     onContextMenu={event => {
       event.preventDefault();
@@ -166,14 +177,17 @@ function ChatRow({ person, last, active, rail, select, tile, shadow, searching }
     {tile ? <span className="win-pin-caption">
       {unreadDot}
       <bdi className="win-truncate">{caption}</bdi>
+      {quiet}
     </span>
     : rail ? <>
+      {quiet}
       {isPinned && <Pin className="win-rail-pin" size={11} fill="currentColor" />}
       {isPinned ? unreadDot : <Badge count={unread} />}
     </> : <span className="win-row-main">
       <span className="win-row-line">
         {person.group && <UsersRound size={14} aria-hidden />}
         <bdi className="win-truncate">{person.name}</bdi>
+        {quiet}
         {time && <time>{time}</time>}
       </span>
       <span className={'win-row-line' + (writing ? ' typing' : '')}>

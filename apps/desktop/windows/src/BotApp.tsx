@@ -11,7 +11,7 @@ import { tabUnread, type BotView } from '../../../mobile/botUi';
 import { viewTitle } from '../../shared/botSurfaces';
 import { useBotMenu, useMarkView, type BotApp, type BotKeyboard } from '../../shared/useBotApp';
 import { BotBlocks } from './BotBlocks';
-import { botMenu } from './shell';
+import { choiceMenu } from './shell';
 import { openWebLink } from './openWebLink';
 import './botApp.css';
 
@@ -87,7 +87,7 @@ export function AppMenu({ bot, toolbar }: Props & { toolbar?: boolean }) {
     const { left, bottom } = button.getBoundingClientRect();
     bot.setMenuOpen(true);
     try {
-      const index = await botMenu(Math.round(left), Math.round(bottom), labels);
+      const index = await choiceMenu(Math.round(left), Math.round(bottom), labels);
       if (button.isConnected) choose(index);
     } catch { setError('Couldn’t open the app menu.'); }
     finally { bot.setMenuOpen(false); }

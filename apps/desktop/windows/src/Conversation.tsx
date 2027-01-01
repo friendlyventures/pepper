@@ -63,7 +63,8 @@ import { DeletionMotion } from '../../shared/deletionMotion';
 import { useMessageDeletion } from './chatDeletion';
 import { BubblePhoto, Gallery, type PhotoSelection } from './chatPhotos';
 import { AttachmentRow, stopVoicePreview } from './AttachmentRow';
-import { timesMenu } from './shell';
+import { showAlertChoices, timesMenu } from './shell';
+import { chatMuteMenu } from '../../../mobile/chatMuteMenu';
 import { openWebLink } from './openWebLink';
 import { botSendError, canReactToMessage, canSendBotPhoto } from '../../../mobile/bots';
 import { deliveryCaption } from '../../shared/botContacts';
@@ -995,6 +996,19 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
   const { bot, view, bell, title } =
     useAppPage(chat, peer, destination, focused && !details && !covered && !obscured);
   const app = bot.app;
+  const mute = chatMuteMenu(chat, peer);
+  const notificationLabel = mute ? 'Notifications, ' + (mute.muted ? mute.status : view?.alerts ? 'On' : 'Tab muted') : bell;
+  async function notifications(button: HTMLButtonElement) {
+    if (!view || !app || app.pending) return;
+    const toggle = () => app.alerts(view, !view.alerts);
+    if (!mute) return toggle();
+    bot.setMenuOpen(true);
+    try {
+      await showAlertChoices(button, [...mute.choices, {
+        label: view.alerts ? 'Mute tab notifications' : 'Enable tab notifications', run: toggle,
+      }]);
+    } finally { bot.setMenuOpen(false); }
+  }
   useLayoutEffect(() => setDetails(false), [visit, destination]);
   useEffect(() => { if (target && view) handled(); }, [target, view, handled]);
   useLayoutEffect(() => {
@@ -1029,9 +1043,10 @@ function AppPage({ peer, destination, back, sidebar, covered, focused, obscured,
         </span>
         <ChevronRight size={14}/>
       </button>
-      {view && app && <button className="chat-round chat-glass" aria-label={bell} title={bell}
-        disabled={!!app.pending} onClick={() => app.alerts(view, !view.alerts)}>
-        <Glass/>{view.alerts ? <Bell size={17}/> : <BellOff size={17}/>}
+      {view && app && <button key={peer.id + ':' + view.id} className="chat-round chat-glass"
+        aria-label={notificationLabel} title={notificationLabel} aria-haspopup={mute ? 'menu' : undefined}
+        disabled={!!app.pending} onClick={event => void notifications(event.currentTarget)}>
+        <Glass/>{view.alerts && !mute?.muted ? <Bell size={17}/> : <BellOff size={17}/>}
       </button>}
       {view && <AppMenu bot={bot} toolbar/>}
       <ToolbarActions sidebar={sidebar}/>
