@@ -23,7 +23,7 @@ import {
   callRequest, observeCall, requestCallHome, requestGroupCall, inviteProtected, listInvites, revokeInvite,
   addGroupBot, blockBot, editBotProfile, getFilePreview, requestBotUI, setGroupBotPosting,
   acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
-  changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateNews, updatePinLayout, updatePins, type GroupPage,
+  changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateMutes, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
@@ -293,6 +293,29 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     };
   } {
   const [data, setData] = useState(mail.snapshot);
+  // Expire the next mute locally even if no message arrives or the node
+  // is offline. Recheck wall time when mobile timers resume after sleep.
+  useEffect(() => {
+    if (!data.mutedUntil) return;
+    let earliest = Infinity;
+    for (const until of Object.values(data.mutedUntil)) {
+      if (until > 0) earliest = Math.min(earliest, until);
+    }
+    if (!Number.isFinite(earliest)) return;
+    const refresh = () => {
+      const now = Date.now();
+      setData(previous => !previous.mutedUntil ? previous : {
+        ...previous,
+        mutedUntil: Object.fromEntries(Object.entries(previous.mutedUntil)
+          .filter(([, until]) => until === -1 || until > now)),
+      });
+    };
+    const timer = setTimeout(refresh, Math.max(0, Math.min(earliest - Date.now(), 2_147_483_647)));
+    const resume = AppState.addEventListener('change', state => {
+      if (state === 'active' && Date.now() >= earliest) refresh();
+    });
+    return () => { clearTimeout(timer); resume.remove(); };
+  }, [data.mutedUntil]);
   const [botInterface, setBotInterface] = useState<{ pairing: Device; ui: BotUI }>();
   // Recheck restrictions between awaits in a multi-recipient forward, even
   // when the picker and its original callbacks predate the mode change.
@@ -514,6 +537,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     // before replaying caption writes after launch or reconnection.
     let captionWrites = false;
     const reactionReads = writeBackoff();
+    const muteWrites = writeBackoff();
     const pinWrites = writeBackoff();
     const pinLayoutWrites = writeBackoff();
     const newsWrites = writeBackoff();
@@ -523,7 +547,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const previews = writeBackoff();
     const photoWrites = writeBackoff();
     const bioWrites = writeBackoff();
-    const actions = [reactions, reactionReads, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
+    const actions = [reactions, reactionReads, muteWrites, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
     let canLinkPreview = false;
     let richPreviews: boolean | undefined;
     let savedPreviews = false;
@@ -1394,6 +1418,14 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             // Sync first so a lost reply can be acknowledged before a retry.
             // Only a fresh account snapshot retires queued edits. A newer
             // local toggle can arrive while this batch is on the wire.
+            if (active && page.mutes && muteWrites.ready()) {
+              const changes = mail.nextMuteChanges();
+              if (changes.length) {
+                const result = await muteWrites.attempt(() => updateMutes(device, changes));
+                if (!open()) return;
+                if (result?.accepted) requested = true;
+              }
+            }
             if (active && page.pins && pinWrites.ready()) {
               const changes = mail.nextPinChanges(page.canReorderPins === true);
               if (changes.length) {
@@ -1727,6 +1759,13 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const setPinsAsRows = useCallback((value: boolean) => {
     if (session.current !== 'open' || !mail.setPinsAsRows(value)) return;
     setData(previous => ({ ...previous, pinsAsRows: value }));
+    wake.current();
+  }, []);
+
+  const setMutedUntil = useCallback((peer: string, until: number) => {
+    if (session.current !== 'open' || !mail.setMutedUntil(peer, until)) return;
+    const mutedUntil = mail.mutedUntil();
+    setData(previous => ({ ...previous, mutedUntil }));
     wake.current();
   }, []);
 
@@ -2229,6 +2268,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     nodeVersion: connection === 'online' ? nodeVersion : undefined,
     webAdmin: connection === 'online' ? webAdmin(nodeRole) : undefined,
     nodeUpdates,
+    setMutedUntil: data.mutedUntil && connection !== 'revoked' ? setMutedUntil : undefined,
     setPinned: connection === 'revoked' ? undefined : setPinned,
     setPinsAsRows: connection === 'revoked' ? undefined : setPinsAsRows,
     canSyncPinLayout,

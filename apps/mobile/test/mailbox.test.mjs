@@ -49,8 +49,8 @@ export const useMemo = fn => fn(), useLayoutEffect = fn => fn();
 export function useState(initial) {
   if (selection) return [selection.value, next => { selection.value = next; }];
   if (capabilities && initial === false) return [true, () => {}];
-  let current = initial;
-  return [typeof initial === 'function' ? initial() : initial, value => {
+  let current = typeof initial === 'function' ? initial() : initial;
+  return [current, value => {
     if (initial === mail.snapshot && typeof value !== 'function') published.push(value.messages.at(-1)?.id);
     if (observeSync) {
       const previous = current;
@@ -2628,6 +2628,104 @@ test('Pepper News retries an offline read without changing another device’s su
   assert.deepEqual(writes, [{ readThrough: 8 }, { readThrough: 8 }]);
   assert.deepEqual(mail.snapshot().news, { subscribed: false, readThrough: 8 });
   assert.equal(mail.nextNewsChange(8), undefined);
+});
+
+test('mutes survive mailbox upgrade, offline edits and old nodes without leaking into a new pairing', async () => {
+  db.exec(`DROP TRIGGER discard_mutes; DROP TABLE chat_mutes;
+    ALTER TABLE device DROP COLUMN muteSeq; ALTER TABLE device DROP COLUMN canMute;`);
+  const sync = { ...page, contacts: [peer, scout], messages: [], canBots: true };
+  const update = (peers, ack) => ({ ...sync, mutes: { peers, ack } });
+  const hooks = installMocks();
+  try {
+    const upgraded = await import('../mailbox.ts?mute-upgrade');
+    assert.equal(upgraded.snapshot().mutedUntil, undefined);
+    assert.equal(upgraded.setMutedUntil(peer.id, -1), false);
+    upgraded.applyPage(device, update({ scout: -1 }, 0));
+    upgraded.applyGroupPage(device, groupPage);
+    const until = Date.now() + 3600_000;
+    upgraded.setMutedUntil(peer.id, -1);
+    upgraded.setMutedUntil(room.id, -1);
+    upgraded.setMutedUntil(peer.id, until);
+    const reopened = await import('../mailbox.ts?mute-offline');
+    assert.deepEqual(reopened.snapshot().mutedUntil, { peer: until, [room.id]: -1, scout: -1 });
+    reopened.applyPage(device, sync);
+    assert.equal(reopened.snapshot().mutedUntil, undefined);
+    assert.equal(reopened.setMutedUntil(peer.id, 0), false);
+    // The device went offline while its first write was in flight.
+    reopened.applyPage(device, update({ peer: -1, scout: -1 }, 1));
+    assert.deepEqual(reopened.nextMuteChanges().map(c => ({ ...c })), [
+      { seq: 2, peer: room.id, until: -1 }, { seq: 3, peer: peer.id, until },
+    ]);
+    reopened.setMutedUntil(peer.id, 0);
+    reopened.applyPage(device, update({ peer: until, scout: -1, [room.id]: -1 }, 3));
+    assert.deepEqual(reopened.snapshot().mutedUntil, { [room.id]: -1, scout: -1 });
+    reopened.applyGroupPage(device, { ...groupPage, groups: [], unreadByPeer: {} });
+    assert.equal(reopened.setMutedUntil(room.id, -1), false);
+    reopened.saveBotBlock(device, scout.id, true);
+    assert.equal(reopened.setMutedUntil(scout.id, until), false);
+    assert.deepEqual(reopened.nextMuteChanges().map(c => ({ ...c })), [{ seq: 4, peer: peer.id, until: 0 }]);
+    await reopened.forget();
+    await reopened.remember({ ...device, account: peer });
+    assert.deepEqual(reopened.mutedUntil(), {});
+    assert.deepEqual(reopened.nextMuteChanges(), []);
+  } finally { hooks.deregister(); }
+});
+
+test('mute sync retries the original deadline and follows a paired edit at an unchanged cursor after a lost reply', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  mail.ackReceipts(mail.nextReceipts());
+  const writes = [];
+  const until = Date.now() + 60_000;
+  const mutes = { peers: {}, ack: 0 };
+  const sync = { ...page, messages: [], mutes };
+  mail.applyPage(device, sync);
+  respond = ({ path, body }) => {
+    if (path === '/v1/mutes') {
+      writes.push(body);
+      if (writes.length === 2) {
+        mutes.peers = { peer: until };
+        mutes.ack = body.changes[0].seq;
+      }
+      throw new Error('Disconnected');
+    }
+    return { status: 200, body: sync };
+  };
+  const rendered = [];
+  observeSync = value => { if (value?.mutedUntil) rendered.push(value.mutedUntil); };
+  const chat = useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  chat.setMutedUntil(peer.id, until);
+  await setImmediate();
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(1200);
+    await setImmediate();
+  }
+  const change = { changes: [{ peer: peer.id, until, seq: 1 }] };
+  assert.deepEqual(writes, [change, change]);
+  assert.deepEqual(mail.nextMuteChanges(), []);
+  assert.deepEqual(rendered.at(-1), { peer: until });
+  mutes.peers = {};
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.deepEqual(rendered.at(-1), {});
+  assert.equal(writes.length, 2);
+});
+
+test('temporary mutes expire while offline and leave indefinite mutes and unread messages intact', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const until = Date.now() + 1000;
+  mail.applyPage(device, { ...page, contacts: [peer, scout], messages: [], mutes: { peers: { peer: until, scout: -1 }, ack: 0 } });
+  const rendered = [];
+  observeSync = value => { if (value?.mutedUntil) rendered.push(value.mutedUntil); };
+  respond = () => { throw new Error('Offline'); };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  t.mock.timers.tick(999);
+  assert.deepEqual(mail.mutedUntil(), { peer: until, scout: -1 });
+  t.mock.timers.tick(1);
+  assert.deepEqual(rendered.at(-1), { scout: -1 });
+  assert.deepEqual(mail.mutedUntil(), { scout: -1 });
+  assert.equal(mail.nextReceipts()[0].seen, 0);
 });
 
 test('pin layout upgrades to circles, keeps the latest offline choice and follows another device independently of order', async () => {

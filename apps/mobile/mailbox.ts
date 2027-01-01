@@ -22,7 +22,7 @@ import { defaultQuickReactions, mayConvertPhoto, mediaInfo, mediaUri, outgoingMe
 import { isMediaQuality, type MediaQuality, type MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, type MediaFeatures } from './mediaSupport';
 import { stillPhotoBase64 } from './motionPhoto';
-import type { Deletion, DraftPage, DraftRequest, ForwardingChange, GroupPage, MediaQualityChange, NewsChange, Page, PinChange, PinLayoutChange, PinSnapshot } from './nodeApi';
+import type { Deletion, DraftPage, DraftRequest, ForwardingChange, GroupPage, MediaQualityChange, MuteChange, NewsChange, Page, PinChange, PinLayoutChange, PinSnapshot } from './nodeApi';
 import type { NotificationReply } from './notificationReply';
 import type { BotProfileEdit, ChatAttachment, ChatImage, ComposerDraft, Device, Group, GroupInvite, LinkPreview, Person, Mention, Message, MessageRef } from './model';
 
@@ -55,6 +55,14 @@ db.execSync(`
   CREATE TABLE IF NOT EXISTS chat_pins (
     position INTEGER PRIMARY KEY, peer TEXT NOT NULL UNIQUE
   );
+  -- One row per chat. A pending choice keeps its sequence, including
+  -- an explicit unmute, until the node acknowledges it in a sync page.
+  CREATE TABLE IF NOT EXISTS chat_mutes (
+    peer TEXT PRIMARY KEY, until INTEGER NOT NULL, seq INTEGER
+  ) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS discard_mutes AFTER DELETE ON device BEGIN
+    DELETE FROM chat_mutes;
+  END;
   -- Composer contents are private, never part of the outgoing message queue.
   -- NULL seq is synced, zero stays local, positive waits for a device ack.
   CREATE TABLE IF NOT EXISTS composer_drafts (
@@ -306,6 +314,13 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'ca
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'supportsCaptionReactions'")) {
   db.execSync('ALTER TABLE device ADD COLUMN supportsCaptionReactions INTEGER NOT NULL DEFAULT 0');
 }
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'muteSeq'")) {
+  db.withTransactionSync(() => db.execSync(`
+    ALTER TABLE device ADD COLUMN muteSeq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE device ADD COLUMN canMute INTEGER NOT NULL DEFAULT 0;
+  `));
+}
+
 // Import pre-sync pins once, in their original order. The node treats these
 // as suggestions so an old device can't undo a deliberate unpin elsewhere.
 if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'pinSeq'")) {
@@ -394,6 +409,7 @@ type Row = MediaQualityDefaults & {
   canSendAttachments: number; canSendLargeFiles: number; canSaveMessages: number;
   canSendExtendedMedia: number; canSendMotionPhotos: number; canSendHdrVideo: number; canSendLargeVideo: number;
   quickReactions: string | null; pinSeq: number; canReorderPins: number;
+  muteSeq: number; canMute: number;
   pinsAsRows: number; pinLayoutSeq: number; pinLayoutPending: number;
   newsSubscribed: number | null; newsSeq: number; newsPending: number; newsReadThrough: number;
   hideSender: number; forwardingSeq: number; forwardingPending: number;
@@ -1089,6 +1105,62 @@ function reconcileMediaQuality(snapshot: Page['mediaQuality'], row: Row) {
   };
 }
 
+export function mutedUntil(): Readonly<Record<string, number>> {
+  const active = db.getAllSync<{ peer: string; until: number }>(
+    'SELECT peer, until FROM chat_mutes WHERE until=-1 OR until>?', Date.now());
+  return Object.fromEntries(active.map(({ peer, until }) => [peer, until]));
+}
+
+export function setMutedUntil(peer: string, until: number) {
+  if (!Number.isSafeInteger(until) || until < -1 || until > 8_640_000_000_000_000 || (until > 0 && until <= Date.now())) return false;
+  // Recheck the persisted roster in case an open menu outlived its grant.
+  if (isGroupId(peer)) {
+    if (!joined(peer)) return false;
+  } else {
+    const person = directContact(peer);
+    if (!person || person.deleted || retiredBot(person)) return false;
+  }
+  let saved = false;
+  db.withTransactionSync(() => {
+    if (!db.runSync('UPDATE device SET muteSeq=muteSeq+1 WHERE canMute=1').changes) return;
+    db.runSync('INSERT OR REPLACE INTO chat_mutes(peer,until,seq) SELECT ?,?,muteSeq FROM device', peer, until);
+    saved = true;
+  });
+  return saved;
+}
+
+export function nextMuteChanges(): MuteChange[] {
+  return db.getAllSync<MuteChange>('SELECT peer,until,seq FROM chat_mutes WHERE seq IS NOT NULL ORDER BY seq LIMIT 64');
+}
+
+function reconcileMutes(mutes: Page['mutes'], row: Row) {
+  // Keep pending edits across a downgrade but don't offer controls on a
+  // node that cannot enforce them for all devices.
+  if (!mutes) {
+    if (row.canMute) return () => db.runSync('UPDATE device SET canMute=0');
+    return;
+  }
+  const { peers, ack } = mutes;
+  if (!Number.isSafeInteger(ack) || ack < 0 || !peers || typeof peers !== 'object' || Array.isArray(peers) ||
+      Object.entries(peers).some(([peer, until]) => !peer || !Number.isSafeInteger(until) || (until !== -1 && until <= 0))) {
+    throw new Error('Invalid mute snapshot');
+  }
+  // A page can predate a local edit. Overlay only unconfirmed choices.
+  // Groups have their own sync cursor and may arrive after their mutes.
+  const next = new Map(Object.entries(peers));
+  const rows = db.getAllSync<{ peer: string; until: number; seq: number | null }>('SELECT peer,until,seq FROM chat_mutes');
+  for (const { peer, until, seq } of rows) {
+    if (seq !== null && seq > ack) next.set(peer, until);
+  }
+  if (row.canMute && ack <= row.muteSeq && next.size === rows.length &&
+      rows.every(({ peer, until, seq }) => (seq === null || seq > ack) && next.get(peer) === until)) return;
+  return () => {
+    db.runSync('UPDATE device SET canMute=1, muteSeq=max(muteSeq,?)', ack);
+    db.runSync('DELETE FROM chat_mutes WHERE seq IS NULL OR seq<=?', ack);
+    db.runSync('INSERT OR IGNORE INTO chat_mutes(peer,until) SELECT key,value FROM json_each(?)', JSON.stringify(peers));
+  };
+}
+
 function pinnedPeers() {
   return db.getAllSync<{ peer: string }>('SELECT peer FROM chat_pins ORDER BY position').map(row => row.peer);
 }
@@ -1096,6 +1168,7 @@ function pinnedPeers() {
 function retireChatState(peer: string) {
   db.runSync('DELETE FROM bot_ui WHERE peer=?', peer);
   db.runSync('DELETE FROM composer_drafts WHERE peer=?', peer);
+  db.runSync('DELETE FROM chat_mutes WHERE peer=?', peer);
   db.runSync('DELETE FROM chat_pins WHERE peer=?', peer);
   db.runSync('DELETE FROM pending_pins WHERE peer=?', peer);
 }
@@ -1237,6 +1310,7 @@ export function snapshot() {
   return {
     contacts: [...contacts.map(withProfile), ...groups.map(withProfile), ...saved], account: withProfile(account), messages,
     canEditBio: row.bios !== null,
+    mutedUntil: row.canMute ? mutedUntil() : undefined,
     pinned: pinnedPeers(),
     pinsAsRows: !!row.pinsAsRows,
     canReorderPins: !!row.canReorderPins,
@@ -2192,13 +2266,14 @@ export function applyPage(device: Device, page: Page) {
   const canSendAttachments = Number(page.canSendAttachments === true);
   const canSendLargeFiles = Number(page.canSendLargeFiles === true);
   const canSaveMessages = Number(page.canSaveMessages === true);
+  const syncMutes = reconcileMutes(page.mutes, row);
   const syncPins = reconcilePins(page.pins, row.pinSeq);
   const syncPinLayout = reconcilePinLayout(page.pinLayout, row);
   const canReorderPins = Number(!!page.pins && page.canReorderPins === true);
   const syncNews = reconcileNews(page.news, row);
   const syncForwarding = reconcileForwarding(page.forwarding, row);
   const syncMediaQuality = reconcileMediaQuality(page.mediaQuality, row);
-  if (bios === row.bios && !bioConfirmed && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
+  if (bios === row.bios && !bioConfirmed && !syncMutes && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
       canReorderPins === row.canReorderPins && canReactToBots === row.canReactToBots && supportsMentions === row.supportsMentions && supportsCaptionReactions === row.supportsCaptionReactions &&
       quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview && canSavedLinkPreview === row.canSavedLinkPreview &&
       canSendImages === row.canSendImages && canSendPngPhotos === row.canSendPngPhotos && canSendVideos === row.canSendVideos &&
@@ -2207,6 +2282,7 @@ export function applyPage(device: Device, page: Page) {
       canSendAttachments === row.canSendAttachments && canSendLargeFiles === row.canSendLargeFiles && canSaveMessages === row.canSaveMessages) return false;
 
   db.withTransactionSync(() => {
+    syncMutes?.();
     syncPins?.();
     syncPinLayout?.();
     if (row.canReorderPins !== canReorderPins) db.runSync('UPDATE device SET canReorderPins=?', canReorderPins);
@@ -2239,7 +2315,10 @@ export function applyPage(device: Device, page: Page) {
     // history but cancel any outstanding work, including newly queued receipts.
     for (const peer of page.contacts) {
       if (peer.bot && botSendError(peer)) stopBotSends(peer.id);
-      if (retiredBot(peer)) db.runSync('DELETE FROM composer_drafts WHERE peer=?', peer.id);
+      if (retiredBot(peer)) {
+        db.runSync('DELETE FROM composer_drafts WHERE peer=?', peer.id);
+        if (!peer.bot?.assigned || peer.bot.status === 'removed') db.runSync('DELETE FROM chat_mutes WHERE peer=?', peer.id);
+      }
       if (peer.bot && !peer.bot.assigned && !page.photos?.[peer.id]) db.runSync('DELETE FROM photos WHERE id=?', peer.id);
       if (!peer.deleted) continue;
       retireChatState(peer.id);
