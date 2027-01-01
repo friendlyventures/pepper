@@ -8,7 +8,7 @@ import { maxColumn } from '../conversationLayout';
 import { showAlert } from '../showAlert';
 import { BotBlocks } from './BotBlocks';
 import { BotMenu, BotPanels, openBotLink, type MobileBotKit } from './BotTools';
-import { Sheet } from './Screen';
+import { Sheet, useScreen } from './Screen';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { noScrollIndicators } from './ui';
@@ -130,6 +130,7 @@ export function BotPage({ active, close, group, positions, ...content }: Content
 }) {
   const { color, s, base } = useStyles();
   const { bot, view, kit } = content;
+  const { bottom } = useScreen();
   const message = view.surface === 'message';
   const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const restored = useRef(false);
@@ -144,7 +145,9 @@ export function BotPage({ active, close, group, positions, ...content }: Content
       if (y) list.current?.scrollTo({ y, animated: false });
     }}
     onScroll={({ nativeEvent }) => { if (restored.current) positions.set(view.id, Math.max(0, nativeEvent.contentOffset.y)); }}
-    scrollEventThrottle={50} contentContainerStyle={s.page} testID="bot-page" keyboardDismissMode="on-drag">
+    scrollEventThrottle={50}
+    contentContainerStyle={[s.page, { paddingBottom: Math.max(16, bottom) }]}
+    testID="bot-page" keyboardDismissMode="on-drag">
     {(group || message || view.private) && <View style={s.row}>
       <Identity view={view} />
       {message && close && <Pressable onPress={close} style={base.action} accessibilityRole="button" accessibilityLabel="Back to chat">
@@ -220,7 +223,7 @@ const useStyles = themedStyles(({ color }) => StyleSheet.create({
   identity: { flex: 1, gap: 6, alignItems: 'center', flexDirection: 'row' },
   publisher: { color: color.primary, flexShrink: 1, fontWeight: '600', fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  page: { paddingTop: 15, paddingHorizontal: 16, paddingBottom: 44, gap: 10, width: '100%', alignSelf: 'center', maxWidth: maxColumn },
+  page: { paddingTop: 15, paddingHorizontal: 16, gap: 10, width: '100%', alignSelf: 'center', maxWidth: maxColumn },
   cards: { gap: 6, paddingVertical: 5, paddingHorizontal: 4 },
   card: { paddingHorizontal: 15, paddingVertical: 12, borderRadius: 20, borderBottomLeftRadius: 6,
     gap: 9, backgroundColor: color.surface, maxWidth: 480 },

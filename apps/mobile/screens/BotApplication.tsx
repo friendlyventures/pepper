@@ -14,7 +14,6 @@ import { CallCover } from './CallMenu';
 import { useDetailRail } from './ChatList';
 import { useSearchJump } from './ChatSearch';
 import { ConversationHeader, useChatHeaderMargins } from './ConversationHeader';
-import { useScreen } from './Screen';
 import { actionSize, themedStyles } from './theme';
 import { IconButton } from './ui';
 
@@ -58,7 +57,6 @@ export function BotApplication({ contact, split, vertical, bot }: {
 }) {
   const { base, color } = useStyles();
   const chat = useChat();
-  const { bottom } = useScreen();
   const { left, right } = useDetailRail(split);
   const margin = useChatHeaderMargins();
   const progress = useSharedValue(0);
@@ -75,7 +73,7 @@ export function BotApplication({ contact, split, vertical, bot }: {
   const active = focused && !covered && !preview;
   const pageActive = active && windowActive;
   const { height } = useReanimatedKeyboardAnimation();
-  const inset = useAnimatedStyle(() => ({ paddingBottom: Math.max(-height.value, bottom) }));
+  const inset = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -height.value) }));
   const { target, consume, profilePeer, setProfilePeer } = useSearchJump();
   useEffect(() => {
     if (!page) return;
