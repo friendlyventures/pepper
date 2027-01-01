@@ -269,6 +269,8 @@ A pending invitation alone gives no access to photos or bios. Once a node learns
 
 Any joined member can change the group photo or remove it to restore the member collage. New members receive the current photo when they join. Older nodes can still exchange messages and pick up the photo after upgrading. Changes to the photo do not create messages or unread counts.
 
+A joined member can also choose to follow the portrait of a bot in the group. Compatible nodes follow future portrait changes for that exact membership. Older peers see the current photo. Replacing or clearing the group photo stops following. Removing the bot ends the link even if someone adds the same bot again. Choosing a portrait gives the bot no new access.
+
 ## Saved Messages
 
 Saved Messages is a private chat for notes, links and files. It syncs across your devices through your own node. As with other chats, the node stores the contents. No other account receives them.
@@ -418,6 +420,7 @@ JSON requests and responses. Send `Content-Type: application/json` with POST and
 | `POST /v1/groups` with `action:"setupGroupApp"` | For an existing seat, send `group`, bot `id`, the current `posting.grant`, `botAdditionRevision`, `groupApp` equal to the reviewed member's `bot.groupApp.revision`, a fresh UUID `requestId` and `enabled`. Retry unchanged with the same ID. To opt in during `createWithBots` or `addBot`, include `groupApp` on the chosen bot using the contact's declaration revision instead. Omit the field for chat alone. Refresh stale reviews. Older nodes omit the declaration and reject the new action. |
 | `POST /v1/groups` with `action:"delete"` | Include `group`, `sender`, `id` and `scope`. Only the message author or group creator can request `everyone`. Returns `{ok:true}` |
 | `POST /v1/groups` with `action:"setPhoto"` | Include `group` and `photo`, a base64 portrait (same format as `/v1/profile`), or explicit `null` to remove it. Returns `{ok:true}` |
+| `POST /v1/groups` with `action:"useBotPhoto"` | When a joined group has a member with `bot.canUseGroupPhoto`, send `group`, that member's `id`, and the current group's `photoRevision` and `botAdditionRevision`. Group sync returns `group.photoBot` while following. Refresh the roster and photo on a stale response. |
 | `POST /v1/groups` with `action:"photo"` | Include `group` to fetch `{photo,version}`. Group sync exposes only `group.photoVersion`, an opaque cache key. Zero restores the default avatar. An absent key indicates an older node. |
 | `POST /v1/image` | `{sender,id}` returns `{jpeg}` for an attachment in the authorized account’s archive, or 404 if none exists |
 | `POST /v1/file-preview` | When sync advertises `supportsVoiceWaveforms`, `{sender,id,group?,voice:true}` returns `{waveform}` with 48 levels from 0 to 255 for a visible voice message. This read does not mark it as heard or download the audio. |
