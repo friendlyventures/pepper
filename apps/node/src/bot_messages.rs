@@ -134,6 +134,13 @@ pub struct BotContact {
     owner_voice: bool,
     #[serde(rename = "profileVersion", skip_serializing_if = "Option::is_none")]
     profile_version: Option<i64>,
+    #[serde(rename = "groupCreation", skip_serializing_if = "Option::is_none")]
+    group_creation: Option<&'static str>,
+    #[serde(
+        rename = "groupCreationVersion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    group_creation_version: Option<i64>,
 }
 
 impl Store {
@@ -295,6 +302,16 @@ impl Store {
                 Some(hub) if hub.is_local_bot(id)? => row.get(8)?,
                 _ => None,
             };
+            let group_creation = if let Some(hub) = &self.bots
+                && row.get::<_, bool>(5)?
+                && !row.get::<_, bool>(6)?
+                && !matches!(row.get_ref(4)?.as_str()?, "paused" | "removed")
+                && !pilot
+            {
+                hub.access(id)?.group_creation(profile_version.is_some())
+            } else {
+                None
+            };
             contacts.push(Contact {
                 id,
                 name,
@@ -311,6 +328,8 @@ impl Store {
                     owner_photos: self.bot_accepts_owner_photos(id)?,
                     owner_voice: self.bot_accepts_owner_voice(id)?,
                     profile_version,
+                    group_creation,
+                    group_creation_version: group_creation.and(row.get(8)?),
                 }),
             });
         }
@@ -325,6 +344,9 @@ impl Store {
             return Ok(());
         }
         let me = self.account.id;
+        if me == hub.owner() {
+            hub.finish_initial_bots(&self.db)?;
+        }
         let profiles = hub.profiles(me)?;
         let tx = self.db.unchecked_transaction()?;
         let mut access_changed = false;

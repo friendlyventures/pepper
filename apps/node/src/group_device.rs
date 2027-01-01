@@ -28,6 +28,7 @@ pub(crate) enum Action {
     Sync {
         after: i64,
     },
+    CreateWithBots(super::groups::creation::CreateWithBots),
     Create {
         members: Vec<EndpointId>,
         title: Option<String>,
@@ -141,6 +142,7 @@ fn transcript_scope(local: EndpointId, group: &str, grant: &str) -> String {
 struct Summary {
     grant: String,
     id: String,
+    created: Option<i64>,
     photo_version: i64,
     creator: EndpointId,
     title: Option<String>,
@@ -205,7 +207,11 @@ impl Summary {
         if local == self.creator {
             details["pending"] = json!(self.pending);
         }
-        json!({"id":self.id, "name":self.name(local), "group":details})
+        let mut group = json!({"id":self.id, "name":self.name(local), "group":details});
+        if let Some(created) = self.created {
+            group["connectedAt"] = json!(created);
+        }
+        group
     }
 }
 
@@ -215,7 +221,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
     let mut stmt = db.prepare_cached(
         "SELECT c.id,c.creator,c.title,c.state,m.id,
                 CASE WHEN m.id=?2 THEN (SELECT name FROM account)
-                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0),c.grant
+                     ELSE coalesce(p.name,n.name,m.name) END,m.pending,coalesce(a.version,0),c.grant,c.created
          FROM group_chats c JOIN group_members m ON m.group_id=c.id
          LEFT JOIN peers p ON p.id=m.id
          LEFT JOIN member_names n ON n.id=m.id AND m.pending=0 AND c.state='joined'
@@ -232,6 +238,7 @@ fn summaries(db: &Connection, local: EndpointId, only: Option<&str>) -> Result<V
                 id: id.to_owned(),
                 photo_version: row.get(7)?,
                 grant: row.get(8)?,
+                created: row.get(9)?,
                 creator: row.get_ref(1)?.as_str()?.parse()?,
                 title: row.get(2)?,
                 invited: row.get_ref(3)?.as_str()? == "invited",
@@ -381,6 +388,7 @@ impl Shared {
         if matches!(
             &action,
             Action::Add { .. }
+                | Action::CreateWithBots(_)
                 | Action::Reaction {
                     target: Target::Caption,
                     ..
@@ -406,8 +414,12 @@ impl Shared {
             return self
                 .run(move |s| {
                     s.authorize(&token)?;
+                    let current = s.group_requirements(&action)?;
+                    // Another paired retry can have committed the receipt
+                    // while we were probing. It now needs no network work.
                     ensure!(
-                        s.group_requirements(&action)? == (peers, capability),
+                        (matches!(action, Action::CreateWithBots(_)) && current.0.is_empty())
+                            || current == (peers, capability),
                         capability.unavailable()
                     );
                     let mut action = action;
@@ -483,6 +495,7 @@ impl Store {
                 };
                 Ok((peers, Capability::CaptionReactions))
             }
+            Action::CreateWithBots(req) => req.requirements(self),
             Action::Add { group, members } => {
                 self.owner(group)?;
                 let capability = if self.group_has_large_video(group)? {
@@ -576,8 +589,7 @@ impl Store {
         let local = self.account.id;
         let mut groups = vec![];
         let mut invites = vec![];
-        let owner_hub = self.bots.as_ref().filter(|hub| hub.owner() == local);
-        for mut chat in summaries(&self.db, self.account.id, None)? {
+        for chat in summaries(&self.db, self.account.id, None)? {
             if chat.invited {
                 let inviter = chat
                     .members
@@ -586,24 +598,7 @@ impl Store {
                     .ok_or(Denied::Invalid)?;
                 invites.push(json!({"id":chat.id,"name":chat.name(local),"inviter":inviter}));
             } else {
-                if chat.creator == local
-                    && let Some(hub) = owner_hub
-                {
-                    for (id, profile) in &mut chat.bots {
-                        if hub.is_local_bot(*id)?
-                            && hub.permits_group(*id, local, &chat.id)?
-                            && let Some((grant, destination)) = self.posting_seat(&chat.id, *id)?
-                        {
-                            profile["posting"] = json!({"grant":grant,"destinationId":destination});
-                        }
-                    }
-                }
-                let mut rendered = chat.group(local);
-                if !chat.bots.is_empty() {
-                    rendered["group"]["botAccessRevision"] =
-                        json!(self.group_bot_revision(&chat.id, local)?);
-                }
-                groups.push(rendered);
+                groups.push(self.render_group(chat)?);
             }
         }
         let mut unread = json!({});
@@ -699,6 +694,28 @@ impl Store {
         Ok(result)
     }
 
+    fn render_group(&self, mut chat: Summary) -> Result<Value> {
+        let local = self.account.id;
+        if chat.creator == local
+            && let Some(hub) = self.bots.as_ref().filter(|hub| hub.owner() == local)
+        {
+            for (id, profile) in &mut chat.bots {
+                if hub.is_local_bot(*id)?
+                    && hub.permits_group(*id, local, &chat.id)?
+                    && let Some((grant, destination)) = self.posting_seat(&chat.id, *id)?
+                {
+                    profile["posting"] = json!({"grant":grant,"destinationId":destination});
+                }
+            }
+        }
+        let mut rendered = chat.group(local);
+        if !chat.bots.is_empty() {
+            rendered["group"]["botAccessRevision"] =
+                json!(self.group_bot_revision(&chat.id, local)?);
+        }
+        Ok(rendered)
+    }
+
     fn group_action(&mut self, token: &str, action: Action) -> Result<Value> {
         if !matches!(action, Action::Sync { .. }) {
             self.authorize(token)?;
@@ -717,6 +734,13 @@ impl Store {
                 )?;
             }
             Action::Sync { after } => return self.group_sync(token, after),
+            Action::CreateWithBots(req) => {
+                let id = req.commit(self)?;
+                let chat = summaries(&self.db, self.account.id, Some(&id))?
+                    .pop()
+                    .ok_or(Denied::Invalid)?;
+                return self.render_group(chat);
+            }
             Action::Create {
                 members,
                 title,

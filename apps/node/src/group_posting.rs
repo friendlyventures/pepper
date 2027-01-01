@@ -199,6 +199,20 @@ impl Store {
             .ok_or(Denied::BotUnavailable)?
             .profile(bot)?
             .ok_or(Denied::BotUnavailable)?;
+        let destination = self.install_group_posting(group, &profile, grant, enabled)?;
+        tx.commit()?;
+        Ok(destination)
+    }
+
+    pub(super) fn install_group_posting(
+        &self,
+        group: &str,
+        profile: &crate::bots::BotProfile,
+        grant: Uuid,
+        enabled: bool,
+    ) -> Result<Option<String>> {
+        let bot = profile.id;
+        let tx = &self.db;
         let destination = if enabled {
             ensure!(
                 matches!(profile.status.as_str(), "new" | "connected" | "offline"),
@@ -236,8 +250,7 @@ impl Store {
             None,
             Kind::BotNotice { bot },
         )?;
-        schedule(&tx, group, self.account.id)?;
-        tx.commit()?;
+        schedule(tx, group, self.account.id)?;
         Ok(destination)
     }
 

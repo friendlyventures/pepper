@@ -19,6 +19,8 @@ mod bot_edits;
 mod bot_invitations;
 #[path = "group_bots.rs"]
 mod bot_seats;
+#[path = "group_creation.rs"]
+pub(super) mod creation;
 #[path = "group_posting.rs"]
 mod posting;
 #[path = "group_bot_ui.rs"]
@@ -330,8 +332,8 @@ impl Store {
         let g = format!("group:{me}:{}", Uuid::new_v4());
         let grant = Uuid::new_v4();
         tx.execute(
-            "INSERT INTO group_chats(id,creator,title,state,grant) VALUES(?,?,?,'joined',?)",
-            params![g, me.to_string(), title, grant.to_string()],
+            "INSERT INTO group_chats(id,creator,title,state,grant,created) VALUES(?,?,?,'joined',?,?)",
+            params![g, me.to_string(), title, grant.to_string(), now()],
         )?;
         self.revise(
             &g,

@@ -1,5 +1,5 @@
 {
-  "version": "1.1.18",
+  "version": "1.1.19",
   "minimum": "0.66.0",
-  "notes": "Choose which bots can receive your voice messages. Enable My voice messages in bot access settings for a bot that supports audio."
+  "notes": "New groups appear just below pinned chats before the first message. On updated clients, choose bots and apps while creating a group."
 }

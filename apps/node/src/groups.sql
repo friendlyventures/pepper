@@ -133,6 +133,10 @@ END;
 CREATE TABLE IF NOT EXISTS group_bot_post_history(
  group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE
 ) STRICT;
+-- Keep a creation receipt even after a leave, so retries never recreate seats.
+CREATE TABLE IF NOT EXISTS group_creation_receipts(
+ request TEXT PRIMARY KEY, payload BLOB NOT NULL, group_id TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS group_bot_creations(
  request TEXT PRIMARY KEY, bot TEXT NOT NULL, name_digest BLOB NOT NULL,
  group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE

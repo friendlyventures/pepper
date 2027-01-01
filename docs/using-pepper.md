@@ -110,7 +110,9 @@ Unlock the phone and check the recipient in Pepper. If more than one chat matche
 
 ### Groups and profiles
 
-Choose **New group** in New message and select up to nine contacts. Give the group a name if you start it alone. Invitees can join or decline. **Anyone who joins can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
+Choose **New group** in New message and select up to nine participants. Name the group if you don’t invite any people. A group you create on Pepper Node 1.1.19 or later appears below your pinned chats on your paired devices, even before the first message. Invitees can join or decline. **People who join can see the full history, including earlier photos.** Start a separate group if you want a fresh conversation.
+
+On an updated client, you can also choose from **Bots and apps** as you create the group. Review what each one can see. If you host it, you can approve access just for this group and choose **Allow updates** to let it post without a mention or reply. Bots and apps can’t browse the group history.
 
 Select the group title to rename it, change its photo or see members. Removing the group photo restores a collage of up to four members. To message someone privately, select them under **Members** and choose **Request to connect**. They decide whether to accept.
 
