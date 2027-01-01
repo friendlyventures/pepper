@@ -1,0 +1,13 @@
+--- React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
+@@ -736,3 +736,4 @@
+ - (BOOL)pepperMessageParagraph
+ {
++  if ([self.superview.accessibilityIdentifier isEqualToString:@"pepper-bot-headline"]) return YES;
+   for (NSView *view = self.superview; view; view = view.superview) {
+@@ -759,4 +760,5 @@
+     if (NSLocationInRange(offset, selection.rangeValue)) return NSCursor.IBeamCursor;
+   }
++  if ([self.superview.accessibilityIdentifier isEqualToString:@"pepper-bot-headline"]) return NSCursor.pointingHandCursor;
+   NSString *role = [self.textStorage attribute:RCTTextAttributesAccessibilityRoleAttributeName
+                                       atIndex:offset

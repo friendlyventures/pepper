@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, findNodeHandle, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, findNodeHandle, Image, NativeModules, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, UIManager, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
@@ -164,12 +164,14 @@ function Picture({ raw, alt, c, layout }: {
 }
 
 function ArticleTitle({ open, ...props }: TextProps & { open?: () => void }) {
+  const id = React.useId();
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function cancel() {
     clearTimeout(timer.current);
     timer.current = undefined;
   }
-  React.useEffect(() => cancel, [open != null]);
+  const enabled = !!open;
+  React.useEffect(() => cancel, [enabled]);
   if (!open) return <Readable {...props} accessibilityRole="header" />;
   // A native long press owns text selection. Registering the handler also
   // tells Pressability not to open the link on release after a long press.
@@ -178,13 +180,13 @@ function ArticleTitle({ open, ...props }: TextProps & { open?: () => void }) {
 
   // AppKit cancels a drag before releasing the mouse. Leave time for the
   // second click in a word selection to cancel the first activation too.
-  return <Pressable accessibilityRole="link" accessibilityLabel={String(props.children)}
+  return <Pressable nativeID={`pepper-bot-headline-${id}`} accessibilityRole="link" accessibilityLabel={String(props.children)}
     focusable onTouchStart={cancel} onAccessibilityTap={open}
     onPress={event => {
       if ('key' in event.nativeEvent) return open();
-      timer.current = setTimeout(open, 500);
+      timer.current = setTimeout(open, NativeModules.MacWindow?.doubleClickIntervalMs ?? 500);
     }} style={s.hand}>
-    <Text {...props} selectable accessible={false} style={[props.style, s.hand]} />
+    <Text {...props} testID="pepper-bot-headline" selectable accessible={false} style={[props.style, s.hand]} />
   </Pressable>;
 }
 

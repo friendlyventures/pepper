@@ -411,7 +411,8 @@ RCT_EXPORT_METHOD(observeNetwork:(BOOL)enabled) {
 }
 
 - (NSDictionary *)constantsToExport {
-  return @{ @"isKey": @(MacWindow.canReadTranscript), @"titleBarHeight": @(conversation.contentView.safeAreaInsets.top) };
+  return @{ @"isKey": @(MacWindow.canReadTranscript), @"titleBarHeight": @(conversation.contentView.safeAreaInsets.top),
+            @"doubleClickIntervalMs": @(1000 * NSEvent.doubleClickInterval) };
 }
 
 + (void)titleBarChanged:(NSNotification *)note {

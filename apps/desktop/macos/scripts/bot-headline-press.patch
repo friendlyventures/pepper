@@ -1,0 +1,8 @@
+--- React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
++++ React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
+@@ -1933,3 +1933,4 @@
+   return _props && _eventEmitter && _props->onAccessibilityTap &&
+-      [self.nativeId hasPrefix:@"pepper-bot-segment-"] && self.isAccessibilityEnabled;
++      ([self.nativeId hasPrefix:@"pepper-bot-segment-"] ||
++       [self.nativeId hasPrefix:@"pepper-bot-headline-"]) && self.isAccessibilityEnabled;
+ }
