@@ -315,6 +315,9 @@ export type ChatsProps = {
   unreadPending?: boolean;
   account: Person;
   contacts: Person[];
+  /** Active conversation mutes. -1 means indefinitely, positive values are absolute Unix milliseconds. */
+  mutedUntil?: Readonly<Record<string, number>>;
+  setMutedUntil?: (peer: string, until: number) => void; // 0 restores alerts.
   pinned?: readonly string[];
   setPinned?: (peer: string, pinned: boolean) => void;
   pinsAsRows?: boolean;

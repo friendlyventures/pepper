@@ -15,7 +15,7 @@ const maxMetadata = 32 * 1024;
 const idPattern = /^[0-9a-f]{64}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const secretKey = /^passkey-account-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const route = /^\/v1\/(?:sync\?after=\d{1,16}(?:&unreadRevision=\d{1,16})?|(?:guests|recover|account\/delete)\/(?:start|finish)|guests\/(?:invite|cancel)|node\/updates|bots\/(?:block|group|group-posting|profile|ui)|activity|calls|pins|pin-layout|news|forwarding|media-quality|drafts|presence|profile|photo|image|file-preview|forward|messages(?:\/(?:image|edit|delete))?|groups|logout|contacts|push)$/;
+const route = /^\/v1\/(?:sync\?after=\d{1,16}(?:&unreadRevision=\d{1,16})?|(?:guests|recover|account\/delete)\/(?:start|finish)|guests\/(?:invite|cancel)|node\/updates|bots\/(?:block|group|group-posting|profile|ui)|activity|calls|pins|mutes|pin-layout|news|forwarding|media-quality|drafts|presence|profile|photo|image|file-preview|forward|messages(?:\/(?:image|edit|delete))?|groups|logout|contacts|push)$/;
 
 function check(valid) {
   if (!valid) throw new Error('Invalid request.');

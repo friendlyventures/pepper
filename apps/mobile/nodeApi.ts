@@ -36,6 +36,7 @@ export function rejected(error: unknown): error is NodeError {
 }
 
 export type Deletion = MessageRef & { submissionId?: string };
+export type MuteChange = { peer: string; until: number; seq: number };
 export type PinChange = { peer: string; pinned: boolean; seq: number; legacy?: boolean; move?: { before: string | null } };
 export type PinSnapshot = { peers: string[]; ack: number };
 export type NewsChange = { subscription?: { subscribed: boolean; seq: number }; readThrough?: number };
@@ -107,6 +108,7 @@ export type Page = {
   inbox?: Inbox;
   reactionAlerts?: ReactionAlert[];
   quickReactions?: string[];
+  mutes?: { peers: Record<string, number>; ack: number };
   pins?: PinSnapshot;
   canReorderPins?: boolean;
   news?: { subscribed: boolean; readThrough: number; ack: number };
@@ -228,7 +230,7 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
     : client.transferWatchdogMs ?? (observe ? 50_000 : 17_000);
   // The same writer also waits for receipt, preview, reaction and pin
   // updates. A lost native reply to any one of them must not block sync.
-  const syncOrSend = path.startsWith('/v1/sync?') || path === '/v1/file-preview' || path === '/v1/node/updates' || path.startsWith('/v1/bots/') || path === '/v1/messages' || path === '/v1/pins' ||
+  const syncOrSend = path.startsWith('/v1/sync?') || path === '/v1/file-preview' || path === '/v1/node/updates' || path.startsWith('/v1/bots/') || path === '/v1/messages' || path === '/v1/mutes' || path === '/v1/pins' ||
     path === '/v1/pin-layout' || path === '/v1/news' || path === '/v1/drafts' || path === '/v1/forwarding' || path === '/v1/forward' || path === '/v1/media-quality' ||
     path === '/v1/photo' || path === '/v1/profile' ||
     (path === '/v1/activity' && body && !('typing' in body)) ||
@@ -323,6 +325,11 @@ export function requestBotUI(device: Device, command: import('./botUi').BotComma
 
 export function syncDrafts(device: Device, requestBody: DraftRequest) {
   return request<DraftPage>(device.url, '/v1/drafts', device.token, requestBody);
+}
+
+export async function updateMutes(device: Device, changes: MuteChange[]) {
+  const result = await request<{ ok: boolean }>(device.url, '/v1/mutes', device.token, { changes });
+  if (result?.ok !== true) throw new Error('Mute changes were not confirmed.');
 }
 
 export async function updatePins(device: Device, changes: PinChange[]) {
