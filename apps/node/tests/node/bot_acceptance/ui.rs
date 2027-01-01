@@ -130,14 +130,51 @@ async fn tabs_restore_without_messages_and_stale_retries_cannot_change_them() ->
             && current["revision"] == latest["revision"]
     );
     ensure!(rows(&sync(&restored, false, 0).await?, "messages")?.is_empty());
-    let mut worker = open(&relays, id, token).await?;
+    let mut worker = Bot::authenticate(
+        &relays,
+        id,
+        json!({"type":"auth","token":token,"capabilities":["ui.v1","ui.apps.v1"]}),
+    )
+    .await?;
+    ensure!(rows(&worker.expect("ready").await?, "capabilities")?.contains(&json!("ui.apps.v1")));
     let cancel = json!({"type":"withdraw","requestId":"a".repeat(64),"target":"owner","surface":"tab","viewId":"schedule"});
     published(&mut worker, &cancel).await?;
     let withdrawn = snapshot(&restored, &peer).await?;
     ensure!(withdrawn["selected"].is_null() && rows(&withdrawn, "views")?.is_empty());
-    published(&mut worker, &publish("owner", "tab", "schedule")).await?;
+    let mut app = publish("owner", "tab", "schedule");
+    app["view"]["menu"] = json!([{"label":"Add stop","actionId":"add","prompt":{
+        "title":"Add stop","label":"Station","field":"station","submit":"Add"}}]);
+    published(&mut worker, &app).await?;
     let reissued = snapshot(&restored, &peer).await?;
-    ensure!(view(&reissued, "schedule")?["id"] != v["id"] && reissued["selected"].is_null());
+    let next = view(&reissued, "schedule")?;
+    ensure!(next["id"] != v["id"] && reissued["selected"].is_null());
+    // A menu prompt must not submit a field belonging to the underlying page.
+    let invoke = |fields: Value| {
+        json!({"action":"invoke","peer":peer,"id":next["id"],
+        "revision":next["revision"],"requestId":Uuid::new_v4(),"actionId":"add","fields":fields})
+    };
+    api(
+        &restored,
+        UI,
+        invoke(json!({"station":"North","time":"am"})),
+        400,
+    )
+    .await?;
+    let submit = invoke(json!({"station":"North"}));
+    api(&restored, UI, submit.clone(), 200).await?;
+    let event = worker.expect("event").await?;
+    ensure!(event["requestId"] == submit["requestId"] && event["fields"] == submit["fields"]);
+    let mut reply = publish("owner", "tab", "schedule");
+    reply["view"] = app["view"].clone();
+    reply["view"]["feedback"] = json!({"requestId":Uuid::new_v4(),"kind":"toast","text":"Added"});
+    worker.write(reply.clone()).await?;
+    ensure!(worker.expect("rejected").await?["code"] == "forbidden");
+    reply["view"]["feedback"]["requestId"] = event["requestId"].clone();
+    published(&mut worker, &reply).await?;
+    worker.ack(&event).await?;
+    let page = snapshot(&restored, &peer).await?;
+    ensure!(view(&page, "schedule")?["feedback"] == reply["view"]["feedback"]);
+    ensure!(rows(&sync(&restored, false, 0).await?, "messages")?.is_empty());
     Ok(())
 }
 
