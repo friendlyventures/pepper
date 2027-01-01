@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { LoaderCircle, Pause, Play } from 'lucide-react';
-import { memoDuration, memoRates, memoTime, useVoiceMemo } from '../../../mobile/voiceMemo';
+import { useVoiceExcerpt, type VoiceText } from '../../../mobile/useVoiceExcerpt';
+import { type VoicePeek, memoDuration, memoRates, memoTime, useVoiceMemo } from '../../../mobile/voiceMemo';
 import { type DownloadState, type UploadState } from '../../../mobile/useUpload';
 import { CallAudio } from '../../shared/useCalls';
 import * as io from './attachmentIO';
@@ -21,12 +22,50 @@ export function Waveform({ bars, progress }: { bars: number[]; progress?: number
   </svg>;
 }
 
-export function VoiceMemo({ durationMs, identity, load, peek, preview, upload, download }: {
+function Transcript(props: VoiceText) {
+  const { expanded, toggle, excerpt, lines } = useVoiceExcerpt(props);
+  const copy = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = copy.current;
+    if (!element) return;
+    const measure = () => {
+      setLong(element.scrollHeight > lines * parseFloat(getComputedStyle(element).lineHeight) + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [props.text, excerpt, lines]);
+
+  return <div className="voice-transcript">
+    <div className="voice-heading">{props.label}</div>
+    <div ref={copy} className="voice-copy" dir="auto" data-lines={expanded ? undefined : lines}>
+      {excerpt ? <>{excerpt.before}<mark>{excerpt.match}</mark>{excerpt.after}</> : props.text}
+    </div>
+    {(long || excerpt?.clipped) && <button type="button" aria-expanded={expanded}
+      aria-label={expanded ? 'Show less transcript' : 'Show more transcript'} onClick={toggle}>
+      {expanded ? 'Show Less' : 'Show More'}
+    </button>}
+  </div>;
+}
+
+export function VoiceMemo({ durationMs, identity, load, peek, preview, upload, download, voiceTranscript, searchTerm }: {
+  voiceTranscript?: string; searchTerm?: string;
   durationMs: number; identity?: string; load?: () => Promise<string>; preview?: boolean;
-  peek?: () => Promise<string | undefined>; upload?: UploadState; download?: DownloadState;
+  peek?: VoicePeek; upload?: UploadState; download?: DownloadState;
 }) {
   const blocked = useContext(CallAudio);
-  const memo = useVoiceMemo({ io, durationMs, load, peek, blocked, preview, identity });
+  const element = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    if (!peek) return;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    observer.observe(element.current!);
+    return () => observer.disconnect();
+  }, [peek]);
+  const memo = useVoiceMemo({ io, durationMs, load, peek: visible ? peek : undefined, blocked, preview, identity, voiceTranscript });
   const [previewMs, setPreviewMs] = useState<number>();
   const dragging = useRef(false);
   const busy = memo.state === 'loading';
@@ -56,7 +95,7 @@ export function VoiceMemo({ durationMs, identity, load, peek, preview, upload, d
     };
   }, [ownsAudio, stop]);
 
-  return <div className="voice-memo" dir="ltr" onClick={event => event.stopPropagation()}>
+  return <div ref={element} className="voice-memo" dir="ltr" onClick={event => event.stopPropagation()}>
     <div className="voice-controls">
       <button type="button" className="chat-attachment-icon" disabled={disabled}
         aria-label={action + ' voice message · ' + total} title={action}
@@ -109,5 +148,6 @@ export function VoiceMemo({ durationMs, identity, load, peek, preview, upload, d
     </div>
     {transfer && <TransferProgress state={transfer} download={!upload}/>}
     {!!memo.error && <small role="alert">{memo.error}</small>}
+    {!!memo.transcript && <Transcript key={identity} text={memo.transcript} label={memo.transcriptLabel} searchTerm={searchTerm}/>}
   </div>;
 }

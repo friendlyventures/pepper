@@ -1,20 +1,17 @@
-// One linear clock drives every photo. The old cover changes depth at the
-// furthest point of its arc, then settles behind the new cover.
-export const stackDuration = 460;
-const peelDuration = 100;
-export const stackHandoff = peelDuration / stackDuration;
-const reach = 0.597;
-const tilt = 11.75;
-const peelPower = 1.65;
+// One clock for the whole fan. Keep both durations on AppKit's 5ms grid.
+export const stackDuration = 440;
+export const stackHandoff = 170 / stackDuration;
+const reach = 0.81;
+const tilt = 6.5;
 
-// Invert the peel so the cover tracks the finger. Beyond half a card,
-// resist the drag and leave the depth change for a committed swipe.
+// Invert the outgoing arc so the cover follows the finger. Resist long
+// drags and save the actual exchange for a committed swipe.
 export function stackDrag(translationX: number, width: number) {
   'worklet';
   if (width <= 0 || !translationX) return 0;
   const distance = Math.abs(translationX) / width;
-  const x = distance <= 0.5 ? distance : 0.56 - 0.06 * Math.exp(-(distance - 0.5) / 0.06);
-  return -Math.sign(translationX) * stackHandoff * (1 - (1 - x / reach) ** (1 / peelPower));
+  const x = distance <= 0.5 ? distance : 0.65 - 0.15 * Math.exp(-(distance - 0.5) / 0.15);
+  return -Math.sign(translationX) * stackHandoff * (2 / Math.PI) * Math.asin(x / reach);
 }
 
 function rest(offset: number, promotedSide = 0) {
@@ -44,41 +41,134 @@ export function stackPose(offset: number, progress: number) {
   const direction = Math.sign(progress);
   const t = Math.abs(progress);
   if (t >= 1) return rest(offset - direction);
-  const after = t >= stackHandoff;
-  if (offset === 0 && !after) {
-    const peel = 1 - (1 - t / stackHandoff) ** peelPower;
-    return {
-      x: -direction * reach * peel, y: 0, scale: 1 - 0.3 * peel,
-      rotation: -direction * tilt * peel, zIndex: 4, opacity: 1, reactionOpacity: 1,
-    };
-  }
-
-  const to = rest(offset - direction, -direction);
-  if (offset === 0) {
-    // Critically damped return, measured at ~74 ms per time constant.
-    // Ease the residual distance to zero before rebasing the active index.
-    const u = (t - stackHandoff) / (1 - stackHandoff);
-    const time = u * (stackDuration - peelDuration) / 74;
-    const remaining = (1 + time) * Math.exp(-time) * (1 - u ** 10) ** 2;
-    return {
-      x: to.x + (-direction * reach - to.x) * remaining, y: 0,
-      scale: to.scale + (0.7 - to.scale) * remaining,
-      rotation: to.rotation + (-direction * tilt - to.rotation) * remaining,
-      zIndex: to.zIndex, opacity: 1, reactionOpacity: remaining,
-    };
-  }
-
-  // The revealed photo grows while the old cover is still on top. Ramp up
-  // over the first 50 ms, then follow the measured 100 ms exponential.
   const from = rest(offset, direction);
-  const ms = t * stackDuration;
-  const remaining = Math.exp(-(ms < 50 ? (ms / 100) ** 2 : (ms - 25) / 100)) * (1 - t ** 10) ** 2;
+  const to = rest(offset - direction, -direction);
+  const after = t >= stackHandoff;
+  const zIndex = after ? to.zIndex : from.zIndex;
+  const peel = Math.sin(Math.min(1, t / stackHandoff) * Math.PI / 2);
+  const u = Math.max(0, (t - stackHandoff) / (1 - stackHandoff));
+  // Leave the apex at rest and brake gently into the final fan.
+  const settle = u * u * (6 - 8 * u + 3 * u * u);
+
+  if (offset === 0) {
+    // At full extension the two tilted bounds clear, even for portrait
+    // photos. Only then can we change z order without replacing pixels.
+    return {
+      x: -direction * (reach * peel - (reach - 0.1) * settle),
+      y: -0.05 * (peel - settle),
+      scale: 1 - 0.29 * peel + 0.19 * settle,
+      rotation: -direction * (tilt * peel - (tilt - 2) * settle),
+      opacity: 1, zIndex, reactionOpacity: (1 - peel) ** 2,
+    };
+  }
+
+  if (offset === direction) {
+    // The incoming cover grows under the finger, then glides into the
+    // caption. Keep the corner treatment continuous across the handoff.
+    return {
+      x: direction * 0.1 * (1 - settle), y: 0,
+      scale: 0.9 + 0.07 * peel + 0.03 * settle,
+      rotation: direction * (2 - 1.4 * peel - 0.6 * settle),
+      opacity: 1, zIndex, reactionOpacity: settle,
+    };
+  }
+
+  // Gather the supporting cards behind the incoming cover while the two
+  // leads part. Otherwise a third photograph flashes through the seam.
+  const tuck = peel - settle;
   return {
-    x: to.x + (from.x - to.x) * remaining, y: 0,
-    scale: to.scale + (from.scale - to.scale) * remaining,
-    rotation: to.rotation + (from.rotation - to.rotation) * remaining,
-    zIndex: after ? to.zIndex : from.zIndex,
-    opacity: to.opacity + (from.opacity - to.opacity) * remaining,
-    reactionOpacity: to.reactionOpacity * (1 - remaining),
+    x: from.x * (1 - peel) + direction * 0.1 * tuck + to.x * settle,
+    y: 0, scale: from.scale * (1 - peel) + 0.8 * tuck + to.scale * settle,
+    rotation: from.rotation * (1 - peel) + to.rotation * settle,
+    zIndex, opacity: from.opacity * (1 - peel) + to.opacity * settle,
+    reactionOpacity: 0,
   };
+}
+
+// A re-grab may overlap a previous turn, even another interrupted one.
+// Times are milliseconds on the caller's display clock.
+export type StackTail = { origin: number; target: number; from: number; start: number; duration: number };
+
+export function stackInterrupt(tails: readonly StackTail[], now: number, origin: number, target: number, progress: number) {
+  'worklet';
+  // No more than one album's worth of outstanding turns, even on key repeat.
+  const active = tails.filter(tail => tail.start + tail.duration > now).slice(0, 5);
+  const distance = Math.abs(target - origin - progress);
+  if (distance > 0) {
+    const last = active[active.length - 1];
+    const start = last ? last.start + last.duration : now;
+    active.push({ origin, target, from: progress, start, duration: Math.max(80, Math.min(160, 260 * distance)) });
+  }
+  return active;
+}
+
+// Start the next turn as its predecessor finishes, but never let two
+// outstanding handoffs cross at once.
+export function stackWait(tails: readonly StackTail[], now: number, progress = 0, rate = 1) {
+  'worklet';
+  if (!tails.length) return 0;
+  const last = tails[tails.length - 1];
+  // A fast flick or a long drag can reach the next depth change before
+  // the previous card has tucked away. Reserve only the time we need.
+  const lead = Math.max(0, stackHandoff - Math.abs(progress)) * stackDuration / rate;
+  return Math.max(0, last.start + last.duration - now - lead);
+}
+
+function tailFrame(tail: StackTail, t: number) {
+  'worklet';
+  const step = tail.target - tail.origin;
+  const phase = tail.from + (step - tail.from) * t;
+  // The incoming cover's fade-in starts at zero after its depth swap.
+  // Keep both photos on the old arc until the tilted edges are clear.
+  const cover = stackPose(step, phase);
+  const blend = cover.zIndex === 4 ? Math.min(cover.reactionOpacity, t * t * (3 - 2 * t)) : 0;
+  return { phase, blend };
+}
+
+function attached(progress: number) {
+  'worklet';
+  const t = Math.abs(progress);
+  const x = Math.max(0, 1 - t / 0.08, (t - 0.68) / 0.32);
+  return x * x * (3 - 2 * x);
+}
+
+// Caption and counter follow the same interrupted clock as the photos.
+export function stackAttachment(progress: number, tails: readonly StackTail[], now: number) {
+  'worklet';
+  let value = attached(progress);
+  for (let i = tails.length - 1; i >= 0; i--) {
+    const tail = tails[i];
+    const t = Math.max(0, (now - tail.start) / tail.duration);
+    if (t >= 1) continue;
+    const { phase, blend } = tailFrame(tail, t);
+    const old = attached(phase);
+    value = old + (value - old) * blend;
+  }
+  return value;
+}
+
+export function interruptedPose(slot: number, origin: number, progress: number, tails: readonly StackTail[], now: number) {
+  'worklet';
+  let pose = stackPose(slot - origin, progress);
+  for (let i = tails.length - 1; i >= 0; i--) {
+    const tail = tails[i];
+    const t = Math.max(0, (now - tail.start) / tail.duration);
+    if (t >= 1) continue;
+    const { phase, blend } = tailFrame(tail, t);
+    const old = stackPose(slot - tail.origin, phase);
+    if (!blend) {
+      pose = old;
+      continue;
+    }
+    pose = {
+      x: old.x + (pose.x - old.x) * blend,
+      y: old.y + (pose.y - old.y) * blend,
+      scale: old.scale + (pose.scale - old.scale) * blend,
+      rotation: old.rotation + (pose.rotation - old.rotation) * blend,
+      opacity: old.opacity + (pose.opacity - old.opacity) * blend,
+      reactionOpacity: old.reactionOpacity + (pose.reactionOpacity - old.reactionOpacity) * blend,
+      zIndex: pose.zIndex,
+    };
+  }
+  return pose;
 }

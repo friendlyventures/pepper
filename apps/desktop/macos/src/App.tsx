@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import { DeviceEventEmitter, NativeEventEmitter, NativeModules, processColor, View } from 'react-native';
 
+import * as attachmentIO from './attachmentIO';
 import { safeFileName } from '../../../mobile/attachments';
 import { AnimationVisible } from '../../../mobile/animationVisibility';
 import { ChatContext } from '../../../mobile/chatContext';
@@ -49,7 +50,7 @@ function Session({ device, disconnect, invitation, dismiss, focused, notify }: {
     };
   }, []);
   const present = useDesktopPresence(subscribe);
-  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, !!CallVideo, waitForChanges, present);
+  const chat = useMailbox(device, disconnect, noop, { add: noop, setSharing: noop }, !!CallVideo, waitForChanges, present, attachmentIO);
   const route = useNodeIndicator() && chat.connection !== 'revoked'
     ? nodeIndicatorState(chat.connection, chat.nodePath) : undefined;
   useEffect(() => {

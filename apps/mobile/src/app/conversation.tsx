@@ -30,7 +30,7 @@ import { useBrowserOpen } from '../../links/browser';
 import { useShowTimestamps } from '../../showTimestamps';
 import { receiptOpacity } from '../../screens/glassFlight';
 import { ChatsFrame, useDetailRail } from '../../screens/ChatList';
-import { resumeSearchKeyboard, SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch';
+import { resumeSearchKeyboard, SearchDock, SearchPanel, useSearchJump, useVoiceHit } from '../../screens/ChatSearch';
 import { useConversationSearch } from '../../useConversationSearch';
 import { matchRange } from '../../useChatSearch';
 import { foldSearch } from '../../searchIndex';
@@ -46,15 +46,15 @@ import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
 import { useMobileBotKit } from '../../screens/BotTools';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
-import { useChat, useReactionReceipts } from '../../chatContext';
+import { useChat, useReactionReceipts, VoicePreviewsEnabled } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
-import { botDelivery, botSendError, botStatus, canSendBotPhoto } from '../../bots';
+import { botDelivery, botSendError, botStatus, botVoiceNotice, canSendBotPhoto, canSendBotVoice } from '../../bots';
 import { BotInfo } from '../../screens/Bots';
 import { GroupGeometry, GroupPortrait, PortraitLimit, portraitSize } from '../../screens/GroupPortrait';
 import { DateCell, DateGeometry, DaySeparator, FloatingDate, useTranscriptDates } from '../../screens/TranscriptDates';
 import { galleryKey, inConversation, isReplyablePhoto } from '../../mediaGallery';
 import { albumCaption, albumKey, unreadRows, isAlbumPhoto, photoReplyLabel, type AlbumRow } from '../../albums';
-import { PhotoStack, stackSize, stackWidth, type Stack } from '../../screens/PhotoStack';
+import { PhotoStack, stackSize, stackWidth, useStackMotion, type Stack } from '../../screens/PhotoStack';
 import { useArrivalDivider } from '../../useArrivalDivider';
 import { useConversationHistory } from '../../useConversationHistory';
 import { maxColumn, pageInset, transcriptLayout } from '../../conversationLayout';
@@ -82,6 +82,7 @@ import { canShareLocation, locationLabel, messageLocation } from '../../location
 import { messagePreview } from '../../chatPreview';
 import { PhotoStrip } from '../../screens/PhotoStrip';
 import { CallAudio } from '../../screens/CallAudio';
+import { useVoiceTranscriptChoice } from '../../voiceTranscriptSettings';
 import { RecordingBar } from '../../screens/VoiceMessage';
 import { AttachmentRow, DraftAttachment } from '../../screens/AttachmentRow';
 import { useAttachmentDraft } from '../../screens/useAttachmentDraft';
@@ -166,11 +167,12 @@ function ReplyHighlight({ outgoing, finish }: { outgoing: boolean; finish: () =>
     style={[outgoing ? message.mine : message.theirs, s.highlight, fade]} />;
 }
 
-function TranscriptAttachment({ item, outgoing, timestamps }: {
+function TranscriptAttachment({ item, outgoing, timestamps, searchTerm }: {
+  searchTerm?: string;
   item: Message; outgoing: boolean; timestamps: ReturnType<typeof useTranscriptMotion>['pan'];
 }) {
   const visible = useContext(ClipVisibility).has(albumKey(item));
-  return <AttachmentRow timestamps={timestamps} message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
+  return <AttachmentRow timestamps={timestamps} searchTerm={searchTerm} message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
 }
 
 // Hide the pills together with their thumbnail during a gallery transition.
@@ -211,7 +213,8 @@ const AlbumBubble = memo(function AlbumBubble({ photos, timestamps, destination,
   if (selection.requested !== requested) setSelection({ requested, key: requested ?? selection.key });
   const index = Math.max(0, photos.findIndex(photo => galleryKey(photo) === selection.key));
   const select = (i: number) => { if (photos[i]) setSelection({ requested, key: galleryKey(photos[i]) }); };
-  return <Bubble {...props} stack={{ photos, index, select, timestamps }} />;
+  const motion = useStackMotion(index);
+  return <Bubble {...props} stack={{ photos, index, select, timestamps, motion }} />;
 });
 
 // Limit the tap target to plain text. Photos, links, quoted messages and
@@ -367,7 +370,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
                 </View>}
                 <View ref={target ?? (outgoing ? undefined : incoming)} collapsable={false} pointerEvents={grid ? 'box-none' : 'auto'}
                   style={pair ? { width: emojiFrame } : !!emoji && outgoing && s.alignEnd}>
-                  {item.attachment && <TranscriptAttachment timestamps={motion.pan} item={item} outgoing={outgoing} />}
+                  {item.attachment && <TranscriptAttachment timestamps={motion.pan} item={item} outgoing={outgoing} searchTerm={searchNeedle} />}
                   {/* The grid sits above the native menu. Replacing the menu
                       with a plain view would remount and blank every image. */}
                   {stack && media && wrapPhoto ? <View style={media} pointerEvents={grid ? 'box-none' : 'auto'}>
@@ -386,7 +389,13 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
                   </MediaReactions>}
                   {split ? <MessageActions {...actions} item={caption} region="caption" label={bodyLabel} selecting={!!selection}
                     onSelect={onSelect && (() => onSelect(item))}>
-                    {footer => <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
+                    {footer => stack ? <View collapsable={false}>
+                      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 15, backgroundColor: color.background }} />
+                      <Animated.View style={[outgoing ? message.mine : message.theirs, stack.motion.caption]}>
+                        {body}
+                        {footer()}
+                      </Animated.View>
+                    </View> : <View collapsable={false} style={[outgoing ? message.mine : message.theirs, s.albumCaption]}>
                       {body}
                       {footer()}
                     </View>}
@@ -734,7 +743,7 @@ const MessageHistory = memo(function MessageHistory({
   const finishHighlight = useCallback(() => {
     highlight(current => current === highlighted ? undefined : current);
   }, [highlighted]);
-  const jump = useRef<{ timer?: ReturnType<typeof setTimeout>; attempts: number }>({ attempts: 0 });
+  const jump = useRef<{ timer?: ReturnType<typeof setTimeout> }>({});
   const goToOriginal = useCallback((item: MessageRef, instant = false, unread = false) => {
     setResumedVisit(notificationVisit);
     if (!jumpTo(item)) return false;
@@ -823,7 +832,6 @@ const MessageHistory = memo(function MessageHistory({
   useLayoutEffect(() => {
     if (destination === undefined || !highlighted || landed === highlighted || !availableWidth || !active) return;
     const pending = jump.current;
-    pending.attempts = 0;
     pending.timer = undefined;
     // Never blank a mounted transcript while waiting for scroll events.
     // A background arrival often fits at the live edge already. Position
@@ -849,12 +857,12 @@ const MessageHistory = memo(function MessageHistory({
       if (Date.now() - start > 2500) return finishHighlight();
       const bounds = viewport.current?.getBoundingClientRect();
       const box = landing.current?.getBoundingClientRect();
-      if (!pending.timer && bounds?.height && box?.height &&
-          (highlighted?.unread || (box.bottom > bounds.top && box.top < bounds.bottom - landingInset))) {
+      if (!pending.timer && bounds?.height && box?.height) {
+        const visible = box.bottom > bounds.top && box.top < bounds.bottom - landingInset;
         const y = box.top - bounds.top;
         still = previous !== undefined && Math.abs(previous - y) < 0.5 ? still + 1 : 0;
         previous = y;
-        if (still >= 2) {
+        if (still >= 2 && (highlighted?.instant || visible)) {
           // Variable-height rows and keyboard dismissal can move a cell
           // after its estimated scroll. Correct the measured center once
           // the real bubble is present. At either edge the list clamps.
@@ -866,7 +874,7 @@ const MessageHistory = memo(function MessageHistory({
             previous = undefined;
           } else {
             if (highlighted?.unread) return finishHighlight();
-            return setLanded(highlighted);
+            if (visible) return setLanded(highlighted);
           }
         }
       } else {
@@ -911,7 +919,7 @@ const MessageHistory = memo(function MessageHistory({
             // FlatList keeps its viewability tokens when a queued row is
             // acknowledged. Use the row key, never the changing archive ID.
             const media = viewableItems.filter(({ item }) =>
-              item.image?.kind || item.attachment?.kind === 'file' || messageLocation(item)).map(({ key }) => key);
+              item.image?.kind || item.attachment || messageLocation(item)).map(({ key }) => key);
             setVisibleMedia(prev => prev.size === media.length && media.every(key => prev.has(key)) ? prev : new Set(media));
             // Native edge callbacks wait for the last cell to mount, which
             // can be too late during a fling. Keep a buffer on both sides
@@ -926,11 +934,14 @@ const MessageHistory = memo(function MessageHistory({
           }}
           ref={ref} inverted data={thread} keyboardDismissMode="interactive" keyboardShouldPersistTaps="always"
           onScrollToIndexFailed={({ index, averageItemLength }) => {
-            // Virtualized rows outside the measured window need an initial estimate.
-            if (jump.current.attempts++ >= 3) return finishHighlight();
+            // A cold list can need several batches before the target mounts.
+            // Retry until checkLanding's deadline, then let cleanup cancel the timer.
             ref.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
             jump.current.timer = setTimeout(() => {
               jump.current.timer = undefined;
+              // Once measurable, even an offscreen search hit can be centered
+              // directly. A new estimate would race that measured correction.
+              if (highlighted?.instant && landing.current?.getBoundingClientRect().height) return;
               ref.current?.scrollToIndex({ index, viewPosition, animated: animateJump });
             }, 120);
           }}
@@ -1245,7 +1256,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const session = useConversationSearch(chat, searching ? peer : undefined, ({ message }) => {
     if (message) search.requestScoped(peer, message);
   });
-  const current = session.current?.message;
+  const voiceHit = useVoiceHit();
+  const current = searching ? session.current?.message : voiceHit?.peer === peer ? voiceHit.message : undefined;
+  const query = searching ? session.query : voiceHit?.query;
   const selection = useMessageSelection(chat, contact ?? { id: peer, name: '', deleted: true });
   const [sharing, setSharing] = useState(false);
   const shareToken = useRef<object | undefined>(undefined);
@@ -1416,9 +1429,12 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const { bottom } = useScreen();
   const [dockHeight, setDockHeight] = useState(actionSize + 2 * composerPadding + bottom);
   const allowMedia = writable && !contact.bot;
+  const allowVoice = writable && (!contact.bot || canSendBotVoice(contact));
   const allowPhotos = writable && (!contact.bot || canSendBotPhoto(contact)) && !!canSendImages && !!sendPhotos;
   const [sendError, setError] = useState('');
-  const file = useAttachmentDraft(allowMedia, !!chat.canSendLargeFiles, setError);
+  const file = useAttachmentDraft(allowVoice, !!chat.canSendLargeFiles, setError, contact?.bot?.accessRevision);
+  const transcriptChoice = useVoiceTranscriptChoice(chat, contact, allowMedia && !editing ? file.ready : undefined);
+  const botRecording = !!contact?.bot && file.active;
   const gifMode = allowMedia && !searching && !picks && !editing && !file.active && gifQuery(text) !== null;
   const latestRow = history.rows.at(-1);
   const profile = useProfileVisit(input, peerTyping, latestRow && albumKey(latestRow));
@@ -1806,7 +1822,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   }
 
   const canSend = writable && !gifMode && !file.pending &&
-    (file.ready ? allowMedia && !!chat.sendAttachment : photos.length ? allowPhotos && !stalePhoto : text.trim().length > 0);
+    (file.ready ? (file.ready.kind === 'voice' ? allowVoice : allowMedia) && !!chat.sendAttachment : photos.length ? allowPhotos && !stalePhoto : text.trim().length > 0);
   async function submit() {
     if (exportTask.current || !canSend || !draft.canSubmit()) return;
     // Capture pending typed shortcuts before any asynchronous media export.
@@ -1919,7 +1935,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
     : exporting ? <ComposerAction leading={leading} testID="cancel-media-export" label="Cancel media preparation" name="xmark"
       onPress={() => exportTask.current?.abort()} />
     : canSend || draft.pending ? <ComposerAction leading={leading} disabled={draft.pending} testID="send" label="Send" name="arrow.up" filled onPress={submit} />
-    : allowMedia && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
+    : allowVoice && chat.sendAttachment && !callAudio && !text && showShortcut && !covered && !searching && !picks
       ? <ComposerAction key="record" leading={leading} testID="voice-record" label="Record voice message" name="mic"
         disabled={!interactive} onPress={() => void file.attach('voice')} />
       : null;
@@ -1948,6 +1964,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
+          <VoicePreviewsEnabled value={focused && showingTranscript && !covered && !member}>
           <CallAudio.Provider value={callAudio || recording}>
           <MessageHistory {...history} bot={bot} separateHeader={tabs} calls={connection === 'revoked' ? undefined : chat.calls?.history}
             split={split} headerMotion={headerMotion} active={focused && showingTranscript}
@@ -1956,7 +1973,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
               !!chat.history?.previews?.some(m => inConversation(m, peer, account.id))}
             onLocation={setMapRef} mapOpen={focused && !!point && !session.list}
-            searching={searching} matchKey={current && messageKey(current)} needle={current ? foldSearch(session.query.trim()) : undefined}
+            searching={searching} matchKey={current && messageKey(current)} needle={current && query ? foldSearch(query.trim()) : undefined}
             insertions={insertions} cancel={cancel} ref={list} offset={offset} rail={rail}
             setRailJump={setRailJump} outgoingInset={outgoingInset} receipt={receipt} showTimestamps={showTimestamps}
             typing={!history.hasNewer && (flight ? flight.typingHeight > 0 : profile.typing)}
@@ -1966,6 +1983,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             onAuthor={openAuthor} onMention={setProfileId} {...messageActions}
             selection={picks} mode={mode} onSelectAlbum={canSelect ? selectAlbum : undefined} />
           </CallAudio.Provider>
+          </VoicePreviewsEnabled>
         </TranscriptSurface>
         {confirmation && <View pointerEvents="none" style={[s.confirmation, { bottom: dockHeight + 12, left, right }]}>
           <View style={s.receiptPill}>
@@ -2003,6 +2021,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             <>
               <View style={rail ? protectedArea : s.column}>
                 {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
+                {botRecording && <Text style={s.notice}>{botVoiceNotice(contact)}</Text>}
                 {stalePhoto ? <Text style={s.notice}>Bot access changed. Remove the photo and attach it again.</Text>
                 : contact.bot && (draft.active || slots.length > 0) && <Text style={s.notice}>
                   {allowPhotos ? `Photos go to ${contact.name}.` : 'Remove the photo to send a text message.'}
@@ -2046,6 +2065,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         <SymbolView name="pencil" size={15} tintColor={color.primary} />
                         <Text style={s.editLabel}>{editing.saving ? 'Saving…' : editCaption ? 'Edit caption' : 'Edit message'}</Text>
                       </View>}
+                      {transcriptChoice && <Pressable accessibilityRole="button" testID="voice-transcript-choice"
+                        style={({ pressed }) => [s.transcriptChoice, pressed && base.pressed]} onPress={transcriptChoice.open}>
+                        <Text style={{ color: color.primary, fontSize: 14, fontWeight: '600', textAlign: 'center' }}>{transcriptChoice.label}</Text>
+                      </Pressable>}
                       {!editing && file.ready && <View ref={thumbnail} collapsable={false}>
                         <DraftAttachment attachment={file.ready} />
                       </View>}
@@ -2060,7 +2083,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         changeQuality={(ids, choice) => { draft.changeQuality(ids, choice); setError(''); }}
                         flightIndex={flightIndex} thumbnail={thumbnail} remove={draft.remove} setPreviewing={draft.setPreviewing} />}
                       <View style={[s.inputRow, expandEditor && (leading ? { marginLeft: capsuleSpace } : { marginRight: capsuleSpace }),
-                        !!file.pending && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
+                        (!!file.pending || botRecording) && !text && { display: 'none' }]} ref={field} collapsable={false} onLayout={event => {
                         const height = event.nativeEvent.layout.height;
                         if (height && !text && !idleHeight) setIdleHeight(height);
                         // Only a full-height draft needs its own vertical pan.
@@ -2232,6 +2255,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   preparing: { paddingHorizontal: 13, paddingVertical: 9 },
   gifHint: { position: 'absolute', top: 9, left: 13, right: 13 },
   leading: { flexDirection: 'row-reverse' },
+  transcriptChoice: { minHeight: Platform.OS === 'android' ? 48 : 44, justifyContent: 'center', paddingHorizontal: 12 },
   field: { flex: 1, marginVertical: (actionSize - 39) / 2 },
   fieldSurface: { ...StyleSheet.absoluteFill,
     ...(android && { borderRadius: 20, boxShadow: `0 2px 10px ${color.onlineRing}24` }) },

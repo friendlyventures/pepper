@@ -3,12 +3,13 @@ import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 
 import type { CameraQuality } from './cameraQuality';
+import { columns, memoPeaks } from './voicePeaks';
 import { evictVideo } from './videoReplay';
 import { isGroupId, peerId } from './groups';
 import { movePinnedBefore } from './pins';
 import { staticLocationBody } from './location';
 import { cachedAppOnly } from './botUiSession';
-import { botSendError, canSendBotPhoto, editableBotVersion } from './bots';
+import { botSendError, canSendBotPhoto, canSendBotVoice, editableBotVersion } from './bots';
 import { trimMentions, validMentions } from './mentions';
 import { validDisplayName } from './pairing';
 import { bioError } from './profileBio';
@@ -81,6 +82,12 @@ db.execSync(`
   CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY, version INTEGER NOT NULL, photo TEXT
   );
+  CREATE TABLE IF NOT EXISTS voice_waveforms (
+    sender TEXT NOT NULL, id TEXT NOT NULL, levels TEXT NOT NULL, PRIMARY KEY(sender,id)
+  ) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS discard_voice_waveform AFTER DELETE ON history BEGIN
+    DELETE FROM voice_waveforms WHERE sender=old.sender AND id=old.id;
+  END;
   CREATE TABLE IF NOT EXISTS message_images (
     sender TEXT NOT NULL, id TEXT NOT NULL, jpeg TEXT NOT NULL, PRIMARY KEY(sender,id)
   );
@@ -403,7 +410,46 @@ if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name = 'no
   db.execSync('ALTER TABLE device ADD COLUMN nodeId TEXT');
 }
 
+// Consent and unsubmitted recognition results are pairing-local. A job starts
+// against a local submission and gains its permanent, scoped history ID on ACK.
+// Neither a restored archive nor an older queued recording implies consent.
+if (!db.getFirstSync("SELECT 1 FROM pragma_table_info('device') WHERE name='voiceRevision'")) {
+  db.withTransactionSync(() => db.execSync(`
+    ALTER TABLE device ADD COLUMN voiceRevision INTEGER;
+    ALTER TABLE device ADD COLUMN voiceSharing INTEGER;
+    ALTER TABLE device ADD COLUMN voicePending INTEGER;
+    CREATE TABLE voice_jobs (
+      ticket INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, peer TEXT NOT NULL,
+      submission TEXT UNIQUE, id TEXT, text TEXT, expires INTEGER NOT NULL,
+      ready INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(sender,id)
+    );
+    CREATE TRIGGER discard_voice_account AFTER DELETE ON device BEGIN
+      DELETE FROM voice_jobs;
+    END;
+    CREATE TRIGGER discard_voice_message AFTER DELETE ON history BEGIN
+      DELETE FROM voice_jobs WHERE sender=old.sender AND id=old.id;
+    END;
+    CREATE TRIGGER discard_voice_draft AFTER DELETE ON queue BEGIN
+      DELETE FROM voice_jobs WHERE submission=old.submissionId AND id IS NULL;
+    END;
+    CREATE TRIGGER queue_voice_draft AFTER INSERT ON queue
+      WHEN json_extract(new.message,'$.voiceTranscriptRevision') IS NOT NULL BEGIN
+      INSERT INTO voice_jobs(sender,peer,submission,expires) VALUES (
+        json_extract(new.message,'$.sender'),json_extract(new.message,'$.recipient'),
+        new.submissionId,json_extract(new.message,'$.createdAt')+86400000);
+    END;
+    CREATE TRIGGER limit_voice_jobs AFTER INSERT ON voice_jobs BEGIN
+      DELETE FROM voice_jobs WHERE ticket IN (
+        SELECT ticket FROM voice_jobs ORDER BY submission IS NOT NULL DESC,
+          text IS NOT NULL DESC,ticket DESC LIMIT -1 OFFSET 64
+      );
+    END;
+  `));
+}
+
 type Row = MediaQualityDefaults & {
+  voiceRevision: number | null; voiceSharing: number | null; voicePending: number | null;
   key: string; url: string; nodeId: string | null; account: string; contacts: string; cursor: number;
   bios: string | null; pendingBio: string | null;
   canSendAttachments: number; canSendLargeFiles: number; canSaveMessages: number;
@@ -969,6 +1015,151 @@ export function applyComposerSync(request: DraftRequest, page: DraftPage) {
   });
 }
 
+type Sharing = { enabled: boolean | null; revision: number };
+type SharingChange = { enabled: boolean; revision: number };
+const sharingPairings = new WeakMap<SharingChange, string>();
+
+export function setVoiceTranscriptSharing(enabled: boolean) {
+  db.withTransactionSync(() => {
+    db.runSync(`UPDATE device SET voicePending=? WHERE voiceRevision IS NOT NULL
+      AND coalesce(voicePending,voiceSharing) IS NOT ?`, Number(enabled), Number(enabled));
+    if (!enabled) db.runSync('DELETE FROM voice_jobs');
+  });
+}
+
+export function nextVoiceTranscriptSharing(): SharingChange | undefined {
+  const row = current();
+  if (row?.voiceRevision != null && row.voicePending !== null) {
+    const change = { enabled: !!row.voicePending, revision: row.voiceRevision };
+    sharingPairings.set(change, row.key);
+    return change;
+  }
+}
+
+// Never apply acknowledgements out of order. A newer decision on another
+// device supersedes any pending enable. A pending disable still wins locally.
+function reconcileVoiceSharing(row: Row, state?: Sharing, ack?: SharingChange) {
+  if (state && (!Number.isSafeInteger(state.revision) || state.revision < 0 ||
+      (state.enabled !== null && typeof state.enabled !== 'boolean'))) throw new Error('Invalid voice sharing state');
+  const revision = state?.revision ?? null;
+  const enabled = state?.enabled == null ? null : Number(state.enabled);
+  if (revision !== null && row.voiceRevision !== null && revision < row.voiceRevision) return;
+  let pending = row.voicePending;
+  if (revision === null || (ack && pending === Number(ack.enabled)) ||
+      (revision !== row.voiceRevision && (pending !== 0 || enabled === 0))) pending = null;
+  if (row.voiceSharing === enabled && row.voiceRevision === revision && pending === row.voicePending) return;
+  return () => {
+    // No server-side opt-in, or a skipped disable/enable cycle. Do not
+    // reattach work from the older consent period.
+    const expected = (row.voiceRevision ?? 0) + (row.voicePending && !row.voiceSharing ? 1 : 0);
+    if (revision === null || pending === 0 || (!enabled && !pending) ||
+        (pending !== 1 && revision !== expected)) db.runSync('DELETE FROM voice_jobs');
+    db.runSync('UPDATE device SET voiceSharing=?, voiceRevision=?, voicePending=?', enabled, revision, pending);
+  };
+}
+
+export function finishVoiceTranscriptSharing(change: SharingChange, response?: Sharing) {
+  const row = current();
+  if (!row || sharingPairings.get(change) !== row.key || row.voiceRevision !== change.revision) return;
+  sharingPairings.delete(change);
+  // On conflict fail closed until the next authoritative account snapshot.
+  const apply = reconcileVoiceSharing(row, response, change);
+  if (apply) db.withTransactionSync(apply);
+}
+
+export function voiceTranscriptRevision(draft: Message): number | undefined {
+  if (draft.attachment?.kind !== 'voice' || !draft.submissionId) return;
+  return db.getFirstSync<{ revision: number }>(`
+    SELECT voiceRevision AS revision FROM device, voice_jobs j JOIN queue q ON q.submissionId=j.submission
+    WHERE voiceSharing=1 AND voicePending IS NULL AND voiceRevision=json_extract(q.message,'$.voiceTranscriptRevision')
+      AND j.sender=? AND j.peer=? AND j.submission=? AND j.id IS NULL AND j.expires>?
+  `, draft.sender, draft.recipient, draft.submissionId, Date.now())?.revision;
+}
+
+const transcriptLifetime = 24 * 60 * 60 * 1000;
+const voiceTickets = new WeakMap<Message, number>();
+
+function transcriptText(value: unknown) {
+  if (typeof value !== 'string' || value.length > 8192 || !value.trim() || value !== value.trim() ||
+      /[\p{Cc}]/u.test(value.replace(/[\n\t]/g, '')) || new TextEncoder().encode(value).length > 8192) return;
+  return value;
+}
+
+function voiceJobReady(device: Device) {
+  return !!db.getFirstSync(`SELECT 1 FROM device WHERE EXISTS (SELECT 1 FROM voice_jobs)
+    AND url=? AND json_extract(account,'$.id')=? AND voiceRevision IS NOT NULL
+    AND coalesce(voicePending,voiceSharing)=1`, device.url, device.account.id);
+}
+
+// The outbox stores only scoped identities and recognized text. Reuse the
+// existing audio cache and do not download anything just to schedule a job.
+export function nextVoiceTranscript(device: Device, canPost = true, canDownload = true) {
+  if (!voiceJobReady(device)) return;
+  const now = Date.now();
+  db.runSync('DELETE FROM voice_jobs WHERE expires<=?', now);
+  const job = db.getFirstSync<{ ticket: number; peer: string; local: number; text: string | null; message: string }>(`
+    SELECT j.ticket, j.peer, j.submission IS NOT NULL AS local, j.text, coalesce(h.message,q.message) AS message
+    FROM voice_jobs j LEFT JOIN queue q ON q.submissionId=j.submission AND j.id IS NULL
+    LEFT JOIN history h ON h.sender=j.sender AND h.id=j.id AND h.conversation=j.peer
+    WHERE j.sender=? AND j.ready<=? AND (j.text IS NULL OR ?)
+      AND (j.id IS NULL OR j.text IS NOT NULL OR ?
+        OR EXISTS(SELECT 1 FROM message_images m WHERE m.sender=j.sender AND m.id=j.id)) AND
+      ((j.id IS NULL AND q.failed=0 AND j.text IS NULL) OR h.message IS NOT NULL)
+    ORDER BY j.text IS NOT NULL DESC, local DESC, ticket LIMIT 1`, device.account.id, now, Number(canPost), Number(canDownload));
+  if (!job) return;
+  const message: Message = JSON.parse(job.message);
+  voiceTickets.set(message, job.ticket);
+  return { message, peer: job.peer, text: job.text ?? undefined, local: !!job.local };
+}
+
+export function isPendingVoiceTranscript(device: Device, message: Message) {
+  const ticket = voiceTickets.get(message);
+  return !!ticket && voiceJobReady(device) && !!db.getFirstSync(`
+    SELECT 1 FROM voice_jobs WHERE ticket=? AND sender=? AND expires>? AND ready<expires`,
+    ticket, device.account.id, Date.now());
+}
+
+export function stageVoiceTranscript(device: Device, message: Message, text: string) {
+  if (!isPendingVoiceTranscript(device, message)) return false;
+  if (!transcriptText(text)) return finishVoiceTranscript(device, message);
+  return !!db.runSync(`UPDATE voice_jobs SET text=?, attempts=0, ready=0
+    WHERE ticket=? AND text IS NULL`, text, voiceTickets.get(message)!).changes;
+}
+
+export function deferVoiceTranscript(device: Device, message: Message) {
+  if (!isPendingVoiceTranscript(device, message)) return;
+  db.runSync(`UPDATE voice_jobs SET ready=?+min(900000,5000 << min(attempts,8)),attempts=attempts+1
+    WHERE ticket=?`, Date.now(), voiceTickets.get(message)!);
+}
+
+export function finishVoiceTranscript(device: Device, message: Message, canonical?: string) {
+  if (!isPendingVoiceTranscript(device, message)) return false;
+  const ticket = voiceTickets.get(message)!;
+  if (!transcriptText(canonical)) {
+    // Preserve the decision to share for paired devices if this particular
+    // device cannot recognize the clip. Do not spin on repeated sync pages.
+    db.runSync('UPDATE voice_jobs SET text=NULL, ready=expires WHERE ticket=?', ticket);
+    return false;
+  }
+  let applied = false;
+  db.withTransactionSync(() => {
+    const saved = db.getFirstSync<{ message: string; id: string }>(`
+      SELECT h.message,h.id FROM voice_jobs j JOIN history h USING(sender,id)
+      WHERE j.ticket=? AND j.text IS NOT NULL AND j.peer=h.conversation`, ticket);
+    if (!saved) return;
+    const item: Message = JSON.parse(saved.message);
+    if (item.needsVoiceTranscript && !item.voiceTranscript) {
+      item.voiceTranscript = canonical;
+      delete item.needsVoiceTranscript;
+      db.runSync('UPDATE history SET message=? WHERE sender=? AND id=?', JSON.stringify(item), item.sender, saved.id);
+      search.index(item, saved.id);
+      applied = true;
+    }
+    db.runSync('DELETE FROM voice_jobs WHERE ticket=?', ticket);
+  });
+  return applied;
+}
+
 // Pin order and presentation have separate acknowledgements. Changing one
 // offline must never replay a stale copy of the other.
 export function setPinsAsRows(value: boolean) {
@@ -1332,6 +1523,8 @@ export function snapshot() {
   }
   return {
     contacts: [...contacts.map(withProfile), ...groups.map(withProfile), ...saved], account: withProfile(account), messages,
+    supportsVoiceTranscripts: row.voiceRevision !== null,
+    voiceTranscriptSharing: (row.voicePending ?? row.voiceSharing) === null ? null : !!(row.voicePending ?? row.voiceSharing),
     canEditBio: row.bios !== null,
     mutedUntil: row.canMute ? mutedUntil() : undefined,
     pinned: pinnedPeers(),
@@ -1453,8 +1646,14 @@ export function enqueue(device: Device, peer: string, text: string, replyTo?: Me
     if (person?.bot) {
       const reason = botSendError(person);
       if (reason) throw new Error(reason);
-      if (media && !canSendBotPhoto(person)) throw new Error(`${person.name} only accepts text messages.`);
-      if (media?.kind !== undefined || media?.motionSize !== undefined) throw new Error(`Choose a still photo for ${person.name}.`);
+      if (media?.kind === 'voice') {
+        if (!canSendBotVoice(person)) throw new Error('Voice messages aren’t available in this chat.');
+        if (text.trim()) throw new Error('Send the recording and text separately.');
+      } else if (media) {
+        if (!canSendBotPhoto(person)) throw new Error(canSendBotVoice(person)
+          ? 'Only voice messages and text are available in this chat.' : `${person.name} only accepts text messages.`);
+        if (media.kind !== undefined || media.motionSize !== undefined) throw new Error(`Choose a still photo for ${person.name}.`);
+      }
       accessRevision = person.bot.accessRevision;
       if (!accessRevision) throw new Error('Reconnect to refresh your bot contact.');
     }
@@ -1480,6 +1679,11 @@ export function enqueue(device: Device, peer: string, text: string, replyTo?: Me
     if (media.kind === 'file' || media.kind === 'voice') {
       if (!row?.canSendAttachments) throw new Error('Update your node to send files and voice messages.');
       message.attachment = attachmentInfo(media);
+      if (media.kind === 'voice' && !accessRevision && row.voiceRevision !== null && (row.voicePending ?? row.voiceSharing) &&
+          (!room || /^[a-f0-9]{64}$/.test(room.voiceTranscriptGrant ?? ''))) {
+        message.voiceTranscriptRevision = row.voiceRevision + (row.voicePending && !row.voiceSharing ? 1 : 0);
+        if (room?.voiceTranscriptGrant) message.voiceTranscriptGrant = room.voiceTranscriptGrant;
+      }
       localFileId = media.localFileId;
       if (localFileId && (!row.canSendLargeFiles || !largeFilesAvailable())) {
         throw new Error('Update the app and your node to send files over 4 MiB.');
@@ -1663,6 +1867,14 @@ export function nextDraft(textOnly = false): (Message & { image?: ChatImage; att
     if (row.localFileId) draft.image.localFileId = row.localFileId;
   }
   if (draft.attachment) {
+    if (draft.voiceTranscriptRevision !== undefined && voiceTranscriptRevision(draft) === undefined) {
+      delete draft.voiceTranscriptRevision;
+      // The pending CAS can complete during upload preparation. Preserve
+      // its original grant only while the same membership remains active.
+      if (draft.voiceTranscriptGrant && joined(draft.recipient)?.voiceTranscriptGrant !== draft.voiceTranscriptGrant) {
+        delete draft.voiceTranscriptGrant;
+      }
+    }
     draft.attachment.jpeg = row.jpeg;
     if (row.localFileId) draft.attachment.localFileId = row.localFileId;
   }
@@ -1740,6 +1952,53 @@ export function applyDeletion(device: Device, message: Message) {
   releaseFiles();
 }
 
+function reconcileVoice(message: Message, id: string, localId: string, bot: boolean) {
+  const { sender, recipient, submissionId, attachment } = message;
+  const voice = attachment?.kind === 'voice' && !bot && !message.forwardedFrom &&
+    !message.botNotice && !message.botAuthorName && !message.notificationPreview &&
+    message.status !== 'failed' && message.status !== 'queued';
+  if (message.voiceTranscriptRevision !== undefined || message.voiceTranscriptGrant !== undefined || message.voiceTranscript !== undefined ||
+      message.needsVoiceTranscript !== undefined || voice) {
+    const prior = voice && db.getFirstSync<{ message: string }>(`
+      SELECT message FROM history
+      WHERE sender=? AND id=? AND json_extract(message,'$.recipient')=?
+        AND json_extract(message,'$.attachment.kind')='voice'
+        AND json_extract(message,'$.attachment.size')=? AND json_extract(message,'$.createdAt')=?
+    `, sender, id, recipient, attachment.size, message.createdAt);
+    const existing: Message | undefined = prior ? JSON.parse(prior.message) : undefined;
+    const canonical = voice && (transcriptText(existing?.voiceTranscript) ?? transcriptText(message.voiceTranscript));
+    // A caption and its transcript can arrive on independent timelines.
+    // An older page can still add text without rolling back a newer edit.
+    if (canonical && existing?.editedAt && existing.editedAt > (message.editedAt ?? 0)) message = existing;
+    else message = { ...message };
+    delete message.voiceTranscriptRevision;
+    delete message.voiceTranscriptGrant;
+    delete message.voiceTranscript;
+    if (canonical) message.voiceTranscript = canonical;
+    if (!voice || canonical || sender !== localId || message.needsVoiceTranscript !== true ||
+        !Number.isSafeInteger(message.createdAt) || message.createdAt <= Date.now() - transcriptLifetime) {
+      delete message.needsVoiceTranscript;
+    }
+  }
+  if (sender !== localId || attachment?.kind !== 'voice') return message;
+  if (!message.needsVoiceTranscript) {
+    db.runSync('DELETE FROM voice_jobs WHERE sender=? AND id=?', sender, id);
+    return message;
+  }
+  // Both the send response and an ordinary page can be the first ACK.
+  // Preserve any work already in progress, including staged offline text.
+  if (submissionId) db.runSync(`
+    UPDATE OR IGNORE voice_jobs SET id=? WHERE submission=? AND sender=? AND peer=? AND id IS NULL
+      AND EXISTS(SELECT 1 FROM queue WHERE submissionId=? AND peer=? AND
+        json_extract(message,'$.attachment.kind')='voice' AND json_extract(message,'$.attachment.size')=?)`,
+    id, submissionId, sender, recipient, submissionId, recipient, attachment.size);
+  const now = Date.now();
+  db.runSync(`INSERT OR IGNORE INTO voice_jobs(sender,peer,id,ready,expires)
+    SELECT ?,?,?,?,? FROM device WHERE voiceSharing=1 AND voicePending IS NULL`,
+    sender, recipient, id, now + 30000, Math.min(message.createdAt, now) + transcriptLifetime);
+  return message;
+}
+
 function save(message: Message, localId: string, canLinkPreview: number, roster?: Person[], bot = false) {
   const { sender, submissionId, recipient, body } = message;
   // The wire submission still retires an outbox row below. A cancelled
@@ -1771,6 +2030,7 @@ function save(message: Message, localId: string, canLinkPreview: number, roster?
     `, sender, id, message.alertEntry);
     if (prior?.at && prior.at !== message.editedAt) message = { ...message, alertAt: prior.at };
   }
+  message = reconcileVoice(message, id, localId, bot);
   // A page requested before the edit may arrive after its acknowledgement.
   // Never roll back a newer revision or restore a removed preview.
   const saved = db.runSync(`INSERT INTO history(sender,id,message) VALUES (?, ?, ?) ON CONFLICT(sender,id) DO UPDATE SET message=
@@ -1936,6 +2196,35 @@ export async function readCachedVoice(message: Message, active = () => true) {
   if (row?.jpeg?.length === Math.ceil(attachment.size / 3) * 4) return row.jpeg;
 }
 
+// A tiny preview survives audio eviction but is removed with the message.
+// Never issue the full attachment request on a speculative read.
+export async function loadVoiceWaveform(message: Message, active: () => boolean,
+  fetch?: (available: () => boolean) => Promise<number[]>) {
+  const { sender, recipient, attachment } = message;
+  if (attachment?.kind !== 'voice' || message.image || message.notificationPreview || !active()) return;
+  const key = current()?.key;
+  if (!key) return;
+  if (message.status === 'queued' || message.status === 'failed') {
+    const data = await readCachedVoice(message, active);
+    return data ? memoPeaks(data) : undefined;
+  }
+  const id = storageId(recipient, message.id);
+  const available = () => active() && current()?.key === key && !deleted(sender, id) &&
+    (!isGroupId(recipient) || !!joined(recipient)) &&
+    !!db.getFirstSync('SELECT 1 FROM history WHERE sender=? AND id=?', sender, id);
+  if (!available()) return;
+  const row = db.getFirstSync<{ levels: string }>(
+    'SELECT levels FROM voice_waveforms WHERE sender=? AND id=?', sender, id);
+  if (row) return (JSON.parse(row.levels) as number[]).map(n => n / 255);
+  const data = await readCachedVoice(message, active);
+  if (!available()) return;
+  const levels = data ? memoPeaks(data).map(n => Math.round(n * 255)) : await fetch?.(available);
+  if (!available() || !Array.isArray(levels) || levels.length !== columns ||
+      !levels.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return;
+  db.runSync('INSERT OR REPLACE INTO voice_waveforms VALUES (?,?,?)', sender, id, JSON.stringify(levels));
+  return levels.map(n => n / 255);
+}
+
 export async function loadAttachment(message: Message, fetch: FetchBytes, reader?: Reader) {
   if (!message.attachment || message.attachment.size > MAX_ATTACHMENT_BYTES) throw new Error('Attachment unavailable.');
   return loadBytes(message, fetch, false, reader);
@@ -2007,6 +2296,14 @@ function cachedImageSync(sender: string, cacheId: string) {
 
 export function accepted(device: Device, message: Message) {
   if (isGroupId(message.recipient) && !joined(message.recipient)) return;
+  // Only a live submission can promote recognition on an upload reply.
+  // A delayed ACK can predate a new sharing cycle or group membership.
+  // Let authoritative sync introduce work from another paired device.
+  if (message.attachment?.kind === 'voice' && voiceTranscriptRevision(message) === undefined) {
+    const id = storageId(message.recipient, message.id);
+    if (db.getFirstSync('SELECT 1 FROM history WHERE sender=? AND id=?', message.sender, id)) return;
+    message = { ...message, voiceTranscript: undefined, needsVoiceTranscript: undefined };
+  }
   const bot = !isGroupId(message.recipient) && !!directContact(message.recipient)?.bot;
   const row = current()!;
   const previews = message.recipient === device.account.id ? row.canSavedLinkPreview : row.canLinkPreview;
@@ -2035,7 +2332,10 @@ export function applyEdit(device: Device, original: Message, body: string, respo
       WHERE sender=? AND id=? AND coalesce(json_extract(message,'$.editedAt'),0) < ?`,
       body, body, editedAt, mentions ? JSON.stringify(mentions) : null, sender, id, editedAt);
     if (edited.changes) {
-      const updated = { ...original, body, mentions, editedAt };
+      // A transcript can land while the caption editor is open.
+      const updated: Message = original.attachment?.kind === 'voice'
+        ? JSON.parse(db.getFirstSync<{ message: string }>('SELECT message FROM history WHERE sender=? AND id=?', sender, id)!.message)
+        : { ...original, body, mentions, editedAt };
       shared.index(original.recipient, id, updated);
       search.index(updated, id);
     }
@@ -2052,8 +2352,9 @@ export function groupCursor() {
 }
 
 function joined(id: string) {
-  return db.getFirstSync<{ botAccessRevision: string | null }>(`
-    SELECT json_extract(value,'$.group.botAccessRevision') AS botAccessRevision
+  return db.getFirstSync<{ botAccessRevision: string | null; voiceTranscriptGrant: string | null }>(`
+    SELECT json_extract(value,'$.group.botAccessRevision') AS botAccessRevision,
+           json_extract(value,'$.group.voiceTranscriptGrant') AS voiceTranscriptGrant
     FROM group_state, json_each(joined) WHERE json_extract(value,'$.id')=?`, id);
 }
 
@@ -2084,6 +2385,14 @@ function retireConversation(id: string) {
   db.runSync('DELETE FROM queue WHERE peer=?', id);
 }
 
+// A direct or group sync requested before a preference change may complete
+// afterward. Keep delivered messages, but never revive the old consent.
+function voiceRequest(message: Message, row: Row, sharing?: Sharing) {
+  if (message.needsVoiceTranscript && (!sharing?.enabled || sharing.revision < (row.voiceRevision ?? 0) ||
+      row.voicePending === 0)) return { ...message, needsVoiceTranscript: undefined };
+  return message;
+}
+
 export function applyGroupPage(device: Device, page: GroupPage) {
   const previous = groupState();
   const after = previous?.cursor ?? 0;
@@ -2096,7 +2405,12 @@ export function applyGroupPage(device: Device, page: GroupPage) {
   const roster = JSON.stringify(page.groups);
   const invites = JSON.stringify(page.invitations);
   const unread = JSON.stringify(page.unreadByPeer);
-  const changed = roster !== previous?.joined || invites !== previous?.invitations ||
+  const row = current();
+  if (!row || row.url !== device.url || JSON.parse(row.account).id !== device.account.id) {
+    throw new Error('Account changed');
+  }
+  const syncSharing = page.voiceTranscriptSharing && reconcileVoiceSharing(row, page.voiceTranscriptSharing);
+  const changed = !!syncSharing || roster !== previous?.joined || invites !== previous?.invitations ||
     unread !== previous?.unread || !!page.messages.length || !!page.deletions?.length;
   if (!changed && page.cursor === after) return false;
 
@@ -2106,8 +2420,20 @@ export function applyGroupPage(device: Device, page: GroupPage) {
   }
   const rosters = new Map(page.groups.map(g => [g.id, g.group.members]));
   db.withTransactionSync(() => {
+    syncSharing?.();
     if (rewind) db.runSync('DELETE FROM reaction_reads');
-    const canLinkPreview = page.messages.length ? current()!.canLinkPreview : 0;
+    // Rejoining between polls can leave the same group ID in both snapshots.
+    // Drop the previous grant's annotations before applying any new history.
+    if (previous && previous.joined !== roster) {
+      const grants = new Map(page.groups.map(g => [g.id, g.group.voiceTranscriptGrant]));
+      for (const { id, group } of JSON.parse(previous.joined) as Group[]) {
+        if (!grants.has(id) || grants.get(id) === group.voiceTranscriptGrant) continue;
+        db.runSync('DELETE FROM voice_jobs WHERE peer=?', id);
+        db.runSync(`UPDATE history SET message=json_remove(message,'$.voiceTranscript','$.needsVoiceTranscript')
+          WHERE conversation=? AND (json_extract(message,'$.voiceTranscript') IS NOT NULL
+            OR json_extract(message,'$.needsVoiceTranscript') IS NOT NULL)`, id);
+      }
+    }
     for (const ref of page.deletions ?? []) {
       if (!isGroupId(ref.group)) throw new Error('Invalid group deletion');
       erase(local, ref, ref.group);
@@ -2116,7 +2442,7 @@ export function applyGroupPage(device: Device, page: GroupPage) {
       if (!rosters.has(message.recipient) || (message.sender !== local) !== (message.status === 'received')) {
         throw new Error('Invalid group message');
       }
-      save(message, local, canLinkPreview, rosters.get(message.recipient));
+      save(voiceRequest(message, row, page.voiceTranscriptSharing), local, row.canLinkPreview, rosters.get(message.recipient));
     }
     if (previous && previous.joined !== roster) {
       const versions = new Map(page.groups.map(g => [g.id, g.group.photoVersion]));
@@ -2294,9 +2620,11 @@ export function applyPage(device: Device, page: Page) {
   const syncPinLayout = reconcilePinLayout(page.pinLayout, row);
   const canReorderPins = Number(!!page.pins && page.canReorderPins === true);
   const syncNews = reconcileNews(page.news, row);
+  const sharing = page.supportsVoiceTranscripts ? page.voiceTranscriptSharing : undefined;
+  const syncSharing = reconcileVoiceSharing(row, sharing);
   const syncForwarding = reconcileForwarding(page.forwarding, row);
   const syncMediaQuality = reconcileMediaQuality(page.mediaQuality, row);
-  if (bios === row.bios && !bioConfirmed && !syncMutes && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
+  if (!syncSharing && bios === row.bios && !bioConfirmed && !syncMutes && !syncPins && !syncPinLayout && !syncNews && !syncForwarding && !syncMediaQuality && !renamed && !removedPhotos.length && page.cursor === row.cursor && contacts === row.contacts && !page.messages.length && !page.deletions?.length &&
       canReorderPins === row.canReorderPins && canReactToBots === row.canReactToBots && supportsMentions === row.supportsMentions && supportsCaptionReactions === row.supportsCaptionReactions &&
       quickReactions === row.quickReactions && canReact === row.canReact && canReply === row.canReply && canLinkPreview === row.canLinkPreview && canSavedLinkPreview === row.canSavedLinkPreview &&
       canSendImages === row.canSendImages && canSendPngPhotos === row.canSendPngPhotos && canSendVideos === row.canSendVideos &&
@@ -2310,6 +2638,7 @@ export function applyPage(device: Device, page: Page) {
     syncPinLayout?.();
     if (row.canReorderPins !== canReorderPins) db.runSync('UPDATE device SET canReorderPins=?', canReorderPins);
     syncNews?.();
+    syncSharing?.();
     syncForwarding?.();
     syncMediaQuality?.();
     if (bios !== row.bios || bioConfirmed) {
@@ -2332,11 +2661,12 @@ export function applyPage(device: Device, page: Page) {
     for (const message of page.messages) {
       if (isGroupId(message.recipient)) throw new Error('Invalid direct message');
       const previews = message.recipient === device.account.id ? canSavedLinkPreview : canLinkPreview;
-      save(message, device.account.id, previews, undefined, bots.has(peerId(message, device.account.id)));
+      save(voiceRequest(message, row, sharing), device.account.id, previews, undefined, bots.has(peerId(message, device.account.id)));
     }
     // A page can contain old messages from a deleted account. Keep our
     // history but cancel any outstanding work, including newly queued receipts.
     for (const peer of page.contacts) {
+      if (peer.bot || peer.deleted) db.runSync('DELETE FROM voice_jobs WHERE peer=?', peer.id);
       if (peer.bot && botSendError(peer)) stopBotSends(peer.id);
       if (retiredBot(peer)) {
         db.runSync('DELETE FROM composer_drafts WHERE peer=?', peer.id);

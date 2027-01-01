@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import {
-  Bell, Bookmark, Check, ChevronRight, Clock, Copy, ExternalLink, Forward, Info, Link, LogOut,
+  Bell, Bookmark, Check, ChevronRight, Clock, Copy, ExternalLink, Forward, Info, Link, LogOut, Mic,
   ArrowDownCircle, Image, Images, Megaphone, Palette, Server, LockKeyhole, MessagesSquare, Activity, Network, Route, UserRoundPlus, Video,
 } from 'lucide-react';
 import { colorsById, themeIds, themeNames, themeShortNames, useAppearance, type ThemeId } from '../../../mobile/appearance';
@@ -229,7 +229,7 @@ export function Settings({ section, ...props }: PaneProps) {
 
 function Preferences({ visible, section, onSection, onProfile, onSaved, onInvitations, ref }: PaneProps) {
   const { account, saved, requests, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser, transcripts,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const { working, perform, feedback } = useAction();
@@ -323,6 +323,14 @@ function Preferences({ visible, section, onSection, onProfile, onSaved, onInvita
               aria-describedby="browser-detail" checked={browser.value} onChange={event => browser.onValueChange(event.target.checked)} />
           </label>
         </div>
+        {transcripts && <div className="win-card">
+          <label className="win-setting-row">
+            <Mic />
+            <span className="win-setting-detail">{transcripts.title}<small id="transcript-detail">{transcripts.detail}</small></span>
+            <input type="checkbox" role="switch" data-testid="voice-transcript-sharing" aria-label={transcripts.title}
+              aria-describedby="transcript-detail" checked={transcripts.value} onChange={event => transcripts.onValueChange(event.target.checked)} />
+          </label>
+        </div>}
         {channel.supported && <div className="win-card">
           <label className="win-setting-row">
             <Megaphone />

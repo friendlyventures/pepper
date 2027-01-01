@@ -7,6 +7,7 @@ import { DownloadProgress } from '../../../mobile/TransferProgress';
 import { galleryKey } from '../../../mobile/mediaGallery';
 import type { Message } from '../../../mobile/model';
 import { stackDrag, stackDuration, stackPose } from '../../../mobile/stackMotion';
+import { useStackWindow } from '../../../mobile/useStackWindow';
 import { Glyph, MacPressable, s, useColors } from './ui';
 import { LivePhotoBadge, renderPhoto } from './PhotoGallery';
 import { stillPhotoURI } from '../../shared/livePhoto';
@@ -129,6 +130,7 @@ export function PhotoStack({ items, index, waiting, gallery, direction, width, s
     ? Array.from({ length: waiting.count }, (_, slot) => slot === position ? key : 'placeholder-' + slot)
     : items.map(galleryKey);
   const source = waiting ? undefined : resources[key]?.source;
+  const isWarm = useStackWindow(keys.join('/'), index);
   const disabled = !!selection || !!waiting;
   const id = 'photo-stack:' + useId();
   const [hover, setHover] = useState(false);
@@ -154,7 +156,7 @@ export function PhotoStack({ items, index, waiting, gallery, direction, width, s
   }
   return <View onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     style={[s.center, stackSize(items[0], width)]}>
-    {items.map((photo, i) => (motion || Math.abs(i - index) <= 3) &&
+    {items.map((photo, i) => (motion || isWarm(i)) &&
       <PhotoResource key={galleryKey(photo)} item={photo} report={report} />)}
     {/* PhotoDeck looks up its reaction trays among the direct children
         of the photo-stack view. Fade that whole surface under the grid. */}

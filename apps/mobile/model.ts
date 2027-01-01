@@ -1,8 +1,9 @@
-type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; botAccessRevision?: string };
+type GroupInfo = { creator: string; members: Person[]; title?: string; pending?: Person[]; photoVersion?: number; botAccessRevision?: string; voiceTranscriptGrant?: string };
 export type GroupBotPosting = { grant: string; destinationId: string | null };
 export type BotProfile = {
   // Advertised only on the hosting owner's direct contact, never a group seat.
   ownerPhotos?: boolean;
+  ownerVoice?: boolean;
   profileVersion?: number;
   posting?: GroupBotPosting;
   operator: string;
@@ -216,6 +217,12 @@ export type Message = MessageRef & {
   // Local outbox only. These must never be refreshed during a retry.
   accessRevision?: string;
   botAccessRevision?: string;
+  /** Local outbox only. Bind the request to the sharing choice at send time. */
+  voiceTranscriptRevision?: number;
+  voiceTranscriptGrant?: string;
+  /** Issued only to the original sender's devices by the home node. */
+  needsVoiceTranscript?: true;
+  voiceTranscript?: string;
   botNotice?: boolean;
   botNoticeId?: string;
   botAuthorName?: string;
@@ -327,6 +334,8 @@ export type ChatsProps = {
   hideSenderByDefault?: boolean;
   setHideSenderByDefault?: (value: boolean) => void;
   canSyncForwarding?: boolean;
+  voiceTranscriptSharing?: boolean | null;
+  setVoiceTranscriptSharing?: (enabled: boolean) => void;
   news?: { subscribed: boolean; readThrough: number };
   setNewsSubscribed?: (subscribed: boolean) => void;
   readNews?: (through: number) => void;
@@ -401,6 +410,7 @@ export type ChatsProps = {
   prioritizeMedia?: (galleryKey: string, items?: readonly Message[]) => () => void;
   loadAttachment?: (message: Message) => Promise<string>;
   readCachedVoice?: (message: Message) => Promise<string | undefined>;
+  loadVoiceWaveform?: (message: Message, active: () => boolean) => Promise<number[] | undefined>;
   loadFilePreview?: (message: Message, active?: () => boolean) => Promise<import('./filePreview').FilePreview>;
   prepareSend?: () => () => void;
   canSendLargeFiles?: boolean;

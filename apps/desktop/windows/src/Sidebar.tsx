@@ -362,7 +362,7 @@ export function Inbox({ focused, invitation, dismiss }: {
   const showSearch = searching && !page && (layout === 'split' || layout === 'list');
   const empty = emptyNotice(chat, 'chats', status?.title);
   const fullList = (layout === 'list' || (layout === 'split' && !scoped)) && !showSearch;
-  const { results, more, loading, refreshing, showProgress, loadMore } = useChatSearch(chat, query, filter);
+  const { results, more, loading, refreshing, showProgress, loadMore, voiceHit, revealVoice } = useChatSearch(chat, query, filter);
   const recents = !query.trim() && (filter === 'all' || filter === 'chats');
   const prompt = !query.trim() && filter === 'messages';
   const filters = useSyncExternalStore(subscribeResize, () =>
@@ -418,6 +418,7 @@ export function Inbox({ focused, invitation, dismiss }: {
       else if (!next && !media) drawer.reset();
       if (hit) {
         setHighlight(hit.key);
+        revealVoice(hit);
         setResultOpen(true);
         setTarget(hit.message);
       } else {
@@ -972,7 +973,8 @@ export function Inbox({ focused, invitation, dismiss }: {
           focused={focused && !sheet && !retainChat && !signIn.message} drafts={drafts} positions={positions} find={() => find(current.id)} messageMember={select}
           onGalleryOpen={browsing ? openSearchDetail : undefined}
           sidebar={mode === 'single' ? undefined : { hidden, toggle: toggleSidebar }}
-          match={scoped && session.current?.message} needle={scoped && session.query}
+          match={scoped ? session.current?.message : resultOpen && voiceHit?.person.id === current.id ? voiceHit.message : undefined}
+          needle={scoped ? session.query : query}
           publishSearch={scoped ? setResultActions : undefined}
           closeSearch={scoped && stopSearch} inlineSearch={!!scoped && layout !== 'split'}
           showInChat={(peer, message) => open(null, peer, undefined, message)}

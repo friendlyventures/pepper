@@ -143,3 +143,14 @@ test('Save As only writes bounded bytes to the file chosen in the native dialog'
     assert.match(await fs.readFile(filePath + ':Zone.Identifier', 'utf8'), /^ZoneId=3$/m);
   }
 });
+
+test('transcript endpoints accept only authenticated metadata', () => {
+  const endpoint = 'a'.repeat(64);
+  for (const path of ['/v1/messages/transcript', '/v1/messages/transcript-sharing']) {
+    const frame = { path, body: { revision: 1 } };
+    const payload = JSON.stringify({ ...frame, token: 'b'.repeat(43) });
+    assert.equal(command('request', endpoint, payload).payload, payload);
+    assert.throws(() => command('request', endpoint, JSON.stringify(frame)));
+    assert.throws(() => command('transfer', endpoint, payload, 1));
+  }
+});

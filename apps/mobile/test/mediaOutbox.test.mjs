@@ -565,3 +565,138 @@ test('a missing forward callback releases the picker without resubmitting', asyn
   await setImmediate();
   assert.equal(calls, 1);
 });
+
+test('automatic speech never blocks audio delivery and lost replies retry only text with the committed ID', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 });
+  await mail.remember(device);
+  t.after(() => { unmount(); return mail.forget(); });
+  const sync = { ...page, supportsVoiceTranscripts: true, voiceTranscriptSharing: { enabled: null, revision: 0 } };
+  mail.applyPage(device, sync);
+  const voice = { kind: 'voice', durationMs: 500, size: 16044 };
+  const data = Buffer.alloc(voice.size).toString('base64');
+  const speech = Promise.withResolvers();
+  const calls = [], clips = [];
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return { status: 200, body: sync };
+    calls.push([path, body]);
+    if (path === '/v1/messages/transcript-sharing') {
+      sync.voiceTranscriptSharing = { enabled: true, revision: 1 };
+      return { status: 200, body: sync.voiceTranscriptSharing };
+    }
+    if (path === '/v1/messages/image') return { status: 200, body: { message: {
+      id: 'committed', sender: 'me', recipient: 'A', body: '', createdAt: Date.now(), status: 'sent',
+      attachment: voice, needsVoiceTranscript: true, submissionId: body.submissionId,
+    } } };
+    if (path === '/v1/messages/transcript') {
+      if (calls.length === 3) throw new Error('lost reply');
+      return { status: 200, body: { voiceTranscript: 'paired result' } };
+    }
+    throw new Error('unexpected request');
+  };
+  const mount = () => useMailbox(device, assert.fail, noop, {}, false, undefined, undefined, {
+    canTranscribeVoice: async () => true,
+    transcribeVoice: wav => { clips.push(wav); return speech.promise; },
+  });
+  const chat = mount();
+  await setImmediate();
+  chat.setVoiceTranscriptSharing(true);
+  chat.sendAttachment('A', '', undefined, { ...voice, jpeg: data });
+  for (let i = 0; i < 4; i++) { await setImmediate(); t.mock.timers.tick(1); }
+  assert.equal(mail.nextDraft(), undefined);
+  assert.deepEqual(calls[0], ['/v1/messages/transcript-sharing', { enabled: true, revision: 0 }]);
+  assert.equal(calls[1][0], '/v1/messages/image');
+  assert.equal(calls[1][1].voiceTranscriptRevision, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(clips.length, 1);
+  assert.equal(clips[0] === data, true);
+  speech.resolve('  first result  ');
+  await setImmediate();
+  const post = ['/v1/messages/transcript', { sender: 'me', recipient: 'A', id: 'committed', text: 'first result' }];
+  assert.deepEqual(calls[2], post);
+  unmount();
+  t.mock.timers.tick(6_000);
+  mount();
+  await setImmediate();
+  assert.deepEqual(calls.slice(2), [post, post]);
+  assert.equal(clips.length, 1);
+  assert.equal(mail.snapshot().messages.find(m => m.id === 'committed').voiceTranscript, 'paired result');
+});
+
+test('slow consent does not hold uploads or grant a group transcript retroactively', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 });
+  await mail.remember(device);
+  t.after(() => { unmount(); return mail.forget(); });
+  const room = 'group:me:club';
+  const grant = 'f'.repeat(64);
+  const sync = { ...page, supportsVoiceTranscripts: true, voiceTranscriptSharing: { enabled: null, revision: 0 } };
+  mail.applyPage(device, sync);
+  mail.applyGroupPage(device, {
+    groups: [{ id: room, name: 'Club', group: { creator: account.id, members: [account], voiceTranscriptGrant: grant } }],
+    invitations: [], messages: [], cursor: 1, more: false, unreadByPeer: {},
+  });
+  const consent = Promise.withResolvers();
+  const sends = [];
+  const clip = { kind: 'voice', durationMs: 500, size: 16044 };
+  const data = { ...clip, jpeg: Buffer.alloc(clip.size).toString('base64') };
+  respond = ({ path, body }) => {
+    if (path.startsWith('/v1/sync?')) return { status: 200, body: sync };
+    if (path === '/v1/messages/transcript-sharing') return consent.promise;
+    if (path === '/v1/groups' && body.action === 'send') {
+      sends.push(body);
+      return { status: 200, body: { message: {
+        id: 'committed-' + sends.length, sender: 'me', recipient: room, body: '', createdAt: Date.now(), status: 'sent',
+        attachment: clip, submissionId: body.submissionId,
+      } } };
+    }
+    throw new Error('unexpected request');
+  };
+  const chat = useMailbox(device, assert.fail, noop, {});
+  await setImmediate();
+  chat.setVoiceTranscriptSharing(true);
+  chat.sendAttachment(room, '', undefined, data);
+  await setImmediate();
+  t.mock.timers.tick(0);
+  await setImmediate();
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].voiceTranscriptRevision, undefined);
+  assert.equal(sends[0].voiceTranscriptGrant, undefined);
+  sync.voiceTranscriptSharing = { enabled: true, revision: 1 };
+  consent.resolve({ status: 200, body: sync.voiceTranscriptSharing });
+  await setImmediate();
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  chat.sendAttachment(room, '', undefined, data);
+  await setImmediate();
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.equal(sends.length, 2);
+  assert.equal(sends[1].voiceTranscriptRevision, 1);
+  assert.equal(sends[1].voiceTranscriptGrant, grant);
+});
+
+test('an evicted upload cannot strand a freshly recorded memo offline', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 });
+  await mail.remember(device);
+  t.after(() => { unmount(); return mail.forget(); });
+  mail.applyPage(device, { ...page, supportsVoiceTranscripts: true, voiceTranscriptSharing: { enabled: true, revision: 1 } });
+  const voice = { kind: 'voice', durationMs: 500, size: 16044 };
+  const old = mail.enqueue(device, 'A', '', undefined, { ...voice, jpeg: Buffer.alloc(voice.size).toString('base64') });
+  mail.accepted(device, {
+    id: 'old', sender: 'me', recipient: 'A', body: '', createdAt: Date.now(), status: 'sent',
+    attachment: voice, needsVoiceTranscript: true, submissionId: old.submissionId,
+  });
+  db.exec('DELETE FROM message_images');
+  const fresh = Buffer.alloc(voice.size, 1).toString('base64');
+  mail.enqueue(device, 'B', '', undefined, { ...voice, jpeg: fresh });
+  const seen = [];
+  respond = () => { throw new Error('offline'); };
+  useMailbox(device, assert.fail, noop, {}, false, undefined, undefined, {
+    canTranscribeVoice: async () => true,
+    transcribeVoice: async wav => { seen.push(wav === fresh); return 'fresh'; },
+  });
+  await setImmediate();
+  t.mock.timers.tick(0);
+  await setImmediate();
+  assert.deepEqual(seen, [true]);
+});

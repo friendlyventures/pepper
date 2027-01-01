@@ -245,6 +245,17 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
 .chat-attachment-actions .chat-transfer { border-radius: 50%; background: #0d0e18a8; color: white; padding: 7px; }
 .chat-attachment-actions .chat-transfer > span { display: none; }
 :is(.chat-attachment, .chat-attachment-actions) + .chat-text { padding-top: 0; }
+.chat-transcript-choice {
+  display: block;
+  margin: 4px auto 0;
+  padding-inline: 10px;
+  min-height: 30px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+  border-radius: 8px;
+}
+.chat-transcript-choice:hover { background-color: var(--surface); }
 .chat-draft-file { padding: 5px 4px 0; gap: 0; }
 .chat-draft-file .chat-round { order: 1; margin-left: auto; }
 .chat-draft-file .chat-attachment { padding: 4px 8px; cursor: default; }
@@ -1090,7 +1101,16 @@ button.chat-gif-status { position: sticky; bottom: 0; background: var(--panel); 
   background: var(--bubble);
   box-shadow: 0 1px 5px #0003;
 }
-.chat-slide[inert] { pointer-events: none; border-radius: 16px; }
+.chat-slide[inert] { pointer-events: none; }
+.chat-stack:not(:first-child) .chat-slide {
+  border-top-left-radius: var(--stack-round);
+  border-top-right-radius: var(--stack-round);
+}
+.chat-stack:not(:last-child) .chat-slide {
+  border-bottom-left-radius: var(--stack-round);
+  border-bottom-right-radius: var(--stack-round);
+}
+.chat-slide .chat-reactions { opacity: var(--stack-reactions); }
 .chat-stack[data-dragging], .chat-stack[data-dragging] .chat-photo button { cursor: grabbing; }
 .chat-slide .chat-photo { height: 100%; max-height: none; }
 .chat-transfer {

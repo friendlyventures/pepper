@@ -15,7 +15,7 @@ function capturing(phase?: Operation) {
 }
 
 export function useAttachmentComposer(active: boolean, focused: boolean, large: boolean,
-  attach: (file: ChatAttachment) => void, onError: (message: string) => void) {
+  attach: (file: ChatAttachment) => void, onError: (message: string) => void, botRevision?: string) {
   const [phase, setPhase] = useState<Operation>();
   const session = useRef<Operation | undefined>(undefined);
   const clock = useRef({ elapsed: 0, start: 0 });
@@ -38,7 +38,7 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
       cancel();
       void stopVoiceMemo();
     };
-  }, [active, cancel]);
+  }, [active, cancel, botRevision]);
 
   const fail = useCallback((cause: unknown) => {
     if (!session.current) return;
@@ -101,7 +101,7 @@ export function useAttachmentComposer(active: boolean, focused: boolean, large: 
   }
 
   async function add(voice: boolean, ticket?: string) {
-    if (session.current) return;
+    if (session.current || (botRevision && !voice)) return;
     const id = ++generation.current;
     onError('');
     try {

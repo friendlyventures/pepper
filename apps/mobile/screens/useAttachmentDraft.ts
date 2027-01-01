@@ -15,7 +15,7 @@ type Draft = Pending | { ready: ChatAttachment };
 
 // Keep a synchronous reservation across permission prompts and native pickers.
 // Discarding a pending operation invalidates its result even on the same chat.
-export function useAttachmentDraft(writable: boolean, allowLarge: boolean, report: (error: string) => void) {
+export function useAttachmentDraft(writable: boolean, allowLarge: boolean, report: (error: string) => void, botRevision?: string) {
   const claimed = useContext(CallAudio);
   const current = useRef<Draft | undefined>(undefined);
   const finishing = useRef<Promise<ChatAttachment> | undefined>(undefined);
@@ -33,9 +33,9 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
   }, [put]);
 
   // A change in write access invalidates the previous draft, as does unmount.
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     if (current.current) discard();
-  }, [writable, discard]);
+  }, [writable, botRevision, discard]);
 
   const stop = useCallback(async () => {
     const active = current.current;
@@ -122,7 +122,7 @@ export function useAttachmentDraft(writable: boolean, allowLarge: boolean, repor
   }, [pending, stop]);
 
   async function attach(kind: OtherAttachment) {
-    if (!writable || current.current) return;
+    if (!writable || current.current || (botRevision && kind !== 'voice')) return;
     if (kind === 'voice' && claimed) return report('Finish your call before recording a voice message.');
     report('');
     const task = { kind };

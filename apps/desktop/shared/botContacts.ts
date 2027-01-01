@@ -1,4 +1,4 @@
-import { botDelivery, canAddBot, canSendBotPhoto } from '../../mobile/bots';
+import { botDelivery, botVoiceNotice, canAddBot, canSendBotPhoto, canSendBotVoice } from '../../mobile/bots';
 import type { ChatsProps, Message, Person } from '../../mobile/model';
 import type { Draft } from './composer';
 
@@ -16,9 +16,17 @@ export function groupChoices(chat: ChatsProps, target: Person | undefined, selec
 }
 
 // Check again at send time. A draft can outlive a bot's grant or assignment.
-export function botMediaError(peer: Person, { images, attachment, botPhotoRevision }: Partial<Draft>) {
+export function botMediaError(peer: Person, { text, images, attachment, botPhotoRevision, botVoiceRevision }: Partial<Draft>) {
   if (!attachment && !images?.length) return;
-  if (!peer.bot && !botPhotoRevision) return;
+  if (!peer.bot && !botPhotoRevision && !botVoiceRevision) return;
+  if (attachment?.kind === 'voice') {
+    if (!canSendBotVoice(peer)) return 'Voice messages aren’t available in this chat.';
+    if (!botVoiceRevision || botVoiceRevision !== peer.bot?.accessRevision) {
+      return 'Bot access changed. Remove the recording and record it again.';
+    }
+    if (text?.trim() || images?.length) return 'Send the recording on its own.';
+    return;
+  }
   if (!canSendBotPhoto(peer)) return 'Photos aren’t available in this chat.';
   if (attachment || images?.length !== 1 || images[0].kind) return 'Choose one still photo.';
   if (!botPhotoRevision || botPhotoRevision !== peer.bot?.accessRevision) {
@@ -26,8 +34,23 @@ export function botMediaError(peer: Person, { images, attachment, botPhotoRevisi
   }
 }
 
+// A bot voice message cannot have a caption. Keep the editor mounted for
+// keyboard focus and the send animation without reserving a full line.
+export const botVoiceEditorSize = { minHeight: 6, maxHeight: 6 };
+
+export function botVoiceComposer(peer: Person, draft: Draft, recording: boolean, editing: boolean) {
+  const voice = !editing && draft.attachment?.kind === 'voice';
+  return {
+    botRecording: !!peer.bot && !editing && !draft.text && (recording || voice),
+    invalidVoice: voice && !!botMediaError(peer, draft),
+  };
+}
+
 export function botAudience(peer: Person, draft: Draft) {
   const { reply, mentions } = draft;
+  if ((peer.bot || draft.botVoiceRevision) && draft.attachment?.kind === 'voice') {
+    return botMediaError(peer, draft) ?? botVoiceNotice(peer);
+  }
   if ((peer.bot || draft.botPhotoRevision) && draft.images?.length) {
     return botMediaError(peer, draft) ?? `Photos go to ${peer.name}.`;
   }

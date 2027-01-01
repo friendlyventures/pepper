@@ -18,8 +18,7 @@ import { ConnectionHint } from './ConnectionHint';
 import { BotDialogHost } from './BotMenu';
 import { BotBack } from '../../shared/native/Bots';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { messageCopy } from '../../shared/messageCopy';
-import { staticLocationBody } from '../../../mobile/location';
+import { searchCopy } from '../../shared/messageCopy';
 import { AccessibilityInfo, ActivityIndicator, Clipboard, DeviceEventEmitter, FlatList, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { NodeUpdateControls } from '../../../mobile/screens/NodeUpdateControls';
@@ -275,12 +274,12 @@ function SearchRow({ hit, active, select, actions }: { actions?: SearchActions; 
   const options = message && actions?.options(message);
   // Global hits have no conversation actions. Copy the underlying message
   // only while the result is current, never the shortened search snippet.
-  const target = select && message?.body && !message.notificationPreview ? messageCopy(message) : undefined;
+  const target = select && message ? searchCopy(message) : undefined;
   const enabled = !!target || (options && Object.values(options).some(Boolean));
   const menuOptions = { ...options, caption: !!(message?.image || message?.attachment), menuId,
     copy: !!target?.copyText, copyLink: !!target?.copyLink, searchResult: true };
   function apply(action?: string) {
-    if (target?.copyText && message && action === 'copy') Clipboard.setString(staticLocationBody(message.body));
+    if (target?.copyText && action === 'copy') Clipboard.setString(target.copyText);
     if (target?.copyLink && action === 'copyLink') Clipboard.setString(target.copyLink);
     if (message) actions?.choose(message, action);
   }
@@ -540,7 +539,8 @@ export function Inbox({ focused, invitation, dismiss }: {
   const query = scope ? scoped.query : globalQuery;
   const filter = scope ? scoped.filter : globalFilter;
   const inline = !!scope && layout !== 'split';
-  const match = scoped.current?.message;
+  const match = scope ? scoped.current?.message :
+    globalSearch.voiceHit?.person.id === selected ? globalSearch.voiceHit?.message : undefined;
   const searchMatch = useMemo(() => match && ({ message: match, term: foldSearch(query.trim()) }), [match, query]);
   const scopePerson = scope && contacts.find(p => p.id === scope);
   const prompt = !query.trim() && filter === 'messages';
@@ -721,6 +721,7 @@ export function Inbox({ focused, invitation, dismiss }: {
     dismiss();
     setPanel(null);
     setHighlight(row.key);
+    globalSearch.revealVoice(row);
     setDestination({ peer: person.id });
     setSelected(person.id);
     // A fresh request also re-centers repeated selections of the same hit.

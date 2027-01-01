@@ -4,6 +4,10 @@ import type { ChatsProps } from './model';
 
 export const ChatContext = createContext<ChatsProps | null>(null);
 
+// A transcript can remain mounted behind a bot tab, profile or search list
+// even while rows are geometrically in view. Do not prefetch for those rows.
+export const VoicePreviewsEnabled = createContext(true);
+
 export function useChat() {
   const chat = useContext(ChatContext);
   if (!chat) throw new Error('Device is not paired');

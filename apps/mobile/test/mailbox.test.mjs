@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { extname } from 'node:path';
@@ -2080,7 +2081,7 @@ test('only an opted-in owner DM can queue one still photo with or without a capt
   assert.throws(() => mail.enqueuePhotos(device, scout.id, '', undefined, [photo]), /only accepts text/);
   assert.ok(mail.applyPage(device, photoBotPage));
   assert.throws(() => mail.enqueuePhotos(device, scout.id, '', undefined, [photo, photo]), /one photo/);
-  for (const kind of ['video', 'gif', 'file', 'voice']) {
+  for (const kind of ['video', 'gif', 'file']) {
     assert.throws(() => mail.enqueue(device, scout.id, '', undefined, { ...photo, kind }), /still photo/);
   }
   assert.equal(mail.nextDraft(), undefined);
@@ -2098,6 +2099,203 @@ test('only an opted-in owner DM can queue one still photo with or without a capt
     mail.accepted(device, message);
   }
   assert.equal(mail.nextDraft(), undefined);
+});
+
+const transcriptClip = { kind: 'voice', durationMs: 1000, size: 32044, jpeg: Buffer.alloc(32044).toString('base64') };
+const sharingPage = (enabled, revision, messages = []) => ({
+  ...page, messages, canSendAttachments: true, supportsVoiceTranscripts: true,
+  voiceTranscriptSharing: { enabled, revision },
+});
+
+test('voice recognition survives a lost send reply and restarts without a second recording or a second post', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
+  mail.applyPage(device, sharingPage(null, 0));
+  mail.setVoiceTranscriptSharing(true);
+  const draft = mail.enqueue(device, peer.id, '', undefined, transcriptClip);
+  assert.equal(mail.nextDraft().voiceTranscriptRevision, undefined);
+  const setting = mail.nextVoiceTranscriptSharing();
+  assert.deepEqual(setting, { enabled: true, revision: 0 });
+  mail.finishVoiceTranscriptSharing(setting, { enabled: true, revision: 1 });
+  assert.equal(mail.nextDraft().voiceTranscriptRevision, 1);
+  const job = mail.nextVoiceTranscript(device);
+  const sent = { ...draft, id: 'accepted', status: 'sent', needsVoiceTranscript: true };
+  delete sent.voiceTranscriptRevision;
+  delete sent.replyTo;
+  mail.applyPage(device, sharingPage(true, 1, [sent]));
+  assert.equal(mail.nextDraft(), undefined);
+  assert.equal(mail.stageVoiceTranscript(device, job.message, 'local guess'), true);
+  assert.equal(mail.nextVoiceTranscript(device, false), undefined);
+  assert.equal(thread().at(-1).voiceTranscript, undefined);
+  const hooks = installMocks();
+  try {
+    const resumed = await import('../mailbox.ts?voice-restart');
+    const post = resumed.nextVoiceTranscript(device);
+    assert.deepEqual(post, { peer: peer.id, message: sent, text: 'local guess', local: true });
+    resumed.deferVoiceTranscript(device, post.message);
+    assert.equal(resumed.nextVoiceTranscript(device), undefined);
+    t.mock.timers.tick(5000);
+    const retry = resumed.nextVoiceTranscript(device);
+    assert.equal(resumed.finishVoiceTranscript(device, retry.message, 'paired winner'), true);
+    mail.applyPage(device, sharingPage(true, 1, [{ ...sent, status: 'read' }]));
+    assert.equal(thread().at(-1).voiceTranscript, 'paired winner');
+    assert.equal(thread().at(-1).status, 'read');
+    assert.equal(mail.nextVoiceTranscript(device), undefined);
+  } finally { hooks.deregister(); }
+});
+
+test('sharing only covers original opt-in drafts and revocation invalidates even in-flight results', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
+  mail.applyPage(device, sharingPage(false, 1));
+  mail.enqueue(device, peer.id, '', undefined, transcriptClip);
+  mail.applyPage(device, sharingPage(true, 2));
+  assert.equal(mail.nextDraft().voiceTranscriptRevision, undefined);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  mail.accepted(device, { ...mail.nextDraft(), id: 'old', status: 'sent' });
+  const draft = mail.enqueue(device, peer.id, '', undefined, transcriptClip);
+  const job = mail.nextVoiceTranscript(device);
+  assert.equal(mail.stageVoiceTranscript(device, job.message, 'new words'), true);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  mail.setVoiceTranscriptSharing(false);
+  assert.equal(mail.isPendingVoiceTranscript(device, job.message), false);
+  mail.applyPage(device, sharingPage(false, 3));
+  mail.applyPage(device, sharingPage(true, 4));
+  assert.equal(mail.nextDraft().voiceTranscriptRevision, undefined);
+  mail.accepted(device, { ...draft, id: 'new', status: 'sent', needsVoiceTranscript: true });
+  assert.equal(mail.finishVoiceTranscript(device, job.message, 'too late'), false);
+  mail.applyPage(device, sharingPage(true, 2, [{ ...draft, id: 'older', status: 'sent', needsVoiceTranscript: true }]));
+  t.mock.timers.tick(45000);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  assert.equal(thread().at(-1).voiceTranscript, undefined);
+});
+
+test('paired transcription defers to the origin, skips ineligible messages, and cannot outlive deletion', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000_000 });
+  const voice = { ...received, body: '', id: 'voice', createdAt: Date.now(), needsVoiceTranscript: true,
+    attachment: { kind: 'voice', durationMs: 1000, size: transcriptClip.size } };
+  const mine = { ...voice, sender: account.id, recipient: peer.id, status: 'sent' };
+  mail.applyPage(device, sharingPage(true, 1, [
+    voice, { ...mine, id: 'forwarded', forwardedFrom: 'Me' }, { ...mine, id: 'expired', createdAt: 1 },
+    { ...mine, id: 'wrong', voiceTranscript: 'text', attachment: undefined }, mine,
+  ]));
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  t.mock.timers.tick(30000);
+  const job = mail.nextVoiceTranscript(device);
+  assert.equal(job.message.id, mine.id);
+  assert.equal(job.message.sender, mine.sender);
+  assert.equal(job.local, false);
+  mail.applyDeletion(device, mine);
+  assert.equal(mail.stageVoiceTranscript(device, job.message, 'late'), false);
+  mail.applyPage(device, sharingPage(true, 1, [{ ...mine, voiceTranscript: 'delayed' }]));
+  assert.equal(thread().some(m => m.voiceTranscript || m.needsVoiceTranscript), false);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+});
+
+test('a group rejoin between syncs retires voice text, the original grant and in-flight work', () => {
+  const group = marker => ({ ...groupPage, groups: [{ ...room, group: { ...room.group, voiceTranscriptGrant: marker } }] });
+  const groupMessages = () => mail.messageWindow(room.id, { before: 50, after: 0 }).messages;
+  mail.applyPage(device, sharingPage(null, 0));
+  const incoming = { ...received, recipient: room.id, body: '', voiceTranscript: 'first visit',
+    attachment: { kind: 'voice', durationMs: 1000, size: transcriptClip.size } };
+  mail.applyGroupPage(device, { ...group('a'.repeat(64)), messages: [incoming] });
+  mail.setVoiceTranscriptSharing(true);
+  mail.enqueue(device, room.id, '', undefined, transcriptClip);
+  const draft = mail.nextDraft();
+  assert.equal(draft.voiceTranscriptRevision, undefined);
+  assert.equal(draft.voiceTranscriptGrant, 'a'.repeat(64));
+  mail.finishVoiceTranscriptSharing(mail.nextVoiceTranscriptSharing(), { enabled: true, revision: 1 });
+  assert.equal(mail.voiceTranscriptRevision(draft), 1);
+  assert.equal(groupMessages()[0].voiceTranscript, 'first visit');
+  const { message } = mail.nextVoiceTranscript(device);
+  mail.applyGroupPage(device, { ...group('b'.repeat(64)), cursor: 8 });
+  assert.equal(groupMessages()[0].voiceTranscript, undefined);
+  assert.equal(mail.nextDraft().voiceTranscriptGrant, undefined);
+  assert.equal(mail.voiceTranscriptRevision(draft), undefined);
+  assert.equal(mail.stageVoiceTranscript(device, message, 'late text'), false);
+  mail.accepted(device, { ...message, id: 'late', status: 'sent', needsVoiceTranscript: true, voiceTranscript: 'stale' });
+  assert.equal(groupMessages().at(-1).needsVoiceTranscript, undefined);
+  assert.equal(groupMessages().at(-1).voiceTranscript, undefined);
+});
+
+test('group sync can lead the direct snapshot but cannot revive stale recognition work', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
+  const update = (revision, id) => ({
+    ...groupPage, groups: [{ ...room, group: { ...room.group, voiceTranscriptGrant: 'a'.repeat(64) } }],
+    voiceTranscriptSharing: { enabled: true, revision },
+    messages: [{ id, sender: account.id, recipient: room.id, status: 'sent', createdAt: Date.now(),
+      body: '', attachment: { kind: 'voice', durationMs: 1000, size: transcriptClip.size }, needsVoiceTranscript: true }],
+  });
+  mail.applyPage(device, sharingPage(false, 2));
+  mail.applyGroupPage(device, update(3, 'new'));
+  assert.equal(mail.snapshot().voiceTranscriptSharing, true);
+  mail.applyGroupPage(device, update(1, 'old'));
+  t.mock.timers.tick(30000);
+  const job = mail.nextVoiceTranscript(device);
+  assert.equal(job.message.id, 'new');
+  mail.applyPage(device, sharingPage(false, 4));
+  assert.equal(mail.stageVoiceTranscript(device, job.message, 'stale'), false);
+  mail.applyPage(device, sharingPage(true, 5));
+  mail.applyGroupPage(device, update(3, 'new'));
+  t.mock.timers.tick(30000);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+});
+
+test('a delayed voice annotation cannot rewind a newer caption or cross logout', async () => {
+  mail.applyPage(device, sharingPage(true, 1));
+  const draft = mail.enqueue(device, peer.id, '', undefined, transcriptClip);
+  const sent = { ...draft, id: 'sent', status: 'sent', needsVoiceTranscript: true };
+  mail.accepted(device, sent);
+  mail.applyEdit(device, sent, 'updated', { ...sent, editedAt: 3, body: 'updated' });
+  mail.applyPage(device, sharingPage(true, 1, [{ ...sent, voiceTranscript: 'voice words' }]));
+  assert.equal(thread().at(-1).voiceTranscript, 'voice words');
+  assert.equal(thread().at(-1).body, 'updated');
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+
+  mail.enqueue(device, peer.id, '', undefined, transcriptClip);
+  const job = mail.nextVoiceTranscript(device);
+  mail.setVoiceTranscriptSharing(false);
+  const change = mail.nextVoiceTranscriptSharing();
+  await mail.forget();
+  await mail.remember(device);
+  mail.applyPage(device, sharingPage(true, 1));
+  mail.finishVoiceTranscriptSharing(change, { enabled: false, revision: 2 });
+  assert.equal(mail.snapshot().voiceTranscriptSharing, true);
+  assert.equal(mail.stageVoiceTranscript(device, job.message, 'late'), false);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+});
+
+test('only an opted-in bot receives voice and a later grant cannot authorize an old recording', async () => {
+  const size = 32044;
+  const voice = { kind: 'voice', durationMs: 1000, size, jpeg: Buffer.alloc(size).toString('base64') };
+  const home = { ...scout, name: 'Pepper Home', bot: { ...scout.bot, ownerVoice: true } };
+  const latest = { ...botPage, canSendAttachments: true, contacts: [peer, home],
+    supportsVoiceTranscripts: true, voiceTranscriptSharing: { enabled: true, revision: 1 } };
+  mail.applyPage(device, { ...photoBotPage, canSendAttachments: true });
+  assert.throws(() => mail.enqueue(device, home.id, '', undefined, voice), /Voice messages/);
+  mail.applyPage(device, latest);
+  assert.throws(() => mail.enqueue(device, home.id, 'Caption', undefined, voice), /separately/);
+  assert.throws(() => mail.enqueue(device, home.id, '', undefined, photo), /Only voice messages/);
+  const first = mail.enqueue(device, home.id, '', undefined, voice);
+  assert.equal(mail.nextVoiceTranscript(device), undefined);
+  respond = ({ path, body }) => {
+    assert.equal(path, '/v1/messages/image');
+    assert.deepEqual(body, { peer: home.id, accessRevision: 'one', body: '', submissionId: first.id, image: voice });
+    return { status: 200, body: { message: { ...first, id: 'sent', status: 'saved' } } };
+  };
+  const { message } = await api.submit(device, mail.nextDraft());
+  mail.accepted(device, message);
+  const second = mail.enqueue(device, home.id, '', undefined, voice);
+  const rotated = { ...latest, contacts: [peer, { ...home, bot: { ...home.bot, accessRevision: 'two' } }] };
+  mail.applyPage(device, rotated);
+  const writes = [];
+  respond = ({ path }) => {
+    if (path.startsWith('/v1/messages')) writes.push(path);
+    return { status: 200, body: rotated };
+  };
+  useMailbox(device, assert.fail, () => {}, {});
+  await setImmediate();
+  assert.deepEqual(writes, []);
+  const history = mail.messageWindow(home.id, { before: 50, after: 0 }).messages;
+  assert.equal(history.find(m => m.id === second.id)?.status, 'failed');
 });
 
 test('withdrawing bot photo support stops queued uploads without blocking text', async () => {
@@ -4164,18 +4362,58 @@ test('group cursor and membership change atomically without dropping DM history 
 
 test('voice waveform reads use local bytes only and recheck deletion after yielding', async () => {
   mail.applyPage(device, { ...page, canSendAttachments: true, messages: [] });
-  const size = 44 + 32000;
-  const voice = { kind: 'voice', durationMs: 1000, size, jpeg: Buffer.alloc(size).toString('base64') };
+  // Same short pulse and full second column as the node waveform regression.
+  const frames = Buffer.alloc(44 + 160 * 48 * 2);
+  frames.fill(Buffer.from([0, 128]), 44, 84);
+  frames.fill(Buffer.from([0, 128]), 364, 684);
+  const voice = { kind: 'voice', durationMs: 480, size: frames.length, jpeg: frames.toString('base64') };
   const queued = mail.enqueue(device, peer.id, '', undefined, voice);
   assert.equal(await mail.readCachedVoice(queued), voice.jpeg);
+  const peakBytes = async message =>
+    (await mail.loadVoiceWaveform(message, () => true, assert.fail)).slice(0, 3).map(n => Math.round(n * 255));
+  assert.deepEqual(await peakBytes(queued), [90, 255, 0]);
   const sent = { ...queued, id: 'recording', status: 'sent' };
   mail.applyPage(device, { ...page, canSendAttachments: true, cursor: 2, messages: [sent] });
   assert.equal(await mail.readCachedVoice(sent), voice.jpeg);
+  assert.deepEqual(await peakBytes(sent), [90, 255, 0]);
   assert.equal(await mail.readCachedVoice({ ...sent, notificationPreview: true }), undefined);
   assert.equal(await mail.readCachedVoice({ ...sent, id: 'uncached' }), undefined);
   const pending = mail.readCachedVoice(sent);
   mail.applyDeletion(device, sent);
   assert.equal(await pending, undefined);
+});
+
+test('voice previews use only levels on a cold device, survive restart, and disappear on deletion', async () => {
+  const attachment = { kind: 'voice', durationMs: 19000, size: 44 + 32000 * 19 };
+  const paired = { sender: account.id, recipient: peer.id, id: 'paired', body: '', attachment, status: 'delivered', createdAt: 2 };
+  const incoming = { ...received, id: 'voice', attachment };
+  mail.applyPage(device, { ...page, cursor: 3, messages: [paired, incoming] });
+  const active = () => true;
+  assert.equal(await mail.loadVoiceWaveform(paired, active), undefined);
+  assert.equal(await mail.loadVoiceWaveform(paired, () => false, assert.fail), undefined);
+  assert.equal(await mail.loadVoiceWaveform({ ...incoming, notificationPreview: true }, active, assert.fail), undefined);
+  assert.equal(await mail.loadVoiceWaveform(incoming, active, async () => Array(48).fill(256)), undefined);
+  const levels = Array.from({ length: 48 }, (_, i) => i * 5);
+  respond = ({ path, body }) => {
+    assert.equal(path, '/v1/file-preview');
+    assert.deepEqual(body, { sender: account.id, id: 'paired', voice: true });
+    return { status: 200, body: { waveform: levels } };
+  };
+  const result = await mail.loadVoiceWaveform(paired, active, () => api.getVoiceWaveform(device, paired));
+  assert.deepEqual(result, levels.map(n => n / 255));
+  assert.equal(await mail.readCachedVoice(paired), undefined);
+  const hooks = installMocks();
+  try {
+    const reopened = await import('../mailbox.ts?waveforms');
+    assert.deepEqual(await reopened.loadVoiceWaveform(paired, active, assert.fail), result);
+  } finally { hooks.deregister(); }
+  mail.applyDeletion(device, paired);
+  const late = await mail.loadVoiceWaveform(incoming, active, async () => {
+    mail.applyDeletion(device, incoming);
+    return levels;
+  });
+  assert.equal(late, undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM voice_waveforms').get().n, 0);
 });
 
 test('file uploads survive reopening, sync by submission ID and never enter the photo gallery', async () => {
@@ -5774,6 +6012,26 @@ test('search isolates group media, files and links, and removes obsolete terms a
   assert.deepEqual(find('example'), [post]);
   mail.applyGroupPage(device, { ...groupPage, cursor: 8, groups: [] });
   assert.deepEqual(find('example'), []);
+});
+
+test('search repairs old voice indexes, scopes equal IDs and drops removed speech immediately', () => {
+  const note = { ...received, body: '', attachment: { kind: 'voice', size: 32044, durationMs: 1000 } };
+  mail.applyPage(device, { ...page, cursor: 2, messages: [note] });
+  mail.applyGroupPage(device, { ...groupPage, messages: [{ ...note, recipient: room.id }] });
+  const find = peer => mail.searchPage('cafe', 'messages', peer).messages.map(m => m.recipient);
+  assert.deepEqual(find(), []);
+  // Simulate a pre-transcript bundle which keeps unknown fields in history
+  // but projects only file names and message bodies into the text index.
+  db.exec(`UPDATE history SET message=json_set(message,'$.voiceTranscript','At the café');
+    INSERT OR REPLACE INTO search_items SELECT sender,id,'',10 FROM history;`);
+  assert.equal(find().length, 2);
+  assert.deepEqual(find(peer.id), [account.id]);
+  assert.deepEqual(find(room.id), [room.id]);
+  db.prepare("UPDATE history SET message=json_remove(message,'$.voiceTranscript') WHERE conversation=?").run(peer.id);
+  assert.deepEqual(find(), [room.id]);
+  mail.applyGroupPage(device, { ...groupPage, cursor: 8, groups: [] });
+  assert.deepEqual(find(), []);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM search_items WHERE instr(terms,'cafe')>0").get().n, 0);
 });
 
 test('search resumes a cold archive, crosses empty slices and pages tied timestamps without skips', async () => {

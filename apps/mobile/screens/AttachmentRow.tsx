@@ -9,6 +9,7 @@ import { canPreviewFile, fileKind, readPreviewFile, type FilePreview } from '../
 import { useFilePreview } from '../useFilePreview';
 import { useAttachmentProgress } from '../TransferProgress';
 import { MediaCopyActions } from '../MessagePhoto';
+import { useVoicePeek } from '../voiceMemo';
 import { useChat } from '../chatContext';
 import { VoiceMessage, VoiceLabel } from './VoiceMessage';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel } from '../attachments';
@@ -180,21 +181,24 @@ function AttachmentButton({ info, load, saveLarge, outgoing, progress, message, 
   </>;
 }
 
-export function AttachmentRow({ message, loadAttachment, outgoing, visible, onShowInChat, timestamps }: {
+export function AttachmentRow({ message, loadAttachment, outgoing, visible, onShowInChat, timestamps, searchTerm }: {
+  searchTerm?: string;
   timestamps?: ComponentProps<typeof VoiceMessage>['timestamps'];
   onShowInChat?: () => void;
   message: Message; loadAttachment: ChatsProps['loadAttachment']; outgoing?: boolean; visible: boolean;
 }) {
   const { label, cancel } = useAttachmentProgress(message);
-  const { saveLargeFile, readCachedVoice } = useChat();
+  const { saveLargeFile } = useChat();
+  const peek = useVoicePeek(message, visible);
   if (!message.attachment) return null;
   const large = message.attachment.kind === 'file' && message.attachment.size > MAX_ATTACHMENT_BYTES;
   const available = message.status !== 'queued' && message.status !== 'failed';
   return <View style={[styles.actions, message.attachment.kind === 'file' && styles.document]}>
     <View style={styles.main}>
       {message.attachment.kind === 'voice' ? <VoiceMessage key={message.id} identity={message.sender + ':' + message.id}
+        voiceTranscript={message.voiceTranscript} searchTerm={searchTerm}
         durationMs={message.attachment.durationMs} timestamps={timestamps} outgoing={outgoing} progress={label}
-        onShowInChat={onShowInChat} peek={readCachedVoice ? () => readCachedVoice(message) : undefined}
+        onShowInChat={onShowInChat} peek={peek}
         load={loadAttachment ? () => loadAttachment(message) : undefined} />
         : <AttachmentButton key={message.id}
         message={message} visible={visible} info={message.attachment} onShowInChat={onShowInChat}

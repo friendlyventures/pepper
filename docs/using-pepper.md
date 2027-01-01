@@ -212,7 +212,19 @@ Open a photo to zoom or choose **…** to save the image as sent. iPhone saves t
 
 Play a voice message and drag across its waveform to jump to a word. You can also pause first and move to a new spot before resuming. Choose **1×** to change the playback speed. On desktop, switching to another app keeps the message playing. On a phone, keep Pepper in the foreground to listen.
 
-On iOS 26 and macOS 26 or later, choose the speech bubble beside a voice message to read a transcript. Use **Show More** to expand a longer one. The button appears only when your device has a compatible Apple speech model installed for your language. Recognition runs on your device. Pepper keeps the transcript in the open view and never sends it to the chat. Playback speed and position are also local to the player.
+The waveform comes from the recording. If you don't have the audio yet, Pepper can request a small preview from your node without playing or downloading the whole recording. If the preview is unavailable, you'll see dots until the audio loads.
+
+### Voice transcripts
+
+To share searchable text with new voice messages, choose **Share transcripts?** while reviewing a recording or turn on **Settings → Chats → Share voice transcripts**. This choice applies across your devices. Pepper sends the audio without waiting for the text. The transcript can arrive later, inside the same message.
+
+A linked iPhone, iPad or Mac running iOS, iPadOS or macOS 26 or later needs a compatible Apple speech model installed for your language. If you record on another device, open Pepper on a supported device within a day. It can download the recording from your node to transcribe it. Recognition stays on that device. If recognition is unavailable, you can still send and play the recording.
+
+**Who can read it?** Shared transcripts are message content. The people in the original conversation can read and search them on updated clients, including Android, Windows and Linux. As with audio, the operators of the nodes that store the conversation can read them. Sharing excludes forwarded recordings and direct messages to bots. Turning it off cancels outstanding requests when your node receives the change. It keeps text already shared. Turning it on doesn't publish older transcripts.
+
+Find a phrase in Chats or search inside the conversation. Choose the result to jump to the recording. **Show More** expands longer text. If the words matter, listen to the audio to check them.
+
+**Private transcription.** When a message has no shared transcript, choose the speech bubble on a compatible Apple device to read a temporary transcript. This action alone doesn't share or index the text.
 
 ## Share a location
 

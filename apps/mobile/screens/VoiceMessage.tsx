@@ -5,9 +5,11 @@ import { ActionSheetIOS, ActivityIndicator, AppState, findNodeHandle, Platform, 
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 
 import * as io from '../attachmentIO';
+import { messageMatch } from '../links/MessageText';
 import { MediaCopyActions } from '../MessagePhoto';
 import { onPrepareCallAudio } from '../prepareCallAudio';
-import { memoDuration, memoRates, memoTime, useVoiceMemo, useVoiceMeter } from '../voiceMemo';
+import { useVoiceExcerpt, type VoiceText } from '../useVoiceExcerpt';
+import { type VoicePeek, memoDuration, memoRates, memoTime, useVoiceMemo, useVoiceMeter } from '../voiceMemo';
 import { CallAudio } from './CallAudio';
 import { MediaButton } from './ShowInChat';
 import { ReplyPan } from './SwipeReply';
@@ -122,33 +124,41 @@ export function VoiceLabel({ duration }: { duration: number }) {
   </View>;
 }
 
-function Transcript({ text, tint, detail }: { text: string; tint: string; detail: string }) {
-  const [expanded, setExpanded] = useState(false);
+function Transcript(props: VoiceText & { tint: string; detail: string }) {
+  const { text, tint, detail, label } = props;
+  const { expanded, toggle, excerpt, lines } = useVoiceExcerpt(props);
   const [long, setLong] = useState(false);
   return <View style={styles.transcript}>
+    <Text style={[styles.heading, { color: detail }]}>{label}</Text>
     {/* UIKit returns the unabridged source string for its truncated last
         line. Measure one extra line without changing the bubble’s height. */}
     <View style={styles.measure} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Text accessible={false} style={styles.copy} numberOfLines={3}
-        onTextLayout={({ nativeEvent }) => setLong(nativeEvent.lines.length > 2)}>{text}</Text>
+      <Text key={lines} accessible={false} style={styles.copy} numberOfLines={lines + 1}
+        onTextLayout={({ nativeEvent }) => setLong(nativeEvent.lines.length > lines)}>{text}</Text>
     </View>
-    <Text style={[styles.copy, { color: detail }]} numberOfLines={expanded ? undefined : 2}>{text}</Text>
-    {long && <Pressable testID="voice-expand" accessibilityRole="button" accessibilityState={{ expanded }}
-      onPress={() => setExpanded(!expanded)} style={styles.more}>
+    <Text testID="voice-transcript" selectable style={[styles.copy, { color: detail }]}
+      numberOfLines={expanded ? undefined : lines}>
+      {excerpt ? <>{excerpt.before}<Text style={messageMatch}>{excerpt.match}</Text>{excerpt.after}</> : text}
+    </Text>
+    {(long || excerpt?.clipped) && <Pressable testID="voice-expand" accessibilityRole="button" accessibilityState={{ expanded }}
+      accessibilityLabel={expanded ? 'Show less transcript' : 'Show more transcript'}
+      onPress={toggle} style={styles.more}>
       <Text style={[styles.copy, { color: tint, fontWeight: '600' }]}>{expanded ? 'Show Less' : 'Show More'}</Text>
     </Pressable>}
   </View>;
 }
 
-export function VoiceMessage({ durationMs, load, peek, outgoing, preview, progress, identity, onShowInChat, timestamps }: {
+export function VoiceMessage({ durationMs, load, peek, outgoing, preview, progress, identity, onShowInChat, timestamps,
+  voiceTranscript, searchTerm }: {
+  voiceTranscript?: string; searchTerm?: string;
   durationMs: number; load?: () => Promise<string>; outgoing?: boolean; preview?: boolean; identity?: string;
-  peek?: () => Promise<string | undefined>; progress?: string; onShowInChat?: () => void; timestamps?: Pan;
+  peek?: VoicePeek; progress?: string; onShowInChat?: () => void; timestamps?: Pan;
 }) {
   const { base, color } = useStyles();
   const blocked = useContext(CallAudio);
   const mediaActions = useContext(MediaCopyActions);
   const [drag, setDrag] = useState<number>();
-  const memo = useVoiceMemo({ io, durationMs, load, peek, blocked, preview, identity });
+  const memo = useVoiceMemo({ io, durationMs, load, peek, blocked, preview, identity, voiceTranscript });
   const { stop, state } = memo;
   useLayoutEffect(() => onPrepareCallAudio(stop), [stop]);
   useFocusEffect(useCallback(() => {
@@ -182,7 +192,8 @@ export function VoiceMessage({ durationMs, load, peek, outgoing, preview, progre
         </Pressable>}
     </View>
     {!!(progress || memo.error) && <Text accessibilityLiveRegion="polite" style={[styles.note, { color: detail }]}>{progress || memo.error}</Text>}
-    {!!memo.transcript && <Transcript text={memo.transcript} tint={tint} detail={detail} />}
+    {!!memo.transcript && <Transcript text={memo.transcript} label={memo.transcriptLabel}
+      searchTerm={searchTerm} tint={tint} detail={detail} />}
   </View>;
 }
 
@@ -233,6 +244,7 @@ const styles = StyleSheet.create({
   time: { fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
   note: { paddingHorizontal: 12, paddingBottom: 9, fontSize: 13 },
   transcript: { paddingHorizontal: 12, paddingBottom: 10 },
+  heading: { fontSize: 12, fontWeight: '600', marginBottom: 3 },
   measure: { height: 0, overflow: 'hidden' },
   copy: { fontSize: 15, lineHeight: 20 },
   more: { alignSelf: 'flex-start', paddingTop: 7, paddingBottom: 2 },

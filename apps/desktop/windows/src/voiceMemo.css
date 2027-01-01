@@ -67,6 +67,14 @@
 .voice-info select:hover { background: color-mix(in srgb, currentColor 17%, transparent); }
 .voice-info option { color: CanvasText; background: Canvas; }
 .voice-memo > small { display: block; margin-top: 4px; }
+.voice-transcript { margin-top: 5px; font-size: 13px; line-height: 17px; text-align: start; }
+.voice-heading { margin-bottom: 3px; font-size: 11px; font-weight: 600; opacity: .8; }
+.voice-copy { cursor: text; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-copy[data-lines] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.voice-copy[data-lines="3"] { -webkit-line-clamp: 3; }
+.voice-copy mark { background-color: #ffd86a; color: #271d0b; }
+.voice-transcript button { color: var(--primary); font-size: 12px; font-weight: 600; padding: 3px 0; }
+.voice-transcript button:hover { text-decoration: underline; }
 .voice-memo + .chat-text { padding-top: 0; }
 .win-profile-file > .voice-memo { flex: 1; padding-inline: 0; }
 .chat-draft-file .voice-memo { flex: 1; padding: 2px 4px; }

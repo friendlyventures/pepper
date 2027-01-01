@@ -4,7 +4,7 @@ import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 
 import { Image, Text, View } from 'react-native';
 import { useAttachmentProgress } from '../../../mobile/TransferProgress';
 import { useChat } from '../../../mobile/chatContext';
-import { memoDuration, stopVoiceMemo } from '../../../mobile/voiceMemo';
+import { memoDuration, stopVoiceMemo, useVoicePeek } from '../../../mobile/voiceMemo';
 import { VoiceMemo, Waveform } from './VoiceMemo';
 import { MAX_ATTACHMENT_BYTES, attachmentLabel, isAudioFile } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatAttachment, ChatsProps, Message } from '../../../mobile/model';
@@ -177,12 +177,14 @@ function DocumentCard({ message, info, outgoing, visible, progress }: {
   </View>;
 }
 
-export function AttachmentRow({ message, loadAttachment, outgoing, visible = true }: {
+export function AttachmentRow({ message, loadAttachment, outgoing, visible = true, searchTerm }: {
+  searchTerm?: string;
   message: Message; loadAttachment: ChatsProps['loadAttachment']; outgoing?: boolean; visible?: boolean;
 }) {
   const { label, cancel } = useAttachmentProgress(message);
-  const { saveLargeFile, account, readCachedVoice } = useChat();
+  const { saveLargeFile, account } = useChat();
   const inView = useContext(MediaInView);
+  const peek = useVoicePeek(message, visible && inView);
   if (!message.attachment) return null;
   const identity = account.id + ':' + message.sender + ':' + message.recipient + ':' + message.id;
   const large = message.attachment.kind === 'file' && message.attachment.size > MAX_ATTACHMENT_BYTES;
@@ -195,8 +197,9 @@ export function AttachmentRow({ message, loadAttachment, outgoing, visible = tru
   return <View style={[s.row, { maxWidth: '100%' }]}>
     {message.attachment.kind === 'voice' ?
       <VoiceMemo key={identity} identity={identity} durationMs={message.attachment.durationMs} outgoing={outgoing}
+        voiceTranscript={message.voiceTranscript} searchTerm={searchTerm}
         progress={label} load={loadAttachment ? () => loadAttachment(message) : undefined}
-        peek={readCachedVoice ? () => readCachedVoice(message) : undefined} /> :
+        peek={peek} /> :
       <FileControl key={identity} info={message.attachment} progress={label} outgoing={outgoing}
         download={large && available && saveLargeFile ? () => saveLargeFile(message) : undefined}
         load={!large && loadAttachment ? () => loadAttachment(message) : undefined} />}

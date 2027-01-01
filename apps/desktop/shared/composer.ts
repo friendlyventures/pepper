@@ -3,6 +3,7 @@ import type { ChatAttachment, ChatImage, ChatsProps, ComposerDraft, Mention, Mes
 export type Draft = {
   text: string; mentions?: Mention[]; reply?: Message; images?: ChatImage[]; attachment?: ChatAttachment;
   botPhotoRevision?: string;
+  botVoiceRevision?: string;
   // Only present between a successful export and the synchronous enqueue.
   discardExport?: () => void;
 };
