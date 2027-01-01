@@ -133,6 +133,7 @@ export function useAppSettings(chat: ChatsProps, peer: Person, active = true) {
       },
     };
   });
-  const back = app?.pending ? () => {} : rows.find(row => row.review)?.cancel;
+  const pending = active && app?.pending && choices.some(view => view.id === app.pending);
+  const back = pending ? () => {} : rows.find(row => row.review)?.cancel;
   return { rows, back };
 }
