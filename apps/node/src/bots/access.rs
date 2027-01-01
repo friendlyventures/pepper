@@ -226,7 +226,7 @@ impl Hub {
         let mut state = self.state()?;
         ensure!(!state.retired, Denied::BotUnavailable);
         let tx = state.db.transaction()?;
-        let current = Access::read(&tx, bot)?;
+        let mut current = Access::read(&tx, bot)?;
         ensure!(current.revision == next.revision, Denied::Conflict);
         ensure!(
             tx.query_row(
@@ -239,12 +239,25 @@ impl Hub {
         if current == next {
             return Ok(current);
         }
-        // Invalidate old queue entries everywhere, including archives which
-        // missed the change while offline. Do not rotate the worker token.
-        tx.execute(
-            "UPDATE bots SET epoch=epoch+1 WHERE id=?",
-            [bot.to_string()],
-        )?;
+        // A personal-apps-only edit does not invalidate the owner's own
+        // reader, its notification preferences or the bot's group grants.
+        current.personal_apps = next.personal_apps;
+        if current != next {
+            // Other policy changes invalidate old queue entries everywhere,
+            // including archives which missed the change while offline.
+            tx.execute(
+                "UPDATE bots SET epoch=epoch+1 WHERE id=?",
+                [bot.to_string()],
+            )?;
+        } else if !next.personal_apps {
+            // Rotate the affected assignments even when their archives are
+            // offline. Enabling the feature again cannot restore an old grant.
+            tx.execute(
+                "INSERT OR REPLACE INTO assignments(person,bot)
+                 SELECT person,bot FROM assignments WHERE bot=? AND person<>? ORDER BY epoch",
+                params![bot.to_string(), self.owner().to_string()],
+            )?;
+        }
         next.revision += 1;
         next.write(&tx, bot)?;
         tx.commit()?;
