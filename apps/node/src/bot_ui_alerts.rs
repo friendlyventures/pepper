@@ -201,8 +201,8 @@ impl Store {
         let inbox = Inbox::snapshot(&self.db, &secret, None)?;
         if inbox.active.iter().any(|id| id == &tag[32..]) {
             let mut recent = self.db.prepare(
-                "SELECT entry,sender FROM unread UNION ALL
-                 SELECT a.entry,m.group_id FROM group_alerts a JOIN group_messages m ON m.id=a.message
+                "SELECT entry,sender FROM unread WHERE quiet=0 UNION ALL
+                 SELECT a.entry,m.group_id FROM group_alerts a JOIN group_messages m ON m.id=a.message WHERE a.quiet=0
                  UNION ALL SELECT entry,peer FROM reaction_alerts ORDER BY entry DESC LIMIT 16")?;
             let mut rows = recent.query([])?;
             while let Some(row) = rows.next()? {
@@ -252,10 +252,17 @@ impl Store {
                 );
             }
         }
-        if hidden.is_empty() {
+        // A conversation mute supersedes a tab's preference. Count each
+        // hidden transcript once even when app-only and muted overlap.
+        let muted = self
+            .db
+            .prepare_cached("SELECT peer FROM chat_mutes WHERE until=-1 OR until>?")?
+            .query_map([time], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        if hidden.is_empty() && muted.is_empty() {
             return Ok(Some(job));
         }
-        let peers = serde_json::to_string(&hidden.keys().collect::<Vec<_>>())?;
+        let peers = serde_json::to_string(&hidden.keys().chain(&muted).collect::<Vec<_>>())?;
         if let Some(count) = &mut job.badge {
             *count -= self.db.query_row(
                 "SELECT (SELECT count(*) FROM unread WHERE sender IN (SELECT value FROM json_each(?1)))
@@ -265,20 +272,22 @@ impl Store {
         }
         if !job.badge_only {
             let key = self.db.query_row(
-                "SELECT p.preview_key,coalesce(u.sender,m.group_id,r.peer) FROM push_jobs j JOIN push_routes p USING(device)
+                "SELECT p.preview_key,coalesce(u.sender,m.group_id,r.peer,b.peer) FROM push_jobs j JOIN push_routes p USING(device)
                  LEFT JOIN unread u ON u.entry=j.unread_entry
                  LEFT JOIN group_alerts a ON a.entry=j.group_entry
                  LEFT JOIN group_messages m ON m.id=a.message
                  LEFT JOIN reaction_alerts r ON r.entry=j.reaction_entry
-                 WHERE j.event=? AND coalesce(u.sender,m.group_id,r.peer) IN (SELECT value FROM json_each(?))",
-                params![job.event,peers], |r| Ok((r.get::<_,Option<[u8;32]>>(0)?,r.get::<_,String>(1)?))).optional()?;
+                 LEFT JOIN bot_ui_alerts b ON b.entry=j.bot_entry
+                 WHERE j.event=? AND (coalesce(u.sender,m.group_id,r.peer) IN (SELECT value FROM json_each(?))
+                     OR b.peer IN (SELECT peer FROM chat_mutes WHERE until=-1 OR until>?))",
+                params![job.event,peers,time], |r| Ok((r.get::<_,Option<[u8;32]>>(0)?,r.get::<_,String>(1)?))).optional()?;
             if let Some((key, peer)) = key {
-                let (enabled, title) = &hidden[&peer];
-                if !enabled {
+                let Some((true, title)) = hidden.get(&peer).filter(|_| !muted.contains(&peer))
+                else {
                     self.db
                         .execute("DELETE FROM push_jobs WHERE event=?", [&job.event])?;
                     return Ok(None);
-                }
+                };
                 job.preview = key.and_then(|key| {
                     let inbox = job.inbox.as_ref()?;
                     let payload = json!({"sender":title,"body":"New update",

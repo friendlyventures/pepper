@@ -35,8 +35,54 @@ CREATE TABLE IF NOT EXISTS push_jobs (
 CREATE INDEX IF NOT EXISTS push_due ON push_jobs(due);
 ";
 
-pub(super) fn mute_changed(db: &Connection, peer: &str, now_ms: i64) -> Result<()> {
-    let _ = super::mutes::is_muted(db, peer, now_ms)?;
+// Run under the same transaction as the account edit. Forget only the
+// notification, not the unread or the bot's own alert preference. A job
+// already handed to the provider cannot be recalled, but deleting its event
+// makes late failures harmless and the new inbox retires delivered tags.
+pub(super) fn mute_changed(db: &Connection, peer: &str, time: i64) -> Result<()> {
+    if super::mutes::is_muted(db, peer, time)? {
+        db.execute(
+            "UPDATE unread SET quiet=1 WHERE sender=? AND quiet=0",
+            [peer],
+        )?;
+        db.execute(
+            "UPDATE group_alerts SET quiet=1 WHERE quiet=0 AND message IN
+             (SELECT id FROM group_messages WHERE group_id=? AND unread=1)",
+            [peer],
+        )?;
+        db.execute(
+            "DELETE FROM push_jobs WHERE unread_entry IN (SELECT entry FROM unread WHERE sender=?1)
+             OR group_entry IN (SELECT a.entry FROM group_alerts a
+                 JOIN group_messages m ON m.id=a.message WHERE m.group_id=?1)",
+            [peer],
+        )?;
+        // Foreign keys also cancel retry jobs on generic and preview routes.
+        db.execute("DELETE FROM reaction_alerts WHERE peer=?", [peer])?;
+        db.execute("DELETE FROM bot_ui_alerts WHERE peer=?", [peer])?;
+        if db.execute(
+            "UPDATE bot_ui_preferences SET quiet_event=event WHERE peer=? AND event>seen AND quiet_event<>event",
+            [peer],
+        )? != 0 {
+            db.execute("UPDATE bot_ui_clock SET revision=revision+1", [])?;
+        }
+    }
+    db.execute("UPDATE unread_clock SET revision=revision+1", [])?;
+    queue_refresh(db, time)
+}
+
+// Keep badge-only routes up to date even if no new messages follow a timer.
+fn expire_mutes(db: &Connection, time: i64) -> Result<()> {
+    if !db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM chat_mutes WHERE until>0 AND until<=?)")?
+        .query_row([time], |r| r.get::<_, bool>(0))?
+    {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction()?;
+    tx.execute("DELETE FROM chat_mutes WHERE until>0 AND until<=?", [time])?;
+    tx.execute("UPDATE unread_clock SET revision=revision+1", [])?;
+    queue_refresh(&tx, time)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -167,6 +213,23 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         tx.commit()?;
     }
     bot_ui_alerts::initialize(db)?;
+    // A muted delivery stays quiet through unmute, expiry and restarts.
+    // Older writers specify their columns and retain ordinary defaults.
+    for table in ["unread", "group_alerts"] {
+        if !db.column_exists(None, table, "quiet")? {
+            let tx = db.transaction()?;
+            tx.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX {table}_by_quiet ON {table}(quiet,entry);"
+            ))?;
+            tx.commit()?;
+        }
+    }
+    if !db.column_exists(None, "bot_ui_preferences", "quiet_event")? {
+        db.execute_batch(
+            "ALTER TABLE bot_ui_preferences ADD COLUMN quiet_event INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
     Ok(())
 }
 
@@ -228,7 +291,8 @@ impl Inbox {
             // Reserve one slot for the latest request, even in a busy chat.
             // Additional requests share spare slots with reactions.
             "WITH messages AS (
-                 SELECT entry FROM unread UNION ALL SELECT entry FROM group_alerts
+                 SELECT entry FROM unread WHERE quiet=0
+                 UNION ALL SELECT entry FROM group_alerts WHERE quiet=0
                  ORDER BY entry DESC LIMIT 16
              ), alerts AS (
                  SELECT entry,0 AS priority FROM messages
@@ -427,6 +491,21 @@ impl Store {
         let mut page = self.sync(if after > issued { i64::MAX } else { after })?;
         page.pins = Some(self.pin_snapshot(&device)?);
         page.mutes = Some(self.mute_snapshot(&device, now())?);
+        // A desktop may have slept through the *entire* mute. It still
+        // receives the normal count and IDs for its next arrival baseline.
+        page.quiet_peers = self
+            .db
+            .prepare_cached(
+                "SELECT sender FROM unread u WHERE quiet=1 GROUP BY sender
+                 HAVING max(entry)=(SELECT max(entry) FROM unread WHERE sender=u.sender)
+                 UNION ALL
+                 SELECT m.group_id FROM group_alerts a JOIN group_messages m ON m.id=a.message
+                 WHERE a.quiet=1 GROUP BY m.group_id
+                 HAVING max(a.entry)=(SELECT max(b.entry) FROM group_messages n
+                    JOIN group_alerts b ON b.message=n.id WHERE n.group_id=m.group_id AND n.unread=1)",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         page.pin_layout = Some(pin_layout);
         page.forwarding = Some(forwarding);
         page.media_quality = Some(media_quality);
@@ -736,6 +815,10 @@ pub(super) fn queue<'a>(
     body: impl Into<Preview<'a>>,
     entry: i64,
 ) -> Result<()> {
+    if super::mutes::is_muted(db, sender, time)? {
+        db.execute("UPDATE unread SET quiet=1 WHERE entry=?", [entry])?;
+        return Ok(());
+    }
     queue_alert(db, time, sender, None, body.into(), Alert::Direct(entry))
 }
 
@@ -760,6 +843,9 @@ pub(super) fn reaction(
         }
         return Ok(());
     };
+    if super::mutes::is_muted(db, peer, time)? {
+        return Ok(());
+    }
     let entry = db.query_row(
         "INSERT INTO reaction_alerts(entry,peer,message,sender,emoji)
          SELECT revision+1,?,?,?,? FROM unread_clock RETURNING entry",
@@ -842,6 +928,11 @@ pub(super) fn queue_group<'a>(
     let Some(entry) = entry else {
         return Ok(());
     };
+    let time = now();
+    if super::mutes::is_muted(db, group, time)? {
+        db.execute("UPDATE group_alerts SET quiet=1 WHERE entry=?", [entry])?;
+        return Ok(());
+    }
     if !db.query_row(
         "SELECT EXISTS(SELECT 1 FROM push_routes)
             AND NOT EXISTS(SELECT 1 FROM silent_pilot_reply WHERE group_id=? AND bot=?)",
@@ -852,7 +943,6 @@ pub(super) fn queue_group<'a>(
     }
     // Compress a delayed batch into one pending alert per chat. All unread
     // messages still count toward the badge. Leave recent live alerts alone.
-    let time = now();
     db.execute(
         "DELETE FROM push_jobs WHERE group_entry IS NOT NULL
          AND EXISTS(SELECT 1 FROM group_messages WHERE id=?1 AND created<?2)
@@ -1133,6 +1223,7 @@ fn next(db: &Connection, time: i64) -> Result<Option<Job>> {
 }
 
 fn next_available(db: &Connection, time: i64, busy: &[String]) -> Result<Option<Job>> {
+    expire_mutes(db, time)?;
     reconcile_requests(db, time)?;
     db.execute("DELETE FROM push_jobs WHERE expires<=?", [time])?;
     // Look up the total at dispatch, including retries, so an older job cannot
@@ -1386,6 +1477,161 @@ pub(super) mod tests {
         for value in private {
             assert!(!metadata.contains(value), "private value in push metadata");
         }
+    }
+
+    #[test]
+    fn mute_retires_retries_while_preserving_unreads_and_the_same_senders_other_chat() -> Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bob");
+        let mut bob = Store::open(&path, Some("Bob"))?;
+        let mut alice = Store::open(&dir.path().join("alice"), Some("Alice"))?;
+        let (a, b) = (alice.account.id, bob.account.id);
+        alice.peer(b, "Bob")?;
+        bob.peer(a, "Alice")?;
+        let phone = bob.test_device()?;
+        let desktop = bob.test_device()?;
+        bob.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let mut send = |store: &mut Store| -> Result<()> {
+            alice.submit(b, Uuid::new_v4(), "still unread".into(), None)?;
+            let id = store.receive(a, &alice.pending(b)?.unwrap())?;
+            alice.delivered(id)?;
+            Ok(())
+        };
+        send(&mut bob)?;
+        let first = bob.next_app_push(now(), &[])?.unwrap();
+        assert_eq!(first.badge, Some(1));
+        let until = now() + 30_000;
+        bob.update_mutes(
+            &desktop,
+            serde_json::from_value(json!({
+                "changes":[{"peer":a,"seq":1,"until":until}]
+            }))?,
+        )?;
+        finish(&bob.db, first, 503, now())?;
+        send(&mut bob)?;
+        let sender = a.to_string();
+        reaction(&bob.db, b, &sender, &sender, "id", Some("🔥"))?;
+        let update = bob.next_app_push(now(), &[])?.unwrap();
+        assert!(update.badge_only && update.inbox.as_ref().unwrap().active.is_empty());
+        assert_eq!(update.badge, Some(0));
+        finish(&bob.db, update, 204, now())?;
+        assert!(bob.next_app_push(now() + 10_000, &[])?.is_none());
+        let group = bob.create_group(Some("Trip"), &[])?;
+        bob.db.execute(
+            "INSERT INTO group_members(group_id,id,name,pending,position,grant) VALUES(?,?,'Alice',0,1,?)",
+            params![group,sender,Uuid::new_v4().to_string()],
+        )?;
+        let post = Uuid::new_v4().to_string();
+        bob.db.execute(
+            "INSERT INTO group_messages(group_id,sender,id,operation,body,created,unread)
+             VALUES(?1,?2,?3,?3,'Trip',?4,1)",
+            params![group, sender, post, now()],
+        )?;
+        queue_group(&bob.db, b, &group, &sender, &post, "Trip")?;
+        let visible = bob.next_app_push(now(), &[])?.unwrap();
+        assert_eq!(visible.badge, Some(1));
+        assert_eq!(open_preview(&visible.body())?["groupId"], group);
+        finish(&bob.db, visible, 429, now())?;
+        bob.update_mutes(
+            &desktop,
+            serde_json::from_value(json!({
+                "changes":[{"peer":group,"seq":2,"until":-1}]
+            }))?,
+        )?;
+        queue_group_edit(&bob.db, b, &group, &sender, &post, "Updated")?;
+        drop(bob);
+        let mut bob = Store::open(&path, None)?;
+        let page = bob.sync_device(&phone, 0)?;
+        assert_eq!(page.unread_count, 3);
+        assert_eq!(page.quiet_peers, [sender, group.clone()]);
+        assert!(page.reaction_alerts.is_empty());
+        assert!(page.inbox.unwrap().active.is_empty());
+        let expiry = bob.next_app_push(until, &[])?.unwrap();
+        assert!(expiry.badge_only);
+        assert_eq!(expiry.badge, Some(2));
+        finish(&bob.db, expiry, 204, until)?;
+        assert!(bob.next_app_push(until, &[])?.is_none());
+        assert_eq!(bob.sync_device(&phone, 0)?.quiet_peers.len(), 2);
+        send(&mut bob)?;
+        let fresh = bob.next_app_push(until, &[])?.unwrap();
+        assert_eq!(fresh.badge, Some(3));
+        assert_eq!(fresh.inbox.unwrap().active.len(), 1);
+        assert_eq!(bob.sync_device(&desktop, 0)?.quiet_peers, [group]);
+        Ok(())
+    }
+
+    #[test]
+    fn muted_app_notices_stay_unread_and_quiet_until_a_new_event_after_expiry() -> Result<()> {
+        let (_root, mut store, _hub, session) = crate::store::bot_messages::tests::fixture()?;
+        let phone = store.test_device()?;
+        let peer = session.id.to_string();
+        store.push(
+            &phone,
+            Action::Subscribe {
+                route: "a".repeat(64),
+                trigger: "b".repeat(64),
+                preview_key: Some("3c".repeat(32)),
+                badge: true,
+                inbox: true,
+            },
+        )?;
+        let tab = json!({"id":"feeds","title":"Feeds","surface":"tab","appOnly":true,
+            "fallback":"Feeds","blocks":[{"type":"text","text":"Today"}]});
+        store.publish_ui(&session, &"a".repeat(64), "owner", &tab, false)?;
+        let publish = |store: &Store, key: &str| {
+            store.publish_app_notice(
+                &session,
+                &key.repeat(64),
+                "owner",
+                &json!({"noticeFor":"feeds","text":format!("Story {key}")}),
+                true,
+            )
+        };
+        publish(&store, "b")?;
+        let until = now() + 30_000;
+        store.update_mutes(
+            &phone,
+            serde_json::from_value(json!({
+                "changes":[{"peer":peer,"seq":1,"until":until}]
+            }))?,
+        )?;
+        let check_quiet = |store: &Store| -> Result<()> {
+            let views = store.ui_device_views(&peer)?;
+            let notice = views.iter().find(|v| v["noticeFor"] == "feeds").unwrap();
+            assert!(
+                notice["alerts"] == true && notice["unread"] == true && notice["notify"] == false
+            );
+            Ok(())
+        };
+        check_quiet(&store)?;
+        publish(&store, "c")?;
+        store.notify_bot_owner(&session, "sale.1", "New sale")?;
+        let refresh = store.next_app_push(now(), &[])?.unwrap();
+        assert!(refresh.badge_only);
+        assert_eq!(refresh.badge, Some(0));
+        finish(&store.db, refresh, 204, now())?;
+        assert!(store.next_app_push(now(), &[])?.is_none());
+        let expiry = store.next_app_push(until, &[])?.unwrap();
+        assert!(expiry.badge_only);
+        assert_eq!(expiry.badge, Some(0));
+        finish(&store.db, expiry, 204, until)?;
+        check_quiet(&store)?;
+        assert!(store.next_app_push(until, &[])?.is_none());
+        publish(&store, "d")?;
+        let fresh = store.next_app_push(until, &[])?.unwrap();
+        assert_eq!(open_preview(&fresh.body())?["body"], "Story d");
+        assert_eq!(fresh.inbox.unwrap().active.len(), 1);
+        Ok(())
     }
 
     #[test]

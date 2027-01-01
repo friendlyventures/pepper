@@ -404,6 +404,8 @@ pub struct Page {
     pub unread_revision: i64,
     #[serde(rename = "unreadIds", skip_serializing_if = "Option::is_none")]
     pub unread_ids: Option<std::collections::HashMap<String, Vec<String>>>,
+    #[serde(rename = "quietPeers", skip_serializing_if = "Vec::is_empty")]
+    pub quiet_peers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<push::Inbox>,
     #[serde(rename = "reactionAlerts")]
@@ -1588,6 +1590,7 @@ impl Store {
             unread_by_peer,
             unread_revision: self.unread_revision()?,
             unread_ids: None,
+            quiet_peers: Vec::new(),
             inbox: None,
             reaction_alerts: Vec::new(),
             typing: typing_remaining_ms.keys().copied().collect(),

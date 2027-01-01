@@ -1087,14 +1087,20 @@ impl Store {
             "INSERT INTO unread(entry,sender,id) SELECT revision+1,?,? FROM unread_clock",
             params![sender, id.to_string()],
         )?;
+        let entry = self.db.last_insert_rowid();
         if !self.private_pilot(bot)? {
             push::queue(
                 &self.db,
                 now(),
                 &sender,
                 push::Preview::new(text, event.image.as_ref(), photo.map(|p| &p.thumbnail)),
-                self.db.last_insert_rowid(),
+                entry,
             )?;
+        } else if mutes::is_muted(&self.db, &sender, now())? {
+            // Pilot replies bypass the provider queue, but a desktop
+            // reconnecting after expiry still needs the quiet baseline.
+            self.db
+                .execute("UPDATE unread SET quiet=1 WHERE entry=?", [entry])?;
         }
         Ok(id)
     }

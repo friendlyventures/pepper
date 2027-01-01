@@ -283,13 +283,14 @@ impl Store {
     ) -> Result<()> {
         advance(&self.db)?;
         if notify {
+            let muted = mutes::is_muted(&self.db, peer, now())?;
             let changed = self.db.execute(
-                "INSERT INTO bot_ui_preferences(peer,id,event) VALUES(?,?,?)
-                 ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event
+                "INSERT INTO bot_ui_preferences(peer,id,event,quiet_event) VALUES(?,?,?,?)
+                 ON CONFLICT(peer,id) DO UPDATE SET event=excluded.event,quiet_event=excluded.quiet_event
                  WHERE event<excluded.event",
-                params![peer, id, revision],
+                params![peer, id, revision, if muted { revision } else { 0 }],
             )?;
-            if changed > 0 {
+            if changed > 0 && !muted {
                 // The inbox rechecks authorization, alerts and unread state
                 // against the same device snapshot before enqueueing.
                 self.ui_alert(peer, id, revision)?;
@@ -362,13 +363,19 @@ impl Store {
             });
         }
         let mut stmt = self.db.prepare_cached(
-            "SELECT approved,alerts,event,seen FROM bot_ui_preferences WHERE peer=? AND id=?",
+            "SELECT approved,alerts,event,seen,event=quiet_event FROM bot_ui_preferences WHERE peer=? AND id=?",
         )?;
         for view in &mut views {
             let id = view["id"].as_str().context("Missing bot view identifier")?;
-            let (placement, alerts, event, seen): (Option<bool>, Option<bool>, i64, i64) = stmt
+            let (placement, alerts, event, seen, quiet): (
+                Option<bool>,
+                Option<bool>,
+                i64,
+                i64,
+                bool,
+            ) = stmt
                 .query_row(params![peer, id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })
                 .optional()?
                 .unwrap_or_default();
@@ -410,7 +417,7 @@ impl Store {
                 view["archive"] != true && alerts.unwrap_or(active || view["surface"] == "message")
             );
             view["unread"] = json!(interactive && event > seen);
-            view["notify"] = json!(interactive && event == device_view_revision(view)?);
+            view["notify"] = json!(interactive && !quiet && event == device_view_revision(view)?);
         }
         link_notices(&mut views);
         Ok(views)
