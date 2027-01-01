@@ -197,4 +197,4 @@ async function open(owner, url, electron = require('electron')) {
   }
 }
 
-module.exports = { open, guard, isolate };
+module.exports = { open, guard, isolate, redactNavigation };
