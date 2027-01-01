@@ -10,7 +10,7 @@ import { SendingClock } from './SendingClock';
 import { matchRange } from '../../../mobile/useChatSearch';
 import { foldSearch } from '../../../mobile/searchIndex';
 import { useConversationTitle } from '../../../mobile/useConnectionTitle';
-import { useChat, useReactionReceipts } from '../../../mobile/chatContext';
+import { useChat, useReactionReceipts, VoicePreviewsEnabled } from '../../../mobile/chatContext';
 import { useTypingHeads } from '../../../mobile/useTypingHeads';
 import { groupMemberProfile, groupRun, peerId, reactionPills, showGroupAuthor } from '../../../mobile/groups';
 import { messageContent, pendingLink } from '../../../mobile/links/preview';
@@ -913,7 +913,7 @@ const Bubble = memo(function Bubble({ cardBody, row, slide, showMember, selectPh
           {mediaOverlay(message)}
           {progress}
         </BubblePhoto>}
-        {message.attachment && <AttachmentRow message={message} loadAttachment={loadAttachment}/>}
+        {message.attachment && <AttachmentRow message={message} searchTerm={match && foldSearch(match.trim())} loadAttachment={loadAttachment}/>}
         {cardBody ? <div className="bot-archive">{cardBody}</div> : point ? <LocationCard point={point} message={message} /> : glyph ? (
           message.replyTo ? <div className="chat-emoji-reply">
             {reference}
@@ -1366,7 +1366,9 @@ function Thread({ peer, destination, back, sidebar, onGalleryOpen, focused, cove
           </>}
         </div>}
         <MapPreviewsEnabled value={showChat && !covered && !details}>
-          <OpenLocation.Provider value={location.open}>{rows}</OpenLocation.Provider>
+          <VoicePreviewsEnabled value={active && showChat && !covered && !obscured}>
+            <OpenLocation.Provider value={location.open}>{rows}</OpenLocation.Provider>
+          </VoicePreviewsEnabled>
         </MapPreviewsEnabled>
         <div key={thread.length ? galleryKey(thread.at(-1)!) : 'start'} className="chat-typing-space" data-typing={composing}>
           {composing && <TypingIndicator peer={peer} accountId={account.id} ids={chat.typingMembers?.[peer.id]} />}

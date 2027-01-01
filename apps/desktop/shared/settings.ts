@@ -3,6 +3,7 @@ import type { SettingsSection } from '../../mobile/settingsSections';
 import { themeShortNames, useAppearance } from '../../mobile/appearance';
 import { usePepperNews } from '../../mobile/usePepperNews';
 import { useChat } from '../../mobile/chatContext';
+import { voiceTranscriptSettings } from '../../mobile/voiceTranscriptSettings';
 import { cameraQualitySettings, mediaQualitySettings } from '../../mobile/mediaQualitySettings';
 import { nodeConnectionLabel, relayDetail } from '../../mobile/useConnectionTitle';
 import { useBrowserPreference } from '../../mobile/browserPreference';
@@ -52,6 +53,7 @@ export function useDesktopSettings(visible: boolean) {
       detail: chat.canSyncPinLayout === false ? 'Saved on this device until your node is updated.' : undefined,
       value: !!chat.pinsAsRows, onValueChange: chat.setPinsAsRows,
     },
+    transcripts: voiceTranscriptSettings(chat),
     media: mediaQualitySettings(chat),
     camera: cameraQualitySettings(chat),
     saved: chat.contacts.find(person => person.saved),

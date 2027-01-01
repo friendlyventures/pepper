@@ -72,6 +72,7 @@ import { OnlineDot } from '../../../mobile/OnlineDot';
 import { AttachmentContents, AttachmentRow, DraftAttachment } from './AttachmentRow';
 import { discardDraft } from './attachmentIO';
 import { withCopyMedia } from './receivedVideo';
+import { useVoiceTranscriptChoice } from '../../../mobile/voiceTranscriptSettings';
 import { useAttachmentComposer, VoiceRecorder } from './AttachmentComposer';
 import { pendingUpload, UploadBadge } from '../../../mobile/TransferProgress';
 import { canDiscardFailed, readReceiptTime, receiptFor } from '../../../mobile/receipt';
@@ -821,7 +822,7 @@ function Bubble({ cardBody, item: row, slide, selectPhoto, before, after, peer, 
             {pending && !picked && <UploadBadge row={row} size={size} />}
             {mediaTime && !(picked && album) && <BubbleTime createdAt={item.createdAt} mine={mine} media />}
           </View>}
-          {item.attachment && <AttachmentRow message={item} loadAttachment={loadAttachment} outgoing={mine} visible={visible} />}
+          {item.attachment && <AttachmentRow message={item} searchTerm={searchTerm} loadAttachment={loadAttachment} outgoing={mine} visible={visible} />}
           {separateCaption ? <View testID={picked ? undefined : captionMenu.menuId} focusable={!picked}
             pointerEvents={picked ? 'none' : 'auto'} accessibilityElementsHidden={!!picked} enableFocusRing={false}
             accessibilityActions={[{ name: 'Caption actions' }]} onAccessibilityAction={() => void showMenu('caption')}
@@ -1017,7 +1018,7 @@ function useTranscriptViewport(peer: string, focused: boolean, top: number, bott
   const [metrics] = useState(() => transcriptMetrics(albumKey));
   const Cell = useMemo(() => function Cell({ item, children }: CellProps) {
     const id = albumKey(item);
-    const trackVisibility = item.image?.kind || item.attachment?.kind === 'file' || messageLocation(item);
+    const trackVisibility = item.image?.kind || item.attachment || messageLocation(item);
     const incoming = useMemo(() => albumReadIds(item), [item]);
     // A late album member changes the receipts without changing layout.
     useLayoutEffect(() => {
@@ -1217,6 +1218,7 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
   const attachment = useAttachmentComposer(active && supportsVoice && !picked.active, focused, !!chat.canSendLargeFiles,
     stageAttachment, setError, peer.bot?.accessRevision);
   const { botRecording, invalidVoice } = botVoiceComposer(peer, draft, !!attachment.phase, !!editing);
+  const transcriptChoice = useVoiceTranscriptChoice(chat, peer, editing ? undefined : draft.attachment);
   const photosEnabled = supportsPhotos && !picked.active && !editing && !draft.attachment && !attachment.phase && !media.preparing;
   const command = !peer.bot && !editing && !draft.attachment && !attachment.phase && gifQuery(value) !== null;
   const allowGif = !peer.bot && !!chat.canSendVideos && photosEnabled && !draft.images?.length;
@@ -2037,6 +2039,8 @@ function Transcript({ peer, destination, active: visible, focused: windowFocused
             </LinkSlot>}
             {audience && <View style={{ paddingTop: 8, paddingHorizontal: 12 }}><Note>{audience}</Note></View>}
             {attachment.phase && attachment.phase !== 'file' && <VoiceRecorder {...attachment} />}
+            {transcriptChoice && <Button label={transcriptChoice.label} onPress={transcriptChoice.open}
+              style={{ alignSelf: 'center', marginTop: 4 }} />}
             {!editing && draft.attachment && <DraftAttachment ref={motion.thumbnail} attachment={draft.attachment} remove={removeAttachment} />}
             {!editing && !!draft.images?.length && <DraftPhotos ref={motion.thumbnail} images={draft.images}
               items={media.items} disabled={busy || forwarding}

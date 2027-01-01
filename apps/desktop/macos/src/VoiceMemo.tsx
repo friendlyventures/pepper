@@ -1,6 +1,8 @@
 import React, { useContext, useRef, useState } from 'react';
 import { ActionSheetIOS, ActivityIndicator, findNodeHandle, Text, View } from 'react-native';
-import { memoDuration, memoRates, memoTime, useVoiceMemo } from '../../../mobile/voiceMemo';
+import { messageMatch } from '../../../mobile/links/MessageText';
+import { useVoiceExcerpt, type VoiceText } from '../../../mobile/useVoiceExcerpt';
+import { type VoicePeek, memoDuration, memoRates, memoTime, useVoiceMemo } from '../../../mobile/voiceMemo';
 import { CallAudio } from '../../shared/useCalls';
 import * as io from './attachmentIO';
 import { Glyph, MacPressable, Note, s, useColors } from './ui';
@@ -25,33 +27,38 @@ export function Waveform({ bars, progress = 1, color }: {
   </View>;
 }
 
-function Transcript({ text, color }: { text: string; color: string }) {
+function Transcript(props: VoiceText & { color: string }) {
+  const { text, color, label } = props;
   const c = useColors();
-  const [expanded, setExpanded] = useState(false);
+  const { expanded, toggle, excerpt, lines } = useVoiceExcerpt(props);
   const [truncated, setTruncated] = useState(false);
   const style = { color, fontSize: 13, lineHeight: 17 };
   return <View style={{ marginTop: 5 }}>
+    <Text style={{ color, fontSize: 11, fontWeight: '600', marginBottom: 3 }}>{label}</Text>
     {/* Measure once per width, including when an expanded message is resized. */}
-    <Text pointerEvents="none" accessible={false} accessibilityElementsHidden
-      onLayout={event => setTruncated(event.nativeEvent.layout.height > style.lineHeight * 2 + 1)}
+    <Text key={lines} pointerEvents="none" accessible={false} accessibilityElementsHidden
+      onLayout={event => setTruncated(event.nativeEvent.layout.height > style.lineHeight * lines + 1)}
       style={[style, { position: 'absolute', left: 0, right: 0, opacity: 0 }]}>{text}</Text>
-    <Text selectable numberOfLines={expanded ? undefined : 2} style={style}>{text}</Text>
-    {truncated && <MacPressable focusable accessibilityRole="button" accessibilityState={{ expanded }}
+    <Text selectable numberOfLines={expanded ? undefined : lines} style={style}>
+      {excerpt ? <>{excerpt.before}<Text style={messageMatch}>{excerpt.match}</Text>{excerpt.after}</> : text}
+    </Text>
+    {(truncated || excerpt?.clipped) && <MacPressable focusable accessibilityRole="button" accessibilityState={{ expanded }}
       accessibilityLabel={expanded ? 'Show less transcript' : 'Show more transcript'}
-      onPress={() => setExpanded(!expanded)} style={{ cursor: 'pointer', alignSelf: 'flex-start', paddingVertical: 3 }}>
+      onPress={toggle} style={{ cursor: 'pointer', alignSelf: 'flex-start', paddingVertical: 3 }}>
       <Text style={{ color: c.primary, fontSize: 12, fontWeight: '600' }}>{expanded ? 'Show Less' : 'Show More'}</Text>
     </MacPressable>}
   </View>;
 }
 
 type Props = {
-  durationMs: number; peek?: () => Promise<string | undefined>; load?: () => Promise<string>; outgoing?: boolean; preview?: boolean; progress?: string; identity?: string;
+  voiceTranscript?: string; searchTerm?: string;
+  durationMs: number; peek?: VoicePeek; load?: () => Promise<string>; outgoing?: boolean; preview?: boolean; progress?: string; identity?: string;
 };
 
-export function VoiceMemo({ durationMs, peek, load, outgoing, preview, progress, identity }: Props) {
+export function VoiceMemo({ durationMs, peek, load, outgoing, preview, progress, identity, voiceTranscript, searchTerm }: Props) {
   const c = useColors();
   const blocked = useContext(CallAudio);
-  const memo = useVoiceMemo({ io, durationMs, peek, load, blocked, preview, identity });
+  const memo = useVoiceMemo({ io, durationMs, peek, load, blocked, preview, identity, voiceTranscript });
   const disabled = blocked || !load;
   const loading = memo.state === 'loading';
   const playing = memo.state === 'playing';
@@ -136,6 +143,6 @@ export function VoiceMemo({ durationMs, peek, load, outgoing, preview, progress,
     </View>
     {!!progress && <Note>{progress}</Note>}
     {!!memo.error && <Note error>{memo.error}</Note>}
-    {!!memo.transcript && <Transcript text={memo.transcript} color={color} />}
+    {!!memo.transcript && <Transcript text={memo.transcript} label={memo.transcriptLabel} searchTerm={searchTerm} color={color} />}
   </View>;
 }

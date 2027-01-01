@@ -6,6 +6,7 @@ import { canPreviewFile, fileKind } from '../../../mobile/filePreview';
 import { DocumentCard } from './DocumentCard';
 import { sizeLabel } from '../../shared/fileSize';
 import { documentCard } from '../../shared/documentCard';
+import { useVoicePeek } from '../../../mobile/voiceMemo';
 import { useChat } from '../../../mobile/chatContext';
 import { attachmentLabel, isAudioFile, MAX_ATTACHMENT_BYTES } from '../../../mobile/attachments';
 import type { AttachmentInfo, ChatsProps, Message } from '../../../mobile/model';
@@ -14,7 +15,8 @@ import { transferDescription, useUpload, useDownload, type UploadState, type Dow
 import { TransferProgress } from './TransferProgress';
 
 type AttachmentProps = {
-  identity?: string; peek?: () => Promise<string | undefined>;
+  voiceTranscript?: string; searchTerm?: string;
+  identity?: string; peek?: import('../../../mobile/voiceMemo').VoicePeek;
   info: AttachmentInfo; load?: () => Promise<string>; save?: () => Promise<void>; preview?: boolean;
   upload?: UploadState; download?: DownloadState;
 };
@@ -78,10 +80,12 @@ function FileControl({ info, load, save, preview, upload, download }:
   </div> : primary;
 }
 
-export function AttachmentRow({ message, loadAttachment }: {
+export function AttachmentRow({ message, loadAttachment, searchTerm }: {
+  searchTerm?: string;
   message: Message; loadAttachment: ChatsProps['loadAttachment'];
 }) {
-  const { saveLargeFile, readCachedVoice } = useChat();
+  const { saveLargeFile } = useChat();
+  const peek = useVoicePeek(message, true);
   const upload = useUpload(message);
   const download = useDownload(message);
   if (!message.attachment) return null;
@@ -93,7 +97,8 @@ export function AttachmentRow({ message, loadAttachment }: {
       message={message} info={message.attachment} download={download}/>;
   }
   return <AttachmentControl identity={JSON.stringify([message.sender, message.recipient, message.id])}
-    peek={message.attachment.kind === 'voice' && readCachedVoice ? () => readCachedVoice(message) : undefined}
+    voiceTranscript={message.voiceTranscript} searchTerm={searchTerm}
+    peek={peek}
     info={message.attachment} upload={upload} download={download}
     save={original && saveLargeFile && message.status !== 'queued' && message.status !== 'failed'
       ? () => saveLargeFile(message) : undefined}

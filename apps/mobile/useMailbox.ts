@@ -21,9 +21,9 @@ import { subscribeReconnect } from './subscribeReconnect';
 
 import {
   callRequest, observeCall, requestCallHome, requestGroupCall, inviteProtected, listInvites, revokeInvite,
-  addGroupBot, blockBot, editBotProfile, getFilePreview, requestBotUI, setGroupBotPosting,
+  addGroupBot, blockBot, editBotProfile, getFilePreview, getVoiceWaveform, requestBotUI, setGroupBotPosting,
   acknowledgeReactions, cancelPersonInvite, changeContact, deleteAccount, logout, NodeError, UploadCancelled, inviteContact, invitePerson, activity, getPhoto,
-  changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateMutes, updateNews, updatePinLayout, updatePins, type GroupPage,
+  updateVoiceTranscriptSharing, changeGroup, createGroup, deleteMessage as requestDeletion, edit, forwardMessage, getGroupPhoto, getMessageImage, videoPreviewChunk, rejected, setDisplayName, setPhoto, setPresence, setProfileBio, saveLargeFile as downloadFile, submit, sync, syncDrafts, syncGroups, updateForwarding, updateMediaQuality, updateMutes, updateNews, updatePinLayout, updatePins, type GroupPage,
 } from './nodeApi';
 import type { MediaQuality, MediaQualityDefaults } from './mediaQuality';
 import { isLargeVideo, mediaFeatures, mediaUnavailable } from './mediaSupport';
@@ -44,6 +44,7 @@ import { sendingReply, sendNotificationReply, type ReplyHandler } from './notifi
 import { createComposerPreviews, type PreparedPreview } from './links/composerPreview';
 import { createLinkPreview, supportsPreviewHref } from './links/preview';
 import * as mail from './mailbox';
+import { voiceTranscriptWorker, type VoiceRecognizer } from './voiceTranscriptWorker';
 import { debugModeEnabled } from './debugMode';
 import { createTransfers, transferKey, type ObserveTransfer } from './transfers';
 import { createPhotoSources } from './photoSources';
@@ -283,7 +284,7 @@ export function foregroundLease(device: Device, desktop: boolean) {
 
 export function useMailbox(device: Device, onDisconnect: (action: SessionAction) => void, setBusy: ChatsProps['setBusy'],
   contactControls: Pick<ContactActions, 'add' | 'setSharing'>, hasCallVideo: boolean,
-  waitForChanges?: (device: Device, revision: number) => Promise<boolean>, desktopPresent?: boolean): ChatsProps & {
+  waitForChanges?: (device: Device, revision: number) => Promise<boolean>, desktopPresent?: boolean, recognizer?: VoiceRecognizer): ChatsProps & {
     sendShare: (id: string, peer: string, text: string, media: ChatImage[], file?: ChatAttachment) => void;
     location: {
       beforeClose: (callback: () => void) => () => void;
@@ -330,6 +331,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const [conserveMobileData, setConserve] = useState(() => mobile && mail.readConserveMobileData());
   const [unmetered, setUnmetered] = useState(false);
   const conservePrefetch = conserveMobileData && !unmetered;
+  const allowVoiceDownload = useRef(!conservePrefetch);
+  useEffect(() => { allowVoiceDownload.current = !conservePrefetch; }, [conservePrefetch]);
   const setConserveMobileData = useCallback((enabled: boolean) => {
     mail.writeConserveMobileData(enabled);
     setConserve(enabled);
@@ -380,6 +383,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     if (desktopPresent !== undefined) presence.focus(desktopPresent);
   }, [desktopPresent, presence]);
   const [canEnablePush, setCanEnablePush] = useState(false);
+  const [foregroundForPreviews, setForegroundForPreviews] = useState(() => AppState.currentState !== 'background');
+  const [canLoadWaveforms, setCanLoadWaveforms] = useState(false);
   const [canPreviewFiles, setCanPreviewFiles] = useState(false);
   const missingRing = useRef<((requestedAt: number) => void) | undefined>(undefined);
   const [canRing, setCanRing] = useState(false);
@@ -475,6 +480,32 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     ? notifications?.pendingMessages : undefined;
   const displayed = useMemo(() => withPushPreviews(data, pendingMessages), [data, pendingMessages]);
 
+  const fetchBytes = useCallback((message: Message) => {
+    return async (checkAvailable: () => void, isActive: () => boolean) => {
+      const key = transferKey('download', message);
+      const generation = transfers.generation;
+      try {
+        for (let attempt = 0; ; attempt++) {
+          const bytes = await downloads.run(message.attachment ? undefined : galleryKey(message), () => {
+            const active = () => generation === transfers.generation && session.current === 'open' && isActive();
+            if (!active()) {
+              throw new Error('Attachment no longer visible.');
+            }
+            checkAvailable();
+            return transfers.track(key, observe => download(device, message, attempt, observe, checkAvailable, active));
+          });
+          if (generation !== transfers.generation) throw new Error('Attachment no longer visible.');
+          if (bytes) return bytes;
+          // No slot is held during backoff. Never rejoin a new session's queue.
+          await new Promise(resolve => setTimeout(resolve, downloadDelays[attempt]));
+          if (generation !== transfers.generation) throw new Error('Attachment no longer visible.');
+        }
+      } finally {
+        if (generation === transfers.generation) transfers.cancelRetry(key);
+      }
+    };
+  }, [device, transfers, downloads]);
+
   const endSession = useCallback(async (action: SessionAction) => {
     if (session.current !== 'open' && !(session.current === 'revoked' && action === 'forget')) return;
     session.current = 'closing';
@@ -533,6 +564,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     let lastWake = -Infinity;
     setRetryingSend(false);
     const reactions = writeBackoff();
+    const sharingWrites = writeBackoff();
+    let transcriptWrites = false;
     // Remembered capabilities allow offline taps. Wait for a current sync
     // before replaying caption writes after launch or reconnection.
     let captionWrites = false;
@@ -547,7 +580,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     const previews = writeBackoff();
     const photoWrites = writeBackoff();
     const bioWrites = writeBackoff();
-    const actions = [reactions, reactionReads, muteWrites, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
+    const actions = [sharingWrites, reactions, reactionReads, muteWrites, pinWrites, pinLayoutWrites, newsWrites, forwardingWrites, qualityWrites, composerWrites, previews, photoWrites, bioWrites];
     let canLinkPreview = false;
     let richPreviews: boolean | undefined;
     let savedPreviews = false;
@@ -780,6 +813,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       drafts.reconnect();
       uploads.reconnect();
       for (const action of actions) action.reconnect();
+      transcriptWrites = false;
       captionWrites = false;
       delay = 1200;
       void refresh();
@@ -1000,11 +1034,46 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       }
     }
 
+    // One preference change at a time, independent of the inbox and
+    // ordinary sends. SQLite reconciles late ACKs against the same revision.
+    let savingSharing: Promise<void> | undefined;
+    function flushSharing() {
+      if (savingSharing || !active || !sharingWrites.ready()) return;
+      const change = mail.nextVoiceTranscriptSharing();
+      if (!change) return;
+      savingSharing = sharingWrites.attempt(() => updateVoiceTranscriptSharing(device, change))
+        .then(result => {
+          if (!open() || !result) return;
+          mail.finishVoiceTranscriptSharing(change, result.accepted ? result.value : undefined);
+          setData(mail.snapshot());
+        })
+        .catch(async error => {
+          if (open() && error instanceof NodeError && error.status === 401) await revokeSession();
+        })
+        .finally(() => {
+          savingSharing = undefined;
+          if (open()) void refresh();
+        });
+    }
+
     // One media upload can run alongside sync, receipts and text in other
     // chats. Only SQLite decides which messages are safe to send next.
     async function sendMedia(draft: NonNullable<ReturnType<typeof mail.nextDraft>>, key: string) {
       uploading = true;
       try {
+        if (draft.attachment?.kind === 'voice' && !draft.accessRevision && savingSharing &&
+            mail.nextVoiceTranscriptSharing()?.enabled) {
+          // Give a just-confirmed opt-in one poll interval to reach the
+          // node. A slow preference reply should not block a voice send.
+          let deadline: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([savingSharing, new Promise<void>(resolve => { deadline = setTimeout(resolve, 1200); })]);
+          } finally {
+            clearTimeout(deadline);
+          }
+          if (!open() || !mail.pendingDraft(draft.id) || (!active && !sending.pending())) return;
+          draft.voiceTranscriptRevision = mail.voiceTranscriptRevision(draft);
+        }
         const result = await transfers.track(key, observe => uploads.attempt(() =>
           submit(device, draft, observe, () => open() && (active || sending.pending()) && mail.pendingDraft(draft.id))));
         if (!open()) return;
@@ -1065,9 +1134,22 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     }
 
     // Ignore all late responses once this pairing has closed.
+    const processVoice = recognizer && voiceTranscriptWorker(device, recognizer, {
+      active: () => open() && active,
+      online: () => transcriptWrites,
+      downloadAllowed: () => allowVoiceDownload.current,
+      load: (message, visible) => mail.loadAttachment(message, fetchBytes(message), {
+        pending: downloads.pending, active: visible,
+      }),
+      publish: () => setData(mail.snapshot()),
+      revoke: async () => { if (open()) await revokeSession(); },
+    });
+
     async function refresh() {
       clearTimeout(timer);
       if (!open() || (!active && !sending.pending())) return;
+      flushSharing();
+      processVoice?.();
       if (running) {
         requested = true;
         return;
@@ -1223,6 +1305,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
           setSignIn(current => !request ? undefined
             : current?.device === device && current.request.id === request.id ? current : { device, request });
           const changed = mail.applyPage(device, page);
+          transcriptWrites = page.supportsVoiceTranscripts === true && page.voiceTranscriptSharing?.enabled === true;
           // Establish pending tab resolution before the new directory becomes
           // visible. A newly paired device must not mark Chat read on arrival.
           if (page.rewindFrom === undefined) {
@@ -1527,6 +1610,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             setNodeVersion(page.nodeVersion === undefined ? null :
               typeof page.nodeVersion === 'string' ? page.nodeVersion : undefined);
             setCanEnablePush(page.canEnablePush === true);
+            setCanLoadWaveforms(page.supportsVoiceWaveforms === true);
             setCanPreviewFiles(page.canPreviewFiles === true);
             setCanPreviewPush(page.canPreviewPush === true && page.canEnablePush === true);
             setCanInviteGuest(page.canInviteGuest === true);
@@ -1560,6 +1644,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
             if (retrying) drafts.reconnect();
             if (retryUpload) uploads.reconnect();
           }
+          processVoice?.();
           setConnection('online');
           retryingRead = false;
           syncFailures = 0;
@@ -1575,6 +1660,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
         // not cancel an independent direct typing lease during backoff.
         unreadWindow = undefined;
         clearPresence();
+        transcriptWrites = false;
         captionWrites = false;
         if (revoked) {
           await revokeSession();
@@ -1649,6 +1735,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     reconnectRef.current = source => resume(false, source);
     const unsubscribe = subscribeReconnect(networkChanged, setUnmetered);
     const subscription = AppState.addEventListener('change', state => {
+      setForegroundForPreviews(state === 'active');
       if (state !== 'active') setSignIn(undefined);
       if (!waitForChanges) presence.focus(state === 'active');
       // Reapply even an unchanged revision after a delayed delivery. On Mac
@@ -1676,6 +1763,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       else {
         if (state === 'background') {
           backgrounded = true;
+          transcriptWrites = false;
           retainingCall = Platform.OS === 'android' && calls?.pauseForPermission() === true;
           if (!retainingCall && calls) {
             // Preserve only an already established, natively leased call.
@@ -1711,7 +1799,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
       presence.enable(false);
       subscription.remove();
     };
-  }, [device, composerPreviews, endSession, waitForChanges, mobile, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision]);
+  }, [device, composerPreviews, endSession, waitForChanges, mobile, hasCallVideo, presence, lastSeen, transfers, downloads, publishUnread, publishDrafts, receiveUpdates, updateRevision, fetchBytes, recognizer]);
 
   const checkContact = useCallback((peer: string) => {
     if (session.current !== 'open') throw new Error('Pair this device again to send.');
@@ -1745,6 +1833,13 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   const setHideSenderByDefault = useCallback((value: boolean) => {
     if (session.current !== 'open') return;
     mail.setHideSenderByDefault(value);
+    setData(mail.snapshot());
+    wake.current();
+  }, []);
+
+  const setVoiceTranscriptSharing = useCallback((enabled: boolean) => {
+    if (session.current !== 'open') return;
+    mail.setVoiceTranscriptSharing(enabled);
     setData(mail.snapshot());
     wake.current();
   }, []);
@@ -1812,32 +1907,6 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     return queueSend(() => mail.enqueuePhotos(device, peer, body, replyTo, photos, mentions));
   }, [device, checkContact, data.canReply, queueSend]);
 
-  const fetchBytes = useCallback((message: Message) => {
-    return async (checkAvailable: () => void, isActive: () => boolean) => {
-      const key = transferKey('download', message);
-      const generation = transfers.generation;
-      try {
-        for (let attempt = 0; ; attempt++) {
-          const bytes = await downloads.run(message.attachment ? undefined : galleryKey(message), () => {
-            const active = () => generation === transfers.generation && session.current === 'open' && isActive();
-            if (!active()) {
-              throw new Error('Attachment no longer visible.');
-            }
-            checkAvailable();
-            return transfers.track(key, observe => download(device, message, attempt, observe, checkAvailable, active));
-          });
-          if (generation !== transfers.generation) throw new Error('Attachment no longer visible.');
-          if (bytes) return bytes;
-          // No slot is held during backoff. Never rejoin a new session's queue.
-          await new Promise(resolve => setTimeout(resolve, downloadDelays[attempt]));
-          if (generation !== transfers.generation) throw new Error('Attachment no longer visible.');
-        }
-      } finally {
-        if (generation === transfers.generation) transfers.cancelRetry(key);
-      }
-    };
-  }, [device, transfers, downloads]);
-
   const replayToken = useCallback((message: Message) => {
     try { return mail.replayToken(device.account.id, message); }
     catch { return undefined; } // A cache write failure must not block explicit playback.
@@ -1883,6 +1952,20 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
   }, [fetchBytes, downloads]);
   const readCachedVoice = useCallback((message: Message) =>
     mail.readCachedVoice(message, () => session.current === 'open'), []);
+  const fetchWaveforms = foregroundForPreviews && canLoadWaveforms && connection === 'online' && !conservePrefetch;
+  const loadVoiceWaveform = useCallback((message: Message, visible: () => boolean) => {
+    const generation = transfers.generation;
+    const active = () => session.current === 'open' && generation === transfers.generation && visible();
+    return mail.loadVoiceWaveform(message, active, fetchWaveforms ? async available => {
+      // Let short scrolls pass before reserving a preview slot.
+      await new Promise(resolve => setTimeout(resolve, 120));
+      if (!available()) throw new Error('Preview unavailable.');
+      return downloads.run(galleryKey(message), () => {
+        if (!available() || AppState.currentState === 'background') throw new Error('Preview unavailable.');
+        return getVoiceWaveform(device, message);
+      });
+    } : undefined);
+  }, [device, downloads, transfers, fetchWaveforms]);
 
   const previews = useMemo(() => createFilePreviewLoader((message, visible) => {
     const peer = peerId(message, device.account.id);
@@ -2281,6 +2364,8 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     news: canSyncNews && connection !== 'revoked' ? data.news : undefined,
     setNewsSubscribed: canSyncNews && connection !== 'revoked' ? setNewsSubscribed : undefined,
     readNews: canSyncNews && connection !== 'revoked' ? readNews : undefined,
+    voiceTranscriptSharing: data.supportsVoiceTranscripts && connection !== 'revoked' ? data.voiceTranscriptSharing : undefined,
+    setVoiceTranscriptSharing: data.supportsVoiceTranscripts && connection !== 'revoked' ? setVoiceTranscriptSharing : undefined,
     setPhotoQuality: connection === 'revoked' ? undefined : setPhotoQuality,
     setVideoQuality: connection === 'revoked' ? undefined : setVideoQuality,
     canSyncMediaQuality,
@@ -2290,7 +2375,7 @@ export function useMailbox(device: Device, onDisconnect: (action: SessionAction)
     loadVideoPreview: connection !== 'revoked' ? loadVideoPreview : undefined,
     loadVideo: connection !== 'revoked' ? loadVideo : undefined,
     prioritizeMedia,
-    loadAttachment, readCachedVoice, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,
+    loadAttachment, readCachedVoice, loadVoiceWaveform, sendAttachment: data.canSendAttachments && connection !== 'revoked' ? send : undefined,
     loadFilePreview: canPreviewFiles && connection !== 'revoked' ? loadFilePreview : undefined,
     editMessage: canEdit && connection !== 'revoked' ? editMessage : undefined,
     location: {

@@ -15,6 +15,7 @@ import { useBrowserPreference } from '../../browserPreference';
 import { setNodeIndicator, useNodeIndicator } from '../../nodeIndicator';
 import { hideSenderHint, hideSenderLabel } from '../../forwarding';
 import { mediaQualitySettings } from '../../mediaQualitySettings';
+import { voiceTranscriptSettings } from '../../voiceTranscriptSettings';
 import { incomingDetails, notificationLabels, notificationMode } from '../../settingsDetails';
 import { MobileSettingsGroup } from '../../screens/MobileSettingsGroup';
 import { IncomingVoiceCalls } from '../../screens/IncomingVoiceCalls';
@@ -45,6 +46,7 @@ export default function Settings() {
   const { nodeUpdates, nodeId, account, contacts, connection, relayed, endSession, linkDesktop, notifications, people,
     hideSenderByDefault, setHideSenderByDefault, canSyncForwarding } = chat;
   const media = mediaQualitySettings(chat);
+  const transcripts = voiceTranscriptSettings(chat);
   const saved = contacts.find(person => person.saved);
   const [action, setAction] = useState<'delete' | 'logout' | 'invite'>();
   const { bottom, vertical, paddingLeft, paddingRight } = useScreen();
@@ -116,6 +118,9 @@ export default function Settings() {
       <View style={s.panel}>
         <SettingSwitchRow testID="in-app-browser" icon={icon('link')} {...browser} />
       </View>
+      {transcripts && <View style={s.panel}>
+        <SettingSwitchRow testID="voice-transcript-sharing" icon={icon('mic')} {...transcripts} />
+      </View>}
       {news.supported && <View style={s.panel}>
         <SettingSwitchRow testID="pepper-news-switch" title="Pepper News" detail="Show new features and release notes in Chats."
           icon={icon('megaphone.fill')} value={news.subscribed} onValueChange={news.setSubscribed} />

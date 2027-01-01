@@ -12,6 +12,7 @@ import { CodeClipboard, useMessageContent } from '../links/MessageText';
 import type { Message, MessageRef, Person } from '../model';
 import { MessageActions } from './MessageActions';
 import { useChatTimestamp } from '../useChatTimestamp';
+import { sharedSpeech } from '../searchIndex';
 import { searchFilters, searchLabel, useChatSearch, type SearchFilter, type SearchResult } from '../useChatSearch';
 import type { ConversationSearchSession } from '../useConversationSearch';
 import { useScreen } from './Screen';
@@ -91,6 +92,8 @@ function useJumpState() {
 }
 
 const Global = createContext<ReturnType<typeof useGlobalState> | null>(null);
+const VoiceHit = createContext<{ peer: string; message: Message; query: string } | undefined>(undefined);
+export const useVoiceHit = () => useContext(VoiceHit);
 const Jump = createContext<ReturnType<typeof useJumpState> | null>(null);
 export const useGlobalSearch = () => useContext(Global)!;
 export const useSearchJump = () => useContext(Jump)!;
@@ -98,7 +101,12 @@ export const useSearchJump = () => useContext(Jump)!;
 export function ChatSearchProvider({ children }: { children: ReactNode }) {
   const global = useGlobalState();
   const jump = useJumpState();
-  return <Global.Provider value={global}><Jump.Provider value={jump}>{children}</Jump.Provider></Global.Provider>;
+  const { voiceHit, query } = global.session;
+  const voice = useMemo(() => global.open && voiceHit?.message
+    ? { peer: voiceHit.person.id, message: voiceHit.message, query } : undefined, [global.open, voiceHit, query]);
+  return <Global.Provider value={global}><Jump.Provider value={jump}>
+    <VoiceHit.Provider value={voice}>{children}</VoiceHit.Provider>
+  </Jump.Provider></Global.Provider>;
 }
 
 type ScopedActions = Pick<ComponentProps<typeof MessageActions>, 'onReply' | 'onForward' | 'onEdit' | 'onSelect'>;
@@ -260,7 +268,7 @@ export function SearchPanel(props: PanelProps) {
             style={({ pressed }) => [s.hit, (pressed || selected) && s.highlight]}
             onPress={() => {
               if (scoped) session.choose(item);
-              else { session.select(item.key); Keyboard.dismiss(); props.choose(item); }
+              else { session.select(item.key); session.revealVoice(item); Keyboard.dismiss(); props.choose(item); }
             }}>
             <Avatar person={person} size={44} />
             <View style={s.details}>
@@ -278,7 +286,7 @@ export function SearchPanel(props: PanelProps) {
         return <>
           {index === firstMessage && index > 0 && <Text accessibilityRole="header" style={[base.note, s.heading]}>Messages</Text>}
           {message && !message.botNotice && !message.notificationPreview && !refreshing &&
-            (scoped || (!!message.body && message.status !== 'failed' && message.status !== 'queued'))
+            (scoped || ((message.body || sharedSpeech(message)) && message.status !== 'failed' && message.status !== 'queued'))
             ? <ResultActions message={message} person={person} messageActions={scoped ? props.messageActions : undefined}>{hit}</ResultActions> : hit}
         </>;
       }} />)}

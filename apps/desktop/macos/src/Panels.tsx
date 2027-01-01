@@ -305,7 +305,7 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
   SettingsProps & { ref?: React.Ref<() => boolean> }) {
   const c = useColors();
   const { account, saved, requests, notifications, endSession, people, hideSenderByDefault, setHideSenderByDefault,
-    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser,
+    pinLayout, media, camera, appearanceSummary, notificationSummary, channel, browser, transcripts,
     webAdmin, adminExpanded, toggleAdmin,
     nodeUpdates, displayedNodeVersion, canSyncForwarding, routeSwitch, debug, demo, confirm, setConfirm, logoutLabel, nodeStatus, relayNote } = useDesktopSettings(visible);
   const scroll = React.useRef<ScrollView>(null);
@@ -377,6 +377,11 @@ export function Settings({ visible, section, onSection, onProfile, onSaved, onIn
             <SettingSwitchRow desktop testID="in-app-browser" icon={<SettingIcon name="link" />} {...browser} />
           </View>
         </SettingGroup>
+        {transcripts && <SettingGroup>
+          <View style={{ paddingVertical: 8 }}>
+            <SettingSwitchRow desktop testID="voice-transcript-sharing" icon={<SettingIcon name="mic" />} {...transcripts} />
+          </View>
+        </SettingGroup>}
         {channel.supported && <SettingGroup>
           <View style={{ paddingVertical: 8 }}>
             <SettingSwitchRow desktop testID="pepper-news" title={newsTitle} detail={newsDetail}

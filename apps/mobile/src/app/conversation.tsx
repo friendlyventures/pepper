@@ -30,7 +30,7 @@ import { useBrowserOpen } from '../../links/browser';
 import { useShowTimestamps } from '../../showTimestamps';
 import { receiptOpacity } from '../../screens/glassFlight';
 import { ChatsFrame, useDetailRail } from '../../screens/ChatList';
-import { resumeSearchKeyboard, SearchDock, SearchPanel, useSearchJump } from '../../screens/ChatSearch';
+import { resumeSearchKeyboard, SearchDock, SearchPanel, useSearchJump, useVoiceHit } from '../../screens/ChatSearch';
 import { useConversationSearch } from '../../useConversationSearch';
 import { matchRange } from '../../useChatSearch';
 import { foldSearch } from '../../searchIndex';
@@ -46,7 +46,7 @@ import { applicationMode, archiveCard, botTimeline } from '../../botPlacement';
 import { useMobileBotKit } from '../../screens/BotTools';
 import type { BotConversation } from '../../botUi';
 import { headerTravel, nextHeaderLift } from '../../headerMotion';
-import { useChat, useReactionReceipts } from '../../chatContext';
+import { useChat, useReactionReceipts, VoicePreviewsEnabled } from '../../chatContext';
 import { groupAuthor, groupRun, showGroupAuthor } from '../../groups';
 import { botDelivery, botSendError, botStatus, botVoiceNotice, canSendBotPhoto, canSendBotVoice } from '../../bots';
 import { BotInfo } from '../../screens/Bots';
@@ -82,6 +82,7 @@ import { canShareLocation, locationLabel, messageLocation } from '../../location
 import { messagePreview } from '../../chatPreview';
 import { PhotoStrip } from '../../screens/PhotoStrip';
 import { CallAudio } from '../../screens/CallAudio';
+import { useVoiceTranscriptChoice } from '../../voiceTranscriptSettings';
 import { RecordingBar } from '../../screens/VoiceMessage';
 import { AttachmentRow, DraftAttachment } from '../../screens/AttachmentRow';
 import { useAttachmentDraft } from '../../screens/useAttachmentDraft';
@@ -166,11 +167,12 @@ function ReplyHighlight({ outgoing, finish }: { outgoing: boolean; finish: () =>
     style={[outgoing ? message.mine : message.theirs, s.highlight, fade]} />;
 }
 
-function TranscriptAttachment({ item, outgoing, timestamps }: {
+function TranscriptAttachment({ item, outgoing, timestamps, searchTerm }: {
+  searchTerm?: string;
   item: Message; outgoing: boolean; timestamps: ReturnType<typeof useTranscriptMotion>['pan'];
 }) {
   const visible = useContext(ClipVisibility).has(albumKey(item));
-  return <AttachmentRow timestamps={timestamps} message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
+  return <AttachmentRow timestamps={timestamps} searchTerm={searchTerm} message={item} outgoing={outgoing} visible={visible} loadAttachment={useChat().loadAttachment} />;
 }
 
 // Hide the pills together with their thumbnail during a gallery transition.
@@ -367,7 +369,7 @@ const Bubble = memo(function Bubble({ item: row, botCard, searchNeedle, browsing
                 </View>}
                 <View ref={target ?? (outgoing ? undefined : incoming)} collapsable={false} pointerEvents={grid ? 'box-none' : 'auto'}
                   style={pair ? { width: emojiFrame } : !!emoji && outgoing && s.alignEnd}>
-                  {item.attachment && <TranscriptAttachment timestamps={motion.pan} item={item} outgoing={outgoing} />}
+                  {item.attachment && <TranscriptAttachment timestamps={motion.pan} item={item} outgoing={outgoing} searchTerm={searchNeedle} />}
                   {/* The grid sits above the native menu. Replacing the menu
                       with a plain view would remount and blank every image. */}
                   {stack && media && wrapPhoto ? <View style={media} pointerEvents={grid ? 'box-none' : 'auto'}>
@@ -911,7 +913,7 @@ const MessageHistory = memo(function MessageHistory({
             // FlatList keeps its viewability tokens when a queued row is
             // acknowledged. Use the row key, never the changing archive ID.
             const media = viewableItems.filter(({ item }) =>
-              item.image?.kind || item.attachment?.kind === 'file' || messageLocation(item)).map(({ key }) => key);
+              item.image?.kind || item.attachment || messageLocation(item)).map(({ key }) => key);
             setVisibleMedia(prev => prev.size === media.length && media.every(key => prev.has(key)) ? prev : new Set(media));
             // Native edge callbacks wait for the last cell to mount, which
             // can be too late during a fling. Keep a buffer on both sides
@@ -1245,7 +1247,9 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const session = useConversationSearch(chat, searching ? peer : undefined, ({ message }) => {
     if (message) search.requestScoped(peer, message);
   });
-  const current = session.current?.message;
+  const voiceHit = useVoiceHit();
+  const current = searching ? session.current?.message : voiceHit?.peer === peer ? voiceHit.message : undefined;
+  const query = searching ? session.query : voiceHit?.query;
   const selection = useMessageSelection(chat, contact ?? { id: peer, name: '', deleted: true });
   const [sharing, setSharing] = useState(false);
   const shareToken = useRef<object | undefined>(undefined);
@@ -1420,6 +1424,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
   const allowPhotos = writable && (!contact.bot || canSendBotPhoto(contact)) && !!canSendImages && !!sendPhotos;
   const [sendError, setError] = useState('');
   const file = useAttachmentDraft(allowVoice, !!chat.canSendLargeFiles, setError, contact?.bot?.accessRevision);
+  const transcriptChoice = useVoiceTranscriptChoice(chat, contact, allowMedia && !editing ? file.ready : undefined);
   const botRecording = !!contact?.bot && file.active;
   const gifMode = allowMedia && !searching && !picks && !editing && !file.active && gifQuery(text) !== null;
   const latestRow = history.rows.at(-1);
@@ -1950,6 +1955,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
           style={[base.screen, protectedArea, !flight && { marginBottom: -dockHeight }]}
           pointerEvents={session.list ? 'none' : 'auto'} accessibilityElementsHidden={session.list}
           importantForAccessibility={session.list ? 'no-hide-descendants' : 'auto'}>
+          <VoicePreviewsEnabled value={focused && showingTranscript && !covered && !member}>
           <CallAudio.Provider value={callAudio || recording}>
           <MessageHistory {...history} bot={bot} separateHeader={tabs} calls={connection === 'revoked' ? undefined : chat.calls?.history}
             split={split} headerMotion={headerMotion} active={focused && showingTranscript}
@@ -1958,7 +1964,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             syncing={!!chat.catchingUp || !!chat.checkingConnection || connection === 'connecting' ||
               !!chat.history?.previews?.some(m => inConversation(m, peer, account.id))}
             onLocation={setMapRef} mapOpen={focused && !!point && !session.list}
-            searching={searching} matchKey={current && messageKey(current)} needle={current ? foldSearch(session.query.trim()) : undefined}
+            searching={searching} matchKey={current && messageKey(current)} needle={current && query ? foldSearch(query.trim()) : undefined}
             insertions={insertions} cancel={cancel} ref={list} offset={offset} rail={rail}
             setRailJump={setRailJump} outgoingInset={outgoingInset} receipt={receipt} showTimestamps={showTimestamps}
             typing={!history.hasNewer && (flight ? flight.typingHeight > 0 : profile.typing)}
@@ -1968,6 +1974,7 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
             onAuthor={openAuthor} onMention={setProfileId} {...messageActions}
             selection={picks} mode={mode} onSelectAlbum={canSelect ? selectAlbum : undefined} />
           </CallAudio.Provider>
+          </VoicePreviewsEnabled>
         </TranscriptSurface>
         {confirmation && <View pointerEvents="none" style={[s.confirmation, { bottom: dockHeight + 12, left, right }]}>
           <View style={s.receiptPill}>
@@ -2049,6 +2056,10 @@ function Thread({ peer, split, vertical }: { peer: string; split: boolean; verti
                         <SymbolView name="pencil" size={15} tintColor={color.primary} />
                         <Text style={s.editLabel}>{editing.saving ? 'Saving…' : editCaption ? 'Edit caption' : 'Edit message'}</Text>
                       </View>}
+                      {transcriptChoice && <Pressable accessibilityRole="button" testID="voice-transcript-choice"
+                        style={({ pressed }) => [s.transcriptChoice, pressed && base.pressed]} onPress={transcriptChoice.open}>
+                        <Text style={{ color: color.primary, fontSize: 14, fontWeight: '600', textAlign: 'center' }}>{transcriptChoice.label}</Text>
+                      </Pressable>}
                       {!editing && file.ready && <View ref={thumbnail} collapsable={false}>
                         <DraftAttachment attachment={file.ready} />
                       </View>}
@@ -2235,6 +2246,7 @@ const useStyles = themedStyles(({ base, color }) => StyleSheet.create({
   preparing: { paddingHorizontal: 13, paddingVertical: 9 },
   gifHint: { position: 'absolute', top: 9, left: 13, right: 13 },
   leading: { flexDirection: 'row-reverse' },
+  transcriptChoice: { minHeight: Platform.OS === 'android' ? 48 : 44, justifyContent: 'center', paddingHorizontal: 12 },
   field: { flex: 1, marginVertical: (actionSize - 39) / 2 },
   fieldSurface: { ...StyleSheet.absoluteFill,
     ...(android && { borderRadius: 20, boxShadow: `0 2px 10px ${color.onlineRing}24` }) },

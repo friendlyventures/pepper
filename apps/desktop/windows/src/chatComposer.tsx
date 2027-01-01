@@ -8,6 +8,7 @@ import { KeyboardButton, BotKeys } from './BotApp';
 import { canSendBotPhoto, canSendBotVoice } from '../../../mobile/bots';
 import { botAudience, botMediaError, botVoiceComposer, botVoiceEditorSize } from '../../shared/botContacts';
 import { isDocumentDrop } from '../../shared/documentDrop';
+import { useVoiceTranscriptChoice } from '../../../mobile/voiceTranscriptSettings';
 import { useChat } from '../../../mobile/chatContext';
 import { messagePreview } from '../../../mobile/chatPreview';
 import { groupAuthor } from '../../../mobile/groups';
@@ -116,6 +117,7 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
     if (quality && !preview) setQuality(undefined);
   }, [quality, preview]);
   const attachment = editing ? undefined : draft.attachment;
+  const transcriptChoice = useVoiceTranscriptChoice(chat, peer, attachment);
   const supports = (!peer.bot || canSendBotPhoto(peer)) && canSendImages && sendPhotos;
   const attachments = supports || (!peer.bot && sendAttachment);
   const audience = !editing && botAudience(peer, draft);
@@ -484,6 +486,8 @@ export function Composer({ bot, drafts, peer, focused, obscured, pending, presen
         if (reason) report(reason);
         if (focused && !obscured) input.current?.focus({ preventScroll: true });
       }}/>}
+      {transcriptChoice && <button className="chat-transcript-choice" data-testid="voice-transcript-choice"
+        onClick={event => { event.stopPropagation(); transcriptChoice.open(); }}>{transcriptChoice.label}</button>}
       {attachment && <div className="chat-draft-file" ref={strip}>
         <button className="chat-round" aria-label="Remove attachment" onClick={removeAttachment}><X size={16}/></button>
         <AttachmentControl info={attachment} identity={attachment.kind === 'voice' ? attachment.jpeg : undefined} preview load={async () => attachment.jpeg}/>

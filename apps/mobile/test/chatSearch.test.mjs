@@ -41,9 +41,10 @@ export function useEffect(mount, deps) {
   }
 }
 
+export const requireNativeModule = () => ({ canPreview: () => false });
 registerHooks({
   resolve(name, context, next) {
-    if (name === 'react') return { url: import.meta.url, shortCircuit: true };
+    if (name === 'react' || name === 'expo') return { url: import.meta.url, shortCircuit: true };
     return next(name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, context);
   },
 });
@@ -132,6 +133,50 @@ test('older crosses a page once, keeps a match through arrivals, and resolves de
   chat.messages = chat.messages.slice(1);
   assert.equal(settle().current.message.id, '1');
   assert.deepEqual(jumps, ['32', '1', '0', '1']);
+});
+
+test('a synced voice transcript reveals and copies the matching note without indexing spoken links', async t => {
+  const { voiceExcerpt } = await import('../searchIndex.ts');
+  const { searchCopy } = await import('../../desktop/shared/messageCopy.ts');
+  const note = { ...message, body: '', attachment: { kind: 'voice', size: 32044, durationMs: 1000 },
+    voiceTranscript: 'Early directions. '.repeat(12) + '🌊 At the cafe\u0301\nby the pier. https://example.org' };
+  const chat = { account, contacts, messages: [note] };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(dispose);
+  render(chat, 'cafe by');
+  t.mock.timers.tick(1);
+  const [hit] = render(chat, 'cafe by').results;
+  assert.equal(hit.message, note);
+  assert.equal(render(chat, 'cafe by').voiceHit, undefined);
+  render(chat, 'cafe by').revealVoice(hit);
+  assert.equal(render(chat, 'cafe by').voiceHit.message, note);
+  assert.match(hit.snippet, /^Voice · …/);
+  assert.equal(hit.snippet.slice(...hit.match), 'cafe\u0301 by');
+  assert.deepEqual(searchCopy(hit.message), { copyText: note.voiceTranscript, copyLink: undefined });
+  assert.equal(searchCopy({ ...note, notificationPreview: true }), undefined);
+  const compact = voiceExcerpt(note.voiceTranscript, 'cafe by', false);
+  assert.equal(compact.match, 'cafe\u0301 by');
+  assert.ok(compact.clipped && compact.before.startsWith('…'));
+  assert.ok(voiceExcerpt(note.voiceTranscript, 'cafe by', true).before.startsWith('Early'));
+  assert.equal(render(chat, 'example', 'links').voiceHit, undefined);
+  t.mock.timers.tick(1);
+  assert.deepEqual(render(chat, 'example', 'links').results, []);
+});
+
+test('thread search follows a late transcript to the original voice once and clears it on delete', t => {
+  const note = { ...message, body: '', createdAt: 1, attachment: { kind: 'voice', size: 32044, durationMs: 1000 } };
+  const chat = { account, contacts, messages: [note] };
+  const { session, settle, jumps } = navigator(t, chat);
+  session().type('harbor');
+  assert.equal(settle().countLabel, 'No results');
+  const synced = { ...note, voiceTranscript: 'Meet at the harbor, near the harbor steps' };
+  chat.messages = [synced];
+  assert.equal(settle().current.message, synced);
+  chat.messages = [{ ...synced, body: 'harbor' }];
+  assert.equal(settle().countLabel, '1 of 1');
+  assert.deepEqual(jumps, [note.id]);
+  chat.messages = [];
+  assert.equal(settle().countLabel, 'No results');
 });
 
 test('names rank before group members, message highlights survive emoji and combining marks', t => {

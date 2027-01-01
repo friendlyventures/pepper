@@ -7,8 +7,7 @@ import { searchFilters, searchLabel, type SearchResult } from '../../../mobile/u
 import type { ConversationSearchSession } from '../../../mobile/useConversationSearch';
 import { chatSearchBar, railWidth, rowHeight, splitSidebar } from '../../shared/inboxLayout';
 import { botSearchHit } from '../../shared/botContacts';
-import { messageCopy } from '../../shared/messageCopy';
-import { staticLocationBody } from '../../../mobile/location';
+import { searchCopy } from '../../shared/messageCopy';
 import { searchMenu } from './shell';
 import { Avatar } from './Avatar';
 import { Glass } from './Glass';
@@ -28,18 +27,17 @@ export function SearchRow({ hit, active, select, actions }: { actions?: SearchAc
   const options = message && actions?.options(message);
   // Global results have no conversation actions. Their select handler is
   // withheld while refreshing, when the visible result may be stale.
-  const canCopy = !!select && !!message?.body && !message.notificationPreview;
-  const enabled = canCopy || (options && Object.values(options).some(Boolean));
+  const target = select && message ? searchCopy(message) : undefined;
+  const enabled = !!target || (options && Object.values(options).some(Boolean));
   async function menu(row: HTMLButtonElement, x?: number, y?: number) {
     if (!enabled || !message) return;
     const rect = row.getBoundingClientRect();
-    const { copyLink, copyText } = canCopy ? messageCopy(message) : { copyLink: undefined, copyText: false };
     const choice = await searchMenu(Math.round(x ?? rect.left + rect.width / 2),
-      Math.round(y ?? rect.top + rect.height / 2), { ...options, copy: copyText, copyLink: !!copyLink,
+      Math.round(y ?? rect.top + rect.height / 2), { ...options, copy: !!target?.copyText, copyLink: !!target?.copyLink,
         caption: !!(message.image || message.attachment) });
     if (!row.isConnected || row.ariaDisabled === 'true' || !choice) return;
     if (choice !== 'copy' && choice !== 'copyLink') return actions?.choose(message, choice);
-    const text = choice === 'copyLink' ? copyLink : copyText && staticLocationBody(message.body);
+    const text = choice === 'copyLink' ? target?.copyLink : target?.copyText;
     if (text) await navigator.clipboard.writeText(text);
   }
   return <button className="win-chat-row win-result"

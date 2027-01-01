@@ -119,6 +119,8 @@ export type Page = {
   draftRevision?: number;
   canReact?: boolean;
   canReactToBots?: boolean;
+  supportsVoiceTranscripts?: boolean;
+  voiceTranscriptSharing?: { enabled: boolean | null; revision: number };
   supportsCaptionReactions?: boolean;
   supportsMentions?: boolean;
   canReply?: boolean;
@@ -131,6 +133,7 @@ export type Page = {
   canSendPngPhotos?: boolean;
   canSendVideos?: boolean;
   canSendAttachments?: boolean;
+  supportsVoiceWaveforms?: boolean;
   canPreviewFiles?: boolean;
   canSendLargeFiles?: boolean;
   canSendExtendedMedia?: boolean;
@@ -233,6 +236,7 @@ async function dispatch<T>(id: string, path: string, token?: string, body?: obje
   // updates. A lost native reply to any one of them must not block sync.
   const syncOrSend = path.startsWith('/v1/sync?') || path === '/v1/file-preview' || path === '/v1/node/updates' || path.startsWith('/v1/bots/') || path === '/v1/messages' || path === '/v1/mutes' || path === '/v1/pins' ||
     path === '/v1/pin-layout' || path === '/v1/news' || path === '/v1/drafts' || path === '/v1/forwarding' || path === '/v1/forward' || path === '/v1/media-quality' ||
+    path === '/v1/messages/transcript' || path === '/v1/messages/transcript-sharing' ||
     path === '/v1/photo' || path === '/v1/profile' ||
     (path === '/v1/activity' && body && !('typing' in body)) ||
     (path === '/v1/push' && body && 'action' in body && body.action === 'seenReactions') ||
@@ -368,6 +372,7 @@ export async function forwardMessage(device: Device, body: import('./forwarding'
 }
 
 export type GroupPage = Pick<Page, 'messages' | 'cursor' | 'rewindFrom' | 'more' | 'unreadRevision' | 'typing' | 'typingRemainingMs'> & {
+  voiceTranscriptSharing?: Page['voiceTranscriptSharing'];
   groupTypingRemainingMs?: Record<string, Record<string, number>>;
   deletions?: (Deletion & { group: string })[];
   groups: Group[];
@@ -447,6 +452,28 @@ export function activity(device: Device, peer: string, update: {
   linkPreview?: { id: string; preview: LinkPreview | null };
 }) {
   return request(device.url, '/v1/activity', device.token, { peer, ...update });
+}
+
+export async function updateVoiceTranscriptSharing(device: Device, change: { enabled: boolean; revision: number }) {
+  const result = await request<{ enabled: boolean; revision: number }>(
+    device.url, '/v1/messages/transcript-sharing', device.token, { enabled: change.enabled, revision: change.revision });
+  if (result?.enabled !== change.enabled || !Number.isSafeInteger(result.revision) || result.revision < change.revision) {
+    throw new InvalidNodeResponse('Transcript sharing change was not confirmed.');
+  }
+  return result;
+}
+
+export async function postVoiceTranscript(device: Device, message: Message, text: string) {
+  const { sender, id, recipient } = message;
+  const result = await request<{ voiceTranscript: string }>(
+    device.url, '/v1/messages/transcript', device.token, { sender, id, recipient, text });
+  // The first device to finish wins. Never substitute our candidate if the
+  // node hasn't actually acknowledged the canonical text.
+  if (typeof result?.voiceTranscript !== 'string' || !result.voiceTranscript.trim() ||
+      result.voiceTranscript.length > 8192 || new TextEncoder().encode(result.voiceTranscript).length > 8192) {
+    throw new InvalidNodeResponse('Voice transcript was not confirmed.');
+  }
+  return result.voiceTranscript;
 }
 
 export function setPhoto(device: Device, photo: string | null, initial?: boolean) {
@@ -608,6 +635,14 @@ export async function getFilePreview(device: Device, message: Message): Promise<
   return hint;
 }
 
+export async function getVoiceWaveform(device: Device, message: Message) {
+  const { sender, id, recipient } = message;
+  const group = isGroupId(recipient) ? recipient : undefined;
+  if (!group && sender !== device.account.id && recipient !== device.account.id) throw new Error('Not your chat.');
+  const result = await request<{ waveform: number[] }>(device.url, '/v1/file-preview', device.token, { sender, id, group, voice: true });
+  return result.waveform;
+}
+
 export function getMessageImage(device: Device, message: Message, observe?: ObserveTransfer,
   check = () => {}, active = () => true) {
   const { sender, id, recipient, image } = message;
@@ -727,11 +762,15 @@ export async function submit(device: Device, draft: Message & { image?: ChatImag
       ? { kind: 'file', name: attachment.name, size: attachment.size, uploadId: submissionId }
       : { ...metadata, uploadId: submissionId };
   }
-  const content = { body: draft.body, mentions: draft.mentions, submissionId, replyTo: draft.replyTo, image };
+  const content = {
+    body: draft.body, mentions: draft.mentions, submissionId, replyTo: draft.replyTo, image,
+    voiceTranscriptRevision: attachment?.kind === 'voice' && !draft.accessRevision ? draft.voiceTranscriptRevision : undefined,
+  };
   // A node predating photos could accept just the caption at the text route.
   const result = isGroupId(draft.recipient)
     ? await request<{ message: Message }>(device.url, '/v1/groups', device.token, {
       action: 'send', group: draft.recipient, botAccessRevision: draft.botAccessRevision, ...content,
+      voiceTranscriptGrant: content.voiceTranscriptRevision !== undefined ? draft.voiceTranscriptGrant : undefined,
     }, observe)
     : await request<{ message: Message }>(device.url, content.image ? '/v1/messages/image' : '/v1/messages', device.token, {
       peer: draft.recipient, accessRevision: draft.accessRevision, ...content,

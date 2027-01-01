@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { messagePreview, previewText } from './chatPreview';
 import { groupAuthor, chatActivityAt, latestByChat, peerId } from './groups';
 import { mediaLabel, type ChatsProps, type Message, type Person } from './model';
-import { foldSearch, matchesSearch, searchText, type SearchFilter } from './searchIndex';
+import { foldSearch, matchesSearch, matchRange, searchExcerpt, searchText, sharedSpeech, type SearchFilter } from './searchIndex';
 
+export { matchRange };
 export type { SearchFilter };
 export const searchFilters: readonly SearchFilter[] = ['all', 'chats', 'messages', 'media', 'files', 'links'];
 export function searchLabel(filter: SearchFilter) {
@@ -21,7 +22,7 @@ export type SearchResult = {
 };
 
 type Page = { results: SearchResult[]; more: boolean; loading: boolean; loadMore: () => void };
-type Results = Page & { refreshing: boolean; showProgress: boolean };
+type Results = Page & { refreshing: boolean; showProgress: boolean; voiceHit?: SearchResult; revealVoice(hit: SearchResult): void };
 const idle: Page = { results: [], loading: false, more: false, loadMore: () => {} };
 const pageSize = 32;
 
@@ -48,23 +49,6 @@ function matchingChats(people: Map<string, Person>, messages: Message[], local: 
   });
 }
 
-// The index is accent insensitive, but rendering slices the original UTF-16
-// string. A decomposed accent or emoji before a match must not move its ink.
-export function matchRange(text: string, needle: string): [number, number] | undefined {
-  if (!needle) return;
-  const folded = foldSearch(text);
-  const at = folded.indexOf(needle);
-  if (at < 0) return;
-  const end = at + needle.length;
-  if (folded.length === text.length && !/\p{M}/u.test(text)) return [at, end];
-  let offset = 0, start = -1;
-  for (const unit of text.matchAll(/\P{M}\p{M}*/gu)) {
-    offset += foldSearch(unit[0]).length;
-    if (start < 0 && offset > at) start = unit.index;
-    if (offset >= end) return [start, unit.index + unit[0].length];
-  }
-}
-
 function messageResult(person: Person, message: Message, local: string, needle: string): SearchResult {
   const key = JSON.stringify([person.id, message.sender, message.id]);
   const author = message.sender === local ? 'You' : person.group ? groupAuthor(person, message.sender).name : '';
@@ -76,29 +60,10 @@ function messageResult(person: Person, message: Message, local: string, needle: 
     text = searchText(message) || text;
     range = matchRange(text, needle);
   }
-  const line = text.replace(/\s/g, ' ');
-  // Keep short messages intact. For late hits, leave enough context to
-  // recognize the sentence while keeping the match in the two-line preview.
-  let from = 0;
-  if (range && line.length > 40 && range[0] > 32) {
-    from = range[0] - 18;
-    const before = line.lastIndexOf(' ', from - 1) + 1;
-    const after = line.indexOf(' ', from);
-    if (from - before <= 10) from = before;
-    else if (after >= 0 && after < range[0]) from = after + 1;
-    else if (/[\uDC00-\uDFFF]/.test(line[from])) from--;
-  }
-  const prefix = (author ? author + ': ' : '') + (from ? '…' : '');
-  let until = Math.max(from + 160, range?.[1] ?? 0);
-  if (until < line.length) {
-    const boundary = line.lastIndexOf(' ', until);
-    if (boundary >= Math.max(until - 16, range?.[1] ?? 0)) until = boundary;
-    else if (/[\uDC00-\uDFFF]/.test(line[until])) until++;
-  }
-  const snippet = prefix + line.slice(from, until) + (until < line.length ? '…' : '');
-  const delta = prefix.length - from;
-  return { key, person, message, title: person.name, snippet,
-    match: range && [range[0] + delta, range[1] + delta] };
+  const voice = !message.body && sharedSpeech(message);
+  const prefix = (author ? author + ': ' : '') + (voice ? 'Voice · ' : '');
+  const { snippet, match } = searchExcerpt(text, range, prefix);
+  return { key, person, message, title: person.name, snippet, match };
 }
 
 export function useChatSearch(
@@ -198,6 +163,15 @@ export function useChatSearch(
   const hits = visible?.results ?? idle.results;
   const results = useMemo(() => names.concat(hits), [names, hits]);
   const refreshing = !!visible && visible.request !== request;
+  // A global jump otherwise lands on the opening two lines, which may be
+  // minutes away from the match. Retain the chosen key for this query,
+  // never the transcript, and resolve it again after each mailbox change.
+  const [chosen, select] = useState<{ key: string; needle: string; filter: SearchFilter; local: string }>();
+  if (chosen && (chosen.needle !== needle || chosen.filter !== filter || chosen.local !== local)) select(undefined);
+  const voiceHit = chosen && !refreshing ? hits.find(hit => hit.key === chosen.key && hit.message && sharedSpeech(hit.message)) : undefined;
+  function revealVoice(hit: SearchResult) {
+    select(hit.message && sharedSpeech(hit.message) && hit.match ? { key: hit.key, needle, filter, local } : undefined);
+  }
   const active = !refreshing && visible ? visible : idle;
   const loading = !!request && (!visible || refreshing || active.loading);
 
@@ -209,6 +183,6 @@ export function useChatSearch(
     const timer = setTimeout(() => setShowProgress(true), 150);
     return () => { clearTimeout(timer); setShowProgress(false); };
   }, [loading]);
-  return { results, loading, refreshing, showProgress: loading && showProgress,
+  return { results, loading, refreshing, voiceHit, revealVoice, showProgress: loading && showProgress,
     more: active.more, loadMore: active.more && !active.loading ? active.loadMore : idle.loadMore };
 }

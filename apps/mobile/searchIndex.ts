@@ -10,9 +10,69 @@ export function foldSearch(text: string) {
   return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 }
 
+export function sharedSpeech(message: Message) {
+  return message.attachment?.kind === 'voice' && typeof message.voiceTranscript === 'string'
+    ? message.voiceTranscript : undefined;
+}
+
 export function searchText(message: Message) {
-  const file = message.attachment?.kind === 'file' ? message.attachment.name : '';
-  return message.body && file ? message.body + '\n' + file : message.body || file;
+  // Speech is plain text. Never interpret it as a link or index a private preview.
+  const { attachment } = message;
+  const extra = attachment?.kind === 'file' ? attachment.name : sharedSpeech(message)?.replace(/\s+/g, ' ');
+  return message.body && extra ? message.body + '\n' + extra : message.body || extra || '';
+}
+
+// The index is accent insensitive, but rendering slices the original UTF-16
+// string. A decomposed accent or emoji before a match must not move its ink.
+export function matchRange(text: string, needle: string): [number, number] | undefined {
+  if (!needle) return;
+  const folded = foldSearch(text);
+  const at = folded.indexOf(needle);
+  if (at < 0) return;
+  const end = at + needle.length;
+  if (folded.length === text.length && !/\p{M}/u.test(text)) return [at, end];
+  let offset = 0, start = -1;
+  for (const unit of text.matchAll(/\P{M}\p{M}*/gu)) {
+    offset += foldSearch(unit[0]).length;
+    if (start < 0 && offset > at) start = unit.index;
+    if (offset >= end) return [start, unit.index + unit[0].length];
+  }
+}
+
+export function searchExcerpt(text: string, range?: [number, number], prefix = '') {
+  const line = text.replace(/\s/g, ' ');
+  // Keep short messages intact. For late hits, leave enough context to
+  // recognize the sentence while keeping the match in the two-line preview.
+  let from = 0;
+  if (range && line.length > 40 && range[0] > 32) {
+    from = range[0] - 18;
+    const before = line.lastIndexOf(' ', from - 1) + 1;
+    const after = line.indexOf(' ', from);
+    if (from - before <= 10) from = before;
+    else if (after >= 0 && after < range[0]) from = after + 1;
+    else if (/[\uDC00-\uDFFF]/.test(line[from])) from--;
+  }
+  let until = Math.max(from + 160, range?.[1] ?? 0);
+  if (until < line.length) {
+    const boundary = line.lastIndexOf(' ', until);
+    if (boundary >= Math.max(until - 16, range?.[1] ?? 0)) until = boundary;
+    else if (/[\uDC00-\uDFFF]/.test(line[until])) until++;
+  }
+  if (from) prefix += '…';
+  const snippet = prefix + line.slice(from, until) + (until < line.length ? '…' : '');
+  const delta = prefix.length - from;
+  const match: [number, number] | undefined = range && [range[0] + delta, range[1] + delta];
+  return { snippet, match, clipped: from > 0 || until < line.length };
+}
+
+export function voiceExcerpt(text: string, searchTerm: string, expanded: boolean) {
+  const line = text.replace(/\s+/g, ' ');
+  const range = matchRange(line, searchTerm);
+  if (!range) return;
+  const { snippet, match, clipped } = searchExcerpt(line, range);
+  const display = expanded ? line : snippet;
+  const [start, end] = expanded || !match ? range : match;
+  return { before: display.slice(0, start), match: display.slice(start, end), after: display.slice(end), clipped };
 }
 
 // Flags overlap. For example, a photo caption can also contain a link.
@@ -20,8 +80,11 @@ const flags = { all: 0, chats: 0, messages: 0, media: 1, files: 2, links: 4 };
 // Preserve the schema for older bundles. Only link searches need to
 // revisit rows written before bare domains were recognized.
 const indexedBareDomains = 8;
+// Older bundles can save the new wire field but index only the body.
+// Revisit their file rows lazily, including voice notes, once per row.
+const indexedSpeech = 16;
 function project(message: Message) {
-  let kinds = indexedBareDomains;
+  let kinds = indexedBareDomains | indexedSpeech;
   for (const { kind } of classifyShared(message)) {
     if (kind === 'links') kinds |= flags.links;
     else if (kind === 'files' || kind === 'audio' || kind === 'voice') kinds |= flags.files;
@@ -64,6 +127,11 @@ export function createSearchIndex(db: ReturnType<typeof openDatabaseSync>) {
     BEGIN
       DELETE FROM search_items WHERE sender=OLD.sender AND id=OLD.id;
     END;
+    CREATE TRIGGER IF NOT EXISTS search_invalidate_voice AFTER UPDATE OF message ON history
+      WHEN json_extract(OLD.message,'$.voiceTranscript') IS NOT json_extract(NEW.message,'$.voiceTranscript')
+    BEGIN
+      DELETE FROM search_items WHERE sender=OLD.sender AND id=OLD.id;
+    END;
   `);
 
   function index(message: Message, id: string) {
@@ -91,11 +159,12 @@ export function createSearchIndex(db: ReturnType<typeof openDatabaseSync>) {
       FROM batch b CROSS JOIN history h ON h.rowid=b.sequence
         LEFT JOIN search_items s ON s.sender=h.sender AND s.id=h.id
           AND (?<>? OR (s.kinds & ?)<>0)
+          AND ((s.kinds & ?) = 0 OR (s.kinds & ?)<>0)
       WHERE s.sender IS NULL OR ((?=0 OR (s.kinds & ?)<>0) AND instr(s.terms,?)>0)
          OR b.sequence=(SELECT sequence FROM batch ORDER BY stamp,sequence LIMIT 1)
       ORDER BY b.stamp DESC,b.sequence DESC LIMIT 128
     `, peer ?? null, stamp, sequence, peer ?? null, stamp, sequence,
-    mask, flags.links, indexedBareDomains, mask, mask, needle);
+    mask, flags.links, indexedBareDomains, flags.files, indexedSpeech, mask, mask, needle);
 
     const messages: Message[] = [];
     const pending = [];

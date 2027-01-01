@@ -17,6 +17,7 @@ import { canForward } from '../forwarding';
 import { groupAuthor, reactionPills } from '../groups';
 import type { MessagePart, WebLink } from '../links/messageLinks';
 import { messageCopy, messageLinkRanges } from '../links/messageCopy';
+import { sharedSpeech } from '../searchIndex';
 import { openLink } from '../links/MessageText';
 import { CopyCode } from '../links/CodeCopy';
 import { photoReplyLabel } from '../albums';
@@ -127,8 +128,9 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   const { color, s } = useStyles();
   const { fontScale } = useWindowDimensions();
   const point = messageLocation(item);
-  const copiedBody = staticLocationBody(item.body);
-  const displayBody = point ? locationCoordinates(point) : item.body;
+  const speech = region === 'result' && !item.body && sharedSpeech(item);
+  const copiedBody = speech || staticLocationBody(item.body);
+  const displayBody = point ? locationCoordinates(point) : speech || item.body;
   const runs = iosSelection && !point && (parts.length > 1 || typeof parts[0] !== 'string')
     ? parts.map(part => typeof part === 'string' ? { text: part } : part) : undefined;
   const copy = useContext(CopyCode);
@@ -231,7 +233,7 @@ export function MessageActions({ item, album, region, contact, outgoing, deliver
   if (mediaCopyLabel) mediaActions.push({ name: 'copyMedia', label: mediaCopyLabel });
   copyLinks.forEach((_, index) => mediaActions.push({ name: 'copyLink' + index,
     label: copyLinks.length === 1 ? 'Copy link' : `Copy link ${index + 1}, ${links[index].host}` }));
-  if (item.body && canCopyText) mediaActions.push({ name: 'copy', label: 'Copy text' });
+  if (copiedBody && canCopyText) mediaActions.push({ name: 'copy', label: speech ? 'Copy transcript' : 'Copy text' });
   if (forward) mediaActions.push({ name: 'forward', label: 'Forward' });
   if (select) mediaActions.push({ name: 'select', label: 'Select' });
   if (selectAlbum) mediaActions.push({ name: 'selectAlbum', label: `Select All ${selectAlbumCount} Items` });

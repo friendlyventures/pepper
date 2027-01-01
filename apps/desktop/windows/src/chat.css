@@ -245,6 +245,17 @@ button.chat-attachment:hover:enabled .chat-attachment-icon {
 .chat-attachment-actions .chat-transfer { border-radius: 50%; background: #0d0e18a8; color: white; padding: 7px; }
 .chat-attachment-actions .chat-transfer > span { display: none; }
 :is(.chat-attachment, .chat-attachment-actions) + .chat-text { padding-top: 0; }
+.chat-transcript-choice {
+  display: block;
+  margin: 4px auto 0;
+  padding-inline: 10px;
+  min-height: 30px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+  border-radius: 8px;
+}
+.chat-transcript-choice:hover { background-color: var(--surface); }
 .chat-draft-file { padding: 5px 4px 0; gap: 0; }
 .chat-draft-file .chat-round { order: 1; margin-left: auto; }
 .chat-draft-file .chat-attachment { padding: 4px 8px; cursor: default; }

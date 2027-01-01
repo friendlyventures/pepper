@@ -9,6 +9,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import * as attachmentIO from '../../attachmentIO';
 import { ChatContext } from '../../chatContext';
 import { LocationProvider } from '../../liveLocation';
 import { type Invitation, noInvitation, receiveInvitation } from '../../mobileInvitation';
@@ -141,7 +142,7 @@ function Chats({ device, disconnect, setBusy, invitations, deferAutomatic, hasWo
   const showRoute = useNodeIndicator();
   const value = useMailbox(device, disconnect, setBusy, {
     add: () => invitations.setInvitation({ type: 'contact', value: '' }), setSharing: invitations.setSharing,
-  }, !!CallVideo);
+  }, !!CallVideo, undefined, undefined, attachmentIO);
   useWidgets(device, value, widget, hasWork, assistant.allowsWidget);
   // The authenticated first sync supplies the host contact. Never infer a
   // profile from invitation text or interrupt another route while offline.

@@ -1,5 +1,9 @@
-import { toByteArray } from 'base64-js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import type { Message } from './model';
+import { useChat, VoicePreviewsEnabled } from './chatContext';
+import { columns, memoPeaks } from './voicePeaks';
+import { transcribeMemo } from './voiceRecognition';
 
 export const memoRates = [1, 1.25, 1.5, 2] as const;
 export function memoTime(ms: number) {
@@ -24,7 +28,7 @@ interface MemoPlayer {
   transcribeVoice(data: string): Promise<string>;
 }
 
-const columns = 48;
+export { memoPeaks } from './voicePeaks';
 
 // Opening a chat can mount many rows together. Share the in-flight OS model
 // query without keeping a stale result after a language asset changes.
@@ -35,37 +39,6 @@ function transcriptionAvailable(io: MemoPlayer) {
   const query = io.canTranscribeVoice().finally(() => capabilities.delete(io));
   capabilities.set(io, query);
   return query;
-}
-
-// Pepper voice attachments use a 44-byte header and 16-bit little-endian mono
-// PCM. Read a distributed sample of each column without expanding a 4 MiB file
-// on the JS thread. Do not fetch anything for the sake of drawing the waveform.
-export function memoPeaks(wav: string) {
-  const bytes = Math.floor(wav.length / 4) * 3 - (wav.endsWith('==') ? 2 : wav.endsWith('=') ? 1 : 0);
-  const samples = Math.floor((bytes - 44) / 2);
-  if (samples < 1 || samples > 120 * 16000) return [];
-  const peaks = Array.from({ length: columns }, (_, index) => {
-    const start = Math.floor(samples * index / columns);
-    const end = Math.floor(samples * (index + 1) / columns);
-    const width = Math.max(1, Math.floor((end - start) / 8));
-    let sum = 0;
-    let sampled = 0;
-    for (let i = start; i < end; i += width) {
-      const offset = 44 + 2 * i;
-      const count = Math.min(128, width, end - i);
-      const data = toByteArray(wav.slice(Math.floor(offset / 3) * 4, Math.ceil((offset + count * 2) / 3) * 4));
-      for (let p = offset % 3; p < offset % 3 + 2 * count; p += 2) {
-        const sample = (data[p] << 16 | data[p + 1] << 24) >> 16;
-        sum += Math.abs(sample);
-        sampled++;
-      }
-    }
-    return sampled ? sum / sampled : 0;
-  });
-  // Mean magnitude distinguishes phrases even when each contains a loud
-  // transient. Keep the noise floor of an otherwise silent memo quiet.
-  const max = Math.max(128, ...peaks);
-  return peaks.map(peak => Math.sqrt(peak / max));
 }
 
 export function useVoiceMeter(io: { recordingLevel(): Promise<number> }, active: boolean, paused: boolean) {
@@ -93,12 +66,30 @@ export function useVoiceMeter(io: { recordingLevel(): Promise<number> }, active:
   return active ? bars : [];
 }
 
+export type VoicePeek = (active: () => boolean) => Promise<number[] | undefined>;
+
+// Sync can replace a message object without changing the recording. Keep the
+// reader stable through such refreshes, but react to new loader capabilities.
+export function useVoicePeek(message: Message, visible: boolean) {
+  const { loadVoiceWaveform, readCachedVoice } = useChat();
+  const enabled = useContext(VoicePreviewsEnabled);
+  const latest = useRef(message);
+  useLayoutEffect(() => { latest.current = message; }, [message]);
+  const peek: VoicePeek = useCallback(async active => {
+    if (loadVoiceWaveform) return loadVoiceWaveform(latest.current, active);
+    const data = await readCachedVoice?.(latest.current);
+    return data ? memoPeaks(data) : undefined;
+  }, [loadVoiceWaveform, readCachedVoice]);
+  return enabled && visible && message.attachment?.kind === 'voice' ? peek : undefined;
+}
+
 type MemoState = 'idle' | 'loading' | 'playing' | 'paused';
 type Options = {
   io: MemoPlayer;
+  voiceTranscript?: string;
   durationMs: number;
   load?: () => Promise<string>;
-  peek?: () => Promise<string | undefined>;
+  peek?: VoicePeek;
   identity?: string;
   blocked?: boolean;
   preview?: boolean;
@@ -112,24 +103,27 @@ export async function stopVoiceMemo() {
   await current?.stop();
 }
 
-export function useVoiceMemo({ io, durationMs, load, peek, identity, blocked, preview }: Options) {
+export function useVoiceMemo({ io, durationMs, load, peek, identity, blocked, preview, voiceTranscript }: Options) {
   const [state, setState] = useState<MemoState>('idle');
   const [positionMs, setPosition] = useState(0);
   const [rate, setRate] = useState(1);
   const [bars, setBars] = useState<number[]>([]);
   const [error, setError] = useState('');
-  const [transcript, setTranscript] = useState('');
+  const [localTranscript, setLocalTranscript] = useState('');
+  const [transcriptionFailed, setTranscriptionFailed] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [canTranscribe, setCanTranscribe] = useState(false);
   const owned = useRef<Owner | undefined>(undefined);
   const revision = useRef(0);
   const seeking = useRef<Promise<void> | undefined>(undefined);
   const seekGeneration = useRef(0);
-  const local = useRef(preview ? load : peek);
   const loader = useRef(load);
   const stop = useCallback(async () => { await owned.current?.stop() }, []);
   const duration = Math.max(1, durationMs);
-  const eligible = Boolean(load && !preview);
+  const shared = preview ? undefined : voiceTranscript;
+  const transcript = shared || localTranscript;
+  const eligible = Boolean(load && !preview && !transcript);
+  const recognizing = useRef<object | undefined>(undefined);
 
   const [source, setSource] = useState({ identity, preview, duration });
   if (source.identity !== identity || source.preview !== preview || source.duration !== duration) {
@@ -139,25 +133,45 @@ export function useVoiceMemo({ io, durationMs, load, peek, identity, blocked, pr
     setRate(1);
     setBars([]);
     setError('');
-    setTranscript('');
+    setLocalTranscript('');
+    setTranscriptionFailed(false);
     setTranscribing(false);
   }
 
   useLayoutEffect(() => {
     loader.current = load;
-    local.current = preview ? load : peek;
-  }, [load, peek, preview]);
+  }, [load]);
   useLayoutEffect(() => {
     const id = ++revision.current;
-    void local.current?.().then(data => {
+    if (preview) void loader.current?.().then(data => {
       if (data && revision.current === id) setBars(memoPeaks(data));
     }).catch(() => {});
     return () => { revision.current = id + 1; void stop() };
   }, [identity, preview, duration, stop]);
 
+  // Visibility and connection changes can retry a cold preview without
+  // replacing the player, losing its position, or starting playback.
+  useEffect(() => {
+    if (!peek || preview || bars.length) return;
+    let active = true;
+    void peek(() => active).then(levels => {
+      if (active && levels?.length) setBars(levels);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [peek, preview, bars.length, identity, duration]);
+
   useLayoutEffect(() => {
     if (blocked) void stop();
   }, [blocked, stop]);
+
+  // A sync can satisfy the row during either download or recognition. Do
+  // not invalidate playback, its seek position or the audio load revision.
+  if (shared && (localTranscript || transcriptionFailed || transcribing)) {
+    setLocalTranscript('');
+    setTranscriptionFailed(false);
+    setTranscribing(false);
+  }
+  useLayoutEffect(() => () => { recognizing.current = undefined }, [identity, preview, duration, shared]);
 
   useEffect(() => {
     if (!eligible) return;
@@ -274,25 +288,29 @@ export function useVoiceMemo({ io, durationMs, load, peek, identity, blocked, pr
   }
 
   async function transcribe() {
-    if (blocked || !canTranscribe || transcribing || !load || transcript) return;
-    const id = revision.current;
+    if (blocked || !canTranscribe || recognizing.current || !load || !eligible) return;
+    const request = recognizing.current = {};
     setTranscribing(true);
+    setTranscriptionFailed(false);
     setError('');
     try {
       const data = await load();
-      if (revision.current !== id) return;
+      if (recognizing.current !== request) return;
       if (!bars.length) setBars(memoPeaks(data));
-      const text = (await io.transcribeVoice(data)).trim();
-      if (!text) throw new Error();
-      if (revision.current === id) setTranscript(text);
+      const text = await transcribeMemo(io, data);
+      if (recognizing.current === request) setLocalTranscript(text);
     } catch {
-      if (revision.current === id) setError('Couldn’t transcribe on this device.');
+      if (recognizing.current === request) setTranscriptionFailed(true);
     } finally {
-      if (revision.current === id) setTranscribing(false);
+      if (recognizing.current === request) {
+        recognizing.current = undefined;
+        setTranscribing(false);
+      }
     }
   }
 
   return { state, positionMs, progress: positionMs / duration, bars, rate,
     toggle, seek, setRate: changeRate, stop, canTranscribe: eligible && canTranscribe,
-    transcribing, transcript, transcribe, error };
+    transcribing, transcript, transcribe, transcriptLabel: shared ? 'Auto transcript · Shared' : 'Auto transcript · Only on this device',
+    error: error || (transcriptionFailed && !transcript ? 'Couldn’t transcribe on this device.' : '') };
 }
