@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Switch, Text, TextInput, type TextProps, type TextStyle, useWindowDimensions, View } from 'react-native';
 
 import { colorsById, useAppearance } from '../appearance';
 import { botImageSize, linkHost, type BotBlock } from '../botBlock';
@@ -8,6 +8,12 @@ import { useBotChart, useBotBlocks, useBotFormKey, type BotBlocksProps, type Bot
 const desktop = String(Platform.OS) === 'macos';
 type Context = { form: BotForm; c: (typeof colorsById)[keyof typeof colorsById] };
 type Item = { block: BotBlock; path: string };
+
+// RN macOS extends mobile's cursor values with AppKit's I-beam.
+const textCursor = desktop ? { cursor: 'text' as TextStyle['cursor'] } : undefined;
+function Readable({ style, ...props }: TextProps) {
+  return <Text {...props} selectable style={[style, textCursor]} />;
+}
 
 export function BotBlocks(props: BotBlocksProps) {
   const key = useBotFormKey(props.blocks);
@@ -54,17 +60,17 @@ function Block({ block, path, form, c }: Item & Context) {
       </View>;
     }
     case 'text':
-      return <Text accessibilityRole={block.style === 'title' ? 'header' : undefined} style={[
+      return <Readable accessibilityRole={block.style === 'title' ? 'header' : undefined} style={[
         body, block.style === 'title' && s.title, block.style === 'caption' && label,
         block.style === 'error' && { color: c.error }, block.style === 'success' && { color: c.online },
-      ]}>{block.text}</Text>;
+      ]}>{block.text}</Readable>;
     case 'divider':
       return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line }} />;
     case 'metric':
       return <View style={[s.panel, { backgroundColor: c.panel, borderColor: c.line }]}>
-        <Text style={label}>{block.label}</Text>
-        <Text style={[s.number, { color: c.text }]}>{block.value}</Text>
-        {block.detail && <Text style={label}>{block.detail}</Text>}
+        <Readable style={label}>{block.label}</Readable>
+        <Readable style={[s.number, { color: c.text }]}>{block.value}</Readable>
+        {block.detail && <Readable style={label}>{block.detail}</Readable>}
       </View>;
     case 'chart':
       return <Chart block={block} c={c} />;
@@ -73,8 +79,8 @@ function Block({ block, path, form, c }: Item & Context) {
       return <View accessible accessibilityRole="progressbar" accessibilityLabel={block.label}
         accessibilityValue={{ min: 0, max: 100, now: percent }} style={s.field}>
         <View style={s.axis}>
-          <Text style={[body, s.shrink]}>{block.label}</Text>
-          <Text style={[s.label, { color: c.primary }]}>{percent}%</Text>
+          <Readable style={[body, s.shrink]}>{block.label}</Readable>
+          <Readable style={[s.label, { color: c.primary }]}>{percent}%</Readable>
         </View>
         <View style={[s.track, { backgroundColor: c.line }]}>
           <View style={[s.track, { backgroundColor: c.primary, width: `${percent}%` }]} />
@@ -83,28 +89,28 @@ function Block({ block, path, form, c }: Item & Context) {
     }
     case 'input':
       return <View style={s.field}>
-        <Text style={label}>{block.label}{block.required ? ' *' : ''}</Text>
+        <Readable style={label}>{block.label}{block.required ? ' *' : ''}</Readable>
         <TextInput editable={!form.blocked} accessibilityLabel={block.label + (block.required ? ', required' : '')}
           value={form.values.get(block.id) ?? ''} onChangeText={v => form.set(block.id, v)}
           placeholder={block.placeholder} placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false}
-          style={[s.input, { backgroundColor: c.background, borderColor: c.line, color: c.text }]} />
+          style={[s.input, textCursor, { backgroundColor: c.background, borderColor: c.line, color: c.text }]} />
       </View>;
     case 'toggle':
       return <View style={s.axis}>
-        <Text style={[body, s.shrink]}>{block.label}</Text>
-        <Switch accessibilityLabel={block.label} disabled={form.blocked} value={form.values.get(block.id) === 'true'}
+        <Readable style={[body, s.shrink]}>{block.label}</Readable>
+        <Switch style={!form.blocked && s.hand} accessibilityLabel={block.label} disabled={form.blocked} value={form.values.get(block.id) === 'true'}
           onValueChange={v => form.set(block.id, String(v))} trackColor={{ true: c.primary }} />
       </View>;
     case 'choice':
       return <View style={s.field}>
-        <Text style={label}>{block.label}</Text>
+        <Readable style={label}>{block.label}</Readable>
         <View style={s.wrap}>
           {block.options.map(option => {
             const selected = option.id === form.values.get(block.id);
             return <Pressable key={option.id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: form.blocked }}
               accessibilityLabel={block.label + ', ' + option.label} focusable={!form.blocked} disabled={form.blocked}
               onPress={() => form.set(block.id, option.id)}
-              style={({ pressed }) => [s.control, s.item, { backgroundColor: selected ? c.primary : c.panel,
+              style={({ pressed }) => [s.control, !form.blocked && s.hand, s.item, { backgroundColor: selected ? c.primary : c.panel,
                 borderColor: selected ? c.primary : c.line, opacity: pressed ? 0.7 : 1 }]}>
               <Text style={[s.action, { color: selected ? c.onPrimary : c.text }]}>{option.label}</Text>
             </Pressable>;
@@ -119,18 +125,18 @@ function Block({ block, path, form, c }: Item & Context) {
       const ink = primary ? c.onPrimary : danger ? c.error : c.primary;
       const busy = form.busy === path;
       return <View style={[s.field, s.grow]}>
-        {confirming && <Text accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Text>}
+        {confirming && <Readable accessibilityRole="alert" style={body}>{block.confirm ?? block.label + '?'}</Readable>}
         <Pressable accessibilityRole={block.type === 'button' ? 'button' : 'link'} accessibilityState={{ disabled, busy }}
           disabled={disabled} focusable={!disabled} onPress={() => void form.press(path, block)}
-          style={({ pressed }) => [s.control, s.grow, { backgroundColor: primary ? c.primary : c.panel,
+          style={({ pressed }) => [s.control, !disabled && s.hand, s.grow, { backgroundColor: primary ? c.primary : c.panel,
             borderColor: primary ? c.primary : c.line, opacity: busy ? 1 : disabled ? 0.5 : pressed ? 0.7 : 1 }]}>
           <Text style={[s.action, { color: ink, opacity: busy ? 0 : 1 }]}>{block.label}{block.type === 'link' && '\u00a0↗'}</Text>
           {busy && <ActivityIndicator style={StyleSheet.absoluteFill} color={ink} />}
           {block.type === 'link' && <Text style={[label, { textAlign: 'center' }]}>{linkHost(block.url)}</Text>}
         </Pressable>
         {confirming && <Pressable disabled={disabled} focusable={!disabled} accessibilityRole="button" onPress={form.cancel}
-          style={({ pressed }) => [s.control, { borderWidth: 0 }, pressed && { backgroundColor: c.surface }]}><Text style={[s.action, { color: c.text }]}>Cancel</Text></Pressable>}
-        {form.issue?.path === path && <Text accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Text>}
+          style={({ pressed }) => [s.control, !disabled && s.hand, { borderWidth: 0 }, pressed && { backgroundColor: c.surface }]}><Text style={[s.action, { color: c.text }]}>Cancel</Text></Pressable>}
+        {form.issue?.path === path && <Readable accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Readable>}
       </View>;
     }
   }
@@ -141,11 +147,11 @@ function Picture({ raw, alt, c, layout }: {
 }) {
   const size = React.useMemo(() => botImageSize(raw), [raw]);
   const [failed, setFailed] = React.useState<string>();
-  if (!size || failed === raw) return alt ? <Text style={[s.body, { color: c.muted }]}>{alt}</Text> : null;
+  if (!size || failed === raw) return alt ? <Readable style={[s.body, { color: c.muted }]}>{alt}</Readable> : null;
   const ratio = layout === 'lead' ? 16 / 9 : layout === 'thumb' ? 4 / 3 : size.width / size.height;
   return <Image accessible={!!alt} accessibilityLabel={alt} fadeDuration={0}
     source={{ uri: 'data:image/jpeg;base64,' + raw }} resizeMode={layout ? 'cover' : 'contain'}
-    onError={() => setFailed(raw)} style={[layout === 'thumb' ? s.thumbnail : s.photo, layout === 'lead' && s.lead,
+    onError={() => setFailed(raw)} style={[s.photo, layout === 'thumb' && s.thumbArt, layout === 'lead' && s.lead,
       { aspectRatio: ratio, backgroundColor: c.panel }]} />;
 }
 
@@ -153,29 +159,37 @@ function Article({ block, path, c, form }: Context & { block: Extract<BotBlock, 
   const { featured, image, title, source, description, url } = block;
   const host = linkHost(url);
   const hero = !!(featured && image);
-  const layout = hero ? s.hero : undefined;
-  const content = <>
-    {hero && <View style={s.leadFrame}><Picture raw={image} layout="lead" c={c} /></View>}
+  const open = host && url ? () => void form.press(path, { type: 'link', label: title, url }) : undefined;
+  const art = image && <Picture raw={image} layout={featured ? 'lead' : 'thumb'} c={c} />;
+  const frame = featured ? s.leadFrame : s.thumbnail;
+  const photo = art && (open ?
+    <Pressable accessible={false} focusable={false} disabled={form.blocked} onPress={open}
+      style={({ pressed }) => [frame, !form.blocked && s.hand, pressed && s.pressed]}>{art}</Pressable>
+    : <View style={frame}>{art}</View>);
+
+  // The text owns its selection gestures. Only the photo and explicit
+  // destination open the URL, so releasing a drag cannot launch a link.
+  return <View style={hero ? s.hero : undefined}>
+    {featured && photo}
     <View style={[s.storyRow, hero && s.leadCopy]}>
       <View style={s.storyText}>
-        <Text numberOfLines={2} style={[s.byline, { color: c.primary }]}>{source}</Text>
-        <Text accessibilityRole="header" numberOfLines={url ? (featured ? 5 : 4) : undefined}
-          style={[featured ? s.headline : s.storyTitle, { color: c.text }]}>{title}</Text>
-        {description && <Text numberOfLines={url ? (featured ? 3 : 2) : undefined}
-          style={[s.summary, { color: c.muted }]}>{description}</Text>}
-        {host && <Text style={[s.domain, { color: c.muted }]}>{host} ↗</Text>}
+        <Readable numberOfLines={2} style={[s.byline, { color: c.primary }]}>{source}</Readable>
+        <Readable accessibilityRole="header" numberOfLines={url ? (featured ? 5 : 4) : undefined}
+          style={[featured ? s.headline : s.storyTitle, { color: c.text }]}>{title}</Readable>
+        {description && <Readable numberOfLines={url ? (featured ? 3 : 2) : undefined}
+          style={[s.summary, { color: c.muted }]}>{description}</Readable>}
+        {open && <Pressable accessibilityRole="link" accessibilityLabel={['Read article', title, host].join(', ')}
+          accessibilityState={{ disabled: form.blocked, busy: form.busy === path }}
+          disabled={form.blocked} focusable={!form.blocked} onPress={open}
+          style={({ pressed }) => [s.destination, !form.blocked && s.hand, pressed && s.pressed]}>
+          <Text style={[s.domain, { color: c.muted }]}>
+            <Text style={{ color: c.primary, fontWeight: '600' }}>Read article ↗</Text> · {host}
+          </Text>
+        </Pressable>}
+        {form.issue?.path === path && <Readable accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Readable>}
       </View>
-      {!featured && image && <Picture raw={image} layout="thumb" c={c} />}
+      {!featured && photo}
     </View>
-  </>;
-  if (!url || !host) return <View style={layout}>{content}</View>;
-  return <View style={s.field}>
-    <Pressable accessibilityRole="link" accessibilityLabel={[source, title, description, host].filter(Boolean).join(', ')}
-      accessibilityState={{ disabled: form.blocked, busy: form.busy === path }}
-      disabled={form.blocked} focusable={!form.blocked}
-      onPress={() => void form.press(path, { type: 'link', label: title, url })}
-      style={({ pressed }) => [layout, pressed && { opacity: 0.65 }]}>{content}</Pressable>
-    {form.issue?.path === path && <Text accessibilityRole="alert" style={{ color: c.error }}>{form.issue.message}</Text>}
   </View>;
 }
 
@@ -184,7 +198,7 @@ function Section({ block, path, form, c }: Context & { block: Extract<BotBlock, 
   return <View style={s.field}>
     <Pressable focusable accessibilityRole="button" accessibilityLabel={block.label} accessibilityState={{ expanded: open }}
       onPress={() => { form.cancel(); setOpen(!open); }}
-      style={({ pressed }) => [s.axis, s.section, { opacity: pressed ? 0.7 : 1 }]}>
+      style={({ pressed }) => [s.axis, s.section, s.hand, { opacity: pressed ? 0.7 : 1 }]}>
       <Text style={[s.body, s.shrink, { fontWeight: '600', color: c.text }]}>{block.label}</Text>
       <View style={[s.chevron, { borderColor: c.muted, transform: [{ rotate: open ? '135deg' : '45deg' }] }]} />
     </Pressable>
@@ -198,8 +212,8 @@ function Chart({ block, c }: { block: Extract<BotBlock, { type: 'chart' }>; c: C
   const { fontScale } = useWindowDimensions();
   return <View style={[s.panel, { backgroundColor: c.panel, borderColor: c.line }]}>
     <View style={[s.axis, { flexWrap: 'wrap' }]}>
-      <Text style={[s.label, { color: c.muted }]}>{block.label}</Text>
-      <Text style={[s.label, { color: c.primary, fontWeight: '600' }]}>{bars[selected].title}</Text>
+      <Readable style={[s.label, { color: c.muted }]}>{block.label}</Readable>
+      <Readable style={[s.label, { color: c.primary, fontWeight: '600' }]}>{bars[selected].title}</Readable>
     </View>
     <View style={[s.plot, { gap }]} onLayout={e => setWidth(e.nativeEvent.layout.width / (fontScale || 1))}>
       <View style={{ position: 'absolute', top: 90 * (1 - baseline / 100), width: '100%', height: 1, backgroundColor: c.line }} />
@@ -214,8 +228,8 @@ function Chart({ block, c }: { block: Extract<BotBlock, { type: 'chart' }>; c: C
       </Pressable>)}
     </View>
     {!captions && !!block.labels && bars.length > 1 && <View style={s.axis}>
-      <Text style={[s.shrink, s.label, { color: c.muted }]}>{bars[0].caption}</Text>
-      <Text style={[s.shrink, s.label, { textAlign: 'right', color: c.muted }]}>{bars[bars.length - 1].caption}</Text>
+      <Readable style={[s.shrink, s.label, { color: c.muted }]}>{bars[0].caption}</Readable>
+      <Readable style={[s.shrink, s.label, { textAlign: 'right', color: c.muted }]}>{bars[bars.length - 1].caption}</Readable>
     </View>}
   </View>;
 }
@@ -236,7 +250,11 @@ const s = StyleSheet.create({
   headline: { fontSize: desktop ? 22 : 24, lineHeight: desktop ? 26 : 29, fontWeight: '700', letterSpacing: desktop ? 0 : -0.35 },
   storyTitle: { fontSize: desktop ? 16 : 17, lineHeight: desktop ? 20 : 22, fontWeight: '600', letterSpacing: desktop ? 0 : -0.2 },
   summary: { fontSize: desktop ? 14 : 15, lineHeight: desktop ? 19 : 20 },
-  domain: { fontSize: 12, lineHeight: 16, marginTop: 2 },
+  thumbArt: { borderRadius: 10 },
+  hand: { cursor: 'pointer' },
+  pressed: { opacity: 0.65 },
+  destination: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: desktop ? 24 : 40 },
+  domain: { fontSize: desktop ? 12 : 13, lineHeight: desktop ? 16 : 18 },
   grow: { flexGrow: 1 },
   section: { minHeight: desktop ? 32 : 44, paddingRight: 6 },
   chevron: { width: 8, height: 8, borderRightWidth: 2, borderTopWidth: 2 },
@@ -254,7 +272,7 @@ const s = StyleSheet.create({
   title: { fontSize: desktop ? 18 : 20, lineHeight: desktop ? 23 : 25, fontWeight: '700', letterSpacing: -0.35 },
   number: { fontSize: desktop ? 21 : 23, fontWeight: '700', letterSpacing: -0.45, fontVariant: ['tabular-nums'] },
   plot: { marginTop: 6, flexDirection: 'row' },
-  column: { flex: 1, gap: 6, alignItems: 'center' },
+  column: { cursor: 'pointer', flex: 1, gap: 6, alignItems: 'center' },
   bar: { width: '100%', maxWidth: 36, height: 90 },
   tick: { fontSize: 11, fontWeight: '500' },
   track: { height: 7, borderRadius: 4 },

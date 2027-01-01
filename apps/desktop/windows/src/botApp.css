@@ -152,3 +152,4 @@
   background: var(--text); color: var(--background);
 }
 .win-sheet > .bot-toast { position: absolute; }
+.chat-head:has(+ .bot-app) > button:enabled { cursor: pointer; }

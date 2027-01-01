@@ -114,7 +114,7 @@ Some bots open directly into an app. Other bots offer a page beside **Chat**. Op
 
 When an app offers a **…** menu, open it to find actions for that page. In a feed reader, for example, choose **Add feed**, enter a feed or website address and choose **Subscribe**. Open **Subscriptions** to check a feed that stopped updating, pause its alerts or unsubscribe. Your subscriptions follow you across devices. Opening the menu or typing an address stays on this device until you submit it.
 
-Select a story to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
+You can select and copy a story’s headline or summary. Choose **Read article** or its photo to open the publisher’s link. Pepper displays the photo supplied by the bot without contacting the publisher from your device. The bot can fetch public pages to prepare previews.
 
 When a bot asks for input, check which bot is asking and what you’re sending. Cancel closes the prompt without submitting. A confirmation or error from the bot appears on the device you used. If you lose the connection before a reply arrives, check the app before you try again.
 

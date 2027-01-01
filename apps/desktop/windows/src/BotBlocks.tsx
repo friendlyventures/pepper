@@ -98,23 +98,28 @@ function Article({ block, path, form }: {
 }) {
   const { title, description, image, source, url, featured } = block;
   const host = linkHost(url);
-  const content = <>
-    {featured && image && <Picture raw={image} layout="lead" />}
-    <span className="bb-story-row">
-      <span className="bb-story-text">
-        <span dir="auto" className="bb-byline">{source}</span>
-        <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}>{title}</strong>
-        {description && <span dir="auto" className="bb-summary">{description}</span>}
-        {host && <span dir="ltr" className="bb-domain">{host} ↗</span>}
-      </span>
-      {!featured && image && <Picture raw={image} layout="thumb" />}
-    </span>
-  </>;
+  // Keep the copyable text out of both links. Selecting a headline, even
+  // across a line break, must never activate the external navigation.
+  const open = host && url ? () => void form.press(path, { type: 'link', label: title, url }) : undefined;
+  const photo = image && <Picture raw={image} layout={featured ? 'lead' : 'thumb'} />;
+  const picture = photo && (open ? <button type="button" role="link" className="bb-photo"
+    aria-label={'Read article: ' + title + ' · ' + host} onClick={open} disabled={form.blocked}>{photo}</button> : photo);
   return <div className="bb-story">
-    {host && url ? <button role="link" type="button" className="bb-story-link" disabled={form.blocked}
-      aria-busy={form.busy === path} onClick={() => void form.press(path, { type: 'link', label: title, url })}>
-      {content}
-    </button> : <div>{content}</div>}
+    <div className={open ? 'bb-linked' : undefined}>
+      {featured && picture}
+      <div className="bb-story-row">
+        <div className="bb-story-text">
+          <span dir="auto" className="bb-byline">{source}</span>
+          <strong dir="auto" className={featured ? 'bb-headline' : 'bb-story-title'}>{title}</strong>
+          {description && <span dir="auto" className="bb-summary">{description}</span>}
+          {open && <button type="button" role="link" className="bb-story-link" dir="ltr" onClick={open}
+            disabled={form.blocked} aria-busy={form.busy === path}>
+            Read article ↗ <span>· {host}</span>
+          </button>}
+        </div>
+        {!featured && picture}
+      </div>
+    </div>
     {form.issue?.path === path && <div role="alert" className="bb-error">{form.issue.message}</div>}
   </div>;
 }
