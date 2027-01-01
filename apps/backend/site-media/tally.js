@@ -7,7 +7,7 @@
   const checkboxes = all('fieldset input');
   const vote = select('[data-vote]');
   const close = select('[data-close]');
-  const confirm = select('dialog');
+  const confirm = select('.tally-stage dialog');
   const form = select('.tally-private form');
   const submit = form.querySelector('[type=submit]');
   const ballots = new Map();
