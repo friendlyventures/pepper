@@ -1,12 +1,12 @@
 import type { useRequestReplies } from '../../shared/useRequestReplies';
 import { groupChoices } from '../../shared/botContacts';
 import { joinAudience } from '../../../mobile/profileBio';
-import { BotBadge, BotReview } from './Bots';
+import { BotBadge, BotReview, GroupUpdates } from './Bots';
 import { groupBotAccess } from '../../../mobile/bots';
 import { useGroupBots } from '../../../mobile/useGroupBots';
 import { Dialog } from './Dialog';
 import { PanelHeader, Sheet } from './Sheet';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Camera, Check, ChevronRight, Circle, X } from 'lucide-react';
 import { useChat } from '../../../mobile/chatContext';
 import { maxMembers, useGroupDetails } from '../../shared/useGroupDetails';
@@ -67,7 +67,6 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
   const [picked, setPicked] = useState<string[]>([]);
   const picks = useGroupBots(chat, !existing);
   const { review } = picks;
-  const updatesHint = useId();
   const form = useRef<HTMLFormElement>(null);
   // Create stays in the header while the error and recovery action scroll with the form.
   const issue = !existing && !review && !!(feedback || picks.error);
@@ -79,11 +78,6 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
   const avatar = !existing && <Avatar person={draftGroupAvatar(chat.account, eligible, [...members, ...picks.ids], photo, title)} size={48}/>;
   // A native Escape can close a dialog even when its cancel event is not
   // cancelable. Give each step its own modal and keep the search above it.
-  if (botId && existing) return <Dialog key="review" className="win-add-members" aria-label="Add bot to group"
-    busy={botBusy} dismiss={() => setBotId(undefined)}>
-    <BotReview id={botId} group={existing.id} setBusy={setBotBusy}
-      cancel={() => setBotId(undefined)} done={() => done(existing.id)} />
-  </Dialog>;
   const name = title.trim();
   const invalid = !!name && !validDisplayName(name);
   const valid = !working && !review && !picks.error && count <= maxMembers && !invalid &&
@@ -124,7 +118,7 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
     </button>;
   }
   const heading = existing ? 'Add members' : 'New group';
-  return <Sheet title={heading} busy={working} dismiss={review?.cancel ?? cancel}>
+  return <Sheet title={heading} busy={working || botBusy} dismiss={botId ? () => setBotId(undefined) : review?.cancel ?? cancel}>
     <PanelHeader title={heading} back={nested} dismiss={cancel} busy={working} action={
       <button form="win-group-editor" className="win-action primary" disabled={!valid}>{existing ? 'Invite' : 'Create'}</button>
     } />
@@ -194,6 +188,11 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
         </div>
       </form>
     </div>
+    {botId && existing && <Dialog key="review" className="win-add-members" aria-label="Add bot to group"
+      busy={botBusy} dismiss={() => setBotId(undefined)}>
+      <BotReview id={botId} group={existing.id} setBusy={setBotBusy}
+        cancel={() => setBotId(undefined)} done={() => done(existing.id)} />
+    </Dialog>}
     {review && <Dialog data-glass="panel" aria-label={review.title} dismiss={review.cancel}>
       <div className="win-form win-bot-review win-group-bot-review">
         <div className="win-group-row">
@@ -201,11 +200,7 @@ export function GroupPicker({ actions, cancel, done, existing, nested }: {
           <h2 tabIndex={-1} data-initial-focus>{review.title}</h2>
         </div>
         <p role={review.stale ? 'alert' : undefined}>{review.explanation}</p>
-        {review.canAllowUpdates && !review.stale && <label className="win-setting-row">
-          <span className="win-setting-detail">Allow updates<small id={updatesHint}>{review.updatesHint}</small></span>
-          <input type="checkbox" role="switch" aria-label="Allow updates" aria-describedby={updatesHint}
-            checked={review.allowUpdates} onChange={e => review.setUpdates(e.target.checked)}/>
-        </label>}
+        {review.canAllowUpdates && !review.stale && <GroupUpdates review={review} />}
         <div className="win-buttons">
           <button type="button" className="win-action" onClick={review.cancel}>Cancel</button>
           <button type="button" className="win-action primary" disabled={review.stale} onClick={review.confirm}>{review.confirmLabel}</button>

@@ -1,4 +1,5 @@
 import { AppSettings } from './BotApp';
+import { GroupUpdates } from './GroupUpdates';
 import { BotProfile, useBotBack } from '../../shared/native/Bots';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, FlatList, Image, NativeModules, ScrollView, StyleSheet, Text, View, type ViewToken } from 'react-native';
@@ -286,7 +287,7 @@ export function ChatProfile({ peer, active, back, open, reduceMotion, children, 
         <Note>Bio</Note>
         <Text selectable style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>{page.bio}</Text>
       </View>}
-      {peer.bot && <BotProfile chat={chat} person={peer} groupId={groupId} c={c} Button={Button} edit={editor?.start} />}
+      {peer.bot && <BotProfile chat={chat} Updates={GroupUpdates} person={peer} groupId={groupId} c={c} Button={Button} edit={editor?.start} />}
       {member && groupId && message && !peer.bot &&
         <GroupConnection key={groupId + ':' + peer.id} peer={peer} groupId={groupId} message={message} />}
       {appOnly || limited ? null : loading ? <ActivityIndicator color={c.muted} /> : categories.map(({ kind, label }) => {

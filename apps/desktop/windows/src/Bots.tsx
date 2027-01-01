@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
-import { reviewPair, sameReview } from '../../shared/botContacts';
-import { botProfileAccess, botReview, botSendError, botStatus, canAddBot, groupBotAccess } from '../../../mobile/bots';
+import { useId, useRef, useState } from 'react';
+import { reviewPair } from '../../shared/botContacts';
+import { botInviteRestriction, botProfileAccess, botReview, botSendError, botStatus, canAddBot, groupBotAccess } from '../../../mobile/bots';
 import { useChat } from '../../../mobile/chatContext';
+import { useBotInvite } from '../../../mobile/useBotInvite';
 import { useBotPosting } from '../../../mobile/useBotPosting';
 import type { Message, Person } from '../../../mobile/model';
 import { Avatar } from './Avatar';
@@ -30,6 +31,17 @@ export function BotIntro({ person }: { person: Person }) {
   </div>;
 }
 
+export function GroupUpdates({ review }: {
+  review: Pick<ReturnType<typeof useBotInvite>, 'allowUpdates' | 'setUpdates' | 'updatesHint'>;
+}) {
+  const updatesHint = useId();
+  return <label className="win-setting-row">
+    <span className="win-setting-detail">Allow updates<small id={updatesHint}>{review.updatesHint}</small></span>
+    <input type="checkbox" role="switch" aria-label="Allow updates" aria-describedby={updatesHint}
+      checked={review.allowUpdates} onChange={e => review.setUpdates(e.target.checked)}/>
+  </label>;
+}
+
 export function BotReview({ id, group, cancel, done, setBusy }: {
   id: string; group: string; cancel: () => void; done: () => void; setBusy?: (busy: boolean) => void;
 }) {
@@ -39,7 +51,8 @@ export function BotReview({ id, group, cancel, done, setBusy }: {
   // An operator or authorization change invalidates consent, even while the review is open.
   const pair = reviewPair(chat, id, group);
   const [choice] = useState(pair);
-  const eligible = !!choice && sameReview(choice, pair);
+  const review = useBotInvite(chat, choice);
+  const eligible = !!choice && review.eligible;
   function confirm() {
     const { bots } = chat;
     if (pending.current || working || !eligible || !bots) return;
@@ -47,7 +60,7 @@ export function BotReview({ id, group, cancel, done, setBusy }: {
     setBusy?.(true);
     void perform(async () => {
       try {
-        await bots.addToGroup(id, group);
+        await review.confirm();
         done();
         return '';
       } finally {
@@ -59,13 +72,13 @@ export function BotReview({ id, group, cancel, done, setBusy }: {
   return <div className="win-form win-bot-review">
     <h2>{working ? 'Adding bot…' : eligible ?
       <>Add <bdi>{choice.bot.name}</bdi> to <bdi>{choice.target.name}</bdi>?</> : 'Bot unavailable'}</h2>
-    {!working && <p>{eligible ? botReview(choice.bot, choice.target) : 'The bot or group changed. Go back and choose again.'}</p>}
-    {eligible && !working && <p>Everyone in the group will see that <bdi>{choice.bot.name}</bdi> joined.</p>}
+    {!working && <p role={eligible ? undefined : 'alert'}>{review.explanation}</p>}
+    {eligible && !working && review.canAllowUpdates && <GroupUpdates review={review} />}
     {feedback}
     <div className="win-buttons">
       <button className="win-action" type="button" data-initial-focus disabled={working} onClick={cancel}>Cancel</button>
       <button className="win-action primary" type="button" disabled={working || !eligible} onClick={confirm}>
-        {feedback ? 'Try again' : 'Add to group'}
+        {review.confirmLabel}
       </button>
     </div>
   </div>;
@@ -84,6 +97,7 @@ export function BotProfile({ person, groupId, edit }: { person: Person; groupId?
   if (!bot) return null;
   const saved = !!contact?.bot?.assigned && !contact.deleted && bot.status !== 'removed';
   const groups = saved && contact ? chat.contacts.filter(p => p.group && canAddBot(contact, p, chat.account.id)) : [];
+  const restriction = saved && contact && botInviteRestriction(contact, chat.contacts, chat.account.id);
   const blocked = !!bot.blocked;
   function close() {
     setTarget(undefined);
@@ -105,6 +119,7 @@ export function BotProfile({ person, groupId, edit }: { person: Person; groupId?
     <p>Operated by <bdi>{bot.operator}</bdi></p>
     {saved && <p>Added by your node admin</p>}
     <p>{botProfileAccess}</p>
+    {restriction && <p>{restriction}</p>}
     {added && <p role="status">Added to the group.</p>}
     {posting && <>
       <strong>{posting.status}</strong>

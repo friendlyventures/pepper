@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { reviewPair, sameReview } from '../botContacts';
-import { botProfileAccess, botReview, botSendError, botStatus, canAddBot, groupBotAccess } from '../../../mobile/bots';
-import type { ChatsProps, Message, Person } from '../../../mobile/model';
+import { reviewPair } from '../botContacts';
+import { botInviteRestriction, botProfileAccess, botReview, botSendError, botStatus, canAddBot, groupBotAccess } from '../../../mobile/bots';
+import { GroupCreationError, type ChatsProps, type Message, type Person } from '../../../mobile/model';
+import { useBotInvite } from '../../../mobile/useBotInvite';
 import { useBotPosting } from '../../../mobile/useBotPosting';
 
 type Colors = { primary: string; text: string; muted: string; selection: string; error: string };
@@ -21,6 +22,9 @@ export function useBotBack(cancel?: () => void) {
 }
 
 type Controls = {
+  Updates: React.ComponentType<{
+    review: Pick<ReturnType<typeof useBotInvite>, 'allowUpdates' | 'setUpdates' | 'updatesHint'>;
+  }>;
   Button: React.ComponentType<{
     label: string; onPress: () => void; disabled?: boolean; danger?: boolean; primary?: boolean;
   }>;
@@ -63,14 +67,15 @@ type Review = Controls & {
 
 // If the operator, bot or group changes under an open review, require
 // a new choice. A live status change alone doesn’t invalidate consent.
-export function BotReview({ chat, id, group, c, Button, cancel, done, setBusy }: Review) {
+export function BotReview({ chat, id, group, c, Button, Updates, cancel, done, setBusy }: Review) {
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const pending = useRef(false);
   useBotBack(() => { if (!pending.current) cancel(); });
   const pair = reviewPair(chat, id, group);
   const [choice] = useState(pair);
-  const eligible = !!choice && sameReview(choice, pair);
+  const review = useBotInvite(chat, choice);
+  const eligible = !!choice && review.eligible;
   async function confirm() {
     if (!eligible || pending.current || !chat.bots) return;
     pending.current = true;
@@ -78,10 +83,10 @@ export function BotReview({ chat, id, group, c, Button, cancel, done, setBusy }:
     setWorking(true);
     setError('');
     try {
-      await chat.bots.addToGroup(id, group);
+      await review.confirm();
       done();
     } catch (cause) {
-      setError(cause instanceof Error && cause.message || 'Couldn’t add the bot. Please try again.');
+      setError(cause instanceof GroupCreationError ? cause.message : 'Couldn’t add the bot. Please try again.');
     } finally {
       setWorking(false);
       setBusy?.(false);
@@ -92,19 +97,19 @@ export function BotReview({ chat, id, group, c, Button, cancel, done, setBusy }:
     <Text accessibilityRole="header" style={{ color: c.text, fontWeight: '600', fontSize: 16 }}>
       {working ? 'Adding bot…' : eligible ? 'Add ' + choice.bot.name + ' to ' + choice.target.name + '?' : 'Bot unavailable'}
     </Text>
-    {!working && <Text style={{ color: c.muted }}>
-      {eligible ? botReview(choice.bot, choice.target) : 'The bot or group changed. Please go back and choose again.'}
+    {!working && <Text accessibilityRole={eligible ? undefined : 'alert'} style={{ color: eligible ? c.muted : c.error }}>
+      {review.explanation}
     </Text>}
-    {eligible && !working && <Text style={{ color: c.muted }}>Everyone in the group will see that {choice.bot.name} joined.</Text>}
+    {eligible && !working && review.canAllowUpdates && <Updates review={review} />}
     {!!error && <Text accessibilityRole="alert" style={{ color: c.error }}>{error}</Text>}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
       <Button label="Cancel" disabled={working} onPress={cancel} />
-      <Button label={error ? 'Try again' : 'Add to group'} primary disabled={working || !eligible} onPress={confirm} />
+      <Button label={review.confirmLabel} primary disabled={working || !eligible} onPress={confirm} />
     </View>
   </View>;
 }
 
-export function BotProfile({ person, groupId, chat, c, Button, edit }: Controls & {
+export function BotProfile({ person, groupId, chat, c, Button, Updates, edit }: Controls & {
   person: Person; groupId?: string; chat: ChatsProps; edit?: () => void;
 }) {
   const [mode, setMode] = useState<'groups' | 'block'>();
@@ -118,6 +123,7 @@ export function BotProfile({ person, groupId, chat, c, Button, edit }: Controls 
   if (!bot) return null;
   const saved = !!contact?.bot?.assigned && !contact.deleted && bot.status !== 'removed';
   const eligible = saved && contact ? chat.contacts.filter(p => p.group && canAddBot(contact, p, chat.account.id)) : [];
+  const restriction = saved && contact && botInviteRestriction(contact, chat.contacts, chat.account.id);
   const blocked = !!bot.blocked;
   async function block() {
     if (working || !chat.bots || !saved) return;
@@ -140,6 +146,7 @@ export function BotProfile({ person, groupId, chat, c, Button, edit }: Controls 
     <Text style={{ color: c.muted }}>
       {botProfileAccess}
     </Text>
+    {!!restriction && <Text style={{ color: c.muted }}>{restriction}</Text>}
     {!!feedback && <Text accessibilityLiveRegion="polite" style={{ color: c.text }}>{feedback}</Text>}
     {posting && !mode && !posting.reviewing && <>
       <Text style={{ color: c.text, fontWeight: '600' }}>{posting.status}</Text>
@@ -151,7 +158,7 @@ export function BotProfile({ person, groupId, chat, c, Button, edit }: Controls 
       {!!posting.error && <Text accessibilityRole="alert" style={{ color: c.error }}>{posting.error}</Text>}
       <Button label={posting.busy ? 'Saving…' : posting.action} primary disabled={posting.busy} onPress={posting.confirm} />
       <Button label="Cancel" disabled={posting.busy} onPress={posting.cancel} />
-    </> : target ? <BotReview chat={chat} c={c} Button={Button} id={person.id} group={target}
+    </> : target ? <BotReview chat={chat} Updates={Updates} c={c} Button={Button} id={person.id} group={target}
       cancel={() => setTarget(undefined)} done={() => {
         setTarget(undefined);
         setMode(undefined);

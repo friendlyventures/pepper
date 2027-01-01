@@ -10,6 +10,7 @@ import { useGroupBots } from '../../../mobile/useGroupBots';
 import { MemberPresence } from '../../../mobile/MemberPresence';
 import type { GroupActions, Person } from '../../../mobile/model';
 import { validDisplayName } from '../../../mobile/pairing';
+import { GroupUpdates } from './GroupUpdates';
 import { PanelHeader } from './PanelHeader';
 import { useAction } from './Panels';
 import { Avatar, Button, Field, focusMacControl, Glyph, MacPressable, Note, s, useColors } from './ui';
@@ -25,6 +26,7 @@ export function GroupPicker(props: Picker) {
   const chat = useChat();
   const { account, messages } = chat;
   const [botId, setBotId] = useState<string>();
+  const [botBusy, setBotBusy] = useState(false);
   const { target, actions } = props;
   const [title, setTitle] = useState('');
   const [photo, setPhoto] = useState<string>();
@@ -48,7 +50,7 @@ export function GroupPicker(props: Picker) {
       focusMacControl(focus.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [reviewed, review?.stale]);
+  }, [reviewed, review?.stale, botId]);
   const choose = actions.canCreateGroupPhoto && NativeModules.PepperAttachments?.pickProfilePhoto;
   const avatar = !target && <Avatar person={draftGroupAvatar(account, choices, [...members, ...picks.ids], photo, title)} size={48} />;
   const section = picks.section(choices, query);
@@ -70,8 +72,9 @@ export function GroupPicker(props: Picker) {
     });
   }
   const close = () => {
-    if (working) return;
-    if (review) review.cancel();
+    if (working || botBusy) return;
+    if (botId) setBotId(undefined);
+    else if (review) review.cancel();
     else props.close();
   };
   function choiceRow(person: Person) {
@@ -82,8 +85,10 @@ export function GroupPicker(props: Picker) {
     const label = existingBot ? person.name + ', Bot' : detail ? person.name + ', ' + detail : person.name;
     function toggle() {
       if (!person.bot) setSelected(checked ? members.filter(id => id !== person.id) : [...members, person.id]);
-      else if (target) setBotId(person.id);
-      else {
+      else if (target) {
+        setReviewed({ id: person.id, y: scrollY.current });
+        setBotId(person.id);
+      } else {
         if (!checked) setReviewed({ id: person.id, y: scrollY.current });
         picks.toggle(person);
       }
@@ -114,17 +119,7 @@ export function GroupPicker(props: Picker) {
         </View>
         <Note error={review.stale}>{review.explanation}</Note>
         {review.canAllowUpdates && !review.stale &&
-          <MacPressable accessibilityRole="checkbox" accessibilityLabel="Allow updates" accessibilityHint={review.updatesHint}
-            accessibilityState={{ checked: review.allowUpdates }} focusable highlight={c.selection}
-            style={[s.row, { padding: 10, borderRadius: 10, backgroundColor: c.panel, cursor: 'pointer' }]}
-            onPress={() => review.setUpdates(!review.allowUpdates)}>
-            <Glyph name={review.allowUpdates ? 'checkmark.square.fill' : 'square'} size={17}
-              color={review.allowUpdates ? c.primary : c.muted} />
-            <View style={[s.fill, { gap: 3 }]}>
-              <Text style={[s.name, { color: c.text }]}>Allow updates</Text>
-              <Note>{review.updatesHint}</Note>
-            </View>
-          </MacPressable>}
+          <GroupUpdates review={review} />}
         <View style={[s.row, { justifyContent: 'flex-end', flexWrap: 'wrap' }]}>
           <Button label="Cancel" onPress={review.cancel} />
           <Button label={review.confirmLabel} primary disabled={review.stale} onPress={review.confirm} />
@@ -133,10 +128,10 @@ export function GroupPicker(props: Picker) {
     </ScrollView>
   </>;
   if (botId && props.target) return <>
-    <PanelHeader title="Add bot" back close={close} />
-    <ScrollView contentContainerStyle={[s.page, { justifyContent: 'flex-start' }]}>
-    <View style={s.form}>
-      <BotReview chat={chat} id={botId} group={props.target.id} Button={Button} c={c}
+    <PanelHeader title="Add bot" back close={close} disabled={botBusy} closeRef={focus} />
+    <ScrollView key="review" contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 4 }]}>
+    <View style={[s.form, { maxWidth: 420 }]}>
+      <BotReview chat={chat} Updates={GroupUpdates} setBusy={setBotBusy} id={botId} group={props.target.id} Button={Button} c={c}
         cancel={() => setBotId(undefined)} done={props.added} />
     </View>
     </ScrollView>
@@ -145,7 +140,7 @@ export function GroupPicker(props: Picker) {
     <PanelHeader title={target ? 'Add members' : 'New group'} back={props.back} close={close} disabled={working}
       action={<Button primary label={target ? 'Invite' : 'Create'} disabled={disabled} onPress={submit} />} />
     <ScrollView ref={list} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-      onScroll={hasBots ? e => { scrollY.current = e.nativeEvent.contentOffset.y; } : undefined}
+      onScroll={target || hasBots ? e => { scrollY.current = e.nativeEvent.contentOffset.y; } : undefined}
       contentContainerStyle={[s.page, { justifyContent: 'flex-start', paddingTop: 4 }]}>
     <View style={[s.form, { maxWidth: 420 }]}>
       {!target && <View style={s.row}>

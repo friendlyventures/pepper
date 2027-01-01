@@ -11,9 +11,8 @@ import { GroupCreationError, type GroupActions, type GroupInvite, type Person } 
 import { NodeError } from '../nodeApi';
 import { joinAudience } from '../profileBio';
 import { useGroupBots } from '../useGroupBots';
-import { SettingsSwitch } from './AppearancePicker';
 import { useAvatarPicker } from './AvatarCrop';
-import { BotGroupSheet } from './Bots';
+import { BotGroupSheet, GroupUpdates } from './Bots';
 import { SymbolView } from './symbols';
 import { themedStyles } from './theme';
 import { Avatar, noScrollIndicators } from './ui';
@@ -131,14 +130,7 @@ function CreationReview({ review }: { review: NonNullable<ReturnType<typeof useG
       <Text accessibilityRole={review.stale ? 'alert' : undefined} style={review.stale ? s.danger : base.copy}>
         {review.explanation}
       </Text>
-      {review.canAllowUpdates && !review.stale && <View style={s.row}>
-        <View style={s.flex}>
-          <Text style={base.title}>Allow updates</Text>
-          <Text style={base.note}>{review.updatesHint}</Text>
-        </View>
-        <SettingsSwitch accessibilityLabel="Allow updates" accessibilityHint={review.updatesHint}
-          testID="group-bot-updates" value={review.allowUpdates} onValueChange={review.setUpdates} />
-      </View>}
+      {review.canAllowUpdates && !review.stale && <GroupUpdates review={review} />}
       {!review.stale && <Pressable accessibilityRole="button" testID="group-bot-confirm" onPress={review.confirm}
         style={({ pressed }) => [s.primary, s.full, pressed && base.pressed]}>
         <Text style={[s.confirm, s.center]}>{review.confirmLabel}</Text>
