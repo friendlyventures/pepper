@@ -1,6 +1,23 @@
 // Published releases, newest UTC date first. See docs/changelog.md. Keep IDs stable.
 export const releases = [
   {
+    date: '2027-01-01', id: 'voice-message-tools',
+    builds: { ios: 'App update · Internal TestFlight 1.1.21 (40)', android: 'App update · Google Play internal 1.1.21 (30)', mac: '1.1.52', windows: '1.1.46', linux: '1.1.23' },
+    changes: [
+      'Reverse a swipe or catch a moving photo without the stack snapping back.',
+      'See the waveform before you press Play, even for recordings sent from another device.',
+      'Turn on Share voice transcripts in Settings → Chats to let a linked Apple device with a supported speech model transcribe new voice messages you send. People in the conversation can read and search the text. Both nodes need version 1.1.18 or later.',
+      'Send a voice message to a supported bot in a private chat. Review the recording before you send it. The bot receives the audio and can process it outside Pepper.',
+    ],
+  },
+  {
+    date: '2027-01-01', id: 'node-voice-messages', builds: { node: '1.1.18' },
+    changes: [
+      'Your node can store searchable transcripts when the sender opts in and show waveform previews before playback.',
+      'Under Manage node → Bots, select a bot, choose Edit access and enable My voice messages to let a bot receive recordings you send it directly. This permission starts off for every bot.',
+    ],
+  },
+  {
     date: '2027-01-01', id: 'copy-message-links',
     builds: { ios: '1.1.21 · Internal TestFlight build 40', android: '1.1.21 · Google Play internal build 30', mac: '1.1.51', windows: '1.1.45', linux: '1.1.22' },
     changes: [

@@ -169,3 +169,27 @@ if (video.requestVideoFrameCallback) {
   video.style.clipPath = silhouette(0);
   video.requestVideoFrameCallback(drawFrame);
 }
+
+// These examples only change the local page. They never contact a worker.
+const groceries = document.querySelector('.groceries');
+const items = [...groceries.querySelectorAll('button')];
+for (const item of items) {
+  item.disabled = false;
+  item.onclick = () => {
+    item.setAttribute('aria-pressed', String(item.getAttribute('aria-pressed') !== 'true'));
+    const n = items.filter(button => button.getAttribute('aria-pressed') === 'true').length;
+    groceries.querySelector('progress').value = n;
+    groceries.querySelector('[role="status"]').textContent = (items.length - n) + ' to get · ' + n + ' in basket';
+  };
+}
+
+const delivery = document.querySelector('.delivery');
+const updates = delivery.querySelectorAll('[role="status"] p');
+const next = delivery.querySelector('button');
+next.hidden = false;
+next.onclick = () => {
+  const stop = (+delivery.dataset.stop + 1) % updates.length;
+  delivery.dataset.stop = String(stop);
+  updates.forEach((p, i) => p.hidden = i !== stop);
+  next.textContent = stop === updates.length - 1 ? 'Replay ↻' : 'Next update →';
+};

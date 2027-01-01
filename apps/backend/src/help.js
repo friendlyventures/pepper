@@ -7,6 +7,15 @@ export const privacy = `
 <p>When Pepper is in the foreground on any of your devices, your node shares a temporary online status with your direct contacts through their nodes. Once you’re direct contacts, the other person’s node stores only your latest approximate activity time in its account database so it can show when you were last seen. This time survives restarts and expires after 24 hours. Removing the contact clears it sooner. Older backups can still contain it. Pepper keeps no history of last-seen times.</p>
 <p>When trying a direct connection, your device and your node can see each other’s network addresses. Nodes can also exchange network addresses with one another. Network providers and relays can process connection details such as IP addresses, endpoint identifiers and timing to route traffic. Independently run nodes have their own storage, backup and access practices. Ask the person who invited you who operates your node.</p>
 
+<h2>Voice message transcripts</h2>
+<p>Transcript sharing is off by default. If you turn it on in <strong>Settings → Chats</strong>, a compatible Apple device linked to your account can download and transcribe new voice messages you send. For shared transcripts, recognition runs on the device.</p>
+<p>Your node shares the text with the original recipients through their nodes. Recipients can read and search it, and node operators can read the stored text. People who join a group later can see older recordings but don’t receive their shared transcripts.</p>
+<p>Turning sharing off cancels pending requests when the change reaches your node. It keeps transcripts already shared. Choosing to transcribe a single message privately on your device doesn’t share the text. Forwarded recordings and direct messages to bots are excluded from automatic sharing.</p>
+
+<h2>Messages to bots</h2>
+<p>When you message a bot, its worker receives your message. If you enable voice for a bot on your node, the worker can receive recordings you send it directly. This is separate from sharing transcripts in chats.</p>
+<p>Check how the bot processes messages before sending sensitive information. For example, if you configure Pepper Home to use a cloud provider such as OpenAI, the provider receives audio for transcription, typed commands or transcripts for interpretation, or both, depending on which services you enable.</p>
+
 <h2>Voice and video calls</h2>
 <p>Letting a call ring or declining it doesn’t turn on your microphone or camera or send the caller your IP address for the call.</p>
 <p><strong>Once someone answers, each person’s device can learn the other’s IP addresses.</strong> The calling device and the first device to answer exchange connection details through their nodes, including temporary identifiers, network ports and local or public IP addresses. Both nodes can see these details. This exchange can happen even if audio never connects or the call later uses a node. A public IP address can reveal your approximate location.</p>
@@ -43,7 +52,7 @@ export const privacy = `
 
 <h2>Links and other services</h2>
 <p>When you paste a public link into a message or send one, Pepper may request a preview from the site and its image host. They can see your IP address and the requested URLs, even before you send. Removing the preview keeps it out of that message but can’t undo a request. Avoid pasting or sending links that contain private access codes.</p>
-<p>Web links in chats and bot apps open inside Pepper by default. The website sees the requested address and your IP address. On iPhone and iPad, this browser keeps site data separate from Safari. A supported Android browser can use your existing sign-ins. Desktop sessions end when you close the viewer.</p>
+<p>Web links in chats and Pepper apps open inside Pepper by default. The website sees the requested address and your IP address. On iPhone and iPad, this browser keeps site data separate from Safari. A supported Android browser can use your existing sign-ins. Desktop sessions end when you close the viewer.</p>
 <p>To open links in your usual browser, turn off <strong>Settings → Chats → In-app browser</strong> on this device.</p>
 <p>Typing a search after <code>@gif</code> sends the search text to the developer’s Cloudflare-hosted service. It uses your IP address for rate limits and can send search terms and media requests to Tenor. Results and media can be cached. Avoid personal information in searches.</p>
 <p>Pepper checks GitHub for updates and requests files by version. Cloudflare hosts the Pepper website. GitHub hosts release files. Hosting providers may process request details such as your IP address and request time for operation and security. If you email support, the developer and email providers process your address, message and any attachments to handle the request.</p>

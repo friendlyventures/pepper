@@ -23,6 +23,12 @@ export const style = themes + `
 #pw-site .pw-nav,#pw-site .pw-brand,#pw-site .pw-row,#pw-site .pw-btn,#pw-site .pw-theme{display:flex;align-items:center;gap:10px}
 #pw-site .pw-nav{padding:20px 0;gap:clamp(14px,3cqw,34px);font-size:14px;font-weight:550;position:relative;z-index:2}
 #pw-site .pw-brand{margin-right:auto;gap:7px}
+#pw-site .pw-links{display:flex;align-items:center;gap:inherit}
+@container(max-width:650px){
+  #pw-site .pw-nav{flex-wrap:wrap}
+  #pw-site .pw-nav .pw-links{order:1;width:100%;justify-content:space-between;gap:4px}
+  #pw-site .pw-nav .pw-links a{display:flex;align-items:center;min-height:38px}
+}
 #pw-site .pw-brand svg:first-child{width:35px;height:35px}
 #pw-site .pw-brand svg+svg{width:102px;height:30px}
 #pw-site .pw-theme{border-radius:50%;width:36px;height:36px;background:var(--p-surface);justify-content:center}
@@ -166,9 +172,6 @@ summary{cursor:pointer}
   #pw-site .terminal label{font-size:13px}
   #pw-site .terminal .command button{right:7px;top:8px}
   #pw-site .terminal .command button .ic{display:none}
-}
-@container(max-width:465px){
-  #pw-site .pw-brand svg+svg{display:none}
 }
 @container(max-width:365px){
   #pw-site .pw-nav{font-size:12px;gap:8px;width:94%}

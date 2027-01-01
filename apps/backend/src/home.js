@@ -1,3 +1,5 @@
+import { deliveryCard } from './parcel.js';
+
 const brand = `<a class="brand" href="#top" aria-label="Pepper home"><svg aria-hidden="true"><use href="#pepper-cayenne"/></svg><svg aria-hidden="true"><use href="#pepper-sans"/></svg></a>`;
 const go = `<svg viewBox="0 0 24 24" class="icon go" aria-hidden="true"><path d="M3 12h18m-8-8 8 8-8 8"/></svg>`;
 const down = `<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 2v14m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>`;
@@ -7,7 +9,9 @@ export const home = linux => /* HTML */ `
     <div class="in">
       ${brand}
       <nav id="links" aria-label="Pepper">
-        <a href="#tour">The app</a>
+        <a href="#tour">Messenger</a>
+        <a href="/apps">Apps</a>
+        <a href="/bots">Bots</a>
         <a href="#network">How it works</a>
         <a href="/privacy.html">Privacy</a>
         <a href="/setup">Self-host ${go}</a>
@@ -62,6 +66,7 @@ export const home = linux => /* HTML */ `
     <section id="tour" class="in">
       <div class="tourtext">
         <h2>Pepper on all<br /><em>your devices</em></h2>
+        <p>Talk to friends and family on your server or theirs.</p>
 
         <small>iOS, Android, macOS${linux ? ', Windows and Linux' : ' and Windows'}</small>
         <a class="line" href="/download">Download Pepper ${down}</a>
@@ -86,6 +91,38 @@ export const home = linux => /* HTML */ `
         </div>
       </div>
     </section>
+    <div class="discover in" id="discover">
+      <section aria-labelledby="app-story">
+        <h2 id="app-story"><em>Apps</em> you open</h2>
+        <p>Open a shared list right in Pepper. <span class="tap-example">Tap an item in Bushel to check it off for everyone.</span><noscript>Everyone in your household sees the same list in Bushel.</noscript></p>
+        <div class="market-stage">
+          <div class="groceries">
+            <div class="identity"><img src="/site/bot-bushel.webp" loading="lazy" width="36" height="36" alt="">Bushel <span>Household</span></div>
+            <div role="status" id="in-basket">6 to get · 0 in basket</div>
+            <progress max="6" value="0" aria-labelledby="in-basket"></progress>
+            <div class="products" role="group" aria-label="Try checking off ingredients">
+              ${['Tomatoes', 'Basil', 'Garlic', 'Spaghetti', 'Lemons', 'Olive oil'].map((item, i) =>
+                `<button type="button" aria-pressed="false" disabled><span class="produce column-${i}"></span><span><span>${item}</span></span></button>`
+              ).join('')}
+            </div>
+          </div>
+        </div>
+        <a class="line" href="/apps">Explore Pepper Apps ${go}</a>
+      </section>
+      <section aria-labelledby="bot-story">
+        <h2 id="bot-story"><em>Bots</em> you message</h2>
+        <p>Send Parcel a tracking number. Its reply updates as your package makes its way to you.</p>
+        <div class="delivery-stage">
+          <div class="delivery" data-stop="0">
+            <div class="identity"><img src="/site/bot-parcel.webp" loading="lazy" width="36" height="36" alt="">Parcel <span>Sample chat</span></div>
+            <div class="sample-number">1Z8A3V620349273456</div>
+            <div class="parcel-reply">${deliveryCard}</div>
+            <button type="button" hidden>Next update →</button>
+          </div>
+        </div>
+        <a class="line" href="/bots">Explore Pepper Bots ${go}</a>
+      </section>
+    </div>
     <section class="friends" id="network">
       <img
         loading="lazy"
@@ -139,6 +176,7 @@ export const home = linux => /* HTML */ `
       ${brand}
       <div>
         <a href="/why">Why Pepper?</a>
+        <a href="/apps">Apps</a>
         <a href="/bots">Bots</a>
         <a href="/changelog">Changelog</a>
         <a href="/support.html">Support</a>

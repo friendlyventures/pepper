@@ -6,14 +6,19 @@ import { downloads } from '../src/publicConfig.js';
 
 const origin = 'https://peppermessenger.com';
 const page = path => worker.fetch(new Request(origin + path), {});
+const media = { SITE: { fetch(request) {
+  const path = new URL(request.url).pathname;
+  return new Response(readFileSync(new URL('../site-media' + path, import.meta.url)));
+} } };
 
-test('Bot API links resolve across the guides without exposing private bot links', async () => {
+test('Apps and Bots links resolve across the guides without exposing private bot links', async () => {
   const docs = new Map();
-  for (const path of ['/bots', '/bots/start', '/bots/apps', '/bots/reference']) {
+  for (const path of ['/apps', '/bots', '/bots/start', '/bots/apps', '/bots/reference']) {
     const response = await page(path);
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.doesNotMatch(html, /src="\/contact.js"/);
+    assert.doesNotMatch(html, /Scout|Pine Loop|Bridge Trail|trail-guide\.zip/i);
     docs.set(path, html);
     assert.equal((await page(path + '/')).headers.get('location'), origin + path);
     assert.equal((await page(path + '?token=example')).status, 404);
@@ -21,7 +26,7 @@ test('Bot API links resolve across the guides without exposing private bot links
   for (const [path, html] of docs) {
     for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
       const target = new URL(href, origin + path);
-      if (target.origin !== origin || !target.pathname.startsWith('/bots') || !target.hash) continue;
+      if (target.origin !== origin || !(target.pathname === '/apps' || target.pathname.startsWith('/bots')) || !target.hash) continue;
       assert.ok(docs.get(target.pathname)?.includes(`id="${target.hash.slice(1)}"`), href);
     }
   }
@@ -30,8 +35,32 @@ test('Bot API links resolve across the guides without exposing private bot links
   assert.doesNotMatch(privateLink, /\/site\/bots\.js/);
 });
 
-test('the downloadable Scout script matches the source readers can review before running', async () => {
-  const response = await page('/bots/scout.py');
+test('each gallery loads only its own demos, keeping private links isolated', async () => {
+  const guide = await (await page('/bots/start')).text();
+  const privateLink = await (await page('/bot')).text();
+  const demos = { '/apps': ['showcase'], '/bots': ['parcel', 'tally', 'ha'] };
+  for (const [path, examples] of Object.entries(demos)) {
+    const response = await page(path);
+    assert.match(response.headers.get('content-security-policy'), /default-src 'none'/);
+    const html = await response.text();
+    const assets = new Set([...html.matchAll(/(?:src|href)="(\/site\/[\w.-]+)"/g)].map(m => m[1]));
+    for (const asset of assets) {
+      const result = await worker.fetch(new Request(origin + asset), media);
+      assert.equal(result.status, 200, asset);
+      assert.ok((await result.arrayBuffer()).byteLength > 0, asset);
+      assert.ok(!privateLink.includes(asset), asset);
+      if (!asset.startsWith('/site/bots.')) assert.ok(!guide.includes(asset), asset);
+    }
+    for (const name of Object.values(demos).flat()) {
+      assert.equal(assets.has('/site/' + name + '.js'), examples.includes(name));
+      assert.equal(assets.has('/site/' + name + '.css'), examples.includes(name));
+    }
+  }
+});
+
+test('the downloadable Basket script matches the source readers can review before running', async () => {
+  assert.equal((await page('/bots/scout.py')).status, 200);
+  const response = await page('/bots/basket.py');
   assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   const guide = await (await page('/bots/apps')).text();
@@ -43,10 +72,6 @@ test('the downloadable Scout script matches the source readers can review before
 });
 
 test('site pages advertise the Pepper mark and direct favicon probes return cacheable icons', async () => {
-  const env = { SITE: { fetch(request) {
-    const path = new URL(request.url).pathname;
-    return new Response(readFileSync(new URL('../site-media' + path, import.meta.url)));
-  } } };
   for (const path of ['/', '/get/linux', '/pair']) {
     const html = await (await page(path)).text();
     assert.match(html, /rel="icon" href="\/favicon\.ico"/);
@@ -55,7 +80,7 @@ test('site pages advertise the Pepper mark and direct favicon probes return cach
   }
   for (const [path, type] of [['/favicon.ico', 'image/x-icon'], ['/apple-touch-icon.png', 'image/png'], ['/mark.svg', 'image/svg+xml']]) {
     for (const method of ['GET', 'HEAD']) {
-      const response = await worker.fetch(new Request(origin + path, { method }), env);
+      const response = await worker.fetch(new Request(origin + path, { method }), media);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('content-type').split(';')[0], type);
       assert.match(response.headers.get('cache-control'), /public, max-age=[1-9]/);

@@ -1,0 +1,74 @@
+// Fictional devices and sample commands. No connection to a real home.
+const neighborhood = `<svg class="ha-sky" viewBox="0 0 600 240" fill="none" aria-hidden="true">
+  <defs>
+    <g id="ha-tree">
+      <path d="M-22 0 0-86 22 0" fill="#38315d"/>
+      <path d="M0 0V-86L22 0" fill="#29264a"/>
+    </g>
+    <g id="ha-house">
+      <rect x="12" y="8" width="7" height="18" rx="1" fill="#33254c"/>
+      <path d="M0 0h28l30 31v42H0" fill="#4e3966"/>
+      <path d="M-29 30 0 1l29 29v44h-58Z" fill="#795271"/>
+      <path d="M0-2h30l34 33H28Z" fill="#25254f"/>
+      <path d="m-33 31 33-33 33 33" stroke="#302651" stroke-width="5"/>
+      <path d="M-6 74V57a6 6 0 0 1 12 0v17" fill="#372749"/>
+      <g fill="#ffc45b">
+        <circle cy="24" r="5"/><rect x="-20" y="40" width="7" height="12"/><rect x="13" y="40" width="7" height="12" class="ha-lamp"/>
+        <rect x="39" y="40" width="8" height="12" class="ha-lamp"/>
+      </g>
+    </g>
+  </defs>
+  <path d="M0 124Q89 94 212 124T410 108Q523 78 600 94V240H0Z" fill="#776698"/>
+  <path d="M0 139Q172 105 336 138T600 119V240H0Z" fill="#514777"/>
+  <use href="#ha-tree" x="11" y="171"/><use href="#ha-tree" x="106" y="143"/>
+  <use href="#ha-tree" x="500" y="158"/><use href="#ha-tree" x="596" y="144"/>
+  <use href="#ha-house" x="53" y="98"/>
+  <use href="#ha-house" x="515" y="83"/>
+  <path d="M0 158Q142 209 349 170T600 147V240H0Z" fill="#312e56"/>
+  <use href="#ha-tree" x="138" y="200"/><use href="#ha-tree" x="453" y="172"/>
+  <path d="M0 183Q116 169 260 190T600 167V240H0Z" fill="#262241"/>
+</svg>`;
+
+export const ha = `<section id="ha" aria-labelledby="ha-title">
+  <div class="ha-about">
+    <h2 id="ha-title">Warm up with <em>Pepper Home</em></h2>
+    <p>Send a voice memo or text. Pepper Home shows you the proposed change, waits for approval, then checks the result with Home Assistant.</p>
+    <p>Try the lights and heat in this simulation without a microphone or account. For real voice commands, use Pepper Node 1.1.18 or later and a compatible client.</p>
+    <p>Cloud services are optional. A transcription provider receives your audio. A cloud model interpreting commands receives your text or transcript.</p>
+    <a href="https://github.com/friendlyventures/pepper-home-assistant#install-it-yourself">Set up Pepper Home ↗</a><br>
+    <a href="/bots/reference#voice">Handle a voice message →</a>
+  </div>
+  <div class="ha-stage">
+    ${neighborhood}
+    <div class="ha-device">
+      <div class="ha-header">
+        <img src="/site/bot-home.webp" width="36" height="36" alt="" loading="lazy">
+        Pepper Home
+      </div>
+      <div class="ha-command">
+        <div class="ha-note">
+          <svg viewBox="0 0 134 22" aria-hidden="true">
+            <path d="M9 3v8m-5-3v3a5 5 0 0 0 10 0V8m-5 8v4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"/>
+            <path d="M9 4v6" stroke="currentColor" stroke-linecap="round" stroke-width="5"/>
+            <path d="M25 10v2m5-5v8m5-12v16m5-13v10m5-7v4m5-9v14m5-8v2m5-6v10m5-8v6m5-12v18m5-16v14m5-11v8m5-5v2m5-6v10m5-7v4m5-9v14m5-16v18m5-13v8m5-7v6m5-4v2m5-3v4m5-3v2" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>
+          <span>Voice memo</span>
+        </div>
+        <p>Set the living room heater to 72°F.</p>
+      </div>
+      <div class="ha-reply">
+        <div role="status" aria-atomic="true">
+          <strong>Set temperature?</strong>
+          <p>Living room heater</p>
+          <b>68°F → 72°F</b>
+          <small>Heat set point</small>
+        </div>
+        <div class="ha-actions" hidden></div>
+      </div>
+    </div>
+    <div class="ha-switch" role="group" aria-label="Choose an example" hidden>
+      <button type="button" aria-pressed="true">Voice memo</button>
+      <button type="button" aria-pressed="false">Text message</button>
+    </div>
+  </div>
+</section>`;
