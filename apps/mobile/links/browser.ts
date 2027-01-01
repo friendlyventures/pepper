@@ -11,15 +11,12 @@ function webURL(value: string) {
   } catch { /* Malformed web address. */ }
 }
 
-export function isWebURL(value: string) {
-  return !!webURL(value);
-}
-
 // Preserve OS handoffs for invitations, setup, locations and app stores.
 function systemLink({ hostname, pathname }: URL) {
   if (hostname === 'peppermessenger.com') {
     return /^\/(?:contact|connect|invite|pair|bot|setup|download)(?:\/|$)/i.test(pathname);
   }
+  if (hostname === 'www.openstreetmap.org' || hostname === 'openstreetmap.org') return true;
   if (hostname === 'apps.apple.com' || hostname === 'testflight.apple.com' || hostname === 'play.google.com' ||
       hostname === 'maps.apple.com' || hostname === 'maps.google.com' || hostname === 'maps.app.goo.gl') return true;
   return ['www.google.com', 'google.com', 'goo.gl'].includes(hostname) && /^\/maps(?:\/|$)/.test(pathname);
@@ -51,7 +48,7 @@ export async function launchWebLink(value: string, enabled: boolean,
   try {
     // A missing browser can fall back. A canceled or failed presentation
     // must never open a second browser, especially after a declined prompt.
-    if (!enabled || systemLink(url) || !await present()) await external();
+    if (!enabled || systemLink(url) || (await present()) === false) await external();
   } finally {
     cover(false);
   }
